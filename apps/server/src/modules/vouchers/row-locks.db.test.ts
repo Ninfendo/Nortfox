@@ -11,7 +11,7 @@
 // apart: each test fails when the row lock it names is taken out.
 
 import type { Client } from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { readRefusal, type RefusalReason } from "../../db/refusals.ts";
 import { backendPid, begin, expectRefusal, failureOf, freshDatabase, inTransaction, untilWaitingForLock, type TestDatabase } from "../../../test/database.ts";
 import {
@@ -61,6 +61,11 @@ describe("a statement that switches the company between its rows", () => {
 
   afterAll(async () => {
     await db.close();
+  });
+
+  // Each race ends its own connections, so the file holds few at once (MOST_CONNECTIONS).
+  afterEach(async () => {
+    await db.endAllBut(app);
   });
 
   // The statement starts with the first company set, so its trigger takes
@@ -127,6 +132,11 @@ describe("the row locks without the company's turn", () => {
 
   afterAll(async () => {
     await db.close();
+  });
+
+  // Each race ends its own connections, so the file holds few at once (MOST_CONNECTIONS).
+  afterEach(async () => {
+    await db.endAllBut(app);
   });
 
   type Work = (client: Client) => Promise<unknown>;

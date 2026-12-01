@@ -23,13 +23,24 @@ export type Role = keyof typeof ROLES;
 
 export interface TestDatabase {
   readonly name: string;
-  /** A new connection as `role`. close() ends it. */
+  /** A new connection as `role`. close() ends it. It refuses one past MOST_CONNECTIONS open at once. */
   connect(role: Role): Promise<Client>;
-  /** A new connection as the superuser, for setup only. close() ends it. */
+  /** A new connection as the superuser, for setup only. close() ends it. It counts against MOST_CONNECTIONS too. */
   admin(): Promise<Client>;
+  /** Ends every open connection of connect() and admin() but `kept`, as an afterEach does after a test of races. */
+  endAllBut(...kept: readonly (Client | undefined)[]): Promise<void>;
   /** Ends every connection and drops the database. */
   close(): Promise<void>;
 }
+
+/**
+ * The most connections that one test database holds open at once through
+ * connect() and admin(): those that the test file opens itself. A pool that a
+ * test makes over the database comes on top. Three test files run at once
+ * (vitest.config.ts), so their connections fit the test cluster's limit
+ * (scripts/guards/database-workers.test.ts).
+ */
+export const MOST_CONNECTIONS = 25;
 
 /** Locks the admin connection's clones apart, so that two never copy the template at once. */
 const CLONE_LOCK = 4_646_212;
@@ -39,18 +50,33 @@ function databaseName(): string {
 }
 
 function testDatabase(name: string): TestDatabase {
-  const clients: Client[] = [];
-  const track = async (client: Promise<Client>): Promise<Client> => {
-    const connected = await client;
-    clients.push(connected);
-    return connected;
+  const clients = new Set<Client>();
+  let connecting = 0;
+  const track = async (connect: () => Promise<Client>): Promise<Client> => {
+    if (clients.size + connecting >= MOST_CONNECTIONS) {
+      throw new Error(
+        `The test database ${name} holds ${String(MOST_CONNECTIONS)} connections open already, the most that one test file may hold at once (MOST_CONNECTIONS in apps/server/test/database.ts). End those that a test no longer needs, for example with endAllBut in an afterEach.`,
+      );
+    }
+    connecting += 1;
+    try {
+      const connected = await connect();
+      clients.add(connected);
+      connected.once("end", () => clients.delete(connected));
+      return connected;
+    } finally {
+      connecting -= 1;
+    }
   };
   return {
     name,
-    connect: (role) => track(connectAs(ROLES[role], name)),
-    admin: () => track(adminClient(name)),
+    connect: (role) => track(() => connectAs(ROLES[role], name)),
+    admin: () => track(() => adminClient(name)),
+    async endAllBut(...kept) {
+      await Promise.all([...clients].filter((client) => !kept.includes(client)).map((client) => client.end()));
+    },
     async close() {
-      await Promise.all(clients.splice(0).map((client) => client.end()));
+      await Promise.all([...clients].map((client) => client.end()));
       const admin = await adminClient();
       try {
         await dropDatabase(admin, name);

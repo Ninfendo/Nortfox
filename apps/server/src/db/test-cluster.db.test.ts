@@ -12,7 +12,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { Client } from "pg";
 import { describe, expect, it } from "vitest";
 import { RUN_LOCK, adminClient, holdCluster } from "../../test/cluster.ts";
-import { backendPid } from "../../test/database.ts";
+import { MOST_CONNECTIONS, backendPid, emptyDatabase } from "../../test/database.ts";
 
 /** A key of this file's own, so that its holds never meet the run's. */
 const KEY = RUN_LOCK + 1;
@@ -79,5 +79,45 @@ describe("the test cluster", () => {
       await admin.end();
     }
     expect(await isFree(KEY)).toBe(true);
+  });
+});
+
+// Three test files run at once (vitest.config.ts), so each holds few
+// connections to its database, and their sum fits the test cluster's limit
+// (scripts/guards/database-workers.test.ts).
+describe("a test database", () => {
+  /** The backends connected to `name`. */
+  async function backendsIn(name: string): Promise<number> {
+    const admin = await adminClient("postgres");
+    try {
+      const found = await admin.query<{ count: number }>("SELECT count(*)::int AS count FROM pg_catalog.pg_stat_activity WHERE datname = $1", [name]);
+      return found.rows[0]?.count ?? 0;
+    } finally {
+      await admin.end();
+    }
+  }
+
+  it(`refuses a connection past ${String(MOST_CONNECTIONS)} open at once, before it connects, and opens one again once another ended`, async () => {
+    const db = await emptyDatabase();
+    try {
+      const tries = await Promise.allSettled(Array.from({ length: MOST_CONNECTIONS + 1 }, (_, index) => (index === 0 ? db.admin() : db.connect("owner"))));
+      expect(tries.map((tried) => tried.status)).toEqual([...Array.from({ length: MOST_CONNECTIONS }, () => "fulfilled"), "rejected"]);
+      const refusal = `The test database ${db.name} holds ${String(MOST_CONNECTIONS)} connections open already, the most that one test file may hold at once (MOST_CONNECTIONS in apps/server/test/database.ts). End those that a test no longer needs, for example with endAllBut in an afterEach.`;
+      expect(tries.at(-1)).toEqual({ status: "rejected", reason: new Error(refusal) });
+      expect(await backendsIn(db.name)).toBe(MOST_CONNECTIONS);
+      await expect(db.connect("app")).rejects.toThrow(refusal);
+      const opened = tries.flatMap((tried) => (tried.status === "fulfilled" ? [tried.value] : []));
+      await opened[1]?.end();
+      const again = await db.connect("owner");
+      await expect(db.admin()).rejects.toThrow(refusal);
+      await db.endAllBut(again, opened[2]);
+      expect(await backendsIn(db.name)).toBe(2);
+      expect((await again.query<{ one: number }>("SELECT 1 AS one")).rows).toEqual([{ one: 1 }]);
+      await Promise.all(Array.from({ length: MOST_CONNECTIONS - 2 }, () => db.connect("owner")));
+      await expect(db.connect("owner")).rejects.toThrow(refusal);
+    } finally {
+      await db.close();
+    }
+    expect(await backendsIn(db.name)).toBe(0);
   });
 });

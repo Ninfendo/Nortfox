@@ -129,10 +129,11 @@ export async function holdCluster(say: (line: string) => void, key = RUN_LOCK): 
  * cluster first (holdCluster).
  *
  * The cluster keeps PostgreSQL's limit of 100 connections, 3 of them for a
- * superuser only. The busiest test file holds 34 at once, so vitest.config.ts
- * runs at most three database test files at once
- * (scripts/guards/database-workers.test.ts). A file that holds more, or a
- * higher limit of workers, can run out of connections.
+ * superuser only. A test file holds at most 25 connections of its own at
+ * once (MOST_CONNECTIONS in test/database.ts refuses one more), and the
+ * busiest holds 22, its pools included. So vitest.config.ts runs at most
+ * three database test files at once (scripts/guards/database-workers.test.ts).
+ * A higher limit of workers can run out of connections.
  */
 export async function refuseSharedCluster(admin: Client): Promise<void> {
   const superuser = await admin.query<{ super: boolean }>("SELECT rolsuper AS super FROM pg_catalog.pg_roles WHERE rolname = current_user");

@@ -14,7 +14,7 @@
 // SELECT for update first.
 
 import type { Client } from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { codeOf } from "../../db/refusals.ts";
 import { backendPid, begin, failureOf, freshDatabase, untilWaitingForLock, type TestDatabase } from "../../../test/database.ts";
 import {
@@ -50,6 +50,11 @@ describe("the lock order between a deletion and a change of a row", () => {
 
   afterAll(async () => {
     await db.close();
+  });
+
+  // Each race ends its own connections, so the file holds few at once (MOST_CONNECTIONS).
+  afterEach(async () => {
+    await db.endAllBut(watcher);
   });
 
   /**
@@ -143,6 +148,11 @@ describe("the lock order between a voucher and a transaction that changes the ro
 
   afterAll(async () => {
     await db.close();
+  });
+
+  // Each race ends its own connections, so the file holds few at once (MOST_CONNECTIONS).
+  afterEach(async () => {
+    await db.endAllBut(watcher);
   });
 
   type Change = (books: Books) => readonly [sql: string, params: readonly unknown[]];

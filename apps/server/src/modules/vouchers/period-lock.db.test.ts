@@ -15,7 +15,7 @@
 
 import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { backendPid, begin, expectRefusal, freshDatabase, inTransaction, untilWaitingForLock, type TestDatabase } from "../../../test/database.ts";
 import {
   LOCK_VOUCHER,
@@ -64,6 +64,11 @@ describe("the period lock on vouchers", () => {
 
   afterAll(async () => {
     await db.close();
+  });
+
+  // Each race ends its own connections, so the file holds few at once (MOST_CONNECTIONS).
+  afterEach(async () => {
+    await db.endAllBut(app);
   });
 
   function aVoucher(books: Books, changes: Partial<NewVoucher> = {}): NewVoucher {
