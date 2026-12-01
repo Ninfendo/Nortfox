@@ -15,7 +15,7 @@
 import { createRoute, type RouteConfig } from "@hono/zod-openapi";
 import { z } from "zod";
 import { personalPointers, secretPointers } from "./fields.ts";
-import { IDEMPOTENCY_KEY_DESCRIPTION, IDEMPOTENCY_KEY_HEADER } from "./idempotency-key.ts";
+import { IDEMPOTENCY_KEY_DESCRIPTION, IDEMPOTENCY_KEY_HEADER, SECRET_IDEMPOTENCY_KEY_DESCRIPTION } from "./idempotency-key.ts";
 import { Cursor, Limit, pageOf } from "./paging.ts";
 import { Problem } from "./problem.ts";
 import type { Scope } from "./scopes.ts";
@@ -402,6 +402,20 @@ export function takesIdempotencyKey(operation: Pick<Operation, "x-nortfox">): bo
 }
 
 /**
+ * Whether a repeat of a call's key gets 409 answer-shown-once instead of the
+ * first answer: the operation takes a key, and its answer holds a secret,
+ * which is shown only once.
+ */
+export function showsAnswerOnce(operation: Pick<Operation, "x-nortfox">): boolean {
+  return takesIdempotencyKey(operation) && operation["x-nortfox"].secretOutput.length > 0;
+}
+
+/** What a call's key is, and what a repeat of it gets. */
+export function idempotencyKeyDescription(operation: Pick<Operation, "x-nortfox">): string {
+  return showsAnswerOnce(operation) ? SECRET_IDEMPOTENCY_KEY_DESCRIPTION : IDEMPOTENCY_KEY_DESCRIPTION;
+}
+
+/**
  * The refusals an operation can give. They depend on who may call it, whether
  * it writes and takes a key, whether it takes a body, where its company comes
  * from, and, for a 403, its method (forbiddenCauses). An operation that
@@ -429,13 +443,15 @@ function refusals(meta: OperationMeta, hasBody: boolean, hasParams: boolean, for
   ];
 }
 
-/** The header of a write's key. The quoted form of the IETF draft is taken too. */
-const IdempotencyKeyHeaders = z.object({
-  [IDEMPOTENCY_KEY_HEADER]: z.string().meta({
-    description: `${IDEMPOTENCY_KEY_DESCRIPTION} The draft's quoted form, "key", is taken too.`,
-    pattern: String.raw`^("[\x21\x23-\x5b\x5d-\x7e]{1,255}"|[\x21\x23-\x5b\x5d-\x7e]{1,255})$`,
-  }),
-});
+/** The header of a write's key, with the text of what a repeat of it gets. The quoted form of the IETF draft is taken too. */
+function idempotencyKeyHeaders(description: string) {
+  return z.object({
+    [IDEMPOTENCY_KEY_HEADER]: z.string().meta({
+      description: `${description} The draft's quoted form, "key", is taken too.`,
+      pattern: String.raw`^("[\x21\x23-\x5b\x5d-\x7e]{1,255}"|[\x21\x23-\x5b\x5d-\x7e]{1,255})$`,
+    }),
+  });
+}
 
 /** Defines one operation: the createRoute object, with the refusals it can give and x-nortfox. */
 export function defineOperation<
@@ -508,7 +524,7 @@ function build<Query extends Shape | undefined, Body extends Shape | undefined, 
   };
   const keyed = takesIdempotencyKey({ "x-nortfox": meta });
   if (keyed) {
-    request.headers = IdempotencyKeyHeaders;
+    request.headers = idempotencyKeyHeaders(idempotencyKeyDescription({ "x-nortfox": meta }));
   }
   const responses: Record<string, ResponseConfig> = { [status]: successResponse(definition.id, status, output) };
   const texts: RefusalTexts = {
@@ -516,7 +532,7 @@ function build<Query extends Shape | undefined, Body extends Shape | undefined, 
     tokenForbidden: tokenForbiddenText(meta),
     challenge: () => challengeOf({ "x-nortfox": meta }),
     bearer: meta.scope !== null,
-    secret: keyed && meta.secretOutput.length > 0,
+    secret: showsAnswerOnce({ "x-nortfox": meta }),
   };
   for (const code of refusals(meta, body !== undefined, params !== undefined, texts.forbidden)) {
     responses[code] = refusal(code, texts);

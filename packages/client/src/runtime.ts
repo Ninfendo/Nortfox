@@ -31,7 +31,9 @@ export interface WriteOptions extends CallOptions {
   /**
    * A key you choose for this write, 1 to 255 characters of visible ASCII
    * without " and \. Send the same key with the same input again, and you
-   * get the first answer back instead of a second write.
+   * get the first answer back instead of a second write. A write whose
+   * answer holds a secret, which its method's comment names, gets 409
+   * answer-shown-once instead, with the first answer less its secret.
    */
   readonly idempotencyKey: string;
 }

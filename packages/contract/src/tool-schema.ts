@@ -11,14 +11,9 @@
  */
 
 import { z } from "zod";
-import {
-  IDEMPOTENCY_KEY_ARGUMENT,
-  IDEMPOTENCY_KEY_DESCRIPTION,
-  IDEMPOTENCY_KEY_MAX_LENGTH,
-  IDEMPOTENCY_KEY_PATTERN,
-} from "./idempotency-key.ts";
+import { IDEMPOTENCY_KEY_ARGUMENT, IDEMPOTENCY_KEY_MAX_LENGTH, IDEMPOTENCY_KEY_PATTERN } from "./idempotency-key.ts";
 import { jsonSchemaOf, type JsonSchema } from "./json-schema.ts";
-import { bodySchema, outputSchema, paramsSchema, querySchema, takesIdempotencyKey, type Operation } from "./operation.ts";
+import { bodySchema, idempotencyKeyDescription, outputSchema, paramsSchema, querySchema, takesIdempotencyKey, type Operation } from "./operation.ts";
 
 export { IDEMPOTENCY_KEY_ARGUMENT, IDEMPOTENCY_KEY_PATTERN } from "./idempotency-key.ts";
 export { jsonSchemaOf } from "./json-schema.ts";
@@ -29,12 +24,15 @@ function fieldsOf(schema: z.ZodObject | undefined): z.ZodRawShape {
   return schema?.shape ?? {};
 }
 
-const IdempotencyKey = z
-  .string()
-  .min(1)
-  .max(IDEMPOTENCY_KEY_MAX_LENGTH)
-  .regex(new RegExp(IDEMPOTENCY_KEY_PATTERN))
-  .meta({ description: IDEMPOTENCY_KEY_DESCRIPTION });
+/** The key argument of a write, with the text of what a repeat of it gets, as its header has on REST. */
+function idempotencyKeyOf(operation: Operation): z.ZodString {
+  return z
+    .string()
+    .min(1)
+    .max(IDEMPOTENCY_KEY_MAX_LENGTH)
+    .regex(new RegExp(IDEMPOTENCY_KEY_PATTERN))
+    .meta({ description: idempotencyKeyDescription(operation) });
+}
 
 /** The tool's input: one strict object with the path parameters, the query's fields, the body's fields and, for a write that takes one, the key. */
 export function toolInputSchema(operation: Operation): JsonSchema {
@@ -42,7 +40,7 @@ export function toolInputSchema(operation: Operation): JsonSchema {
     ...fieldsOf(paramsSchema(operation)),
     ...fieldsOf(querySchema(operation)),
     ...fieldsOf(bodySchema(operation)),
-    ...(takesIdempotencyKey(operation) ? { [IDEMPOTENCY_KEY_ARGUMENT]: IdempotencyKey } : {}),
+    ...(takesIdempotencyKey(operation) ? { [IDEMPOTENCY_KEY_ARGUMENT]: idempotencyKeyOf(operation) } : {}),
   });
   return jsonSchemaOf(flat, "input");
 }
