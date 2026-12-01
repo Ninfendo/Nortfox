@@ -11,8 +11,9 @@
 // - An operation that runs before sign-in, such as a sign-in, refuses an
 //   Origin that is not on the list, so another site cannot sign a browser in.
 // - A request with no Origin and no session cookie, from a program, runs. A
-//   request with a bearer token is a program's: the cookie is ignored, and so
-//   is the Origin.
+//   request with a bearer token is a program's: the cookie is ignored, so the
+//   first rule does not touch it. The second rule still does: a sign-in with
+//   a bearer token and another site's Origin is refused.
 
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
@@ -72,7 +73,7 @@ function endSession(options: { readonly cookie?: string; readonly origin?: strin
 }
 
 /** Signs in: a write that runs before sign-in, and sets the session cookie. */
-function signIn(options: { readonly cookie?: string; readonly origin?: string }): RequestInit {
+function signIn(options: { readonly cookie?: string; readonly origin?: string; readonly bearer?: string }): RequestInit {
   return { method: "POST", headers: headersOf({ ...options, json: true }), body: JSON.stringify({ email: "anna.lind@example.com" }) };
 }
 
@@ -168,6 +169,15 @@ describe("an operation that runs before sign-in", () => {
     const app = testApp();
     await expectRefused(await app.request("/v1/test-sign-ins", signIn({ cookie: SESSION })));
     expect((await app.request("/v1/test-sign-ins", signIn({ cookie: SESSION, origin: SITE }))).status).toBe(200);
+  });
+
+  it("refuses another site's Origin with a bearer token too: the token lifts only the cookie's rule", async () => {
+    const app = testApp();
+    await expectRefused(await app.request("/v1/test-sign-ins", signIn({ bearer: "test-program", origin: OTHER_SITE })));
+    await expectRefused(await app.request("/v1/test-sign-ins", signIn({ cookie: SESSION, bearer: "test-program", origin: OTHER_SITE })));
+    expect(app.asked).toEqual([]);
+    expect((await app.request("/v1/test-sign-ins", signIn({ bearer: "test-program", origin: SITE }))).status).toBe(200);
+    expect((await app.request("/v1/test-sign-ins", signIn({ bearer: "test-program" }))).status).toBe(200);
   });
 });
 

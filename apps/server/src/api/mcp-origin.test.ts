@@ -70,7 +70,7 @@ describe("the Origin check on /mcp", () => {
     expect(database.asked).toEqual([]);
   });
 
-  it("refuses every Origin when the list is empty, as the shipped server has it until login comes", async () => {
+  it("refuses every Origin when the list is empty, as only a test app has it: the shipped server allows NORTFOX_PUBLIC_ORIGIN", async () => {
     const resolver = countingResolver();
     const { hono } = buildTestApp({ database: untouchedDatabase(), resolve: resolver.resolve });
     const response = await hono.request("/mcp", {
