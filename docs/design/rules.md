@@ -27,7 +27,7 @@ Amounts follow the person's **Talformat** ([theming.md](theming.md#talformat)): 
 
 **Input parsing** happens when the field loses focus:
 - Dates: `2026-11-01`. Whether a date field also accepts shorthands such as `20261101`, `261101` and `1101` follows the screen spec. The voucher screens accept ISO dates only.
-- Amounts: `1234,5`, `1234.5`, `1 234,50` all become `1 234,50`.
+- Amounts in the Swedish form: `1234,5`, `1234.5`, `1 234,50` all become `1 234,50`. In the English form: `1234.5` and `1,234.50` both become `1,234.50`, and `1234,5` gets an inline error.
 - Invalid input stays in the field as typed and gets an inline error.
 - Amount inputs read the person's Talformat only. Text that the two forms would read as two different amounts is refused with its own error, for example `1,234` in a currency with three decimals.
 
@@ -35,7 +35,7 @@ Amounts follow the person's **Talformat** ([theming.md](theming.md#talformat)): 
 
 - **Density** is a per-user setting: *Kompakt* (32 px rows, the default) or *Standard* (40 px). Use `--row-h`; never hard-code a row height. A list whose screen spec gives it its own row height control follows the screen spec (the voucher list cycles three heights, remembered in the browser).
 - **Column order:** identifier (number), date, text, dimensions (cost centre, project), amounts, status, row actions.
-- **Amount columns:** header and cells right-aligned, tabular digits, Swedish format, no currency symbol when all values are SEK. Debit and credit are separate columns. An empty value is an empty cell, never `0,00` and never a dash.
+- **Amount columns:** header and cells right-aligned, tabular digits, the person's Talformat, no currency symbol when all values are SEK. Debit and credit are separate columns. An empty value is an empty cell, never `0,00` and never a dash.
 - **Sorting:** click the header; one column at a time; the arrow shows direction; `aria-sort` on the `th`. Every list declares a default sort (vouchers: voucher number ascending, per series, so B9 comes before B10). Sorting never moves the totals row.
 - **Totals row:** where the screen spec has one: in `tfoot`, `--muted` background, weight 600. The label says what is summed and the count: `Summa, 12 fakturor`. With an active filter: `Summa för urvalet, 4 fakturor`. Only sum columns where the sum means something. The voucher list has no totals row.
 - **Text** truncates with an ellipsis and shows in full on hover (`title`). Amounts and dates never truncate. On narrow screens the table scrolls horizontally inside its card.
@@ -116,7 +116,7 @@ Patterns:
 
 | Kind | Cause | Look | Content | Action |
 |---|---|---|---|---|
-| You may not | 403, business rule | Neutral surface (`--card`, border), `shield-x` icon | What is blocked and the permission's label, and that a system administrator of the company can grant it. It names no person | Link to roles. No retry |
+| You may not | 403, business rule | Neutral surface (`--card`, border), `shield-x` icon | What is blocked and the permission's label, and that a system administrator of the company can grant it. It names no person | No retry. A link to the roles page only once one exists |
 | The server failed | 5xx, timeout | `--destructive-tint` / `--destructive-ink`, `server-off` icon | What did **not** happen, error id | `Försök igen`, `Kopiera fel-ID` |
 | You are offline | No network | `--warning-tint` / `--warning-ink`, `wifi-off` icon, one bar under the top bar, app-wide | What still works, what will sync | None. Disappears by itself |
 
@@ -165,7 +165,7 @@ Dialogs never stack. A dialog may open from a side panel. Whether closing a dial
 - **Focus ring:** 2 px `outline` in `--ring`, 2 px offset, at least 3:1 against the background. Global `:focus-visible` rule. Never removed.
 - Every page starts with a `Hoppa till innehållet` skip link.
 - Tab order equals visual order, unless the screen spec gives a measured Tab path.
-- Single-letter shortcuts only fire when focus is not in a field.
+- One-key shortcuts (one character with no modifier: `?`, `/`, `N`) only fire when focus is not in a field, and only while the person's switch `Kortkommandon med en tangent` is on (WCAG 2.1.4). It is on by default and sits in the Kortkommandon dialog ([app-shell.md](app-shell.md#kortkommandon)). `Ctrl K`, `Ctrl Enter` and `Esc` do not obey it.
 
 | Key | Action |
 |---|---|

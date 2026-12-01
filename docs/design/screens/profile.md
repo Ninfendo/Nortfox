@@ -5,7 +5,8 @@ Applies [../rules.md](../rules.md). Where this spec differs from rules.md or [..
 ## The page
 
 - **Entry.** The user menu's `Hantera NortFox ID` (app-shell.md). 2d leaves the entry out; 2g adds it.
-- **Outside the company frame**, as in the reference: no sidebar and no company switcher. A slim top bar has one link, `Tillbaka till {företag}`, back to the company the person came from. The page uses the person's own style (Utseende).
+- **Outside the company frame**, as in the reference: no sidebar and no company switcher. A slim top bar has one link back: `Tillbaka till {företag}` to that company's Startsida, or `Tillbaka till Välj företag` to the company picker when no company is chosen. The page uses the person's own style (Utseende).
+- **Second entry.** The company picker page offers `Hantera NortFox ID` beside who is signed in ([login.md](login.md#5-the-company-picker-companies)), so a person with no company can reach this page and delete the NortFox ID.
 - **Header** `Hantera ditt NortFox ID`, with the name and personal e-mail under it.
 - **Side menu,** five items in this order: `Personuppgifter`, `Säkerhet`, `Kontoaktivitet`, `Data och integritet`, `Om NortFox ID`. A list of links; the current one has `aria-current="page"`. Tab moves from the menu into the section, whose heading takes focus when a section is chosen.
 - **Under 768 px** the side menu becomes a select, `Avsnitt`, above the section. One column, 16 px gutters, no sideways scroll.
@@ -18,10 +19,16 @@ One change, one verification. The person edits one value, presses `Spara`, and a
 
 - Title `Verifiera din inloggning`. Focus starts in `Lösenord`.
 - The text depends on what may verify the change:
-  - BankID offered too: `För att en ändring av dina uppgifter ska genomföras krävs det att du verifierar din inloggning med antingen e-legitimation eller lösenord.`
+  - BankID offered too: `För att en ändring av dina uppgifter på ditt NortFox ID ska genomföras krävs det att du verifierar din inloggning med antingen e-legitimation eller lösenord.`
   - Otherwise: `Ange ditt lösenord för att spara ändringen.` In a session from a BankID login, the field has the help text `Den här ändringen kräver ditt lösenord.`
 - `Lösenord` with the show/hide toggle; `Avbryt` and `Verifiera` (primary).
-- **BankID as a second choice** only in a session from a BankID login, and only for four changes: the name, the mobile number, unlinking an account and deleting the NortFox ID. The link `Verifiera med BankID` replaces the field with the QR flow of [login.md](login.md#4-bankid) inside the dialog; `Avbryt` returns to the password. Operations: `startBankIdVerification` with the exact change, `collectBankIdVerification`, then the change with `verification: {bankIdOrderId}`.
+- **BankID as a second choice** only in a session from a BankID login, and only for four changes: the name, the mobile number, unlinking an account and deleting the NortFox ID.
+  - `Verifiera med BankID` only switches the choice. It replaces the password field with the line `Du verifierar med BankID när du väljer Verifiera.` (with the dialog's primary button named) and the link `Använd lösenord i stället`, which takes focus and switches back. It starts nothing.
+  - The dialog's primary button starts the order: `Verifiera`, or the destructive `Radera NortFox ID` in the delete dialog. While the order is pending the dialog shows the QR code of each pending answer (black on white, no full-screen view, since dialogs never stack) and `Väntar på BankID.` The change cannot be edited while an order runs. When the order completes, the dialog sends that same change.
+  - `Avbryt` and Esc always close the dialog. During an order they stop asking and send nothing. Focus returns to the control that opened the dialog.
+  - A failed order shows one text, `BankID-verifieringen avbröts eller misslyckades. Försök igen eller använd lösenord.`, and the person may start a new order with the primary button or switch back to the password.
+  - 2g shows the choice, the order, the QR code of each pending answer, the one failure text and `Avbryt`. BankID's own messages, BankID on this device, the countdown (with the 30-second warning of [login.md](login.md#4-bankid)) and the logo come with plan slice 2f.
+  - Operations: `startBankIdVerification` with the exact change, `collectBankIdVerification`, then the change with `verification: {bankIdOrderId}`.
 - **Refusals** on the field: `verification-failed` (`Lösenordet stämmer inte.`), `bankid-login-required`, `password-verification-required`, and 429 `too-many-attempts` (`För många försök. Vänta en stund och försök igen.`, no countdown). After 5 wrong attempts in an hour each next one waits; after 100 every verification stops until the hour has passed. Kontoaktivitet records the stop.
 - Esc or `Avbryt` closes it and returns focus to the control that opened it. Tab stays inside.
 
@@ -30,8 +37,9 @@ One change, one verification. The person edits one value, presses `Spara`, and a
 Heading `Personuppgifter & inställningar`. One card, rows in this order. Each editable row shows its value and `Ändra`; `Ändra` turns the row into a field with `Avbryt` and `Spara` (Enter saves, Esc cancels). An unchanged value just closes the row.
 
 - **Personnummer.** Added once, never changed.
-  - Empty: `Inte tillagt` and `Lägg till personnummer`, which opens a dialog titled `Lägg till personnummer`: `Personnumret kan inte ändras efteråt. Med personnummer kan du logga in med BankID, och en återställningskod slutar gälla.`, `Personnummer` (`ÅÅÅÅMMDD-NNNN`), `Lösenord`, `Avbryt`, `Lägg till`. Only the password verifies it.
-  - Set: the field-level lock of rules.md section 4, the value with `lock` and `Ett personnummer kan inte ändras.` Right after adding, also `Nästa gång du loggar in med BankID ber vi om ditt lösenord en gång.`
+  - Empty: `Inte tillagt` and `Lägg till personnummer`. While none is set and the install offers BankID (`getLoginMethods` gives `bankId`), the row also shows `Vi rekommenderar att du fyller i ett personnummer. Detta gör det möjligt att logga in via e-legitimation.`
+  - The dialog `Lägg till personnummer`: `Personnumret kan inte ändras efteråt, och en återställningskod slutar gälla.`, with BankID on the install `Personnumret kan inte ändras efteråt. Med personnummer kan du logga in med BankID, och en återställningskod slutar gälla.`; `Personnummer` (`ÅÅÅÅMMDD-NNNN`, `autocomplete="off"`, and no name or id that a browser takes for a known kind of field); `Lösenord`; `Avbryt`, `Lägg till`. Only the password verifies it.
+  - Set: the field-level lock of rules.md section 4, the value with `lock` and `Ett personnummer kan inte ändras.` Right after adding, and only when the install offers BankID, also `Nästa gång du loggar in med BankID ber vi om ditt lösenord en gång.`
   - Refusals: `personal-identity-number-set`, `personal-identity-number-taken` (`Personnumret finns redan på ett annat NortFox ID.`), `verification-failed`.
   - Operation: `addPersonalIdentityNumber`.
 - **Namn.** 1 to 200 characters on one line. Verified by the password, or BankID in a BankID session. `Namnet är sparat.` Operation: `updateMe` (`name`).
@@ -46,25 +54,29 @@ Each block is a card with its own button.
 - **Byt lösenord.** `Nuvarande lösenord` (the verification) and `Nytt lösenord` with its hint, the line `Dina andra inloggningar avslutas när du byter lösenord.` and `Byt lösenord`. A wrong current password: `Lösenordet stämmer inte.` on that field. Operation: `changePassword`.
 - **Tvåstegsverifiering.** `Fråga efter koden från appen`: `På nya enheter och var 90:e dag på en känd enhet` (default) or `Vid varje inloggning`; the line `Dina andra inloggningar avslutas när du sparar.` and `Spara`, unavailable with `Inget är ändrat.` until the choice changes. Only the password verifies it. Operation: `updateTwoStep`.
 - **Autentiseringsapp.** `Koden från appen är det andra steget när du loggar in. Byter du telefon eller app lägger du till NortFox i den nya appen här.` and `Byt autentiseringsapp`. After the password: the secret shown once (rules.md section 3) with `Lägg till NortFox i den nya appen`, `Den gamla appen fungerar tills du har bekräftat med en kod från den nya.`, the QR code, the key, `Kopiera`, `Nyckeln visas bara en gång.`, then `Kod`, `Bekräfta` and `Avbryt`. Confirming ends the other sessions: `Den nya appen gäller nu. Dina andra inloggningar har avslutats.` Starting again replaces a setup that is waiting. Operations: `enrolTotp` (a repeat gets 409 `answer-shown-once`), `confirmTotp`.
-- **Återställning.** For a NortFox ID with no personnummer: `Med en återställningskod kan du byta personlig e-post eller mobilnummer utan att vara inloggad. En ny kod ersätter den gamla.` and `Skapa en ny återställningskod`. After the password, a dialog `Återställningskod`: `Koden visas bara nu. Ingen kan visa den igen, inte heller vi.`, `Viktig att spara!`, the code in groups of four, `Kopiera`, `Ladda ner kodfil`, the required checkbox `Jag bekräftar att jag sparar denna kod på en säker plats där jag kan hitta den senare om jag behöver den för att återställa mitt konto i framtiden.`, then `Tillbaka` and `Fortsätt`. Both need the checkbox (`Bekräfta att du har sparat koden.`), because the old code stopped working when the new one was made. `Ladda ner kodfil` makes a text file in page memory and hands it to the browser's download; the page keeps no copy. With a personnummer the block stays, read-only with `lock`: `Ditt NortFox ID har ett personnummer, och då gäller ingen återställningskod. Du kommer in med BankID.` Operation: `createRecoveryCode`.
-- **Kopplade konton.** `Ett kopplat konto kan logga in i stället för lösenordet. Att koppla kräver ditt lösenord.` One row per provider the install has: the brand's logo on a white tile (Google, Microsoft, Apple; [login.md](login.md#2-brand-buttons-and-qr-codes)) or `key-round` for another provider, the name, `Kopplat till {e-post}` or `Inte kopplat`, and `Koppla` or `Koppla bort`. BankID has no row; it comes from the personnummer and the first BankID login.
+- **Återställning.** For a NortFox ID with no personnummer: `Med en återställningskod kan du byta personlig e-post eller mobilnummer utan att vara inloggad. En ny kod ersätter den gamla.` and `Skapa en ny återställningskod`. After the password, a dialog `Återställningskod`: `Koden visas bara nu. Ingen kan visa den igen, inte heller vi.`, `Viktig att spara!`, the code in groups of four, `Kopiera`, `Ladda ner kodfil`, the required checkbox `Jag bekräftar att jag sparar denna kod på en säker plats där jag kan hitta den senare om jag behöver den för att återställa mitt konto i framtiden.`, then `Tillbaka` and `Fortsätt`. Both need the checkbox (`Bekräfta att du har sparat koden.`), because the old code stopped working when the new one was made. `Ladda ner kodfil` makes a text file in page memory and hands it to the browser's download; the page keeps no copy. With a personnummer the block stays, read-only with `lock`: `Ditt NortFox ID har ett personnummer, och då gäller ingen återställningskod.` There is no recovery with BankID. Operation: `createRecoveryCode`.
+- **Kopplade konton.** `Ett kopplat konto kan logga in i stället för lösenordet. Att koppla kräver ditt lösenord.` One row per provider the install has: the brand's logo on a white tile (Google, Microsoft, Apple; [login.md](login.md#2-brand-buttons-and-qr-codes)) or `key-round` for another provider, the name, `Kopplat till {konto}` or `Inte kopplat`, where {konto} is the account's label: its e-mail address, else its user name, else its id at the provider, and `Koppla` or `Koppla bort`. BankID has no row; it comes from the personnummer and the first BankID login.
   - `Koppla` calls `startOidcLink` and sends the browser to the provider, which returns to the link page below.
   - `Koppla bort` opens the verification dialog (password, or BankID in a BankID session) and calls `unlinkOidc`: `Google-kontot är bortkopplat.`
   - One provider account links to one NortFox ID, and a NortFox ID has one link per provider.
 
 ### The link page (`/me/oidc/<provider>/callback`)
 
-A standalone page like those in [login.md](login.md), in the person's session.
-- Heading `Koppla Google-kontot`, who is signed in, `Google har bekräftat kontot {e-post}. Ange ditt lösenord för att koppla det till ditt NortFox ID.`
+A standalone page like those in [login.md](login.md), in the person's session. It never shows a value from its own address (`code`, `state`, `error`, `error_description`): anyone can craft such a link.
+- Heading `Koppla Google-kontot`, who is signed in, `Ange ditt lösenord för att koppla ditt Google-konto till ditt NortFox ID.` Before the call the page names only the provider.
 - `Lösenord`, then `Avbryt` (back to Säkerhet) and `Koppla` (primary). The password is needed even in a BankID session.
-- Success returns to Säkerhet with `Google-kontot är kopplat.` `verification-failed` on the field. A refused link request: its server text, with `Tillbaka till Hantera NortFox ID`.
+- `linkOidc` takes the code, the state and the password together; it checks the password first, then exchanges the code, keeps the account's label and answers 204. Success returns to Kopplade konton with the row linked and its label, and the notice `Google-kontot {konto} är kopplat.` from getMe's linked accounts.
+- `verification-failed` on the field. A refused link request: its server text, with `Börja om` back to Kopplade konton.
+- An `error` from the provider, or a visit with no `code`, `state` or `error`: one fixed text, `Kopplingen kunde inte slutföras. Börja om från Hantera NortFox ID.`, no password field, no `linkOidc`, and `Börja om`.
 - Operation: `linkOidc`.
 
 ## 3. Kontoaktivitet
 
 `De 100 senaste händelserna för ditt NortFox ID, i alla företag. Nyast först.` A table with `Tid`, `Händelse`, `Detaljer`; under 768 px each event stacks its three cells.
 
-- **A sign-in** reads `Inloggning via NortFox ID`, with its outcome as a badge, `Lyckades` (ok) or `Misslyckades` (destructive), and the facts `Identifiering` (for example `Lösenord och kod`, `BankID`, `Google`), `Personnummer` (BankID only), `Applikation` (`Webb`, or the AI client's name) and `IP-adress`.
+- **A sign-in** reads `Inloggning via NortFox ID`, with its outcome as a badge, `Lyckades` (ok) or `Misslyckades` (destructive), and the facts `Identifiering` (`Lösenord`, `BankID`, or the provider's name with the account's label, `Google, karin.ek@example.com`), `Andra steget` (`Kod från appen`, `Känd enhet` or `Inget`), `Applikation` and `IP-adress`. The event holds no personnummer, so the list shows none.
+- **Applikation** is `Webb` for the web app only. For an AI client it is `MCP-klient` followed by the client's name in quotes, `MCP-klient ”Räkenskapsassistenten”`, with the name isolated (`<bdi>`), so a client named `Webb` never reads like the web app and no character in a name can reorder the text around it. The same holds in every event that names a client: sign-ins, `consent-given`, `consent-revoked`, `mcp-token-revoked` and `refresh-token-reused`.
+- **`oidc-linked` and `oidc-unlinked`** show `Konto` (the provider's name with the account's label) and `IP-adress`.
 - **A lock** names its step and when it ends: `Steg: Kod från appen`, `Spärren upphörde 2026-11-28 11:17`.
 - **Empty:** `Inga händelser ännu.`
 - Operation: `listMyActivity`.
@@ -99,7 +111,7 @@ A standalone page like those in [login.md](login.md), in the person's session.
 ## 4. Data och integritet
 
 - `Radera ditt NortFox ID`: `Du lämnar alla företag. Dina API-nycklar och programs åtkomst återkallas, och dina inloggnings- och profiluppgifter raderas direkt. Ditt namn finns kvar i historiken, eftersom det är du som har gjort de registreringarna.` and the outline button `Radera NortFox ID`.
-- The dialog `Radera NortFox ID`: `Ditt NortFox ID raderas direkt och går inte att återställa. Du lämnar alla företag och loggas ut.`, the required checkbox `Jag förstår att mitt NortFox ID raderas och att det inte går att ångra.`, the verification (password, or BankID in a BankID session), `Avbryt` and the destructive `Radera NortFox ID`, the only destructive button.
+- The dialog `Radera NortFox ID`: `Ditt NortFox ID raderas direkt och går inte att återställa. Du lämnar alla företag och loggas ut.`, the verification (password, or BankID in a BankID session), `Avbryt` and the destructive `Radera NortFox ID`. That button is the confirmation and the only destructive button: nothing is deleted, and no BankID order starts, before it is pressed. It sends `deleteMe` with `confirmation: true`, or with BankID chosen it starts the order.
 - Refusals in the dialog: `last-system-administrator` names the company (`Du är den sista systemadministratören i Bergström Konsult AB. Utse en till innan du raderar ditt NortFox ID.`); `identity-has-memberships`; `verification-failed`.
 - Success ends every session and shows the login page.
 - Operation: `deleteMe` (`confirmation: true` and the verification).
@@ -127,8 +139,8 @@ NortFox's own where the reference's behaviour is not known: changing the passwor
 ## Open points
 
 - Saving these values offline: the page needs a connection for every change, so its buttons show `Kräver anslutning` while offline.
-- Not in the API yet (2g adds them; this spec shows the intended state): the waiting e-mail address after a reload, the list of linked accounts, the session's sign-in method, whether a recovery code exists, whether BankID is turned on, and the error code for a refused link request.
+- The waiting e-mail address after a reload, the linked accounts with their labels, and the session's sign-in method come from plan slice 2c's part 7; 2g is screens only.
 
 ## Provisional words
 
-`Spara`, `Verifiera din inloggning`, `Verifiera`, `Verifiera med BankID`, `Den här ändringen kräver ditt lösenord.`, `Lägg till personnummer`, `Ett personnummer kan inte ändras.`, `Nuvarande lösenord`, both two-step options, `Autentiseringsapp`, `Byt autentiseringsapp`, `Kopplade konton`, `Koppla`, `Koppla bort`, `Tid`, `Händelse`, `Detaljer`, `Lyckades`, `Misslyckades`, every event word above, `Radera NortFox ID`, the text of Om NortFox ID, and every notice written here.
+`Spara`, `Verifiera din inloggning`, `Verifiera`, `Verifiera med BankID`, `Den här ändringen kräver ditt lösenord.`, `Lägg till personnummer`, `Ett personnummer kan inte ändras.`, `Nuvarande lösenord`, both two-step options, `Autentiseringsapp`, `Byt autentiseringsapp`, `Kopplade konton`, `Koppla`, `Koppla bort`, `Tid`, `Händelse`, `Detaljer`, `Lyckades`, `Misslyckades`, every event word above, `Radera NortFox ID`, `Använd lösenord i stället`, `Du verifierar med BankID när du väljer Verifiera.`, `Väntar på BankID.`, `BankID-verifieringen avbröts eller misslyckades. Försök igen eller använd lösenord.`, `Tillbaka till Välj företag`, `Andra steget`, `Kod från appen`, `Känd enhet`, `Inget`, `MCP-klient`, `Börja om`, `Kopplingen kunde inte slutföras. Börja om från Hantera NortFox ID.`, the text of Om NortFox ID, and every notice written here.

@@ -17,7 +17,7 @@ Pages: `/login` (with BankID), `/companies`, `/oauth/authorize`, `/invitations/<
   | under 600 px (360 designed) | full width | 16 px | none, the page is the card |
   | 600 px and up (768, 1280 designed) | 400 px; consent 520 px; company picker 640 px | 24 px, 40 px above the word mark | `--card`, 1 px `--border`, `--radius-xl`, 32 px padding |
 
-  No page scrolls sideways. Fields, sign-in buttons and form buttons are 40 px tall on these pages, wider than `--control-h`, so every sign-in button matches the brand buttons.
+  No page scrolls sideways. Fields, sign-in buttons and form buttons are 40 px tall on these pages, taller than `--control-h`, so every sign-in button matches the brand buttons.
 - **One primary per view.** On the login page it is `Logga in`. Buttons sit at full width in a column; a pair (`Tillbaka` and `Verifiera`, `Avböj` and `Godkänn`) sits side by side right-aligned from 600 px, stacked at full width under it, in Tab order.
 - **Failures** (rules.md section 5):
   - A refusal with a field pointer shows on its field. A refusal without one shows as one message at the top of the card (`--destructive-tint`, `circle-alert`), and focus moves to it.
@@ -42,10 +42,10 @@ All four share one size and one weight: 40 px tall, full column width, 14/20 px 
 | BankID | `Logga in med BankID` | `#FFFFFF` | 1 px `#747775` | `#1F1F1F` | BankID logo, original blue `#183E4F`, 20 px tall |
 | Google | `Logga in med Google` | `#FFFFFF` | 1 px `#747775` | `#1F1F1F` | the standard full-colour G, 20 px, 12 px before it, 10 px after |
 | Microsoft | `Logga in med Microsoft` | `#FFFFFF` | 1 px `#8C8C8C` | `#5E5E5E` | the four squares, 19 × 19 px: `#F25022`, `#7FBA00`, `#00A4EF`, `#FFB900` |
-| Apple | `Logga in med Apple` | `#FFFFFF` | 1 px `#000000` | `#000000` | Apple's logo artwork, black, at the button's inner height (38 px) |
+| Apple | `Logga in med Apple` | `#FFFFFF` | 1 px `#000000` in light mode, none in dark mode | `#000000` | Apple's logo artwork, black, at the button's inner height (38 px) |
 | Any other provider (`kind: oidc`) | `Logga in med {name}` | `--background` | 1 px `--border` | `--foreground` | Lucide `key-round`, no logo |
 
-- **Light and dark mode.** The same white buttons in both. Apple allows only its white style on dark backgrounds, and Google and Microsoft would be weaker than Apple in their dark themes, so all four use their light style everywhere. The plain provider button follows the tokens.
+- **Light and dark mode.** White buttons in both. Apple allows only its white style on dark backgrounds, and Google and Microsoft would be weaker than Apple in their dark themes, so all four use their light style everywhere. Apple's button is its white style with an outline in light mode and its plain white style, without the outline, in dark mode. The plain provider button follows the tokens.
 - **Logo files.** Each brand's own file, unchanged, served by the install: BankID's masterbrand v2 logo (SVG), Google's G from its sign-in assets (SVG), Microsoft's symbol (SVG, 21 × 21 with the 19 px squares), Apple's left-aligned logo artwork for custom buttons (black, sized to the button). Whether NortFox may ship each file is checked against its brand's terms before plan slice 2d builds the login page.
 - **No provider code.** No provider script, button-image service or font is loaded. Each button is NortFox's own, built to these rules.
 - **BankID before plan slice 2f.** The button ships first without the logo: the label `Logga in med BankID` and an empty logo place of the same size, so the button does not change when 2f adds the file.
@@ -62,7 +62,7 @@ BankID's animated QR code and the authenticator app's QR code: black on white, a
 | Rule 2 (semantic tokens only) against fixed brand colours and black-on-white QR codes | The exception above |
 | Google asks for Google Sans, Microsoft for Segoe UI 15 px weight 600; Apple wants its title at 43% of the button height (17 px at 40 px) | The page's own font at 14/20 px weight 500 for all four, so none is weaker or stronger than another. Neither font is shipped |
 | Google's assets are 40 px tall, Microsoft's 41 px; NortFox controls are 32 px | 40 px for all sign-in buttons and the fields beside them |
-| Google and Microsoft have dark themes; Apple allows only white on dark | Light styles in both modes |
+| Google and Microsoft have dark themes; Apple allows only white on dark | Light styles in both modes; Apple drops its outline in dark mode |
 | BankID forbids the logo inside another graphic element, yet its own UI examples put it in a button | The original blue logo on a plain white button with a thin border, like the three others |
 | BankID asks its logo to stand side by side with other logos at the same size | All logos at one size, at the same x position, in a column of equal buttons. A row of four would need labels like `Google` alone, which Google and Apple forbid |
 | Apple asks that nobody has to scroll to see its button | The buttons come before the password form, so at 360 × 640 all four are in view |
@@ -107,7 +107,7 @@ Built in plan slice 2f. `Logga in med BankID` replaces the card's content with t
 
 **Two ways.** On a computer (600 px and up) the QR code comes first, with the link `Öppna BankID på den här enheten`. On a phone, this device comes first, with the link `Använd BankID på en annan enhet`. The link switches way and starts a new order.
 
-**The QR code** (section 2): 200 px, a button that opens it full screen (`QR-kod för BankID. Tryck för att visa den i helskärm.`); the full-screen view has `Stäng` and Esc. It changes every second. Under it the time left, `Tid kvar 0:45` (not read aloud), and when 30 seconds remain `Förläng tiden`. The times are set in 2f.
+**The QR code** (section 2): 200 px, a button that opens it full screen (`QR-kod för BankID. Tryck för att visa den i helskärm.`); the full-screen view has `Stäng` and Esc. It changes every second. Under it the time left, `Tid kvar 0:45`, which is not read aloud. When 30 seconds remain, `Förläng tiden` appears, next in the Tab order after the QR code's button, and a polite live region of its own (apart from the status line) says once `30 sekunder kvar. Välj Förläng tiden för att få mer tid.` Focus does not move. The times are set in 2f. The same warning holds in the verification dialog of [profile.md](profile.md#the-verification-dialog) when 2f adds the countdown there.
 
 **On this device:** a phone icon and the status line; the page opens the BankID app.
 
@@ -139,7 +139,7 @@ After RFA3, RFA17 and RFA22, and when the time has run out (`Tiden för QR-koden
 
 After every login, as a page of its own, without the frame. Also opened from the switcher's `Alla företag`.
 
-- Heading `Välj företag`, then who is signed in with `Logga ut från NortFox`.
+- Heading `Välj företag`, then who is signed in with `Hantera NortFox ID` and `Logga ut från NortFox`, in every state of the page, the no-company state included. `Hantera NortFox ID` is added in plan slice 2g; 2d leaves it out.
 - `Sök namn eller organisationsnummer`: focus starts here. Matches the number with or without the hyphen. Down moves to the first row.
 - **Senaste:** the last three companies. Hidden while a search runs.
 - **Alla företag:** the full list, loading more as the page scrolls. The heading row carries the count, `Visar 40 av 312 företag.`, which changes as rows load (`role="status"`). `Hämtar fler företag.` while loading.
@@ -147,7 +147,7 @@ After every login, as a page of its own, without the frame. Also opened from the
 - **Keyboard.** The rows are one Tab stop (roving): Up and Down move, Enter chooses. The row's menu button follows its row in the Tab order. Esc closes the menu and returns focus to its button.
 - **Choosing** a row calls `selectCompany` and lands on Startsida. `company-not-available` shows under the row (`Du har inte längre tillgång till företaget.`) and the row stays.
 - **Leaving.** Success removes the row from both lists and confirms `Du är bortkopplad från {företag}.` `last-system-administrator` shows the you-may-not look under the row with the server's text, and the row stays. Leaving the company the session is in ends the session, and the login page shows.
-- **No company:** `Ditt NortFox ID har inte tillgång till något företag ännu.` and no next step. **No hits:** `Inget företag matchar ”{text}”.`
+- **No company:** `Ditt NortFox ID har inte tillgång till något företag ännu.` The only ways on are `Hantera NortFox ID` (from 2g) and `Logga ut från NortFox`. **No hits:** `Inget företag matchar ”{text}”.`
 
 ## 6. The consent page for AI clients (`/oauth/authorize?request=<id>`)
 
@@ -272,4 +272,4 @@ For a signed-out person whose NortFox ID has no personnummer, to change the pers
 
 ## Provisional words
 
-Working words, to replace when a source gives better ones: `E-post eller personnummer`, `Lösenord` (as a label), `eller`, `Kod`, `Tillbaka` (step 2), `Logga in med BankID`, `Öppna BankID på den här enheten`, `Använd BankID på en annan enhet`, `Förläng tiden`, `Tid kvar`, `Verifiera med lösenord`, `Verifiera` (BankID step), `Avbryt` (BankID), `Logga in med {name}`, `Logga in med Google`, `Logga in med Microsoft`, `Välj företag`, `Visar 40 av 312 företag.`, `Hämtar fler företag.`, `Ge ett program åtkomst`, `Programmet ber om åtkomst till`, the scope labels, `Avböj`, `Godkänn`, `Välj ett företag.`, `Inbjudan till {företag}`, `Hur vill du gå med?`, `Namn`, `Skapa NortFox ID`, `Kolla din e-post`, `Skicka`, `Använd återställningskod`, `Återställningskod`, `Fortsätt`, every notice and refusal text written here that is not the server's.
+Working words, to replace when a source gives better ones: `E-post eller personnummer`, `Lösenord` (as a label), `eller`, `Kod`, `Tillbaka` (step 2), `Logga in med BankID`, `Öppna BankID på den här enheten`, `Använd BankID på en annan enhet`, `Förläng tiden`, `Tid kvar`, `Verifiera med lösenord`, `Verifiera` (BankID step), `Avbryt` (BankID), `Logga in med {name}`, `Logga in med Google`, `Logga in med Microsoft`, `Välj företag`, `Visar 40 av 312 företag.`, `Hämtar fler företag.`, `Ge ett program åtkomst`, `Programmet ber om åtkomst till`, the scope labels, `Avböj`, `Godkänn`, `Välj ett företag.`, `Inbjudan till {företag}`, `Hur vill du gå med?`, `Namn`, `Skapa NortFox ID`, `Kolla din e-post`, `Skicka`, `30 sekunder kvar. Välj Förläng tiden för att få mer tid.`, `Använd återställningskod`, `Återställningskod`, `Fortsätt`, every notice and refusal text written here that is not the server's.

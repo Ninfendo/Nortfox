@@ -64,6 +64,7 @@ Appearance is a set of values. Never CSS.
   "density": "compact",     // compact (32 px rows) | standard (40 px)
   "rowTint": "action",      // off | action (warning and destructive rows) | all
   "numberFormat": "browser", // browser | space-comma | comma-point. The person's own: no company layer, no lock
+  "singleKeyShortcuts": true, // person only: one-key shortcuts on or off, set in the Kortkommandon dialog
   "primaryFg": "auto",      // builder only: auto | light | dark
   "custom": { "h": 250, "l": 0.55 }  // builder only, with accent "custom"
 }
