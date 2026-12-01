@@ -250,7 +250,7 @@ describe("invitations", () => {
       expect(server.mail.messages).toHaveLength(mails);
     });
 
-    it("refuses an address that a member has only as the work e-mail, in any letter case", async () => {
+    it("refuses an address that a member has only as the work e-mail, and the member's identity address that is no longer the work e-mail, in any letter case", async () => {
       const member = await newMember(server, { app, owner }, company);
       expect((await calls.updateUser(server, company.session, member.id, { workEmail: "berit.arbete@example.com" })).status).toBe(200);
       const mails = server.mail.messages.length;
@@ -258,6 +258,13 @@ describe("invitations", () => {
         code: "already-member",
         pointer: "/email",
       });
+      // Only the member's identity holds the address now: no work e-mail and no open invitation does.
+      for (const email of [member.person.email, member.person.email.toUpperCase()]) {
+        expect(await jsonOf<ProblemBody>(await calls.inviteUser(server, company.session, { name: "Berit Arbete", email }), 422)).toMatchObject({
+          code: "already-member",
+          pointer: "/email",
+        });
+      }
       expect(server.mail.messages).toHaveLength(mails);
     });
 
