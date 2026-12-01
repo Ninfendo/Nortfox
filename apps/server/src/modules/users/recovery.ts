@@ -59,7 +59,7 @@ import { readMe } from "./identity.ts";
 import { CODE_FAILED, checkPassword, whileActive } from "./verification.ts";
 
 /** The random bytes of a recovery code: 128 bits. */
-const RECOVERY_CODE_BYTES = 16;
+export const RECOVERY_CODE_BYTES = 16;
 
 /** The characters of a group, as a recovery code is shown. */
 const GROUP = 4;

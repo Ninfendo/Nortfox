@@ -190,7 +190,7 @@ export const updateMe = defineOperation({
     "Every field but the language needs a verification, the person's password, in verification: without one the change gets 422 verification-required, and nothing changes. " +
     "The language alone needs none, and holds at once. " +
     "A new personal e-mail address takes effect only with the code that is sent to it, which confirmPersonalEmail takes within 20 minutes; until then the answer gives it in emailChange. " +
-    "Whether another identity has the address is told only then. With no mail set up for the install, a new address gets 422 mail-not-configured, and nothing changes. " +
+    "Whether another identity has the address is told only then. With no mail set up for the install, a call with email gets 422 mail-not-configured, also with the person's own address, and nothing changes. " +
     SESSION_ONLY,
   body: z.strictObject({
     name: z.string().min(1).max(200).check(noNul(), wellFormed(), singleLine()).optional().meta({ description: "The person's name, on one line." }),
