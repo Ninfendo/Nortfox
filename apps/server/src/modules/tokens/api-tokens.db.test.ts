@@ -230,6 +230,8 @@ describe("an API token", () => {
       consentOf: () => Promise.reject(new Error("No such operation takes a consent.")),
       emailCodeOf: (person) => openEmailChange(server, alfa.session, person.password, "alva.ny.adress@example.com"),
       totpCodeOf: async (person) => codeAt(server, await enrolNewTotp(server, alfa.session, person.password)),
+      resetToken: () => Promise.reject(new Error("No such operation takes a password reset link.")),
+      recoveryCode: () => Promise.reject(new Error("No such operation takes a recovery code.")),
     };
 
     it("covers every operation that serves or needs a browser session", () => {
@@ -249,6 +251,7 @@ describe("an API token", () => {
         "enrolTotp",
         "confirmTotp",
         "updateTwoStep",
+        "createRecoveryCode",
       ]);
     });
 

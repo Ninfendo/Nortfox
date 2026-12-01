@@ -81,7 +81,7 @@ export type {
   Shape,
   SuccessStatus,
 } from "./operation.ts";
-export { PasswordSignIn, SetupResult, completeSetup, loginWithPassword, logout, verifyTotp } from "./operations/auth.ts";
+export { PasswordSignIn, SetupResult, completeSetup, loginWithPassword, logout, requestPasswordReset, resetPassword, useRecoveryCode, verifyTotp } from "./operations/auth.ts";
 export { Invitation, InvitationAcceptance, acceptInvitation, getInvitation } from "./operations/invitations.ts";
 export {
   Company,
@@ -112,6 +112,7 @@ export {
   LANGUAGES,
   Me,
   Profile,
+  RecoveryCode,
   TWO_STEP_CHOICES,
   TotpEnrolment,
   User,
@@ -120,6 +121,7 @@ export {
   changePassword,
   confirmPersonalEmail,
   confirmTotp,
+  createRecoveryCode,
   enrolTotp,
   getMe,
   updateMe,

@@ -129,6 +129,7 @@ describe("no actor", () => {
       "enrolTotp",
       "confirmTotp",
       "updateTwoStep",
+      "createRecoveryCode",
       "testBookVoucher",
       "testListAccounts",
     ]);
@@ -190,6 +191,7 @@ describe("no actor", () => {
       ...writeLabels("/v1/me/totp"),
       ...writeLabels("/v1/me/totp/confirm"),
       ...writeLabels("/v1/me/two-step", "PUT"),
+      ...writeLabels("/v1/me/recovery-code"),
       ...writeLabels("/v1/test-vouchers"),
     ]);
   });
@@ -359,6 +361,7 @@ describe("no actor by MCP", () => {
       "enrolTotp",
       "confirmTotp",
       "updateTwoStep",
+      "createRecoveryCode",
       "testBookVoucher",
       "testListAccounts",
     ]);

@@ -14,7 +14,7 @@ describe("REGISTRY", () => {
     expect(registryProblems(REGISTRY, Object.keys(PERMISSIONS))).toEqual([]);
   });
 
-  it("holds getHealth and getCompany, the browser's sign-in, the person's own operations, the companies, the catalogue, the users and their programs, the invitations, the API tokens, the MCP login's step, the consents and the changes of the person's own login data", () => {
+  it("holds getHealth and getCompany, the browser's sign-in, the person's own operations, the companies, the catalogue, the users and their programs, the invitations, the API tokens, the MCP login's step, the consents, the changes of the person's own login data, the recovery code and the password reset", () => {
     expect(
       REGISTRY.map((entry) => {
         const { permission, assistant, writes, list, session, company, personalOutput } = entry["x-nortfox"];
@@ -199,6 +199,10 @@ describe("REGISTRY", () => {
       ["enrolTotp", "POST /v1/me/totp", "signed-in", { assistant: false, writes: true, list: false, session: "only", company: "none", personalOutput: [] }],
       ["confirmTotp", "POST /v1/me/totp/confirm", "signed-in", { assistant: false, writes: true, list: false, session: "only", company: "none", personalOutput: [] }],
       ["updateTwoStep", "PUT /v1/me/two-step", "signed-in", { assistant: false, writes: true, list: false, session: "only", company: "none", personalOutput: [] }],
+      ["createRecoveryCode", "POST /v1/me/recovery-code", "signed-in", { assistant: false, writes: true, list: false, session: "only", company: "none", personalOutput: [] }],
+      ["useRecoveryCode", "POST /v1/auth/recovery", "none", { assistant: false, writes: true, list: false, session: "flow", company: "none", personalOutput: [] }],
+      ["requestPasswordReset", "POST /v1/auth/password/forgot", "none", { assistant: false, writes: true, list: false, session: "flow", company: "none", personalOutput: [] }],
+      ["resetPassword", "POST /v1/auth/password/reset", "none", { assistant: false, writes: true, list: false, session: "flow", company: "none", personalOutput: [] }],
     ]);
   });
 
@@ -264,6 +268,10 @@ describe("REGISTRY", () => {
       enrolTotp: "Makes a new TOTP secret for you. It needs a browser session, so this tool refuses a call that comes with a token.",
       confirmTotp: "Confirms your new TOTP secret with a code of it. It needs a browser session, so this tool refuses a call that comes with a token.",
       updateTwoStep: "Changes how often a password sign-in asks you for a TOTP code. It needs a browser session, so this tool refuses a call that comes with a token.",
+      createRecoveryCode: "Makes a recovery code for you. It needs a browser session, so this tool refuses a call that comes with a token.",
+      useRecoveryCode: "Changes a signed-out person's e-mail address or mobile number with their recovery code. It serves the browser's sign-in, so this tool refuses every call.",
+      requestPasswordReset: "Sends a password reset link to a person's e-mail address. It serves the browser's sign-in, so this tool refuses every call.",
+      resetPassword: "Sets a new password with a password reset link. It serves the browser's sign-in, so this tool refuses every call.",
     });
   });
 
@@ -344,6 +352,10 @@ describe("REGISTRY", () => {
       enrolTotp: { scope: null, session: "only", secretOutput: ["/otpauthUri"] },
       confirmTotp: { scope: null, session: "only", secretOutput: [] },
       updateTwoStep: { scope: null, session: "only", secretOutput: [] },
+      createRecoveryCode: { scope: null, session: "only", secretOutput: ["/code"] },
+      useRecoveryCode: { scope: null, session: "flow", secretOutput: [] },
+      requestPasswordReset: { scope: null, session: "flow", secretOutput: [] },
+      resetPassword: { scope: null, session: "flow", secretOutput: [] },
     });
   });
 

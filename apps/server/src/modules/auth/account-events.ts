@@ -22,6 +22,14 @@
 //   or of the identity's own cap across its two forms.
 // - verification-locked: until, when the verification of a change of login
 //   data opens again, after 100 wrong passwords or codes in an hour.
+// - recovery-locked: until, when the recovery code of the identity's e-mail
+//   address opens again, after 100 failures in an hour. It is written after
+//   the answer, as a failed sign-in is.
+// - recovery-code-made and recovery-code-used, each with ipAddress when the
+//   server knows it: a recovery code is used with the change it made, the
+//   mobile number or the e-mail address, beside it.
+// - password-reset, with ipAddress when the server knows it: a reset link
+//   set a new password.
 // - password-changed, email-changed, mobile-changed, totp-changed and
 //   two-step-changed (with twoStep, the new choice), and
 //   personal-identity-number-added: the person changed their login data,
@@ -49,6 +57,10 @@ export type AccountEventKind =
   | "sign-in"
   | "sign-in-locked"
   | "verification-locked"
+  | "recovery-locked"
+  | "recovery-code-made"
+  | "recovery-code-used"
+  | "password-reset"
   | "password-changed"
   | "email-changed"
   | "mobile-changed"

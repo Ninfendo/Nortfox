@@ -8,6 +8,10 @@
 // The code mail of a new personal e-mail address names the person, gives
 // the code on a line of its own, and says that it works for 20 minutes
 // (issue 12, The login identity 8); it goes to the new address alone.
+// The reset mail of "Glömt ditt lösenord?" names the person, gives the
+// link after "Återställ lösenord", the heading of the page it opens, and
+// says that the link works for 20 minutes and once (open point 16); it goes
+// to the identity's own address.
 // A mail is plain text, so each link stands on a line of its own after its
 // words. Each name it holds stands on one line too: the API takes no name
 // with a line break or another control character, and the text puts a space
@@ -102,6 +106,50 @@ export function emailCodeMail(mail: EmailCodeMail): MailMessage {
       `Koden gäller i ${String(EMAIL_CODE_MINUTES)} minuter.`,
       "",
       "Har du inte bett om att byta e-postadress kan du bortse från det här meddelandet. Ingenting ändras utan koden.",
+    ].join("\n"),
+  };
+}
+
+/** The path of the web app's page that sets a new password with a reset link, which slice 2d serves: the link's token after it. */
+export const RESET_PAGE = "/password-reset/";
+
+/** The link text of a reset mail: the heading of the page it opens. */
+export const RESET_PASSWORD = "Återställ lösenord";
+
+/** How long a password reset link works, in minutes (open point 16). */
+export const RESET_LINK_MINUTES = 20;
+
+/** What the reset mail of a forgotten password says. */
+export interface ResetMail {
+  /** Where it goes: the identity's e-mail address, as the identity has it. */
+  readonly to: string;
+  /** The person's name. */
+  readonly name: string;
+  /** The link: the page that sets a new password, on the install's own origin. */
+  readonly link: string;
+}
+
+/** The link of the page that sets a new password, on the install's own origin. */
+export function resetLink(publicOrigin: string, token: string): string {
+  return `${publicOrigin}${RESET_PAGE}${token}`;
+}
+
+/** The reset mail of "Glömt ditt lösenord?". */
+export function resetMail(mail: ResetMail): MailMessage {
+  return {
+    to: mail.to,
+    subject: "Återställ ditt lösenord för NortFox",
+    text: [
+      `Hej ${oneLine(mail.name)}!`,
+      "",
+      "Någon har valt Glömt ditt lösenord? för ditt NortFox ID. Med länken väljer du ett nytt lösenord.",
+      "",
+      `${RESET_PASSWORD}:`,
+      mail.link,
+      "",
+      `Länken gäller i ${String(RESET_LINK_MINUTES)} minuter och fungerar en gång. Det nya lösenordet loggar ut dig överallt.`,
+      "",
+      "Har du inte bett om ett nytt lösenord kan du bortse från det här meddelandet. Ingenting ändras utan länken.",
     ].join("\n"),
   };
 }

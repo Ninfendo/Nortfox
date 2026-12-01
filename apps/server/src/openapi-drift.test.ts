@@ -172,6 +172,10 @@ describe("the credentials in the API description", () => {
       enrolTotp: [{ sessionCookie: [] }],
       confirmTotp: [{ sessionCookie: [] }],
       updateTwoStep: [{ sessionCookie: [] }],
+      createRecoveryCode: [{ sessionCookie: [] }],
+      useRecoveryCode: undefined,
+      requestPasswordReset: undefined,
+      resetPassword: undefined,
     });
   });
 

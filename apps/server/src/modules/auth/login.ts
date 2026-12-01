@@ -76,7 +76,7 @@ import {
 import { CHALLENGE_LIFETIME_MS, PASSWORD_FAILED, deviceHashOf, knownDevice, openSession } from "./sign-in.ts";
 
 /** An identity's login, as access.find_login gives it. */
-interface Login {
+export interface Login {
   readonly identityId: string;
   readonly twoStep: "new_device_90_days" | "every_login";
   readonly passwordHash: string | undefined;
@@ -89,7 +89,7 @@ type LoginRow = { readonly form: string } & (
 );
 
 /** What the lookup found: the login, or undefined when the identifier names none, and the form that the database matches on. */
-interface Found {
+export interface Found {
   readonly login: Login | undefined;
   readonly form: string;
 }
@@ -98,9 +98,10 @@ interface Found {
  * The login of an identifier and its form, in one statement that gives one
  * row for every identifier, so a known and an unknown one cost the same. A
  * deleted identity holds no e-mail address and no personnummer, so no
- * identifier finds it.
+ * identifier finds it. A recovery code's use looks its identifier up the
+ * same way (modules/users/recovery.ts).
  */
-async function findLogin(tx: Queryable, identifier: string): Promise<Found> {
+export async function findLogin(tx: Queryable, identifier: string): Promise<Found> {
   const found = await tx.query<LoginRow>(
     "SELECT f.identity_id, f.two_step, f.password_hash, access.identifier_form($1) AS form FROM (SELECT) AS one LEFT JOIN access.find_login($1) AS f ON true",
     [identifier],

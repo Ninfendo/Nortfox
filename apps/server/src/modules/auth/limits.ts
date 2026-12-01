@@ -21,6 +21,10 @@
 // - The verification of a change of login data counts the person's wrong
 //   passwords and codes per identity, with the delays and the cap of the
 //   password step, so a stolen session cannot guess without limit.
+// - A recovery code counts its failures per identifier form, as the
+//   password step does, with its delays and its cap, the same for a known
+//   and an unknown identifier. An identity that may use a recovery code has
+//   no personnummer, so its e-mail address is its one form.
 // - The TOTP step counts wrong codes per identity in a window of 15 minutes.
 //   The tenth locks the step for 15 minutes.
 //
@@ -132,8 +136,8 @@ export function totpLockEnd(at: Date): Date {
   return new Date(at.getTime() + TOTP_LOCK_MS);
 }
 
-/** The kinds of guess the server counts: a sign-in's password and TOTP code, and the verification of a change of login data. */
-export type AttemptKind = "password" | "totp" | "verification";
+/** The kinds of guess the server counts: a sign-in's password and TOTP code, the verification of a change of login data, and a recovery code. */
+export type AttemptKind = "password" | "totp" | "verification" | "recovery";
 
 interface CounterRow {
   readonly failures: number;
@@ -160,10 +164,18 @@ export interface Counted {
  * checked, and gives the counter just before the count and after it.
  * Parallel calls count one after another under the counter's row lock, so
  * each sees the counts before its own. The caller rolls the count back when
- * the rules refuse the attempt.
+ * the rules refuse the attempt. A counter of an identifier form keeps the
+ * identity that the form names, `person`, so the identity's deletion erases
+ * it.
  */
-export async function countFailure(tx: Queryable, subject: string, kind: AttemptKind, spanMs: number, at: Date): Promise<Counted> {
-  const found = await tx.query<CountRow>("SELECT * FROM access.count_failure($1, $2, $3::interval, $4)", [subject, kind, `${String(spanMs)} milliseconds`, at]);
+export async function countFailure(tx: Queryable, subject: string, kind: AttemptKind, spanMs: number, at: Date, person?: string): Promise<Counted> {
+  const found = await tx.query<CountRow>("SELECT * FROM access.count_failure($1, $2, $3::interval, $4, $5)", [
+    subject,
+    kind,
+    `${String(spanMs)} milliseconds`,
+    at,
+    person ?? null,
+  ]);
   // The function always gives the counter it counted in.
   return countedOf((found.rows as [CountRow])[0]);
 }

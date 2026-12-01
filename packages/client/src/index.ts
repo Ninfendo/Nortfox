@@ -31,6 +31,7 @@ export type {
   ProgramDefinition,
   ProgramGrant,
   RecentCompanies,
+  RecoveryCode,
   RoleDefinition,
   Session,
   SetupResult,

@@ -652,6 +652,16 @@ export interface RecentCompanies {
 }
 
 /**
+ * A new recovery code, Återställning: with it the person changes the e-mail address or the mobile number while signed out.
+ */
+export interface RecoveryCode {
+  /**
+   * The recovery code: 128 random bits, as 26 characters of base32 in groups of four. No answer gives it again, so keep it where you can find it.
+   */
+  readonly code: string;
+}
+
+/**
  * A Rapporter or Register/Övrigt right of the catalogue, by its key, such as reports.vat (Momsrapport) or register.sie-export (Sie-export). A right of a program's own group, such as vouchers.view, is not one.
  */
 export type RightKey = "reports.balance-sheet" | "reports.deleted-vouchers" | "reports.general-ledger" | "reports.opening-balance" | "reports.account-analysis" | "reports.liquidity" | "reports.vat" | "reports.accruals" | "reports.periodic-summary" | "reports.project-accounting" | "reports.budget" | "reports.income-statement" | "reports.income-statement-12-months" | "reports.income-statement-advanced" | "reports.system-documentation" | "reports.voucher-list" | "reports.show-struck-rows" | "reports.processing-history" | "reports.supplier-invoices" | "reports.supplier-statistics" | "reports.supplier-ledger" | "reports.supplier-due-list" | "register.suppliers" | "register.chart-of-accounts" | "register.cost-centres" | "register.projects" | "register.sie-export" | "register.sie-import" | "register.export-files" | "register.anonymise-fiscal-year" | "register.removed-users" | "register.delete-processing-history";
@@ -890,6 +900,89 @@ export interface Operations {
     },
     options?: CallOptions,
   ): Promise<PasswordSignIn>;
+
+  /**
+   * Ask for a password reset link
+   *
+   * Glömt ditt lösenord?: sends a link that sets a new password to the person's e-mail address. It answers 202 at once, the same for an address that no identity has, and does its work after the answer, so neither the answer nor its time tells whether an identity has the address. The link works once, for 20 minutes, with resetPassword. With no mail set up for the install, no link goes out.
+   *
+   * `POST /v1/auth/password/forgot`
+   *
+   * Needs no actor: anyone may call it, before signing in.
+   *
+   * Serves the browser's session: its MCP tool refuses every call.
+   */
+  requestPasswordReset(
+    input: {
+      /**
+       * The person's e-mail address, in any letter case.
+       */
+      readonly email: string;
+    },
+    options?: CallOptions,
+  ): Promise<void>;
+
+  /**
+   * Choose a new password with a reset link
+   *
+   * Sets a new password of 12 to 1024 characters with the token of the link that requestPasswordReset sent. The link works once, for 20 minutes: one that is unknown, used or past its end gets 422 reset-link-invalid. The new password ends every session of the person, and forgets every known device, so the next sign-in on each device asks for a TOTP code.
+   *
+   * `POST /v1/auth/password/reset`
+   *
+   * Needs no actor: anyone may call it, before signing in.
+   *
+   * Serves the browser's session: its MCP tool refuses every call.
+   */
+  resetPassword(
+    input: {
+      /**
+       * The token of the password reset link, which the mail holds.
+       */
+      readonly token: string;
+      /**
+       * The new password: 12 to 1024 characters.
+       */
+      readonly newPassword: string;
+    },
+    options?: CallOptions,
+  ): Promise<void>;
+
+  /**
+   * Use your recovery code
+   *
+   * Återställning: a signed-out person without a personnummer changes the mobile number or the personal e-mail address with the e-mail address and the recovery code that createRecoveryCode gave. Each call takes one change. mobile sets the mobile number at once, and uses the recovery code up. email sends a code of six digits to the new address, which works for 20 minutes, and changes nothing yet: a second call with the same e-mail address and recovery code, and that code in emailCode, makes the new address the person's, and only then is the recovery code used up. An unknown e-mail address, an identity with a personnummer, and a wrong or used recovery code get one answer, 422 recovery-failed. After 5 failures by an address in an hour each next attempt waits, and 100 stop it until the hour has passed. A wrong e-mail code gets 422 verification-failed at /emailCode, and an address that another identity has 422 email-taken. With no mail set up for the install, email gets 422 mail-not-configured.
+   *
+   * `POST /v1/auth/recovery`
+   *
+   * Needs no actor: anyone may call it, before signing in.
+   *
+   * Serves the browser's session: its MCP tool refuses every call.
+   */
+  useRecoveryCode(
+    input: {
+      /**
+       * The person's e-mail address, in any letter case.
+       */
+      readonly identifier: string;
+      /**
+       * The recovery code: its 26 characters, in any letter case, with or without the hyphens.
+       */
+      readonly recoveryCode: string;
+      /**
+       * A new mobile number. It holds at once, and uses the recovery code up.
+       */
+      readonly mobile?: string;
+      /**
+       * A new personal e-mail address, which waits for the code that is sent to it. NortFox sends mail to it, so its local part, before the @, is in ASCII, and no character of it has a case fold other than its lower case, such as ß, ς or ſ.
+       */
+      readonly email?: string;
+      /**
+       * The six digits that were sent to the new address, in the second call. Only then does the address hold, and the recovery code is used up.
+       */
+      readonly emailCode?: string;
+    },
+    options?: CallOptions,
+  ): Promise<void>;
 
   /**
    * Give the TOTP code
@@ -1412,6 +1505,28 @@ export interface Operations {
     },
     options: WriteOptions,
   ): Promise<Profile>;
+
+  /**
+   * Make a recovery code
+   *
+   * Återställning: makes a recovery code for the signed-in person, and gives it once: no answer gives it again, and a repeat of the request gets 409 answer-shown-once. With it the person changes the e-mail address or the mobile number while signed out, with useRecoveryCode. It needs a verification. Only an identity without a personnummer makes one: an identity that has one gets 422 personal-identity-number-set. A new code takes the place of the old one, which works no more. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.
+   *
+   * `POST /v1/me/recovery-code`
+   *
+   * Needs a signed-in person, and works in no company.
+   *
+   * Credential: the cookie `__Host-nortfox-session`.
+   *
+   * Needs a browser session: a token is refused it with 403 `session-required`.
+   *
+   * The answer holds a secret, which no other answer gives: `/code`. A repeat with its idempotency key gets 409 `answer-shown-once`, without the secret.
+   */
+  createRecoveryCode(
+    input: {
+      readonly verification: Verification;
+    },
+    options: WriteOptions,
+  ): Promise<RecoveryCode>;
 
   /**
    * Make a new TOTP secret
@@ -2024,6 +2139,9 @@ export function createOperations(send: Send): Operations {
     revokeApiToken: async (input, options) => { await send({ method: "DELETE", path: "/v1/api-tokens/{tokenId}", params: ["tokenId"], key: true, answer: "none" }, input, options); },
     logout: async (options) => { await send({ method: "POST", path: "/v1/auth/logout", key: true, answer: "none" }, undefined, options); },
     loginWithPassword: async (input, options) => (await send({ method: "POST", path: "/v1/auth/password", body: true }, input, options)) as PasswordSignIn,
+    requestPasswordReset: async (input, options) => { await send({ method: "POST", path: "/v1/auth/password/forgot", body: true, answer: "none" }, input, options); },
+    resetPassword: async (input, options) => { await send({ method: "POST", path: "/v1/auth/password/reset", body: true, answer: "none" }, input, options); },
+    useRecoveryCode: async (input, options) => { await send({ method: "POST", path: "/v1/auth/recovery", body: true, answer: "none" }, input, options); },
     verifyTotp: async (input, options) => { await send({ method: "POST", path: "/v1/auth/totp", body: true, answer: "none" }, input, options); },
     listCompanies: async (input, options) => (await send({ method: "GET", path: "/v1/companies", query: ["query", "limit", "cursor"] }, input, options)) as {
   /**
@@ -2068,6 +2186,7 @@ export function createOperations(send: Send): Operations {
     confirmPersonalEmail: async (input, options) => (await send({ method: "POST", path: "/v1/me/email/confirm", body: true, key: true }, input, options)) as Profile,
     changePassword: async (input, options) => { await send({ method: "POST", path: "/v1/me/password", body: true, key: true, answer: "none" }, input, options); },
     addPersonalIdentityNumber: async (input, options) => (await send({ method: "POST", path: "/v1/me/personal-identity-number", body: true, key: true }, input, options)) as Profile,
+    createRecoveryCode: async (input, options) => (await send({ method: "POST", path: "/v1/me/recovery-code", body: true, key: true }, input, options)) as RecoveryCode,
     enrolTotp: async (input, options) => (await send({ method: "POST", path: "/v1/me/totp", body: true, key: true }, input, options)) as TotpEnrolment,
     confirmTotp: async (input, options) => { await send({ method: "POST", path: "/v1/me/totp/confirm", body: true, key: true, answer: "none" }, input, options); },
     updateTwoStep: async (input, options) => { await send({ method: "PUT", path: "/v1/me/two-step", body: true, key: true, answer: "none" }, input, options); },

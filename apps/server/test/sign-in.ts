@@ -123,10 +123,17 @@ export async function expectNoSecretsAtRestFromSignInApps(db: TestDatabase, secr
   });
 }
 
-/** The names of the fields that hold a password: a new identity's, a verification's, and changePassword's old and new one. */
+/** The names of the fields that hold a password: a new identity's, a verification's, and changePassword's and resetPassword's old and new one. */
 const PASSWORD_FIELDS: ReadonlySet<string> = new Set(["password", "oldPassword", "newPassword"]);
 
-/** Keeps each password and code of a JSON value, at any depth, such as a new identity's password. */
+/** The names of the fields that hold a code of six digits: a TOTP code, and the code of a new personal e-mail address. */
+const CODE_FIELDS: ReadonlySet<string> = new Set(["code", "emailCode"]);
+
+/**
+ * Keeps each password and code of a JSON value, at any depth, such as a new
+ * identity's password. A recovery code counts as a password, anywhere in a
+ * row and in any letter case, as it was sent and without its hyphens.
+ */
 function keepSecretsOf(value: unknown, sent: SignInApp["sent"]): void {
   if (typeof value !== "object" || value === null) {
     return;
@@ -134,7 +141,9 @@ function keepSecretsOf(value: unknown, sent: SignInApp["sent"]): void {
   for (const [name, item] of Object.entries(value)) {
     if (PASSWORD_FIELDS.has(name) && typeof item === "string") {
       sent.passwords.push(item);
-    } else if (name === "code" && typeof item === "string") {
+    } else if (name === "recoveryCode" && typeof item === "string") {
+      sent.passwords.push(item, item.replaceAll("-", ""));
+    } else if (CODE_FIELDS.has(name) && typeof item === "string") {
       sent.codes.push(item);
     } else {
       keepSecretsOf(item, sent);

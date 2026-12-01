@@ -70,6 +70,7 @@ const SCHEMAS: Readonly<Record<string, readonly string[]>> = {
   Profile: ["user", "personalIdentityNumber", "mobile", "twoStep", "emailChange"],
   EmailChange: ["email", "expiresAt"],
   Verification: ["password"],
+  RecoveryCode: ["code"],
 };
 
 /**
@@ -177,6 +178,7 @@ const TERMS: readonly (readonly [string, readonly string[]])[] = [
   ],
   ["NortFox ID / login identity", ["User", "Me", "Profile", "Profile.emailChange", "EmailChange", "EmailChange.email", "EmailChange.expiresAt"]],
   ["(no screen word) / verification", ["Verification", "Verification.password"]],
+  ["Återställningskod / recovery code", ["RecoveryCode", "RecoveryCode.code"]],
   ["(no screen word) / session", ["Session", "Session.user", "Session.company"]],
   ["Personnummer / personal identity number", ["Me.personalIdentityNumber"]],
   ["Systemadministratör / system administrator", ["SysAdmin", "Membership.adminLevel", "CompanyChoice.adminLevel"]],

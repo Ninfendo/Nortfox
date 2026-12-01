@@ -9,7 +9,9 @@
 // other change. The mail goes to the new address alone, inside the request:
 // a mail that fails rolls the change back. Whether another identity has the
 // address is not asked here, so the answer tells nobody whether an address
-// is in use: the confirmation asks it, after the right code.
+// is in use: the confirmation asks it, after the right code. A change that
+// a recovery code opened, while the person is signed out, waits on that code,
+// and only its own second call finds it (recovery.ts).
 
 import { randomInt, timingSafeEqual } from "node:crypto";
 import type { InstallKey } from "../../auth/install-key.ts";
@@ -40,19 +42,28 @@ export interface NewAddress {
 /**
  * Opens the change of `address` in the person's transaction, in place of the
  * person's change before, with a new code, and sends the code to the new
- * address. The person's identity is held active (verification.ts,
- * whileActive), so the database opens it.
+ * address; with `recoveryCode`, the change waits on that recovery code of
+ * the person's. It gives whether the database opened it: always for a
+ * signed-in person, whose identity is held active (verification.ts,
+ * whileActive); not when the recovery code was used, or replaced, since it
+ * was checked, and then no code is sent.
  */
-export async function openEmailChange(tx: Queryable, mail: InstallMail, installKey: InstallKey, address: NewAddress, at: Date): Promise<void> {
+export async function openEmailChange(tx: Queryable, mail: InstallMail, installKey: InstallKey, address: NewAddress, at: Date, recoveryCode: string | null = null): Promise<boolean> {
   const code = newEmailCode();
-  await tx.query("SELECT access.open_email_change($1, $2, $3, NULL, $4, $5)", [
+  const opened = await tx.query<{ id: string | null }>("SELECT access.open_email_change($1, $2, $3, $4, $5, $6) AS id", [
     address.email,
     emailCodeHmac(installKey, address.person, address.email, code),
     installKey.keyId,
+    recoveryCode,
     at,
     new Date(at.getTime() + EMAIL_CODE_MS),
   ]);
+  // A SELECT of one function call gives one row: the change's id, or NULL.
+  if ((opened.rows as [{ readonly id: string | null }])[0].id === null) {
+    return false;
+  }
   await mail.mailer.send(emailCodeMail({ to: address.email, name: address.name, code }));
+  return true;
 }
 
 /** A live change of the person's, as access.email_change_for gives it. */
@@ -63,15 +74,15 @@ export interface LiveChange {
 }
 
 /**
- * The person's live change that waits on no recovery code, with one of its
- * five attempts claimed for the code given, in one statement; undefined when
- * there is none, or no attempt is left.
+ * The person's live change that waits on `recoveryCode`, or on none when it
+ * is null, with one of its five attempts claimed for the code given, in one
+ * statement; undefined when there is none, or no attempt is left.
  */
-export async function claimEmailChange(tx: Queryable, at: Date): Promise<LiveChange | undefined> {
+export async function claimEmailChange(tx: Queryable, at: Date, recoveryCode: string | null = null): Promise<LiveChange | undefined> {
   const found = await tx.query<{ change_id: string; email: string; code_hmac: Buffer }>(
-    `SELECT c.change_id, c.email, c.code_hmac FROM access.email_change_for(NULL, $1) AS c
+    `SELECT c.change_id, c.email, c.code_hmac FROM access.email_change_for($2, $1) AS c
      WHERE access.claim_email_change_attempt(c.change_id, $1) IS NOT NULL`,
-    [at],
+    [at, recoveryCode],
   );
   const [change] = found.rows;
   return change === undefined ? undefined : { changeId: change.change_id, email: change.email, codeHmac: change.code_hmac };

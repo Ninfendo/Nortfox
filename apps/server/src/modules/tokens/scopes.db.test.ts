@@ -85,6 +85,8 @@ describe("a token without the operation's scope", () => {
     consentOf: () => Promise.resolve(ownersConsent),
     emailCodeOf: () => Promise.reject(new Error("No operation with a scope takes the code of a new e-mail address.")),
     totpCodeOf: () => Promise.reject(new Error("No operation with a scope takes a code of a new TOTP secret.")),
+    resetToken: () => Promise.reject(new Error("No operation with a scope takes a password reset link.")),
+    recoveryCode: () => Promise.reject(new Error("No operation with a scope takes a recovery code.")),
   };
 
   /** What the company holds that an operation writes: a refused call leaves it as it was. */

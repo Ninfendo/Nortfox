@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// The browser's sign-in (docs/decisions/0008-authentication.md). Each of these
-// operations serves the browser's session, so its MCP tool refuses every
-// call: an MCP client signs in through OAuth. No answer body holds a session's
-// token: the session and the known device come in cookies. A TOTP secret and
-// a login challenge work as credentials, so secret() marks them.
+// The browser's sign-in (docs/decisions/0008-authentication.md), and what a
+// signed-out person does: Glömt ditt lösenord?, a password reset link, and
+// Återställning, a recovery code. Each of these operations serves the
+// browser's session, so its MCP tool refuses every call: an MCP client signs
+// in through OAuth. No answer body holds a session's token: the session and
+// the known device come in cookies. A TOTP secret and a login challenge work
+// as credentials, so secret() marks them.
 
 import { z } from "zod";
+import { emailAddress, identityAddress } from "../address.ts";
 import { secret } from "../fields.ts";
 import { NoBody, defineOperation } from "../operation.ts";
 import { newPassword } from "../password.ts";
-import { identityAddress } from "../address.ts";
 import { noNul, singleLine, wellFormed } from "../text.ts";
-import { TotpEnrolment, User } from "./me.ts";
+import { SIX_DIGITS, TotpEnrolment, User, mobileNumber, newPersonalAddress } from "./me.ts";
 
 /** A token's form: nf, its kind's letter, an underscore and 43 characters of base64url. */
 export function token(letter: string, description: string): z.ZodString {
@@ -130,5 +132,121 @@ export const logout = defineOperation({
   permission: "signed-in",
   session: "flow",
   tool: "Signs a browser out. It serves the browser's session, so this tool refuses every call.",
+  writes: true,
+});
+
+/** A recovery code as a person types it: its 26 characters of base32, in any letter case, with or without the hyphens between its groups of four. */
+const RECOVERY_CODE_TYPED = /^[A-Za-z2-7]{4}(-?[A-Za-z2-7]{4}){5}-?[A-Za-z2-7]{2}$/;
+
+/** The changes of useRecoveryCode, one per call, in the order a refusal names them. */
+const RECOVERY_CHANGES = ["mobile", "email", "emailCode"] as const;
+
+/**
+ * Återställning while signed out, with the recovery code that
+ * createRecoveryCode gave (issue 12, The login identity 12): a new mobile
+ * number, or a new personal e-mail address and then, in a second call, the
+ * code that was sent to it.
+ */
+export const useRecoveryCode = defineOperation({
+  id: "useRecoveryCode",
+  method: "post",
+  path: "/v1/auth/recovery",
+  tags: ["auth"],
+  summary: "Use your recovery code",
+  description:
+    "Återställning: a signed-out person without a personnummer changes the mobile number or the personal e-mail address with the e-mail address and the recovery code that createRecoveryCode gave. " +
+    "Each call takes one change. mobile sets the mobile number at once, and uses the recovery code up. " +
+    "email sends a code of six digits to the new address, which works for 20 minutes, and changes nothing yet: a second call with the same e-mail address and recovery code, and that code in emailCode, " +
+    "makes the new address the person's, and only then is the recovery code used up. " +
+    "An unknown e-mail address, an identity with a personnummer, and a wrong or used recovery code get one answer, 422 recovery-failed. " +
+    "After 5 failures by an address in an hour each next attempt waits, and 100 stop it until the hour has passed. " +
+    "A wrong e-mail code gets 422 verification-failed at /emailCode, and an address that another identity has 422 email-taken. With no mail set up for the install, email gets 422 mail-not-configured.",
+  body: z
+    .strictObject({
+      identifier: z.string().min(1).max(254).check(noNul(), wellFormed()).meta({ description: "The person's e-mail address, in any letter case." }),
+      recoveryCode: z
+        .string()
+        .regex(RECOVERY_CODE_TYPED)
+        .meta({ description: "The recovery code: its 26 characters, in any letter case, with or without the hyphens." }),
+      mobile: mobileNumber().optional().meta({ description: "A new mobile number. It holds at once, and uses the recovery code up." }),
+      email: newPersonalAddress().optional(),
+      emailCode: z
+        .string()
+        .regex(SIX_DIGITS)
+        .optional()
+        .meta({ description: "The six digits that were sent to the new address, in the second call. Only then does the address hold, and the recovery code is used up." }),
+    })
+    .check((check) => {
+      const given = RECOVERY_CHANGES.filter((field) => check.value[field] !== undefined);
+      const [first, ...more] = given;
+      if (first === undefined) {
+        check.issues.push({
+          code: "custom",
+          input: check.value,
+          path: ["mobile"],
+          message: "is missing: give mobile, email, or emailCode with the code that was sent to the new address.",
+          params: { code: "missing-field", data: {} },
+        });
+      }
+      for (const field of more) {
+        check.issues.push({
+          code: "custom",
+          input: check.value,
+          path: [field],
+          message: `cannot come with ${String(first)}. Give one of mobile, email and emailCode in each call.`,
+          params: { code: "invalid-value", data: {} },
+        });
+      }
+    }),
+  output: NoBody,
+  status: 204,
+  permission: "none",
+  session: "flow",
+  tool: "Changes a signed-out person's e-mail address or mobile number with their recovery code. It serves the browser's sign-in, so this tool refuses every call.",
+  writes: true,
+});
+
+/** Glömt ditt lösenord?: a password reset link, by e-mail (issue 12, The login identity 7; open point 16). */
+export const requestPasswordReset = defineOperation({
+  id: "requestPasswordReset",
+  method: "post",
+  path: "/v1/auth/password/forgot",
+  tags: ["auth"],
+  summary: "Ask for a password reset link",
+  description:
+    "Glömt ditt lösenord?: sends a link that sets a new password to the person's e-mail address. It answers 202 at once, the same for an address that no identity has, " +
+    "and does its work after the answer, so neither the answer nor its time tells whether an identity has the address. " +
+    "The link works once, for 20 minutes, with resetPassword. With no mail set up for the install, no link goes out.",
+  body: z.strictObject({
+    email: emailAddress().meta({ description: "The person's e-mail address, in any letter case." }),
+  }),
+  output: NoBody,
+  status: 202,
+  permission: "none",
+  session: "flow",
+  tool: "Sends a password reset link to a person's e-mail address. It serves the browser's sign-in, so this tool refuses every call.",
+  writes: true,
+});
+
+/** A new password with the token of a password reset link (open points 16 and 19). */
+export const resetPassword = defineOperation({
+  id: "resetPassword",
+  method: "post",
+  path: "/v1/auth/password/reset",
+  tags: ["auth"],
+  summary: "Choose a new password with a reset link",
+  description:
+    "Sets a new password of 12 to 1024 characters with the token of the link that requestPasswordReset sent. The link works once, for 20 minutes: " +
+    "one that is unknown, used or past its end gets 422 reset-link-invalid. " +
+    "The new password ends every session of the person, and forgets every known device, so the next sign-in on each device asks for a TOTP code.",
+  body: z.strictObject({
+    token: token("p", "The token of the password reset link, which the mail holds."),
+    newPassword: z.string().check(newPassword()).meta({ description: "The new password: 12 to 1024 characters." }),
+  }),
+  output: NoBody,
+  status: 204,
+  permission: "none",
+  session: "flow",
+  tool: "Sets a new password with a password reset link. It serves the browser's sign-in, so this tool refuses every call.",
   writes: true,
 });

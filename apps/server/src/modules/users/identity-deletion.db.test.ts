@@ -320,7 +320,8 @@ describe("deleting an identity", () => {
         await anonymously(app, "SELECT access.remember_device($1, $2, $3)", [person, tokenHash(), T0]);
         await anonymously(app, "SELECT access.open_session($1, $2, 'password-email', 'totp', NULL, $3)", [tokenHash(), person, T0]);
         await anonymously(app, "SELECT access.open_challenge($1, $2, 'password-email', NULL, $3, $4)", [tokenHash(), person, T0, later(T0, 20)]);
-        await anonymously(app, "SELECT access.issue_reset_token($1, $2, $3, $4)", [tokenHash(), person, T0, later(T0, 20)]);
+        const address = (await owner.query<{ email: string }>("SELECT email FROM access.identities WHERE id = $1", [person])).rows[0]?.email;
+        await anonymously(app, "SELECT * FROM access.issue_reset_token($1, $2, $3, $4)", [tokenHash(), address, T0, later(T0, 20)]);
         await owner.query("INSERT INTO access.recovery_codes (identity_id, code_hmac, key_id, created_at) VALUES ($1, $2, 1, $3)", [person, someHmac(), T0]);
         await asPerson(app, person, () => app.query("SELECT access.open_email_change($1, $2, 1, NULL, $3, $4)", [someEmail(), someHmac(), T0, later(T0, 20)]));
         for (const kind of ["password", "totp", "verification", "recovery"]) {

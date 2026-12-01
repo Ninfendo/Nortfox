@@ -28,7 +28,9 @@
 //   from one snapshot, and a read cannot write. A write runs at READ
 //   COMMITTED, as the ledger asks of every write. Both are named in BEGIN, so
 //   a default of the connection's never changes them.
-// - A lookup is the resolver's transaction, before the request's own. It
+// - A lookup is the transaction of a credential that is found before its
+//   person is known: the resolver's, before the request's own, and the use of
+//   an MCP client's code or refresh token, or of a password reset link. It
 //   writes, at READ COMMITTED, and starts with only the channel set, since
 //   it finds the credential through the lookup functions before it knows the
 //   person. The work may then set the person once, with actAs: the actor and

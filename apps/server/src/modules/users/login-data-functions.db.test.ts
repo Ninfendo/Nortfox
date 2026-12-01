@@ -17,12 +17,14 @@
 // - access.confirm_totp_secret(id, step, at): the pending secret becomes
 //   the person's, once, with a code's step, and the one it replaces is
 //   deleted.
+// - access.forget_known_devices(): every known device of the person is
+//   forgotten, as a password reset does.
 
 import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CHECK_VIOLATION, backendPid, begin, expectError, freshDatabase, untilWaitingForLock, type TestDatabase } from "../../../test/database.ts";
-import { DELETE_IDENTITY, addIdentity, addPassword, addTotpSecret, anonymously, asPerson, phcString, sealedSecret } from "../../../test/identities.ts";
+import { DELETE_IDENTITY, addIdentity, addPassword, addTotpSecret, anonymously, asPerson, phcString, sealedSecret, tokenHash } from "../../../test/identities.ts";
 
 const T0 = new Date("2090-03-15T10:00:00.000Z");
 
@@ -156,8 +158,24 @@ describe("the functions of the person's own login data", () => {
     expect(await secretsOf(person)).toEqual([]);
   });
 
+  it("forget_known_devices forgets every known device of the person's own, and of no one else, and gives how many", async () => {
+    const person = await addIdentity(owner);
+    const other = await addIdentity(owner);
+    for (const each of [person, person, other]) {
+      await anonymously(app, "SELECT access.remember_device($1, $2, $3)", [each, tokenHash(), T0]);
+    }
+    const devicesOf = async (who: string): Promise<number> =>
+      (await superuser.query<{ count: number }>("SELECT count(*)::int AS count FROM access.known_devices WHERE identity_id = $1", [who])).rows[0]?.count ?? 0;
+    // A transaction with no person forgets nothing.
+    expect(await anonymously(app, "SELECT access.forget_known_devices() AS forgotten")).toEqual([{ forgotten: 0 }]);
+    expect(await asThePerson(person, "SELECT access.forget_known_devices() AS forgotten")).toEqual({ forgotten: 2 });
+    expect(await devicesOf(person)).toBe(0);
+    expect(await devicesOf(other)).toBe(1);
+    expect(await asThePerson(person, "SELECT access.forget_known_devices() AS forgotten")).toEqual({ forgotten: 0 });
+  });
+
   it("the app runs each of them, and reads neither table itself", async () => {
-    for (const table of ["access.password_credentials", "access.totp_secrets"]) {
+    for (const table of ["access.password_credentials", "access.totp_secrets", "access.known_devices"]) {
       await expectError(anonymously(app, `SELECT 1 FROM ${table}`), "42501");
     }
   });

@@ -110,6 +110,7 @@ describe("a change of login data", () => {
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.totp_secrets AS t WHERE t.identity_id = $1),
          (SELECT pg_catalog.jsonb_agg(s ORDER BY s.id) FROM access.sessions AS s WHERE s.identity_id = $1),
          (SELECT pg_catalog.jsonb_agg(c ORDER BY c.id) FROM access.email_changes AS c WHERE c.identity_id = $1),
+         (SELECT pg_catalog.jsonb_agg(r ORDER BY r.id) FROM access.recovery_codes AS r WHERE r.identity_id = $1),
          (SELECT pg_catalog.jsonb_agg(e ORDER BY e.id) FROM access.account_events AS e WHERE e.identity_id = $1)
        )::text AS rows`,
       [person],
@@ -121,7 +122,7 @@ describe("a change of login data", () => {
     return { status: response.status, retryAfter: response.headers.get("retry-after"), code: (await problemIn(response)).code };
   }
 
-  it("covers the seven operations that change login data in part 6, each only in a browser session", () => {
+  it("covers the eight operations that change login data in part 6, each only in a browser session", () => {
     expect(LOGIN_DATA.map((operation) => operation.operationId)).toEqual([...LOGIN_DATA_OPERATIONS]);
     for (const operation of LOGIN_DATA) {
       expect(operation["x-nortfox"], operation.operationId).toMatchObject({ permission: "signed-in", session: "only", scope: null, company: "none", writes: true });
@@ -168,6 +169,13 @@ describe("a change of login data", () => {
     {
       id: "updateTwoStep",
       call: (target, session, fields) => profile.updateTwoStep(target, session, { twoStep: "every_login", ...fields }),
+      given: (password) => verification(password),
+      pointer: "/verification",
+      missing: { status: 400, code: "missing-field", pointer: "/verification" },
+    },
+    {
+      id: "createRecoveryCode",
+      call: (target, session, fields) => profile.createRecoveryCode(target, session, { ...fields }),
       given: (password) => verification(password),
       pointer: "/verification",
       missing: { status: 400, code: "missing-field", pointer: "/verification" },
@@ -348,6 +356,8 @@ describe("a change of login data", () => {
       consentOf: () => Promise.reject(new Error("No operation that changes login data takes a consent.")),
       emailCodeOf: (person) => openEmailChange(server, company.session, person.password, "alva.ny@example.com"),
       totpCodeOf: async (person) => codeAt(server, await enrolNewTotp(server, company.session, person.password)),
+      resetToken: () => Promise.reject(new Error("No operation that changes login data takes a password reset link.")),
+      recoveryCode: () => Promise.reject(new Error("No operation that changes login data takes a recovery code.")),
     };
 
     it.each(LOGIN_DATA_OPERATIONS.map((id) => [id] as const))("%s refuses an API token with every scope, and an MCP token with every scope, with session-required, and changes nothing", async (id) => {

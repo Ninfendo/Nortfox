@@ -2,7 +2,8 @@
 --
 -- 0012 the profile: the password reset links, the recovery codes and the
 -- e-mail changes that wait for their code; the functions through which the
--- person changes their own password and TOTP secret; the identity of an
+-- person changes their own password and TOTP secret, and a password reset
+-- forgets the known devices; the identity of an
 -- identifier form that an attempt counter counts; and the deletion of an identity,
 -- which the database refuses while the identity holds an active or an
 -- inactive membership, and which erases the identity's login and profile
@@ -214,26 +215,41 @@ SELECT meta.protect_install_table('access.email_changes');
 -- but for the two that a signed-out person's request calls before it knows
 -- the person by the token or the identifier.
 
--- Issues a reset link for an active identity, and gives its id; NULL for an
--- identity that is deleted or does not exist. It runs before the person is
--- known by a session, so it takes the person.
-CREATE FUNCTION access.issue_reset_token(token_hash bytea, person uuid, at timestamptz, expires_at timestamptz) RETURNS uuid
+-- Issues a reset link for the active identity whose e-mail address is
+-- `address`, in any letter case, folded as the unique index folds it, and
+-- gives the address as the identity has it and the person's name, which the
+-- mail goes to; nothing for an address that no active identity has. It runs
+-- before the person is known, so it takes the address that the person typed,
+-- the same statement for a known and an unknown one. A personnummer finds no
+-- identity here: a link goes by the e-mail address alone.
+CREATE FUNCTION access.issue_reset_token(token_hash bytea, address text, at timestamptz, expires_at timestamptz)
+RETURNS TABLE (email text, name text)
 LANGUAGE sql SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 BEGIN ATOMIC
-  INSERT INTO access.reset_tokens (token_hash, identity_id, created_at, expires_at)
-  SELECT issue_reset_token.token_hash, i.id, issue_reset_token.at, issue_reset_token.expires_at
-  FROM access.identities AS i
-  WHERE i.id = issue_reset_token.person AND i.status = 'active'
-  FOR SHARE OF i
-  RETURNING id;
+  WITH found AS (
+    SELECT i.id, i.email, i.name
+    FROM access.identities AS i
+    WHERE normalize(casefold(normalize(i.email, NFD) COLLATE pg_catalog.pg_unicode_fast), NFC)
+        = normalize(casefold(normalize(issue_reset_token.address, NFD) COLLATE pg_catalog.pg_unicode_fast), NFC)
+      AND i.status = 'active'
+    FOR SHARE OF i
+  ), issued AS (
+    INSERT INTO access.reset_tokens (token_hash, identity_id, created_at, expires_at)
+    SELECT issue_reset_token.token_hash, f.id, issue_reset_token.at, issue_reset_token.expires_at FROM found AS f
+    RETURNING identity_id
+  )
+  SELECT f.email, f.name FROM found AS f JOIN issued AS d ON d.identity_id = f.id;
 END;
 
 -- Uses a live reset link once, by its hash, before its end, and gives its
 -- identity; NULL for any other link. It holds the identity's row until the
--- transaction ends, so the new password that follows is set before a
+-- transaction ends, with the lock that the new password's write takes too
+-- (FOR NO KEY UPDATE), so the new password that follows is set before a
 -- deletion of the identity, which then erases it, or not at all. Of two uses
--- at once, the second waits for the first, and then finds the link used.
+-- at once, of one link or of two links of one identity, the second waits for
+-- the first: so neither waits for the other in a circle when each then sets
+-- the password, and the second finds one link used.
 CREATE FUNCTION access.use_reset_token(token_hash bytea, at timestamptz) RETURNS uuid
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
@@ -246,7 +262,7 @@ BEGIN
   IF NOT FOUND THEN
     RETURN NULL;
   END IF;
-  PERFORM FROM access.identities AS i WHERE i.id = person AND i.status = 'active' FOR SHARE;
+  PERFORM FROM access.identities AS i WHERE i.id = person AND i.status = 'active' FOR NO KEY UPDATE;
   IF NOT FOUND THEN
     RETURN NULL;
   END IF;
@@ -300,7 +316,9 @@ END;
 
 -- Uses a live recovery code of the transaction's person once, for a change
 -- of the mobile number, and gives true; false for any other code, or an
--- identity that is not active or has a personnummer.
+-- identity that is not active or has a personnummer. It locks the identity's
+-- row first, with the lock that the change of the row takes too, so of two
+-- uses at once the second waits for the first, and then finds the code used.
 CREATE FUNCTION access.use_recovery_code(code uuid, at timestamptz) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
@@ -308,7 +326,7 @@ AS $use$
 DECLARE
   person uuid := access.current_person_id();
 BEGIN
-  PERFORM FROM access.identities AS i WHERE i.id = person AND i.status = 'active' AND i.personal_identity_number IS NULL FOR SHARE;
+  PERFORM FROM access.identities AS i WHERE i.id = person AND i.status = 'active' AND i.personal_identity_number IS NULL FOR NO KEY UPDATE;
   IF NOT FOUND THEN
     RETURN false;
   END IF;
@@ -433,7 +451,7 @@ $use$;
 GRANT EXECUTE ON FUNCTION
   access.count_failure(text, text, interval, timestamptz, uuid),
   access.count_password_failure(text, uuid, interval, timestamptz),
-  access.issue_reset_token(bytea, uuid, timestamptz, timestamptz),
+  access.issue_reset_token(bytea, text, timestamptz, timestamptz),
   access.use_reset_token(bytea, timestamptz),
   access.make_recovery_code(bytea, integer, timestamptz),
   access.recovery_code_for(uuid),
@@ -444,10 +462,11 @@ GRANT EXECUTE ON FUNCTION
   access.use_email_change(uuid, timestamptz)
 TO nortfox_app;
 
--- The password and the TOTP secret of the person's own login data -------------------
+-- The password, the TOTP secret and the known devices ------------------------------
 --
--- The app's way to the password and the TOTP secrets when the person changes
--- them (issue 12, The login identity 4 and 9; plan 2.18). Each acts for the
+-- The app's way to the password, the TOTP secrets and the known devices when
+-- the person changes them, or a password reset does (issue 12, The login
+-- identity 4, 7 and 9; plan 2.18; open point 19). Each acts for the
 -- transaction's person (access.current_person_id) and only for an active
 -- identity. One that writes locks the identity's row first, as those above
 -- do. The person's own name, mobile number, language, two-step choice and
@@ -554,12 +573,35 @@ BEGIN
 END
 $confirm$;
 
+-- Forgets every known device of the transaction's person, whose identity is
+-- active, as a password reset does, and gives how many; 0 for no person. The
+-- next sign-in on each device then asks for a TOTP code. It locks the
+-- identity's row first, as the writers above do.
+CREATE FUNCTION access.forget_known_devices() RETURNS integer
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $forget$
+DECLARE
+  person uuid := access.current_person_id();
+  forgotten integer;
+BEGIN
+  PERFORM FROM access.identities AS i WHERE i.id = person AND i.status = 'active' FOR NO KEY UPDATE;
+  IF NOT FOUND THEN
+    RETURN 0;
+  END IF;
+  DELETE FROM access.known_devices AS d WHERE d.identity_id = person;
+  GET DIAGNOSTICS forgotten = ROW_COUNT;
+  RETURN forgotten;
+END
+$forget$;
+
 GRANT EXECUTE ON FUNCTION
   access.verification_password(),
   access.set_password(text, timestamptz),
   access.enrol_totp_secret(uuid, bytea, timestamptz),
   access.pending_totp_secret(),
-  access.confirm_totp_secret(uuid, bigint, timestamptz)
+  access.confirm_totp_secret(uuid, bigint, timestamptz),
+  access.forget_known_devices()
 TO nortfox_app;
 
 -- A deleted identity's memberships ----------------------------------------------------

@@ -160,6 +160,7 @@ const CALLABLE_FUNCTIONS: Readonly<Record<string, readonly string[]>> = {
     "access.enrol_totp_secret",
     "access.find_login",
     "access.folds_as_lower_case",
+    "access.forget_known_devices",
     "access.give_back_failure",
     "access.identifier_form",
     "access.install_key",

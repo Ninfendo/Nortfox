@@ -51,6 +51,10 @@ export interface ArgumentsFixture {
   readonly emailCodeOf: (person: TestIdentity) => Promise<string>;
   /** A code of a new TOTP secret of `person`, enrolled with enrolTotp as the app does, at the server's time. */
   readonly totpCodeOf: (person: TestIdentity) => Promise<string>;
+  /** The token of a live password reset link of a new person, from the mail that requestPasswordReset sent, as the app does. */
+  readonly resetToken: () => Promise<string>;
+  /** A new person without a personnummer who made a recovery code with createRecoveryCode, as the app does: the person's e-mail address as the identifier, and the code. */
+  readonly recoveryCode: () => Promise<{ readonly identifier: string; readonly recoveryCode: string }>;
 }
 
 /** The arguments of an operation, from the fixture and, for a signed-in operation, the person whose session calls it. */
@@ -126,6 +130,10 @@ export const OPERATION_ARGUMENTS: Readonly<Record<string, ArgumentsOf>> = {
   enrolTotp: (_fixture, actor) => Promise.resolve({ verification: { password: actorOf(actor).password }, idempotencyKey: "enrol-my-totp" }),
   confirmTotp: async (fixture, actor) => ({ code: await fixture.totpCodeOf(actorOf(actor)), idempotencyKey: "confirm-my-totp" }),
   updateTwoStep: (_fixture, actor) => Promise.resolve({ twoStep: "every_login", verification: { password: actorOf(actor).password }, idempotencyKey: "change-my-two-step" }),
+  createRecoveryCode: (_fixture, actor) => Promise.resolve({ verification: { password: actorOf(actor).password }, idempotencyKey: "make-my-recovery-code" }),
+  useRecoveryCode: async (fixture) => ({ ...(await fixture.recoveryCode()), mobile: "070-174 06 07" }),
+  requestPasswordReset: async (fixture) => ({ email: (await fixture.person()).email }),
+  resetPassword: async (fixture) => ({ token: await fixture.resetToken(), newPassword: "ett-nytt-lösenord-från-länken" }),
 };
 
 /** A REST request of `operation` from its flat input: the path parameters in the path, the query, the body and the key. */

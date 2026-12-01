@@ -140,6 +140,7 @@ describe("GET /openapi.json", () => {
       "ProgramDefinition",
       "ProgramGrant",
       "RecentCompanies",
+      "RecoveryCode",
       "RightKey",
       "Role",
       "RoleDefinition",

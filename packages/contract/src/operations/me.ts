@@ -8,8 +8,11 @@
 // and a TOTP secret never reaches an MCP client. Each change needs a
 // verification given for it, the person's password sent with the change
 // (plan 2.18); a change of the language alone needs none. A new personal
-// e-mail address takes effect only with the code that is sent to it. The
-// BankID kind of verification comes with BankID (slice 2c, part 7).
+// e-mail address takes effect only with the code that is sent to it. An
+// identity without a personnummer makes a recovery code, Återställning,
+// with which the person changes the e-mail address or the mobile number
+// while signed out (useRecoveryCode, in auth.ts). The BankID kind of
+// verification comes with BankID (slice 2c, part 7).
 
 import { z } from "zod";
 import { invitedAddress } from "../address.ts";
@@ -29,7 +32,24 @@ export const TWO_STEP_CHOICES = ["new_device_90_days", "every_login"] as const;
 const PERSONAL_IDENTITY_NUMBER = /^[0-9]{8}-[0-9]{4}$/;
 
 /** The six digits of a code that the person types: a TOTP code, or the code of a new personal e-mail address. */
-const SIX_DIGITS = /^[0-9]{6}$/;
+export const SIX_DIGITS = /^[0-9]{6}$/;
+
+/** A recovery code as NortFox shows it: 128 bits as 26 characters of base32 (RFC 4648), in groups of four with a hyphen between two. */
+const RECOVERY_CODE_SHOWN = /^[A-Z2-7]{4}(-[A-Z2-7]{4}){5}-[A-Z2-7]{2}$/;
+
+/** A mobile number, on one line. */
+export function mobileNumber(): z.ZodString {
+  return z.string().min(1).max(50).check(noNul(), wellFormed(), singleLine());
+}
+
+/** A new personal e-mail address, which waits for the code that is sent to it: updateMe's, and useRecoveryCode's. */
+export function newPersonalAddress(): z.ZodEmail {
+  return invitedAddress().meta({
+    description:
+      "A new personal e-mail address, which waits for the code that is sent to it. NortFox sends mail to it, so its local part, before the @, is in ASCII, " +
+      "and no character of it has a case fold other than its lower case, such as ß, ς or ſ.",
+  });
+}
 
 /** How often a password sign-in asks for a TOTP code. */
 const TwoStep = z.enum(TWO_STEP_CHOICES).meta({
@@ -174,21 +194,8 @@ export const updateMe = defineOperation({
     SESSION_ONLY,
   body: z.strictObject({
     name: z.string().min(1).max(200).check(noNul(), wellFormed(), singleLine()).optional().meta({ description: "The person's name, on one line." }),
-    email: invitedAddress()
-      .meta({
-        description:
-          "A new personal e-mail address, which waits for the code that is sent to it. NortFox sends mail to it, so its local part, before the @, is in ASCII, " +
-          "and no character of it has a case fold other than its lower case, such as ß, ς or ſ.",
-      })
-      .optional(),
-    mobile: z
-      .string()
-      .min(1)
-      .max(50)
-      .check(noNul(), wellFormed(), singleLine())
-      .nullable()
-      .optional()
-      .meta({ description: "The person's mobile number, or null for none." }),
+    email: newPersonalAddress().optional(),
+    mobile: mobileNumber().nullable().optional().meta({ description: "The person's mobile number, or null for none." }),
     language: z.enum(LANGUAGES).optional().meta({ description: "Språk: sv (Svenska) or en (English). It applies in every company, and needs no verification." }),
     verification: Verification.optional(),
   }),
@@ -327,5 +334,41 @@ export const updateTwoStep = defineOperation({
   permission: "signed-in",
   session: "only",
   tool: `Changes how often a password sign-in asks you for a TOTP code. ${BROWSER_SESSION}`,
+  writes: true,
+});
+
+export const RecoveryCode = z
+  .strictObject({
+    code: secret(
+      z.string().regex(RECOVERY_CODE_SHOWN).meta({
+        description: "The recovery code: 128 random bits, as 26 characters of base32 in groups of four. No answer gives it again, so keep it where you can find it.",
+      }),
+    ),
+  })
+  .meta({
+    id: "RecoveryCode",
+    description: "A new recovery code, Återställning: with it the person changes the e-mail address or the mobile number while signed out.",
+  });
+
+export type RecoveryCode = z.infer<typeof RecoveryCode>;
+
+/** Återställning: a recovery code for an identity without a personnummer (issue 12, The login identity 12). */
+export const createRecoveryCode = defineOperation({
+  id: "createRecoveryCode",
+  method: "post",
+  path: "/v1/me/recovery-code",
+  tags: ["me"],
+  summary: "Make a recovery code",
+  description:
+    "Återställning: makes a recovery code for the signed-in person, and gives it once: no answer gives it again, and a repeat of the request gets 409 answer-shown-once. " +
+    "With it the person changes the e-mail address or the mobile number while signed out, with useRecoveryCode. It needs a verification. " +
+    "Only an identity without a personnummer makes one: an identity that has one gets 422 personal-identity-number-set. A new code takes the place of the old one, which works no more. " +
+    SESSION_ONLY,
+  body: z.strictObject({ verification: Verification }),
+  output: RecoveryCode,
+  status: 201,
+  permission: "signed-in",
+  session: "only",
+  tool: `Makes a recovery code for you. ${BROWSER_SESSION}`,
   writes: true,
 });

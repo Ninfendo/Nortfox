@@ -73,6 +73,7 @@ describe("authorize with a token", () => {
       "enrolTotp",
       "confirmTotp",
       "updateTwoStep",
+      "createRecoveryCode",
     ]);
   });
 

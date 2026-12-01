@@ -152,6 +152,8 @@ export const PROBLEM_CODES = {
   "verification-required": 422,
   "verification-failed": 422,
   "personal-identity-number-set": 422,
+  "reset-link-invalid": 422,
+  "recovery-failed": 422,
   "too-many-attempts": 429,
   "too-many-requests": 429,
   "internal-error": 500,

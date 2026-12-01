@@ -39,7 +39,7 @@ import {
   untilWaitingForLock,
   type TestDatabase,
 } from "../../../test/database.ts";
-import { DELETE_IDENTITY, PERSONAL_IDENTITY_NUMBERS, addIdentity, anonymously, asPerson, later, someEmail, tokenHash } from "../../../test/identities.ts";
+import { DELETE_IDENTITY, PERSONAL_IDENTITY_NUMBERS, addIdentity, anonymously, asPerson, later, phcString, someEmail, tokenHash } from "../../../test/identities.ts";
 import { expectNoSecretsAtRest } from "../../../test/secrets.ts";
 
 /** PostgreSQL's SQLSTATE for a foreign key that refused a row. */
@@ -173,25 +173,67 @@ describe("the tables of the profile", () => {
   });
 
   describe("the password reset links", () => {
-    function issue(client: Client, hash: Buffer, person: string, at = T0, end = later(T0, 20)): Promise<string | null | undefined> {
-      return first(anonymously<{ id: string | null }>(client, "SELECT access.issue_reset_token($1, $2, $3, $4) AS id", [hash, person, at, end])).then((row) => row?.id);
+    /** Issues a link for the identity of `address`, as requestPasswordReset does, and gives the address and the name the mail goes to, or undefined for none. */
+    function issueTo(client: Client, hash: Buffer, address: string, at = T0, end = later(T0, 20)): Promise<{ email: string; name: string } | undefined> {
+      return first(anonymously<{ email: string; name: string }>(client, "SELECT email, name FROM access.issue_reset_token($1, $2, $3, $4)", [hash, address, at, end]));
+    }
+
+    /** Issues a link for `person`, by the person's address. */
+    async function issue(client: Client, hash: Buffer, person: string, at = T0, end = later(T0, 20)): Promise<{ email: string; name: string } | undefined> {
+      const found = await owner.query<{ email: string }>("SELECT email FROM access.identities WHERE id = $1", [person]);
+      return issueTo(client, hash, found.rows[0]?.email ?? "", at, end);
     }
 
     function use(client: Client, hash: Buffer, at = T0): Promise<string | null | undefined> {
       return first(anonymously<{ person: string | null }>(client, "SELECT access.use_reset_token($1, $2) AS person", [hash, at])).then((row) => row?.person);
     }
 
-    it("issues a link for an active identity, at the server's time, and none for a deleted or unknown one", async () => {
-      const person = await addIdentity(owner);
+    it("issues a link for the active identity of an address, in any letter case, at the server's time, gives the address and the name it is mailed to, and none for a deleted or unknown one", async () => {
+      const email = someEmail();
+      const person = await addIdentity(owner, { email, name: "Alva Berg" });
       const hash = tokenHash();
-      const id = await issue(app, hash, person, T0, later(T0, 20));
-      expect(id).toEqual(expect.any(String));
-      const kept = await owner.query("SELECT identity_id, created_at, expires_at, used_at FROM access.reset_tokens WHERE id = $1", [id]);
+      expect(await issueTo(app, hash, email.toUpperCase(), T0, later(T0, 20))).toEqual({ email, name: "Alva Berg" });
+      const kept = await owner.query("SELECT identity_id, created_at, expires_at, used_at FROM access.reset_tokens WHERE token_hash = $1", [hash]);
       expect(kept.rows).toEqual([{ identity_id: person, created_at: T0, expires_at: later(T0, 20), used_at: null }]);
-      const deleted = await addIdentity(owner);
+      const deletedAddress = someEmail();
+      const deleted = await addIdentity(owner, { email: deletedAddress });
       await asPerson(app, deleted, () => app.query(DELETE_IDENTITY, [deleted]));
-      expect(await issue(app, tokenHash(), deleted)).toBeNull();
-      expect(await issue(app, tokenHash(), randomUUID())).toBeNull();
+      expect(await issueTo(app, tokenHash(), deletedAddress)).toBeUndefined();
+      expect(await issueTo(app, tokenHash(), someEmail())).toBeUndefined();
+      // A link goes by the e-mail address alone: a personnummer finds no identity.
+      const numbered = await addIdentity(owner);
+      await giveNumber(numbered, PERSONAL_IDENTITY_NUMBERS[2]);
+      expect(await issueTo(app, tokenHash(), PERSONAL_IDENTITY_NUMBERS[2])).toBeUndefined();
+      const links = await owner.query("SELECT count(*)::int AS count FROM access.reset_tokens WHERE identity_id = ANY ($1)", [[deleted, numbered]]);
+      expect(links.rows).toEqual([{ count: 0 }]);
+    });
+
+    it("lets two links of one identity be used at once, one after the other, each with the new password that follows", async () => {
+      const person = await addIdentity(owner);
+      const [hashA, hashB] = [tokenHash(), tokenHash()];
+      await issue(app, hashA, person);
+      await issue(app, hashB, person);
+      const [one, two] = pair();
+      const pid = await backendPid(two);
+      await begin(one, { channel: "rest" });
+      try {
+        expect((await one.query<{ person: string | null }>("SELECT access.use_reset_token($1, $2) AS person", [hashA, later(T0, 1)])).rows).toEqual([{ person }]);
+        // The second use waits for the first's lock on the identity's row, so neither waits for the other in a circle when each sets the password.
+        const waited = inTransaction(two, { channel: "rest" }, async () => {
+          const used = await two.query<{ person: string | null }>("SELECT access.use_reset_token($1, $2) AS person", [hashB, later(T0, 1)]);
+          await two.query("SELECT pg_catalog.set_config('nortfox.actor_id', $1, true), pg_catalog.set_config('nortfox.actor_kind', 'user', true)", [person]);
+          await two.query("SELECT access.set_password($1, $2)", [phcString(), later(T0, 1)]);
+          return used.rows;
+        });
+        await untilWaitingForLock(app, pid);
+        await one.query("SELECT pg_catalog.set_config('nortfox.actor_id', $1, true), pg_catalog.set_config('nortfox.actor_kind', 'user', true)", [person]);
+        await one.query("SELECT access.set_password($1, $2)", [phcString(), later(T0, 1)]);
+        await one.query("COMMIT");
+        expect(await waited).toEqual([{ person }]);
+      } catch (error) {
+        await one.query("ROLLBACK");
+        throw error;
+      }
     });
 
     it("takes a hash of 32 bytes, once in the install", async () => {
@@ -350,6 +392,26 @@ describe("the tables of the profile", () => {
       const kept = await owner.query("SELECT used_at FROM access.recovery_codes WHERE id = $1", [code]);
       expect(kept.rows).toEqual([{ used_at: later(T0, 1) }]);
       expect(await useCode(app, person, code, later(T0, 2))).toBe(false);
+    });
+
+    it("lets two uses of one code, each with the change of the mobile number that follows, take turns: the second finds it used", async () => {
+      const person = await addIdentity(owner);
+      const code = String(await make(app, person));
+      const [one, two] = pair();
+      const pid = await backendPid(two);
+      await begin(one, { actor: person, kind: "user", channel: "rest" });
+      try {
+        expect((await one.query<{ used: boolean }>("SELECT access.use_recovery_code($1, $2) AS used", [code, later(T0, 1)])).rows).toEqual([{ used: true }]);
+        // The second use waits for the first's lock on the identity's row, so the first's change of the row never waits for the second in a circle.
+        const waited = asPerson(two, person, async () => (await two.query<{ used: boolean }>("SELECT access.use_recovery_code($1, $2) AS used", [code, later(T0, 1)])).rows);
+        await untilWaitingForLock(app, pid);
+        await one.query("UPDATE access.identities SET mobile = '070-174 06 07' WHERE id = $1", [person]);
+        await one.query("COMMIT");
+        expect(await waited).toEqual([{ used: false }]);
+      } catch (error) {
+        await one.query("ROLLBACK");
+        throw error;
+      }
     });
 
     it("takes an HMAC of 32 bytes, a key id from 1 to 255, and one code per identity", async () => {
