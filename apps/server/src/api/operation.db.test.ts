@@ -5,11 +5,13 @@
 // channel; a handler that cannot write; the output checked inside the
 // transaction, so a bad output is a fault of the server (500); and no
 // connection taken for a call that is refused before its transaction. A
+// list, in the company and of a signed-in person, runs at REPEATABLE READ
+// READ ONLY too, so its page and its total come from one snapshot. A
 // write: one transaction at READ COMMITTED with the same settings, and with
 // the key policy none, as the compatible surface will pass it, a write on
 // every call and no key stored.
 
-import { CHALLENGES, defineOperation } from "@nortfox/contract";
+import { CHALLENGES, defineListOperation, defineOperation } from "@nortfox/contract";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -17,6 +19,7 @@ import {
   appPool,
   bearer,
   buildTestApp,
+  personOf,
   principalOf,
   problemIn,
   runnerDeps,
@@ -28,10 +31,10 @@ import {
 } from "../../test/api.ts";
 import { failureOf, freshDatabase, inTransaction, type TestDatabase } from "../../test/database.ts";
 import { addBooks, addCompany, type Books } from "../../test/ledger.ts";
-import type { Database } from "../db/database.ts";
+import type { Database, Queryable } from "../db/database.ts";
 import { getCompanyHandler } from "../modules/companies/get-company.ts";
 import type { PrincipalKind, RequestContext } from "./context.ts";
-import { handleData, ok, runOperation, type OperationCall } from "./operation.ts";
+import { handleData, handleList, handlePersonList, ok, runOperation, type Answer, type OperationCall, type PageResult } from "./operation.ts";
 
 /** The challenge of an operation that a token may call by its scope: the session cookie's, and the bearer token's beside it. */
 const TOKEN_CHALLENGE = `${CHALLENGES.sessionCookie}, ${CHALLENGES.bearer}`;
@@ -83,6 +86,49 @@ function call(context: RequestContext | undefined, query: Record<string, unknown
   return { context, input: { query, body: undefined }, idempotency: "none" };
 }
 
+/** The isolation of a list's transaction, as its one item. */
+const Isolation = z.strictObject({ level: z.string(), readOnly: z.string() });
+
+/** A list of the transaction's isolation, in the credential's company and as a signed-in person in no company. */
+const testListIsolation = defineListOperation({
+  id: "testListIsolation",
+  method: "get",
+  path: "/v1/test-isolation",
+  tags: ["test"],
+  summary: "List the transaction's isolation",
+  description: "Gives the list's transaction's isolation level and whether it is read only. Only the tests run it.",
+  item: Isolation,
+  permission: "test:read",
+  scope: "bookkeeping",
+  tool: "Gives the list's transaction's isolation. Only the tests run it.",
+});
+
+const testListMyIsolation = defineListOperation({
+  id: "testListMyIsolation",
+  method: "get",
+  path: "/v1/test-my-isolation",
+  tags: ["test"],
+  summary: "List the person's transaction's isolation",
+  description: "Gives the person's list's transaction's isolation level and whether it is read only. Only the tests run it.",
+  item: Isolation,
+  permission: "signed-in",
+  tool: "Gives the person's list's transaction's isolation. Only the tests run it.",
+});
+
+/** The page of one item: the isolation of the transaction `tx`. */
+async function isolationPage(tx: Queryable): Promise<Answer<PageResult<z.infer<typeof Isolation>>>> {
+  const found = await tx.query<z.infer<typeof Isolation>>(
+    `SELECT pg_catalog.current_setting('transaction_isolation') AS level, pg_catalog.current_setting('transaction_read_only') AS "readOnly"`,
+  );
+  return ok({ items: found.rows, total: found.rows.length });
+}
+
+/** A write in the list's transaction, which a read only transaction refuses. */
+async function writingPage(tx: Queryable): Promise<Answer<PageResult<z.infer<typeof Isolation>>>> {
+  await tx.query("UPDATE ledger.companies SET name = 'Testbolaget Beta AB'");
+  return ok({ items: [], total: 0 });
+}
+
 describe("the runner's read path", () => {
   let db: TestDatabase;
   let app: Client;
@@ -122,6 +168,33 @@ describe("the runner's read path", () => {
   it("lets a read handler write nothing", async () => {
     const error = await failureOf(runOperation(writeInRead, call(await contextIn(company)), runnerDeps(pool.database)));
     expect(error).toMatchObject({ code: READ_ONLY_SQL_TRANSACTION });
+  });
+
+  it("runs a list, in the company and of a signed-in person, at REPEATABLE READ READ ONLY, so a page and its total come from one snapshot", async () => {
+    const deps = runnerDeps(pool.database);
+    const person: RequestContext = { ...personOf(), channel: "rest" };
+    const lists = [
+      [handleList(testListIsolation, ({ tx }) => isolationPage(tx)), await contextIn(company)],
+      [handlePersonList(testListMyIsolation, ({ tx }) => isolationPage(tx)), person],
+    ] as const;
+    for (const [handler, context] of lists) {
+      expect(await runOperation(handler, call(context), deps), handler.operation.operationId).toEqual({
+        ok: true,
+        status: 200,
+        output: { items: [{ level: "repeatable read", readOnly: "on" }], total: 1 },
+      });
+    }
+  });
+
+  it("lets a list handler write nothing, in the company and as a signed-in person", async () => {
+    const deps = runnerDeps(pool.database);
+    const person: RequestContext = { ...personOf(), channel: "rest" };
+    expect(await failureOf(runOperation(handleList(testListIsolation, ({ tx }) => writingPage(tx)), call(await contextIn(company)), deps))).toMatchObject({
+      code: READ_ONLY_SQL_TRANSACTION,
+    });
+    expect(await failureOf(runOperation(handlePersonList(testListMyIsolation, ({ tx }) => writingPage(tx)), call(person), deps))).toMatchObject({
+      code: READ_ONLY_SQL_TRANSACTION,
+    });
   });
 
   it("checks a read's output inside its transaction, and throws on one that does not fit", async () => {
