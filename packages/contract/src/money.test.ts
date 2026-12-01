@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { ore } from "@nortfox/engine";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { CURRENCIES, Money, ORE_MAX, ORE_MIN, moneyToOre, oreToMoney } from "./money.ts";
 import { fieldIssues, type FieldIssue } from "./problem.ts";
 
@@ -87,6 +87,35 @@ describe("Money", () => {
         ]);
       },
     );
+
+    it("refuses a whole part of more than 17 digits before it reads it as a bigint, which costs more than linear time", () => {
+      const read = vi.fn(BigInt);
+      vi.stubGlobal("BigInt", read);
+      try {
+        const long = "9".repeat(1_000_000);
+        for (const amount of [long, `-${long}.99`, "100000000000000000", "-100000000000000000.0"]) {
+          expect(issuesOf({ amount, currency: "SEK" })).toEqual([
+            {
+              code: "out-of-range",
+              detail: "The field /amount is outside the range of an amount, -92233720368547758.08 to 92233720368547758.07.",
+              pointer: "/amount",
+              data: { minimum: "-92233720368547758.08", maximum: "92233720368547758.07", value: amount },
+            },
+          ]);
+        }
+        expect(read.mock.calls.filter(([value]) => String(value).length > 17)).toEqual([]);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it.each([`${"9".repeat(18)}.123`, `-1${"0".repeat(100_000)}.001`])("still refuses a long amount with more decimals than SEK has with fraction-of-ore (%#)", (amount) => {
+      expect(issuesOf({ amount, currency: "SEK" }).map((issue) => issue.code)).toEqual(["fraction-of-ore"]);
+    });
+
+    it.each([`0${"9".repeat(18)}`, `${"9".repeat(18)}x`, `${"9".repeat(18)}.`])("still refuses %j, not in the wire form, with bad-format", (amount) => {
+      expect(issuesOf({ amount, currency: "SEK" }).map((issue) => issue.code)).toEqual(["bad-format"]);
+    });
   });
 
   it("refuses a JSON number for the amount with invalid-type at /amount", () => {

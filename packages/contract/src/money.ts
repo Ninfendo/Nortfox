@@ -31,8 +31,22 @@ function isCurrency(code: string): code is Currency {
   return Object.hasOwn(CURRENCIES, code);
 }
 
+/**
+ * A wire amount whose whole part has more than 17 digits, with at most two
+ * decimals. The largest whole part in range, 92233720368547758, has 17, and
+ * the wire form allows no leading zero, so every such amount is outside the
+ * range. It is refused before parseWire reads it as a bigint, which takes
+ * more than linear time on a long run of digits. An amount with more decimals
+ * is still refused with fraction-of-ore, which parseWire finds before it
+ * reads the whole part.
+ */
+const TOO_MANY_DIGITS = /^-?[1-9][0-9]{17,}(?:\.[0-9]{1,2})?$/;
+
 /** Why an amount is not one, or undefined when it is. The texts go on from "The field /x". */
 function amountProblem(amount: string, currency: Currency): { code: string; message: string; data: Record<string, unknown> } | undefined {
+  if (TOO_MANY_DIGITS.test(amount)) {
+    return outOfRange();
+  }
   let value: bigint;
   try {
     value = parseWire(amount);
@@ -52,13 +66,17 @@ function amountProblem(amount: string, currency: Currency): { code: string; mess
     };
   }
   if (value < ORE_MIN || value > ORE_MAX) {
-    return {
-      code: "out-of-range",
-      message: `is outside the range of an amount, ${MINIMUM} to ${MAXIMUM}.`,
-      data: { minimum: MINIMUM, maximum: MAXIMUM },
-    };
+    return outOfRange();
   }
   return undefined;
+}
+
+function outOfRange(): { code: string; message: string; data: Record<string, unknown> } {
+  return {
+    code: "out-of-range",
+    message: `is outside the range of an amount, ${MINIMUM} to ${MAXIMUM}.`,
+    data: { minimum: MINIMUM, maximum: MAXIMUM },
+  };
 }
 
 export const Money = z
