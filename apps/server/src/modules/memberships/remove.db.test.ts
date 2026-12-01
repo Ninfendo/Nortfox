@@ -6,10 +6,10 @@
 // with the status removed, and their session, API token and MCP token are
 // refused on the next request, also after they accept a new invitation,
 // which makes a new membership: the removal revokes the token and the MCP
-// client's consent, and a new token of the new membership works. The
-// removed member's work contacts are erased, and an invited member's
-// removal stops the link of their invitation. Each member is invited with
-// inviteUser and accepts with acceptInvitation.
+// client's consent, and a new token of the new membership works. It revokes
+// no other member's token. The removed member's work contacts are erased,
+// and an invited member's removal stops the link of their invitation. Each
+// member is invited with inviteUser and accepts with acceptInvitation.
 
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -167,6 +167,27 @@ describe("removing a member", () => {
     const client = await mcpClient(server.app, { token: (await mcpLogin(server, next, company.id)).tokens.access_token });
     expect(await callTool(client, "getMe")).toMatchObject({ isError: false, structured: { membership: { id: renewed } } });
     await client.close();
+  });
+
+  it("revokes the removed member's API token alone: the system administrator's and another member's keep working, and stay on the list", async () => {
+    const target = await newMember(server, { app, owner }, company);
+    const other = await newMember(server, { app, owner }, company);
+    const removed = await makeApiToken(server, await sessionIn(server, target.person, company.id));
+    const kept = [await makeApiToken(server, company.session), await makeApiToken(server, await sessionIn(server, other.person, company.id))];
+    expect((await calls.removeUser(server, company.session, target.id)).status).toBe(204);
+    expect((await asToken(server, removed.token, "GET", "/v1/company")).status).toBe(401);
+    const listed = (await jsonOf<{ items: { id: string }[] }>(await getAs(server, company.session, "/v1/api-tokens?limit=500"))).items.map((item) => item.id);
+    expect(listed).not.toContain(removed.id);
+    for (const token of kept) {
+      expect((await asToken(server, token.token, "GET", "/v1/company")).status).toBe(200);
+      expect(listed).toContain(token.id);
+    }
+    // The rows of the two stay live, and no entry api-token-revoked is about either.
+    const ids = kept.map((token) => token.id);
+    const live = await superuser.query("SELECT count(*)::int AS live FROM access.api_tokens WHERE id = ANY ($1::uuid[]) AND revoked_at IS NULL AND revoked_by IS NULL", [ids]);
+    expect(live.rows).toEqual([{ live: 2 }]);
+    const entries = await superuser.query("SELECT e.id FROM access.events AS e WHERE e.heading = 'api-token-revoked' AND e.details ->> 'tokenId' = ANY ($1::text[])", [ids]);
+    expect(entries.rows).toEqual([]);
   });
 
   it("leaves no token in an answer but those the MCP login gave, and no secret at rest", async () => {
