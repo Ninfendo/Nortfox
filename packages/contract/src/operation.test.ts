@@ -19,6 +19,7 @@ import {
   securityOf,
   successStatus,
   takesIdempotencyKey,
+  type Operation,
   type Shape,
 } from "./operation.ts";
 import { Limit, Cursor } from "./paging.ts";
@@ -610,6 +611,16 @@ describe("the scope, the session-only mark and the secret output", () => {
       "A request with the same idempotency key is still running; or the same request came again with its key, and its first answer held a secret, which is shown only once (answer-shown-once).",
     );
     expect(write.responses[409]?.description).toBe("A request with the same idempotency key is still running.");
+  });
+
+  it("says on the key of a write whose answer holds a secret that a repeat gets 409 answer-shown-once, and on any other write's key that it gets the first answer", () => {
+    const keyText = (entry: Operation): string | undefined => (entry.request.headers?.shape[IDEMPOTENCY_KEY_HEADER] as z.ZodType | undefined)?.description;
+    expect(keyText(makeToken)).toBe(
+      'A key you choose for this write, 1 to 255 characters of visible ASCII without " and \\. Send the same key with the same input again, and you get 409 answer-shown-once instead of a second write, with the first answer less its secret, which is shown only once. The draft\'s quoted form, "key", is taken too.',
+    );
+    expect(keyText(write)).toBe(
+      'A key you choose for this write, 1 to 255 characters of visible ASCII without " and \\. Send the same key with the same input again, and you get the first answer back instead of a second write. The draft\'s quoted form, "key", is taken too.',
+    );
   });
 
   it("gives no 409 to a write that runs before sign-in, also when its answer holds a secret: it takes no key", () => {

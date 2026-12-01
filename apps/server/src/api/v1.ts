@@ -16,7 +16,8 @@
 //    and the runner's authorize answers 401 (with the operation's challenge) or
 //    403 at once. No query parameter and no byte of the body is read first.
 //    A refusal of a request with a bearer token names RFC 6750's error code
-//    in its Bearer challenge (refusalAnswer).
+//    in its Bearer challenge, but the 401 of an operation without a scope,
+//    which takes no bearer token and names the cookie alone (refusalAnswer).
 // 3. the body limit, for an operation that takes a body: a body over 1 MiB
 //    gets 413. A Content-Length over the limit is refused before a byte is
 //    read; a body without one is counted as it comes, and refused once it
@@ -239,12 +240,14 @@ const TOKEN_FORBIDDEN: ReadonlySet<Refusal["kind"]> = new Set(["session-required
 /**
  * A refusal as /v1 answers it. A request with a bearer token gets RFC
  * 6750's error code (3.1) in its Bearer challenge. A 401 to one, whose token
- * names no actor, is invalid_token, with the same text whatever the token
- * was: unknown, revoked, of another kind, not in the bearer form, or of a
- * membership that is not active. A 403 that authorize gives a token is
- * insufficient_scope, with the scope it lacks for scope-missing. A request
- * without a bearer token gets the operation's plain challenge on a 401 and
- * none on a 403.
+ * names no actor, is invalid_token on an operation that names a scope, with
+ * the same text whatever the token was: unknown, revoked, of another kind,
+ * not in the bearer form, or of a membership that is not active. An
+ * operation without a scope takes no bearer token, so its 401 has the
+ * cookie's challenge alone, and no invalid_token. A 403 that authorize
+ * gives a token is insufficient_scope, with the scope it lacks for
+ * scope-missing. A request without a bearer token gets the operation's
+ * plain challenge on a 401 and none on a 403.
  */
 export function refusalAnswer(operation: Operation, refusal: Refusal, headers: Headers, principal: Principal | undefined): ProblemAnswer {
   if (refusal.kind === "authentication-required" && carriesBearer(headers)) {

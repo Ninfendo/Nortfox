@@ -4,9 +4,11 @@
 // with type, title, status, detail and a stable code. The type is
 // about:blank, so the title is the status's phrase (RFC 9110), and the code
 // says what went wrong. The texts are English until packages/i18n comes in
-// slice 2d. A field problem leaves out the value received, so an answer
-// never echoes its input; the runner's refusal keeps it for a surface that
-// names it in its own message. Every problem answer carries
+// slice 2d. A field problem leaves out the value received, so it never
+// echoes its input; the runner's refusal keeps it for a surface that names
+// it in its own message. A rule's refusal, 422, passes its facts through as
+// they are, and they may name the value the rule refused, such as the text
+// of value-too-long (ledger-refusals.ts). Every problem answer carries
 // Cache-Control: no-store, as every /v1 answer does. A refusal that may be
 // sent again later, 429 and 503, carries Retry-After in whole seconds.
 

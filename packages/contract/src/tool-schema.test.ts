@@ -6,6 +6,7 @@
 
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { secret } from "./fields.ts";
 import { IDEMPOTENCY_KEY_ARGUMENT, IDEMPOTENCY_KEY_PATTERN } from "./idempotency-key.ts";
 import { Money } from "./money.ts";
 import { NoBody, Redirect, defineListOperation, defineOperation } from "./operation.ts";
@@ -47,6 +48,16 @@ const KEY = {
   pattern: "^[\\x21\\x23-\\x5b\\x5d-\\x7e]+$",
   description:
     'A key you choose for this write, 1 to 255 characters of visible ASCII without " and \\. Send the same key with the same input again, and you get the first answer back instead of a second write.',
+};
+
+/** The key of a write whose answer holds a secret, which is shown only once. */
+const SECRET_KEY = {
+  type: "string",
+  minLength: 1,
+  maxLength: 255,
+  pattern: "^[\\x21\\x23-\\x5b\\x5d-\\x7e]+$",
+  description:
+    'A key you choose for this write, 1 to 255 characters of visible ASCII without " and \\. Send the same key with the same input again, and you get 409 answer-shown-once instead of a second write, with the first answer less its secret, which is shown only once.',
 };
 
 const bookSample = defineOperation({
@@ -143,6 +154,30 @@ describe("toolInputSchema", () => {
         idempotencyKey: KEY,
       },
       required: ["sampleId", "name", "idempotencyKey"],
+      additionalProperties: false,
+    });
+  });
+
+  it("says on the key of a write whose answer holds a secret that a repeat gets 409 answer-shown-once", () => {
+    const makeSampleToken = defineOperation({
+      id: "makeSampleToken",
+      method: "post",
+      path: "/v1/sample-tokens",
+      tags: ["samples"],
+      summary: "Make a token",
+      description: "Makes a token, shown once.",
+      body: z.strictObject({ name: z.string() }),
+      output: z.strictObject({ id: z.uuid(), token: secret(z.string()) }),
+      status: 201,
+      permission: "test:write",
+      session: "only",
+      tool: "Makes a token.",
+      writes: true,
+    });
+    expect(toolInputSchema(makeSampleToken)).toEqual({
+      type: "object",
+      properties: { name: { type: "string" }, idempotencyKey: SECRET_KEY },
+      required: ["name", "idempotencyKey"],
       additionalProperties: false,
     });
   });

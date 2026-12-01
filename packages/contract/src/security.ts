@@ -8,9 +8,10 @@
 // Authorization header, as a bearer token (RFC 6750). An operation that
 // serves or needs a browser session takes the cookie alone. A 401 names the
 // operation's credentials in its challenge. A refusal of a request with a
-// bearer token names RFC 6750's error code in its Bearer challenge. x-nortfox's
-// permission and scope stay what the server checks, and the registry guard
-// holds the three together.
+// bearer token names RFC 6750's error code in its Bearer challenge, but the
+// 401 of an operation that takes the cookie alone, which has no Bearer
+// challenge. x-nortfox's permission and scope stay what the server checks,
+// and the registry guard holds the three together.
 
 /** The cookie that holds a browser's session. It is HttpOnly, so no script reads it. */
 export const SESSION_COOKIE = "__Host-nortfox-session";

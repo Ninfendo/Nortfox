@@ -105,6 +105,16 @@ const IDEMPOTENCY_KEY = {
     'A key you choose for this write, 1 to 255 characters of visible ASCII without " and \\. Send the same key with the same input again, and you get the first answer back instead of a second write.',
 };
 
+/** The key of a write whose answer holds a secret, which is shown only once: a repeat gets 409 answer-shown-once. */
+const SECRET_IDEMPOTENCY_KEY = {
+  type: "string",
+  minLength: 1,
+  maxLength: 255,
+  pattern: "^[\\x21\\x23-\\x5b\\x5d-\\x7e]+$",
+  description:
+    'A key you choose for this write, 1 to 255 characters of visible ASCII without " and \\. Send the same key with the same input again, and you get 409 answer-shown-once instead of a second write, with the first answer less its secret, which is shown only once.',
+};
+
 /** A company's detail as the company gives it, and as updateCompany takes it. */
 const DETAIL = (description: string) => ({ type: "string", description: `${description} Absent when it is not set.` });
 const COUNTRY_DETAIL = (description: string) => ({ ...DETAIL(description), pattern: "^[A-Z]{2}$" });
@@ -878,7 +888,7 @@ const TOKEN_TOOLS = [
           items: SCOPE,
           description: "The token's scopes, one or more, each by its exact name. Each is kept once, in the order of the list of scopes.",
         },
-        idempotencyKey: IDEMPOTENCY_KEY,
+        idempotencyKey: SECRET_IDEMPOTENCY_KEY,
       },
       required: ["name", "scopes", "idempotencyKey"],
       additionalProperties: false,
@@ -1008,7 +1018,7 @@ const AUTHORIZATION_STEP_TOOLS = [
           items: SCOPE,
           description: "The scopes the person approves, one or more of those the request asks for. Each is kept once, in the order of the list of scopes.",
         },
-        idempotencyKey: IDEMPOTENCY_KEY,
+        idempotencyKey: SECRET_IDEMPOTENCY_KEY,
       },
       required: ["requestId", "companyId", "scopes", "idempotencyKey"],
       additionalProperties: false,
@@ -1022,7 +1032,7 @@ const AUTHORIZATION_STEP_TOOLS = [
     description: "Denies an MCP client's authorization request. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
     inputSchema: {
       type: "object",
-      properties: { requestId: REQUEST_ID, idempotencyKey: IDEMPOTENCY_KEY },
+      properties: { requestId: REQUEST_ID, idempotencyKey: SECRET_IDEMPOTENCY_KEY },
       required: ["requestId", "idempotencyKey"],
       additionalProperties: false,
     },
