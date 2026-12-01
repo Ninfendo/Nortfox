@@ -10,7 +10,8 @@
 // invalid_grant, and writes the event in the person's Kontoaktivitet. Of two
 // refreshes at once with one token, one wins, and the other is that reuse. A
 // refresh token sent with another client's client_id gets invalid_grant, and
-// changes nothing. A refresh may narrow the scopes, never widen them.
+// changes nothing. A refresh may narrow the new access token's scopes,
+// never widen them, and the new refresh token keeps the old one's scopes.
 //
 // The access token's refusal is read on /mcp itself, and as the resolver of
 // /mcp reads it, with the server's clock. The tests move the server's clock
@@ -209,7 +210,7 @@ describe("the lifetimes of an MCP client's tokens", () => {
     expect(await oauthErrorOf(await refresh(server, clientId, again.refresh_token ?? ""))).toMatchObject({ error: "invalid_grant" });
   });
 
-  it("may narrow the scopes at a refresh, never widen them, and refuses a scope it does not know", async () => {
+  it("may narrow the new access token's scopes at a refresh, never widen them, and refuses a scope it does not know", async () => {
     const { clientId, tokens } = await logIn();
     expect(await oauthErrorOf(await refresh(server, clientId, tokens.refresh_token ?? "", { scope: "companyinformation users" }))).toMatchObject({ error: "invalid_scope" });
     expect(await oauthErrorOf(await refresh(server, clientId, tokens.refresh_token ?? "", { scope: "companyinformation offline_access" }))).toMatchObject({
@@ -219,8 +220,14 @@ describe("the lifetimes of an MCP client's tokens", () => {
     const narrowed = await tokensOf(await refresh(server, clientId, tokens.refresh_token ?? "", { scope: "profile" }));
     expect(narrowed.scope).toBe("profile");
     expect((await liveAccessToken(app, narrowed.access_token, server.clock.now()))?.scopes).toEqual(["profile"]);
-    expect(await oauthErrorOf(await refresh(server, clientId, narrowed.refresh_token ?? "", { scope: "companyinformation" }))).toMatchObject({ error: "invalid_scope" });
-    expect((await tokensOf(await refresh(server, clientId, narrowed.refresh_token ?? ""))).scope).toBe("profile");
+    // The new refresh token keeps the scopes of the one it replaced (RFC 6749,
+    // section 6; OAuth 2.1, 4.3.3), so the client gets the rest of its grant back.
+    const other = await tokensOf(await refresh(server, clientId, narrowed.refresh_token ?? "", { scope: "companyinformation" }));
+    expect(other.scope).toBe("companyinformation");
+    const full = await tokensOf(await refresh(server, clientId, other.refresh_token ?? ""));
+    expect(full.scope).toBe("companyinformation profile");
+    expect((await liveAccessToken(app, full.access_token, server.clock.now()))?.scopes).toEqual(["companyinformation", "profile"]);
+    expect(await oauthErrorOf(await refresh(server, clientId, full.refresh_token ?? "", { scope: "companyinformation users" }))).toMatchObject({ error: "invalid_scope" });
   });
 
   it("writes the address of a reuse in Kontoaktivitet when the server knows it", async () => {

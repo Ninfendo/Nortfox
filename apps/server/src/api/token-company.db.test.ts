@@ -27,7 +27,7 @@ import { appPool, callTool, mcpClient, type AppPool } from "../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../test/database.ts";
 import { someEmail } from "../../test/identities.ts";
 import { OPERATION_ARGUMENTS, type ArgumentsFixture } from "../../test/operation-arguments.ts";
-import { approveThroughStep, expectNoTokensButIssued, mcpLogin } from "../../test/oauth.ts";
+import { approveThroughStep, expectNoTokensButIssued, logInThroughStep, mcpLogin, refresh, tokensOf } from "../../test/oauth.ts";
 import { expectNoSecretsAtRestFromSignInApps, getAs, jsonOf, signInApp, testClock, writeAs, type SignInApp } from "../../test/sign-in.ts";
 import { asToken, callWithToken, makeApiToken } from "../../test/tokens.ts";
 import { apiCompany, calls, invite, joinWith, newMember, type ApiCompany } from "../../test/users.ts";
@@ -273,6 +273,43 @@ describe("a token stays in its company", () => {
     const secondText = await bySecond.text();
     expect(bySecond.status, secondText).toBe(422);
     expect(secondText).not.toContain(made.id);
+  });
+
+  it("never replays across an MCP client's consents: one client's token of Beta stores createCompany's answer, and its token of Alfa gets another request, while a refreshed token of the same consent replays it", async () => {
+    const at = await scene();
+    // One client, approved by the person in Alfa and in Beta: two consents of one client.
+    const inAlfa = await mcpLogin(server, at.alfa.session, at.alfa.id);
+    const inBeta = await logInThroughStep(server, at.alfa.session, at.beta.id, { clientId: inAlfa.clientId, scopes: SCOPES, extra: { scope: SCOPES.join(" ") } });
+    const args = { name: "Testbolaget Gamma AB", organizationNumber: "556000-0167", idempotencyKey: "consent-key-1" };
+    const companies = async (): Promise<{ company_id: string }[]> => (await superuser.query<{ company_id: string }>("SELECT company_id FROM ledger.companies ORDER BY company_id")).rows;
+    const byBeta = await mcpClient(server.app, { token: inBeta.tokens.access_token });
+    const byAlfa = await mcpClient(server.app, { token: inAlfa.tokens.access_token });
+    try {
+      const made = await callTool(byBeta, "createCompany", args);
+      expect(made.isError, JSON.stringify(made.structured)).toBe(false);
+      const gamma = made.structured as { id: string; databaseNumber: number };
+      const before = await companies();
+      // The client's token of Alfa sends the same key with the same input: another request, which makes nothing and tells nothing of Gamma.
+      const replayed = await callTool(byAlfa, "createCompany", args);
+      expect(replayed).toMatchObject({ isError: true, structured: { code: "idempotency-key-reused" } });
+      const text = JSON.stringify(replayed.structured);
+      for (const fact of [gamma.id, `"databaseNumber":${String(gamma.databaseNumber)}`]) {
+        expect(text).not.toContain(fact);
+      }
+      expect(await companies()).toEqual(before);
+      // A refresh keeps the consent, so the client's retry with its new access token of Beta gets its own answer again.
+      const renewed = await tokensOf(await refresh(server, inBeta.clientId, inBeta.tokens.refresh_token ?? ""));
+      const byRenewed = await mcpClient(server.app, { token: renewed.access_token });
+      try {
+        expect(await callTool(byRenewed, "createCompany", args)).toEqual(made);
+      } finally {
+        await byRenewed.close();
+      }
+      expect(await companies()).toEqual(before);
+    } finally {
+      await byBeta.close();
+      await byAlfa.close();
+    }
   });
 
   it("leaves no token in an answer but the codes of the consents, and no secret at rest", async () => {

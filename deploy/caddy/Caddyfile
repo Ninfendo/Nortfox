@@ -24,9 +24,13 @@
 # the server restarts or a 405, carries them too. The server sets none of
 # them.
 #
-# Caddy's log replaces every NortFox token in a request's URI: a setup link,
-# an invitation and an authorization request travel in a path, and Caddy
-# logs the URI of a request that it cannot pass to the server.
+# Caddy's log replaces every NortFox token in a request's URI, and keeps no
+# address of the client: Caddy logs the URI and the addresses of a request
+# that it cannot pass to the server. A setup link, an invitation and an
+# authorization request travel in a path. A client's address is personal
+# data, which NortFox keeps only in a sign-in's entries, so the log drops
+# the connection's address, the client's, and an X-Forwarded-For that the
+# client or a proxy before Caddy sent.
 #
 # scripts/guards/deploy.ts pins the global options, the site, the server's
 # paths and the five headers. It reads the file line by line: one directive
@@ -43,6 +47,9 @@
 		format filter {
 			wrap json
 			request>uri regexp nf[a-z]_[A-Za-z0-9_-]+ REDACTED
+			request>remote_ip delete
+			request>client_ip delete
+			request>headers>X-Forwarded-For delete
 		}
 	}
 }

@@ -1335,7 +1335,7 @@ describe("the tables of the MCP login", () => {
       expect((await redeemRefreshToken(app, held.refreshHash, { ...grant, at: later(T0, 42) })).outcome).toBe("reused");
     });
 
-    it("narrows the scopes to those asked within the token's, and gives invalid-scope without using it for one outside them", async () => {
+    it("narrows the new access token's scopes to those asked within the token's, and gives invalid-scope without using it for one outside them", async () => {
       const login = await logIn(app, alvaAlfa, { scopes: ["companyinformation", "profile"] });
       const grant = { clientId: login.client.clientId };
       expect(await redeemRefreshToken(app, login.tokens.refreshHash, { ...grant, scopes: ["profile", "users"] })).toMatchObject({
@@ -1345,9 +1345,16 @@ describe("the tables of the MCP login", () => {
       });
       const narrowed = await redeemRefreshToken(app, login.tokens.refreshHash, { ...grant, scopes: ["profile"] });
       expect(narrowed).toMatchObject({ outcome: "issued", scopes: ["profile"] });
-      // The narrowed refresh token cannot widen again.
-      expect((await redeemRefreshToken(app, narrowed.refreshHash, { ...grant, scopes: ["companyinformation"] })).outcome).toBe("invalid-scope");
-      expect((await redeemRefreshToken(app, narrowed.refreshHash, grant)).scopes).toEqual(["profile"]);
+      // Only the access token narrows. The new refresh token keeps the scopes of
+      // the one it replaced (RFC 6749, section 6; OAuth 2.1, 4.3.3).
+      const made = await owner.query<{ scopes: string[] }>(
+        "SELECT scopes FROM access.oauth_access_tokens WHERE id = $1 UNION ALL SELECT scopes FROM access.oauth_refresh_tokens WHERE id = $2",
+        [narrowed.accessTokenId, narrowed.refreshTokenId],
+      );
+      expect(made.rows).toEqual([{ scopes: ["profile"] }, { scopes: ["companyinformation", "profile"] }]);
+      const other = await redeemRefreshToken(app, narrowed.refreshHash, { ...grant, scopes: ["companyinformation"] });
+      expect(other).toMatchObject({ outcome: "issued", scopes: ["companyinformation"] });
+      expect(await redeemRefreshToken(app, other.refreshHash, grant)).toMatchObject({ outcome: "issued", scopes: ["companyinformation", "profile"] });
     });
 
     it("gives nothing and changes nothing for another client, another hash, from its end on, or once its consent is revoked", async () => {

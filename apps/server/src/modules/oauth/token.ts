@@ -5,17 +5,22 @@
 // client_id and authenticates with nothing else: PKCE binds each code to
 // the client that asked for it.
 //
-// - authorization_code: the code, the redirect URI of the request (which
-//   may be left out when the client registered one), and the PKCE
-//   verifier. The code must have been issued to that client, for that
+// - authorization_code: the code, the redirect URI that the request asked
+//   for, port and all, and the PKCE verifier. When the client registered
+//   one redirect URI, it may be left out, and stands for that one as
+//   registered: a code whose loopback request asked another port is then
+//   invalid_grant, as RFC 6749 4.1.3 asks the URI to be the request's. The code must have been issued to that client, for that
 //   redirect URI, and for the challenge of that verifier, within its 10
 //   minutes; otherwise invalid_grant, and the code stays as it was. It works
 //   once: a code that comes back after its use is invalid_grant, and every
 //   token it gave is revoked.
 // - refresh_token: the refresh token, issued to that client. It works once,
 //   and gives a new access token and a new refresh token, which lasts 45
-//   days from its own issue. scope may narrow the token's scopes, never
-//   widen them (invalid_scope). A refresh token that comes back after its
+//   days from its own issue. scope may narrow the new access token's
+//   scopes, never widen them past the refresh token's (invalid_scope). The
+//   new refresh token keeps the old one's scopes (RFC 6749, section 6;
+//   OAuth 2.1, 4.3.3), so the narrowing holds for that one access token
+//   alone. A refresh token that comes back after its
 //   use, or after its family was revoked, revokes every live token of its
 //   family, answers invalid_grant, and writes the reuse in the person's
 //   Kontoaktivitet (OAuth 2.1, 4.3.1; RFC 9700, 4.14.2). Of two refreshes at

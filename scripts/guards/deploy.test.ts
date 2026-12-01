@@ -511,6 +511,9 @@ describe("the Caddyfile", () => {
       "format filter {",
       "wrap json",
       "request>uri regexp nf[a-z]_[A-Za-z0-9_-]+ REDACTED",
+      "request>remote_ip delete",
+      "request>client_ip delete",
+      "request>headers>X-Forwarded-For delete",
       "}",
       "}",
     ]);
@@ -528,8 +531,10 @@ describe("the Caddyfile", () => {
     "such as a 502 while the server restarts. With defer, such an error would go without them.";
   const GLOBAL =
     "deploy/caddy/Caddyfile: the global options must be exactly skip_install_trust, servers with protocols h1 h2 alone, " +
-    "and log default, whose format filter wraps json and has request>uri regexp nf[a-z]_[A-Za-z0-9_-]+ REDACTED alone. " +
-    "Caddy logs the URI of a request that it cannot pass to the server, and a setup link, an invitation or an authorization request travels in it.";
+    "and log default, whose format filter wraps json, has request>uri regexp nf[a-z]_[A-Za-z0-9_-]+ REDACTED, " +
+    "and deletes request>remote_ip, request>client_ip and request>headers>X-Forwarded-For, and nothing else. " +
+    "Caddy logs the URI and the addresses of a request that it cannot pass to the server: a setup link, an invitation or an authorization request travels in the URI, " +
+    "and a client's address is personal data, which NortFox keeps only in a sign-in's entries.";
   const PATH_LINES = SERVER_PATHS.map((path) => `\t\tpath ${path}\n`).join("");
   const PROXY = "deploy/caddy/Caddyfile: handle @server must hold reverse_proxy server:4100 alone: the server, on its port in the stack.";
   const WEB =
@@ -556,9 +561,19 @@ describe("the Caddyfile", () => {
     ["a header twice", '\t\tX-Frame-Options "DENY"\n', '\t\tX-Frame-Options "DENY"\n\t\tX-Frame-Options "SAMEORIGIN"\n', HEADERS],
     ["a sixth header", '\t\tX-Frame-Options "DENY"\n', '\t\tX-Frame-Options "DENY"\n\t\tX-Probe "1"\n', HEADERS],
     ["the headers set as the answer goes out, which skips Caddy's own errors", '\t\tX-Content-Type-Options "nosniff"\n', '\t\tX-Content-Type-Options "nosniff"\n\t\tdefer\n', HEADERS],
-    ["no log filter", "\tlog default {\n\t\tformat filter {\n\t\t\twrap json\n\t\t\trequest>uri regexp nf[a-z]_[A-Za-z0-9_-]+ REDACTED\n\t\t}\n\t}\n", "", GLOBAL],
+    [
+      "no log filter",
+      "\tlog default {\n\t\tformat filter {\n\t\t\twrap json\n\t\t\trequest>uri regexp nf[a-z]_[A-Za-z0-9_-]+ REDACTED\n" +
+        "\t\t\trequest>remote_ip delete\n\t\t\trequest>client_ip delete\n\t\t\trequest>headers>X-Forwarded-For delete\n\t\t}\n\t}\n",
+      "",
+      GLOBAL,
+    ],
     ["a log that keeps the tokens", "\t\t\trequest>uri regexp nf[a-z]_[A-Za-z0-9_-]+ REDACTED\n", "", GLOBAL],
     ["a log filter of one token kind", "regexp nf[a-z]_", "regexp nfq_", GLOBAL],
+    ["a log that keeps the connection's address", "\t\t\trequest>remote_ip delete\n", "", GLOBAL],
+    ["a log that keeps the client's address", "\t\t\trequest>client_ip delete\n", "", GLOBAL],
+    ["a log that keeps the address of X-Forwarded-For", "\t\t\trequest>headers>X-Forwarded-For delete\n", "", GLOBAL],
+    ["a log that masks the client's address in place of deleting it", "request>client_ip delete", "request>client_ip ip_mask 16 32", GLOBAL],
     ["a log in the console's format", "\t\t\twrap json\n", "\t\t\twrap console\n", GLOBAL],
     ["HTTP/3", "\t\tprotocols h1 h2\n", "\t\tprotocols h1 h2 h3\n", GLOBAL],
     ["a trust store", "\tskip_install_trust\n", "", GLOBAL],

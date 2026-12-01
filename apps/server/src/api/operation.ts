@@ -139,10 +139,10 @@ import { z } from "zod";
 import type { CookieEffect } from "../auth/cookies.ts";
 import type { InstallKey } from "../auth/install-key.ts";
 import { ServerBusy, type PasswordHasher } from "../auth/password.ts";
-import { commit, rollBack, type Channel, type CompanySettings, type Database, type Ending, type PersonSettings, type Queryable, type TransactionSettings, type Via } from "../db/database.ts";
+import { commit, rollBack, type Channel, type CompanySettings, type Database, type Ending, type PersonSettings, type Queryable, type TransactionSettings } from "../db/database.ts";
 import { CompanyAccess, resolveActive, type ResolvedMembership } from "../modules/memberships/resolve.ts";
 import type { AfterAnswerTask } from "./after-answer.ts";
-import { actorOf, isToken, type CompanyContext, type Principal, type RequestContext } from "./context.ts";
+import { actorOf, isToken, type CompanyContext, type Credential, type Principal, type RequestContext } from "./context.ts";
 import { readCursor, signCursor, type CursorScope } from "./cursor.ts";
 import {
   checkKey,
@@ -153,6 +153,7 @@ import {
   withoutSecrets,
   type KeyCheck,
   type KeyStore,
+  type KeyVia,
   type KeysInFlight,
   type StoredAnswer,
 } from "./idempotency.ts";
@@ -865,8 +866,8 @@ interface KeyedWrite {
   readonly store: KeyStore;
   /** The company's other table of keys, for a write in a company: its lookup there reads it too, so one key never serves two writes of the company. */
   readonly other?: KeyStore | undefined;
-  /** The token or client of a person's own write that came through one: its fingerprint holds it, so no other credential of the person replays its answer. */
-  readonly via?: Via | undefined;
+  /** The API token or the MCP consent of a person's own write that came through one (keyViaOf): its fingerprint holds it, so no other credential of the person replays its answer. */
+  readonly via?: KeyVia | undefined;
   /** Opens the write's transactions. */
   readonly frame: Frame;
 }
@@ -1087,14 +1088,34 @@ function newCompanyFrame(settings: PersonSettings, run: (tx: Queryable, companyI
 }
 
 /**
+ * What a person's own key holds of the credential its write came through:
+ * an API token by its id, and an MCP client's token by its consent, not by
+ * the client. One client may hold the person's consents in several
+ * companies, and each consent's tokens stay apart: a token never gets the
+ * answer that a token of another consent stored, such as a company that it
+ * did not make. A refresh keeps the consent, so a retry with the new access
+ * token replays. A session's call holds none.
+ */
+function keyViaOf(credential: Credential): KeyVia | undefined {
+  switch (credential.kind) {
+    case "session":
+      return undefined;
+    case "api-token":
+      return { kind: "api-token", id: credential.tokenId };
+    case "mcp-token":
+      return { kind: "mcp-consent", id: credential.consentId };
+  }
+}
+
+/**
  * Runs a signed-in person's operation in one transaction as the person, in
  * the company that its company source says: none; the credential's
  * (current); the one its input names (input); or the one it makes (new).
  * A write's key is kept per person in no company and in a new company, and
  * in a company as keysFor says. A person's own key of a call through a token
- * names the token in the fingerprint: such a key belongs to no company, so
- * the token's company does not keep it apart from the person's other
- * credentials, and a token never replays what they stored.
+ * names the token in the fingerprint (keyViaOf): such a key belongs to no
+ * company, so the token's company does not keep it apart from the person's
+ * other credentials, and a token never replays what they stored.
  */
 function runPerson(handler: PersonHandler, context: RequestContext, read: ReadCall, later: Later, request: RequestFacts, deps: RunnerDeps): Promise<Outcome> {
   const { operation } = handler;
@@ -1102,10 +1123,10 @@ function runPerson(handler: PersonHandler, context: RequestContext, read: ReadCa
   const source = operation["x-nortfox"].company;
   const person: PersonSettings = { ...actorOf(context), channel: context.channel };
   const runIn = (tx: Queryable, company: PersonCompany): Promise<Answer<unknown>> => handler.run({ context, tx, company, request, now: deps.now, later, services: deps.services }, input);
-  const keyed = (stores: KeyStores, via?: Via): Omit<KeyedWrite, "operation" | "frame"> | undefined =>
+  const keyed = (stores: KeyStores, via?: KeyVia): Omit<KeyedWrite, "operation" | "frame"> | undefined =>
     key === undefined ? undefined : { actorId: context.personId, input, key, ...stores, via };
   // A person's own keys, which belong to no company: the call's token is in the fingerprint.
-  const ownKeys = (): Omit<KeyedWrite, "operation" | "frame"> | undefined => keyed({ store: personKeys }, context.via);
+  const ownKeys = (): Omit<KeyedWrite, "operation" | "frame"> | undefined => keyed({ store: personKeys }, keyViaOf(context.credential));
   if (isCompanyInput(source)) {
     const companyId = inputValue(input, source.input);
     if (!inTokenCompany(context, companyId)) {

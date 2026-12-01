@@ -46,7 +46,7 @@ export const AuthorizationRedirect = z
       z.string().meta({
         description:
           "The client's redirect URI with the answer's parameters after its own query: code, state when the request gave one, and iss, the issuer; or error=access_denied, state and iss. " +
-          "Send the browser there. It is shown once: the code works once, for 10 minutes.",
+          "Send the browser there. It is shown once: the code works once, for 10 minutes, and the state is the client's own value, which binds the answer to its request.",
       }),
     ),
   })

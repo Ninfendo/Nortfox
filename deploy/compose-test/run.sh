@@ -28,8 +28,9 @@
 #   that the key does not open the check value that the install stored at
 #   its first start;
 # - while the server is stopped, Caddy's own 502 carries the five browser
-#   headers, and Caddy's log of such a request holds no token of its path;
-#   with its own key the server starts again.
+#   headers, and Caddy's log of such a request holds no token of its path
+#   and no address of the client, neither its own nor an X-Forwarded-For it
+#   sent; with its own key the server starts again.
 #
 # The containers, the volumes, the images it built and the secrets go when
 # the test ends, also when it fails. Run it with `pnpm compose:test`. It needs
@@ -109,16 +110,18 @@ expect_browser_headers() {
   echo "compose-test: ok, $1 carries the five browser headers."
 }
 
-# Sends a GET of the path $1, as it is, to Caddy at $origin, and prints the
-# answer's status, then each header as "name: value", one to a line. fetch
-# resolves a dot segment before it sends a request, so this goes through
-# node:https, which sends the path as it is.
+# Sends a GET of the path $1, as it is, to Caddy at $origin, with the
+# X-Forwarded-For $2 when it is given, and prints the answer's status, then
+# each header as "name: value", one to a line. fetch resolves a dot segment
+# before it sends a request, so this goes through node:https, which sends
+# the path as it is.
 raw_get() {
   node --input-type=module --eval '
 import { request } from "node:https";
-const [origin, path] = process.argv.slice(1);
+const [origin, path, forwarded] = process.argv.slice(1);
 const { hostname, port } = new URL(origin);
-const sent = request({ hostname, port, path, method: "GET" }, (answer) => {
+const headers = forwarded === undefined ? {} : { "x-forwarded-for": forwarded };
+const sent = request({ hostname, port, path, method: "GET", headers }, (answer) => {
   answer.resume();
   answer.on("end", () => {
     console.log(answer.statusCode);
@@ -131,7 +134,7 @@ sent.on("error", (error) => {
   console.error(error.message);
   process.exit(1);
 });
-sent.end();' "$origin" "$1"
+sent.end();' "$origin" "$@"
 }
 
 # A made-up token of the kind $1: nf, the kind's letter, an underscore and 43
@@ -256,8 +259,11 @@ expect "the status of /v1/health while the server is stopped" "$(head -n 1 <<< "
 expect_browser_headers "Caddy's 502" "$answer"
 request_id=$(made_up_token q)
 setup_token=$(made_up_token u)
+# A made-up address of a documentation range (RFC 5737), as a proxy before
+# Caddy would send it.
+forwarded="203.0.113.$((RANDOM % 200 + 20))"
 for path in "/v1/oauth/requests/$request_id/approve" "/v1/setup/$setup_token" "/v1/oauth/authorize?request=$request_id"; do
-  expect "the status of a made-up token's path while the server is stopped" "$(raw_get "$path" | head -n 1)" 502
+  expect "the status of a made-up token's path while the server is stopped" "$(raw_get "$path" "$forwarded" | head -n 1)" 502
 done
 logs=$(compose logs --no-color caddy)
 grep --quiet --fixed-strings '"uri":"/v1/oauth/requests/REDACTED/approve"' <<< "$logs" ||
@@ -266,6 +272,15 @@ if grep --quiet --fixed-strings -e "$request_id" -e "$setup_token" <<< "$logs"; 
   fail "Caddy's log holds a token of a request's URI."
 fi
 step "ok, Caddy's log replaces the tokens of a request's URI."
+errors=$(grep --fixed-strings '"logger":"http.log.error"' <<< "$logs" || true)
+[[ -n "$errors" ]] || fail "Caddy's log holds no error line of the requests that it could not pass to the server."
+if grep --quiet --extended-regexp '"(remote_ip|client_ip)"' <<< "$errors"; then
+  fail "Caddy's log of a request that it could not pass on holds the client's address."
+fi
+if grep --quiet --fixed-strings -e "$forwarded" -e "X-Forwarded-For" <<< "$logs"; then
+  fail "Caddy's log holds the X-Forwarded-For that a client sent."
+fi
+step "ok, Caddy's log holds no address of the client."
 
 step "the server with its own key again."
 compose start server > /dev/null
@@ -279,4 +294,4 @@ for _ in $(seq 90); do
 done
 expect "the server's health after a start with its own key" "$health" healthy
 
-step "passed: discovery, login and a tool call work through Caddy, Caddy's own answers carry the headers and its log no token, and the server refuses another install key."
+step "passed: discovery, login and a tool call work through Caddy, Caddy's own answers carry the headers and its log no token and no client's address, and the server refuses another install key."

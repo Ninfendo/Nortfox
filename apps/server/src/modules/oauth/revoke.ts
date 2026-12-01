@@ -21,7 +21,9 @@
 // transaction as the consent's person, an integration through the client,
 // by REST. The entry is written only while the one membership function
 // gives the consent's membership as the person's active one in its company,
-// entered from it: otherwise the client's tokens act no more anyway.
+// entered from it, as issue 12 (Behandlingshistorik 4) says. A deactivated
+// member's revocation still revokes: the token stays refused once the member
+// is active again.
 
 import { tokenHash, tokenKind } from "../../auth/tokens.ts";
 import { commit, type Database } from "../../db/database.ts";

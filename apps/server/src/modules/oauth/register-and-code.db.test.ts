@@ -12,9 +12,10 @@
 // client before a person has signed in at the step: anyone may register a
 // redirect URI, so it answers each fault of a request with 400 itself (RFC
 // 9700, 4.11.2). A good request goes to the web app's page, bound to a new
-// login cookie. The approval of a request is the database's here, as the
-// approve step will make it (part 5, step 3). The tests move the server's
-// clock forwards only. Every client, name and address is made up.
+// login cookie. Each code comes from the person's step,
+// approveAuthorizationRequest, as the web app's page takes it, so its 10
+// minutes are those that the server's approval gives it. The tests move the
+// server's clock forwards only. Every client, name and address is made up.
 
 import { SCOPES } from "@nortfox/contract";
 import type { Client } from "pg";
@@ -22,11 +23,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appPool, appPoolHolding, untilAtGate, type AppPool } from "../../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { anonymously } from "../../../test/identities.ts";
-import { aCompany, type Company } from "../../../test/memberships.ts";
 import {
   CLIENT_METADATA,
   REDIRECT_URI,
-  approveOpened,
+  approveThroughStep,
   authorizationQuery,
   authorizeOverHttp,
   challengeOf,
@@ -34,7 +34,7 @@ import {
   expectNoTokensButIssued,
   getAuthorize,
   liveAccessToken,
-  logInOverHttp,
+  logInThroughStep,
   oauthErrorOf,
   openedOf,
   postForm,
@@ -43,10 +43,10 @@ import {
   registerOverHttp,
   someVerifier,
   tokensOf,
-  type Approver,
 } from "../../../test/oauth.ts";
 import { expectNoSecretsAtRest, expectNoTokens } from "../../../test/secrets.ts";
 import { HOUR, MINUTE, TEST_ORIGIN, signInApp, testClock, type SignInApp } from "../../../test/sign-in.ts";
+import { apiCompany, type ApiCompany } from "../../../test/users.ts";
 import { tokenHash } from "../../auth/tokens.ts";
 
 /** The answer of the registration endpoint: the client's id, when it was issued, and its metadata. */
@@ -81,17 +81,15 @@ describe("the MCP client's registration and its code", () => {
   let superuser: Client;
   let pool: AppPool;
   let server: SignInApp;
-  let alfa: Company;
-  let approver: Approver;
+  let owner: Client;
 
   beforeAll(async () => {
     db = await freshDatabase();
     app = await db.connect("app");
+    owner = await db.connect("owner");
     superuser = await db.admin();
     pool = appPool(db, 4);
     server = signInApp(pool.database, { clock: testClock(), mail: "none" });
-    alfa = await aCompany(app, "Testbolaget Alfa AB");
-    approver = { company: alfa.id, membership: alfa.membership, who: alfa.asOwner };
   });
 
   afterAll(async () => {
@@ -487,16 +485,21 @@ describe("the MCP client's registration and its code", () => {
 
   describe("the code", () => {
     let clientId: string;
+    /** The person who approves, signed in, and the company they own. */
+    let person: ApiCompany;
 
     beforeAll(async () => {
       clientId = await registerOverHttp(server);
+      person = await apiCompany(server, { app, owner });
     });
 
-    /** Opens a request and approves it, at the server's time, and gives the code and the verifier. */
+    /**
+     * Opens a request and approves it through the person's step, at the
+     * server's time, as the web app's page does, and gives the code and the
+     * verifier. So each code ends where the server's approval puts its end.
+     */
     async function aCode(client = clientId, extra: Readonly<Record<string, string>> = {}): Promise<{ readonly code: string; readonly verifier: string }> {
-      const verifier = someVerifier();
-      const opened = await authorizeOverHttp(server, client, verifier, extra);
-      const { code } = await approveOpened(app, approver, opened, server.clock.now());
+      const { code, verifier } = await approveThroughStep(server, person.session, person.id, { clientId: client, extra });
       return { code, verifier };
     }
 
@@ -516,7 +519,7 @@ describe("the MCP client's registration and its code", () => {
         scope: "companyinformation profile",
       });
       expect(await liveAccessToken(app, tokens.access_token, server.clock.now())).toMatchObject({
-        identity_id: alfa.owner,
+        identity_id: person.owner,
         client_id: clientId,
         scopes: ["companyinformation", "profile"],
       });
@@ -688,7 +691,7 @@ describe("the MCP client's registration and its code", () => {
     });
 
     it("gives the scopes that the consent holds", async () => {
-      const login = await logInOverHttp(server, app, approver, { clientId, extra: { scope: "profile" } });
+      const login = await logInThroughStep(server, person.session, person.id, { clientId, scopes: ["profile"], extra: { scope: "profile" } });
       expect(login.tokens.scope).toBe("profile");
     });
 

@@ -154,6 +154,10 @@ describe("requestHash", () => {
     expect(byToken).toBe(hmacOf(text));
     expect(byToken).not.toBe(bySession);
     expect(requestHash(FINGERPRINT_KEY, "createCompany", {}, { name: "Testbolaget Gamma AB" }, undefined, { ...token, id: "1c2d3e4f-5a6b-4c7d-9e8f-0a1b2c3d4e5f" })).not.toBe(byToken);
+    // An MCP client's token is held by its consent, a kind of its own.
+    const byConsent = requestHash(FINGERPRINT_KEY, "createCompany", {}, { name: "Testbolaget Gamma AB" }, undefined, { kind: "mcp-consent", id: token.id });
+    expect(byConsent).toBe(hmacOf(text.replace('"kind":"api-token"', '"kind":"mcp-consent"')));
+    expect(byConsent).not.toBe(byToken);
     // No via is the fingerprint as it was before the via came in.
     expect(requestHash(FINGERPRINT_KEY, "createCompany", {}, { name: "Testbolaget Gamma AB" }, undefined, undefined)).toBe(bySession);
   });

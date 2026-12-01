@@ -597,8 +597,11 @@ $redeem$;
 -- the turn of the token's grant family first (below), then locks the
 -- token's row and reads it after the lock. A live token of a live
 -- consent is used, and gives a new access token and a new refresh token of
--- the same family, with the scopes asked, which must be within the token's,
--- or the token's own when none are asked: the outcome issued. Scopes asked
+-- the same family: the outcome issued. The access token gets the scopes
+-- asked, which must be within the token's, or the token's own when none are
+-- asked, and the outcome names them. The new refresh token keeps the
+-- token's own scopes (RFC 6749, section 6; OAuth 2.1, 4.3.3), so a narrower
+-- access token once does not narrow the grant. Scopes asked
 -- outside the token's give the outcome invalid-scope, and change nothing. A
 -- token that is used or revoked revokes every live token of its family, and
 -- gives the outcome reused, with no tokens. Nothing for any other: an
@@ -662,7 +665,7 @@ BEGIN
   VALUES (redeem_oauth_refresh_token.access_hash, kept.consent, kept.family_id, given, redeem_oauth_refresh_token.at, redeem_oauth_refresh_token.access_expires_at)
   RETURNING id INTO made_access;
   INSERT INTO access.oauth_refresh_tokens (token_hash, consent_id, family_id, scopes, created_at, expires_at)
-  VALUES (redeem_oauth_refresh_token.refresh_hash, kept.consent, kept.family_id, given, redeem_oauth_refresh_token.at, redeem_oauth_refresh_token.refresh_expires_at)
+  VALUES (redeem_oauth_refresh_token.refresh_hash, kept.consent, kept.family_id, kept.held, redeem_oauth_refresh_token.at, redeem_oauth_refresh_token.refresh_expires_at)
   RETURNING id INTO made_refresh;
   RETURN QUERY SELECT 'issued'::text, kept.person, kept.company, kept.membership, given, made_access, made_refresh;
 END
