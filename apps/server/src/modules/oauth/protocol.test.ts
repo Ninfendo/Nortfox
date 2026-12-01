@@ -104,6 +104,11 @@ describe("redirectUriMatches", () => {
     ["http://127.0.0.1:33418/callback", "http://127.0.0.1:123456/callback"],
     ["http://127.0.0.1:33418/callback", "http://127.0.0.1.example:33418/callback"],
     ["http://localhost", "http://localhost.example"],
+    // The loopback exception is http's alone: https to a loopback host stays exact, port and all.
+    ["https://127.0.0.1:8443/cb", "https://127.0.0.1:9443/cb"],
+    ["https://127.0.0.1:8443/cb", "https://127.0.0.1/cb"],
+    ["https://localhost/cb", "https://localhost:8443/cb"],
+    ["https://[::1]:8443/cb", "https://[::1]:9443/cb"],
   ])("refuses %s for %s", (registered, asked) => {
     expect(redirectUriMatches(registered, asked)).toBe(false);
   });

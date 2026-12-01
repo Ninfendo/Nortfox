@@ -172,6 +172,7 @@ describe("the tables of the MCP login", () => {
         column("grant_types", "text[]"),
         column("created_at", time),
         column("first_consent_at", time, true),
+        column("last_request_at", time, true),
       ]);
       expect(await columnsOf("access.oauth_requests")).toEqual([
         column("id", uuid),
@@ -248,9 +249,10 @@ describe("the tables of the MCP login", () => {
     it("registers a client at the server's time, and lets the app read every client, with or without a person or a company, and write none", async () => {
       const at = later(T0, 5);
       const client = await registerClient(app, { name: "Kodassistenten", redirectUris: [REDIRECT_URI, "https://klient.example/oauth/callback"], at });
-      const found = await owner.query("SELECT client_id, client_name, redirect_uris, grant_types, created_at, first_consent_at FROM access.oauth_clients WHERE id = $1", [
-        client.id,
-      ]);
+      const found = await owner.query(
+        "SELECT client_id, client_name, redirect_uris, grant_types, created_at, first_consent_at, last_request_at FROM access.oauth_clients WHERE id = $1",
+        [client.id],
+      );
       expect(found.rows).toEqual([
         {
           client_id: client.clientId,
@@ -259,6 +261,7 @@ describe("the tables of the MCP login", () => {
           grant_types: ["authorization_code", "refresh_token"],
           created_at: at,
           first_consent_at: null,
+          last_request_at: null,
         },
       ]);
       for (const settings of [{}, { channel: "rest" }, { ...alva }, { company: alfa.id, ...alva }, { company: beta.id, ...gunnar }] as Settings[]) {
@@ -357,16 +360,18 @@ describe("the tables of the MCP login", () => {
       }
     });
 
-    it("refuses a first consent's time given with a client, and every change of a client but its first consent's time, which is set once", async () => {
-      await expectRefusal(
-        owner.query("INSERT INTO access.oauth_clients (client_id, client_name, redirect_uris, grant_types, created_at, first_consent_at) VALUES ($1, 'X', $2, '{authorization_code}', $3, $3)", [
-          someClientId(),
-          [REDIRECT_URI],
-          T0,
-        ]),
-        "immutable_field",
-        { field: "first_consent_at", operation: "create" },
-      );
+    it("refuses a first consent's time or a last request's time given with a client, and every change of a client but those two, the first set once", async () => {
+      for (const field of ["first_consent_at", "last_request_at"]) {
+        await expectRefusal(
+          owner.query(`INSERT INTO access.oauth_clients (client_id, client_name, redirect_uris, grant_types, created_at, ${field}) VALUES ($1, 'X', $2, '{authorization_code}', $3, $3)`, [
+            someClientId(),
+            [REDIRECT_URI],
+            T0,
+          ]),
+          "immutable_field",
+          { field, operation: "create" },
+        );
+      }
       const client = await registerClient(app);
       for (const [field, set, value] of [
         ["id", "id = $2::uuid", randomUUID()],
@@ -385,6 +390,9 @@ describe("the tables of the MCP login", () => {
           operation: "update",
         });
       }
+      // The last request's time moves with each request (the requests, below).
+      await owner.query("UPDATE access.oauth_clients SET last_request_at = $2 WHERE id = $1", [client.id, later(T0, 2)]);
+      await owner.query("UPDATE access.oauth_clients SET last_request_at = $2 WHERE id = $1", [client.id, later(T0, 3)]);
     });
   });
 
@@ -427,12 +435,40 @@ describe("the tables of the MCP login", () => {
       expect((await openRequest(app, randomUUID())).id).toBeNull();
     });
 
+    // The purge keeps a client that has opened a request for 30 days after its last one (modules/auth/purge.db.test.ts).
+    it("stamps its client with the time of each request it opens, never moves that time back, and leaves the client as it was for a request it does not open", async () => {
+      const client = await registerClient(app, { at: T0 });
+      const lastRequest = async (): Promise<Date | null> =>
+        (await owner.query<{ at: Date | null }>("SELECT last_request_at AS at FROM access.oauth_clients WHERE id = $1", [client.id])).rows[0]?.at ?? null;
+      expect(await lastRequest()).toBeNull();
+      // No request for a redirect URI that is not the client's, and no stamp.
+      expect((await openRequest(app, client.id, { redirectUri: "https://annan.example/cb", at: later(T0, 1) })).id).toBeNull();
+      expect(await lastRequest()).toBeNull();
+      expect((await openRequest(app, client.id, { at: later(T0, 5) })).id).toEqual(expect.any(String));
+      expect(await lastRequest()).toEqual(later(T0, 5));
+      expect((await openRequest(app, client.id, { at: later(T0, 20) })).id).toEqual(expect.any(String));
+      expect(await lastRequest()).toEqual(later(T0, 20));
+      // A request at an earlier time of the server's clock leaves the latest.
+      expect((await openRequest(app, client.id, { at: later(T0, 10) })).id).toEqual(expect.any(String));
+      expect(await lastRequest()).toEqual(later(T0, 20));
+    });
+
     it("opens a request for the client's loopback redirect URI with any port, or none, keeps the URI asked, and matches every other part exactly", async () => {
-      const client = await registerClient(app, { redirectUris: [REDIRECT_URI, "http://[::1]/cb?app=x", "https://klient.example/cb"] });
-      for (const redirectUri of ["http://127.0.0.1:50123/callback", "http://127.0.0.1/callback", "http://[::1]:8080/cb?app=x", "http://[::1]:1/cb?app=x"]) {
+      const client = await registerClient(app, {
+        redirectUris: [REDIRECT_URI, "http://[::1]/cb?app=x", "https://klient.example/cb", "https://127.0.0.1:8443/tls", "https://localhost/tls"],
+      });
+      for (const redirectUri of [
+        "http://127.0.0.1:50123/callback",
+        "http://127.0.0.1/callback",
+        "http://[::1]:8080/cb?app=x",
+        "http://[::1]:1/cb?app=x",
+        "https://127.0.0.1:8443/tls",
+        "https://localhost/tls",
+      ]) {
         const request = await openRequest(app, client.id, { redirectUri });
         expect((await requestOf(request.hash, request.binding))[0]?.redirect_uri, redirectUri).toBe(redirectUri);
       }
+      // The loopback exception is http's alone: https to a loopback host stays exact, port and all.
       for (const redirectUri of [
         "http://localhost:33418/callback",
         "http://127.0.0.1:33418/callback/",
@@ -441,6 +477,9 @@ describe("the tables of the MCP login", () => {
         "https://127.0.0.1:33418/callback",
         "https://klient.example:443/cb",
         "https://klient.example:8443/cb",
+        "https://127.0.0.1:9443/tls",
+        "https://127.0.0.1/tls",
+        "https://localhost:8443/tls",
       ]) {
         expect((await openRequest(app, client.id, { redirectUri })).id, redirectUri).toBeNull();
       }

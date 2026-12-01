@@ -25,8 +25,9 @@ import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TEST_PUBLIC_ORIGIN, appPool, bearer, callTool, mcpClient, postMcp, type AppPool, type ProblemBody } from "../../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
+import { anonymously } from "../../../test/identities.ts";
 import { REDIRECT_URI, approveRequest, expectNoTokensButIssuedFromSignInApps, mcpLogin, openedOf, redirectParams } from "../../../test/oauth.ts";
-import { cookieHeader, expectNoSecretsAtRestFromSignInApps, jsonOf, signInApp, testClock, type SignInApp } from "../../../test/sign-in.ts";
+import { HOUR, cookieHeader, expectNoSecretsAtRestFromSignInApps, jsonOf, signInApp, testClock, type SignInApp } from "../../../test/sign-in.ts";
 import { asToken } from "../../../test/tokens.ts";
 import { apiCompany, newMember, sessionIn, type ApiCompany } from "../../../test/users.ts";
 import { WELL_KNOWN } from "./metadata.ts";
@@ -77,6 +78,15 @@ class TestClientProvider implements OAuthClientProvider {
   }
   redirectToAuthorization(authorizationUrl: URL): void {
     this.authorizationUrl = authorizationUrl;
+  }
+  /** The authorization URL that the client asked the browser to open last, which the provider then forgets, so a later try must ask again. */
+  takeAuthorizationUrl(): URL {
+    const url = this.authorizationUrl;
+    this.authorizationUrl = undefined;
+    if (url === undefined) {
+      throw new Error("The client asked the person's browser to go nowhere.");
+    }
+    return url;
   }
   saveCodeVerifier(codeVerifier: string): void {
     this.verifier = codeVerifier;
@@ -234,6 +244,57 @@ describe("an MCP client's login", () => {
     expect(await callTool(client, "listApiTokens")).toMatchObject({ isError: false, structured: { items: [], total: 0 } });
     await client.close();
     expect((await superuser.query("SELECT count(*) AS tokens FROM access.api_tokens")).rows).toEqual(before.rows);
+  });
+
+  // The client keeps its registration, and registers again only when the
+  // token endpoint refuses it. One whose person stopped before approving it
+  // holds no code and no refresh token, so it never reaches the token
+  // endpoint: it sends the next browser to the authorization endpoint with
+  // the same client id. Its person may come back days later, for example
+  // after making a company, which an MCP client cannot make.
+  it("a client whose person stopped before approving it logs in more than a day later with its stored registration", async () => {
+    const seen: string[] = [];
+    const provider = new TestClientProvider();
+    /** The client's try to connect: refused, it registers when it has no registration, and asks the person's browser to go to the authorization URL. */
+    async function startLogin(): Promise<{ readonly transport: StreamableHTTPClientTransport; readonly url: URL }> {
+      const transport = new StreamableHTTPClientTransport(new URL(MCP_URL), { authProvider: provider, fetch: fetchOf(seen) });
+      const refused = new McpClient({ name: "nortfox-tests", version: "0.0.0" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
+      await expect(refused.connect(transport)).rejects.toThrow();
+      return { transport, url: provider.takeAuthorizationUrl() };
+    }
+
+    // The first day: the client registers, and the person's browser opens the request, but the person goes no further.
+    const first = await startLogin();
+    expect(seen).toContain("POST /v1/oauth/register");
+    const clientId = provider.registered?.client_id;
+    openedOf(await server.send(`${first.url.pathname}${first.url.search}`, { method: "GET" }));
+
+    // More than a day later, after the server's purge.
+    server.clock.advance(25 * HOUR);
+    await anonymously(app, "SELECT access.purge_expired($1)", [server.clock.now()]);
+
+    // The client comes back with its stored registration: it does not register, and asks for the same client.
+    seen.length = 0;
+    const second = await startLogin();
+    expect(seen).not.toContain("POST /v1/oauth/register");
+    expect(second.url.searchParams.get("client_id")).toBe(clientId);
+
+    // The person signs in again, the browser opens the request, and the person approves it.
+    const session = await sessionIn(server, company.creator, company.id);
+    const authorized = await server.send(`${second.url.pathname}${second.url.search}`, { method: "GET", headers: cookieHeader({ session }) });
+    expect(authorized.status, await authorized.clone().text()).toBe(303);
+    const opened = openedOf(authorized);
+    const approved = await jsonOf<{ redirectTo: string }>(
+      await approveRequest(server, session, opened.request, { companyId: company.id, scopes: ["companyinformation"] }, { login: opened.binding }),
+    );
+    await second.transport.finishAuth(new URL(approved.redirectTo).searchParams);
+    const client = new McpClient({ name: "nortfox-tests", version: "0.0.0" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
+    await client.connect(new StreamableHTTPClientTransport(new URL(MCP_URL), { authProvider: provider, fetch: fetchOf(seen) }));
+    try {
+      expect(await callTool(client, "getCompany")).toMatchObject({ isError: false, structured: { id: company.id } });
+    } finally {
+      await client.close();
+    }
   });
 
   it("leaves no token in an answer but those the MCP login gave, and no secret at rest", async () => {

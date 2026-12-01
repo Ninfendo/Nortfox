@@ -52,11 +52,14 @@ END;
 -- its client id, nfk_ and 22 characters from 16 random bytes, which is
 -- public, its name, 1 to 100 characters on one line, its redirect URIs, its
 -- grant types, authorization_code, alone or with refresh_token after it,
--- when it registered, by the server's clock, and when it got its first
--- consent. A public install-wide table: the app reads every client, with or
--- without a person or a company, and writes none. A client that has no
--- consent 24 hours after it registered is purged (below). A client never
--- changes, but for its first consent's time, which is set once.
+-- when it registered, by the server's clock, when it got its first consent,
+-- and when it last opened an authorization request, by the server's clock.
+-- A public install-wide table: the app reads every client, with or without
+-- a person or a company, and writes none. A client that has no consent is
+-- purged 24 hours after it registered when it has opened no request, and 30
+-- days after its last request otherwise (below). A client never changes,
+-- but for its first consent's time, which is set once, and its last
+-- request's time.
 CREATE TABLE access.oauth_clients (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   client_id text NOT NULL CONSTRAINT oauth_clients_client_id_form CHECK (client_id ~ '^nfk_[A-Za-z0-9_-]{22}$'),
@@ -67,13 +70,14 @@ CREATE TABLE access.oauth_clients (
   grant_types text[] NOT NULL CONSTRAINT oauth_clients_grant_types_known CHECK (grant_types::text IN ('{authorization_code}', '{authorization_code,refresh_token}')),
   created_at timestamptz NOT NULL,
   first_consent_at timestamptz,
+  last_request_at timestamptz,
   CONSTRAINT oauth_clients_client_id_key UNIQUE (client_id)
 );
 
--- The rules no policy keeps, for every role: a first consent's time is not
--- given with a new client, and nothing of a client changes but that time,
--- which is set once (the set-once trigger). A refusal is immutable_field,
--- with the field.
+-- The rules no policy keeps, for every role: neither a first consent's time
+-- nor a last request's time is given with a new client, and nothing of a
+-- client changes but those two times, the first of which is set once (the
+-- set-once trigger). A refusal is immutable_field, with the field.
 CREATE FUNCTION access.oauth_clients_rules() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
@@ -84,6 +88,9 @@ BEGIN
   IF TG_OP = 'INSERT' THEN
     IF NEW.first_consent_at IS NOT NULL THEN
       PERFORM ledger.refuse('immutable_field', jsonb_build_object('field', 'first_consent_at', 'operation', 'create'));
+    END IF;
+    IF NEW.last_request_at IS NOT NULL THEN
+      PERFORM ledger.refuse('immutable_field', jsonb_build_object('field', 'last_request_at', 'operation', 'create'));
     END IF;
     RETURN NEW;
   END IF;
@@ -114,10 +121,10 @@ GRANT SELECT ON access.oauth_clients TO nortfox_app;
 -- made, its end, and when it was used, by an approval or a denial. It works
 -- once, until its end. A secret install-wide table.
 --
--- The client has no foreign key: the purge deletes a client with no consent
--- 24 hours after it registered, and a request made just before that must
--- neither stop the purge nor wait for it. A request whose client is gone is
--- found by no function, since each finds a request with its client.
+-- The client has no foreign key: the purge deletes a request at its end and
+-- a client with no consent by its own times (below), each alone. A request
+-- whose client is gone is found by no function, since each finds a request
+-- with its client.
 CREATE TABLE access.oauth_requests (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   token_hash bytea NOT NULL CONSTRAINT oauth_requests_token_hash_form CHECK (octet_length(token_hash) = 32),
@@ -412,7 +419,11 @@ END;
 -- Opens a request of a client for one of the client's redirect URIs, and
 -- gives its id; NULL for a client that does not exist, or a redirect URI
 -- that is not one of the client's (access.oauth_redirect_uri_matches). The
--- request keeps the redirect URI it asked for, port and all.
+-- request keeps the redirect URI it asked for, port and all. It stamps the
+-- client's last request with its time, never an earlier one than the
+-- client has, so the purge keeps the client (below). The stamp locks the
+-- client's row first: a purge that comes later waits for it, and one that
+-- deleted the client first leaves no client to open a request for.
 CREATE FUNCTION access.open_oauth_request(
   token_hash bytea, oauth_client uuid, redirect_uri text, scopes text[], code_challenge text, state text, resource text,
   binding_hash bytea, at timestamptz, expires_at timestamptz
@@ -420,12 +431,16 @@ CREATE FUNCTION access.open_oauth_request(
 LANGUAGE sql SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 BEGIN ATOMIC
+  WITH stamped AS (
+    UPDATE access.oauth_clients AS c SET last_request_at = GREATEST(c.last_request_at, open_oauth_request.at)
+    WHERE c.id = open_oauth_request.oauth_client
+      AND EXISTS (SELECT FROM unnest(c.redirect_uris) AS u (uri) WHERE access.oauth_redirect_uri_matches(u.uri, open_oauth_request.redirect_uri))
+    RETURNING c.id
+  )
   INSERT INTO access.oauth_requests (token_hash, oauth_client_id, redirect_uri, scopes, code_challenge, state, resource, binding_hash, created_at, expires_at)
-  SELECT open_oauth_request.token_hash, c.id, open_oauth_request.redirect_uri, open_oauth_request.scopes, open_oauth_request.code_challenge,
+  SELECT open_oauth_request.token_hash, stamped.id, open_oauth_request.redirect_uri, open_oauth_request.scopes, open_oauth_request.code_challenge,
     open_oauth_request.state, open_oauth_request.resource, open_oauth_request.binding_hash, open_oauth_request.at, open_oauth_request.expires_at
-  FROM access.oauth_clients AS c
-  WHERE c.id = open_oauth_request.oauth_client
-    AND EXISTS (SELECT FROM unnest(c.redirect_uris) AS u (uri) WHERE access.oauth_redirect_uri_matches(u.uri, open_oauth_request.redirect_uri))
+  FROM stamped
   RETURNING id;
 END;
 
@@ -782,16 +797,25 @@ END;
 -- The purge, as 0009 made it, and the rows of the MCP login after the rest:
 -- the authorization requests, the codes, the access tokens and the refresh
 -- tokens at their end, used and revoked ones too; and a client that has no
--- consent 24 hours after it registered. A used or revoked refresh token
+-- consent, 24 hours after it registered when it has opened no request, and
+-- 30 days after its last request otherwise. A client keeps its registration
+-- (RFC 7591), and registers again only when the token endpoint refuses it.
+-- One whose person has not approved it holds no code and no refresh token,
+-- so it never meets that refusal: it sends its person's next browser to the
+-- authorization endpoint with the same client id. So a client that has been
+-- used is kept for its person to come back, and one that never opened a
+-- request goes after a day, which bounds the registrations that anyone can
+-- make. A used or revoked refresh token
 -- stays until its own end, so its reuse is found while it lasts, also in a
 -- family that lives on by its new tokens: each lasts 45 days from its own
 -- issue, so such a family never ends, and its used tokens would otherwise
 -- stay for as long as the consent. Each row goes by its own end alone,
 -- which no use changes, so the purge needs no turn of a family: a refresh
--- in flight cannot change what it deletes. A client's purge waits for a
--- use of its request, which locks the client: when that approval gives the
--- client its first consent, the client is kept. It deletes no identity and
--- no consent.
+-- in flight cannot change what it deletes. A client's purge waits for a new
+-- request of the client, and for a use of its request, each of which locks
+-- the client: a new request keeps the client, and so does an approval that
+-- gives the client its first consent. It deletes no identity and no
+-- consent.
 CREATE OR REPLACE FUNCTION access.purge_expired(at timestamptz) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
@@ -820,7 +844,9 @@ BEGIN
   DELETE FROM access.oauth_access_tokens AS t WHERE t.expires_at <= purge_expired.at;
   DELETE FROM access.oauth_refresh_tokens AS t WHERE t.expires_at <= purge_expired.at;
   DELETE FROM access.oauth_clients AS c
-  WHERE c.first_consent_at IS NULL AND c.created_at <= purge_expired.at - interval '24 hours'
+  WHERE c.first_consent_at IS NULL
+    AND CASE WHEN c.last_request_at IS NULL THEN c.created_at <= purge_expired.at - interval '24 hours'
+      ELSE c.last_request_at <= purge_expired.at - interval '30 days' END
     AND NOT EXISTS (SELECT FROM access.consents AS k WHERE k.oauth_client_id = c.id);
 END
 $purge$;

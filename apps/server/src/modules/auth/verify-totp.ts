@@ -19,10 +19,12 @@
 //    error goes to the report, and the answer is 500.
 // 3. A wrong code has counted already. The tenth in 15 minutes locks the step
 //    for 15 minutes. Each wrong code, and the lock once, is written to
-//    Kontoaktivitet after the answer. Its application is the MCP client's
-//    name when the browser's login cookie binds a live authorization request
-//    of the client, and web otherwise (signInApplication), read in the first
-//    transaction.
+//    Kontoaktivitet after the answer. Its application is mcp-client, with
+//    the client's clientId and clientName beside it, when the browser's
+//    login cookie binds a live authorization request of the client, and web
+//    otherwise (signInApplication, account-events.ts), read in the first
+//    transaction. The kind stays apart from the name, which the client
+//    chose, so no client's name takes the web app's code.
 // 4. A right code, in one transaction as the person: it gives back its count
 //    of the identity's wrong codes; the challenge is used, and gives its
 //    attempt back; the code's step is taken once, so one code gives one

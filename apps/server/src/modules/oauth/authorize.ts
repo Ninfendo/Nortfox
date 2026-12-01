@@ -19,14 +19,18 @@
 // install's own endpoint send a browser to any site, before anyone signed
 // in (RFC 9700, 4.11.2; OAuth 2.1, 7.12.2). Only the person's step, after
 // sign-in, sends the browser back to the client. The faults:
-// invalid_request for an unknown client_id, a redirect URI that is not the
-// client's, none when the client registered more than one, a missing or
-// malformed parameter, a parameter sent twice, no challenge, or a method
-// other than S256; unsupported_response_type; invalid_scope for a scope that
-// NortFox does not have; invalid_target for another resource.
+// invalid_request for an unknown client_id (whose description tells the
+// person to remove the client's saved login and connect again, since the
+// client never sees it), a redirect URI that is not the client's, none when
+// the client registered more than one, a missing or malformed parameter, a
+// parameter sent twice, no challenge, or a method other than S256;
+// unsupported_response_type; invalid_scope for a scope that NortFox does
+// not have; invalid_target for another resource.
 //
 // A good request is stored for 10 minutes as a request token's hash (nfq_),
-// bound to a new login cookie (nfl_, auth/cookies.ts), and the browser goes
+// and stamps its client's last request, so the purge keeps the client for
+// 30 days after it (access.open_oauth_request). It is bound to a new login
+// cookie (nfl_, auth/cookies.ts), and the browser goes
 // to the web app's page /oauth/authorize?request=<token>, which takes the
 // person's step through the three operations of the authorization step.
 // Only the browser that started the request carries its cookie. A request
@@ -68,9 +72,17 @@ function fault(error: string, description: string): Checked {
   return { ok: false, fault: oauthError(error, description) };
 }
 
-/** The answer to a client that the endpoint does not know. */
+/**
+ * The answer to a client that the endpoint does not know. It goes to the
+ * person's browser, never to the client, so it tells the person how to go
+ * on: a client keeps its registration, and registers again only when its
+ * saved login is gone.
+ */
 function unknownClient(): OAuthAnswer {
-  return oauthError("invalid_request", "client_id names no registered client.");
+  return oauthError(
+    "invalid_request",
+    "client_id names no registered client. Remove the MCP client's saved login for this server, and connect again: the client then registers again.",
+  );
 }
 
 /** The request's parameters past the client and its redirect URI, or the answer to its fault. */
@@ -157,7 +169,7 @@ export async function authorize(deps: AuthorizeDeps, params: Params): Promise<OA
       at,
       new Date(at.getTime() + LIFETIMES.requestMinutes * 60_000),
     ]);
-    // The purge may have deleted the client since it was read: then the request names a client that is gone.
+    // The purge may have deleted the client since it was read: then the database finds no client and opens no request.
     if (opened.rows[0]?.id === null) {
       return rollBack(unknownClient());
     }

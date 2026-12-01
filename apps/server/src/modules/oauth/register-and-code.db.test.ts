@@ -444,12 +444,26 @@ describe("the MCP client's registration and its code", () => {
       }
     });
 
-    it("matches an https redirect URI exactly, port and all", async () => {
-      const remote = await registerOverHttp(server, { redirect_uris: ["https://klient.example/callback"] });
-      for (const asked of ["https://klient.example:8443/callback", "https://klient.example:443/callback"]) {
+    // The loopback exception is http's alone: https to a loopback host stays exact too.
+    it("matches an https redirect URI exactly, port and all, to a loopback host too", async () => {
+      const remote = await registerOverHttp(server, { redirect_uris: ["https://klient.example/callback", "https://127.0.0.1:8443/callback", "https://localhost/callback"] });
+      for (const asked of [
+        "https://klient.example:8443/callback",
+        "https://klient.example:443/callback",
+        "https://127.0.0.1:9443/callback",
+        "https://127.0.0.1/callback",
+        "https://localhost:8443/callback",
+      ]) {
         const response = await getAuthorize(server, authorizationQuery(remote, someVerifier(), { redirect_uri: asked }));
         expect(response.headers.get("location"), asked).toBeNull();
-        expect(await oauthErrorOf(response), asked).toMatchObject({ error: "invalid_request" });
+        expect(await oauthErrorOf(response), asked).toEqual({
+          error: "invalid_request",
+          error_description: "redirect_uri is not one of the redirect URIs that the client registered.",
+        });
+      }
+      for (const asked of ["https://127.0.0.1:8443/callback", "https://localhost/callback"]) {
+        const opened = await authorizeOverHttp(server, remote, someVerifier(), { redirect_uri: asked });
+        expect((await storedRequest(opened.request))?.redirect_uri, asked).toBe(asked);
       }
     });
 
@@ -458,7 +472,8 @@ describe("the MCP client's registration and its code", () => {
       expect(await storedRequest(opened.request)).toBeDefined();
     });
 
-    // Last in its block: the purge deletes the block's client too, which has no consent.
+    // A client that has opened no request and has no consent is purged 24 hours after it registered.
+    // Last in its block: the purge deletes the block's other clients that opened no request too.
     it("answers a client that the purge deletes while its request opens as one it does not know, and stores nothing", async () => {
       const clock = testClock(server.clock.now());
       const held = appPoolHolding(db, 2, /access\.open_oauth_request/);
@@ -473,7 +488,11 @@ describe("the MCP client's registration and its code", () => {
         const response = await answer;
         expect(response.headers.get("location")).toBeNull();
         expect(response.headers.get("set-cookie")).toBeNull();
-        expect(await oauthErrorOf(response)).toEqual({ error: "invalid_request", error_description: "client_id names no registered client." });
+        // The answer goes to the person's browser, never to the client, so it tells the person how to go on.
+        expect(await oauthErrorOf(response)).toEqual({
+          error: "invalid_request",
+          error_description: "client_id names no registered client. Remove the MCP client's saved login for this server, and connect again: the client then registers again.",
+        });
         expect((await superuser.query("SELECT 1 FROM access.oauth_requests WHERE created_at = $1", [clock.now()])).rows).toEqual([]);
         expect((await superuser.query("SELECT 1 FROM access.oauth_clients WHERE client_id = $1", [gone])).rows).toEqual([]);
         expectNoTokens(racer.bodies);

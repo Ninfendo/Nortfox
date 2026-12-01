@@ -26,9 +26,11 @@
 //    the window's hour has passed. A failure for an identity is written to
 //    its Kontoaktivitet after the answer, and so is the lock, once; and to
 //    the behandlingshistorik of each company where it is an active member.
-//    Its application is the MCP client's name when the browser's login
-//    cookie binds a live authorization request of the client, and web
-//    otherwise (signInApplication), read in the first transaction.
+//    Its application is mcp-client, with the client's clientId and
+//    clientName beside it, when the browser's login cookie binds a live
+//    authorization request of the client, and web otherwise
+//    (signInApplication, account-events.ts), read in the first transaction. The kind stays apart from the name, which the client
+//    chose, so no client's name takes the web app's code.
 // 5. A right password clears the count. With new_device_90_days, on a device
 //    the person knows whose last TOTP step is less than 90 days old, it opens
 //    a session at once: the session cookie, and a sign-in in Kontoaktivitet.

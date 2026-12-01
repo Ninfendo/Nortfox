@@ -9,11 +9,14 @@
 //   for, port and all, and the PKCE verifier. When the client registered
 //   one redirect URI, it may be left out, and stands for that one as
 //   registered: a code whose loopback request asked another port is then
-//   invalid_grant, as RFC 6749 4.1.3 asks the URI to be the request's. The code must have been issued to that client, for that
-//   redirect URI, and for the challenge of that verifier, within its 10
-//   minutes; otherwise invalid_grant, and the code stays as it was. It works
-//   once: a code that comes back after its use is invalid_grant, and every
-//   token it gave is revoked.
+//   invalid_grant, as RFC 6749 4.1.3 asks the URI to be the request's. The
+//   code must have been issued to that client, for that redirect URI, and
+//   for the challenge of that verifier, within its 10 minutes; otherwise
+//   invalid_grant, and the code stays as it was. It works once: a used code
+//   that comes back with all three while the server keeps it is invalid_grant,
+//   and every live token of its family is revoked. The purge deletes a code
+//   at its end, used ones too, so one that comes back after that is
+//   unknown: invalid_grant, and it revokes nothing.
 // - refresh_token: the refresh token, issued to that client. It works once,
 //   and gives a new access token and a new refresh token, which lasts 45
 //   days from its own issue. scope may narrow the new access token's
@@ -40,9 +43,13 @@
 // once the member is active again, while it lasts. A reuse is not rolled
 // back: it revokes the family whatever the member's state.
 //
-// A client_id that names no client is invalid_client, so a client whose
-// registration was purged registers again. It is 400, as every other error:
-// RFC 6749 5.2 allows 401 only to name the HTTP scheme of the client's
+// A client_id that names no client is invalid_client, and a client such as
+// the MCP SDK's then registers again, after a restore of an older backup,
+// say. The purge never sends a client here: it deletes only a client that
+// never had a consent, which holds no code and no refresh token, so such a
+// client comes back at the authorization endpoint instead, whose answer
+// tells its person what to do (authorize.ts). It is 400, as every other
+// error: RFC 6749 5.2 allows 401 only to name the HTTP scheme of the client's
 // authentication, and a 401 must carry it (RFC 9110, 15.5.2), but a public
 // client authenticates with none. The resource, when it is given (RFC 8707),
 // must be the install's /mcp. Each error is RFC 6749's JSON (5.2), whose

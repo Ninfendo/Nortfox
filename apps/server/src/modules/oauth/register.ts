@@ -21,8 +21,10 @@
 // Anything else wrong is invalid_client_metadata. Metadata that NortFox does
 // not use, such as scope or client_uri, is ignored, as RFC 7591 asks. The
 // answer is 201 with the client id, when it was issued, and the metadata as
-// registered. A client that has no consent 24 hours after it registered is
-// purged (modules/auth/purge.ts).
+// registered. A client that has no consent is purged 24 hours after it
+// registered when it has opened no authorization request, and 30 days
+// after its last request otherwise: a client keeps its registration, and
+// its person may come back later (modules/auth/purge.ts).
 
 import { NOT_IN_A_NAME } from "@nortfox/contract";
 import { commit, type Database } from "../../db/database.ts";

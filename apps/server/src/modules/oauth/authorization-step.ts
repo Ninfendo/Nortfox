@@ -33,8 +33,9 @@
 //      consent for the same client in the same company, and writes the
 //      consent's entries in the behandlingshistorik;
 //   5. the code, nfa_, for that consent, for 10 minutes (issue_oauth_code);
-//   6. the sign-in's entry in the company, with the client's name as the
-//      application (H1);
+//   6. the sign-in's entry in the company (H1), with the application
+//      mcp-client and the client's clientId and clientName beside it
+//      (signInApplication), so its Applikation line shows the client's name;
 //   7. the redirect back to the client: its redirect URI with the code, the
 //      state when the request gave one, and the issuer (RFC 9207). The
 //      runner keeps the answer of the write's key without it, so a repeat
