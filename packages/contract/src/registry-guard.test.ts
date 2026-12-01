@@ -827,6 +827,11 @@ describe("registryProblems", () => {
       expect(problemsOf(changed(readThing, { responses: { 200: { description: "A.", content: json }, 201: { description: "B.", content: json } } }))).toEqual([
         "getThing has more than one success answer: 200, 201.",
       ]);
+      // The runner and the MCP tool would answer the 201, and the generated client type the 200: a loose 201 must not get past the 200's check.
+      const loose = { "application/json": { schema: z.looseObject({ count: z.int() }) } };
+      expect(problemsOf(changed(readThing, { responses: { 200: { description: "A.", content: json }, 201: { description: "B.", content: loose } } }))).toEqual([
+        "getThing has more than one success answer: 200, 201.",
+      ]);
       for (const status of ["206", "302", "304", "299"]) {
         expect(problemsOf(changed(readThing, { responses: { [status]: { description: "A.", content: json } } }))).toEqual([
           `getThing answers ${status}. A success is 200 or 201 with JSON, 202 or 204 with no body, or 303.`,
@@ -926,6 +931,9 @@ describe("registryProblems", () => {
         ["all", z.boolean().optional()],
         ["tags", z.array(z.string()).optional()],
         ["note", z.string().nullable().optional()],
+        // A nullable number: /v1 reads its text as a number only for a field of the type number or integer alone.
+        ["rate", z.number().nullable().optional()],
+        ["page", z.int().nullable()],
         ["when", z.union([z.string(), z.number()]).optional()],
       ] as const) {
         expect(problemsOf(withRequest(readThing, { query: z.strictObject({ [field]: schema }) }))).toEqual([

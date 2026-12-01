@@ -58,7 +58,8 @@ export const FINGERPRINT_KEY = TEST_INSTALL_KEY.key("idempotency-fingerprint v1"
 /**
  * A small cost of Argon2id, for the tests that only need some password: the
  * least memory of one lane, and one pass. The production cost has its own
- * tests (auth/password.test.ts, modules/auth/login.db.test.ts).
+ * tests (auth/password.test.ts, modules/auth/login.db.test.ts), and so has
+ * the server's use of it (server-options.test.ts).
  */
 export const TEST_PASSWORD_COST: PasswordCost = { memory: 64, passes: 1, parallelism: 1 };
 

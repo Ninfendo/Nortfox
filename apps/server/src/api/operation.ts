@@ -253,8 +253,12 @@ export type Later = (task: AfterAnswerTask) => void;
 /**
  * What the surface knows of a request besides its input: the Origin it came
  * with, the address it came from, the known device's token from its device
- * cookie, and the login binding from its login cookie. Only the operations
- * that serve the browser's session read the cookies.
+ * cookie, and the login binding from its login cookie. The operations that
+ * run before sign-in and the signed-in person's operations get them, and an
+ * operation in the credential's company gets none. Only the operations that
+ * serve the browser's session read them: the sign-in's steps read the
+ * cookies, and a sign-in's entries hold the address, such as the one that
+ * selectCompany writes in the behandlingshistorik.
  */
 export interface RequestFacts {
   readonly origin?: string;
