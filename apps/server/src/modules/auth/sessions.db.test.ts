@@ -12,7 +12,7 @@
 import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { appPool, bearer, buildTestApp, callTool, mcpClient, personOf, problemIn, testResolver, type AppPool } from "../../../test/api.ts";
+import { appPool, bearer, buildTestApp, mcpClient, personOf, postMcp, problemIn, testResolver, type AppPool } from "../../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { PERSONAL_IDENTITY_NUMBERS, deleteIdentity } from "../../../test/identities.ts";
 import {
@@ -25,6 +25,7 @@ import {
   cookieHeader,
   expectNoSecretsAtRestFromSignInApps,
   expectNoTokensFromSignInApps,
+  jsonOf,
   passwordStep,
   sendAsBrowser,
   setCookiesOf,
@@ -197,10 +198,11 @@ describe("a browser session", () => {
     expect(doubled.status).toBe(401);
     // A request with a bearer token ignores the cookie.
     expect((await getSession(kept.session, { authorization: "Bearer some-token" })).status).toBe(401);
-    // /mcp never reads the cookie: a tool that needs an actor answers 401.
-    const client = await mcpClient(server.app, { cookie: `__Host-nortfox-session=${kept.session}` });
-    expect(await callTool(client, "getMe")).toMatchObject({ isError: true, structured: { status: 401 } });
-    await client.close();
+    // /mcp never reads the cookie: a request with it and no token gets 401, and so does one with the session's token as a bearer token.
+    const withCookie = await postMcp(server.app, "tools/list", { cookie: `__Host-nortfox-session=${kept.session}` });
+    expect(await jsonOf(withCookie, 401)).toMatchObject({ status: 401, code: "authentication-required" });
+    expect((await postMcp(server.app, "tools/list", bearer(kept.session))).status).toBe(401);
+    await expect(mcpClient(server.app, { cookie: `__Host-nortfox-session=${kept.session}` })).rejects.toThrow();
     await deleteIdentity(app, person.id);
     expect((await getSession(browser.session)).status).toBe(401);
     expect((await getSession(kept.session)).status).toBe(200);

@@ -264,8 +264,9 @@ describe("createApp", () => {
 
 describe("/mcp", () => {
   it("is served at its exact path, beside /v1: a path in another case or with a trailing slash is 404", async () => {
+    // /mcp answers a request without a token with 401, whatever its method.
     const response = await app.request("/mcp", { method: "GET" });
-    expect(response.status).toBe(405);
+    expect(response.status).toBe(401);
     expect((await app.request("/mcp/")).status).toBe(404);
     expect((await app.request("/MCP")).status).toBe(404);
   });

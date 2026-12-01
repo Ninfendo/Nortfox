@@ -195,6 +195,21 @@ export function methodNotAllowed(allow: readonly string[]): ProblemAnswer {
   return answer(405, CODES.method, `The path takes only ${methods}.`, {}, { Allow: methods });
 }
 
+/**
+ * The answer of /mcp to a request that names no actor, before its message is
+ * read: 401, with the challenge that names the protected resource metadata,
+ * where an MCP client's discovery of the login starts.
+ */
+export function mcpAuthenticationRequired(challenge: string): ProblemAnswer {
+  return answer(
+    401,
+    CODES.authentication,
+    "The request names no actor. An MCP client sends an MCP access token in the Authorization header: the protected resource metadata that WWW-Authenticate names tells where to get one.",
+    {},
+    { "WWW-Authenticate": challenge },
+  );
+}
+
 /** The answer to a request to /mcp from a browser origin that may not call it. */
 export function originNotAllowed(): ProblemAnswer {
   return answer(403, CODES.origin, "The Origin header names a site that may not call /mcp. A program that is not a browser sends no Origin.");

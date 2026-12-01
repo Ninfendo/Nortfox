@@ -17,17 +17,16 @@
 import { REGISTRY, SCOPES, type Operation } from "@nortfox/contract";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { appPool, appPoolHolding, callTool, mcpClient, untilAtGate, type AppPool, type ProblemBody } from "../../../test/api.ts";
+import { MCP_ERAS, TEST_PUBLIC_ORIGIN, appPool, appPoolHolding, bearer, callTool, mcpClient, postMcp, untilAtGate, type AppPool, type ProblemBody } from "../../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { PERSONAL_IDENTITY_NUMBERS, deleteIdentity } from "../../../test/identities.ts";
-import { authorizeOverHttp, registerOverHttp, someVerifier } from "../../../test/oauth.ts";
+import { authorizeOverHttp, expectNoTokensButIssuedFromSignInApps, mcpLogin, registerOverHttp, someVerifier } from "../../../test/oauth.ts";
 import { OPERATION_ARGUMENTS, type ArgumentsFixture } from "../../../test/operation-arguments.ts";
 import {
   TEST_ORIGIN,
   addSignInIdentity,
   cookieHeader,
   expectNoSecretsAtRestFromSignInApps,
-  expectNoTokensFromSignInApps,
   getAs,
   holdingWrites,
   jsonOf,
@@ -187,11 +186,14 @@ describe("an API token", () => {
   it("works only on /v1", async () => {
     const { token } = await makeApiToken(server, alfa.session);
     expect((await asToken(server, token, "GET", "/v1/company")).status).toBe(200);
-    for (const era of ["2025", "2026-07-28"] as const) {
-      const client = await mcpClient(server.app, { token, era });
-      expect(await callTool(client, "getCompany")).toEqual({ isError: true, structured: NO_ACTOR });
-      expect(await callTool(client, "getMe")).toEqual({ isError: true, structured: NO_ACTOR });
-      await client.close();
+    // /mcp answers it with 401 at once, before any message: it names no actor there.
+    for (const message of ["initialize", "tools/list"] as const) {
+      const answer = await postMcp(server.app, message, bearer(token));
+      expect(answer.headers.get("www-authenticate")).toBe(`Bearer resource_metadata="${TEST_PUBLIC_ORIGIN}/.well-known/oauth-protected-resource/mcp", error="invalid_token"`);
+      expect(await jsonOf(answer, 401)).toMatchObject({ status: 401, code: "authentication-required" });
+    }
+    for (const era of MCP_ERAS) {
+      await expect(mcpClient(server.app, { token, era })).rejects.toThrow();
     }
   });
 
@@ -285,6 +287,20 @@ describe("an API token", () => {
     expect(JSON.stringify(byToken)).not.toContain(PERSONAL_IDENTITY_NUMBERS[0]);
     expect(byToken).toEqual(withoutKeys(bySession, ["personalIdentityNumber", "mobile"]));
     expect(byToken).toMatchObject({ company: { id: alfa.id }, membership: { id: alfa.membership } });
+  });
+
+  it("getMe through an MCP token holds no personnummer and no mobile number", async () => {
+    const bySession = await jsonOf(await getAs(server, alfa.session, "/v1/me"));
+    const { tokens } = await mcpLogin(server, alfa.session, alfa.id, ["profile"]);
+    const client = await mcpClient(server.app, { token: tokens.access_token });
+    const answer = await callTool(client, "getMe");
+    await client.close();
+    expect(answer.isError).toBe(false);
+    expect(answer.structured).not.toHaveProperty("personalIdentityNumber");
+    expect(answer.structured).not.toHaveProperty("mobile");
+    expect(JSON.stringify(answer.structured)).not.toContain(PERSONAL_IDENTITY_NUMBERS[0]);
+    expect(JSON.stringify(answer.structured)).not.toContain("070-174 06 07");
+    expect(answer.structured).toEqual(withoutKeys(bySession, ["personalIdentityNumber", "mobile"]));
   });
 
   it("names no actor when it is unknown, or its identity is deleted", async () => {
@@ -384,8 +400,8 @@ describe("an API token", () => {
     }
   });
 
-  it("leaves no token in an answer and no secret at rest", async () => {
-    expectNoTokensFromSignInApps();
+  it("leaves no token in an answer but those the MCP login gave, and no secret at rest", async () => {
+    expectNoTokensButIssuedFromSignInApps();
     await expectNoSecretsAtRestFromSignInApps(db);
   });
 });

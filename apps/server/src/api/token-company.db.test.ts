@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // A token stays in its company (issue 12, "Who acts" 4; "Done when", Tokens
-// and MCP clients; plan 2.3), generated from the registry. This is the API
-// token's half: for every operation that names a scope, a person's API token
-// of company Alfa is used where the same person is an active member, and a
-// system administrator, of company Beta too. Each call, made with arguments
-// that succeed (test/operation-arguments.ts):
+// and MCP clients; plan 2.3), generated from the registry: for every
+// operation that names a scope, a person's API token of company Alfa, by
+// REST, and the person's MCP token of Alfa, through the operation's tool,
+// are used where the same person is an active member, and a system
+// administrator, of company Beta too. Each token has every scope. Each call,
+// made with arguments that succeed (test/operation-arguments.ts):
 //
 // - writes no row in Beta: Beta's behandlingshistorik and the install-wide
 //   rows that name Beta are as they were;
@@ -17,17 +18,16 @@
 // 422 company-not-available, the same answer as for a company that does not
 // exist, and changes nothing. listCompanies gives the token only Alfa. Each
 // operation gets its own person and companies, so no call's success changes
-// another's. Part 5 adds the MCP token's half. The people and the companies
-// are made up.
+// another's. The people, the companies and the clients are made up.
 
 import { REGISTRY, SCOPES, isCompanyInput, type Operation } from "@nortfox/contract";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { appPool, type AppPool } from "../../test/api.ts";
+import { appPool, callTool, mcpClient, type AppPool } from "../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../test/database.ts";
 import { someEmail } from "../../test/identities.ts";
 import { OPERATION_ARGUMENTS, type ArgumentsFixture } from "../../test/operation-arguments.ts";
-import { approveThroughStep, expectNoTokensButIssued } from "../../test/oauth.ts";
+import { approveThroughStep, expectNoTokensButIssued, mcpLogin } from "../../test/oauth.ts";
 import { expectNoSecretsAtRestFromSignInApps, getAs, jsonOf, signInApp, testClock, writeAs, type SignInApp } from "../../test/sign-in.ts";
 import { asToken, callWithToken, makeApiToken } from "../../test/tokens.ts";
 import { apiCompany, calls, invite, joinWith, newMember, type ApiCompany } from "../../test/users.ts";
@@ -73,13 +73,14 @@ describe("a token stays in its company", () => {
     await db.close();
   });
 
-  /** A person who owns Alfa and is a system administrator of Beta, which another person made, and the person's token of Alfa with every scope. */
-  async function scene(): Promise<Scene> {
+  /** A person who owns Alfa and is a system administrator of Beta, which another person made, and the person's token of Alfa with every scope: an API token, or an MCP client's access token. */
+  async function scene(kind: "api-token" | "mcp-token" = "api-token"): Promise<Scene> {
     const alfa = await apiCompany(server, { app, owner }, "Testbolaget Alfa AB");
     const beta = await apiCompany(server, { app, owner }, "Testbolaget Beta AB");
     const inBeta = await joinWith(server, alfa.creator, (await invite(server, beta.session, alfa.creator.email, "Alva Berg")).token);
     await jsonOf(await calls.updateUser(server, beta.session, inBeta, { adminLevel: "admin" }));
-    const { token } = await makeApiToken(server, alfa.session, { scopes: [...SCOPES] });
+    const token =
+      kind === "api-token" ? (await makeApiToken(server, alfa.session, { scopes: [...SCOPES] })).token : (await mcpLogin(server, alfa.session, alfa.id, SCOPES)).tokens.access_token;
     const betaFacts = [beta.id, beta.row.name, `"databaseNumber":${String(beta.row.database_number)}`, inBeta, beta.membership, beta.creator.id, beta.creator.email];
     return { alfa, beta, inBeta, token, betaFacts };
   }
@@ -193,6 +194,50 @@ describe("a token stays in its company", () => {
       }
       if (id === "listCompanies") {
         expect((JSON.parse(text) as { items: { company: { id: string } }[] }).items.map((item) => item.company.id)).toEqual([at.alfa.id]);
+      }
+    },
+  );
+
+  it.each(SCOPED.map((operation) => [operation.operationId, operation] as const))(
+    "%s through an MCP token writes no row in and tells no fact about another company of the person, but createCompany writes in the company it makes",
+    async (id, operation) => {
+      const at = await scene("mcp-token");
+      const argumentsOf = OPERATION_ARGUMENTS[id];
+      if (argumentsOf === undefined) {
+        throw new Error(`${id} has no arguments in test/operation-arguments.ts.`);
+      }
+      const args = await argumentsOf(fixtureOf(at), at.alfa.creator);
+      const beta = await rowsOf(at.beta.id);
+      const client = await mcpClient(server.app, { token: at.token });
+      try {
+        const source = operation["x-nortfox"].company;
+        if (isCompanyInput(source)) {
+          // Naming Beta gets the answer of a company that does not exist.
+          const toBeta = await callTool(client, id, { ...args, [source.input]: at.beta.id, idempotencyKey: `${id}-to-beta` });
+          const toNowhere = await callTool(client, id, { ...args, [source.input]: NOWHERE, idempotencyKey: `${id}-to-nowhere` });
+          expect(toBeta).toMatchObject({ isError: true, structured: { code: "company-not-available", pointer: `/${source.input}` } });
+          expect(toNowhere).toEqual(toBeta);
+          expect(await rowsOf(at.beta.id), `${id} naming Beta`).toBe(beta);
+        }
+        const mark = await historyMark();
+        const answer = await callTool(client, id, args);
+        const text = JSON.stringify(answer.structured);
+        expect(answer.isError, `${id}: ${text}`).toBe(false);
+        expect(await rowsOf(at.beta.id), `${id} wrote in Beta`).toBe(beta);
+        for (const fact of at.betaFacts) {
+          expect(text, `${id}'s answer`).not.toContain(fact);
+        }
+        const written = await companiesWrittenAfter(mark);
+        if (id === "createCompany") {
+          expect(written).toEqual([(answer.structured as { id: string }).id]);
+        } else {
+          expect(written.filter((company) => company !== at.alfa.id), `${id} wrote outside Alfa`).toEqual([]);
+        }
+        if (id === "listCompanies") {
+          expect((answer.structured as { items: { company: { id: string } }[] }).items.map((item) => item.company.id)).toEqual([at.alfa.id]);
+        }
+      } finally {
+        await client.close();
       }
     },
   );

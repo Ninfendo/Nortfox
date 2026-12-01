@@ -29,11 +29,12 @@
 //
 // The principal is the person, the kind integration, the token as the via,
 // the token's scopes, and the company with those permissions. A token works
-// on /v1 only (open point 7): /mcp never reads it.
+// on /v1 only (open point 7): /mcp never reads it. Steps 2 and 3 serve an
+// MCP client's access token too (boundPrincipal; auth/mcp-token.ts).
 
 import { SCOPES, effectivePermissions, type Scope } from "@nortfox/contract";
-import type { Principal } from "../api/context.ts";
-import { commit, type Database, type Via } from "../db/database.ts";
+import type { Principal, TokenCredential } from "../api/context.ts";
+import { commit, type Database, type LookupQueryable, type Via } from "../db/database.ts";
 import { memberAccess, readPrograms } from "../modules/memberships/programs.ts";
 import { resolveActive } from "../modules/memberships/resolve.ts";
 import { tokenHash, tokenKind } from "./tokens.ts";
@@ -56,6 +57,45 @@ interface TokenRow {
   readonly scopes: readonly string[];
 }
 
+/** The scopes of SCOPES that a token's row names. The database holds only names in the form of a scope; a name that SCOPES no longer holds gives nothing. */
+export function knownScopes(names: readonly string[]): ReadonlySet<Scope> {
+  return new Set(SCOPES.filter((scope) => names.includes(scope)));
+}
+
+/** What binds a token to its person's membership: the person, the company and the membership it works with, what it acts through, and the credential. */
+export interface TokenBinding {
+  readonly personId: string;
+  readonly companyId: string;
+  readonly membershipId: string;
+  readonly via: Via;
+  readonly credential: TokenCredential;
+}
+
+/**
+ * The principal of a token in its lookup at `at`, or undefined when its
+ * membership is not its person's active one in its company: the lookup acts
+ * as the person, an integration through the via, asks the one membership
+ * function, enters the company, and reads the person's permissions there now.
+ */
+export async function boundPrincipal(tx: LookupQueryable, binding: TokenBinding, at: Date): Promise<Principal | undefined> {
+  await tx.actAs(binding.personId, "integration", binding.via);
+  // The function reads the person from the lookup's actor: it gives only the token's person's membership.
+  const membership = await resolveActive(tx, binding.companyId);
+  if (membership?.membershipId !== binding.membershipId) {
+    return undefined;
+  }
+  await tx.enter(membership);
+  const programs = await readPrograms(tx, membership.membershipId);
+  const permissions = effectivePermissions(memberAccess(membership.adminLevel, programs), at);
+  return {
+    personId: binding.personId,
+    actorKind: "integration",
+    via: binding.via,
+    credential: binding.credential,
+    company: membership.access(permissions.keys(), programs.administered),
+  };
+}
+
 /**
  * The principal of an API token at `at`, or undefined when `token` names no
  * actor: a value that is not an API token's, an unknown or a revoked token, a
@@ -73,25 +113,17 @@ export async function apiTokenPrincipal(database: Database, token: string, at: D
     if (row?.status !== "active") {
       return commit(undefined);
     }
-    const via: Via = { kind: "api-token", id: row.token_id };
-    await tx.actAs(row.identity_id, "integration", via);
-    // The function reads the person from the lookup's actor: it gives only the token's person's membership.
-    const membership = await resolveActive(tx, row.token_company_id);
-    if (membership?.membershipId !== row.membership_id) {
-      return commit(undefined);
-    }
-    await tx.enter(membership);
-    const programs = await readPrograms(tx, membership.membershipId);
-    const permissions = effectivePermissions(memberAccess(membership.adminLevel, programs), at);
-    // The database holds only names in the form of a scope; a name that SCOPES no longer holds gives nothing.
-    const scopes: ReadonlySet<Scope> = new Set(SCOPES.filter((scope) => row.scopes.includes(scope)));
-    const principal: Principal = {
-      personId: row.identity_id,
-      actorKind: "integration",
-      via,
-      credential: { kind: "api-token", tokenId: row.token_id, scopes },
-      company: membership.access(permissions.keys(), programs.administered),
-    };
+    const principal = await boundPrincipal(
+      tx,
+      {
+        personId: row.identity_id,
+        companyId: row.token_company_id,
+        membershipId: row.membership_id,
+        via: { kind: "api-token", id: row.token_id },
+        credential: { kind: "api-token", tokenId: row.token_id, scopes: knownScopes(row.scopes) },
+      },
+      at,
+    );
     return commit(principal);
   });
 }

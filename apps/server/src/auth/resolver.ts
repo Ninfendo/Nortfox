@@ -10,9 +10,10 @@
 //   token names no actor. Without one, the session cookie: exactly one
 //   __Host-nortfox-session in the form NortFox writes, holding a session's
 //   token.
-// - On /mcp, never the cookie and never an API token (open point 7): an MCP
-//   client signs in through OAuth, in a later part. Until then /mcp knows no
-//   actor.
+// - On /mcp, never the cookie and never an API token (open point 7): only a
+//   bearer token that is an MCP client's access token, which names its
+//   consent's person, an integration through the client, in the consent's
+//   company (auth/mcp-token.ts). Any other value names no actor there.
 //
 // The session is looked up on every request, by its token's hash, in one
 // lookup transaction before the request's own (Database.lookup). An ended
@@ -54,6 +55,7 @@ import { commit, type Database, type LookupQueryable, type Queryable } from "../
 import { apiTokenPrincipal, bearerToken } from "./api-token.ts";
 import { resolveActive, type CompanyAccess } from "../modules/memberships/resolve.ts";
 import { SESSION_COOKIE, readCookie } from "./cookies.ts";
+import { mcpTokenPrincipal } from "./mcp-token.ts";
 import { carriesBearer } from "./origin.ts";
 import { tokenHash, tokenKind } from "./tokens.ts";
 
@@ -205,10 +207,10 @@ async function judge(tx: LookupQueryable, session: SessionRow, at: Date, actAs: 
 }
 
 /** The resolver of the browser's sessions on /v1, for a request without a bearer token. */
-function sessionResolver(options: SessionResolverOptions): ContextResolver {
+function sessionResolver(options: SessionResolverOptions): (request: Request) => Promise<Principal | undefined> {
   const { database, now } = options;
-  return async (request, surface) => {
-    const token = surface === "rest" ? sessionToken(request) : undefined;
+  return async (request) => {
+    const token = sessionToken(request);
     if (token === undefined) {
       return undefined;
     }
@@ -262,15 +264,19 @@ function sessionResolver(options: SessionResolverOptions): ContextResolver {
 /**
  * The server's resolver: on /v1, an API token for a request with a bearer
  * token, whose cookie it never reads, and the browser's session for any
- * other; on /mcp, no actor yet.
+ * other; on /mcp, an MCP client's access token, and nothing else.
  */
 export function credentialResolver(options: SessionResolverOptions): ContextResolver {
   const sessions = sessionResolver(options);
   return (request, surface) => {
-    if (surface === "rest" && carriesBearer(request.headers)) {
-      const token = bearerToken(request.headers);
-      return token === undefined ? Promise.resolve(undefined) : apiTokenPrincipal(options.database, token, options.now());
+    if (!carriesBearer(request.headers)) {
+      // /mcp never reads the cookie: a request there without a bearer token names no actor.
+      return surface === "rest" ? sessions(request) : Promise.resolve(undefined);
     }
-    return sessions(request, surface);
+    const token = bearerToken(request.headers);
+    if (token === undefined) {
+      return Promise.resolve(undefined);
+    }
+    return surface === "rest" ? apiTokenPrincipal(options.database, token, options.now()) : mcpTokenPrincipal(options.database, token, options.now());
   };
 }

@@ -12,13 +12,13 @@
 // refresh token sent with another client's client_id gets invalid_grant, and
 // changes nothing. A refresh may narrow the scopes, never widen them.
 //
-// The access token's refusal is read as the resolver of /mcp reads it, with
-// the server's clock (part 5, step 4 adds /mcp itself). The tests move the
-// server's clock forwards only.
+// The access token's refusal is read on /mcp itself, and as the resolver of
+// /mcp reads it, with the server's clock. The tests move the server's clock
+// forwards only.
 
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { appPool, appPoolHolding, untilAtGate, type AppPool } from "../../../test/api.ts";
+import { appPool, appPoolHolding, bearer, postMcp, untilAtGate, type AppPool } from "../../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { aCompany, type Company } from "../../../test/memberships.ts";
 import {
@@ -87,13 +87,20 @@ describe("the lifetimes of an MCP client's tokens", () => {
     return found.rows.length === 1;
   }
 
+  /** The status of /mcp's answer to a list of the tools with the access token `token`: 200, or 401 when it names no actor. */
+  async function onMcp(token: string): Promise<number> {
+    return (await postMcp(server.app, "tools/list", bearer(token))).status;
+  }
+
   it("refuses an access token after 1 hour, and not before", async () => {
     const { tokens } = await logIn();
     expect(tokens.expires_in).toBe(3600);
     server.clock.advance(HOUR - 1);
     expect(await liveAccessToken(app, tokens.access_token, server.clock.now())).toBeDefined();
+    expect(await onMcp(tokens.access_token)).toBe(200);
     server.clock.advance(1);
     expect(await liveAccessToken(app, tokens.access_token, server.clock.now())).toBeUndefined();
+    expect(await onMcp(tokens.access_token)).toBe(401);
   });
 
   it("gives a new access token and a new refresh token at a refresh, and refuses the old refresh token from then on", async () => {
@@ -126,6 +133,7 @@ describe("the lifetimes of an MCP client's tokens", () => {
     const now = server.clock.now();
     for (const access of [tokens.access_token, second.access_token, third.access_token]) {
       expect(await liveAccessToken(app, access, now)).toBeUndefined();
+      expect(await onMcp(access)).toBe(401);
     }
     expect(await refreshIsLive(third.refresh_token ?? "")).toBe(false);
     expect(await oauthErrorOf(await refresh(server, clientId, third.refresh_token ?? ""))).toMatchObject({ error: "invalid_grant" });

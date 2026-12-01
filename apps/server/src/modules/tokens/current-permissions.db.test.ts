@@ -1,23 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // R12 (issue 12, "API tokens" 4; "Roles, admin levels, programs and
-// permissions" 12). This is the API token's half: a token follows its
+// permissions" 12). A token, an API token or an MCP client's, follows its
 // person's current permissions on every request, so a permission removed
-// from a member is refused on the next request of the member's API token,
-// while a session that chose the company before the change keeps it until it
-// chooses again (R11). A permission given back reaches the token at once
-// too, and a Revisor grant's end holds for the token on its next request
-// ("Roles" 12). Part 5 completes this file with the MCP token. The people
-// and the company are made up.
+// from a member is refused on the next request of the member's API token
+// and MCP token, while a session that chose the company before the change
+// keeps it until it chooses again (R11). A permission given back reaches the
+// tokens at once too, and a Revisor grant's end holds for the token on its
+// next request ("Roles" 12). The people, the company and the client are
+// made up.
 
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { appPool, type AppPool, type ProblemBody } from "../../../test/api.ts";
+import { appPool, callTool, mcpClient, type AppPool, type ProblemBody } from "../../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { grantTimes } from "../../../test/grants.ts";
 import { asMember } from "../../../test/memberships.ts";
+import { expectNoTokensButIssuedFromSignInApps, mcpLogin } from "../../../test/oauth.ts";
 import { rightPath, withRightChecks } from "../../../test/rights.ts";
-import { HOUR, expectNoSecretsAtRestFromSignInApps, expectNoTokensFromSignInApps, getAs, jsonOf, signInApp, testClock, type SignInApp } from "../../../test/sign-in.ts";
+import { HOUR, expectNoSecretsAtRestFromSignInApps, getAs, jsonOf, signInApp, testClock, type SignInApp } from "../../../test/sign-in.ts";
 import { asToken, makeApiToken } from "../../../test/tokens.ts";
 import { apiCompany, calls, newMember, sessionIn, type ApiCompany } from "../../../test/users.ts";
 
@@ -60,6 +61,32 @@ describe("a token's current permissions", () => {
     expect(await jsonOf(await asToken(server, token, "GET", view))).toEqual({ permission: "vouchers.view" });
   });
 
+  it("a removed permission is refused on the next request of the MCP token", async () => {
+    const member = await newMember(server, { app, owner }, company);
+    await jsonOf(await calls.assignProgram(server, company.session, member.id, "bookkeeping", { permissions: ["vouchers.view"] }));
+    const session = await sessionIn(server, member.person, company.id);
+    const { tokens } = await mcpLogin(server, session, company.id, ["bookkeeping", "users"]);
+    const client = await mcpClient(server.app, { token: tokens.access_token });
+    try {
+      // The tool of the right check of vouchers.view.
+      expect(await callTool(client, "testRightVouchersView")).toEqual({ isError: false, structured: { permission: "vouchers.view" } });
+      expect((await calls.removeProgram(server, company.session, member.id, "bookkeeping")).status).toBe(204);
+      expect(await callTool(client, "testRightVouchersView")).toMatchObject({ isError: true, structured: { status: 403, code: "permission-missing", permission: "vouchers.view" } });
+      // The session that chose the company before keeps it until it chooses again (R11).
+      expect((await getAs(server, session, rightPath("vouchers.view"))).status).toBe(200);
+      // Given back, it reaches the MCP token at once.
+      await jsonOf(await calls.assignProgram(server, company.session, member.id, "bookkeeping", { permissions: ["vouchers.view"] }));
+      expect(await callTool(client, "testRightVouchersView")).toEqual({ isError: false, structured: { permission: "vouchers.view" } });
+      // An admin level given and taken away reaches it at once too.
+      await jsonOf(await calls.updateUser(server, company.session, member.id, { adminLevel: "admin" }));
+      expect(await callTool(client, "listUsers")).toMatchObject({ isError: false });
+      await jsonOf(await calls.updateUser(server, company.session, member.id, { adminLevel: null }));
+      expect(await callTool(client, "listUsers")).toMatchObject({ isError: true, structured: { status: 403, code: "permission-missing", permission: "users:read" } });
+    } finally {
+      await client.close();
+    }
+  });
+
   it("an admin level taken away is refused on the next request of the API token", async () => {
     const member = await newMember(server, { app, owner }, company);
     await jsonOf(await calls.updateUser(server, company.session, member.id, { adminLevel: "admin" }));
@@ -88,8 +115,8 @@ describe("a token's current permissions", () => {
     expect(await jsonOf<ProblemBody>(await asToken(late, token, "GET", view), 403)).toMatchObject({ code: "permission-missing", permission: "vouchers.view" });
   });
 
-  it("leaves no token in an answer and no secret at rest", async () => {
-    expectNoTokensFromSignInApps();
+  it("leaves no token in an answer but those the MCP login gave, and no secret at rest", async () => {
+    expectNoTokensButIssuedFromSignInApps();
     await expectNoSecretsAtRestFromSignInApps(db);
   });
 });

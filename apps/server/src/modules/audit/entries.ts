@@ -29,6 +29,12 @@
 // - A consent given and revoked: Rubrik "MCP-samtycke givet" and
 //   "MCP-samtycke återkallat" (consent-given, consent-revoked), NortFox's own
 //   headings, which the consents' trigger writes (db/README.md).
+// - An MCP client's revocation of its access token or refresh token at
+//   /v1/oauth/revoke: Rubrik "MCP-token återkallad" (mcp-token-revoked),
+//   NortFox's own heading, by the consent's person as an integration through
+//   the client, while that person is an active member of the consent's
+//   company, with the consent's id, the client's id and name, and the kind of
+//   token (modules/oauth/revoke.ts).
 
 import type { RequestFacts } from "../../api/operation.ts";
 import type { SecondStep, SignInMethod } from "../../api/context.ts";
@@ -49,6 +55,7 @@ export const ENTRY_WORDS = {
     "api-token-revoked": "API-token återkallad",
     "consent-given": "MCP-samtycke givet",
     "consent-revoked": "MCP-samtycke återkallat",
+    "mcp-token-revoked": "MCP-token återkallad",
   },
   events: { "sign-in": "Inloggning via NortFox ID" },
   details: { method: "Identifiering", identifiedAt: "Identifiering", personalIdentityNumber: "Personnummer", application: "Applikation", ipAddress: "IP-adress" },

@@ -7,7 +7,13 @@
 // src, so no build holds them and openapi.json never shows them.
 
 import { randomUUID } from "node:crypto";
-import { Client as McpClient, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import {
+  CLIENT_CAPABILITIES_META_KEY,
+  CLIENT_INFO_META_KEY,
+  Client as McpClient,
+  PROTOCOL_VERSION_META_KEY,
+  StreamableHTTPClientTransport,
+} from "@modelcontextprotocol/client";
 import { Money, PERMISSIONS, REGISTRY, SCOPES, defineListOperation, defineOperation, moneyToOre, oreToMoney, type AdminLevel, type Operation, type Scope } from "@nortfox/contract";
 import type { Client, QueryResult, QueryResultRow } from "pg";
 import { Pool } from "pg";
@@ -538,6 +544,73 @@ export async function mcpClient(
   );
   await client.connect(transport);
   return client;
+}
+
+/** The JSON-RPC requests that postMcp sends: a 2025 client's first request, and a 2026-07-28 client's list of tools, with that revision's envelope. */
+const MCP_MESSAGES = {
+  initialize: {
+    headers: {},
+    body: { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "nortfox-tests", version: "0.0.0" } } },
+  },
+  "tools/list": {
+    headers: { "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/list" },
+    body: {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/list",
+      params: {
+        _meta: {
+          [PROTOCOL_VERSION_META_KEY]: "2026-07-28",
+          [CLIENT_INFO_META_KEY]: { name: "nortfox-tests", version: "0.0.0" },
+          [CLIENT_CAPABILITIES_META_KEY]: {},
+        },
+      },
+    },
+  },
+} as const;
+
+/**
+ * Sends one JSON-RPC request to /mcp as it is, past the SDK's client, so a
+ * test reads the HTTP answer itself: its status and its headers. `headers`
+ * adds a credential, an Origin or a cookie.
+ */
+export function postMcp(app: ServerApp, message: keyof typeof MCP_MESSAGES, headers: Readonly<Record<string, string>> = {}): Promise<Response> {
+  const sent = MCP_MESSAGES[message];
+  return Promise.resolve(
+    app.hono.request(MCP_URL, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...sent.headers, ...headers },
+      body: JSON.stringify(sent.body),
+    }),
+  );
+}
+
+/**
+ * Sends a tool call to /mcp as it is, past the SDK's client, in the form of
+ * the era: a 2025 call as that era's stateless fallback takes it, and a
+ * 2026-07-28 call with that revision's envelope. `headers` adds a
+ * credential or a cookie.
+ */
+export function postToolCall(app: ServerApp, era: McpEra, name: string, args: Readonly<Record<string, unknown>>, headers: Readonly<Record<string, string>> = {}): Promise<Response> {
+  const envelope = {
+    _meta: {
+      [PROTOCOL_VERSION_META_KEY]: "2026-07-28",
+      [CLIENT_INFO_META_KEY]: { name: "nortfox-tests", version: "0.0.0" },
+      [CLIENT_CAPABILITIES_META_KEY]: {},
+    },
+  };
+  return Promise.resolve(
+    app.hono.request(MCP_URL, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        ...(era === "2025" ? { "mcp-protocol-version": "2025-06-18" } : { "mcp-protocol-version": era, "mcp-method": "tools/call", "mcp-name": name }),
+        ...headers,
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, ...(era === "2025" ? {} : envelope) } }),
+    }),
+  );
 }
 
 /** A tool's answer: whether it is a refusal, and its structured content. */

@@ -662,6 +662,32 @@ BEGIN
 END
 $revoke$;
 
+-- The consent of an access or a refresh token of the client of `client_id`,
+-- by the token's hash, whatever the token's state: its person, company and
+-- membership, and the client's row. The revocation endpoint reads it first,
+-- so its revocation and the entry in the behandlingshistorik run in one
+-- transaction as the consent's person, an integration through the client.
+-- A consent's person, company, membership and client never change, so what
+-- it gives holds for the revocation that follows. Nothing for an unknown
+-- token, a code, or another client's token.
+CREATE FUNCTION access.oauth_token_consent(token_hash bytea, client_id text)
+RETURNS TABLE (consent_id uuid, identity_id uuid, consent_company_id uuid, membership_id uuid, oauth_client_id uuid)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+BEGIN ATOMIC
+  SELECT k.id, k.identity_id, k.consent_company_id, k.membership_id, l.id
+  FROM access.oauth_access_tokens AS t
+  JOIN access.consents AS k ON k.id = t.consent_id
+  JOIN access.oauth_clients AS l ON l.id = k.oauth_client_id
+  WHERE t.token_hash = oauth_token_consent.token_hash AND l.client_id = oauth_token_consent.client_id
+  UNION ALL
+  SELECT k.id, k.identity_id, k.consent_company_id, k.membership_id, l.id
+  FROM access.oauth_refresh_tokens AS t
+  JOIN access.consents AS k ON k.id = t.consent_id
+  JOIN access.oauth_clients AS l ON l.id = k.oauth_client_id
+  WHERE t.token_hash = oauth_token_consent.token_hash AND l.client_id = oauth_token_consent.client_id;
+END;
+
 -- A live access token by its hash, at `at`: not revoked, before its end, of a
 -- consent that is not revoked. It gives the token's id, the consent's person
 -- with the identity's status, the consent, its company and membership, the
@@ -740,5 +766,6 @@ GRANT EXECUTE ON FUNCTION
   access.redeem_oauth_code(bytea, text, text, text, bytea, bytea, timestamptz, timestamptz, timestamptz),
   access.redeem_oauth_refresh_token(bytea, text, text[], bytea, bytea, timestamptz, timestamptz, timestamptz),
   access.revoke_oauth_token(bytea, text, timestamptz),
+  access.oauth_token_consent(bytea, text),
   access.oauth_access_token_by_token(bytea, timestamptz)
 TO nortfox_app;

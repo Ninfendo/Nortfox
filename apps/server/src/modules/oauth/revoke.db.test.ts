@@ -8,13 +8,13 @@
 // unknown token too, so its answer tells nothing; a token issued to another
 // client is left as it is, and the answer is still 200.
 //
-// The access token's refusal is read as the resolver of /mcp reads it, with
-// the server's clock (part 5, step 4 adds /mcp itself, and the entry in the
-// consent's company).
+// The access token's refusal is read on /mcp itself, and as the resolver of
+// /mcp reads it, with the server's clock. The revocation's entry in the
+// consent's company is modules/audit/access-entries.db.test.ts's.
 
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { appPool, type AppPool } from "../../../test/api.ts";
+import { appPool, bearer, postMcp, type AppPool } from "../../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { aCompany, type Company } from "../../../test/memberships.ts";
 import { issuedTokens, liveAccessToken, logInOverHttp, oauthErrorOf, postForm, refresh, registerOverHttp, tokensOf, type Approver, type HttpLogin } from "../../../test/oauth.ts";
@@ -58,12 +58,20 @@ describe("a client's revocation of its token", () => {
     expect(await response.text()).toBe("");
   }
 
+  /** The status of /mcp's answer to a list of the tools with the access token `token`: 200, or 401 when it names no actor. */
+  async function onMcp(token: string): Promise<number> {
+    return (await postMcp(server.app, "tools/list", bearer(token))).status;
+  }
+
   it("refuses a revoked access token on the next request, and leaves its refresh token live", async () => {
     const { clientId, tokens } = await logIn();
+    expect(await onMcp(tokens.access_token)).toBe(200);
     await expectRevokeAnswer(await revoke({ token: tokens.access_token, token_type_hint: "access_token", client_id: clientId }));
     expect(await liveAccessToken(app, tokens.access_token, server.clock.now())).toBeUndefined();
+    expect(await onMcp(tokens.access_token)).toBe(401);
     const renewed = await tokensOf(await refresh(server, clientId, tokens.refresh_token ?? ""));
     expect(await liveAccessToken(app, renewed.access_token, server.clock.now())).toBeDefined();
+    expect(await onMcp(renewed.access_token)).toBe(200);
   });
 
   it("refuses a revoked refresh token on the next request, with every token of its family", async () => {
@@ -73,6 +81,7 @@ describe("a client's revocation of its token", () => {
     expect(await oauthErrorOf(await refresh(server, clientId, second.refresh_token ?? ""))).toMatchObject({ error: "invalid_grant" });
     expect(await liveAccessToken(app, second.access_token, server.clock.now())).toBeUndefined();
     expect(await liveAccessToken(app, tokens.access_token, server.clock.now())).toBeUndefined();
+    expect(await onMcp(second.access_token)).toBe(401);
   });
 
   it("finds each kind of token whatever the hint says, and without one", async () => {
@@ -89,6 +98,7 @@ describe("a client's revocation of its token", () => {
     await expectRevokeAnswer(await revoke({ token: tokens.access_token, client_id: other }));
     await expectRevokeAnswer(await revoke({ token: tokens.refresh_token ?? "", client_id: other }));
     expect(await liveAccessToken(app, tokens.access_token, server.clock.now())).toBeDefined();
+    expect(await onMcp(tokens.access_token)).toBe(200);
     expect((await refresh(server, clientId, tokens.refresh_token ?? "")).status).toBe(200);
   });
 

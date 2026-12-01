@@ -50,6 +50,7 @@ describe("signInEntryDetails", () => {
       "api-token-revoked": "API-token återkallad",
       "consent-given": "MCP-samtycke givet",
       "consent-revoked": "MCP-samtycke återkallat",
+      "mcp-token-revoked": "MCP-token återkallad",
     });
   });
 });

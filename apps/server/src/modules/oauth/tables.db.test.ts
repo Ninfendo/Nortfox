@@ -1333,4 +1333,38 @@ describe("the tables of the MCP login", () => {
       expect(await liveTokens(login.approval.codeId)).toEqual({ access: 1, refresh: 1 });
     });
   });
+
+  describe("the consent of a client's token", () => {
+    function consentOf(hash: Buffer, clientId: string): Promise<Record<string, unknown>[]> {
+      return anonymously(app, "SELECT * FROM access.oauth_token_consent($1, $2)", [hash, clientId]);
+    }
+
+    it("gives the consent's person, company, membership and client of an access or a refresh token of the client, whatever the token's state, and changes nothing", async () => {
+      const client = await registerClient(app, { name: "Kodassistenten" });
+      const login = await logIn(app, alvaBeta, { client });
+      const facts = { consent_id: login.approval.consent.id, identity_id: alva.actor, consent_company_id: beta.id, membership_id: alvaInBeta, oauth_client_id: client.id };
+      expect(await consentOf(login.tokens.accessHash, client.clientId)).toEqual([facts]);
+      expect(await consentOf(login.tokens.refreshHash, client.clientId)).toEqual([facts]);
+      expect(await liveTokens(login.approval.codeId)).toEqual({ access: 1, refresh: 1 });
+      // A revoked, a used or an ended token still names its consent: the revocation needs its person first.
+      await anonymously(app, "SELECT * FROM access.revoke_oauth_token($1, $2, $3)", [login.tokens.refreshHash, client.clientId, later(T0, 5)]);
+      expect(await consentOf(login.tokens.accessHash, client.clientId)).toEqual([facts]);
+      expect(await consentOf(login.tokens.refreshHash, client.clientId)).toEqual([facts]);
+    });
+
+    it("gives nothing for another client's token, an unknown token or a code", async () => {
+      const login = await logIn(app, alvaAlfa);
+      const other = await registerClient(app);
+      expect(await consentOf(login.tokens.accessHash, other.clientId)).toEqual([]);
+      expect(await consentOf(login.tokens.refreshHash, other.clientId)).toEqual([]);
+      expect(await consentOf(tokenHash(), login.client.clientId)).toEqual([]);
+      expect(await consentOf(login.approval.code, login.client.clientId)).toEqual([]);
+    });
+
+    it("may be called by the app, and by no reader", async () => {
+      const reader = await db.connect("readerA");
+      await expectError(reader.query("SELECT * FROM access.oauth_token_consent($1, $2)", [tokenHash(), "nfk_AAAAAAAAAAAAAAAAAAAAAA"]), INSUFFICIENT_PRIVILEGE, /permission denied for function/);
+      expect(await consentOf(tokenHash(), "nfk_AAAAAAAAAAAAAAAAAAAAAA")).toEqual([]);
+    });
+  });
 });

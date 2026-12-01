@@ -1,23 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // F8 (issue 12, "Who acts" 1; decision 2): each request runs as the kind of
-// actor that decision 2 sets. This is the API token's half: a session runs
-// as its user, and a request with an API token as an integration, which the
+// actor that decision 2 sets. A session runs as its user, and a request
+// with an API token or from an MCP client as an integration, which the
 // period lock's row of integrations, "Externt via integration", locks. So a
-// date locked for integrations refuses a booking through the token and lets
-// one through the session of the same person. No request runs as the
-// internal system user. The booking is a test-only write that needs Bokför.
-// Part 5 completes this file with the MCP client. The people and the
-// company are made up.
+// date locked for integrations refuses a booking through the token and
+// through the MCP client, and lets one through the session of the same
+// person. No request runs as the internal system user. The booking is a
+// test-only write that needs Bokför. The people and the company are made
+// up.
 
 import { defineOperation } from "@nortfox/contract";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
-import { ALL_PERMISSIONS, TEST_REGISTRY, appPool, testHandlers, type AppPool, type ProblemBody } from "../../../test/api.ts";
+import { ALL_PERMISSIONS, TEST_REGISTRY, appPool, callTool, mcpClient, testHandlers, type AppPool, type ProblemBody } from "../../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { addBooksYear, setLock } from "../../../test/ledger.ts";
-import { expectNoSecretsAtRestFromSignInApps, expectNoTokensFromSignInApps, jsonOf, signInApp, testClock, writeAs, type SignInApp } from "../../../test/sign-in.ts";
+import { expectNoTokensButIssuedFromSignInApps, mcpLogin } from "../../../test/oauth.ts";
+import { expectNoSecretsAtRestFromSignInApps, jsonOf, signInApp, testClock, writeAs, type SignInApp } from "../../../test/sign-in.ts";
 import { asToken, makeApiToken } from "../../../test/tokens.ts";
 import { apiCompany, calls, newMember, sessionIn, type ApiCompany, type TestMember } from "../../../test/users.ts";
 import { handleData, ok } from "../../api/operation.ts";
@@ -91,23 +92,36 @@ describe("the kind of actor of each request", () => {
     await db.close();
   });
 
-  it("a session runs as its user and an API token as an integration, and the period lock's integrations row applies only to the token", async () => {
+  it("a session runs as its user, an API token and an MCP client as an integration, and the period lock's integrations row applies only to the last two", async () => {
     const session = await sessionIn(server, bookkeeper.person, company.id);
     const { token, id } = await makeApiToken(server, session, { scopes: ["bookkeeping"] });
-    expect(await jsonOf(await writeAs(server, session, "POST", "/v1/test-member-vouchers", undefined), 201)).toMatchObject({ createdByKind: "user" });
-    expect(await jsonOf(await asToken(server, token, "POST", "/v1/test-member-vouchers"), 201)).toMatchObject({ createdByKind: "integration" });
-    // Externt via integration, locked through March.
-    await setLock(app, company.id, "integration", "2090-03-31", { who: company.asOwner });
-    expect(await jsonOf<ProblemBody>(await asToken(server, token, "POST", "/v1/test-member-vouchers"), 422)).toMatchObject({ code: "period-locked-manual" });
-    expect(await jsonOf(await writeAs(server, session, "POST", "/v1/test-member-vouchers", undefined), 201)).toMatchObject({ createdByKind: "user" });
-    // The behandlingshistorik names the person both times, and the token as the integration's via.
-    const kinds = await superuser.query<{ actor_id: string; actor_kind: string; via_id: string | null }>(
-      "SELECT DISTINCT actor_id, actor_kind, via_id FROM audit.history WHERE company_id = $1 AND table_name = 'ledger.vouchers' ORDER BY actor_kind",
+    const login = await mcpLogin(server, session, company.id, ["bookkeeping"]);
+    const [client] = (await superuser.query<{ id: string }>("SELECT id FROM access.oauth_clients WHERE client_id = $1", [login.clientId])).rows;
+    const mcp = await mcpClient(server.app, { token: login.tokens.access_token });
+    try {
+      expect(await jsonOf(await writeAs(server, session, "POST", "/v1/test-member-vouchers", undefined), 201)).toMatchObject({ createdByKind: "user" });
+      expect(await jsonOf(await asToken(server, token, "POST", "/v1/test-member-vouchers"), 201)).toMatchObject({ createdByKind: "integration" });
+      expect(await callTool(mcp, "testBookAsMember", { idempotencyKey: "book-through-mcp" })).toMatchObject({ isError: false, structured: { createdByKind: "integration" } });
+      // Externt via integration, locked through March.
+      await setLock(app, company.id, "integration", "2090-03-31", { who: company.asOwner });
+      expect(await jsonOf<ProblemBody>(await asToken(server, token, "POST", "/v1/test-member-vouchers"), 422)).toMatchObject({ code: "period-locked-manual" });
+      expect(await callTool(mcp, "testBookAsMember", { idempotencyKey: "book-locked-through-mcp" })).toMatchObject({
+        isError: true,
+        structured: { status: 422, code: "period-locked-manual" },
+      });
+      expect(await jsonOf(await writeAs(server, session, "POST", "/v1/test-member-vouchers", undefined), 201)).toMatchObject({ createdByKind: "user" });
+    } finally {
+      await mcp.close();
+    }
+    // The behandlingshistorik names the person each time: as a user, and as an integration through the token or the client.
+    const kinds = await superuser.query<{ actor_id: string; actor_kind: string; via_kind: string | null; via_id: string | null; channel: string }>(
+      "SELECT DISTINCT actor_id, actor_kind, via_kind, via_id, channel FROM audit.history WHERE company_id = $1 AND table_name = 'ledger.vouchers' ORDER BY actor_kind, via_kind",
       [company.id],
     );
     expect(kinds.rows).toEqual([
-      { actor_id: bookkeeper.person.id, actor_kind: "integration", via_id: id },
-      { actor_id: bookkeeper.person.id, actor_kind: "user", via_id: null },
+      { actor_id: bookkeeper.person.id, actor_kind: "integration", via_kind: "api-token", via_id: id, channel: "rest" },
+      { actor_id: bookkeeper.person.id, actor_kind: "integration", via_kind: "mcp-client", via_id: client?.id, channel: "mcp" },
+      { actor_id: bookkeeper.person.id, actor_kind: "user", via_kind: null, via_id: null, channel: "rest" },
     ]);
   });
 
@@ -118,8 +132,8 @@ describe("the kind of actor of each request", () => {
     expect(written.rows).toEqual([{ kinds: ["integration", "user"] }]);
   });
 
-  it("leaves no token in an answer and no secret at rest", async () => {
-    expectNoTokensFromSignInApps();
+  it("leaves no token in an answer but those the MCP login gave, and no secret at rest", async () => {
+    expectNoTokensButIssuedFromSignInApps();
     await expectNoSecretsAtRestFromSignInApps(db);
   });
 });

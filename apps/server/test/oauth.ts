@@ -10,13 +10,15 @@
 // random: the database keeps only its hash.
 
 import { createHash, randomBytes } from "node:crypto";
+import { SCOPES, type Scope } from "@nortfox/contract";
 import type { Client } from "pg";
+import { expect } from "vitest";
 import { newToken, tokenHash as hashOf } from "../src/auth/tokens.ts";
 import { inTransaction } from "./database.ts";
 import { anonymously, later, tokenHash } from "./identities.ts";
 import type { Actor } from "./ledger.ts";
 import { expectNoTokensButChallenges } from "./secrets.ts";
-import { TEST_ORIGIN, sendAsBrowser, writeAs, type SignInApp } from "./sign-in.ts";
+import { TEST_ORIGIN, sendAsBrowser, signInApps, writeAs, type SignInApp } from "./sign-in.ts";
 
 /** A loopback redirect URI, where a native MCP client listens (RFC 8252). */
 export const REDIRECT_URI = "http://127.0.0.1:33418/callback";
@@ -653,4 +655,26 @@ export interface StepTokens extends StepApproval {
 export async function logInThroughStep(server: SignInApp, session: string, companyId: string, login: StepLogin = {}): Promise<StepTokens> {
   const approval = await approveThroughStep(server, session, companyId, login);
   return { ...approval, tokens: await tokensOf(await exchangeCode(server, approval.clientId, approval.code, approval.verifier)) };
+}
+
+/**
+ * An MCP client's login for the person of `session` in `companyId`, through
+ * the person's step: a new client asks `scopes`, every scope by default, and
+ * the person approves them all. The access token is the MCP token that /mcp
+ * takes.
+ */
+export function mcpLogin(server: SignInApp, session: string, companyId: string, scopes: readonly Scope[] = SCOPES): Promise<StepTokens> {
+  return logInThroughStep(server, session, companyId, { scopes, extra: { scope: scopes.join(" ") } });
+}
+
+/**
+ * Fails on a token in an answer or a report of any sign-in app that the test
+ * file made, but a login challenge where loginWithPassword gives it, and the
+ * codes and tokens that the MCP login's answers give (issuedTokens).
+ */
+export function expectNoTokensButIssuedFromSignInApps(): void {
+  expect(signInApps().length, "The test file made no sign-in app.").toBeGreaterThan(0);
+  for (const server of signInApps()) {
+    expectNoTokensButIssued(server);
+  }
 }

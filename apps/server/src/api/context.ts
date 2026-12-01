@@ -14,13 +14,12 @@
 // nothing when the request names no actor. It never reads the body. The
 // surface tells the resolver which surface asks, and adds the channel to the
 // principal. The server's resolver (auth/resolver.ts) reads an API token or
-// the session cookie on /v1, and knows no credential on /mcp yet, so a tool
-// that needs an actor answers 401 there. The tests pass their own resolver.
-// No setting turns on a fixed actor.
+// the session cookie on /v1, and an MCP client's access token on /mcp. The
+// tests pass their own resolver. No setting turns on a fixed actor.
 //
-// A token, an API token or later an MCP client's, is an integration in its
-// one company, within its scopes (api/operation.ts, authorize). A session is
-// its user, and no scope limits it.
+// A token, an API token or an MCP client's, is an integration in its one
+// company, within its scopes (api/operation.ts, authorize). A session is its
+// user, and no scope limits it.
 //
 // The company in a principal comes only from the one membership function
 // (modules/memberships/resolve.ts): a CompanyAccess is made from a membership
@@ -52,9 +51,9 @@ export interface SessionCredential {
 }
 
 /**
- * An API token, from the Authorization header (auth/api-token.ts). It acts
- * as its person, an integration, in its one company, within its scopes. The
- * MCP clients' tokens come in a later part of slice 2c.
+ * An API token, from the Authorization header on /v1 (auth/api-token.ts).
+ * It acts as its person, an integration, in its one company, within its
+ * scopes.
  */
 export interface ApiTokenCredential {
   readonly kind: "api-token";
@@ -62,8 +61,24 @@ export interface ApiTokenCredential {
   readonly scopes: ReadonlySet<Scope>;
 }
 
+/**
+ * An MCP client's access token, from the Authorization header on /mcp
+ * (auth/mcp-token.ts). It acts as its consent's person, an integration
+ * through the client, in the consent's company, within the token's scopes.
+ */
+export interface McpTokenCredential {
+  readonly kind: "mcp-token";
+  /** The access token's id: never the token itself. */
+  readonly tokenId: string;
+  /** The client's public id, nfk_. */
+  readonly clientId: string;
+  readonly clientName: string;
+  readonly consentId: string;
+  readonly scopes: ReadonlySet<Scope>;
+}
+
 /** What the request's credential is. */
-export type Credential = SessionCredential | ApiTokenCredential;
+export type Credential = SessionCredential | ApiTokenCredential | McpTokenCredential;
 
 /** A credential that is not a browser session: a token, which its scopes limit. */
 export type TokenCredential = Exclude<Credential, SessionCredential>;

@@ -10,13 +10,13 @@
 // same holds through an API token with the scope tokens, which acts as its
 // person. A consent is given through the person's step of the MCP login
 // (modules/oauth/authorization-step.db.test.ts), and its tokens come from
-// the token endpoint. An MCP access token is checked with the lookup that
-// the resolver of /mcp reads (part 5, step 4). The people, the companies and
-// the clients are made up.
+// the token endpoint. An MCP access token is checked on /mcp itself, and
+// with the lookup that the resolver of /mcp reads. The people, the
+// companies and the clients are made up.
 
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { appPool, type AppPool, type ProblemBody } from "../../../test/api.ts";
+import { appPool, bearer, postMcp, type AppPool, type ProblemBody } from "../../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { expectNoTokensButIssued, liveAccessToken, logInThroughStep, oauthErrorOf, refresh, tokensOf, type StepTokens } from "../../../test/oauth.ts";
 import { expectNoSecretsAtRestFromSignInApps, getAs, jsonOf, signInApp, testClock, writeAs, type SignInApp } from "../../../test/sign-in.ts";
@@ -185,9 +185,13 @@ describe("own and all API tokens", () => {
     return writeAs(server, session, "DELETE", `/v1/consents/${id}`, undefined);
   }
 
-  /** Whether a login's access token still names its person, as the resolver of /mcp reads it. */
+  /** Whether a login's access token still names its person on /mcp: the lookup of the resolver of /mcp says the same. */
   async function accessWorks(login: StepTokens): Promise<boolean> {
-    return (await liveAccessToken(app, login.tokens.access_token, server.clock.now())) !== undefined;
+    const answer = await postMcp(server.app, "tools/list", bearer(login.tokens.access_token));
+    expect([200, 401]).toContain(answer.status);
+    const works = answer.status === 200;
+    expect((await liveAccessToken(app, login.tokens.access_token, server.clock.now())) !== undefined).toBe(works);
+    return works;
   }
 
   const CONSENT_NOT_FOUND: ProblemBody = {

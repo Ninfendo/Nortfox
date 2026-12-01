@@ -35,10 +35,11 @@
 // must give exactly that before the calls. Each member's session chooses the
 // company after its grants, so it holds them.
 //
-// Until MCP's OAuth comes (a later part of slice 2c), the MCP calls carry
-// the member's session token as a bearer token, and the test's resolver
-// gives the session's principal on /mcp (sessionsOnMcp). That later part
-// changes these calls to real MCP tokens.
+// The MCP calls carry a real MCP token of the member, from an MCP client's
+// login through the person's step, with every scope. A token is refused an
+// operation that needs a browser session before its permission is read
+// (api/operation.ts, authorize), so createApiToken's tool answers every
+// member 403 session-required.
 
 import {
   CATALOGUE_PERMISSIONS,
@@ -71,7 +72,7 @@ import {
   type SignInApp,
   type TestIdentity,
 } from "../../test/sign-in.ts";
-import { approveThroughStep, expectNoTokensButIssued } from "../../test/oauth.ts";
+import { approveThroughStep, expectNoTokensButIssued, mcpLogin } from "../../test/oauth.ts";
 import { makeApiToken } from "../../test/tokens.ts";
 import { apiCompany, calls, invite, newMember, sessionIn, type ApiCompany, type TestMember } from "../../test/users.ts";
 
@@ -173,6 +174,15 @@ function permissionMissing(permission: string): Record<string, unknown> {
   };
 }
 
+/** The answer of an operation that needs a browser session to a token. */
+const SESSION_REQUIRED: Record<string, unknown> = {
+  type: "about:blank",
+  title: "Forbidden",
+  status: 403,
+  detail: "The operation needs a browser session, and the request came with a token. Sign in with a browser to call it.",
+  code: "session-required",
+};
+
 /**
  * The answer of an operation to a holder whose input has one field too many,
  * /probe: by REST a query parameter the operation does not declare, and by
@@ -209,7 +219,7 @@ describe("every operation and every role", () => {
     superuser = await db.admin();
     pool = appPool(db, 4);
     // The database stamps an invitation's time with its own clock, so the server's starts at the same time.
-    server = signInApp(pool.database, { clock: testClock(new Date()), mcpSessions: "on", options: withRightChecks(CATALOGUE) });
+    server = signInApp(pool.database, { clock: testClock(new Date()), options: withRightChecks(CATALOGUE) });
     company = await apiCompany(server, { app, owner });
     target = await newMember(server, { app, owner }, company);
     reader = await newMember(server, { app, owner }, company);
@@ -304,31 +314,34 @@ describe("every operation and every role", () => {
   /**
    * Makes the holder, checks that getMe gives exactly what it holds, and calls
    * every operation by REST and by MCP: refused where it lacks the
-   * permission, past the check where it holds it, and nothing changes.
+   * permission, past the check where it holds it, and nothing changes. By
+   * MCP a token is refused an operation that needs a browser session first.
    */
   async function runFor(holder: Holder): Promise<void> {
     const person = await make(holder.making);
     const session = await sessionIn(server, person, company.id);
     const me = await jsonOf<Me>(await getAs(server, session, "/v1/me"));
     expect(me.permissions, `getMe of ${holder.name}`).toEqual([...new Set(holder.holds)].sort());
+    const { tokens } = await mcpLogin(server, session, company.id);
     const before = await companyRows();
-    const client: McpClient = await mcpClient(server.app, { token: session });
+    const client: McpClient = await mcpClient(server.app, { token: tokens.access_token });
     try {
       for (const operation of OPERATIONS) {
         const id = operation.operationId;
-        const { permission, writes } = operation["x-nortfox"];
+        const { permission, scope, writes } = operation["x-nortfox"];
         const args = await argumentsOf(operation, person);
         if (!holder.holds.includes(permission)) {
           const rest = await callByRest(operation, args, session, false);
           expect(rest.status, `${id} by REST for ${holder.name}`).toBe(403);
           expect(await problemIn(rest), `${id} by REST for ${holder.name}`).toEqual(permissionMissing(permission));
-          expect(await callTool(client, id, args), `${id} by MCP for ${holder.name}`).toEqual({ isError: true, structured: permissionMissing(permission) });
+          const refusal = scope === null ? SESSION_REQUIRED : permissionMissing(permission);
+          expect(await callTool(client, id, args), `${id} by MCP for ${holder.name}`).toEqual({ isError: true, structured: refusal });
         } else if (writes) {
           const rest = await callByRest(operation, args, session, true);
           expect(await problemIn(rest), `${id} by REST for ${holder.name}`).toMatchObject(probeRefused("unknown-parameter"));
           const tool = await callTool(client, id, { ...args, probe: 1 });
           expect(tool.isError, `${id} by MCP for ${holder.name}`).toBe(true);
-          expect(tool.structured, `${id} by MCP for ${holder.name}`).toMatchObject(probeRefused("unknown-field"));
+          expect(tool.structured, `${id} by MCP for ${holder.name}`).toMatchObject(scope === null ? SESSION_REQUIRED : probeRefused("unknown-field"));
         } else {
           const rest = await callByRest(operation, args, session, false);
           expect(rest.status, `${id} by REST for ${holder.name}: ${await rest.clone().text()}`).toBe(200);

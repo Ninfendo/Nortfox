@@ -24,8 +24,9 @@
 //
 // Nothing changes in the ledger or its behandlingshistorik. The test-only
 // operations live here, outside the server's source, so no build holds them.
-// Until MCP's OAuth comes, MCP gets the session's principal through the
-// test's resolver (sessionsOnMcp).
+// By MCP each person calls with a real MCP token of their own, from an MCP
+// client's login through the person's step, with the scope bookkeeping: an
+// integration, which the lock of every date up to 31 March holds too.
 
 import { CATALOGUE_PERMISSIONS, PERMISSIONS, defineOperation, programPermissions, type Me, type Operation } from "@nortfox/contract";
 import type { Client as McpClient } from "@modelcontextprotocol/client";
@@ -35,11 +36,11 @@ import { z } from "zod";
 import { ALL_PERMISSIONS, TEST_REGISTRY, appPool, callTool, mcpClient, problemIn, testHandlers, type AppPool } from "../../../test/api.ts";
 import { INSUFFICIENT_PRIVILEGE, expectError, expectRefusal, freshDatabase, inTransaction, type TestDatabase } from "../../../test/database.ts";
 import { addBooksYear, balanced, bookVoucher, setLock } from "../../../test/ledger.ts";
+import { expectNoTokensButIssuedFromSignInApps, mcpLogin } from "../../../test/oauth.ts";
 import {
   TEST_ORIGIN,
   cookieHeader,
   expectNoSecretsAtRestFromSignInApps,
-  expectNoTokensFromSignInApps,
   getAs,
   jsonOf,
   signInApp,
@@ -229,9 +230,9 @@ describe("a member with every permission and a system administrator get 2a's ref
   let pool: AppPool;
   let server: SignInApp;
   let company: ApiCompany;
-  /** The member who holds every permission, and the company's owner, a system administrator, with their sessions in the company. */
-  let everything: { readonly person: TestIdentity; readonly session: string };
-  let administrator: { readonly person: TestIdentity; readonly session: string };
+  /** The member who holds every permission, and the company's owner, a system administrator, with their sessions in the company and their MCP tokens. */
+  let everything: { readonly person: TestIdentity; readonly session: string; readonly mcpToken: string };
+  let administrator: { readonly person: TestIdentity; readonly session: string; readonly mcpToken: string };
 
   beforeAll(async () => {
     db = await freshDatabase();
@@ -243,7 +244,6 @@ describe("a member with every permission and a system administrator get 2a's ref
     // The database stamps an invitation's time with its own clock, so the server's starts at the same time.
     server = signInApp(pool.database, {
       clock: testClock(new Date()),
-      mcpSessions: "on",
       options: {
         registry: [...TEST_REGISTRY, ...operations.map((made) => made.operation)],
         handlers: [...testHandlers(), ...operations.map((made) => made.handler)],
@@ -273,8 +273,18 @@ describe("a member with every permission and a system administrator get 2a's ref
     await jsonOf(await calls.assignProgram(server, company.session, member.id, "approval-read", { full: true }));
     await jsonOf(await calls.assignProgram(server, company.session, member.id, "read", { full: true }));
     await jsonOf(await calls.assignProgram(server, company.session, member.id, "auditor", { permissions: programPermissions("auditor") }));
-    everything = { person: member.person, session: await sessionIn(server, member.person, company.id) };
-    administrator = { person: company.creator, session: await sessionIn(server, company.creator, company.id) };
+    const everythingSession = await sessionIn(server, member.person, company.id);
+    const administratorSession = await sessionIn(server, company.creator, company.id);
+    everything = {
+      person: member.person,
+      session: everythingSession,
+      mcpToken: (await mcpLogin(server, everythingSession, company.id, ["bookkeeping"])).tokens.access_token,
+    };
+    administrator = {
+      person: company.creator,
+      session: administratorSession,
+      mcpToken: (await mcpLogin(server, administratorSession, company.id, ["bookkeeping"])).tokens.access_token,
+    };
   });
 
   afterAll(async () => {
@@ -338,8 +348,8 @@ describe("a member with every permission and a system administrator get 2a's ref
     async (_does, { attempt, withRight, asAdministrator }) => {
       const before = await ledgerRows();
       const refusal = { status: attempt.api.status, code: attempt.api.code };
-      const forEverything = await mcpClient(server.app, { token: everything.session });
-      const forAdministrator = await mcpClient(server.app, { token: administrator.session });
+      const forEverything = await mcpClient(server.app, { token: everything.mcpToken });
+      const forAdministrator = await mcpClient(server.app, { token: administrator.mcpToken });
       try {
         // The member holds both permissions, so both reach the database, which refuses them.
         await expectAnswer(forEverything, withRight.operation, everything.session, refusal, false);
@@ -380,8 +390,8 @@ describe("a member with every permission and a system administrator get 2a's ref
     },
   );
 
-  it("leaves no token in an answer and no secret at rest", async () => {
-    expectNoTokensFromSignInApps();
+  it("leaves no token in an answer but those the MCP login gave, and no secret at rest", async () => {
+    expectNoTokensButIssuedFromSignInApps();
     await expectNoSecretsAtRestFromSignInApps(db);
   });
 });

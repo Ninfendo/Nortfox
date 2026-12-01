@@ -8,26 +8,34 @@
 // part of the request is read, so a bad request gets them too, a refused
 // body is never read, and the database is never asked. The health check and
 // the API description stay open. The operations that run before sign-in
-// need no actor (modules/auth), and by MCP the tools of the browser's
-// session refuse every call with browser-only first (mcp-session-tools).
+// need no actor (modules/auth). /mcp answers every request that names no
+// actor with HTTP 401 before it reads the message, as the MCP authorization
+// specification asks: with no token, its challenge names the protected
+// resource metadata, and with a token that names no actor, invalid_token
+// too. So no tool runs without an actor, the public ones included; a tool
+// call with an actor that lacks the permission gets 403 in its result. The
+// tools of the browser's session refuse every call with browser-only first
+// (mcp-session-tools).
 
 import { NONE, OPEN_PERMISSIONS, PUBLIC, challengeOf, type Operation } from "@nortfox/contract";
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
   MCP_ERAS,
+  TEST_PUBLIC_ORIGIN,
   TEST_REGISTRY,
   bearer,
   buildTestApp,
   callTool,
   mcpClient,
+  postToolCall,
   principalOf,
   problemIn,
   testResolver,
   untouchedDatabase,
   voucherBody,
 } from "../../test/api.ts";
-import { resolveNoActor, type ContextResolver } from "./context.ts";
+import { resolveNoActor } from "./context.ts";
 
 const COMPANY = randomUUID();
 const TOKENS = { nobody: await principalOf(COMPANY, { permissions: [] }) };
@@ -280,15 +288,27 @@ const TOOL_CASES = MCP_ERAS.flatMap((era) =>
 
 const PERMISSION_TOOL_CASES = TOOL_CASES.filter(([, operation]) => PERMISSION_OPERATIONS.includes(operation));
 
-/** Calls a tool as the token's actor, or as no actor, on an app over `database`. */
-async function callAs(database: ReturnType<typeof untouchedDatabase>, token: string | undefined, operation: Operation, args: Readonly<Record<string, unknown>>, era: (typeof MCP_ERAS)[number], resolve: ContextResolver = testResolver(TOKENS)) {
-  const client = await mcpClient(buildTestApp({ database, resolve }), { era, ...(token === undefined ? {} : { token }) });
+/** Calls a tool as the token's actor on an app over `database`. */
+async function callAs(database: ReturnType<typeof untouchedDatabase>, token: string, operation: Operation, args: Readonly<Record<string, unknown>>, era: (typeof MCP_ERAS)[number]) {
+  const client = await mcpClient(buildTestApp({ database, resolve: testResolver(TOKENS) }), { era, token });
   try {
     return await callTool(client, operation.operationId, args);
   } finally {
     await client.close();
   }
 }
+
+/** The challenge of /mcp to a request with no token: the protected resource metadata of the test app's origin. */
+const NO_TOKEN = `Bearer resource_metadata="${TEST_PUBLIC_ORIGIN}/.well-known/oauth-protected-resource/mcp"`;
+
+/** The problem of /mcp to a request that names no actor. */
+const MCP_NO_ACTOR = {
+  type: "about:blank",
+  title: "Unauthorized",
+  status: 401,
+  detail: "The request names no actor. An MCP client sends an MCP access token in the Authorization header: the protected resource metadata that WWW-Authenticate names tells where to get one.",
+  code: "authentication-required",
+};
 
 describe("no actor by MCP", () => {
   it("covers every operation that needs an actor but those of the browser's session, by both eras", () => {
@@ -324,27 +344,28 @@ describe("no actor by MCP", () => {
     expect(TOOL_CASES).toHaveLength(MCP_ERAS.length * TOOL_OPERATIONS.length * ARGUMENTS.length);
   });
 
-  it.each(TOOL_CASES)("%s answers isError with 401 authentication-required before it reads an argument, and asks no database", async (_label, operation, args, era) => {
-    for (const token of [undefined, "unknown-token"]) {
-      const database = untouchedDatabase();
-      expect(await callAs(database, token, operation, args, era)).toEqual({
-        isError: true,
-        structured: {
-          type: "about:blank",
-          title: "Unauthorized",
-          status: 401,
-          detail: "The request names no actor. Sign in first: a browser sends its session cookie, and a program its token in the Authorization header.",
-          code: "authentication-required",
-        },
-      });
-      expect(database.asked).toEqual([]);
-    }
-  });
+  it.each(TOOL_CASES)(
+    "%s answers HTTP 401 with the protected resource metadata before it reads the message, with no token and with one that names no actor, and asks no database",
+    async (_label, operation, args, era) => {
+      for (const [token, resolve] of [
+        [undefined, testResolver(TOKENS)],
+        ["unknown-token", testResolver(TOKENS)],
+        ["nobody", resolveNoActor],
+      ] as const) {
+        const database = untouchedDatabase();
+        const answer = await postToolCall(buildTestApp({ database, resolve }), era, operation.operationId, args, token === undefined ? {} : bearer(token));
+        expect(answer.status).toBe(401);
+        expect(answer.headers.get("www-authenticate")).toBe(token === undefined ? NO_TOKEN : `${NO_TOKEN}, error="invalid_token"`);
+        expect(answer.headers.get("content-type")).toBe("application/problem+json");
+        expect(await answer.json()).toEqual(MCP_NO_ACTOR);
+        expect(database.asked).toEqual([]);
+      }
+    },
+  );
 
-  it.each(TOOL_CASES)("%s answers 401 from the server's own resolver, which knows no actor", async (_label, operation, args, era) => {
+  it.each(MCP_ERAS)("gives the SDK's client of the %s era no connection without a token", async (era) => {
     const database = untouchedDatabase();
-    const answer = await callAs(database, "nobody", operation, args, era, resolveNoActor);
-    expect(answer).toMatchObject({ isError: true, structured: { status: 401, code: "authentication-required" } });
+    await expect(mcpClient(buildTestApp({ database, resolve: testResolver(TOKENS) }), { era })).rejects.toThrow();
     expect(database.asked).toEqual([]);
   });
 });
@@ -381,9 +402,9 @@ describe("what stays open", () => {
     expect(database.asked).toEqual([]);
   });
 
-  it("lists the tools and answers getHealth by MCP with no actor, and asks no database", async () => {
+  it("lists the tools and answers getHealth by MCP to an actor with no permission, and asks no database", async () => {
     const database = untouchedDatabase();
-    const client = await mcpClient(buildTestApp({ database, resolve: resolveNoActor }));
+    const client = await mcpClient(buildTestApp({ database, resolve: testResolver(TOKENS) }), { token: "nobody" });
     expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(TEST_REGISTRY.map((operation) => operation.operationId));
     expect(await callTool(client, "getHealth")).toEqual({ isError: false, structured: { status: "ok", version: "0.0.0-test" } });
     expect(database.asked).toEqual([]);
