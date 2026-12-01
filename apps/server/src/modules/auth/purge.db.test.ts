@@ -9,12 +9,12 @@
 // person's idempotency keys 24 hours after they were stored, and the account
 // events past the 100 latest of each identity, but for the failed sign-ins
 // of the last hour, which the behandlingshistorik counts. Of the MCP login
-// (migration 0011), it deletes the authorization requests, the codes and the
-// access tokens at their end, a grant family's refresh tokens once every one
-// of them has passed its end (a used one stays until then, so its reuse is
-// still found), and a client that has no consent 24 hours after its
-// registration. It deletes no identity and no consent. The tests move the
-// server's clock forwards only.
+// (migration 0011), it deletes the authorization requests, the codes, the
+// access tokens and the refresh tokens at their end, used and revoked ones
+// too (a used refresh token stays until its own end, so its reuse is found
+// while it lasts, also in a family that keeps rotating), and a client that
+// has no consent 24 hours after its registration. It deletes no identity
+// and no consent. The tests move the server's clock forwards only.
 
 import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
@@ -237,7 +237,7 @@ describe("the purge of expired login rows", () => {
       await expectNoSecretsAtRest(db);
     });
 
-    it("keeps a family's refresh tokens, used and revoked ones too, until every one of them has passed its end, so a reuse is still found", async () => {
+    it("deletes a refresh token at its end, used and revoked ones too, also while its family lives on, and keeps it until then", async () => {
       // The first refresh token is issued at 2 minutes and used at 30; the one it gave ends 45 days after 30 minutes.
       const login = await logIn(app, approver);
       const refreshed = await redeemRefreshToken(app, login.tokens.refreshHash, { clientId: login.client.clientId, at: later(T0, 30) });
@@ -249,13 +249,84 @@ describe("the purge of expired login rows", () => {
       await purge(later(T0, 2 + 45 * DAY - 1));
       expect(await kept("access.oauth_refresh_tokens", [...family, ...revoked])).toEqual([...family, ...revoked].sort());
       await purge(later(T0, 2 + 45 * DAY));
-      expect(await kept("access.oauth_refresh_tokens", [...family, ...revoked])).toEqual([...family].sort());
-      // The used one is still found when it comes back, and its family is revoked.
-      expect((await redeemRefreshToken(app, login.tokens.refreshHash, { clientId: login.client.clientId, at: later(T0, 2 + 45 * DAY) })).outcome).toBe("reused");
+      expect(await kept("access.oauth_refresh_tokens", [...family, ...revoked])).toEqual([refreshed.refreshTokenId]);
+      // The used one is gone: it comes back as an unknown token, past its end, and changes nothing.
+      expect((await redeemRefreshToken(app, login.tokens.refreshHash, { clientId: login.client.clientId, at: later(T0, 2 + 45 * DAY) })).outcome).toBeNull();
       await purge(later(T0, 30 + 45 * DAY - 1));
-      expect(await kept("access.oauth_refresh_tokens", family)).toEqual([...family].sort());
+      expect(await kept("access.oauth_refresh_tokens", family)).toEqual([refreshed.refreshTokenId]);
       await purge(later(T0, 30 + 45 * DAY));
       expect(await kept("access.oauth_refresh_tokens", family)).toEqual([]);
+    });
+
+    it("keeps no used refresh token past its end in a family that keeps rotating, and still finds the reuse of one that lasts", async () => {
+      // A client that refreshes every 40 days: its family never ends, since each new token lasts 45 days from its own issue.
+      const login = await logIn(app, approver);
+      const clientId = login.client.clientId;
+      const day40 = await redeemRefreshToken(app, login.tokens.refreshHash, { clientId, at: later(T0, 40 * DAY) });
+      const day80 = await redeemRefreshToken(app, day40.refreshHash, { clientId, at: later(T0, 80 * DAY) });
+      const day120 = await redeemRefreshToken(app, day80.refreshHash, { clientId, at: later(T0, 120 * DAY) });
+      expect([day40.outcome, day80.outcome, day120.outcome]).toEqual(["issued", "issued", "issued"]);
+      const ids = [login.tokens.refreshTokenId, day40.refreshTokenId, day80.refreshTokenId, day120.refreshTokenId];
+      // At 121 days, the tokens of 2 minutes and of 40 days have passed their end; those of 80 and 120 days have not.
+      await purge(later(T0, 121 * DAY));
+      expect(await kept("access.oauth_refresh_tokens", ids)).toEqual([day80.refreshTokenId, day120.refreshTokenId].sort());
+      // The used token of 80 days still lasts, so its reuse is found, and revokes the family's live one.
+      expect((await redeemRefreshToken(app, day80.refreshHash, { clientId, at: later(T0, 121 * DAY) })).outcome).toBe("reused");
+      expect((await redeemRefreshToken(app, day120.refreshHash, { clientId, at: later(T0, 121 * DAY) })).outcome).toBe("reused");
+    });
+
+    it("leaves the same refresh tokens when it runs during a refresh at a token's end as when it runs after the refresh", async () => {
+      // Two families whose live refresh tokens end at different times: each is refreshed 1 ms before its end, once
+      // with the purge after the refresh's commit, and once with the purge started while the refresh had not committed.
+      const holder = await db.connect("app");
+      const purger = await db.connect("app");
+      const pid = await backendPid(purger);
+      const outcomes: Record<string, unknown> = {};
+      for (const [order, minute] of [["serial", 10], ["raced", 20]] as const) {
+        const login = await logIn(app, approver);
+        const clientId = login.client.clientId;
+        // The live token of the family ends at `minute` + 45 days.
+        const live = await redeemRefreshToken(app, login.tokens.refreshHash, { clientId, at: later(T0, minute) });
+        const end = later(T0, minute + 45 * DAY);
+        const at = new Date(end.getTime() - 1);
+        const accessHash = tokenHash();
+        const refreshHash = tokenHash();
+        const redeem = (client: Client): Promise<unknown> =>
+          client.query("SELECT * FROM access.redeem_oauth_refresh_token($1, $2, NULL, $3, $4, $5, $6, $7)", [
+            live.refreshHash,
+            clientId,
+            accessHash,
+            refreshHash,
+            at,
+            later(at, 60),
+            later(at, 45 * DAY),
+          ]);
+        if (order === "serial") {
+          await inTransaction(holder, { channel: "rest" }, () => redeem(holder));
+          await purge(end);
+        } else {
+          await begin(holder, { channel: "rest" });
+          try {
+            await redeem(holder);
+            const purging = inTransaction(purger, { channel: "rest" }, () => purger.query("SELECT access.purge_expired($1)", [end]));
+            await untilWaitingForLock(app, pid);
+            await holder.query("COMMIT");
+            await purging;
+          } catch (error) {
+            await holder.query("ROLLBACK");
+            throw error;
+          }
+        }
+        const newest = (await owner.query<{ id: string }>("SELECT id::text AS id FROM access.oauth_refresh_tokens WHERE token_hash = $1", [refreshHash])).rows[0]?.id ?? "";
+        const left = await kept("access.oauth_refresh_tokens", [live.refreshTokenId, newest]);
+        // The used token comes back 5 minutes later; then the new one is refreshed.
+        const replay = await redeemRefreshToken(app, live.refreshHash, { clientId, at: later(end, 5) });
+        const next = await redeemRefreshToken(app, refreshHash, { clientId, at: later(end, 6) });
+        outcomes[order] = { usedKept: left.includes(live.refreshTokenId ?? ""), newestKept: left.includes(newest), replay: replay.outcome, next: next.outcome };
+      }
+      expect(outcomes["raced"]).toEqual(outcomes["serial"]);
+      // A used token past its end is gone in both orders, and the new one lives on.
+      expect(outcomes["serial"]).toEqual({ usedKept: false, newestKept: true, replay: null, next: "issued" });
     });
 
     it("deletes a client that has no consent 24 hours after its registration, keeps one with a consent, and deletes no consent", async () => {

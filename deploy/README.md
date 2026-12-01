@@ -7,7 +7,7 @@ One Docker Compose file runs an install ([decision 7](../docs/decisions/0007-sel
 | `postgres` | PostgreSQL 18 with pgBackRest, built from `postgres/Dockerfile`. It archives every WAL segment to two backup repositories: a local one and an off-site one. |
 | `migrate` | Built from `server/Dockerfile`. It applies `db/migrations` as the owner role, `nortfox_owner`, once PostgreSQL is healthy, and then stops. It never restarts. |
 | `server` | Built from `server/Dockerfile`. The API under `/v1`, the OAuth endpoints under `/v1/oauth` and MCP at `/mcp`, as the app role, `nortfox_app`, once the migrate step has finished. It publishes no port: only Caddy reaches it, on the stack's own network. |
-| `caddy` | The official Caddy image, pinned by its digest. HTTPS for the install's host name, with a certificate it gets itself. It passes the server's paths to the server, serves the web app's files for every other path, and sets the browser headers on every answer (Caddy, below). It is the only service that publishes a port. |
+| `caddy` | The official Caddy image, pinned by its digest. HTTPS for the install's host name, with a certificate it gets itself. It passes the server's paths to the server, serves the web app's files for every other path, and sets the browser headers on every answer over HTTPS (Caddy, below). It is the only service that publishes a port. |
 
 You need Docker with Compose v2, and this repository. Run every command below from the `deploy` folder. Compose then reads `compose.yaml`, your `.env` and, if you add one, your `compose.override.yaml`.
 
@@ -215,7 +215,7 @@ Caddy serves one site, the host name in `NORTFOX_SITE_ADDRESS`, over HTTPS (`cad
 
 Every other path gets the web app's files, from `caddy/web`, and a path that is no file gets its page, `index.html`, as a single-page app is served: `/MCP`, `/V1/health`, `//v1/health`, `/v1%2fhealth` and `/v1/../mcp` too. So a client that asks for one of the server's paths never gets the page in its place, and no other path reaches the server. Caddy matches the request's URI as it passes it on, with an expression, since its path matcher ignores letter case and cleans the path before it compares, while the server gets the path as it came. Until the web app comes, the page only says that NortFox runs.
 
-Every answer carries these headers: the server's, the page's, and an error that Caddy writes itself, such as a 502 while the server restarts or a 405 for a method that a page does not take. Caddy sets them before it hands a request on. The server sets none of them:
+Every answer over HTTPS carries these headers: the server's, the page's, and an error that Caddy writes itself, such as a 502 while the server restarts or a 405 for a method that a page does not take. Caddy sets them before it hands a request on. The server sets none of them:
 
 | Header | Value | Why |
 | --- | --- | --- |
@@ -224,6 +224,8 @@ Every answer carries these headers: the server's, the page's, and an error that 
 | `X-Frame-Options` | `DENY` | The same, for browsers that do not read the policy. |
 | `Referrer-Policy` | `no-referrer` | No link sends a `Referer`, which would take a token in a path, such as a setup link, an invitation or an authorization request, to another site. |
 | `X-Content-Type-Options` | `nosniff` | A browser takes each answer as the type it names. |
+
+The HTTP port, `NORTFOX_HTTP_PORT`, answers only with Caddy's own redirect to HTTPS, 308, which carries none of them: `Strict-Transport-Security` must never go over plain HTTP (RFC 6797, 7.2), and a redirect has no page to frame or sniff. The browser gets them with the HTTPS answer it goes to.
 
 Caddy writes `X-Forwarded-For` itself, with the address of the client it serves, so a client cannot choose the address that the server reads for its limits and its entries. Its log, JSON on the container's output, replaces every NortFox token in a request's URI with `REDACTED`: a setup link, an invitation and an authorization request travel in a path, and Caddy logs the URI of a request that it cannot pass to the server. It keeps no address of the client either: it drops the connection's address, the client's and any `X-Forwarded-For` that the client or a proxy before Caddy sent. A client's address is personal data, which NortFox keeps only in a sign-in's entries. It redacts the `Cookie` and `Authorization` headers by itself. It serves HTTP/1.1 and HTTP/2 over TCP: the compose file publishes no UDP port for HTTP/3. It never touches a trust store of the host. `scripts/guards/deploy.ts` pins the global options, the site, the server's paths and the five headers.
 
@@ -314,7 +316,7 @@ It runs `compose-test/run.sh`. The test builds and starts this whole compose fil
 - The MCP SDK's client finds the login from `/mcp`, registers itself, and sends the person's browser to the authorization endpoint with PKCE. The script plays the browser: it approves the request for the company and hands the code to the client. The client's tool call `getCompany` gives the company, and its access token gets 401 on `/v1`.
 - With a made-up `X-Forwarded-For` on each request, the server's limit still counts the client's own address.
 
-Right after, a client at another address, inside Caddy's container, still gets the 20 requests of its own address: the server reads each client's address from the hop that Caddy adds, with `NORTFOX_TRUST_PROXY` 1. A path with a dot segment, sent as it is, gets the page. The server must refuse to start with another, made-up install key, for the key check. While the server is stopped, Caddy's 502 must carry the five headers, and Caddy's log of requests with made-up tokens in their URIs, and a made-up `X-Forwarded-For`, must hold none of the tokens and no address of the client. Last, the server starts again with its own key. The test also checks that the stack's network has IPv6. The test removes its containers, volumes and built images when it ends. It needs bash, Docker, Node and the workspace installed. CI runs it in the job `compose`.
+Right after, a client at another address, inside Caddy's container, still gets the 20 requests of its own address: the server reads each client's address from the hop that Caddy adds, with `NORTFOX_TRUST_PROXY` 1. A path with a dot segment, sent as it is, gets the page. Caddy's HTTP port answers a redirect to the same path over HTTPS, 308, without `Strict-Transport-Security`. The server must refuse to start with another, made-up install key, for the key check. While the server is stopped, Caddy's 502 must carry the five headers, and Caddy's log of requests with made-up tokens in their URIs, and a made-up `X-Forwarded-For`, must hold none of the tokens and no address of the client. Last, the server starts again with its own key. The test also checks that the stack's network has IPv6. The test removes its containers, volumes and built images when it ends. It needs bash, Docker, Node and the workspace installed. CI runs it in the job `compose`.
 
 ## Moving a pin
 

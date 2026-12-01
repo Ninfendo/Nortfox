@@ -315,8 +315,8 @@ GRANT SELECT, INSERT, UPDATE ON access.consents TO nortfox_app;
 -- its end, and when it was revoked; a refresh token also when it was used.
 -- A refresh token works once. A code or a refresh token that comes back
 -- after its use revokes every live token of its family (OAuth 2.1, section
--- 4.3.1; RFC 9700, section 4.14.2). All three are secret install-wide
--- tables.
+-- 4.3.1; RFC 9700, section 4.14.2), until the purge deletes it at its end.
+-- All three are secret install-wide tables.
 CREATE TABLE access.oauth_codes (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   token_hash bytea NOT NULL CONSTRAINT oauth_codes_token_hash_form CHECK (octet_length(token_hash) = 32),
@@ -516,7 +516,8 @@ END;
 -- the reuse waits for that refresh's commit, and its updates, new
 -- statements at READ COMMITTED, then see and revoke them. A redemption that
 -- comes after it waits too, and finds its token revoked. Two families whose
--- ids hash alike share a turn, which costs only a wait.
+-- ids hash alike share a turn, which costs only a wait. The purge takes no
+-- turn: it deletes a token by its own end alone (below).
 
 -- Redeems a code, as the token endpoint does with authorization_code. The
 -- code must have been issued to the client of `client_id`, for the redirect
@@ -779,13 +780,18 @@ BEGIN ATOMIC
 END;
 
 -- The purge, as 0009 made it, and the rows of the MCP login after the rest:
--- the authorization requests, the codes and the access tokens at their end,
--- used and revoked ones too; a grant family's refresh tokens once every one
--- of them has passed its end, so a used or revoked one stays until then and
--- its reuse is still found; and a client that has no consent 24 hours after
--- it registered. A client's purge waits for a use of its request, which
--- locks the client: when that approval gives the client its first consent,
--- the client is kept. It deletes no identity and no consent.
+-- the authorization requests, the codes, the access tokens and the refresh
+-- tokens at their end, used and revoked ones too; and a client that has no
+-- consent 24 hours after it registered. A used or revoked refresh token
+-- stays until its own end, so its reuse is found while it lasts, also in a
+-- family that lives on by its new tokens: each lasts 45 days from its own
+-- issue, so such a family never ends, and its used tokens would otherwise
+-- stay for as long as the consent. Each row goes by its own end alone,
+-- which no use changes, so the purge needs no turn of a family: a refresh
+-- in flight cannot change what it deletes. A client's purge waits for a
+-- use of its request, which locks the client: when that approval gives the
+-- client its first consent, the client is kept. It deletes no identity and
+-- no consent.
 CREATE OR REPLACE FUNCTION access.purge_expired(at timestamptz) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
@@ -812,10 +818,7 @@ BEGIN
   DELETE FROM access.oauth_requests AS r WHERE r.expires_at <= purge_expired.at;
   DELETE FROM access.oauth_codes AS c WHERE c.expires_at <= purge_expired.at;
   DELETE FROM access.oauth_access_tokens AS t WHERE t.expires_at <= purge_expired.at;
-  DELETE FROM access.oauth_refresh_tokens AS t
-  WHERE NOT EXISTS (
-    SELECT FROM access.oauth_refresh_tokens AS f WHERE f.family_id = t.family_id AND f.expires_at > purge_expired.at
-  );
+  DELETE FROM access.oauth_refresh_tokens AS t WHERE t.expires_at <= purge_expired.at;
   DELETE FROM access.oauth_clients AS c
   WHERE c.first_consent_at IS NULL AND c.created_at <= purge_expired.at - interval '24 hours'
     AND NOT EXISTS (SELECT FROM access.consents AS k WHERE k.oauth_client_id = c.id);

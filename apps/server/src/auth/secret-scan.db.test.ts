@@ -5,12 +5,16 @@
 // of the file sent, right or wrong, once it is stored in clear, also when the
 // test names only the right passwords. It must fail on every TOTP secret that
 // the file made for a person, or that an answer gave, also when the test
-// names none. And it must fail on a token of any kind in clear.
+// names none. It must fail on every PKCE verifier that the file made or
+// that a sign-in app sent, also when the test names none. And it must fail
+// on a token of any kind in clear.
 
+import { randomBytes } from "node:crypto";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appPool, type AppPool } from "../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../test/database.ts";
+import { someVerifier } from "../../test/oauth.ts";
 import { expectNoSecretsAtRest } from "../../test/secrets.ts";
 import {
   addSignInIdentity,
@@ -76,6 +80,26 @@ describe("the scan of the database after sign-ins", () => {
     }
     await owner.query("UPDATE access.identities SET name = 'Signe Ek' WHERE id = $1", [person.id]);
     await expectNoSecretsAtRestFromSignInApps(db);
+  });
+
+  it("fails on a PKCE verifier that the test file made or that a sign-in app sent, once it is in clear in a table, though the test names none", async () => {
+    const server = signInApp(pool.database);
+    const person = await addSignInIdentity(owner);
+    const made = someVerifier();
+    // A verifier that no helper made, sent as a form as an MCP client's own library sends it.
+    const sent = randomBytes(48).toString("base64url");
+    const form = new URLSearchParams({ grant_type: "authorization_code", code: "kod", client_id: "nfk_AAAAAAAAAAAAAAAAAAAAAA", code_verifier: sent });
+    const answer = await server.send("/v1/oauth/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: form });
+    expect(answer.status).toBe(400);
+    await expectNoSecretsAtRest(db);
+    for (const leak of [made, sent]) {
+      await owner.query("UPDATE access.identities SET name = $2 WHERE id = $1", [person.id, leak]);
+      await expect(expectNoSecretsAtRest(db)).rejects.toThrow("The database holds a token or a secret in clear.");
+      await expect(expectNoSecretsAtRestFromSignInApps(db)).rejects.toThrow("The database holds a token or a secret in clear.");
+    }
+    await owner.query("UPDATE access.identities SET name = 'Ebba Holm' WHERE id = $1", [person.id]);
+    await expectNoSecretsAtRest(db);
+    expectNoTokensFromSignInApps();
   });
 
   it("fails on a token of any kind, once it is in clear in a table", async () => {

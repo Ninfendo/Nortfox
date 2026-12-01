@@ -133,9 +133,9 @@ services:
   # Caddy: HTTPS for the host name in NORTFOX_SITE_ADDRESS, with a
   # certificate it gets itself. It passes the server's paths to the server,
   # gives every other path the web app's files, and sets the browser headers
-  # on every answer (caddy/Caddyfile). It is the only service that publishes
-  # a port: HTTPS and HTTP, on the ports in deploy/.env, 443 and 80 by
-  # default.
+  # on every answer over HTTPS (caddy/Caddyfile). Its HTTP port only
+  # redirects to HTTPS. It is the only service that publishes a port: HTTPS
+  # and HTTP, on the ports in deploy/.env, 443 and 80 by default.
   caddy:
     image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     environment:

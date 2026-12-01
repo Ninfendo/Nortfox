@@ -527,7 +527,7 @@ describe("the Caddyfile", () => {
     "deploy/caddy/Caddyfile: the site's header block must set exactly these five headers, and nothing else: " +
     "Strict-Transport-Security \"max-age=31536000\", Content-Security-Policy \"frame-ancestors 'none'\", X-Frame-Options \"DENY\", " +
     'Referrer-Policy "no-referrer" and X-Content-Type-Options "nosniff". ' +
-    "Caddy then sets them before it hands a request on, so every answer carries them: the server's, the web app's page, and an error that Caddy writes itself, " +
+    "Caddy then sets them before it hands a request on, so every answer over HTTPS carries them: the server's, the web app's page, and an error that Caddy writes itself, " +
     "such as a 502 while the server restarts. With defer, such an error would go without them.";
   const GLOBAL =
     "deploy/caddy/Caddyfile: the global options must be exactly skip_install_trust, servers with protocols h1 h2 alone, " +
@@ -545,7 +545,7 @@ describe("the Caddyfile", () => {
     "no other site, snippet or import, so no other address or path reaches the server.";
   const IN_SITE = (text: string, line: number): string =>
     `deploy/caddy/Caddyfile:${String(line)} sets "${text}" in the site. The site holds the header block, @server, handle @server and handle alone, ` +
-    "so no other path reaches the server and no answer goes without the five headers.";
+    "so no other path reaches the server and no answer over HTTPS goes without the five headers.";
 
   it.each([
     ["a server path dropped", "|/[.]well-known/openid-configuration)", ")", MATCHER],

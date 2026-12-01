@@ -9,14 +9,22 @@
 //   did not expect there. A login challenge in the answer of
 //   loginWithPassword is expected, and an MCP login's code and tokens in the
 //   answer that issues each (test/oauth.ts), in that answer only; a
-//   session's token never is, since it comes only in a cookie.
+//   session's token never is, since it comes only in a cookie. It also fails
+//   on any PKCE verifier that the test file kept (below), in any answer.
 // - expectNoSecretsAtRest reads, as the cluster's superuser, every column of
 //   every table in ledger, audit and access, as text. It fails on any token,
-//   and on any password, TOTP secret or code that the test used, in clear.
-//   A password or a secret counts anywhere in a row, in any letter case. A
-//   code of six digits counts as a whole JSON string, so the digits of a
-//   time or an id are no hit. The sign-in apps keep every password and code
-//   they send, and test/sign-in.ts gives them to the scan.
+//   and on any password, TOTP secret, code or PKCE verifier that the test
+//   used, in clear. A password, a secret or a verifier counts anywhere in a
+//   row, in any letter case. A code of six digits counts as a whole JSON
+//   string, so the digits of a time or an id are no hit. The sign-in apps
+//   keep every password and code they send, and test/sign-in.ts gives them
+//   to the scan.
+//
+// A PKCE verifier has no prefix to find it by, so the test file keeps each
+// one it uses: test/oauth.ts every one that someVerifier makes, and
+// test/sign-in.ts every code_verifier that a sign-in app sends, as a form or
+// as JSON, such as one that an MCP client's own library made. Both scans
+// look for every verifier kept, also when the test names none.
 
 import { expect } from "vitest";
 import { base32Encode } from "../src/auth/totp.ts";
@@ -36,6 +44,45 @@ function textOf(value: unknown): string {
   return jsonOf(value) ?? String(value);
 }
 
+/** A PKCE verifier's form: 43 to 128 unreserved characters (RFC 7636, 4.1). */
+const VERIFIER = /^[A-Za-z0-9._~-]{43,128}$/;
+
+/** Every PKCE verifier that the test file made or sent. */
+const verifiers = new Set<string>();
+
+/** Keeps a PKCE verifier that the test made or sent, for both scans. A text that is no verifier by its form, such as a wrong one that a test sends on purpose, is not kept. */
+export function keepVerifier(value: string): void {
+  if (VERIFIER.test(value)) {
+    verifiers.add(value);
+  }
+}
+
+/** Keeps the code_verifier of a request's body: a form, as text or as URLSearchParams, or JSON. Any other body holds none. */
+export function keepVerifiersOf(body: unknown): void {
+  let fields: URLSearchParams | undefined;
+  if (body instanceof URLSearchParams) {
+    fields = body;
+  } else if (typeof body === "string") {
+    const parsed = parsedBody(body);
+    if (typeof parsed === "object" && parsed !== null) {
+      const value = (parsed as { code_verifier?: unknown }).code_verifier;
+      if (typeof value === "string") {
+        keepVerifier(value);
+      }
+      return;
+    }
+    fields = new URLSearchParams(body);
+  }
+  for (const value of fields?.getAll("code_verifier") ?? []) {
+    keepVerifier(value);
+  }
+}
+
+/** Every PKCE verifier that the test file kept. */
+export function keptVerifiers(): readonly string[] {
+  return [...verifiers];
+}
+
 /** A value as JSON, or undefined for a value that JSON has no form for, such as undefined, which JSON.stringify gives back so. */
 function jsonOf(value: unknown): string | undefined {
   return JSON.stringify(value);
@@ -46,11 +93,19 @@ export function tokensIn(value: unknown): string[] {
   return [...textOf(value).matchAll(ANY_TOKEN)].map((match) => match[0]);
 }
 
-/** Fails when any of the values holds a token that is not in `expected`. */
+/** Fails when any of the values holds a PKCE verifier that the test file kept. */
+export function expectNoVerifiers(values: readonly unknown[]): void {
+  const texts = values.map(textOf);
+  const found = keptVerifiers().filter((verifier) => texts.some((text) => text.includes(verifier)));
+  expect(found, "A PKCE verifier reached an answer, a tool result or a report.").toEqual([]);
+}
+
+/** Fails when any of the values holds a token that is not in `expected`, or a PKCE verifier that the test file kept. */
 export function expectNoTokens(values: readonly unknown[], expected: readonly string[] = []): void {
   const allowed = new Set(expected);
   const found = values.flatMap(tokensIn).filter((token) => !allowed.has(token));
   expect(found, "A token reached an answer, a tool result or a report.").toEqual([]);
+  expectNoVerifiers(values);
 }
 
 /** A body as JSON, or undefined when it is none, such as the empty body of a 204. */
@@ -81,9 +136,11 @@ function isChallengeAnswer(body: string): boolean {
  * answer (test/oauth.ts); and on any token at all in what the reporter
  * received. Each is let through only in the answer that gives it, so a
  * challenge or a token that comes back in a later answer, a problem or a
- * report fails too.
+ * report fails too. A PKCE verifier that the test file kept fails in any
+ * answer, one that issues tokens too.
  */
 export function expectNoTokensButChallenges(bodies: readonly string[], reports: readonly unknown[], issuing: (body: string) => boolean = () => false): void {
+  expectNoVerifiers(bodies);
   expectNoTokens(bodies.filter((body) => !isChallengeAnswer(body) && !issuing(body)));
   expectNoTokens(reports);
 }
@@ -93,21 +150,24 @@ export interface SecretsInClear {
   readonly passwords?: readonly string[];
   readonly totpSecrets?: readonly Uint8Array[];
   readonly codes?: readonly string[];
+  readonly verifiers?: readonly string[];
 }
 
 /** The schemas whose every table the scan reads. */
 const SCANNED_SCHEMAS = ["ledger", "audit", "access"];
 
 /**
- * Whether a row, as JSON text, holds a secret in clear: a password or a TOTP
- * secret anywhere in it, in any letter case, or a code as a whole JSON
- * string. An empty password is no secret: every text holds it.
+ * Whether a row, as JSON text, holds a secret in clear: a password, a TOTP
+ * secret or a PKCE verifier anywhere in it, in any letter case, a secret and
+ * a verifier also as the hexadecimal of their bytes, or a code as a whole
+ * JSON string. An empty password is no secret: every text holds it.
  */
 export function holdsSecret(row: string, secrets: SecretsInClear): boolean {
   const folded = row.toLowerCase();
   const anywhere = [
     ...(secrets.passwords ?? []).filter((password) => password !== ""),
     ...(secrets.totpSecrets ?? []).flatMap((secret) => [Buffer.from(secret).toString("hex"), base32Encode(secret)]),
+    ...(secrets.verifiers ?? []).flatMap((verifier) => [verifier, Buffer.from(verifier, "ascii").toString("hex")]),
   ];
   return anywhere.some((secret) => folded.includes(secret.toLowerCase())) || (secrets.codes ?? []).some((code) => row.includes(JSON.stringify(code)));
 }
@@ -115,9 +175,11 @@ export function holdsSecret(row: string, secrets: SecretsInClear): boolean {
 /**
  * Reads every row of every table in the scanned schemas as the superuser, as
  * JSON text, where a bytea is \x and its hexadecimal digits, and fails on a
- * token or on a secret of the test in clear.
+ * token or on a secret of the test in clear: those it names, and every PKCE
+ * verifier that the test file kept.
  */
-export async function expectNoSecretsAtRest(db: TestDatabase, secrets: SecretsInClear = {}): Promise<void> {
+export async function expectNoSecretsAtRest(db: TestDatabase, named: SecretsInClear = {}): Promise<void> {
+  const secrets: SecretsInClear = { ...named, verifiers: [...(named.verifiers ?? []), ...keptVerifiers()] };
   const admin = await db.admin();
   try {
     const tables = await admin.query<{ schema: string; name: string }>(

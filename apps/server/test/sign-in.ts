@@ -16,7 +16,7 @@ import { buildTestApp, gate, testPasswords, TEST_INSTALL_KEY, TEST_NOW, type Gat
 import type { TestDatabase } from "./database.ts";
 import { addIdentity, addPassword, someEmail } from "./identities.ts";
 import { FakeMailSink, testMail } from "./mail.ts";
-import { expectNoSecretsAtRest, expectNoTokensButChallenges, type SecretsInClear } from "./secrets.ts";
+import { expectNoSecretsAtRest, expectNoTokensButChallenges, keepVerifiersOf, type SecretsInClear } from "./secrets.ts";
 import type { AppOptions, ServerApp } from "../src/app.ts";
 import { credentialResolver } from "../src/auth/resolver.ts";
 import { seal } from "../src/auth/secret-box.ts";
@@ -178,6 +178,7 @@ export function signInApp(database: Database, options: SignInAppOptions = {}): S
     sent,
     async send(path, init, bindings) {
       keepSecrets(init.body, sent);
+      keepVerifiersOf(init.body);
       const response = await app.hono.request(path, init, bindings);
       // The answer keeps its own body: the scan reads a copy.
       bodies.push(await response.clone().text());

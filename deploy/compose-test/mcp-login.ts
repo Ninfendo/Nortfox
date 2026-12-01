@@ -9,7 +9,8 @@
 //    through Caddy, never the web app's page, and so do the API's other
 //    paths. A path that is not the server's answers the page, the server's
 //    paths in other letters or with escaped parts too. Every answer carries
-//    the five browser headers, Caddy's own 405 too.
+//    the five browser headers, Caddy's own 405 too. Caddy's HTTP port
+//    redirects to HTTPS, with none of them (run.sh checks it).
 // 2. A person completes the setup link that run.sh made, logs in with the
 //    password and a TOTP code of the secret that the setup gave, and makes a
 //    company, through the client.
@@ -52,7 +53,7 @@ const ORIGIN = setting("NORTFOX_COMPOSE_ORIGIN");
 /** The link that the setup command printed in the stack. */
 const SETUP_LINK = setting("NORTFOX_SETUP_LINK");
 
-/** The headers that Caddy sets on every answer (deploy/caddy/Caddyfile; scripts/guards/deploy.ts). */
+/** The headers that Caddy sets on every answer over HTTPS (deploy/caddy/Caddyfile; scripts/guards/deploy.ts). */
 const BROWSER_HEADERS: readonly (readonly [string, string])[] = [
   ["Strict-Transport-Security", "max-age=31536000"],
   ["Content-Security-Policy", "frame-ancestors 'none'"],

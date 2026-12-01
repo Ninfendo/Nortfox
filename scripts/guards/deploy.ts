@@ -95,10 +95,10 @@ export const GLOBAL_OPTIONS: readonly string[] = [
 ];
 
 /**
- * The headers that Caddy sets on every answer: HTTPS only, no frame on
- * another site, so the consent page cannot be framed (RFC 9700, 4.16), no
- * Referer, which would take a token in a path to another site, and no
- * guessing of a content type.
+ * The headers that Caddy sets on every answer over HTTPS: HTTPS only, no
+ * frame on another site, so the consent page cannot be framed (RFC 9700,
+ * 4.16), no Referer, which would take a token in a path to another site,
+ * and no guessing of a content type.
  */
 export const BROWSER_HEADERS: readonly (readonly [name: string, value: string])[] = [
   ["Strict-Transport-Security", "max-age=31536000"],
@@ -934,9 +934,9 @@ const SITE_BLOCKS = ["header", "@server", "handle @server", "handle"];
  * What is wrong with deploy/caddy/Caddyfile; empty when nothing is. It holds
  * the global options, which keep the tokens out of Caddy's log, and one
  * site, the install's host name, whose blocks set the five headers on every
- * answer, Caddy's own errors too, pass exactly the server's paths to the
- * server, and give every other path the web app's files, or its page when
- * the path is no file.
+ * answer over HTTPS, Caddy's own errors too, pass exactly the server's paths
+ * to the server, and give every other path the web app's files, or its page
+ * when the path is no file.
  */
 export function caddyfileProblems(text: string): string[] {
   const { nodes, problems } = caddyTree(text);
@@ -966,7 +966,7 @@ export function caddyfileProblems(text: string): string[] {
     if (!SITE_BLOCKS.includes(node.text) || node.block === undefined || seen.has(node.text)) {
       problems.push(
         `${CADDYFILE}:${String(node.line)} sets "${node.text}" in the site. The site holds the header block, @server, handle @server and handle alone, ` +
-          "so no other path reaches the server and no answer goes without the five headers.",
+          "so no other path reaches the server and no answer over HTTPS goes without the five headers.",
       );
     }
     seen.add(node.text);
@@ -977,7 +977,7 @@ export function caddyfileProblems(text: string): string[] {
   if (!sameSet(leavesOf(block("header")), headers)) {
     problems.push(
       `${CADDYFILE}: the site's header block must set exactly these five headers, and nothing else: ${headers.slice(0, -1).join(", ")} and ${headers.at(-1) ?? ""}. ` +
-        "Caddy then sets them before it hands a request on, so every answer carries them: the server's, the web app's page, and an error that Caddy writes itself, " +
+        "Caddy then sets them before it hands a request on, so every answer over HTTPS carries them: the server's, the web app's page, and an error that Caddy writes itself, " +
         "such as a 502 while the server restarts. With defer, such an error would go without them.",
     );
   }

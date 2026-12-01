@@ -15,14 +15,17 @@
 # no path with a dot segment: Caddy's path matcher ignores letter case and
 # cleans the path before it compares, so it would pass other paths too.
 #
-# Every answer, the server's, the page's and Caddy's own errors, carries five
-# headers: HTTPS only for a year; no frame on any site, so the consent page
-# cannot be framed (RFC 9700, 4.16); no Referer, which would take a token in a
-# path (a setup link, an invitation, an authorization request) to another
-# site; and no guessing of a content type. Caddy sets them before it hands
-# the request on, so an answer that Caddy writes itself, such as a 502 while
-# the server restarts or a 405, carries them too. The server sets none of
-# them.
+# Every answer over HTTPS, the server's, the page's and Caddy's own errors,
+# carries five headers: HTTPS only for a year; no frame on any site, so the
+# consent page cannot be framed (RFC 9700, 4.16); no Referer, which would take
+# a token in a path (a setup link, an invitation, an authorization request) to
+# another site; and no guessing of a content type. Caddy sets them before it
+# hands the request on, so an answer that Caddy writes itself, such as a 502
+# while the server restarts or a 405, carries them too. The server sets none
+# of them. The HTTP port answers only with Caddy's own redirect to HTTPS,
+# which carries none of them: HTTPS only must never go over plain HTTP (RFC
+# 6797, 7.2), and a redirect has no page to frame or sniff. The browser gets
+# them with the HTTPS answer it goes to.
 #
 # Caddy's log replaces every NortFox token in a request's URI, and keeps no
 # address of the client: Caddy logs the URI and the addresses of a request

@@ -17,7 +17,7 @@ import { newToken, tokenHash as hashOf } from "../src/auth/tokens.ts";
 import { inTransaction } from "./database.ts";
 import { anonymously, later, tokenHash } from "./identities.ts";
 import type { Actor } from "./ledger.ts";
-import { expectNoTokensButChallenges, parsedBody, tokensIn } from "./secrets.ts";
+import { expectNoTokensButChallenges, keepVerifier, parsedBody, tokensIn } from "./secrets.ts";
 import { TEST_ORIGIN, sendAsBrowser, signInApps, writeAs, type SignInApp } from "./sign-in.ts";
 
 /** A loopback redirect URI, where a native MCP client listens (RFC 8252). */
@@ -31,9 +31,11 @@ export function someClientId(): string {
   return `nfk_${randomBytes(16).toString("base64url")}`;
 }
 
-/** A made-up code verifier: 43 characters of base64url, from 32 random bytes (RFC 7636). */
+/** A made-up code verifier: 43 characters of base64url, from 32 random bytes (RFC 7636). The secret scans look for it (test/secrets.ts). */
 export function someVerifier(): string {
-  return randomBytes(32).toString("base64url");
+  const verifier = randomBytes(32).toString("base64url");
+  keepVerifier(verifier);
+  return verifier;
 }
 
 /** The S256 code challenge of a verifier: BASE64URL(SHA256(verifier)), 43 characters (RFC 7636). */

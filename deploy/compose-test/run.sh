@@ -15,15 +15,17 @@
 # - the setup command prints the first identity's link in the running stack;
 # - mcp-login.ts, with Caddy's root certificate: the OAuth discovery paths
 #   answer the server's JSON through Caddy, never the web app's page, every
-#   answer carries the five browser headers, and an MCP client finds the
-#   login, logs in for a person who logged in with password and TOTP, and
-#   calls a tool; its token gets 401 on /v1, and the limit counts the
-#   client's own address, whatever X-Forwarded-For it sends;
+#   answer over HTTPS carries the five browser headers, and an MCP client
+#   finds the login, logs in for a person who logged in with password and
+#   TOTP, and calls a tool; its token gets 401 on /v1, and the limit counts
+#   the client's own address, whatever X-Forwarded-For it sends;
 # - right after, a client at another address, inside Caddy's container, gets
 #   a limit of its own: the server reads each client's address from the hop
 #   that Caddy adds (NORTFOX_TRUST_PROXY);
 # - a path with a dot segment, written or escaped, gets the web app's page,
 #   never the server;
+# - Caddy's HTTP port redirects each path to HTTPS, and never sends HTTPS
+#   only (Strict-Transport-Security) over plain HTTP (RFC 6797, 7.2);
 # - the server refuses to start with another, made-up install key, and says
 #   that the key does not open the check value that the install stored at
 #   its first start;
@@ -137,6 +139,28 @@ sent.on("error", (error) => {
 sent.end();' "$origin" "$@"
 }
 
+# Sends a GET of the path $1 to Caddy's HTTP port, and prints the answer as
+# raw_get does.
+http_get() {
+  node --input-type=module --eval '
+import { request } from "node:http";
+const [port, path] = process.argv.slice(1);
+const sent = request({ hostname: "localhost", port, path, method: "GET" }, (answer) => {
+  answer.resume();
+  answer.on("end", () => {
+    console.log(answer.statusCode);
+    for (const [name, value] of Object.entries(answer.headers)) {
+      console.log(name + ": " + String(value));
+    }
+  });
+});
+sent.on("error", (error) => {
+  console.error(error.message);
+  process.exit(1);
+});
+sent.end();' "$http_port" "$@"
+}
+
 # A made-up token of the kind $1: nf, the kind's letter, an underscore and 43
 # characters.
 made_up_token() {
@@ -240,6 +264,19 @@ for path in /v1/../mcp /mcp/. /v1/./health /v1/%2e%2e/mcp /v1/%2E/health /x/../v
   expect "the status and the type of the answer to $path" "$(head -n 1 <<< "$answer") $(grep --ignore-case '^content-type: ' <<< "$answer" || true)" \
     "200 content-type: text/html; charset=utf-8"
 done
+
+# Caddy answers its HTTP port itself, with a redirect to HTTPS. The site's
+# five headers are for HTTPS: HTTPS only must never go over plain HTTP.
+step "Caddy's HTTP port redirects to HTTPS."
+for path in /v1/health "/oauth/authorize?request=x"; do
+  answer=$(http_get "$path")
+  expect "the status of $path on the HTTP port" "$(head -n 1 <<< "$answer")" 308
+  expect "the Location of $path on the HTTP port" "$(grep --ignore-case '^location: ' <<< "$answer" || true)" "location: https://localhost$path"
+  if grep --quiet --ignore-case '^strict-transport-security: ' <<< "$answer"; then
+    fail "the answer to $path on the HTTP port carries Strict-Transport-Security."
+  fi
+done
+step "ok, the HTTP port sends no Strict-Transport-Security."
 
 step "the server with another install key."
 install_key > "$work/wrong-key"
