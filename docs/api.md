@@ -336,7 +336,7 @@ Every error on `/v1` is problem details (RFC 9457), as `application/problem+json
 - A rule's refusal, 422, has the rule's `code`, its facts in `data`, and a `pointer` when it is about one field, so a screen can show it on that field.
 - A 429 and a 503 carry `Retry-After`, in whole seconds.
 - A 500 `internal-error` holds nothing of the error. The server logs it, but only the error's class, its code, the constraint, schema, table and column it names, its message and its stack, with every token, personnummer and e-mail address taken out. The log never holds a database error's detail, which can hold a row, nor the parameters of a statement.
-- An answer never repeats the values the request sent.
+- A field problem never repeats the value the request sent. A rule's refusal may: its facts in `data` can name the value the rule refused, such as a date or a text that is too long, so that a second surface can name it in its own message.
 
 ### Pointers
 

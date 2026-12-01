@@ -28,7 +28,8 @@ export type JsonValue =
  * second surface needs for its own message: `expected` (the JSON type the
  * field takes), `minimum`, `maximum`, `allowed`, and `value`, the value
  * received when it is a JSON scalar. The /v1 and MCP answers leave `value`
- * out, so an answer never echoes its input.
+ * out, so a field problem never echoes its input. A rule's refusal is not a
+ * field problem: its facts may name the value the rule refused.
  */
 export interface FieldIssue {
   readonly code: string;
