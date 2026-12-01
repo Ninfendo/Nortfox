@@ -282,6 +282,20 @@ describe("an e-mail address", () => {
     expect(emailAddress().safeParse(`${"a\u0308".repeat(32)}@example.com`).success).toBe(true);
   });
 
+  it("is given in NFC, the form the server stores, in every field that takes one", () => {
+    const decomposed = "maja.berg@räkning.example.com";
+    const composed = "maja.berg@räkning.example.com";
+    const parsed = (operation: Operation, body: Record<string, unknown>): unknown => (bodySchema(operation) ?? z.never()).parse(body);
+    expect(emailAddress().parse(decomposed)).toBe(composed);
+    expect(identityAddress().parse(`åsa.berg@räkning.example.com`)).toBe(`åsa.berg@räkning.example.com`);
+    expect(invitedAddress().parse(decomposed)).toBe(composed);
+    expect(parsed(inviteUser, { name: "Karin Lund", email: decomposed })).toEqual({ name: "Karin Lund", email: composed });
+    expect(parsed(updateUser, { workEmail: decomposed })).toEqual({ workEmail: composed });
+    expect(parsed(updateMyMembership, { workEmail: decomposed })).toEqual({ workEmail: composed });
+    expect(parsed(updateCompany, { email: decomposed })).toEqual({ email: composed });
+    expect(parsed(completeSetup, { name: "Alva Berg", email: decomposed, password: "första-lösenordet-20" })).toMatchObject({ email: composed });
+  });
+
   it("is the form of every address the API takes, refused with bad-format at its pointer", () => {
     for (const address of NOT_MAILBOXES) {
       expect(problemsOf(inviteUser, { name: "Karin Lund", email: address })).toContainEqual(["bad-format", "/email"]);

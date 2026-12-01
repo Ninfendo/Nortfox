@@ -119,6 +119,31 @@ describe("disconnecting a member's identity", () => {
     expect(history.rows).toEqual([{ actor_id: company.creator.id, old_user: member.person.id, new_user: null, status: "invited" }]);
   });
 
+  it("stores a work e-mail sent in NFD in NFC, so the disconnect's invitation, its mail and the new identity have the NFC form", async () => {
+    const decomposed = "maja.berg@räkning.example.com";
+    const composed = decomposed.normalize("NFC");
+    expect(composed).not.toBe(decomposed);
+    const member = await newMember(server, { app, owner }, company);
+    const session = await sessionIn(server, member.person, company.id);
+    const changed = await jsonOf<{ workEmail: string }>(await writeAs(server, session, "PATCH", `/v1/me/companies/${company.id}`, { workEmail: decomposed }));
+    expect(changed.workEmail).toBe(composed);
+    const stored = await superuser.query<{ email: string }>("SELECT work_email AS email FROM access.membership_contacts WHERE membership_id = $1", [member.id]);
+    expect(stored.rows).toEqual([{ email: composed }]);
+    expect((await calls.disconnectUserIdentity(server, company.session, member.id)).status).toBe(200);
+    expect(server.mail.to(decomposed)).toEqual([]);
+    const token = server.mail.invitationTokenTo(composed);
+    const invited = await superuser.query<{ email: string }>("SELECT email FROM access.invitations WHERE membership_id = $1 ORDER BY created_at DESC LIMIT 1", [member.id]);
+    expect(invited.rows).toEqual([{ email: composed }]);
+    expect(await jsonOf<{ email: string }>(await calls.getInvitation(server, token))).toMatchObject({ email: composed });
+    const accepted = await jsonOf<{ user: { id: string; email: string }; membership: { workEmail: string } }>(
+      await calls.acceptInvitation(server, token, { newIdentity: { name: "Maja Ny", password: "majas-lösenord" } }),
+    );
+    expect(accepted.user.email).toBe(composed);
+    expect(accepted.membership.workEmail).toBe(composed);
+    const identity = await superuser.query<{ email: string }>("SELECT email FROM access.identities WHERE id = $1", [accepted.user.id]);
+    expect(identity.rows).toEqual([{ email: composed }]);
+  });
+
   it("a new identity accepts the new invitation, and gets the member's rights", async () => {
     const { member, session } = await aMember("cilla.arbete@example.com");
     expect((await calls.disconnectUserIdentity(server, company.session, member.id)).status).toBe(200);
