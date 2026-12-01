@@ -3,9 +3,10 @@
 // The bearer path of the server's resolver, before the database: the token
 // in Authorization, in RFC 6750's form, and only an API token's form reaches
 // the lookup. A bearer token that is not one names no actor, and the cookie
-// beside it is never read. On /mcp the resolver reads no bearer token: an
-// API token works on /v1 only. api-tokens.db.test.ts and the other token
-// tests run the lookup on PostgreSQL.
+// beside it is never read, nor beside an API token that the lookup finds no
+// live row of. On /mcp the resolver reads no bearer token: an API token
+// works on /v1 only. api-tokens.db.test.ts and the other token tests run the
+// lookup on PostgreSQL.
 
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
@@ -62,6 +63,25 @@ describe("the resolver with a bearer token", () => {
     expect(database.asked).toEqual([]);
     await expect(resolve(requestWith({ authorization }), "rest")).rejects.toThrow("The database was asked to lookup");
     expect(database.asked).toEqual(["lookup"]);
+  });
+
+  // The one bearer form that reaches the lookup: an unknown or a revoked token, which access.api_token_by_token finds no row of.
+  it("names no actor on /v1 for an API token that the lookup finds no live row of, and never looks the cookie beside it up", async () => {
+    const lookups: string[] = [];
+    const tx = {
+      query: (text: string) => {
+        lookups.push(text);
+        return Promise.resolve({ rows: [] });
+      },
+    } as unknown as LookupQueryable;
+    const database: Database = {
+      ...untouchedDatabase(),
+      lookup: async <T>(_channel: Channel, work: LookupWork<T>): Promise<T> => (await work(tx)).value,
+    };
+    const resolve = credentialResolver({ database, now: () => NOW });
+    const request = requestWith({ authorization: `Bearer ${newToken("apiToken")}`, cookie: `__Host-nortfox-session=${newToken("session")}` });
+    expect(await resolve(request, "rest")).toBeUndefined();
+    expect(lookups).toEqual(["SELECT token_id, identity_id, status, token_company_id, membership_id, scopes FROM access.api_token_by_token($1)"]);
   });
 });
 
