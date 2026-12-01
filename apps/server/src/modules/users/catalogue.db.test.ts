@@ -5,12 +5,24 @@
 // permissions and each program's set, and they are the contract's, row by
 // row and in order (packages/contract/src/access/catalogue.ts). They are
 // public install-wide tables: the app reads every row, with or without a
-// person or a company set, and writes none; a reader reads none.
+// person or a company set, and writes none; a reader reads none. Even the
+// owner adds no row that breaks the catalogue's rules: a key of its form, a
+// grant that ends after one day at least, a group of a known kind, a view
+// right that is never manual only, and one view right in a group at most.
 
 import { CATALOGUE_GROUPS, CATALOGUE_PERMISSIONS, CATALOGUE_PROGRAMS, PROGRAM_PERMISSIONS } from "@nortfox/contract";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { INSUFFICIENT_PRIVILEGE, expectError, freshDatabase, inTransaction, type Settings, type TestDatabase } from "../../../test/database.ts";
+import {
+  CHECK_VIOLATION,
+  INSUFFICIENT_PRIVILEGE,
+  UNIQUE_VIOLATION,
+  expectError,
+  freshDatabase,
+  inTransaction,
+  type Settings,
+  type TestDatabase,
+} from "../../../test/database.ts";
 import { aCompany, type Company } from "../../../test/memberships.ts";
 
 /** The four tables of the catalogue. */
@@ -111,5 +123,69 @@ describe("the permission catalogue in the database", () => {
       INSUFFICIENT_PRIVILEGE,
       /permission denied for table catalogue_/,
     );
+  });
+
+  describe("a row that the owner adds", () => {
+    let owner: Client;
+
+    beforeAll(async () => {
+      owner = await db.connect("owner");
+    });
+
+    /** Runs the statements as the owner in one transaction that is rolled back, so the catalogue stays as the migration seeded it. */
+    async function rolledBack(statements: readonly string[]): Promise<void> {
+      await owner.query("BEGIN");
+      try {
+        for (const statement of statements) {
+          await owner.query(statement);
+        }
+      } finally {
+        await owner.query("ROLLBACK");
+      }
+    }
+
+    const program = (key: string, lifetimeDays = "NULL"): string =>
+      `INSERT INTO access.catalogue_programs (program, position, label, lifetime_days) VALUES ('${key}', 1000, 'Lön', ${lifetimeDays})`;
+    const group = (key: string, kind = "program"): string => `INSERT INTO access.catalogue_groups (group_key, position, kind, label) VALUES ('${key}', 1000, '${kind}', 'Testgrupp')`;
+    const permission = (key: string, position: number, marks: { readonly view: boolean; readonly manualOnly: boolean }): string =>
+      `INSERT INTO access.catalogue_permissions (permission, position, group_key, label, is_view, manual_only)
+       VALUES ('${key}', ${String(position)}, 'test-group', 'Visa', ${String(marks.view)}, ${String(marks.manualOnly)})`;
+    const right = { view: false, manualOnly: false };
+    const view = { view: true, manualOnly: false };
+
+    it("is taken when it keeps every rule", async () => {
+      await rolledBack([
+        program("pay-roll", "1"),
+        group("test-group"),
+        permission("test-group.view", 1000, view),
+        permission("test-group.fly-2", 1001, { view: false, manualOnly: true }),
+      ]);
+    });
+
+    it.each([
+      ["a program key in capitals", [program("Payroll")], CHECK_VIOLATION, /catalogue_programs_program_form/],
+      ["a program key with an underscore", [program("pay_roll")], CHECK_VIOLATION, /catalogue_programs_program_form/],
+      ["a program key that ends with a hyphen", [program("payroll-")], CHECK_VIOLATION, /catalogue_programs_program_form/],
+      ["a program whose grant ends after 0 days", [program("payroll", "0")], CHECK_VIOLATION, /catalogue_programs_lifetime_positive/],
+      ["a group key with a space", [group("test group")], CHECK_VIOLATION, /catalogue_groups_group_key_form/],
+      ["a group key with a digit", [group("reports2")], CHECK_VIOLATION, /catalogue_groups_group_key_form/],
+      ["a group of an unknown kind", [group("test-group", "other")], CHECK_VIOLATION, /catalogue_groups_kind_known/],
+      ["a permission key with no dot", [group("test-group"), permission("test-group", 1000, right)], CHECK_VIOLATION, /catalogue_permissions_permission_form/],
+      ["a permission key in capitals", [group("test-group"), permission("test-group.View", 1000, right)], CHECK_VIOLATION, /catalogue_permissions_permission_form/],
+      [
+        "a view right that is switched on only by hand",
+        [group("test-group"), permission("test-group.view", 1000, { view: true, manualOnly: true })],
+        CHECK_VIOLATION,
+        /catalogue_permissions_view_by_hand/,
+      ],
+      [
+        "a second view right in one group",
+        [group("test-group"), permission("test-group.view", 1000, view), permission("test-group.see", 1001, view)],
+        UNIQUE_VIOLATION,
+        /catalogue_permissions_one_view/,
+      ],
+    ] as const)("is refused: %s", async (_case, statements, code, constraint) => {
+      await expectError(rolledBack(statements), code, constraint);
+    });
   });
 });
