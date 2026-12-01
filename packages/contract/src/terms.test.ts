@@ -71,6 +71,8 @@ const SCHEMAS: Readonly<Record<string, readonly string[]>> = {
   EmailChange: ["email", "expiresAt"],
   Verification: ["password"],
   RecoveryCode: ["code"],
+  AccountActivity: ["events"],
+  AccountEvent: ["kind", "at", "details"],
 };
 
 /**
@@ -105,6 +107,31 @@ const VALUES: Readonly<Record<string, readonly (string | number)[]>> = {
     "inbox",
     "archive",
     "deletevoucher",
+  ],
+  // Slice 2c, part 6.
+  "AccountEvent.kind": [
+    "sign-in",
+    "sign-in-locked",
+    "verification-locked",
+    "recovery-locked",
+    "logout",
+    "password-changed",
+    "email-changed",
+    "mobile-changed",
+    "personal-identity-number-added",
+    "totp-changed",
+    "two-step-changed",
+    "recovery-code-made",
+    "recovery-code-used",
+    "password-reset",
+    "api-token-created",
+    "api-token-revoked",
+    "consent-given",
+    "consent-revoked",
+    "mcp-token-revoked",
+    "refresh-token-reused",
+    "company-created",
+    "company-left",
   ],
 };
 
@@ -141,6 +168,8 @@ const LISTS: Readonly<Record<string, string>> = {
   "Consent.scopes": "Scope",
   "AuthorizationRequest.scopes": "Scope",
   "AuthorizationRequest.companies": "CompanySummary",
+  // Slice 2c, part 6.
+  "AccountActivity.events": "AccountEvent",
 };
 
 /**
@@ -179,6 +208,7 @@ const TERMS: readonly (readonly [string, readonly string[]])[] = [
   ["NortFox ID / login identity", ["User", "Me", "Profile", "Profile.emailChange", "EmailChange", "EmailChange.email", "EmailChange.expiresAt"]],
   ["(no screen word) / verification", ["Verification", "Verification.password"]],
   ["Återställningskod / recovery code", ["RecoveryCode", "RecoveryCode.code"]],
+  ["Kontoaktivitet / account activity", ["AccountActivity", "AccountActivity.events", "AccountEvent", "AccountEvent.kind", "AccountEvent.at", "AccountEvent.details"]],
   ["(no screen word) / session", ["Session", "Session.user", "Session.company"]],
   ["Personnummer / personal identity number", ["Me.personalIdentityNumber"]],
   ["Systemadministratör / system administrator", ["SysAdmin", "Membership.adminLevel", "CompanyChoice.adminLevel"]],

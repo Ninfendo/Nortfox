@@ -409,6 +409,34 @@ describe("createClient", () => {
     ]);
   });
 
+  it("reads Kontoaktivitet, and sends a deletion of the identity with its confirmation, as their operations take them", async () => {
+    const activity = {
+      events: [{ kind: "company-left", at: "2090-03-15T10:00:00.000Z", details: { companyId: "0b7c9d2e-4f61-4a8b-9c3d-2e1f0a9b8c7d", name: "Testbolaget Alfa AB" } }],
+    };
+    const answers: Response[] = [Response.json(activity), new Response(null, { status: 204 })];
+    const calls: [string, RequestInit][] = [];
+    const client = createClient({
+      baseUrl: "https://nortfox.example",
+      fetch: (input, init) => {
+        calls.push([input, init]);
+        return Promise.resolve(answers.shift() ?? Response.json({}));
+      },
+    });
+    await expect(client.listMyActivity()).resolves.toEqual(activity);
+    await expect(client.deleteMe({ confirmation: true, verification: { password: "mitt-lösenord-här" } }, { idempotencyKey: "delete-1" })).resolves.toBeUndefined();
+    expect(calls).toEqual([
+      ["https://nortfox.example/v1/me/activity", { method: "GET", headers: { accept: "application/json" } }],
+      [
+        "https://nortfox.example/v1/me",
+        {
+          method: "DELETE",
+          headers: { accept: "application/json", "content-type": "application/json", "idempotency-key": "delete-1" },
+          body: '{"confirmation":true,"verification":{"password":"mitt-lösenord-här"}}',
+        },
+      ],
+    ]);
+  });
+
   it("sends an API token as a bearer token with every call, when the options give one", async () => {
     const calls: [string, RequestInit][] = [];
     const client = createClient({

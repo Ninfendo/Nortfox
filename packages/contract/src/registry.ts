@@ -10,8 +10,10 @@ import {
   confirmPersonalEmail,
   confirmTotp,
   createRecoveryCode,
+  deleteMe,
   enrolTotp,
   getMe,
+  listMyActivity,
   updateMe,
   updateTwoStep,
 } from "./operations/me.ts";
@@ -87,4 +89,6 @@ export const REGISTRY = [
   useRecoveryCode,
   requestPasswordReset,
   resetPassword,
+  listMyActivity,
+  deleteMe,
 ] as const;

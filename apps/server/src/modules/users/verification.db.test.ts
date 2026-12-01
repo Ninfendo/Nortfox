@@ -122,7 +122,7 @@ describe("a change of login data", () => {
     return { status: response.status, retryAfter: response.headers.get("retry-after"), code: (await problemIn(response)).code };
   }
 
-  it("covers the eight operations that change login data in part 6, each only in a browser session", () => {
+  it("covers the nine operations that change login data in part 6, deleteMe among them, each only in a browser session", () => {
     expect(LOGIN_DATA.map((operation) => operation.operationId)).toEqual([...LOGIN_DATA_OPERATIONS]);
     for (const operation of LOGIN_DATA) {
       expect(operation["x-nortfox"], operation.operationId).toMatchObject({ permission: "signed-in", session: "only", scope: null, company: "none", writes: true });
@@ -176,6 +176,13 @@ describe("a change of login data", () => {
     {
       id: "createRecoveryCode",
       call: (target, session, fields) => profile.createRecoveryCode(target, session, { ...fields }),
+      given: (password) => verification(password),
+      pointer: "/verification",
+      missing: { status: 400, code: "missing-field", pointer: "/verification" },
+    },
+    {
+      id: "deleteMe",
+      call: (target, session, fields) => profile.deleteMe(target, session, { confirmation: true, ...fields }),
       given: (password) => verification(password),
       pointer: "/verification",
       missing: { status: 400, code: "missing-field", pointer: "/verification" },

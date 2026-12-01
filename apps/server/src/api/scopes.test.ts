@@ -74,6 +74,8 @@ describe("authorize with a token", () => {
       "confirmTotp",
       "updateTwoStep",
       "createRecoveryCode",
+      "listMyActivity",
+      "deleteMe",
     ]);
   });
 

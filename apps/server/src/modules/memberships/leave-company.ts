@@ -12,7 +12,8 @@
 // with last-system-administrator, and the database at the commit. The
 // membership stays, with the status left, as the person's own act in the
 // behandlingshistorik; its sessions end, and its work contacts are erased.
-// Only a new invitation lets the person back.
+// The person's Kontoaktivitet gets the company left. Only a new invitation
+// lets the person back.
 
 import { leaveCompany } from "@nortfox/contract";
 import { companyNotAvailable, handlePerson, inputMembership, ok } from "../../api/operation.ts";
@@ -27,6 +28,6 @@ export const leaveCompanyHandler = handlePerson(leaveCompany, async ({ tx, compa
   if (takesAdministrator(member, { status: "left", adminLevel: member.adminLevel }) && !(await hasOtherAdministrator(tx, member))) {
     return lastAdministrator(member);
   }
-  await leaveMember(tx, member);
+  await leaveMember(tx, member, membership.personId, membership.company.name);
   return ok({});
 }, { turn: () => ADMINISTRATORS_TURN.shared });

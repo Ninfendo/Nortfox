@@ -110,6 +110,9 @@ describe("GET /openapi.json", () => {
       },
     });
     expect(Object.keys(document.components.schemas).sort()).toEqual([
+      "AccountActivity",
+      "AccountEvent",
+      "AccountEventDetails",
       "ApiToken",
       "AuthorizationRedirect",
       "AuthorizationRequest",

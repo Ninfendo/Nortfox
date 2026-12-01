@@ -108,6 +108,11 @@ export {
   updateMyMembership,
 } from "./operations/companies.ts";
 export {
+  ACCOUNT_ACTIVITY_LENGTH,
+  ACCOUNT_EVENT_KINDS,
+  AccountActivity,
+  AccountEvent,
+  AccountEventDetails,
   EmailChange,
   LANGUAGES,
   Me,
@@ -122,11 +127,14 @@ export {
   confirmPersonalEmail,
   confirmTotp,
   createRecoveryCode,
+  deleteMe,
   enrolTotp,
   getMe,
+  listMyActivity,
   updateMe,
   updateTwoStep,
 } from "./operations/me.ts";
+export type { AccountEventKind } from "./operations/me.ts";
 export {
   PermissionCatalogue,
   PermissionEntry,

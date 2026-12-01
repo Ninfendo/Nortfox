@@ -4,11 +4,14 @@
 -- e-mail changes that wait for their code; the functions through which the
 -- person changes their own password and TOTP secret, and a password reset
 -- forgets the known devices; the identity of an
--- identifier form that an attempt counter counts; and the deletion of an identity,
+-- identifier form that an attempt counter counts; the deletion of an identity,
 -- which the database refuses while the identity holds an active or an
 -- inactive membership, and which erases the identity's login and profile
--- data in the same update. See db/README.md, the schema access, and
--- decisions 0008 and 0009 in docs/decisions/.
+-- data in the same update, and at its commit what its own transaction wrote
+-- after it; and Kontoaktivitet: no event for a deleted identity, and the
+-- events of the API tokens and the consents, which their triggers write. See
+-- db/README.md, the schema access, and decisions 0008 and 0009 in
+-- docs/decisions/.
 --
 -- The three new tables are install-wide and secret
 -- (apps/server/src/db/table-guard.ts, INSTALL_TABLES): the app reaches them
@@ -734,6 +737,128 @@ $erase$;
 
 CREATE TRIGGER identities_erase AFTER UPDATE ON access.identities
   FOR EACH ROW WHEN (OLD.status = 'active' AND NEW.status = 'deleted') EXECUTE FUNCTION access.erase_identity();
+
+-- What the deleting transaction itself writes after the update, such as the
+-- idempotency key that the server keeps with deleteMe's answer before the
+-- commit: erased at the commit, as the update erased the rest, so a deleted
+-- identity keeps no key of its last write. It is deferred to the commit, so
+-- it runs after every statement of the transaction; like the update's own
+-- erasure, it never waits for a row that another transaction holds.
+CREATE FUNCTION access.erase_identity_at_commit() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $erase$
+BEGIN
+  PERFORM access.erase_identity_rows(ARRAY[NEW.id]);
+  RETURN NULL;
+END
+$erase$;
+
+CREATE CONSTRAINT TRIGGER identities_erase_at_commit AFTER UPDATE ON access.identities
+  DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW WHEN (OLD.status = 'active' AND NEW.status = 'deleted') EXECUTE FUNCTION access.erase_identity_at_commit();
+
+-- Kontoaktivitet ---------------------------------------------------------------------
+--
+-- A deleted identity gets no event: an insert of one adds no row, whoever
+-- writes it, such as an MCP client's reuse of a refresh token, or a failed
+-- sign-in's event after the answer, that comes after the deletion. An event
+-- of an identity that does not exist is the foreign key's to refuse. The
+-- rest is as 0006 made it: the database stamps the time, and refuses one
+-- that is given. An insert at the same time as a deletion that has not
+-- committed still adds its row, which the purge then erases.
+CREATE OR REPLACE FUNCTION access.account_events_rules() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $rules$
+BEGIN
+  IF NEW.at IS NOT NULL THEN
+    PERFORM ledger.refuse('immutable_field', jsonb_build_object('field', 'at', 'operation', 'create'));
+  END IF;
+  IF EXISTS (SELECT FROM access.identities AS i WHERE i.id = NEW.identity_id AND i.status = 'deleted') THEN
+    RETURN NULL;
+  END IF;
+  NEW.at := clock_timestamp();
+  RETURN NEW;
+END
+$rules$;
+
+-- An API token made and revoked, and a consent given and revoked, are events
+-- of the token's and the consent's person (issue 12, The login identity 11):
+-- the entries' triggers, as 0010 and 0011 made them, also write the event in
+-- the person's Kontoaktivitet, in the same statement, whoever made or
+-- revoked it: the person, a system administrator, a removal, a leave, a
+-- disconnect, or a new consent that replaces the person's live one. The
+-- events are api-token-created and api-token-revoked, with the company, the
+-- token's id, its name and its scopes; and consent-given and
+-- consent-revoked, with the company, the consent's id, its scopes, and the
+-- client the typed way, as a sign-in's application names it: the
+-- application mcp-client, with the client's public id and its name beside
+-- it. The event's time is the database's clock.
+CREATE OR REPLACE FUNCTION access.api_tokens_entries() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $entries$
+DECLARE
+  heading text;
+BEGIN
+  IF TG_OP = 'UPDATE' AND NOT (OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL) THEN
+    RETURN NULL;
+  END IF;
+  heading := CASE TG_OP WHEN 'INSERT' THEN 'api-token-created' ELSE 'api-token-revoked' END;
+  INSERT INTO access.events (company_id, program, heading, subject_id, details, at)
+  VALUES (
+    NEW.token_company_id,
+    'users',
+    heading,
+    NEW.identity_id,
+    jsonb_build_object('tokenId', NEW.id, 'name', NEW.name, 'scopes', to_jsonb(NEW.scopes)),
+    CASE TG_OP WHEN 'INSERT' THEN NEW.created_at ELSE NEW.revoked_at END
+  );
+  INSERT INTO access.account_events (identity_id, kind, details)
+  VALUES (
+    NEW.identity_id,
+    heading,
+    jsonb_build_object('companyId', NEW.token_company_id, 'tokenId', NEW.id, 'name', NEW.name, 'scopes', to_jsonb(NEW.scopes))
+  );
+  RETURN NULL;
+END
+$entries$;
+
+CREATE OR REPLACE FUNCTION access.consents_entries() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $entries$
+DECLARE
+  client record;
+  heading text;
+BEGIN
+  IF TG_OP = 'UPDATE' AND NOT (OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL) THEN
+    RETURN NULL;
+  END IF;
+  SELECT c.client_id, c.client_name INTO client FROM access.oauth_clients AS c WHERE c.id = NEW.oauth_client_id;
+  heading := CASE TG_OP WHEN 'INSERT' THEN 'consent-given' ELSE 'consent-revoked' END;
+  INSERT INTO access.events (company_id, program, heading, subject_id, details, at)
+  VALUES (
+    NEW.consent_company_id,
+    'users',
+    heading,
+    NEW.identity_id,
+    jsonb_build_object('consentId', NEW.id, 'clientId', client.client_id, 'clientName', client.client_name, 'scopes', to_jsonb(NEW.scopes)),
+    CASE TG_OP WHEN 'INSERT' THEN NEW.approved_at ELSE NEW.revoked_at END
+  );
+  INSERT INTO access.account_events (identity_id, kind, details)
+  VALUES (
+    NEW.identity_id,
+    heading,
+    jsonb_build_object(
+      'companyId', NEW.consent_company_id, 'consentId', NEW.id, 'scopes', to_jsonb(NEW.scopes),
+      'application', 'mcp-client', 'clientId', client.client_id, 'clientName', client.client_name
+    )
+  );
+  RETURN NULL;
+END
+$entries$;
 
 -- A deleted identity never becomes a member: a membership that becomes
 -- active or inactive with an identity, by an insert, an acceptance or a

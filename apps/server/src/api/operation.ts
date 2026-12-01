@@ -367,6 +367,8 @@ export interface CheckCall {
   /** The server's clock. */
   readonly now: () => Date;
   readonly later: Later;
+  /** The turns of the companies' writes in this process, which a write of the check in a company takes before it asks the pool for a connection (turns.ts). */
+  readonly turns: CompanyTurns;
 }
 
 /** What a handler of a signed-in person's list gets besides its input: the page, in the person's transaction in no company. */
@@ -442,7 +444,11 @@ export interface WriteOptions<In> {
  * as a count of a failed guess, also when it then refuses the call; so a
  * password or a code is checked with no connection held, and its count
  * holds. It gives a refusal, which ends the call, or what the run gets as
- * `checked`. A write whose key a former call stored gives that answer again
+ * `checked`. A check may also do work that the call needs done in
+ * transactions of its own before the call's: deleteMe leaves each of the
+ * person's companies there, one transaction in each company, before the
+ * call's transaction deletes the identity, and a refused leave refuses the
+ * call. A write whose key a former call stored gives that answer again
  * first, with no check: that call passed it, and the key's fingerprint holds
  * the same request.
  */
@@ -1196,7 +1202,7 @@ function runPerson(handler: PersonHandler, context: RequestContext, read: ReadCa
     check === undefined
       ? undefined
       : async () => {
-          const answer = await check({ context, database: deps.database, services: deps.services, request, now: deps.now, later }, input);
+          const answer = await check({ context, database: deps.database, services: deps.services, request, now: deps.now, later, turns: deps.turns }, input);
           if (!answer.ok) {
             return refusedBy(operation, answer.refusal);
           }

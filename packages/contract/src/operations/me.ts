@@ -352,6 +352,130 @@ export const RecoveryCode = z
 
 export type RecoveryCode = z.infer<typeof RecoveryCode>;
 
+/**
+ * The kinds of event in Kontoaktivitet, the person's own events across
+ * companies (issue 12, The login identity 11; plan 2.10). The list is
+ * NortFox's own: no help page names the events. Part 7 adds the OIDC links.
+ */
+export const ACCOUNT_EVENT_KINDS = [
+  "sign-in",
+  "sign-in-locked",
+  "verification-locked",
+  "recovery-locked",
+  "logout",
+  "password-changed",
+  "email-changed",
+  "mobile-changed",
+  "personal-identity-number-added",
+  "totp-changed",
+  "two-step-changed",
+  "recovery-code-made",
+  "recovery-code-used",
+  "password-reset",
+  "api-token-created",
+  "api-token-revoked",
+  "consent-given",
+  "consent-revoked",
+  "mcp-token-revoked",
+  "refresh-token-reused",
+  "company-created",
+  "company-left",
+] as const;
+
+export type AccountEventKind = (typeof ACCOUNT_EVENT_KINDS)[number];
+
+/** The facts of an event of Kontoaktivitet, each where its kind has it (docs/api.md, Kontoaktivitet). */
+export const AccountEventDetails = z
+  .strictObject({
+    method: z.string().optional().meta({ description: "A sign-in's method, such as password-email or password-personnummer." }),
+    secondStep: z.string().optional().meta({ description: "A sign-in's second step, when it got that far: totp or known-device." }),
+    application: z
+      .enum(["web", "mcp-client"])
+      .optional()
+      .meta({ description: "The application: web for the web app, or mcp-client for an MCP client, whose clientId and clientName stand beside it." }),
+    clientId: z.string().optional().meta({ description: "An MCP client's public id." }),
+    clientName: z.string().optional().meta({ description: "The name an MCP client gave itself when it registered." }),
+    ipAddress: z.string().optional().meta({ description: "The address the request came from, when the server knows it." }),
+    outcome: z.enum(["succeeded", "failed"]).optional().meta({ description: "Whether a sign-in succeeded or failed." }),
+    step: z.enum(["password", "totp"]).optional().meta({ description: "The sign-in step that a lock stopped." }),
+    until: z.iso.datetime().optional().meta({ description: "When a lock ends." }),
+    twoStep: TwoStep.optional(),
+    companyId: z.uuid().optional().meta({ description: "The company: one made or left, or the one a token or a consent works in." }),
+    name: z.string().optional().meta({ description: "The name of the company made or left, or of the API token." }),
+    tokenId: z.uuid().optional().meta({ description: "The API token's id." }),
+    consentId: z.uuid().optional().meta({ description: "The consent's id." }),
+    scopes: z.array(z.string()).optional().meta({ description: "The scopes of the API token or the consent." }),
+    token: z.enum(["access", "refresh"]).optional().meta({ description: "The kind of MCP token that its client revoked." }),
+  })
+  .meta({ id: "AccountEventDetails", description: "The facts of an event of Kontoaktivitet: each kind has those that tell of it." });
+
+export type AccountEventDetails = z.infer<typeof AccountEventDetails>;
+
+export const AccountEvent = z
+  .strictObject({
+    kind: z.enum(ACCOUNT_EVENT_KINDS).meta({ description: "What happened, as a stable code: docs/api.md, Kontoaktivitet, names each kind and its details." }),
+    at: z.iso.datetime().meta({ description: "When it happened, by the database's clock." }),
+    details: AccountEventDetails,
+  })
+  .meta({ id: "AccountEvent", description: "One event of the person's Kontoaktivitet." });
+
+export type AccountEvent = z.infer<typeof AccountEvent>;
+
+/** How many events Kontoaktivitet shows: the latest. */
+export const ACCOUNT_ACTIVITY_LENGTH = 100;
+
+export const AccountActivity = z
+  .strictObject({
+    events: z.array(AccountEvent).max(ACCOUNT_ACTIVITY_LENGTH).meta({ description: "The person's 100 latest events, the newest first." }),
+  })
+  .meta({ id: "AccountActivity", description: "Kontoaktivitet: the signed-in person's own events across companies, the 100 latest." });
+
+export type AccountActivity = z.infer<typeof AccountActivity>;
+
+/** Kontoaktivitet: the person's 100 latest events (issue 12, The login identity 11). */
+export const listMyActivity = defineOperation({
+  id: "listMyActivity",
+  method: "get",
+  path: "/v1/me/activity",
+  tags: ["me"],
+  summary: "Read your Kontoaktivitet",
+  description:
+    "Gives the signed-in person's Kontoaktivitet: their own events across companies, the 100 latest, the newest first, such as each sign-in and failed sign-in, " +
+    "each change of their login data, each API token made or revoked, each consent given or revoked, and each company made or left. " +
+    "It gives only the person's own events. It tells of the person's other companies, so it needs a browser session: a token is refused it with 403 session-required.",
+  output: AccountActivity,
+  permission: "signed-in",
+  session: "only",
+  tool: `Gives your Kontoaktivitet, your 100 latest events. ${BROWSER_SESSION}`,
+  writes: false,
+});
+
+/** Data och integritet: the person deletes their NortFox ID (issue 12, The login identity 13; plan 2.22). */
+export const deleteMe = defineOperation({
+  id: "deleteMe",
+  method: "delete",
+  path: "/v1/me",
+  tags: ["me"],
+  summary: "Delete your NortFox ID",
+  description:
+    "Deletes the signed-in person's NortFox ID, after a confirmation, confirmation true, and with a verification: without the confirmation the call gets 400, and nothing changes. " +
+    "While the person is the last active system administrator of a company, it gets 422 last-system-administrator, and nothing changes. " +
+    "Otherwise the person leaves each company where they are an active or an inactive member, which revokes their API tokens and consents there, " +
+    "and then the identity is deleted: every session ends, every token is refused, and the login and profile data that no entry needs are erased. " +
+    "The person's id and name stay, so the person stays the actor on every entry they made. " +
+    SESSION_ONLY,
+  body: z.strictObject({
+    confirmation: z.literal(true).meta({ description: "true: the person confirms that the NortFox ID is to be deleted. Without it the call gets 400, and nothing changes." }),
+    verification: Verification,
+  }),
+  output: NoBody,
+  status: 204,
+  permission: "signed-in",
+  session: "only",
+  tool: `Deletes your NortFox ID. ${BROWSER_SESSION}`,
+  writes: true,
+});
+
 /** Återställning: a recovery code for an identity without a personnummer (issue 12, The login identity 12). */
 export const createRecoveryCode = defineOperation({
   id: "createRecoveryCode",

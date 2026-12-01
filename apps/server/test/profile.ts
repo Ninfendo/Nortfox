@@ -12,7 +12,7 @@
 import { base32Decode, totpCode } from "../src/auth/totp.ts";
 import { jsonOf, postAsBrowser, writeAs, type Browser, type SignInApp } from "./sign-in.ts";
 
-/** The ids of the operations that change the person's login data in part 6, in the registry's order. */
+/** The ids of the operations that change the person's login data in part 6, deleteMe among them, in the registry's order. */
 export const LOGIN_DATA_OPERATIONS = [
   "updateMe",
   "confirmPersonalEmail",
@@ -22,6 +22,7 @@ export const LOGIN_DATA_OPERATIONS = [
   "confirmTotp",
   "updateTwoStep",
   "createRecoveryCode",
+  "deleteMe",
 ] as const;
 
 /** The key of a write, when the test gives one. */
@@ -42,6 +43,7 @@ export const profile = {
   updateTwoStep: (server: SignInApp, session: string, body: unknown, key?: string): Promise<Response> => writeAs(server, session, "PUT", "/v1/me/two-step", body, keyed(key)),
   createRecoveryCode: (server: SignInApp, session: string, body: unknown, key?: string): Promise<Response> =>
     writeAs(server, session, "POST", "/v1/me/recovery-code", body, keyed(key)),
+  deleteMe: (server: SignInApp, session: string, body: unknown, key?: string): Promise<Response> => writeAs(server, session, "DELETE", "/v1/me", body, keyed(key)),
 } as const;
 
 /** The calls of a signed-out person, as the web app sends them from the install's own site: Glömt ditt lösenord? and Återställning. */

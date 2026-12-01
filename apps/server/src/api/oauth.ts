@@ -144,7 +144,11 @@ export function mountOAuth(app: Hono<V1Env>, deps: OAuthDeps): void {
 
   app.post(OAUTH_ENDPOINTS.revoke, crossOrigin, limit, limitBody, async (c) => {
     const form = await readForm(c.req.raw);
-    return responseOf(form === undefined ? notAForm() : await revoke(oauth, form));
+    if (form === undefined) {
+      return responseOf(notAForm());
+    }
+    const ipAddress = clientAddress(c.req.raw.headers, c.env, deps.trustProxy);
+    return responseOf(await revoke(oauth, form, ipAddress === undefined ? {} : { ipAddress }));
   });
 
   app.post(OAUTH_ENDPOINTS.register, crossOrigin, limit, limitBody, async (c) => {

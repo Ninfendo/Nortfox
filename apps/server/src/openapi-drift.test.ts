@@ -176,6 +176,8 @@ describe("the credentials in the API description", () => {
       useRecoveryCode: undefined,
       requestPasswordReset: undefined,
       resetPassword: undefined,
+      listMyActivity: [{ sessionCookie: [] }],
+      deleteMe: [{ sessionCookie: [] }],
     });
   });
 

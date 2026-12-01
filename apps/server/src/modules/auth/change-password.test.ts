@@ -9,12 +9,13 @@
 import { describe, expect, it } from "vitest";
 import { TEST_NOW, personOf, testServices, untouchedDatabase } from "../../../test/api.ts";
 import type { CheckCall } from "../../api/operation.ts";
+import { CompanyTurns } from "../../api/turns.ts";
 import { changePasswordHandler } from "./change-password.ts";
 
 describe("changePassword's check", () => {
   it("refuses a new password that breaks the rule, also when the schema did not, and touches nothing", async () => {
     const database = untouchedDatabase();
-    const call: CheckCall = { context: { ...personOf(), channel: "rest" }, database, services: testServices(), request: {}, now: () => TEST_NOW, later: () => undefined };
+    const call: CheckCall = { context: { ...personOf(), channel: "rest" }, database, services: testServices(), request: {}, now: () => TEST_NOW, later: () => undefined, turns: new CompanyTurns() };
     const input: Parameters<NonNullable<typeof changePasswordHandler.check>>[1] = {
       params: {},
       query: {},

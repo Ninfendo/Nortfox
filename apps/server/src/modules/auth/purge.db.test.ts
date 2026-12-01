@@ -269,10 +269,22 @@ describe("the purge of expired login rows", () => {
 
     // The deletion of an identity erases its login and profile rows, but
     // for one that another transaction holds then, and a request in flight
-    // can still write one just after it. The purge erases those.
+    // can still write one just after it. The purge erases those. An event of
+    // Kontoaktivitet reaches a deleted identity only from an insert that
+    // began while the deletion ran, which then waits for the deletion's lock
+    // on the identity and commits after it: the database adds none after.
     it("erases what a deleted identity still holds, as its deletion does, and leaves an active identity's rows", async () => {
       const [gone, active] = [await addIdentity(owner), await addIdentity(owner)];
-      await asPerson(app, gone, () => app.query("UPDATE access.identities SET status = 'deleted', email = NULL, personal_identity_number = NULL, mobile = NULL WHERE id = $1", [gone]));
+      const deleter = await db.connect("owner");
+      const inFlight = await db.connect("owner");
+      const waiting = await backendPid(inFlight);
+      await deleter.query("BEGIN");
+      await deleter.query("UPDATE access.identities SET status = 'deleted', email = NULL, personal_identity_number = NULL, mobile = NULL WHERE id = $1", [gone]);
+      const event = inFlight.query("INSERT INTO access.account_events (identity_id, kind) VALUES ($1, 'sign-in')", [gone]);
+      await untilWaitingForLock(owner, waiting);
+      await deleter.query("COMMIT");
+      await event;
+      await Promise.all([deleter.end(), inFlight.end()]);
       // What a request in flight wrote just after the deletion, for each identity.
       for (const person of [gone, active]) {
         await owner.query("INSERT INTO access.sessions (token_hash, identity_id, method, second_step, started_at, last_seen_at) VALUES ($1, $2, 'password-email', 'totp', $3, $3)", [
@@ -282,8 +294,8 @@ describe("the purge of expired login rows", () => {
         ]);
         await owner.query("INSERT INTO access.known_devices (identity_id, device_hash, last_totp_at, created_at) VALUES ($1, $2, $3, $3)", [person, tokenHash(), T0]);
         await owner.query("INSERT INTO access.attempt_counters (subject, kind, window_started_at, failures, last_failure_at) VALUES ($1, 'totp', $2, 1, $2)", [person, T0]);
-        await owner.query("INSERT INTO access.account_events (identity_id, kind) VALUES ($1, 'sign-in')", [person]);
       }
+      await owner.query("INSERT INTO access.account_events (identity_id, kind) VALUES ($1, 'sign-in')", [active]);
       const of = async (person: string): Promise<number[]> =>
         (
           await owner.query<{ count: number }>(

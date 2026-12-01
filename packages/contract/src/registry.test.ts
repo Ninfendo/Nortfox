@@ -14,7 +14,7 @@ describe("REGISTRY", () => {
     expect(registryProblems(REGISTRY, Object.keys(PERMISSIONS))).toEqual([]);
   });
 
-  it("holds getHealth and getCompany, the browser's sign-in, the person's own operations, the companies, the catalogue, the users and their programs, the invitations, the API tokens, the MCP login's step, the consents, the changes of the person's own login data, the recovery code and the password reset", () => {
+  it("holds getHealth and getCompany, the browser's sign-in, the person's own operations, the companies, the catalogue, the users and their programs, the invitations, the API tokens, the MCP login's step, the consents, the changes of the person's own login data, the recovery code, the password reset, Kontoaktivitet and the deletion of the identity", () => {
     expect(
       REGISTRY.map((entry) => {
         const { permission, assistant, writes, list, session, company, personalOutput } = entry["x-nortfox"];
@@ -203,6 +203,8 @@ describe("REGISTRY", () => {
       ["useRecoveryCode", "POST /v1/auth/recovery", "none", { assistant: false, writes: true, list: false, session: "flow", company: "none", personalOutput: [] }],
       ["requestPasswordReset", "POST /v1/auth/password/forgot", "none", { assistant: false, writes: true, list: false, session: "flow", company: "none", personalOutput: [] }],
       ["resetPassword", "POST /v1/auth/password/reset", "none", { assistant: false, writes: true, list: false, session: "flow", company: "none", personalOutput: [] }],
+      ["listMyActivity", "GET /v1/me/activity", "signed-in", { assistant: false, writes: false, list: false, session: "only", company: "none", personalOutput: [] }],
+      ["deleteMe", "DELETE /v1/me", "signed-in", { assistant: false, writes: true, list: false, session: "only", company: "none", personalOutput: [] }],
     ]);
   });
 
@@ -272,6 +274,8 @@ describe("REGISTRY", () => {
       useRecoveryCode: "Changes a signed-out person's e-mail address or mobile number with their recovery code. It serves the browser's sign-in, so this tool refuses every call.",
       requestPasswordReset: "Sends a password reset link to a person's e-mail address. It serves the browser's sign-in, so this tool refuses every call.",
       resetPassword: "Sets a new password with a password reset link. It serves the browser's sign-in, so this tool refuses every call.",
+      listMyActivity: "Gives your Kontoaktivitet, your 100 latest events. It needs a browser session, so this tool refuses a call that comes with a token.",
+      deleteMe: "Deletes your NortFox ID. It needs a browser session, so this tool refuses a call that comes with a token.",
     });
   });
 
@@ -356,6 +360,8 @@ describe("REGISTRY", () => {
       useRecoveryCode: { scope: null, session: "flow", secretOutput: [] },
       requestPasswordReset: { scope: null, session: "flow", secretOutput: [] },
       resetPassword: { scope: null, session: "flow", secretOutput: [] },
+      listMyActivity: { scope: null, session: "only", secretOutput: [] },
+      deleteMe: { scope: null, session: "only", secretOutput: [] },
     });
   });
 

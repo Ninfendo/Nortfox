@@ -252,6 +252,8 @@ describe("an API token", () => {
         "confirmTotp",
         "updateTwoStep",
         "createRecoveryCode",
+        "listMyActivity",
+        "deleteMe",
       ]);
     });
 

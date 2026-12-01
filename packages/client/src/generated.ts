@@ -6,6 +6,101 @@
 import type { CallOptions, Send, WriteOptions } from "./runtime.ts";
 
 /**
+ * Kontoaktivitet: the signed-in person's own events across companies, the 100 latest.
+ */
+export interface AccountActivity {
+  /**
+   * The person's 100 latest events, the newest first.
+   */
+  readonly events: readonly AccountEvent[];
+}
+
+/**
+ * One event of the person's Kontoaktivitet.
+ */
+export interface AccountEvent {
+  /**
+   * What happened, as a stable code: docs/api.md, Kontoaktivitet, names each kind and its details.
+   */
+  readonly kind: "sign-in" | "sign-in-locked" | "verification-locked" | "recovery-locked" | "logout" | "password-changed" | "email-changed" | "mobile-changed" | "personal-identity-number-added" | "totp-changed" | "two-step-changed" | "recovery-code-made" | "recovery-code-used" | "password-reset" | "api-token-created" | "api-token-revoked" | "consent-given" | "consent-revoked" | "mcp-token-revoked" | "refresh-token-reused" | "company-created" | "company-left";
+  /**
+   * When it happened, by the database's clock.
+   */
+  readonly at: string;
+  readonly details: AccountEventDetails;
+}
+
+/**
+ * The facts of an event of Kontoaktivitet: each kind has those that tell of it.
+ */
+export interface AccountEventDetails {
+  /**
+   * A sign-in's method, such as password-email or password-personnummer.
+   */
+  readonly method?: string;
+  /**
+   * A sign-in's second step, when it got that far: totp or known-device.
+   */
+  readonly secondStep?: string;
+  /**
+   * The application: web for the web app, or mcp-client for an MCP client, whose clientId and clientName stand beside it.
+   */
+  readonly application?: "web" | "mcp-client";
+  /**
+   * An MCP client's public id.
+   */
+  readonly clientId?: string;
+  /**
+   * The name an MCP client gave itself when it registered.
+   */
+  readonly clientName?: string;
+  /**
+   * The address the request came from, when the server knows it.
+   */
+  readonly ipAddress?: string;
+  /**
+   * Whether a sign-in succeeded or failed.
+   */
+  readonly outcome?: "succeeded" | "failed";
+  /**
+   * The sign-in step that a lock stopped.
+   */
+  readonly step?: "password" | "totp";
+  /**
+   * When a lock ends.
+   */
+  readonly until?: string;
+  /**
+   * How often a password sign-in asks for a TOTP code: new_device_90_days on each new device and every 90 days on a known one, or every_login.
+   */
+  readonly twoStep?: "new_device_90_days" | "every_login";
+  /**
+   * The company: one made or left, or the one a token or a consent works in.
+   */
+  readonly companyId?: string;
+  /**
+   * The name of the company made or left, or of the API token.
+   */
+  readonly name?: string;
+  /**
+   * The API token's id.
+   */
+  readonly tokenId?: string;
+  /**
+   * The consent's id.
+   */
+  readonly consentId?: string;
+  /**
+   * The scopes of the API token or the consent.
+   */
+  readonly scopes?: readonly string[];
+  /**
+   * The kind of MCP token that its client revoked.
+   */
+  readonly token?: "access" | "refresh";
+}
+
+/**
  * An API token of the company, without the token itself, which only the answer of createApiToken gives.
  */
 export interface ApiToken {
@@ -1312,6 +1407,30 @@ export interface Operations {
   getMe(options?: CallOptions): Promise<Me>;
 
   /**
+   * Delete your NortFox ID
+   *
+   * Deletes the signed-in person's NortFox ID, after a confirmation, confirmation true, and with a verification: without the confirmation the call gets 400, and nothing changes. While the person is the last active system administrator of a company, it gets 422 last-system-administrator, and nothing changes. Otherwise the person leaves each company where they are an active or an inactive member, which revokes their API tokens and consents there, and then the identity is deleted: every session ends, every token is refused, and the login and profile data that no entry needs are erased. The person's id and name stay, so the person stays the actor on every entry they made. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.
+   *
+   * `DELETE /v1/me`
+   *
+   * Needs a signed-in person, and works in no company.
+   *
+   * Credential: the cookie `__Host-nortfox-session`.
+   *
+   * Needs a browser session: a token is refused it with 403 `session-required`.
+   */
+  deleteMe(
+    input: {
+      /**
+       * true: the person confirms that the NortFox ID is to be deleted. Without it the call gets 400, and nothing changes.
+       */
+      readonly confirmation: true;
+      readonly verification: Verification;
+    },
+    options: WriteOptions,
+  ): Promise<void>;
+
+  /**
    * Change your NortFox ID
    *
    * Changes the signed-in person's own name, personal e-mail address, mobile number and language (Språk). A field left out stays as it is, and null takes the mobile number away. Every field but the language needs a verification, the person's password, in verification: without one the change gets 422 verification-required, and nothing changes. The language alone needs none, and holds at once. A new personal e-mail address takes effect only with the code that is sent to it, which confirmPersonalEmail takes within 20 minutes; until then the answer gives it in emailChange. Whether another identity has the address is told only then. With no mail set up for the install, a new address gets 422 mail-not-configured, and nothing changes. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.
@@ -1348,6 +1467,21 @@ export interface Operations {
     },
     options: WriteOptions,
   ): Promise<Profile>;
+
+  /**
+   * Read your Kontoaktivitet
+   *
+   * Gives the signed-in person's Kontoaktivitet: their own events across companies, the 100 latest, the newest first, such as each sign-in and failed sign-in, each change of their login data, each API token made or revoked, each consent given or revoked, and each company made or left. It gives only the person's own events. It tells of the person's other companies, so it needs a browser session: a token is refused it with 403 session-required.
+   *
+   * `GET /v1/me/activity`
+   *
+   * Needs a signed-in person, and works in no company.
+   *
+   * Credential: the cookie `__Host-nortfox-session`.
+   *
+   * Needs a browser session: a token is refused it with 403 `session-required`.
+   */
+  listMyActivity(options?: CallOptions): Promise<AccountActivity>;
 
   /**
    * List your recent companies
@@ -2179,7 +2313,9 @@ export function createOperations(send: Send): Operations {
     getInvitation: async (input, options) => (await send({ method: "GET", path: "/v1/invitations/{token}", params: ["token"] }, input, options)) as Invitation,
     acceptInvitation: async (input, options) => (await send({ method: "POST", path: "/v1/invitations/{token}/accept", params: ["token"], body: true }, input, options)) as InvitationAcceptance,
     getMe: async (options) => (await send({ method: "GET", path: "/v1/me" }, undefined, options)) as Me,
+    deleteMe: async (input, options) => { await send({ method: "DELETE", path: "/v1/me", body: true, key: true, answer: "none" }, input, options); },
     updateMe: async (input, options) => (await send({ method: "PATCH", path: "/v1/me", body: true, key: true }, input, options)) as Profile,
+    listMyActivity: async (options) => (await send({ method: "GET", path: "/v1/me/activity" }, undefined, options)) as AccountActivity,
     listRecentCompanies: async (options) => (await send({ method: "GET", path: "/v1/me/companies/recent" }, undefined, options)) as RecentCompanies,
     updateMyMembership: async (input, options) => (await send({ method: "PATCH", path: "/v1/me/companies/{companyId}", params: ["companyId"], body: true, key: true }, input, options)) as Membership,
     leaveCompany: async (input, options) => { await send({ method: "POST", path: "/v1/me/companies/{companyId}/leave", params: ["companyId"], key: true, answer: "none" }, input, options); },

@@ -4,6 +4,9 @@ import { createOperations, type Operations } from "./generated.ts";
 import { createSend, type ClientOptions } from "./runtime.ts";
 
 export type {
+  AccountActivity,
+  AccountEvent,
+  AccountEventDetails,
   ApiToken,
   AuthorizationRedirect,
   AuthorizationRequest,

@@ -1520,6 +1520,113 @@ const SIGNED_OUT_TOOLS = [
   },
 ];
 
+/** A fact of an event of Kontoaktivitet, with its description. */
+const FACT = (schema: Readonly<Record<string, unknown>>, description: string) => ({ description, ...schema });
+
+/** An event of Kontoaktivitet, as listMyActivity gives it. */
+const ACCOUNT_EVENT = {
+  type: "object",
+  properties: {
+    kind: {
+      type: "string",
+      enum: [
+        "sign-in",
+        "sign-in-locked",
+        "verification-locked",
+        "recovery-locked",
+        "logout",
+        "password-changed",
+        "email-changed",
+        "mobile-changed",
+        "personal-identity-number-added",
+        "totp-changed",
+        "two-step-changed",
+        "recovery-code-made",
+        "recovery-code-used",
+        "password-reset",
+        "api-token-created",
+        "api-token-revoked",
+        "consent-given",
+        "consent-revoked",
+        "mcp-token-revoked",
+        "refresh-token-reused",
+        "company-created",
+        "company-left",
+      ],
+      description: "What happened, as a stable code: docs/api.md, Kontoaktivitet, names each kind and its details.",
+    },
+    at: { ...DATE_TIME, description: "When it happened, by the database's clock." },
+    details: {
+      type: "object",
+      properties: {
+        method: FACT({ type: "string" }, "A sign-in's method, such as password-email or password-personnummer."),
+        secondStep: FACT({ type: "string" }, "A sign-in's second step, when it got that far: totp or known-device."),
+        application: FACT(
+          { type: "string", enum: ["web", "mcp-client"] },
+          "The application: web for the web app, or mcp-client for an MCP client, whose clientId and clientName stand beside it.",
+        ),
+        clientId: FACT({ type: "string" }, "An MCP client's public id."),
+        clientName: FACT({ type: "string" }, "The name an MCP client gave itself when it registered."),
+        ipAddress: FACT({ type: "string" }, "The address the request came from, when the server knows it."),
+        outcome: FACT({ type: "string", enum: ["succeeded", "failed"] }, "Whether a sign-in succeeded or failed."),
+        step: FACT({ type: "string", enum: ["password", "totp"] }, "The sign-in step that a lock stopped."),
+        until: FACT(DATE_TIME, "When a lock ends."),
+        twoStep: TWO_STEP,
+        companyId: FACT(UUID, "The company: one made or left, or the one a token or a consent works in."),
+        name: FACT({ type: "string" }, "The name of the company made or left, or of the API token."),
+        tokenId: FACT(UUID, "The API token's id."),
+        consentId: FACT(UUID, "The consent's id."),
+        scopes: FACT({ type: "array", items: { type: "string" } }, "The scopes of the API token or the consent."),
+        token: FACT({ type: "string", enum: ["access", "refresh"] }, "The kind of MCP token that its client revoked."),
+      },
+      additionalProperties: false,
+      description: "The facts of an event of Kontoaktivitet: each kind has those that tell of it.",
+    },
+  },
+  required: ["kind", "at", "details"],
+  additionalProperties: false,
+  description: "One event of the person's Kontoaktivitet.",
+};
+
+/** The tools of Kontoaktivitet and of the deletion of the identity, as tools/list gives them: each needs a browser session. */
+const ACTIVITY_TOOLS = [
+  {
+    name: "listMyActivity",
+    title: "Read your Kontoaktivitet",
+    description: `Gives your Kontoaktivitet, your 100 latest events. ${BROWSER_SESSION}`,
+    inputSchema: NO_INPUT,
+    outputSchema: {
+      type: "object",
+      properties: { events: { maxItems: 100, type: "array", items: ACCOUNT_EVENT, description: "The person's 100 latest events, the newest first." } },
+      required: ["events"],
+      additionalProperties: false,
+      description: "Kontoaktivitet: the signed-in person's own events across companies, the 100 latest.",
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "deleteMe",
+    title: "Delete your NortFox ID",
+    description: `Deletes your NortFox ID. ${BROWSER_SESSION}`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        confirmation: {
+          type: "boolean",
+          const: true,
+          description: "true: the person confirms that the NortFox ID is to be deleted. Without it the call gets 400, and nothing changes.",
+        },
+        verification: VERIFICATION,
+        idempotencyKey: IDEMPOTENCY_KEY,
+      },
+      required: ["confirmation", "verification", "idempotencyKey"],
+      additionalProperties: false,
+    },
+    outputSchema: NO_OUTPUT,
+    annotations: { readOnlyHint: false },
+  },
+];
+
 /** The tools of the test app, as tools/list gives them: the registry's, then the test-only write and list. */
 const TOOLS = [
   {
@@ -1558,6 +1665,7 @@ const TOOLS = [
   ...CONSENT_TOOLS,
   ...PROFILE_TOOLS,
   ...SIGNED_OUT_TOOLS,
+  ...ACTIVITY_TOOLS,
   {
     name: "testBookVoucher",
     title: "Book a voucher",
@@ -2019,7 +2127,7 @@ describe("/mcp on the real server", () => {
         era === "2025" ? {} : { versionNegotiation: { mode: { pin: "2026-07-28" } } },
       );
       await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${String(server.port)}/mcp`), { requestInit: { headers: bearer("reader") } }));
-      expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(["getHealth", "getCompany", ...[...SIGN_IN_TOOLS, ...COMPANY_TOOLS, ...USER_TOOLS, ...INVITATION_TOOLS, ...TOKEN_TOOLS, ...AUTHORIZATION_STEP_TOOLS, ...CONSENT_TOOLS, ...PROFILE_TOOLS, ...SIGNED_OUT_TOOLS].map((tool) => tool.name)]);
+      expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(["getHealth", "getCompany", ...[...SIGN_IN_TOOLS, ...COMPANY_TOOLS, ...USER_TOOLS, ...INVITATION_TOOLS, ...TOKEN_TOOLS, ...AUTHORIZATION_STEP_TOOLS, ...CONSENT_TOOLS, ...PROFILE_TOOLS, ...SIGNED_OUT_TOOLS, ...ACTIVITY_TOOLS].map((tool) => tool.name)]);
       expect(await callTool(client, "getHealth")).toEqual({ isError: false, structured: { status: "ok", version: TEST_VERSION } });
       await client.close();
     } finally {

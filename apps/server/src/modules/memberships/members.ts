@@ -27,7 +27,9 @@ import { LEDGER_REFUSALS } from "../../api/ledger-refusals.ts";
 import { refused, type Answer, type PageRequest, type PageResult } from "../../api/operation.ts";
 import type { Turn } from "../../api/turns.ts";
 import type { Queryable } from "../../db/database.ts";
+import { addAccountEvent } from "../auth/account-events.ts";
 import { grantOutput, memberAccess, readProgramsOf, type MembershipPrograms } from "./programs.ts";
+import type { LiveMembership } from "./resolve.ts";
 
 /**
  * Which programs a reader of the users sees, and a granter reaches: every
@@ -197,7 +199,18 @@ export const ADMINISTRATORS_TURN = {
  */
 export async function hasOtherAdministrator(tx: Queryable, member: HeldMember, turn: "alone" | "shared" = "shared"): Promise<boolean> {
   await tx.query("SELECT access.take_administrators_turn($1)", [turn === "alone"]);
-  const found = await tx.query("SELECT 1 FROM access.memberships WHERE id <> $1 AND status = 'active' AND admin_level IS NOT NULL LIMIT 1", [member.id]);
+  return otherAdministratorNow(tx, member.id);
+}
+
+/**
+ * Whether the transaction's company has an active system administrator
+ * besides the membership `membershipId`, as it reads now, with no turn: the
+ * early check of a deletion of an identity, before any change, which the
+ * leave's own check (hasOtherAdministrator) and the database's at the
+ * commit then settle.
+ */
+export async function otherAdministratorNow(tx: Queryable, membershipId: string): Promise<boolean> {
+  const found = await tx.query("SELECT 1 FROM access.memberships WHERE id <> $1 AND status = 'active' AND admin_level IS NOT NULL LIMIT 1", [membershipId]);
   return found.rows.length > 0;
 }
 
@@ -206,7 +219,7 @@ export async function hasOtherAdministrator(tx: Queryable, member: HeldMember, t
  * administrator away: the same as the database's at the commit, which the
  * runner gives when a race got past the server's check.
  */
-export function lastAdministrator(member: HeldMember): Answer<never> {
+export function lastAdministrator(member: Pick<HeldMember, "companyId">): Answer<never> {
   const data: Readonly<Record<string, JsonValue>> = { companyId: member.companyId };
   return refused({ code: "last-system-administrator", detail: LEDGER_REFUSALS.last_system_administrator.detail, data });
 }
@@ -310,13 +323,41 @@ export async function disconnectMember(tx: Queryable, member: HeldMember): Promi
 }
 
 /**
- * The person leaves the company with their held active membership: the
- * status left, which is final and only the member's own person sets, and
- * the database ends its sessions. The row stays, the work contacts are
- * erased, and the person's API tokens and consents there are revoked.
+ * The person `personId` leaves the company `companyName` with their held
+ * active or inactive membership: the status left, which is final and only
+ * the member's own person sets, and the database ends its sessions. The row
+ * stays, the work contacts are erased, and the person's API tokens and
+ * consents there are revoked. The person's Kontoaktivitet gets the company
+ * left, with its id and name, since the person can read the company no
+ * more.
  */
-export async function leaveMember(tx: Queryable, member: HeldMember): Promise<void> {
+export async function leaveMember(tx: Queryable, member: HeldMember, personId: string, companyName: string): Promise<void> {
   await tx.query("UPDATE access.memberships SET status = 'left' WHERE id = $1", [member.id]);
   await tx.query("DELETE FROM access.membership_contacts WHERE contact_company_id = $1 AND membership_id = $2", [member.companyId, member.id]);
   await revokeTokens(tx, member);
+  await addAccountEvent(tx, personId, { kind: "company-left", details: { companyId: member.companyId, name: companyName } });
+}
+
+/**
+ * The deletion of a person's identity leaves one company (plan 2.22): the
+ * person's live membership there, active or inactive, which the one
+ * membership function gave in the transaction, which entered the company
+ * with it. It locks the row first, and reads it after the lock, so a
+ * removal, a leave or a disconnect that committed first leaves nothing to
+ * leave there, and gives undefined. The company's last active system
+ * administrator cannot leave: the server refuses it first, with
+ * last-system-administrator, after it took the company's turn of its
+ * administrators, and the database at the commit. Otherwise the person
+ * leaves, as with leaveCompany, and it gives undefined.
+ */
+export async function leaveForDeletion(tx: Queryable, live: LiveMembership): Promise<Answer<never> | undefined> {
+  const member = await holdMember(tx, live.membershipId);
+  if (member?.userId !== live.personId) {
+    return undefined;
+  }
+  if (takesAdministrator(member, { status: "left", adminLevel: member.adminLevel }) && !(await hasOtherAdministrator(tx, member))) {
+    return lastAdministrator(member);
+  }
+  await leaveMember(tx, member, live.personId, live.company.name);
+  return undefined;
 }

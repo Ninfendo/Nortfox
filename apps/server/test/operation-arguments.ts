@@ -134,6 +134,8 @@ export const OPERATION_ARGUMENTS: Readonly<Record<string, ArgumentsOf>> = {
   useRecoveryCode: async (fixture) => ({ ...(await fixture.recoveryCode()), mobile: "070-174 06 07" }),
   requestPasswordReset: async (fixture) => ({ email: (await fixture.person()).email }),
   resetPassword: async (fixture) => ({ token: await fixture.resetToken(), newPassword: "ett-nytt-lösenord-från-länken" }),
+  listMyActivity: none,
+  deleteMe: (_fixture, actor) => Promise.resolve({ confirmation: true, verification: { password: actorOf(actor).password }, idempotencyKey: "delete-my-identity" }),
 };
 
 /** A REST request of `operation` from its flat input: the path parameters in the path, the query, the body and the key. */
