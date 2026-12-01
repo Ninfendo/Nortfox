@@ -117,6 +117,19 @@ describe("the entries of an API token", () => {
     expect(await entriesOf(second.id)).toHaveLength(2);
   });
 
+  it("a member's API token that the system administrator revokes leaves an entry about the member, with the system administrator as its actor", async () => {
+    const member = await newMember(server, { app, owner }, company);
+    const made = await makeApiToken(server, await sessionIn(server, member.person, company.id), { name: "Kassaregistret", scopes: ["bookkeeping"] });
+    // With tokens:all, which the system administrator holds.
+    expect((await writeAs(server, company.session, "DELETE", `/v1/api-tokens/${made.id}`, undefined)).status).toBe(204);
+    const entry = { program: "users", subject_id: member.person.id, details: { tokenId: made.id, name: "Kassaregistret", scopes: ["bookkeeping"] }, at_matches: true };
+    const asUser = { actor_kind: "user", via_kind: null, via_id: null, channel: "rest" };
+    expect(await entriesOf(made.id)).toEqual([
+      { ...entry, heading: "api-token-created", actor_id: member.person.id, ...asUser },
+      { ...entry, heading: "api-token-revoked", actor_id: company.creator.id, ...asUser },
+    ]);
+  });
+
   /** An entry of access.events of `heading` with its history row's actor, kind, via and channel, without its time. */
   interface Written {
     readonly subject_id: string;

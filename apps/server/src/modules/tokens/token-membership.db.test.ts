@@ -236,6 +236,22 @@ describe("a token and its membership", () => {
     await expectStillLive(other);
   });
 
+  // The entry api-token-revoked is about the token's person; its history row names who revoked the token.
+  it.each(ENDINGS.filter(([how]) => how !== "a leave"))(
+    "%s by the system administrator writes the revoke's entry about the member, with the system administrator as its actor",
+    async (_how, end, status) => {
+      const { member, token, id } = await memberWithToken();
+      expect((await end(member, token)).status).toBe(status);
+      const entries = await superuser.query(
+        `SELECT e.subject_id, h.actor_id FROM access.events AS e
+         JOIN audit.history AS h ON h.table_name = 'access.events' AND h.row_id = e.id AND h.operation = 'INSERT'
+         WHERE e.company_id = $1 AND e.heading = 'api-token-revoked' AND e.details ->> 'tokenId' = $2`,
+        [company.id, id],
+      );
+      expect(entries.rows).toEqual([{ subject_id: member.person.id, actor_id: company.creator.id }]);
+    },
+  );
+
   it("leaves no token in an answer but those the MCP login gave, and no secret at rest", async () => {
     expectNoTokensButIssuedFromSignInApps();
     await expectNoSecretsAtRestFromSignInApps(db);
