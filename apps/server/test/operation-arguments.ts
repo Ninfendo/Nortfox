@@ -38,6 +38,15 @@ export interface ArgumentsFixture {
   readonly joinedCompanyOf: (person: TestIdentity) => Promise<string>;
   /** A live API token of `person` in the company that companyOf made last for them, made as the app does: the token's id. */
   readonly tokenOf: (person: TestIdentity) => Promise<string>;
+  /**
+   * A live authorization request of a new MCP client, opened through the
+   * authorization endpoint: the request's id. The fixture keeps the login
+   * cookie of the browser that started it, which the test sends with the
+   * request's operations.
+   */
+  readonly authorizationRequest: () => Promise<string>;
+  /** A live consent of `person` in the company that companyOf made last for them, given through the person's step of the MCP login: the consent's id. */
+  readonly consentOf: (person: TestIdentity) => Promise<string>;
 }
 
 /** The arguments of an operation, from the fixture and, for a signed-in operation, the person whose session calls it. */
@@ -95,6 +104,16 @@ export const OPERATION_ARGUMENTS: Readonly<Record<string, ArgumentsOf>> = {
   createApiToken: () => Promise.resolve({ name: "Bokföringsexport", scopes: ["bookkeeping"], idempotencyKey: "make-the-token" }),
   listApiTokens: none,
   revokeApiToken: async (fixture, actor) => ({ tokenId: await fixture.tokenOf(actorOf(actor)), idempotencyKey: "revoke-the-token" }),
+  getAuthorizationRequest: async (fixture) => ({ requestId: await fixture.authorizationRequest() }),
+  approveAuthorizationRequest: async (fixture, actor) => ({
+    requestId: await fixture.authorizationRequest(),
+    companyId: await fixture.companyOf(actorOf(actor)),
+    scopes: ["companyinformation"],
+    idempotencyKey: "approve-the-request",
+  }),
+  denyAuthorizationRequest: async (fixture) => ({ requestId: await fixture.authorizationRequest(), idempotencyKey: "deny-the-request" }),
+  listConsents: none,
+  revokeConsent: async (fixture, actor) => ({ consentId: await fixture.consentOf(actorOf(actor)), idempotencyKey: "revoke-the-consent" }),
 };
 
 /** A REST request of `operation` from its flat input: the path parameters in the path, the query, the body and the key. */

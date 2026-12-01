@@ -1,20 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// T10's halves for slice 2c's first three parts, generated from the
+// T10's halves for slice 2c's first five parts, generated from the
 // registry: through /mcp, every operation that serves the browser's session
-// (session "flow"), selectCompany, getInvitation and acceptInvitation among
-// them, keeps its tool, which refuses every call with 403 browser-only
-// before it reads an argument (open point 18). Each tool is called with arguments that
+// (session "flow"), selectCompany, getInvitation, acceptInvitation and the
+// three of the MCP login's authorization step among them, keeps its tool,
+// which refuses every call with 403 browser-only before it reads an argument
+// (open point 18). So an MCP client can never approve its own consent. Each
+// tool is called by an MCP client with a real MCP token, with arguments that
 // succeed by REST, from test/operation-arguments.ts, and with the browser's
-// session cookie too: the call changes nothing, and the same arguments then
-// succeed by REST. No tool result holds a token of any kind. The test fails
-// when a registry operation has no arguments, so each later part's session
-// operations are checked here too.
+// session cookie, and the login cookie of an authorization request, too:
+// the call changes nothing, and the same arguments then succeed by REST.
+// completeSetup's setup link works only on an install with no identity,
+// where no MCP token can exist: there /mcp refuses its call with 401 before
+// it reads it, and once the setup has made a person, a token's call of the
+// tool gets browser-only too. No tool result holds a token of any kind. The test fails when a registry
+// operation has no arguments, so each later part's session operations are
+// checked here too.
 
 import { REGISTRY, fullPermissions, type Operation, type Program } from "@nortfox/contract";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { appPool, callTool, mcpClient, type AppPool } from "../../test/api.ts";
+import { MCP_ERAS, appPool, callTool, mcpClient, postToolCall, type AppPool } from "../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../test/database.ts";
 import { addGrant } from "../../test/grants.ts";
 import { addCompanyWithOwner } from "../../test/ledger.ts";
@@ -22,6 +28,8 @@ import { addMembership, type Company } from "../../test/memberships.ts";
 import { OPERATION_ARGUMENTS, restRequestOf, type ArgumentsFixture } from "../../test/operation-arguments.ts";
 import { invitationTokenIn } from "../../test/mail.ts";
 import { someEmail } from "../../test/identities.ts";
+import { authorizeOverHttp, expectNoTokensButIssued, mcpLogin, registerOverHttp, someVerifier } from "../../test/oauth.ts";
+import { apiCompany } from "../../test/users.ts";
 import { expectNoTokens } from "../../test/secrets.ts";
 import {
   MINUTE,
@@ -32,7 +40,6 @@ import {
   codeOf,
   cookieHeader,
   expectNoSecretsAtRestFromSignInApps,
-  expectNoTokensFromSignInApps,
   jsonOf,
   passwordStep,
   signIn,
@@ -70,7 +77,10 @@ async function signInRows(owner: Client): Promise<string> {
        (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.memberships AS t),
        (SELECT pg_catalog.jsonb_agg(t ORDER BY t.contact_company_id, t.membership_id) FROM access.membership_contacts AS t),
        (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.invitations AS t),
-       (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.invitation_links AS t)
+       (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.invitation_links AS t),
+       (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.oauth_requests AS t),
+       (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.consents AS t),
+       (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.oauth_codes AS t)
      )::text AS rows`,
   );
   return found.rows[0]?.rows ?? "";
@@ -86,6 +96,8 @@ describe("the session operations on /mcp", () => {
   let server: SignInApp;
   const results: unknown[] = [];
   const people: TestIdentity[] = [];
+  /** The MCP token that the calls carry: a client's of a person who owns a company of their own, with every scope, made at the first call that needs it. */
+  let mcpToken: string | undefined;
 
   beforeAll(async () => {
     db = await freshDatabase();
@@ -97,6 +109,26 @@ describe("the session operations on /mcp", () => {
     server = signInApp(pool.database, { clock: testClock(new Date()) });
   });
 
+  /** The MCP token that the calls carry, made at the first call. */
+  async function callerToken(): Promise<string> {
+    if (mcpToken === undefined) {
+      const caller = await apiCompany(server, { app, owner }, "Testbolaget Klient AB");
+      mcpToken = (await mcpLogin(server, caller.session, caller.id)).tokens.access_token;
+    }
+    return mcpToken;
+  }
+
+  /** Calls the tool of `operation` with `args` and the browser's `cookie`, by an MCP client of each era with `token`, and expects browser-only. */
+  async function expectBrowserOnly(token: string, operation: Operation, args: Readonly<Record<string, unknown>>, cookie: Readonly<Record<string, string>>): Promise<void> {
+    for (const era of MCP_ERAS) {
+      const client = await mcpClient(server.app, { era, token, ...(cookie["cookie"] === undefined ? {} : { cookie: cookie["cookie"] }) });
+      const answer = await callTool(client, operation.operationId, args);
+      results.push(answer);
+      expect(answer).toEqual({ isError: true, structured: BROWSER_ONLY });
+      await client.close();
+    }
+  }
+
   afterAll(async () => {
     await pool.pool.end();
     await db.close();
@@ -104,6 +136,8 @@ describe("the session operations on /mcp", () => {
 
   /** The company that companyOf made last for each person. */
   const companies = new Map<string, Company>();
+  /** The login cookie of each authorization request that the fixture opened, by the request's id. */
+  const logins = new Map<string, string>();
 
   const fixture: ArgumentsFixture = {
     setupToken: async () => {
@@ -164,6 +198,12 @@ describe("the session operations on /mcp", () => {
       return made.row.company_id;
     },
     tokenOf: () => Promise.reject(new Error("No operation that serves the browser's session takes an API token.")),
+    authorizationRequest: async () => {
+      const opened = await authorizeOverHttp(server, await registerOverHttp(server), someVerifier());
+      logins.set(opened.request, opened.binding);
+      return opened.request;
+    },
+    consentOf: () => Promise.reject(new Error("No operation that serves the browser's session takes a consent.")),
   };
 
   it("covers every session operation, and every operation of the registry has its arguments", () => {
@@ -176,6 +216,9 @@ describe("the session operations on /mcp", () => {
       "selectCompany",
       "getInvitation",
       "acceptInvitation",
+      "getAuthorizationRequest",
+      "approveAuthorizationRequest",
+      "denyAuthorizationRequest",
     ]);
     expect(Object.keys(OPERATION_ARGUMENTS).sort()).toEqual(REGISTRY.map((operation) => operation.operationId).sort());
   });
@@ -191,27 +234,39 @@ describe("the session operations on /mcp", () => {
       const actor = operation["x-nortfox"].permission === "signed-in" ? await fixture.person() : undefined;
       const signedIn = actor === undefined ? undefined : await signIn(server, actor);
       const args = await argumentsOf(fixture, actor);
-      const cookie = signedIn === undefined ? {} : cookieHeader({ session: signedIn.session });
+      // An authorization request's operations work only with the login cookie of the browser that started it.
+      const login = typeof args["requestId"] === "string" ? logins.get(args["requestId"]) : undefined;
+      const cookie = cookieHeader({ ...(signedIn === undefined ? {} : { session: signedIn.session }), ...(login === undefined ? {} : { login }) });
+      // A setup link works only on an install with no identity, where no MCP token can exist yet: /mcp refuses its call with 401 before it reads it.
+      const emptyInstall = operation.operationId === "completeSetup";
+      const token = emptyInstall ? undefined : await callerToken();
       const before = await signInRows(superuser);
-      for (const era of ["2025", "2026-07-28"] as const) {
-        const client = await mcpClient(server.app, { era, ...(cookie["cookie"] === undefined ? {} : { cookie: cookie["cookie"] }) });
-        const answer = await callTool(client, operation.operationId, args);
-        results.push(answer);
-        expect(answer).toEqual({ isError: true, structured: BROWSER_ONLY });
-        await client.close();
+      if (token === undefined) {
+        for (const era of MCP_ERAS) {
+          expect((await postToolCall(server.app, era, operation.operationId, args, cookie)).status).toBe(401);
+        }
+      } else {
+        await expectBrowserOnly(token, operation, args, cookie);
       }
       expect(await signInRows(superuser)).toBe(before);
       // The same arguments succeed by REST.
       const { path, init } = restRequestOf(operation, args);
       const response = await server.send(path, { ...init, headers: { ...(init.headers as Record<string, string>), ...cookie, origin: TEST_ORIGIN } });
       expect(response.status, await response.clone().text()).toBeLessThan(300);
+      if (emptyInstall) {
+        // Once the install has a person, an MCP client's token reaches the tool, which refuses the call and changes nothing.
+        const later = await callerToken();
+        const after = await signInRows(superuser);
+        await expectBrowserOnly(later, operation, args, cookie);
+        expect(await signInRows(superuser)).toBe(after);
+      }
     },
   );
 
   it("gives no tool result that holds a token, and leaves no secret in clear", async () => {
     expect(results).toHaveLength(2 * SESSION_OPERATIONS.length);
     expectNoTokens(results);
-    expectNoTokensFromSignInApps();
+    expectNoTokensButIssued(server);
     await expectNoSecretsAtRestFromSignInApps(db, { passwords: [...people.map((person) => person.password), "signes-första-lösenord", "sixtens-lösenord"] });
   });
 });

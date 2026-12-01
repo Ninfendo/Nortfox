@@ -7,8 +7,10 @@
 // answers the same JSON as the REST call, as structured content and as text;
 // a refusal and an error the server did not expect answer the same problem
 // details as /v1, in a result marked isError. An unknown tool is a protocol
-// error. The tests here need no database: getHealth reads none, and every
-// other case is refused or fails before one would be read.
+// error. A request that names no actor gets HTTP 401 before any message is
+// read (no-actor.test.ts), so each client here sends a token that the
+// test's resolver knows. The tests here need no database: getHealth reads
+// none, and every other case is refused or fails before one would be read.
 
 import {
   CLIENT_CAPABILITIES_META_KEY,
@@ -23,6 +25,7 @@ import { describe, expect, it } from "vitest";
 import {
   CURSOR_KEY,
   TEST_INSTALL_KEY,
+  TEST_PUBLIC_ORIGIN,
   MCP_ERAS,
   TEST_VERSION,
   bearer,
@@ -41,7 +44,7 @@ import { createApp } from "../app.ts";
 import type { Database } from "../db/database.ts";
 import { startServer } from "../start.ts";
 import type { Principal } from "./context.ts";
-import { callerPrincipal } from "./mcp.ts";
+import { Caller, callerPrincipal } from "./mcp.ts";
 
 const COMPANY = randomUUID();
 const TOKENS = {
@@ -943,6 +946,156 @@ const TOKEN_TOOLS = [
   },
 ];
 
+/** An authorization request's id, as the tools of the person's step take it. */
+const REQUEST_ID = {
+  type: "string",
+  pattern: "^nfq_[A-Za-z0-9_-]{43}$",
+  description: "The authorization request's id, nfq_ and 43 characters, from the query of the web app's page /oauth/authorize.",
+};
+
+/** The redirect back to the MCP client, which ends its authorization request. */
+const AUTHORIZATION_REDIRECT = {
+  type: "object",
+  properties: {
+    redirectTo: {
+      type: "string",
+      description:
+        "The client's redirect URI with the answer's parameters after its own query: code, state when the request gave one, and iss, the issuer; or error=access_denied, state and iss. " +
+        "Send the browser there. It is shown once: the code works once, for 10 minutes, and the state is the client's own value, which binds the answer to its request.",
+    },
+  },
+  required: ["redirectTo"],
+  additionalProperties: false,
+  description: "Where the browser goes back to the MCP client, with the answer to its authorization request.",
+};
+
+/** The tools of the person's step of the MCP login, which refuse every call, as tools/list gives them. */
+const AUTHORIZATION_STEP_TOOLS = [
+  {
+    name: "getAuthorizationRequest",
+    title: "Read an authorization request",
+    description: "Reads an MCP client's authorization request. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
+    inputSchema: { type: "object", properties: { requestId: REQUEST_ID }, required: ["requestId"], additionalProperties: false },
+    outputSchema: {
+      type: "object",
+      properties: {
+        clientName: { type: "string", description: "The MCP client's name, as it registered itself." },
+        redirectHost: { type: "string", description: "The host of the redirect URI that the browser goes back to, without its port: where the code goes." },
+        scopes: { type: "array", items: SCOPE, description: "The scopes the client asks for, each once, in the order of the list of scopes: every scope when it named none." },
+        companies: { type: "array", items: COMPANY_SUMMARY, description: "The companies where the person is an active member, by name: the approval takes one of them." },
+      },
+      required: ["clientName", "redirectHost", "scopes", "companies"],
+      additionalProperties: false,
+      description: "An MCP client's authorization request, as the person's step shows it: the client, where the browser goes back to, the scopes asked, and the companies to choose from.",
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "approveAuthorizationRequest",
+    title: "Approve an authorization request",
+    description: "Approves an MCP client's authorization request. It serves the browser's sign-in, so this tool refuses every call: an MCP client can never approve its own consent.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        requestId: REQUEST_ID,
+        companyId: { ...UUID, description: "The id of the company the client works in: one where the person is an active member." },
+        scopes: {
+          minItems: 1,
+          maxItems: 17,
+          type: "array",
+          items: SCOPE,
+          description: "The scopes the person approves, one or more of those the request asks for. Each is kept once, in the order of the list of scopes.",
+        },
+        idempotencyKey: IDEMPOTENCY_KEY,
+      },
+      required: ["requestId", "companyId", "scopes", "idempotencyKey"],
+      additionalProperties: false,
+    },
+    outputSchema: AUTHORIZATION_REDIRECT,
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: "denyAuthorizationRequest",
+    title: "Deny an authorization request",
+    description: "Denies an MCP client's authorization request. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
+    inputSchema: {
+      type: "object",
+      properties: { requestId: REQUEST_ID, idempotencyKey: IDEMPOTENCY_KEY },
+      required: ["requestId", "idempotencyKey"],
+      additionalProperties: false,
+    },
+    outputSchema: AUTHORIZATION_REDIRECT,
+    annotations: { readOnlyHint: false },
+  },
+];
+
+/** The tools of the consents of the MCP clients, as tools/list gives them. */
+const CONSENT_TOOLS = [
+  {
+    name: "listConsents",
+    title: "List the consents",
+    description: "Lists the live consents of MCP clients in the company you work in: your own, or every one for a system administrator.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        limit: { type: "integer", default: 100, description: "How many items a page holds: from 1 to 500. Any other whole number gives 100." },
+        cursor: { description: "Where the page starts: the nextCursor of the page before. Leave it out for the first page.", type: "string" },
+      },
+      additionalProperties: false,
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        items: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              id: { ...UUID, description: "The consent's id, which revokeConsent takes." },
+              client: {
+                type: "object",
+                properties: {
+                  clientId: { type: "string", description: "The client's id, nfk_ and 22 characters, which it registered itself with. It is public." },
+                  clientName: { type: "string", description: "The client's name, as it registered itself." },
+                },
+                required: ["clientId", "clientName"],
+                additionalProperties: false,
+                description: "An MCP client: a program that logs in to /mcp through NortFox's OAuth 2.1 server.",
+              },
+              scopes: { type: "array", items: SCOPE, description: "The scopes approved, each once, in the order of the list of scopes." },
+              userId: { ...UUID, description: "The person who approved them, whom the client's tokens act as." },
+              approvedAt: { ...DATE_TIME, description: "When the person approved them." },
+            },
+            required: ["id", "client", "scopes", "userId", "approvedAt"],
+            additionalProperties: false,
+            description: "A consent: the scopes a person approved for one MCP client in one company, who approved them and when.",
+          },
+          description: "The items of this page, in the list's order.",
+        },
+        nextCursor: { description: "Where the next page starts. It is absent on the last page.", type: "string" },
+        total: { type: "integer", minimum: 0, maximum: 9007199254740991, description: "How many items the whole list holds." },
+      },
+      required: ["items", "total"],
+      additionalProperties: false,
+      description: "A page of the list.",
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "revokeConsent",
+    title: "Revoke a consent",
+    description: "Revokes a consent of an MCP client in the company you work in: your own, or any for a system administrator.",
+    inputSchema: {
+      type: "object",
+      properties: { consentId: { ...UUID, description: "The consent's id." }, idempotencyKey: IDEMPOTENCY_KEY },
+      required: ["consentId", "idempotencyKey"],
+      additionalProperties: false,
+    },
+    outputSchema: NO_OUTPUT,
+    annotations: { readOnlyHint: false },
+  },
+];
+
 const SIGN_IN_TOOLS = [
   {
     name: "completeSetup",
@@ -1139,6 +1292,8 @@ const TOOLS = [
   ...USER_TOOLS,
   ...INVITATION_TOOLS,
   ...TOKEN_TOOLS,
+  ...AUTHORIZATION_STEP_TOOLS,
+  ...CONSENT_TOOLS,
   {
     name: "testBookVoucher",
     title: "Book a voucher",
@@ -1223,24 +1378,24 @@ function testApp(database = untouchedDatabase(), report: (error: unknown) => voi
 
 describe("tools/list", () => {
   it.each(MCP_ERAS)("lists exactly the registry's operations, in its order, each with the schemas written here, to a client of the %s era", async (era) => {
-    const client = await mcpClient(testApp(), { era });
+    const client = await mcpClient(testApp(), { era, token: "reader" });
     const listed = await client.listTools();
     expect(listed.tools).toEqual(TOOLS);
     expect(listed.nextCursor).toBeUndefined();
     await client.close();
   });
 
-  it("lists the same tools with and without an actor", async () => {
+  it("lists the same tools to every actor", async () => {
     const app = testApp();
-    const anonymous = await mcpClient(app);
+    const reader = await mcpClient(app, { token: "reader" });
     const writer = await mcpClient(app, { token: "writer" });
-    expect((await anonymous.listTools()).tools).toEqual((await writer.listTools()).tools);
-    await anonymous.close();
+    expect((await reader.listTools()).tools).toEqual((await writer.listTools()).tools);
+    await reader.close();
     await writer.close();
   });
 
   it("asks a write for its idempotency key, and no read", async () => {
-    const client = await mcpClient(testApp());
+    const client = await mcpClient(testApp(), { token: "reader" });
     const { tools } = await client.listTools();
     const inputOf = (name: string) => tools.find((tool) => tool.name === name)?.inputSchema;
     expect(inputOf("testBookVoucher")?.required).toContain("idempotencyKey");
@@ -1254,11 +1409,11 @@ describe("tools/list", () => {
 });
 
 describe("tools/call", () => {
-  it.each(MCP_ERAS)("answers getHealth with no actor as REST does: the same JSON as structured content and as text (%s)", async (era) => {
+  it.each(MCP_ERAS)("answers getHealth as REST does: the same JSON as structured content and as text (%s)", async (era) => {
     const app = testApp();
     const rest = await app.hono.request("/v1/health");
     expect(await rest.json()).toEqual(HEALTH);
-    const client = await mcpClient(app, { era });
+    const client = await mcpClient(app, { era, token: "reader" });
     expect(await callTool(client, "getHealth")).toEqual({ isError: false, structured: HEALTH });
     // A call may leave out its arguments when the tool takes none.
     expect(await client.callTool({ name: "getHealth" })).toMatchObject({ structuredContent: HEALTH });
@@ -1381,12 +1536,12 @@ describe("the shapes of slice 2c by MCP", () => {
     expect(FLOW.map((operation) => operation.operationId)).toEqual(Object.keys(FLOW_ARGUMENTS));
   });
 
-  it.each(FLOW.flatMap((operation) => MCP_ERAS.flatMap((era) => [undefined, "person", "writer"].map((token) => [operation.operationId, era, token] as const))))(
+  it.each(FLOW.flatMap((operation) => MCP_ERAS.flatMap((era) => ["person", "writer"].map((token) => [operation.operationId, era, token] as const))))(
     "refuses %s with 403 browser-only, before any argument is read, and runs no handler and asks no database (%s, %s)",
     async (name, era, token) => {
       const database = untouchedDatabase();
       const { app, log } = shapeApp(database);
-      const client = await mcpClient(app, { era, ...(token === undefined ? {} : { token }) });
+      const client = await mcpClient(app, { era, token });
       for (const args of [FLOW_ARGUMENTS[name] ?? {}, { unknown: 1 }]) {
         expect(await callTool(client, name, args)).toEqual({
           isError: true,
@@ -1406,7 +1561,7 @@ describe("the shapes of slice 2c by MCP", () => {
   );
 
   it("lists each operation of the browser's session with its schemas, as any tool", async () => {
-    const client = await mcpClient(shapeApp().app);
+    const client = await mcpClient(shapeApp().app, { token: "person" });
     const { tools } = await client.listTools();
     expect(tools.map((tool) => tool.name)).toEqual(SHAPES_REGISTRY.map((operation) => operation.operationId));
     expect(tools.find((tool) => tool.name === "testSignIn")?.inputSchema).toEqual({
@@ -1453,20 +1608,56 @@ describe("the caller of an MCP request", () => {
   it("is the principal that /mcp passes with each request, and nothing else", () => {
     expect(() => callerPrincipal(undefined)).toThrow("The MCP server got no caller");
     expect(() => callerPrincipal({ token: "", clientId: "", scopes: [] })).toThrow("The MCP server got no caller");
+    const principal = TOKENS.reader;
+    expect(callerPrincipal(new Caller(principal, new URL(`${TEST_PUBLIC_ORIGIN}/mcp`)))).toBe(principal);
+  });
+
+  it("names an MCP token by its id, never the token, with the client's id, the scopes and the resource", () => {
+    const tokenId = randomUUID();
+    const consentId = randomUUID();
+    const principal: Principal = {
+      ...TOKENS.reader,
+      via: { kind: "mcp-client", id: randomUUID() },
+      credential: { kind: "mcp-token", tokenId, clientId: "nfk_AAAAAAAAAAAAAAAAAAAAAA", clientName: "Testklienten", consentId, scopes: new Set(["companyinformation", "profile"]) },
+    };
+    const resource = new URL(`${TEST_PUBLIC_ORIGIN}/mcp`);
+    const caller = new Caller(principal, resource);
+    expect({ token: caller.token, clientId: caller.clientId, scopes: caller.scopes, resource: caller.resource }).toEqual({
+      token: tokenId,
+      clientId: "nfk_AAAAAAAAAAAAAAAAAAAAAA",
+      scopes: ["companyinformation", "profile"],
+      resource,
+    });
+  });
+
+  it("names no token, client or scope for a session, and an API token by its id and scopes, as the tests' resolvers give them", () => {
+    const resource = new URL(`${TEST_PUBLIC_ORIGIN}/mcp`);
+    const session = new Caller(personOf(), resource);
+    expect({ token: session.token, clientId: session.clientId, scopes: session.scopes }).toEqual({ token: "", clientId: "", scopes: [] });
+    const tokenId = randomUUID();
+    const apiToken = new Caller({ ...TOKENS.reader, credential: { kind: "api-token", tokenId, scopes: new Set(["bookkeeping"]) } }, resource);
+    expect({ token: apiToken.token, clientId: apiToken.clientId, scopes: apiToken.scopes }).toEqual({ token: tokenId, clientId: "", scopes: ["bookkeeping"] });
   });
 });
 
 describe("/mcp on the real server", () => {
   it.each(MCP_ERAS)("serves a client of the %s era over HTTP, as through app.request", async (era) => {
-    const app = createApp({ version: TEST_VERSION, resolve: testResolver(TOKENS), database: untouchedDatabase(), cursorKey: CURSOR_KEY, installKey: TEST_INSTALL_KEY });
+    const app = createApp({
+      version: TEST_VERSION,
+      resolve: testResolver(TOKENS),
+      database: untouchedDatabase(),
+      cursorKey: CURSOR_KEY,
+      installKey: TEST_INSTALL_KEY,
+      publicOrigin: TEST_PUBLIC_ORIGIN,
+    });
     const server = await startServer({ app, port: 0 });
     try {
       const client = new Client(
         { name: "nortfox-tests", version: "0.0.0" },
         era === "2025" ? {} : { versionNegotiation: { mode: { pin: "2026-07-28" } } },
       );
-      await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${String(server.port)}/mcp`)));
-      expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(["getHealth", "getCompany", ...[...SIGN_IN_TOOLS, ...COMPANY_TOOLS, ...USER_TOOLS, ...INVITATION_TOOLS, ...TOKEN_TOOLS].map((tool) => tool.name)]);
+      await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${String(server.port)}/mcp`), { requestInit: { headers: bearer("reader") } }));
+      expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(["getHealth", "getCompany", ...[...SIGN_IN_TOOLS, ...COMPANY_TOOLS, ...USER_TOOLS, ...INVITATION_TOOLS, ...TOKEN_TOOLS, ...AUTHORIZATION_STEP_TOOLS, ...CONSENT_TOOLS].map((tool) => tool.name)]);
       expect(await callTool(client, "getHealth")).toEqual({ isError: false, structured: { status: "ok", version: TEST_VERSION } });
       await client.close();
     } finally {
@@ -1479,6 +1670,7 @@ describe("/mcp on the real server", () => {
     const response = await app.hono.request("/mcp", {
       method: "POST",
       headers: {
+        ...bearer("reader"),
         "content-type": "application/json",
         accept: "application/json, text/event-stream",
         "mcp-protocol-version": "2026-07-28",
@@ -1509,7 +1701,7 @@ describe("/mcp on the real server", () => {
     const app = testApp();
     const response = await app.hono.request("/mcp", {
       method: "POST",
-      headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-06-18" },
+      headers: { ...bearer("reader"), "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-06-18" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "getHealth", arguments: {} } }),
     });
     expect(response.status).toBe(200);

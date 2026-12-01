@@ -523,14 +523,42 @@ describe("the CI workflow", () => {
     ]);
   });
 
+  it("runs the compose test in a job of its own, with Node and the install alone and no more permissions", () => {
+    const lines = ci.split(/\r?\n/);
+    const compose = linesUnder(lines, lines.indexOf("  compose:"))
+      .map((line) => line.trim())
+      .filter((line) => line !== "");
+    expect(compose).toEqual([
+      "compose:",
+      "name: compose",
+      "runs-on: ubuntu-24.04",
+      "timeout-minutes: 25",
+      "permissions:",
+      "contents: read # check out the code",
+      "steps:",
+      "- uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1",
+      "with:",
+      "persist-credentials: false",
+      "- uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1",
+      "- uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0",
+      "with:",
+      "node-version-file: .nvmrc",
+      "cache: pnpm",
+      "- name: Install",
+      "run: pnpm install --frozen-lockfile",
+      "- name: MCP discovery, login and a tool call through Caddy",
+      "run: bash deploy/compose-test/run.sh",
+    ]);
+  });
+
   it("makes CI OK need every other job that runs on a PR", () => {
     const lines = ci.split(/\r?\n/);
     const jobs = linesUnder(lines, lines.indexOf("jobs:"))
       .filter((line) => /^ {2}[a-z-]+:$/.test(line))
       .map((line) => line.trim().slice(0, -1));
-    expect(jobs).toEqual(["build", "workflows", "backup", "ci-ok", "names-main"]);
+    expect(jobs).toEqual(["build", "workflows", "backup", "compose", "ci-ok", "names-main"]);
     const ciOk = linesUnder(lines, lines.indexOf("  ci-ok:")).map((line) => line.trim());
-    expect(ciOk).toContain("needs: [build, workflows, backup]");
+    expect(ciOk).toContain("needs: [build, workflows, backup, compose]");
     expect(ciOk).toContain("if: always()");
   });
 

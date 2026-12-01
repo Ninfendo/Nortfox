@@ -35,8 +35,33 @@ describe("signInEntryDetails", () => {
     expect(signInEntryDetails({ method: "bankid", request: {}, outcome: "failed" })).toEqual({ method: "bankid", application: "web", outcome: "failed" });
   });
 
+  it("names an MCP login's application mcp-client, with the client's id and name beside it, so no name takes the web app's code", () => {
+    for (const clientName of ["Kodassistenten", "web", "Webb"]) {
+      const application = { kind: "mcp-client", clientId: "nfk_AAAAAAAAAAAAAAAAAAAAAA", clientName } as const;
+      const details = signInEntryDetails({ method: "password-email", secondStep: "totp", request: { ipAddress: "192.0.2.5" }, outcome: "succeeded", application });
+      expect(details).toEqual({
+        method: "password-email",
+        secondStep: "totp",
+        application: "mcp-client",
+        clientId: "nfk_AAAAAAAAAAAAAAAAAAAAAA",
+        clientName,
+        ipAddress: "192.0.2.5",
+        outcome: "succeeded",
+      });
+      expect(Object.keys(details)).toEqual(["method", "secondStep", "application", "clientId", "clientName", "ipAddress", "outcome"]);
+    }
+  });
+
   it("has a screen word for each code it writes, and one line for the method and the time of the identification", () => {
     expect(ENTRY_WORDS.events["sign-in"]).toBe("Inloggning via NortFox ID");
     expect(ENTRY_WORDS.details.identifiedAt).toBe(ENTRY_WORDS.details.method);
+    expect(ENTRY_WORDS.headings).toEqual({
+      "sign-in": "Inloggning",
+      "api-token-created": "API-token skapad",
+      "api-token-revoked": "API-token återkallad",
+      "consent-given": "MCP-samtycke givet",
+      "consent-revoked": "MCP-samtycke återkallat",
+      "mcp-token-revoked": "MCP-token återkallad",
+    });
   });
 });

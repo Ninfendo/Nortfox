@@ -5,9 +5,12 @@ import { createSend, type ClientOptions } from "./runtime.ts";
 
 export type {
   ApiToken,
+  AuthorizationRedirect,
+  AuthorizationRequest,
   Company,
   CompanyChoice,
   CompanySummary,
+  Consent,
   FieldProblem,
   Health,
   Invitation,
@@ -16,6 +19,7 @@ export type {
   Member,
   Membership,
   NewApiToken,
+  OAuthClient,
   PasswordSignIn,
   Permission,
   PermissionCatalogue,

@@ -7,6 +7,7 @@ import {
   ALL_PERMISSIONS,
   CURSOR_KEY,
   TEST_INSTALL_KEY,
+  TEST_PUBLIC_ORIGIN,
   TEST_REGISTRY,
   bearer,
   bookingControls,
@@ -25,7 +26,15 @@ import { openApiDocument } from "./openapi.ts";
 
 /** The app as main.ts builds it, with the defaults, and a database the test may not touch. */
 function defaults(overrides: Partial<AppOptions> = {}): AppOptions {
-  return { version: "1.2.3", resolve: testResolver({}), database: untouchedDatabase(), cursorKey: CURSOR_KEY, installKey: TEST_INSTALL_KEY, ...overrides };
+  return {
+    version: "1.2.3",
+    resolve: testResolver({}),
+    database: untouchedDatabase(),
+    cursorKey: CURSOR_KEY,
+    installKey: TEST_INSTALL_KEY,
+    publicOrigin: TEST_PUBLIC_ORIGIN,
+    ...overrides,
+  };
 }
 
 const app = createApp(defaults()).hono;
@@ -102,9 +111,12 @@ describe("GET /openapi.json", () => {
     });
     expect(Object.keys(document.components.schemas).sort()).toEqual([
       "ApiToken",
+      "AuthorizationRedirect",
+      "AuthorizationRequest",
       "Company",
       "CompanyChoice",
       "CompanySummary",
+      "Consent",
       "FieldProblem",
       "Health",
       "Invitation",
@@ -113,6 +125,7 @@ describe("GET /openapi.json", () => {
       "Member",
       "Membership",
       "NewApiToken",
+      "OAuthClient",
       "PasswordSignIn",
       "Permission",
       "PermissionCatalogue",
@@ -238,12 +251,22 @@ describe("createApp", () => {
   it("takes allowed origins with a scheme, a host and a port that is not the scheme's own", () => {
     expect(() => createApp(defaults({ allowedOrigins: ["https://nortfox.example", "http://localhost:5173", "http://[::1]:8080"] }))).not.toThrow();
   });
+
+  it.each(["https://nortfox.example/", "https://nortfox.example/mcp", "https://NortFox.example", "nortfox.example", "null", ""])(
+    "refuses the public origin %j, which issues the MCP login: it is an origin as a browser sends it",
+    (origin) => {
+      expect(() => createApp(defaults({ publicOrigin: origin }))).toThrow(
+        `The public origin "${origin}" is not an origin as a browser sends it, such as https://nortfox.example.`,
+      );
+    },
+  );
 });
 
 describe("/mcp", () => {
   it("is served at its exact path, beside /v1: a path in another case or with a trailing slash is 404", async () => {
+    // /mcp answers a request without a token with 401, whatever its method.
     const response = await app.request("/mcp", { method: "GET" });
-    expect(response.status).toBe(405);
+    expect(response.status).toBe(401);
     expect((await app.request("/mcp/")).status).toBe(404);
     expect((await app.request("/MCP")).status).toBe(404);
   });

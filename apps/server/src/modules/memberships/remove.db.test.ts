@@ -3,20 +3,21 @@
 // M8 (issue 12, "Users in a company" 5; What the law requires: a removed
 // member stays the actor on every entry). "Ta bort användaren" needs a
 // system administrator and never works on yourself. The member's row stays,
-// with the status removed, and their session and API token are refused on
-// the next request, also after they accept a new invitation, which makes a
-// new membership. The removed member's work contacts are erased, and an
-// invited member's removal stops the link of their invitation. MCP tokens
-// (part 5) complete this file. Each member is invited with inviteUser and
-// accepts with acceptInvitation.
+// with the status removed, and their session, API token and MCP token are
+// refused on the next request, also after they accept a new invitation,
+// which makes a new membership: the removal revokes the token and the MCP
+// client's consent, and a new token of the new membership works. The
+// removed member's work contacts are erased, and an invited member's
+// removal stops the link of their invitation. Each member is invited with
+// inviteUser and accepts with acceptInvitation.
 
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { appPool, type AppPool, type ProblemBody } from "../../../test/api.ts";
+import { appPool, bearer, callTool, mcpClient, postMcp, type AppPool, type ProblemBody } from "../../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
+import { expectNoTokensButIssuedFromSignInApps, mcpLogin } from "../../../test/oauth.ts";
 import {
   expectNoSecretsAtRestFromSignInApps,
-  expectNoTokensFromSignInApps,
   getAs,
   jsonOf,
   signInApp,
@@ -129,15 +130,18 @@ describe("removing a member", () => {
     expect(stopped.rows).toEqual([{ stopped: true }]);
   });
 
-  it("their session and API token are refused on the next request, also after a new invitation is accepted", async () => {
+  it("their session, API token and MCP token are refused on the next request, also after a new invitation is accepted", async () => {
     const target = await newMember(server, { app, owner }, company);
     const session = await sessionIn(server, target.person, company.id);
     const { token } = await makeApiToken(server, session);
+    const { tokens } = await mcpLogin(server, session, company.id);
     expect((await getAs(server, session, "/v1/company")).status).toBe(200);
     expect((await asToken(server, token, "GET", "/v1/company")).status).toBe(200);
+    expect((await postMcp(server.app, "tools/list", bearer(tokens.access_token))).status).toBe(200);
     expect((await calls.removeUser(server, company.session, target.id)).status).toBe(204);
     expect((await getAs(server, session, "/v1/company")).status).toBe(401);
     expect((await asToken(server, token, "GET", "/v1/company")).status).toBe(401);
+    expect((await postMcp(server.app, "tools/list", bearer(tokens.access_token))).status).toBe(401);
     // Invited again, and accepted: a new membership, active, and the old one stays removed.
     const renewed = await joinWith(server, target.person, (await invite(server, company.session, target.person.email)).token);
     expect(renewed).not.toBe(target.id);
@@ -147,14 +151,26 @@ describe("removing a member", () => {
     expect((await writeAs(server, session, "PATCH", `/v1/me/companies/${company.id}`, { idleTimeout: 30 })).status).toBe(401);
     expect((await asToken(server, token, "GET", "/v1/company")).status).toBe(401);
     expect((await asToken(server, token, "PATCH", `/v1/me/companies/${company.id}`, { body: { idleTimeout: 30 } })).status).toBe(401);
-    // A new session works with the new membership.
+    expect((await postMcp(server.app, "tools/list", bearer(tokens.access_token))).status).toBe(401);
+    // The removal revoked the token and the consent.
+    const revoked = await superuser.query<{ revoked: boolean }>(
+      `SELECT revoked_at IS NOT NULL AS revoked FROM access.api_tokens WHERE membership_id = $1
+       UNION ALL SELECT revoked_at IS NOT NULL FROM access.consents WHERE membership_id = $1`,
+      [target.id],
+    );
+    expect(revoked.rows).toEqual([{ revoked: true }, { revoked: true }]);
+    // A new session works with the new membership, and so do a new API token and a new MCP client's token.
     const next = await sessionIn(server, target.person, company.id);
     const me = await jsonOf<{ membership: { id: string; status: string } }>(await getAs(server, next, "/v1/me"));
     expect(me.membership).toMatchObject({ id: renewed, status: "active" });
+    expect((await asToken(server, (await makeApiToken(server, next)).token, "GET", "/v1/me")).status).toBe(200);
+    const client = await mcpClient(server.app, { token: (await mcpLogin(server, next, company.id)).tokens.access_token });
+    expect(await callTool(client, "getMe")).toMatchObject({ isError: false, structured: { membership: { id: renewed } } });
+    await client.close();
   });
 
-  it("leaves no token in an answer and no secret at rest", async () => {
-    expectNoTokensFromSignInApps();
+  it("leaves no token in an answer but those the MCP login gave, and no secret at rest", async () => {
+    expectNoTokensButIssuedFromSignInApps();
     await expectNoSecretsAtRestFromSignInApps(db);
   });
 });

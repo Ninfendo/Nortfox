@@ -5,5 +5,5 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["scripts", "vitest.config.ts"]
+  "include": ["scripts", "deploy/compose-test", "vitest.config.ts"]
 }

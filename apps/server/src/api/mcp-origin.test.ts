@@ -87,6 +87,7 @@ describe("the Origin check on /mcp", () => {
     const resolver = countingResolver();
     const client = await mcpClient(buildTestApp({ database: untouchedDatabase(), resolve: resolver.resolve, allowedOrigins: ["https://other.example", ALLOWED] }), {
       origin: ALLOWED,
+      token: "writer",
     });
     expect((await client.listTools()).tools.length).toBeGreaterThan(0);
     expect((await callTool(client, "getHealth")).isError).toBe(false);
@@ -95,7 +96,7 @@ describe("the Origin check on /mcp", () => {
   });
 
   it("lets a request with no Origin through", async () => {
-    const client = await mcpClient(buildTestApp({ database: untouchedDatabase(), resolve: testResolver(TOKENS), allowedOrigins: [ALLOWED] }));
+    const client = await mcpClient(buildTestApp({ database: untouchedDatabase(), resolve: testResolver(TOKENS), allowedOrigins: [ALLOWED] }), { token: "writer" });
     expect((await client.listTools()).tools.length).toBeGreaterThan(0);
     expect((await callTool(client, "getHealth")).isError).toBe(false);
     await client.close();

@@ -17,8 +17,16 @@
 //    nothing runs for it. A request with no Origin is not refused for that,
 //    since programs other than browsers send none. The list holds whole
 //    origins, compared as a browser serialises them.
-// 2. The resolver reads the credential from the request's headers. The
-//    principal rides to the SDK's server factory in authInfo, which the SDK
+// 2. Who acts, before the message is read, as the MCP authorization
+//    specification asks: a request without Authorization gets HTTP 401 with
+//    WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/
+//    oauth-protected-resource/mcp", where the client's discovery of the
+//    login starts. Otherwise the resolver reads the credential from the
+//    headers, and takes only an MCP client's live access token
+//    (auth/mcp-token.ts). A bearer token that names no actor gets the same
+//    401 with error="invalid_token" beside it (RFC 6750, 3.1). So no message
+//    runs without an actor, initialize and tools/list neither. The principal
+//    rides to the SDK's server factory in authInfo, the Caller, which the SDK
 //    passes on as it is and never reads from a header itself.
 // 3. The SDK reads the JSON-RPC message. tools/list lists exactly the
 //    registry: the tool name is the operation id, the title its summary, the
@@ -37,7 +45,8 @@
 //    write's key, and every other argument to the body, or to the query of an
 //    operation without a body, where the operation's strict schema names it
 //    as an unknown field. Then the runner runs the call with the channel mcp
-//    and, for a write, the key as the caller sent it.
+//    and, for a write, the key as the caller sent it. An MCP token's call
+//    runs as its person, an integration, with the client as the via.
 //
 // A tool call answers the same JSON as the REST call, as structured content
 // and as text, and an empty object for an operation that answers with no
@@ -71,10 +80,11 @@ import {
   toolOutputSchema,
 } from "@nortfox/contract";
 import type { Hono } from "hono";
+import { WELL_KNOWN, resourceOf } from "../modules/oauth/metadata.ts";
 import type { Principal, RequestContext } from "./context.ts";
 import { authorize, runOperation, type Handler, type Outcome, type Refusal } from "./operation.ts";
-import { browserOnly, internalError, originNotAllowed, problemOf } from "./problem.ts";
-import { BODY_LIMIT, problemResponse, type V1Deps, type V1Env } from "./v1.ts";
+import { browserOnly, internalError, mcpAuthenticationRequired, originNotAllowed, problemOf, problemResponse } from "./problem.ts";
+import { BODY_LIMIT, type V1Deps, type V1Env } from "./v1.ts";
 
 /** Where the app serves MCP. */
 export const MCP_PATH = "/mcp";
@@ -85,27 +95,45 @@ export interface McpDeps extends V1Deps {
 }
 
 /**
- * The caller of one /mcp request, as the surface hands it to the SDK. The
- * SDK passes it on to the server factory as it is. The token, the client id
- * and the scopes are empty until slice 2c brings OAuth for MCP clients.
+ * The caller of one /mcp request, as the surface hands it to the SDK, which
+ * passes it on to the server factory as it is. For an MCP token: the token's
+ * id, never the token itself, the client's public id, the token's scopes and
+ * the resource, /mcp. A test's resolver may give another credential: an API
+ * token's id and scopes, or nothing for a session.
  */
-class Caller implements AuthInfo {
-  readonly token = "";
-  readonly clientId = "";
-  readonly scopes: string[] = [];
-  readonly principal: Principal | undefined;
+export class Caller implements AuthInfo {
+  readonly token: string;
+  readonly clientId: string;
+  readonly scopes: string[];
+  readonly resource: URL;
+  readonly principal: Principal;
 
-  constructor(principal: Principal | undefined) {
+  constructor(principal: Principal, resource: URL) {
+    const { credential } = principal;
+    this.token = credential.kind === "session" ? "" : credential.tokenId;
+    this.clientId = credential.kind === "mcp-token" ? credential.clientId : "";
+    this.scopes = credential.kind === "session" ? [] : [...credential.scopes];
+    this.resource = resource;
     this.principal = principal;
   }
 }
 
 /** The principal of the request the SDK serves, from the caller that /mcp passed with it. */
-export function callerPrincipal(authInfo: AuthInfo | undefined): Principal | undefined {
+export function callerPrincipal(authInfo: AuthInfo | undefined): Principal {
   if (!(authInfo instanceof Caller)) {
     throw new Error("The MCP server got no caller. /mcp passes one with every request.");
   }
   return authInfo.principal;
+}
+
+/**
+ * The challenge of /mcp to a request that names no actor: the protected
+ * resource metadata of the install, with RFC 6750's invalid_token for a
+ * bearer token that names none.
+ */
+export function mcpChallenge(publicOrigin: string, error?: "invalid_token"): string {
+  const metadata = `Bearer resource_metadata="${publicOrigin}${WELL_KNOWN.protectedResourceMcp}"`;
+  return error === undefined ? metadata : `${metadata}, error="${error}"`;
 }
 
 /** One tool: its operation's handler, its listing, and the names of its path parameters and its query's fields. */
@@ -191,7 +219,7 @@ function toolAnswer(structured: object, isError: boolean): CallToolResult {
  * serves the browser's session, then authorize, both before any argument is
  * read, then the runner.
  */
-async function callTool(served: ServedTool, principal: Principal | undefined, args: Readonly<Record<string, unknown>>, deps: McpDeps): Promise<CallToolResult> {
+async function callTool(served: ServedTool, principal: Principal, args: Readonly<Record<string, unknown>>, deps: McpDeps): Promise<CallToolResult> {
   const { handler } = served;
   if (served.browserOnly) {
     return toolAnswer(browserOnly().body, true);
@@ -208,7 +236,7 @@ async function callTool(served: ServedTool, principal: Principal | undefined, ar
     return toolAnswer(problemOf(denied).body, true);
   }
   const { params, query, body, key } = splitArguments(served, args);
-  const context: RequestContext | undefined = principal === undefined ? undefined : { ...principal, channel: "mcp" };
+  const context: RequestContext = { ...principal, channel: "mcp" };
   const batch = deps.afterAnswer.batch();
   try {
     let outcome: Outcome;
@@ -226,7 +254,7 @@ async function callTool(served: ServedTool, principal: Principal | undefined, ar
 }
 
 /** The MCP server for one request of the principal: tools/list and tools/call over the served tools. */
-function serverFor(principal: Principal | undefined, tools: readonly ServedTool[], deps: McpDeps): McpServer["server"] {
+function serverFor(principal: Principal, tools: readonly ServedTool[], deps: McpDeps): McpServer["server"] {
   const byName = new Map(tools.map((served) => [served.tool.name, served]));
   const listed = tools.map((served) => served.tool);
   const { server } = new McpServer({ name: "nortfox", version: deps.version });
@@ -250,12 +278,21 @@ export function mountMcp(app: Hono<V1Env>, handlers: readonly Handler[], deps: M
     legacy: "stateless",
     maxRequestBodySize: BODY_LIMIT,
   });
+  const { publicOrigin } = deps.services;
+  const resource = new URL(resourceOf(publicOrigin));
   app.all(MCP_PATH, async (c) => {
-    const origin = c.req.raw.headers.get("origin");
+    const { headers } = c.req.raw;
+    const origin = headers.get("origin");
     if (origin !== null && !deps.allowedOrigins.has(origin)) {
       return problemResponse(originNotAllowed());
     }
+    if (!headers.has("authorization")) {
+      return problemResponse(mcpAuthenticationRequired(mcpChallenge(publicOrigin)));
+    }
     const principal = await deps.resolve(c.req.raw, "mcp");
-    return mcp.fetch(c.req.raw, { authInfo: new Caller(principal) });
+    if (principal === undefined) {
+      return problemResponse(mcpAuthenticationRequired(mcpChallenge(publicOrigin, "invalid_token")));
+    }
+    return mcp.fetch(c.req.raw, { authInfo: new Caller(principal, resource) });
   });
 }

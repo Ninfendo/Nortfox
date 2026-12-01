@@ -14,7 +14,7 @@ describe("REGISTRY", () => {
     expect(registryProblems(REGISTRY, Object.keys(PERMISSIONS))).toEqual([]);
   });
 
-  it("holds getHealth and getCompany, the browser's sign-in, the person's own operations, the companies, the catalogue, the users and their programs, the invitations and the API tokens", () => {
+  it("holds getHealth and getCompany, the browser's sign-in, the person's own operations, the companies, the catalogue, the users and their programs, the invitations, the API tokens, the MCP login's step and the consents", () => {
     expect(
       REGISTRY.map((entry) => {
         const { permission, assistant, writes, list, session, company, personalOutput } = entry["x-nortfox"];
@@ -162,6 +162,26 @@ describe("REGISTRY", () => {
       ["createApiToken", "POST /v1/api-tokens", "tokens:own", { assistant: false, writes: true, list: false, session: "only", company: "credential", personalOutput: [] }],
       ["listApiTokens", "GET /v1/api-tokens", "tokens:own", { assistant: false, writes: false, list: true, session: null, company: "credential", personalOutput: [] }],
       ["revokeApiToken", "DELETE /v1/api-tokens/{tokenId}", "tokens:own", { assistant: false, writes: true, list: false, session: null, company: "credential", personalOutput: [] }],
+      [
+        "getAuthorizationRequest",
+        "GET /v1/oauth/requests/{requestId}",
+        "signed-in",
+        { assistant: false, writes: false, list: false, session: "flow", company: "none", personalOutput: [] },
+      ],
+      [
+        "approveAuthorizationRequest",
+        "POST /v1/oauth/requests/{requestId}/approve",
+        "signed-in",
+        { assistant: false, writes: true, list: false, session: "flow", company: { input: "companyId" }, personalOutput: [] },
+      ],
+      [
+        "denyAuthorizationRequest",
+        "POST /v1/oauth/requests/{requestId}/deny",
+        "signed-in",
+        { assistant: false, writes: true, list: false, session: "flow", company: "none", personalOutput: [] },
+      ],
+      ["listConsents", "GET /v1/consents", "consents:own", { assistant: false, writes: false, list: true, session: null, company: "credential", personalOutput: [] }],
+      ["revokeConsent", "DELETE /v1/consents/{consentId}", "consents:own", { assistant: false, writes: true, list: false, session: null, company: "credential", personalOutput: [] }],
     ]);
   });
 
@@ -210,6 +230,14 @@ describe("REGISTRY", () => {
       createApiToken: "Makes an API token. It needs a browser session, so this tool refuses a call that comes with a token.",
       listApiTokens: "Lists the live API tokens of the company you work in: your own, or every one for a system administrator.",
       revokeApiToken: "Revokes an API token of the company you work in: your own, or any for a system administrator.",
+      getAuthorizationRequest:
+        "Reads an MCP client's authorization request. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
+      approveAuthorizationRequest:
+        "Approves an MCP client's authorization request. It serves the browser's sign-in, so this tool refuses every call: an MCP client can never approve its own consent.",
+      denyAuthorizationRequest:
+        "Denies an MCP client's authorization request. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
+      listConsents: "Lists the live consents of MCP clients in the company you work in: your own, or every one for a system administrator.",
+      revokeConsent: "Revokes a consent of an MCP client in the company you work in: your own, or any for a system administrator.",
     });
   });
 
@@ -278,6 +306,11 @@ describe("REGISTRY", () => {
       createApiToken: { scope: null, session: "only", secretOutput: ["/token"] },
       listApiTokens: { scope: "tokens", session: null, secretOutput: [] },
       revokeApiToken: { scope: "tokens", session: null, secretOutput: [] },
+      getAuthorizationRequest: { scope: null, session: "flow", secretOutput: [] },
+      approveAuthorizationRequest: { scope: null, session: "flow", secretOutput: ["/redirectTo"] },
+      denyAuthorizationRequest: { scope: null, session: "flow", secretOutput: ["/redirectTo"] },
+      listConsents: { scope: "tokens", session: null, secretOutput: [] },
+      revokeConsent: { scope: "tokens", session: null, secretOutput: [] },
     });
   });
 
@@ -297,12 +330,14 @@ describe("REGISTRY", () => {
     }
   });
 
-  it("uses every permission on the list, so none is dead: each is an operation's, or widens what tokens:own gives", () => {
+  it("uses every permission on the list, so none is dead: each is an operation's, or widens what tokens:own or consents:own gives", () => {
     const used = new Set(REGISTRY.map((entry) => entry["x-nortfox"].permission));
     // tokens:all needs no operation of its own: listApiTokens and revokeApiToken, which need tokens:own, reach every token of the company with it.
-    const widening = ["tokens:all"];
+    // consents:all likewise: listConsents and revokeConsent, which need consents:own, reach every consent of the company with it.
+    const widening = ["tokens:all", "consents:all"];
     expect(Object.keys(PERMISSIONS).filter((permission) => !used.has(permission))).toEqual(widening);
     expect(used).toContain("tokens:own");
+    expect(used).toContain("consents:own");
   });
 
   it("describes each permission in a sentence", () => {
@@ -317,6 +352,8 @@ describe("REGISTRY", () => {
         "Grant, narrow, move and remove the members' programs, and set their Rapporter and Register/Övrigt rights. A program administrator does it only for the programs they administer.",
       "tokens:own": "Make API tokens of your own in the company, in a browser session, and list and revoke them.",
       "tokens:all": "List and revoke every API token of the company, beside your own. No operation needs it by itself: it widens what tokens:own gives.",
+      "consents:own": "List and revoke the consents you gave MCP clients in the company.",
+      "consents:all": "List and revoke every consent of the company, beside your own. No operation needs it by itself: it widens what consents:own gives.",
     });
   });
 

@@ -20,6 +20,7 @@
     "db:test": "docker compose --file deploy/test-database/compose.yaml up --detach --wait",
     "db:test:stop": "docker compose --file deploy/test-database/compose.yaml down",
     "backup:test": "bash deploy/backup-test/pitr.sh",
+    "compose:test": "bash deploy/compose-test/run.sh",
     "openapi": "pnpm --filter @nortfox/server run openapi && pnpm --filter @nortfox/client run generate",
     "changeset": "changeset",
     "prepare": "git config core.hooksPath .githooks"
@@ -27,6 +28,8 @@
   "devDependencies": {
     "@changesets/cli": "catalog:",
     "@eslint/js": "catalog:",
+    "@modelcontextprotocol/client": "catalog:",
+    "@nortfox/client": "workspace:*",
     "@types/node": "catalog:",
     "@typescript/native": "catalog:",
     "@vitest/coverage-v8": "catalog:",

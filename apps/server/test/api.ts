@@ -7,7 +7,13 @@
 // src, so no build holds them and openapi.json never shows them.
 
 import { randomUUID } from "node:crypto";
-import { Client as McpClient, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import {
+  CLIENT_CAPABILITIES_META_KEY,
+  CLIENT_INFO_META_KEY,
+  Client as McpClient,
+  PROTOCOL_VERSION_META_KEY,
+  StreamableHTTPClientTransport,
+} from "@modelcontextprotocol/client";
 import { Money, PERMISSIONS, REGISTRY, SCOPES, defineListOperation, defineOperation, moneyToOre, oreToMoney, type AdminLevel, type Operation, type Scope } from "@nortfox/contract";
 import type { Client, QueryResult, QueryResultRow } from "pg";
 import { Pool } from "pg";
@@ -36,6 +42,9 @@ export const ALL_PERMISSIONS: readonly string[] = [...Object.keys(PERMISSIONS), 
 
 /** The version the test app reports. */
 export const TEST_VERSION = "0.0.0-test";
+
+/** The test app's public origin: the issuer of the MCP login, and the origin of its resource, /mcp. */
+export const TEST_PUBLIC_ORIGIN = "https://nortfox.example";
 
 /** A fixed key for the cursors of the test app. */
 export const CURSOR_KEY = new Uint8Array(32).fill(7);
@@ -238,9 +247,9 @@ export function testHandlers(controls: BookingControls = bookingControls(), vers
   return [...serverHandlers(version), testBookVoucherHandler(controls), testListAccountsHandler];
 }
 
-/** The services of a handler that a test calls directly: the passwords at the tests' small cost, the test install key, and no mail. */
+/** The services of a handler that a test calls directly: the passwords at the tests' small cost, the test install key, no mail, and the test's public origin. */
 export function testServices(): Services {
-  return { passwords: testPasswords(), installKey: TEST_INSTALL_KEY, mail: undefined };
+  return { passwords: testPasswords(), installKey: TEST_INSTALL_KEY, mail: undefined, publicOrigin: TEST_PUBLIC_ORIGIN };
 }
 
 /** The clock of the runner in a test that calls it directly. */
@@ -429,7 +438,28 @@ export function appPoolHolding(db: TestDatabase, max: number, statement: RegExp)
   return { pool, database: databaseOver(pool, (error) => errors.push(error)), errors, gate: held };
 }
 
-/** The test app: the test registry and handlers, the passwords at the tests' small cost, and the routes checked as startServer checks them. */
+/**
+ * A pool of the app whose statements `rewrite` changes before they reach the
+ * database, for a test that makes the database answer what it never does by
+ * itself, such as a function that gives nothing.
+ */
+export function appPoolRewriting(db: TestDatabase, max: number, rewrite: (text: string) => string): AppPool {
+  const pool = new Pool({ ...connectionConfig(urlOf("nortfox_app", db.name)), max });
+  pool.on("connect", (client) => {
+    const query = client.query.bind(client) as (text: unknown, values?: unknown) => Promise<unknown>;
+    Object.assign(client, {
+      query: (text: unknown, values?: unknown): Promise<unknown> => {
+        const changed = typeof text === "string" ? rewrite(text) : text;
+        // A statement that the test changed takes none of the old one's parameters.
+        return changed === text ? query(text, values) : query(changed);
+      },
+    });
+  });
+  const errors: Error[] = [];
+  return { pool, database: databaseOver(pool, (error) => errors.push(error)), errors };
+}
+
+/** The test app: the test registry and handlers, the passwords at the tests' small cost, the test public origin, and the routes checked as startServer checks them. */
 export function buildTestApp(options: Pick<AppOptions, "database" | "resolve"> & Partial<AppOptions>): ServerApp {
   const app = createApp({
     version: TEST_VERSION,
@@ -439,6 +469,7 @@ export function buildTestApp(options: Pick<AppOptions, "database" | "resolve"> &
     handlers: testHandlers(),
     permissions: ALL_PERMISSIONS,
     passwordHasher: testPasswords(),
+    publicOrigin: TEST_PUBLIC_ORIGIN,
     ...options,
   });
   assertV1Routes(app);
@@ -513,6 +544,73 @@ export async function mcpClient(
   );
   await client.connect(transport);
   return client;
+}
+
+/** The JSON-RPC requests that postMcp sends: a 2025 client's first request, and a 2026-07-28 client's list of tools, with that revision's envelope. */
+const MCP_MESSAGES = {
+  initialize: {
+    headers: {},
+    body: { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "nortfox-tests", version: "0.0.0" } } },
+  },
+  "tools/list": {
+    headers: { "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/list" },
+    body: {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/list",
+      params: {
+        _meta: {
+          [PROTOCOL_VERSION_META_KEY]: "2026-07-28",
+          [CLIENT_INFO_META_KEY]: { name: "nortfox-tests", version: "0.0.0" },
+          [CLIENT_CAPABILITIES_META_KEY]: {},
+        },
+      },
+    },
+  },
+} as const;
+
+/**
+ * Sends one JSON-RPC request to /mcp as it is, past the SDK's client, so a
+ * test reads the HTTP answer itself: its status and its headers. `headers`
+ * adds a credential, an Origin or a cookie.
+ */
+export function postMcp(app: ServerApp, message: keyof typeof MCP_MESSAGES, headers: Readonly<Record<string, string>> = {}): Promise<Response> {
+  const sent = MCP_MESSAGES[message];
+  return Promise.resolve(
+    app.hono.request(MCP_URL, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...sent.headers, ...headers },
+      body: JSON.stringify(sent.body),
+    }),
+  );
+}
+
+/**
+ * Sends a tool call to /mcp as it is, past the SDK's client, in the form of
+ * the era: a 2025 call as that era's stateless fallback takes it, and a
+ * 2026-07-28 call with that revision's envelope. `headers` adds a
+ * credential or a cookie.
+ */
+export function postToolCall(app: ServerApp, era: McpEra, name: string, args: Readonly<Record<string, unknown>>, headers: Readonly<Record<string, string>> = {}): Promise<Response> {
+  const envelope = {
+    _meta: {
+      [PROTOCOL_VERSION_META_KEY]: "2026-07-28",
+      [CLIENT_INFO_META_KEY]: { name: "nortfox-tests", version: "0.0.0" },
+      [CLIENT_CAPABILITIES_META_KEY]: {},
+    },
+  };
+  return Promise.resolve(
+    app.hono.request(MCP_URL, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        ...(era === "2025" ? { "mcp-protocol-version": "2025-06-18" } : { "mcp-protocol-version": era, "mcp-method": "tools/call", "mcp-name": name }),
+        ...headers,
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args, ...(era === "2025" ? {} : envelope) } }),
+    }),
+  );
 }
 
 /** A tool's answer: whether it is a refusal, and its structured content. */

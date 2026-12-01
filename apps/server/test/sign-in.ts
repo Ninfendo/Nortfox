@@ -16,8 +16,7 @@ import { buildTestApp, gate, testPasswords, TEST_INSTALL_KEY, TEST_NOW, type Gat
 import type { TestDatabase } from "./database.ts";
 import { addIdentity, addPassword, someEmail } from "./identities.ts";
 import { FakeMailSink, testMail } from "./mail.ts";
-import { expectNoSecretsAtRest, expectNoTokensButChallenges, type SecretsInClear } from "./secrets.ts";
-import type { ContextResolver } from "../src/api/context.ts";
+import { expectNoSecretsAtRest, expectNoTokensButChallenges, keepVerifiersOf, type SecretsInClear } from "./secrets.ts";
 import type { AppOptions, ServerApp } from "../src/app.ts";
 import { credentialResolver } from "../src/auth/resolver.ts";
 import { seal } from "../src/auth/secret-box.ts";
@@ -75,30 +74,15 @@ export interface SignInAppOptions {
   readonly options?: Partial<AppOptions>;
   /** The install's mail: a fake sink of its own by default, or none set up. */
   readonly mail?: "none";
-  /** "on": /mcp takes a session's token as a bearer token, and gives its principal (sessionsOnMcp). */
-  readonly mcpSessions?: "on";
-}
-
-/**
- * The resolver of `resolve` on /v1, and on /mcp too, for the tests that send
- * one principal through both surfaces, until MCP's OAuth comes in a later
- * part of slice 2c: on /mcp, a bearer token that is a session's token gives
- * that session's principal, as `resolve` gives it on /v1 for the session
- * cookie. The server's own resolver never reads a session on /mcp, and the
- * part that brings MCP's tokens replaces this with real ones.
- */
-export function sessionsOnMcp(resolve: ContextResolver): ContextResolver {
-  return (request, surface) => {
-    if (surface === "rest") {
-      return resolve(request, surface);
-    }
-    const token = /^Bearer (\S+)$/.exec(request.headers.get("authorization") ?? "")?.[1];
-    return token === undefined ? Promise.resolve(undefined) : resolve(new Request(request.url, { headers: cookieHeader({ session: token }) }), "rest");
-  };
 }
 
 /** Every sign-in app that the test file made, for the secret scan at its end. */
 const made: SignInApp[] = [];
+
+/** Every sign-in app that the test file made, for a scan of its own (test/oauth.ts). */
+export function signInApps(): readonly SignInApp[] {
+  return made;
+}
 
 /** Fails on a token in an answer or a report of any sign-in app that the test file made, but a login challenge where loginWithPassword gives it. */
 export function expectNoTokensFromSignInApps(): void {
@@ -175,10 +159,9 @@ export function signInApp(database: Database, options: SignInAppOptions = {}): S
   const bodies: string[] = [];
   const sent: SignInApp["sent"] = { passwords: [], codes: [] };
   const mail = new FakeMailSink();
-  const sessions = credentialResolver({ database, now: clock.now });
   const app = buildTestApp({
     database,
-    resolve: options.mcpSessions === "on" ? sessionsOnMcp(sessions) : sessions,
+    resolve: credentialResolver({ database, now: clock.now }),
     now: clock.now,
     allowedOrigins: [TEST_ORIGIN],
     passwordHasher: options.passwords ?? testPasswords(),
@@ -195,6 +178,7 @@ export function signInApp(database: Database, options: SignInAppOptions = {}): S
     sent,
     async send(path, init, bindings) {
       keepSecrets(init.body, sent);
+      keepVerifiersOf(init.body);
       const response = await app.hono.request(path, init, bindings);
       // The answer keeps its own body: the scan reads a copy.
       bodies.push(await response.clone().text());
@@ -282,6 +266,8 @@ export function wrongCodeOf(identity: TestIdentity, at: Date): string {
 export interface Cookies {
   readonly session?: string;
   readonly device?: string;
+  /** The login cookie, which binds an authorization request of the MCP login to the browser that started it. */
+  readonly login?: string;
 }
 
 /** The Cookie header of the browser's cookies. */
@@ -289,6 +275,7 @@ export function cookieHeader(cookies: Cookies): Record<string, string> {
   const parts = [
     ...(cookies.session === undefined ? [] : [`__Host-nortfox-session=${cookies.session}`]),
     ...(cookies.device === undefined ? [] : [`__Host-nortfox-device=${cookies.device}`]),
+    ...(cookies.login === undefined ? [] : [`__Host-nortfox-login=${cookies.login}`]),
   ];
   return parts.length === 0 ? {} : { cookie: parts.join("; ") };
 }
@@ -480,14 +467,18 @@ export function getAs(app: SignInApp, session: string, path: string, browser: Om
   return sendAsBrowser(app, "GET", path, { ...browser, cookies: { session } });
 }
 
-/** Sends a write with a body and an idempotency key, with the browser's session cookie, as the web app does. */
+/**
+ * Sends a write with a body and an idempotency key, with the browser's
+ * session cookie, as the web app does, and with its login cookie when the
+ * test gives one.
+ */
 export function writeAs(
   app: SignInApp,
   session: string,
   method: "POST" | "PATCH" | "PUT" | "DELETE",
   path: string,
   body: unknown,
-  options: { readonly key?: string; readonly ipAddress?: string } = {},
+  options: { readonly key?: string; readonly ipAddress?: string; readonly login?: string } = {},
 ): Promise<Response> {
   return app.send(
     path,
@@ -497,7 +488,7 @@ export function writeAs(
         origin: TEST_ORIGIN,
         "content-type": "application/json",
         "idempotency-key": options.key ?? randomUUID(),
-        ...cookieHeader({ session }),
+        ...cookieHeader({ session, ...(options.login === undefined ? {} : { login: options.login }) }),
       },
       body: JSON.stringify(body),
     },

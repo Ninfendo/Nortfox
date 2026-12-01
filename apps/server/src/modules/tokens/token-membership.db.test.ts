@@ -11,15 +11,19 @@
 // entry in the behandlingshistorik names the same actor, and the token
 // leaves the live list. The binding holds by itself where no revoke ran. A
 // deactivation stops it too, and keeps it: after a reactivation it works
-// again, with the same rights. The people and the company are made up.
+// again, with the same rights. An MCP client's consent is bound to its
+// membership the same way, and a removal, a leave and a disconnect revoke
+// it, so its tokens stay refused when the same person comes back. The
+// people, the company and the clients are made up.
 
 import type { Me } from "@nortfox/contract";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { appPool, type AppPool } from "../../../test/api.ts";
+import { appPool, bearer, callTool, mcpClient, postMcp, type AppPool } from "../../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { asMember } from "../../../test/memberships.ts";
-import { expectNoSecretsAtRestFromSignInApps, expectNoTokensFromSignInApps, getAs, jsonOf, signInApp, testClock, type SignInApp } from "../../../test/sign-in.ts";
+import { expectNoTokensButIssuedFromSignInApps, mcpLogin, refresh } from "../../../test/oauth.ts";
+import { expectNoSecretsAtRestFromSignInApps, getAs, jsonOf, signInApp, testClock, type SignInApp } from "../../../test/sign-in.ts";
 import { asToken, makeApiToken } from "../../../test/tokens.ts";
 import { apiCompany, calls, invite, joinWith, newMember, sessionIn, type ApiCompany, type TestMember } from "../../../test/users.ts";
 
@@ -150,8 +154,61 @@ describe("a token and its membership", () => {
     expect(await jsonOf<Me>(await asToken(server, token, "GET", "/v1/me"))).toEqual(before);
   });
 
-  it("leaves no token in an answer and no secret at rest", async () => {
-    expectNoTokensFromSignInApps();
+  /** Whether the MCP access token `token` names an actor on /mcp: 200 for one, 401 for none. */
+  async function mcpRefused(token: string): Promise<boolean> {
+    const answer = await postMcp(server.app, "tools/list", bearer(token));
+    expect([200, 401]).toContain(answer.status);
+    return answer.status === 401;
+  }
+
+  /** That the consent of the MCP client `clientId` is revoked, by `by`: its row names who, and one entry consent-revoked names the same actor. */
+  async function expectConsentRevokedBy(clientId: string, by: string): Promise<void> {
+    const row = await superuser.query<{ id: string; revoked: boolean; revoked_by: string }>(
+      `SELECT k.id, k.revoked_at IS NOT NULL AS revoked, k.revoked_by FROM access.consents AS k
+       JOIN access.oauth_clients AS c ON c.id = k.oauth_client_id WHERE c.client_id = $1`,
+      [clientId],
+    );
+    expect(row.rows).toEqual([{ id: expect.any(String) as unknown, revoked: true, revoked_by: by }]);
+    const entries = await superuser.query(
+      `SELECT h.actor_id FROM access.events AS e
+       JOIN audit.history AS h ON h.table_name = 'access.events' AND h.row_id = e.id AND h.operation = 'INSERT'
+       WHERE e.company_id = $1 AND e.heading = 'consent-revoked' AND e.details ->> 'consentId' = $2`,
+      [company.id, row.rows[0]?.id],
+    );
+    expect(entries.rows).toEqual([{ actor_id: by }]);
+  }
+
+  it("a removal, a leave and a disconnect revoke the member's consents, so their MCP tokens stay refused when the same person comes back", async () => {
+    // A removal, by the system administrator; the person joins again with a new membership.
+    const removed = await newMember(server, { app, owner }, company);
+    const removedLogin = await mcpLogin(server, await sessionIn(server, removed.person, company.id), company.id);
+    expect(await mcpRefused(removedLogin.tokens.access_token)).toBe(false);
+    expect((await calls.removeUser(server, company.session, removed.id)).status).toBe(204);
+    expect(await mcpRefused(removedLogin.tokens.access_token)).toBe(true);
+    await expectConsentRevokedBy(removedLogin.clientId, company.creator.id);
+    await joinWith(server, removed.person, (await invite(server, company.session, removed.person.email)).token);
+    expect(await mcpRefused(removedLogin.tokens.access_token)).toBe(true);
+    // A leave, through the MCP token itself.
+    const leaving = await newMember(server, { app, owner }, company);
+    const leavingLogin = await mcpLogin(server, await sessionIn(server, leaving.person, company.id), company.id);
+    const client = await mcpClient(server.app, { token: leavingLogin.tokens.access_token });
+    expect(await callTool(client, "leaveCompany", { companyId: company.id, idempotencyKey: "leave-through-mcp" })).toEqual({ isError: false, structured: {} });
+    await client.close();
+    expect(await mcpRefused(leavingLogin.tokens.access_token)).toBe(true);
+    await expectConsentRevokedBy(leavingLogin.clientId, leaving.person.id);
+    // A disconnect, which invites the same membership again: the same person accepts it, and the token stays refused.
+    const disconnected = await newMember(server, { app, owner }, company);
+    const disconnectedLogin = await mcpLogin(server, await sessionIn(server, disconnected.person, company.id), company.id);
+    expect((await calls.disconnectUserIdentity(server, company.session, disconnected.id)).status).toBe(200);
+    expect(await mcpRefused(disconnectedLogin.tokens.access_token)).toBe(true);
+    await expectConsentRevokedBy(disconnectedLogin.clientId, company.creator.id);
+    expect(await joinWith(server, disconnected.person, server.mail.invitationTokenTo(disconnected.person.email))).toBe(disconnected.id);
+    expect(await mcpRefused(disconnectedLogin.tokens.access_token)).toBe(true);
+    expect((await refresh(server, disconnectedLogin.clientId, disconnectedLogin.tokens.refresh_token ?? "")).status).toBe(400);
+  });
+
+  it("leaves no token in an answer but those the MCP login gave, and no secret at rest", async () => {
+    expectNoTokensButIssuedFromSignInApps();
     await expectNoSecretsAtRestFromSignInApps(db);
   });
 });

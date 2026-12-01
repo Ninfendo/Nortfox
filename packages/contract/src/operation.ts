@@ -37,6 +37,8 @@ export const PERMISSIONS = {
     "Grant, narrow, move and remove the members' programs, and set their Rapporter and Register/Övrigt rights. A program administrator does it only for the programs they administer.",
   "tokens:own": "Make API tokens of your own in the company, in a browser session, and list and revoke them.",
   "tokens:all": "List and revoke every API token of the company, beside your own. No operation needs it by itself: it widens what tokens:own gives.",
+  "consents:own": "List and revoke the consents you gave MCP clients in the company.",
+  "consents:all": "List and revoke every consent of the company, beside your own. No operation needs it by itself: it widens what consents:own gives.",
 } as const;
 
 export type Permission = keyof typeof PERMISSIONS;
@@ -255,7 +257,7 @@ const REFUSALS = {
   413: "The body is larger than 1 MiB.",
   415: "The body is not application/json.",
   422: "A rule refused the request, or a write's idempotency key belongs to another request.",
-  429: "Too many attempts: wait the seconds that Retry-After gives before the next one.",
+  429: "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
   500: "The server failed. The answer holds no detail of the error.",
   503: "The server checks as many passwords as it can at once: send the request again after the seconds that Retry-After gives.",
 } as const;

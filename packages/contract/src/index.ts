@@ -137,6 +137,8 @@ export {
 export { Session, getSession, selectCompany } from "./operations/session.ts";
 export { Health, getHealth } from "./operations/status.ts";
 export { ApiToken, NewApiToken, ScopeKey, createApiToken, listApiTokens, revokeApiToken } from "./operations/tokens.ts";
+export { AuthorizationRedirect, AuthorizationRequest, approveAuthorizationRequest, denyAuthorizationRequest, getAuthorizationRequest } from "./operations/oauth.ts";
+export { Consent, OAuthClient, listConsents, revokeConsent } from "./operations/consents.ts";
 export { Cursor, LIMIT, Limit, effectiveLimit, pageOf } from "./paging.ts";
 export {
   PASSWORD_MAX_LENGTH,

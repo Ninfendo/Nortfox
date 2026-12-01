@@ -1,11 +1,13 @@
 # Running NortFox yourself
 
-One Docker Compose file runs an install ([decision 7](../docs/decisions/0007-self-hosting-and-backups.md)). Today it runs PostgreSQL with pgBackRest and the one-shot migrate step. The server image holds the server too, but this file starts it only in a later part of slice 2c, with Caddy in front of it.
+One Docker Compose file runs an install ([decision 7](../docs/decisions/0007-self-hosting-and-backups.md)): PostgreSQL with pgBackRest, the one-shot migrate step, the server, and Caddy in front of it.
 
 | Service | What it does |
 | --- | --- |
 | `postgres` | PostgreSQL 18 with pgBackRest, built from `postgres/Dockerfile`. It archives every WAL segment to two backup repositories: a local one and an off-site one. |
 | `migrate` | Built from `server/Dockerfile`. It applies `db/migrations` as the owner role, `nortfox_owner`, once PostgreSQL is healthy, and then stops. It never restarts. |
+| `server` | Built from `server/Dockerfile`. The API under `/v1`, the OAuth endpoints under `/v1/oauth` and MCP at `/mcp`, as the app role, `nortfox_app`, once the migrate step has finished. It publishes no port: only Caddy reaches it, on the stack's own network. |
+| `caddy` | The official Caddy image, pinned by its digest. HTTPS for the install's host name, with a certificate it gets itself. It passes the server's paths to the server, serves the web app's files for every other path, and sets the browser headers on every answer over HTTPS (Caddy, below). It is the only service that publishes a port. |
 
 You need Docker with Compose v2, and this repository. Run every command below from the `deploy` folder. Compose then reads `compose.yaml`, your `.env` and, if you add one, your `compose.override.yaml`.
 
@@ -13,13 +15,14 @@ You need Docker with Compose v2, and this repository. Run every command below fr
 
 ### The secrets
 
-Make the folder `deploy/secrets` with four files. Git ignores the folder.
+Make the folder `deploy/secrets` with five files. Git ignores the folder.
 
 | File | What it holds |
 | --- | --- |
 | `postgres-password` | The password of the superuser `postgres`. Only the first start and the operator use it. |
 | `owner-password` | The password of `nortfox_owner`: the migrations, and later the restore tool. |
-| `app-password` | The password of `nortfox_app`: the server, which this file runs from slice 2c on. |
+| `app-password` | The password of `nortfox_app`: the server. |
+| `install-key` | The server's install secret: its key id and the secret (The install secret, below). |
 | `repo2.conf` | The off-site repository's options, in pgBackRest's own form (below). |
 
 For example:
@@ -29,14 +32,13 @@ mkdir -m 0700 secrets
 for name in postgres-password owner-password app-password; do
   openssl rand -hex 32 > "secrets/$name"
 done
+{ echo 1; openssl rand -hex 32; } > secrets/install-key
 chmod 0644 secrets/*
 ```
 
 Each password is the whole file, without one line break at its end. The files must be readable inside the containers, which run as other users than you, so give them mode 0644. The folder's mode 0700 keeps the other users of the host out.
 
-The first start sets the passwords. Changing a file later changes no password.
-
-The server's install secret goes in this folder too, as `install-key`, before the server's first start (The install secret, below). This compose file does not read it yet.
+The first start sets the passwords. Changing a file later changes no password. The server's first start stores the check value of the install secret, and each later start refuses another secret (The install secret, below).
 
 ### The off-site repository
 
@@ -73,6 +75,26 @@ services:
 
 `secrets/repo2.conf` must be there even when the type needs no other option. It may then hold only the line `[global]`.
 
+### The site
+
+Set the install's host name and its origin in `deploy/.env` too:
+
+```sh
+NORTFOX_SITE_ADDRESS=nortfox.example
+NORTFOX_PUBLIC_ORIGIN=https://nortfox.example
+```
+
+| Variable | What it holds |
+| --- | --- |
+| `NORTFOX_SITE_ADDRESS` | The host name people open NortFox at, which Caddy serves, such as `nortfox.example`. Required. |
+| `NORTFOX_PUBLIC_ORIGIN` | The same host as an origin: `https://` and the host, with the port when it is not 443, such as `https://nortfox.example`. It is the server's own setting (The server's settings, below). Required. |
+| `NORTFOX_HTTPS_PORT` | The host's port for HTTPS. By default 443. |
+| `NORTFOX_HTTP_PORT` | The host's port for HTTP. By default 80. Caddy answers on it with a redirect to HTTPS on port 443, and a certificate authority may check the name on it. With another HTTPS port, that redirect misses it. |
+
+For a public name, Caddy gets the certificate by itself, from a public certificate authority over ACME: the name's DNS record must point at the host, and ports 80 and 443 must reach Caddy from the internet. For `localhost`, Caddy issues the certificate from a certificate authority of its own, which no browser trusts until you add its root certificate, `/data/caddy/pki/authorities/local/root.crt` in the container. The certificates, their keys and that authority are on the volume `caddy-data`.
+
+An install that ran before the compose file held the server and Caddy needs `secrets/install-key`, `NORTFOX_SITE_ADDRESS` and `NORTFOX_PUBLIC_ORIGIN` before its next `docker compose up`: the stack does not start without them. Its next start also starts the server and Caddy, and Caddy takes the host's ports 443 and 80 by default.
+
 ## Start
 
 ```sh
@@ -80,7 +102,9 @@ docker compose up --detach
 docker compose ps --all
 ```
 
-On the first start, PostgreSQL makes the roles from `db/roles.sql`. It closes the cluster's other databases, `postgres` and `template1`, with `db/database.sql` and `db/other-databases.sql`, so that no role of ours connects to them. It sets the passwords, makes the database `nortfox`, owned by `nortfox_owner`, and runs `db/database.sql` in it, so that no role of ours can make a large object, write a message in the WAL or read the locks that other backends hold (`pg_locks`) there. Then it checks its archive settings, checks that an off-site folder is a mount, makes the pgBackRest stanza `nortfox` in both repositories, and has pgBackRest prove that a WAL segment reaches both. It writes the file `nortfox-first-backups-pending` on the volume `data`, outside the data folder, and the file `nortfox-first-start-done` in the data folder. Then it takes the first full backup to each repository, while the database is still empty, so the WAL archive has a backup to replay onto from the first start on. If a backup fails, it removes `nortfox-first-start-done` again. Once both backups are taken, it removes `nortfox-first-backups-pending`. The service is healthy only when `nortfox-first-start-done` is there, `nortfox-first-backups-pending` is not, and PostgreSQL answers over TCP. Only then does the migrate step run. `docker compose ps --all` shows the migrate step as exited with code 0. `nortfox-first-start-done` is part of the data, so a full backup holds it and a restore brings it back. No backup holds `nortfox-first-backups-pending`.
+On the first start, PostgreSQL makes the roles from `db/roles.sql`. It closes the cluster's other databases, `postgres` and `template1`, with `db/database.sql` and `db/other-databases.sql`, so that no role of ours connects to them. It sets the passwords, makes the database `nortfox`, owned by `nortfox_owner`, and runs `db/database.sql` in it, so that no role of ours can make a large object, write a message in the WAL or read the locks that other backends hold (`pg_locks`) there. Then it checks its archive settings, checks that an off-site folder is a mount, makes the pgBackRest stanza `nortfox` in both repositories, and has pgBackRest prove that a WAL segment reaches both. It writes the file `nortfox-first-backups-pending` on the volume `data`, outside the data folder, and the file `nortfox-first-start-done` in the data folder. Then it takes the first full backup to each repository, while the database is still empty, so the WAL archive has a backup to replay onto from the first start on. If a backup fails, it removes `nortfox-first-start-done` again. Once both backups are taken, it removes `nortfox-first-backups-pending`. The service is healthy only when `nortfox-first-start-done` is there, `nortfox-first-backups-pending` is not, and PostgreSQL answers over TCP. Only then does the migrate step run. `nortfox-first-start-done` is part of the data, so a full backup holds it and a restore brings it back. No backup holds `nortfox-first-backups-pending`.
+
+Once the migrate step has finished, the server starts. It checks the install secret (The install secret, below), then answers, and is healthy once it answers `/v1/health`. Then Caddy starts and gets its certificate. `docker compose up --detach` returns once Caddy has started. `docker compose ps --all` shows the migrate step as exited with code 0, the server as healthy, and Caddy as running. Then make the first identity (The first identity, below).
 
 If the first start fails, `docker compose logs postgres` says why. A wrong off-site repository is the most likely cause. Docker then starts PostgreSQL again, and the image skips its setup, because the data folder is no longer empty. But `nortfox-first-start-done` is missing, so the service never becomes healthy, the migrate step never runs, and `docker compose up` waits and then stops with an error. A first start that stops during its first full backups, for example when the host loses power or Docker kills the container, does not finish either: `nortfox-first-backups-pending` is still there, and the service never becomes healthy. Fix the cause, then remove the half-made data and start again:
 
@@ -98,17 +122,18 @@ Never empty a path that holds another install's backups.
 
 ## The server's settings
 
-This compose file does not run the server yet. It comes in a later part of slice 2c, with Caddy in front of it. Until then, whoever runs the server image, or `pnpm --filter @nortfox/server dev`, gives it these settings. The server does not start without each of them, and says which one is missing or wrong.
+The compose file gives the server these settings: the database's as `nortfox_app`, the install secret from `secrets/install-key`, `NORTFOX_PUBLIC_ORIGIN` and the mail settings from `deploy/.env`, and `NORTFOX_TRUST_PROXY` 1, since Caddy stands in front of it. Whoever runs the server image another way, or `pnpm --filter @nortfox/server dev`, gives it the settings below. The server does not start without each of them, and says which one is missing or wrong.
 
 | Setting | What it holds |
 | --- | --- |
 | `NORTFOX_DATABASE_URL` | The database's address as `nortfox_app`, with no password, such as `postgres://nortfox_app@postgres:5432/nortfox`. |
 | `NORTFOX_DATABASE_PASSWORD_FILE` | The file that holds `nortfox_app`'s password, such as `secrets/app-password`. |
-| `NORTFOX_PUBLIC_ORIGIN` | The origin people open NortFox at, such as `https://nortfox.example`, with no path. It is the one browser origin that `/v1` and `/mcp` allow ([docs/api.md](../docs/api.md)). NortFox's cookies are `Secure`, which a browser keeps only over https, so the origin is https, or http on `localhost`, `127.0.0.1` or `[::1]` while you develop. |
+| `NORTFOX_PUBLIC_ORIGIN` | The origin people open NortFox at, such as `https://nortfox.example`, with no path. It is the one browser origin that `/v1` and `/mcp` allow, and the issuer of the MCP clients' login ([docs/api.md](../docs/api.md)). NortFox's cookies are `Secure`, which a browser keeps only over https, so the origin is https, or http on `localhost`, `127.0.0.1` or `[::1]` while you develop. |
 | `NORTFOX_SECRET_KEY_FILE` | The file of the install secret (below). |
+| `NORTFOX_TRUST_PROXY` | `1` when a proxy that adds `X-Forwarded-For`, such as Caddy, stands in front of the server, and `0` or unset when none does. With `1`, the server reads each request's address from the proxy's hop of that header, the last one, for the limit of each address and for a sign-in's entries ([docs/api.md](../docs/api.md)). Set it only when every request comes through the proxy: a client that reaches the server itself could write the header as it likes. Any other value stops the server at start. |
 | `PORT` | The port the server listens on. By default 4100. |
 
-The server connects to the database at start, for the key check below. The mail settings (below) are the one group that may be left out.
+The server connects to the database at start, for the key check below. `NORTFOX_TRUST_PROXY` and `PORT` may be left out, and so may the mail settings (below), as a group.
 
 ### The install secret
 
@@ -121,11 +146,17 @@ chmod 0644 secrets/install-key
 
 **The key check.** The first start stores, in `access.install_keys`, a fixed text sealed under the key, with its key id. Each later start opens it with its own key, and refuses to start when it cannot: "The install secret does not open the check value that this install stored for key id 1 at its first start." A start with another key id refuses too: "The install secret has key id 2, but this install stored the check value of key id 1 at its first start." So a key that was made again by mistake, with the same key id or another, stops the server before it writes anything that the old key cannot read. Start the server with the first key again. The server cannot change its install secret yet.
 
-**Keep a copy of the file**, apart from the database and its backups: a backup of the database holds the sealed TOTP secrets, and the key must not be beside them. Without the key, the sealed secrets cannot be opened, and every person needs a new TOTP device.
+**Keep a copy of the file off the host**, apart from the database and its backups, for example in a password manager: a backup of the database holds the sealed TOTP secrets, and the key must not be beside them. So never put it in a pgBackRest repository, the off-site one, repo2, included, nor in their bucket or their folder. Without the key, the sealed secrets cannot be opened, the server refuses to start on a restored database, and every person needs a new TOTP device. A restore brings the check value back with the data, so the restored install needs the same key.
 
 ### The first identity
 
-An empty install has no identity, so nobody can sign in. The setup command makes the link that makes the first one. Run it with the server's database settings and `NORTFOX_PUBLIC_ORIGIN`, from the server image or, while you develop, from the repository:
+An empty install has no identity, so nobody can sign in. The setup command makes the link that makes the first one. In the stack, run it in the server's container, which has the server's settings:
+
+```sh
+docker compose exec server node apps/server/dist/setup-main.js
+```
+
+Elsewhere, run it with the server's database settings and `NORTFOX_PUBLIC_ORIGIN`, from the server image or, while you develop, from the repository:
 
 ```sh
 node apps/server/dist/setup-main.js
@@ -153,6 +184,52 @@ The server sends the invitations by mail, through the install's SMTP server. Set
 | `NORTFOX_MAIL_FROM` | The sender of every mail, as `nortfox@mail.example` or as `NortFox <nortfox@mail.example>`: one mailbox, whose address the API would take, with a name on one line. Put a name with a comma, a colon or a semicolon in double quotes, as `"NortFox, Testbolaget AB" <nortfox@mail.example>`. A value that a mail program reads as two addresses, as a group, or with a quote that is not closed, stops the server at start. |
 
 With none of them set, the install has no mail: `inviteUser`, `resendInvitation` and `disconnectUserIdentity` then refuse with 422 `mail-not-configured`, and change nothing ([docs/api.md](../docs/api.md), The invitations). The server sends a mail inside the request, and waits at most 10 seconds to connect and for the mail server's greeting, and 30 seconds for each answer. A mail that the mail server refuses makes the request fail, and it changes nothing. A mail's link starts with `NORTFOX_PUBLIC_ORIGIN`: the invitation's page, `/invitations/<token>`, which the web app serves. Keep the password's file as you keep the other secrets.
+
+In the stack, set `NORTFOX_SMTP_URL` and `NORTFOX_MAIL_FROM` in `deploy/.env`. The password's file must be inside the server's container: put it in `secrets/smtp-password`, give it to the server in `deploy/compose.override.yaml`, and set `NORTFOX_SMTP_PASSWORD_FILE=/run/secrets/smtp-password` in `deploy/.env`:
+
+```yaml
+services:
+  server:
+    secrets:
+      - app-password
+      - install-key
+      - smtp-password
+
+secrets:
+  smtp-password:
+    file: ./secrets/smtp-password
+```
+
+## Caddy
+
+Caddy serves one site, the host name in `NORTFOX_SITE_ADDRESS`, over HTTPS (`caddy/Caddyfile`). It passes exactly these paths to the server, on its port 4100 in the stack, as the request names them: in these letters, with any query, and with no dot segment (`.` or `..`, also escaped as `%2e`):
+
+| Paths | What the server serves there |
+| --- | --- |
+| `/v1`, `/v1/*` | The API, with the OAuth endpoints of the MCP login under `/v1/oauth` ([docs/api.md](../docs/api.md)). |
+| `/mcp` | MCP. |
+| `/openapi.json` | The API's description. |
+| `/.well-known/oauth-protected-resource`, `/.well-known/oauth-protected-resource/*` | The metadata of `/mcp` as a protected resource (RFC 9728), where an MCP client's discovery starts ([decision 8](../docs/decisions/0008-authentication.md)). |
+| `/.well-known/oauth-authorization-server`, `/.well-known/oauth-authorization-server/*` | The metadata of the install's authorization server (RFC 8414). |
+| `/.well-known/openid-configuration` | The same metadata, for the clients that ask there first. |
+
+Every other path gets the web app's files, from `caddy/web`, and a path that is no file gets its page, `index.html`, as a single-page app is served: `/MCP`, `/V1/health`, `//v1/health`, `/v1%2fhealth` and `/v1/../mcp` too. So a client that asks for one of the server's paths never gets the page in its place, and no other path reaches the server. Caddy matches the request's URI as it passes it on, with an expression, since its path matcher ignores letter case and cleans the path before it compares, while the server gets the path as it came. Until the web app comes, the page only says that NortFox runs.
+
+Every answer over HTTPS carries these headers: the server's, the page's, and an error that Caddy writes itself, such as a 502 while the server restarts or a 405 for a method that a page does not take. Caddy sets them before it hands a request on. The server sets none of them:
+
+| Header | Value | Why |
+| --- | --- | --- |
+| `Strict-Transport-Security` | `max-age=31536000` | A browser uses HTTPS alone for the host for a year. |
+| `Content-Security-Policy` | `frame-ancestors 'none'` | No site may show a page in a frame, so the consent page of the MCP login cannot be framed (RFC 9700, 4.16). |
+| `X-Frame-Options` | `DENY` | The same, for browsers that do not read the policy. |
+| `Referrer-Policy` | `no-referrer` | No link sends a `Referer`, which would take a token in a path, such as a setup link, an invitation or an authorization request, to another site. |
+| `X-Content-Type-Options` | `nosniff` | A browser takes each answer as the type it names. |
+
+The HTTP port, `NORTFOX_HTTP_PORT`, answers only with Caddy's own redirect to HTTPS, 308, which carries none of them: `Strict-Transport-Security` must never go over plain HTTP (RFC 6797, 7.2), and a redirect has no page to frame or sniff. The browser gets them with the HTTPS answer it goes to.
+
+Caddy writes `X-Forwarded-For` itself, with the address of the client it serves, so a client cannot choose the address that the server reads for its limits and its entries. Its log, JSON on the container's output, replaces every NortFox token in a request's URI with `REDACTED`: a setup link, an invitation and an authorization request travel in a path, and Caddy logs the URI of a request that it cannot pass to the server. It keeps no address of the client either: it drops the connection's address, the client's and any `X-Forwarded-For` that the client or a proxy before Caddy sent. A client's address is personal data, which NortFox keeps only in a sign-in's entries. It redacts the `Cookie` and `Authorization` headers by itself. It serves HTTP/1.1 and HTTP/2 over TCP: the compose file publishes no UDP port for HTTP/3. It never touches a trust store of the host. `scripts/guards/deploy.ts` pins the global options, the site, the server's paths and the five headers.
+
+The stack's network has IPv6 as well as IPv4 (`networks` in `compose.yaml`), so Docker hands a client that comes over IPv6 to Caddy with its own address. On a network of IPv4 alone, Docker's userland proxy carries such a client, and Caddy sees the network's gateway in its place: every IPv6 client would share one limit, and each of their sign-ins would record the gateway's address. Docker gives the network a subnet of its own, so the host needs Docker 27 or later, with `ip6tables` on, which is its default. The guard pins it.
 
 ## The backup settings
 
@@ -224,9 +301,28 @@ PostgreSQL replays the archived WAL up to that moment, then opens the database f
 pnpm backup:test
 ```
 
-It runs `backup-test/pitr.sh`. The test builds and starts this compose file under a project of its own, `nortfox-backup-test`, or the name in `NORTFOX_BACKUP_PROJECT`, such as `nortfox_probe_<something>` to run it beside another stack, with made-up secrets and a second local volume in place of the off-site repository. The name must be a compose project name, lower-case letters, digits, `-` and `_`, starting with a letter or a digit, or the test stops before it starts anything. Give a run beside another stack a name that no other stack uses: the test takes down the project's containers and volumes. It first checks that a first start that does not finish never becomes healthy: one whose off-site repository cannot be written, one whose off-site folder is no mount, and one killed during its first full backups. Then it checks the archive settings, the log settings, the migrate step, that each of `ledger`, `audit`, `meta` and `access` holds tables, the owner of each of those schemas and of every table, index and sequence in them, that our roles, a reader among them, connect to the database `nortfox` only, that none of them can make a large object, write a message in the WAL or read `pg_locks` in any database, that the first start took a full backup to each repository, and both repositories on the running stack. Then it writes, notes the time, and writes again, each time a company with its owner, and restores to that time from `repo1` and again from `repo2`, each from its own repository alone. Each restore must give the first write, with its owner, and not the second. The stack publishes no port. The test removes its containers and volumes when it ends. It needs bash and Docker. CI runs it in the job `backup`.
+It runs `backup-test/pitr.sh`. The test builds and starts PostgreSQL and the migrate step of this compose file, never the server or Caddy, under a project of its own, `nortfox-backup-test`, or the name in `NORTFOX_BACKUP_PROJECT`, such as `nortfox_probe_<something>` to run it beside another stack, with made-up secrets and a second local volume in place of the off-site repository. The name must be a compose project name, lower-case letters, digits, `-` and `_`, starting with a letter or a digit, or the test stops before it starts anything. Give a run beside another stack a name that no other stack uses: the test takes down the project's containers and volumes. It first checks that a first start that does not finish never becomes healthy: one whose off-site repository cannot be written, one whose off-site folder is no mount, and one killed during its first full backups. Then it checks the archive settings, the log settings, the migrate step, that each of `ledger`, `audit`, `meta` and `access` holds tables, the owner of each of those schemas and of every table, index and sequence in them, that our roles, a reader among them, connect to the database `nortfox` only, that none of them can make a large object, write a message in the WAL or read `pg_locks` in any database, that the first start took a full backup to each repository, and both repositories on the running stack. As the owner, it writes a made-up check value of the install secret in `access.install_keys` before the full backups. Then it writes, notes the time, and writes again, each time a company with its owner, and restores to that time from `repo1` and again from `repo2`, each from its own repository alone. Each restore must give the first write, with its owner, and not the second, and the check value byte for byte. The stack publishes no port. The test removes its containers and volumes when it ends. It needs bash and Docker. CI runs it in the job `backup`.
+
+## The compose test
+
+```sh
+pnpm compose:test
+```
+
+It runs `compose-test/run.sh`. The test builds and starts this whole compose file under a project of its own, `nortfox_probe_<random>`, or the name in `NORTFOX_COMPOSE_PROJECT`, with made-up secrets, a second local volume in place of the off-site repository, the site address `localhost`, and two free ports of the machine for Caddy's HTTPS and HTTP. The name must be a compose project name, as for the restore test. It checks that the migrate step finished, that the server is healthy and publishes no port, and that the setup command in the stack prints a link to the install's origin. Then `compose-test/mcp-login.ts` runs against Caddy, trusting Caddy's own root certificate:
+
+- Each of the OAuth discovery paths answers the server's JSON, with the install's origin as its issuer or resource, never the web app's page. So do `/v1`, `/openapi.json` and `/mcp`, and every other path answers the page, the server's paths in other letters and with escaped parts too. Every answer carries the five headers, Caddy's own 405 too.
+- A person completes the setup link, logs in with the password and a TOTP code, and makes a company.
+- The MCP SDK's client finds the login from `/mcp`, registers itself, and sends the person's browser to the authorization endpoint with PKCE. The script plays the browser: it approves the request for the company and hands the code to the client. The client's tool call `getCompany` gives the company, and its access token gets 401 on `/v1`.
+- With a made-up `X-Forwarded-For` on each request, the server's limit still counts the client's own address.
+
+Right after, a client at another address, inside Caddy's container, still gets the 20 requests of its own address: the server reads each client's address from the hop that Caddy adds, with `NORTFOX_TRUST_PROXY` 1. A path with a dot segment, sent as it is, gets the page. Caddy's HTTP port answers a redirect to the same path over HTTPS, 308, without `Strict-Transport-Security`. The server must refuse to start with another, made-up install key, for the key check. While the server is stopped, Caddy's 502 must carry the five headers, and Caddy's log of requests with made-up tokens in their URIs, and a made-up `X-Forwarded-For`, must hold none of the tokens and no address of the client. Last, the server starts again with its own key. The test also checks that the stack's network has IPv6. The test removes its containers, volumes and built images when it ends. It needs bash, Docker, Node and the workspace installed. CI runs it in the job `compose`.
 
 ## Moving a pin
+
+**Caddy** is pinned by its digest in `compose.yaml`, with its exact version in the tag. `scripts/guards/images.ts` fails without the digest, and `scripts/guards/deploy.ts` without an exact version. To move it, read the release notes, take the new digest of `caddy:<version>-alpine`, and run `pnpm compose:test`.
+
+**Node** in `server/Dockerfile` is pinned by its digest, with its exact version in the tag. `scripts/guards/deploy.ts` fails when the engines range in `package.json` does not allow that version, or when the two stages use two images.
 
 **pgBackRest** comes from the PostgreSQL apt source at the version in `postgres/Dockerfile`. That source keeps a few versions, so an old pin can disappear from it, and the build then fails. To move the pin, list the versions:
 

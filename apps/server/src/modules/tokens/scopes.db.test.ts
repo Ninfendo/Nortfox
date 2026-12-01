@@ -18,7 +18,8 @@ import { appPool, type AppPool, type ProblemBody } from "../../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { OPERATION_ARGUMENTS, type ArgumentsFixture } from "../../../test/operation-arguments.ts";
 import { rightCheck, withRightChecks } from "../../../test/rights.ts";
-import { expectNoSecretsAtRestFromSignInApps, expectNoTokensFromSignInApps, signInApp, testClock, type SignInApp, type TestIdentity } from "../../../test/sign-in.ts";
+import { approveThroughStep, expectNoTokensButIssued } from "../../../test/oauth.ts";
+import { expectNoSecretsAtRestFromSignInApps, getAs, jsonOf, signInApp, testClock, type SignInApp, type TestIdentity } from "../../../test/sign-in.ts";
 import { callWithToken, makeApiToken } from "../../../test/tokens.ts";
 import { apiCompany, calls, invite, newMember, sessionIn, type ApiCompany, type TestMember } from "../../../test/users.ts";
 
@@ -42,6 +43,7 @@ describe("a token without the operation's scope", () => {
   let member: TestMember;
   let invited: string;
   let ownersToken: string;
+  let ownersConsent: string;
 
   beforeAll(async () => {
     db = await freshDatabase();
@@ -58,6 +60,9 @@ describe("a token without the operation's scope", () => {
     member = await newMember(server, { app, owner }, company);
     invited = (await invite(server, company.session, "tove.ny@example.com", "Tove Ny")).id;
     ownersToken = (await makeApiToken(server, company.session, { name: "Att återkalla", scopes: ["tokens"] })).id;
+    await approveThroughStep(server, company.session, company.id);
+    const [consent] = (await jsonOf<{ items: { id: string }[] }>(await getAs(server, company.session, "/v1/consents"))).items;
+    ownersConsent = consent?.id ?? "";
   });
 
   afterAll(async () => {
@@ -76,6 +81,8 @@ describe("a token without the operation's scope", () => {
     invitationToken: () => Promise.reject(new Error("No operation with a scope takes an invitation's link.")),
     joinedCompanyOf: () => Promise.resolve(company.id),
     tokenOf: () => Promise.resolve(ownersToken),
+    authorizationRequest: () => Promise.reject(new Error("No operation with a scope takes an authorization request.")),
+    consentOf: () => Promise.resolve(ownersConsent),
   };
 
   /** What the company holds that an operation writes: a refused call leaves it as it was. */
@@ -88,6 +95,7 @@ describe("a token without the operation's scope", () => {
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.program_grants AS t),
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.invitations AS t),
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.api_tokens AS t),
+         (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.consents AS t),
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.idempotency_keys AS t),
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM ledger.idempotency_keys AS t),
          (SELECT pg_catalog.count(*) FROM audit.history)
@@ -119,6 +127,8 @@ describe("a token without the operation's scope", () => {
       ["leaveCompany", "companies"],
       ["listApiTokens", "tokens"],
       ["revokeApiToken", "tokens"],
+      ["listConsents", "tokens"],
+      ["revokeConsent", "tokens"],
     ]);
   });
 
@@ -170,8 +180,8 @@ describe("a token without the operation's scope", () => {
     expect(await users.json()).toMatchObject({ code: "permission-missing", permission: "users:read" });
   });
 
-  it("leaves no token in an answer and no secret at rest", async () => {
-    expectNoTokensFromSignInApps();
+  it("leaves no token in an answer but the code of the owner's consent, and no secret at rest", async () => {
+    expectNoTokensButIssued(server);
     await expectNoSecretsAtRestFromSignInApps(db);
   });
 });

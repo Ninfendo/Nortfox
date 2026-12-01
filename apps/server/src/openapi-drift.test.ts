@@ -160,6 +160,11 @@ describe("the credentials in the API description", () => {
       createApiToken: [{ sessionCookie: [] }],
       listApiTokens: [{ sessionCookie: [] }, { bearer: [] }],
       revokeApiToken: [{ sessionCookie: [] }, { bearer: [] }],
+      getAuthorizationRequest: [{ sessionCookie: [] }],
+      approveAuthorizationRequest: [{ sessionCookie: [] }],
+      denyAuthorizationRequest: [{ sessionCookie: [] }],
+      listConsents: [{ sessionCookie: [] }, { bearer: [] }],
+      revokeConsent: [{ sessionCookie: [] }, { bearer: [] }],
     });
   });
 

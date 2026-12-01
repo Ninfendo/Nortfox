@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // T8 (issue 12, "Who acts" 2; What the law requires: every write has a known
-// actor and a time). This is the API token's half: a write through a
-// session records the person with the kind user and no via; a write through
-// an API token records the kind integration, the person and the token, as
-// the via. The behandlingshistorik holds both, with the channel. Part 5
-// completes this file with the MCP token, which records the MCP client. The
-// people and the company are made up.
+// actor and a time). A write through a session records the person with the
+// kind user and no via; a write through an API token records the kind
+// integration, the person and the token, as the via; and a write through an
+// MCP token records the kind integration, the person and the MCP client, as
+// the via, by the client's row. The behandlingshistorik holds each, with the
+// channel. The people, the company and the client are made up.
 
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { appPool, type AppPool } from "../../../test/api.ts";
+import { appPool, callTool, mcpClient, type AppPool } from "../../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
-import { expectNoSecretsAtRestFromSignInApps, expectNoTokensFromSignInApps, jsonOf, signInApp, testClock, type SignInApp } from "../../../test/sign-in.ts";
+import { expectNoTokensButIssuedFromSignInApps, mcpLogin } from "../../../test/oauth.ts";
+import { expectNoSecretsAtRestFromSignInApps, jsonOf, signInApp, testClock, type SignInApp } from "../../../test/sign-in.ts";
 import { asToken, makeApiToken } from "../../../test/tokens.ts";
 import { apiCompany, calls, type ApiCompany } from "../../../test/users.ts";
 
@@ -78,8 +79,23 @@ describe("who a write records", () => {
     expect(rows.rows).toEqual([{ actor_kind: "integration", via_id: made.id }]);
   });
 
-  it("leaves no token in an answer and no secret at rest", async () => {
-    expectNoTokensFromSignInApps();
+  it("an MCP token's write records integration, the person and the client", async () => {
+    const login = await mcpLogin(server, company.session, company.id, ["companies"]);
+    const [client] = (await superuser.query<{ id: string }>("SELECT id FROM access.oauth_clients WHERE client_id = $1", [login.clientId])).rows;
+    const mcp = await mcpClient(server.app, { token: login.tokens.access_token });
+    expect(await callTool(mcp, "updateCompany", { city: "Visby", idempotencyKey: "move-to-visby" })).toMatchObject({ isError: false, structured: { city: "Visby" } });
+    await mcp.close();
+    expect(await latestChange()).toEqual({ city: "Visby", actor_id: company.creator.id, actor_kind: "integration", via_kind: "mcp-client", via_id: client?.id, channel: "mcp" });
+    // Every row the write left, its idempotency key's too, records the same.
+    const rows = await superuser.query<{ actor_kind: string; via_kind: string; channel: string }>(
+      "SELECT DISTINCT actor_kind, via_kind, channel FROM audit.history WHERE company_id = $1 AND via_id = $2",
+      [company.id, client?.id],
+    );
+    expect(rows.rows).toEqual([{ actor_kind: "integration", via_kind: "mcp-client", channel: "mcp" }]);
+  });
+
+  it("leaves no token in an answer but those the MCP login gave, and no secret at rest", async () => {
+    expectNoTokensButIssuedFromSignInApps();
     await expectNoSecretsAtRestFromSignInApps(db);
   });
 });

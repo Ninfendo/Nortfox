@@ -1,21 +1,39 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// The purge of part 1's install-wide rows (db/README.md, the schema
-// access). The server calls access.purge_expired with its own clock every
-// ten minutes. It deletes what has passed: login challenges and unused setup
-// links past their end (a used link stays: it names the identity it made),
-// sessions that ended more than 30 days ago or began more
-// than 30 days and 12 hours ago, attempt counters whose hour has passed and
-// whose lock has ended, a person's idempotency keys 24 hours after they were
-// stored, and the account events past the 100 latest of each identity, but
-// for the failed sign-ins of the last hour, which the behandlingshistorik
-// counts. It deletes no identity. The tests move the server's clock forwards only.
+// The purge of the install-wide rows (db/README.md, the schema access). The
+// server calls access.purge_expired with its own clock every ten minutes.
+// It deletes what has passed: login challenges and unused setup links past
+// their end (a used link stays: it names the identity it made), sessions
+// that ended more than 30 days ago or began more than 30 days and 12 hours
+// ago, attempt counters whose hour has passed and whose lock has ended, a
+// person's idempotency keys 24 hours after they were stored, and the account
+// events past the 100 latest of each identity, but for the failed sign-ins
+// of the last hour, which the behandlingshistorik counts. Of the MCP login
+// (migration 0011), it deletes the authorization requests, the codes, the
+// access tokens and the refresh tokens at their end, used and revoked ones
+// too (a used refresh token stays until its own end, so its reuse is found
+// while it lasts, also in a family that keeps rotating), and a client that
+// has no consent, 24 hours after its registration when it has opened no
+// request, and 30 days after its last request otherwise. It deletes no
+// identity and no consent. The tests move the server's clock forwards only.
 
 import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { INSUFFICIENT_PRIVILEGE, expectError, freshDatabase, inTransaction, type TestDatabase } from "../../../test/database.ts";
-import { addIdentity, asPerson, later, tokenHash } from "../../../test/identities.ts";
+import { INSUFFICIENT_PRIVILEGE, backendPid, begin, expectError, freshDatabase, inTransaction, untilWaitingForLock, type TestDatabase } from "../../../test/database.ts";
+import { addIdentity, anonymously, asPerson, later, tokenHash } from "../../../test/identities.ts";
+import { aCompany } from "../../../test/memberships.ts";
+import {
+  INSERT_CONSENT,
+  REDIRECT_URI,
+  challengeOf,
+  logIn,
+  openRequest,
+  redeemRefreshToken,
+  registerClient,
+  someVerifier,
+  type Approver,
+} from "../../../test/oauth.ts";
 import { expectNoSecretsAtRest } from "../../../test/secrets.ts";
 
 /** The server's clock when the rows are made. */
@@ -189,5 +207,239 @@ describe("the purge of expired login rows", () => {
   it("is the app's to run, and a reader's not", async () => {
     const reader = await db.connect("readerA");
     await expectError(reader.query("SELECT access.purge_expired($1)", [T0]), INSUFFICIENT_PRIVILEGE);
+  });
+
+  describe("the rows of the MCP login", () => {
+    /** The company's owner, approving in it. */
+    let approver: Approver;
+
+    beforeAll(async () => {
+      const company = await aCompany(app, "Testbolaget Alfa AB");
+      approver = { company: company.id, membership: company.membership, who: company.asOwner };
+    });
+
+    /** The ids of `table`'s rows among `ids`, sorted. */
+    async function kept(table: string, ids: readonly (string | null)[]): Promise<string[]> {
+      return (await owner.query<{ id: string }>(`SELECT id::text AS id FROM ${table} WHERE id = ANY ($1::uuid[]) ORDER BY 1`, [ids])).rows.map((row) => row.id);
+    }
+
+    it("deletes an authorization request, a code and an access token at their end, used and revoked ones too, and keeps them until then", async () => {
+      const client = await registerClient(app, { at: T0 });
+      // A request that is never used ends at 10 minutes. A login's request is used at 1 minute, its code
+      // issued then and used at 2, ending at 11, and its access token issued at 2, ending at 62.
+      const open = await openRequest(app, client.id, { at: T0 });
+      const login = await logIn(app, approver, { client });
+      const revoked = await logIn(app, approver, { client });
+      await anonymously(app, "SELECT * FROM access.revoke_oauth_token($1, $2, $3)", [revoked.tokens.accessHash, client.clientId, later(T0, 3)]);
+      const requests = [open.id, login.request.id, revoked.request.id];
+      const codes = [login.approval.codeId, revoked.approval.codeId];
+      const accessTokens = [login.tokens.accessTokenId, revoked.tokens.accessTokenId];
+      await purge(later(T0, 9));
+      expect(await kept("access.oauth_requests", requests)).toEqual([...requests].sort());
+      await purge(later(T0, 10));
+      expect(await kept("access.oauth_requests", requests)).toEqual([]);
+      expect(await kept("access.oauth_codes", codes)).toEqual([...codes].sort());
+      await purge(later(T0, 11));
+      expect(await kept("access.oauth_codes", codes)).toEqual([]);
+      await purge(later(T0, 61));
+      expect(await kept("access.oauth_access_tokens", accessTokens)).toEqual([...accessTokens].sort());
+      await purge(later(T0, 62));
+      expect(await kept("access.oauth_access_tokens", accessTokens)).toEqual([]);
+      await expectNoSecretsAtRest(db);
+    });
+
+    it("deletes a refresh token at its end, used and revoked ones too, also while its family lives on, and keeps it until then", async () => {
+      // The first refresh token is issued at 2 minutes and used at 30; the one it gave ends 45 days after 30 minutes.
+      const login = await logIn(app, approver);
+      const refreshed = await redeemRefreshToken(app, login.tokens.refreshHash, { clientId: login.client.clientId, at: later(T0, 30) });
+      // A family that the client revoked, which ends 45 days after 2 minutes.
+      const other = await logIn(app, approver, { client: login.client });
+      await anonymously(app, "SELECT * FROM access.revoke_oauth_token($1, $2, $3)", [other.tokens.refreshHash, login.client.clientId, later(T0, 3)]);
+      const family = [login.tokens.refreshTokenId, refreshed.refreshTokenId];
+      const revoked = [other.tokens.refreshTokenId];
+      await purge(later(T0, 2 + 45 * DAY - 1));
+      expect(await kept("access.oauth_refresh_tokens", [...family, ...revoked])).toEqual([...family, ...revoked].sort());
+      await purge(later(T0, 2 + 45 * DAY));
+      expect(await kept("access.oauth_refresh_tokens", [...family, ...revoked])).toEqual([refreshed.refreshTokenId]);
+      // The used one is gone: it comes back as an unknown token, past its end, and changes nothing.
+      expect((await redeemRefreshToken(app, login.tokens.refreshHash, { clientId: login.client.clientId, at: later(T0, 2 + 45 * DAY) })).outcome).toBeNull();
+      await purge(later(T0, 30 + 45 * DAY - 1));
+      expect(await kept("access.oauth_refresh_tokens", family)).toEqual([refreshed.refreshTokenId]);
+      await purge(later(T0, 30 + 45 * DAY));
+      expect(await kept("access.oauth_refresh_tokens", family)).toEqual([]);
+    });
+
+    it("keeps no used refresh token past its end in a family that keeps rotating, and still finds the reuse of one that lasts", async () => {
+      // A client that refreshes every 40 days: its family never ends, since each new token lasts 45 days from its own issue.
+      const login = await logIn(app, approver);
+      const clientId = login.client.clientId;
+      const day40 = await redeemRefreshToken(app, login.tokens.refreshHash, { clientId, at: later(T0, 40 * DAY) });
+      const day80 = await redeemRefreshToken(app, day40.refreshHash, { clientId, at: later(T0, 80 * DAY) });
+      const day120 = await redeemRefreshToken(app, day80.refreshHash, { clientId, at: later(T0, 120 * DAY) });
+      expect([day40.outcome, day80.outcome, day120.outcome]).toEqual(["issued", "issued", "issued"]);
+      const ids = [login.tokens.refreshTokenId, day40.refreshTokenId, day80.refreshTokenId, day120.refreshTokenId];
+      // At 121 days, the tokens of 2 minutes and of 40 days have passed their end; those of 80 and 120 days have not.
+      await purge(later(T0, 121 * DAY));
+      expect(await kept("access.oauth_refresh_tokens", ids)).toEqual([day80.refreshTokenId, day120.refreshTokenId].sort());
+      // The used token of 80 days still lasts, so its reuse is found, and revokes the family's live one.
+      expect((await redeemRefreshToken(app, day80.refreshHash, { clientId, at: later(T0, 121 * DAY) })).outcome).toBe("reused");
+      expect((await redeemRefreshToken(app, day120.refreshHash, { clientId, at: later(T0, 121 * DAY) })).outcome).toBe("reused");
+    });
+
+    it("leaves the same refresh tokens when it runs during a refresh at a token's end as when it runs after the refresh", async () => {
+      // Two families whose live refresh tokens end at different times: each is refreshed 1 ms before its end, once
+      // with the purge after the refresh's commit, and once with the purge started while the refresh had not committed.
+      const holder = await db.connect("app");
+      const purger = await db.connect("app");
+      const pid = await backendPid(purger);
+      const outcomes: Record<string, unknown> = {};
+      for (const [order, minute] of [["serial", 10], ["raced", 20]] as const) {
+        const login = await logIn(app, approver);
+        const clientId = login.client.clientId;
+        // The live token of the family ends at `minute` + 45 days.
+        const live = await redeemRefreshToken(app, login.tokens.refreshHash, { clientId, at: later(T0, minute) });
+        const end = later(T0, minute + 45 * DAY);
+        const at = new Date(end.getTime() - 1);
+        const accessHash = tokenHash();
+        const refreshHash = tokenHash();
+        const redeem = (client: Client): Promise<unknown> =>
+          client.query("SELECT * FROM access.redeem_oauth_refresh_token($1, $2, NULL, $3, $4, $5, $6, $7)", [
+            live.refreshHash,
+            clientId,
+            accessHash,
+            refreshHash,
+            at,
+            later(at, 60),
+            later(at, 45 * DAY),
+          ]);
+        if (order === "serial") {
+          await inTransaction(holder, { channel: "rest" }, () => redeem(holder));
+          await purge(end);
+        } else {
+          await begin(holder, { channel: "rest" });
+          try {
+            await redeem(holder);
+            const purging = inTransaction(purger, { channel: "rest" }, () => purger.query("SELECT access.purge_expired($1)", [end]));
+            await untilWaitingForLock(app, pid);
+            await holder.query("COMMIT");
+            await purging;
+          } catch (error) {
+            await holder.query("ROLLBACK");
+            throw error;
+          }
+        }
+        const newest = (await owner.query<{ id: string }>("SELECT id::text AS id FROM access.oauth_refresh_tokens WHERE token_hash = $1", [refreshHash])).rows[0]?.id ?? "";
+        const left = await kept("access.oauth_refresh_tokens", [live.refreshTokenId, newest]);
+        // The used token comes back 5 minutes later; then the new one is refreshed.
+        const replay = await redeemRefreshToken(app, live.refreshHash, { clientId, at: later(end, 5) });
+        const next = await redeemRefreshToken(app, refreshHash, { clientId, at: later(end, 6) });
+        outcomes[order] = { usedKept: left.includes(live.refreshTokenId ?? ""), newestKept: left.includes(newest), replay: replay.outcome, next: next.outcome };
+      }
+      expect(outcomes["raced"]).toEqual(outcomes["serial"]);
+      // A used token past its end is gone in both orders, and the new one lives on.
+      expect(outcomes["serial"]).toEqual({ usedKept: false, newestKept: true, replay: null, next: "issued" });
+    });
+
+    it("deletes a client that has opened no request and has no consent 24 hours after its registration, keeps one with a consent, and deletes no consent", async () => {
+      const unused = await registerClient(app, { at: T0 });
+      const consented = await registerClient(app, { at: T0 });
+      const login = await logIn(app, approver, { client: consented });
+      // A request for a redirect URI that is not the client's opens nothing, and keeps nothing.
+      expect((await openRequest(app, unused.id, { redirectUri: "https://annan.example/cb", at: later(T0, 5) })).id).toBeNull();
+      await purge(later(T0, DAY - 1));
+      expect(await kept("access.oauth_clients", [unused.id, consented.id])).toEqual([unused.id, consented.id].sort());
+      await purge(later(T0, DAY));
+      expect(await kept("access.oauth_clients", [unused.id, consented.id])).toEqual([consented.id]);
+      await purge(later(T0, 365 * DAY));
+      expect(await kept("access.oauth_clients", [consented.id])).toEqual([consented.id]);
+      expect(await kept("access.consents", [login.approval.consent.id])).toEqual([login.approval.consent.id]);
+    });
+
+    // A client keeps its registration (RFC 7591) and registers again only
+    // when the token endpoint refuses it. One whose person has not approved
+    // it yet holds no code and no refresh token, so it never reaches the
+    // token endpoint: it sends its next person to the authorization endpoint
+    // with the same client id. So the purge keeps a client that has opened a
+    // request until 30 days after its last one.
+    it("keeps a client that has opened a request and has no consent until 30 days after its last request, and then deletes it", async () => {
+      const waiting = await registerClient(app, { at: T0 });
+      const first = await openRequest(app, waiting.id, { at: later(T0, 5) });
+      // Its person comes back a day and more later: the client is still there, and opens another request.
+      await purge(later(T0, 2 * DAY));
+      expect(await kept("access.oauth_clients", [waiting.id])).toEqual([waiting.id]);
+      expect(await kept("access.oauth_requests", [first.id])).toEqual([]);
+      const last = later(T0, 20 * DAY);
+      expect((await openRequest(app, waiting.id, { at: last })).id).toEqual(expect.any(String));
+      await purge(later(last, 30 * DAY - 1));
+      expect(await kept("access.oauth_clients", [waiting.id])).toEqual([waiting.id]);
+      await purge(later(last, 30 * DAY));
+      expect(await kept("access.oauth_clients", [waiting.id])).toEqual([]);
+    });
+
+    it("waits for a request that opens and stamps the client: keeps the client when the request commits, and deletes it when the request rolls back", async () => {
+      const holder = await db.connect("app");
+      const purger = await db.connect("app");
+      const pid = await backendPid(purger);
+      for (const ending of ["commit", "rollback"] as const) {
+        // A client that has opened no request, which the purge at its 24 hours would delete.
+        const client = await registerClient(app, { at: T0 });
+        const at = later(T0, DAY - 1);
+        await begin(holder, { channel: "rest" });
+        try {
+          const opened = await holder.query<{ id: string | null }>("SELECT access.open_oauth_request($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) AS id", [
+            tokenHash(),
+            client.id,
+            REDIRECT_URI,
+            ["profile"],
+            challengeOf(someVerifier()),
+            null,
+            null,
+            tokenHash(),
+            at,
+            later(at, 10),
+          ]);
+          expect(opened.rows[0]?.id).toEqual(expect.any(String));
+          const purging = inTransaction(purger, { channel: "rest" }, () => purger.query("SELECT access.purge_expired($1)", [later(T0, DAY)]));
+          await untilWaitingForLock(app, pid);
+          await holder.query(ending === "commit" ? "COMMIT" : "ROLLBACK");
+          await purging;
+        } catch (error) {
+          await holder.query("ROLLBACK");
+          throw error;
+        }
+        expect(await kept("access.oauth_clients", [client.id]), ending).toEqual(ending === "commit" ? [client.id] : []);
+      }
+    });
+
+    it("waits for an approval that holds the client: keeps the client when the approval gives its first consent, and deletes it when the approval ends without one", async () => {
+      const holder = await db.connect("app");
+      const purger = await db.connect("app");
+      const pid = await backendPid(purger);
+      for (const ending of ["consent", "rollback"] as const) {
+        const client = await registerClient(app, { at: T0 });
+        const at = later(T0, DAY - 1);
+        // The server's request lasts 10 minutes, so its client outlives it by 30 days. This one outlives the
+        // purge below, so the purge waits for the client's row alone, as it would if the server's clock jumped.
+        const request = await openRequest(app, client.id, { at, expiresAt: later(at, 31 * DAY) });
+        await begin(holder, { company: approver.company, ...approver.who, channel: "rest" });
+        try {
+          expect((await holder.query("SELECT * FROM access.use_oauth_request($1, $2, $3)", [request.hash, request.binding, at])).rows).toHaveLength(1);
+          // The purge at the end of the 30 days after the client's request.
+          const purging = inTransaction(purger, { channel: "rest" }, () => purger.query("SELECT access.purge_expired($1)", [later(at, 30 * DAY)]));
+          await untilWaitingForLock(app, pid);
+          if (ending === "consent") {
+            await holder.query(INSERT_CONSENT, [approver.company, approver.membership, client.id, ["profile"]]);
+            await holder.query("COMMIT");
+          } else {
+            await holder.query("ROLLBACK");
+          }
+          await purging;
+        } catch (error) {
+          await holder.query("ROLLBACK");
+          throw error;
+        }
+        expect(await kept("access.oauth_clients", [client.id]), ending).toEqual(ending === "consent" ? [client.id] : []);
+      }
+    });
   });
 });

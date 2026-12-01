@@ -84,6 +84,7 @@ const CODES = {
   internal: "internal-error",
   origin: "origin-not-allowed",
   attempts: "too-many-attempts",
+  requests: "too-many-requests",
   busy: "server-busy",
 } as const satisfies Record<string, ProblemCode>;
 
@@ -152,6 +153,22 @@ export function problemOf(refusal: Refusal): ProblemAnswer {
   }
 }
 
+/** Problem details as an HTTP answer. */
+export function problemResponse(answer: ProblemAnswer): Response {
+  return new Response(JSON.stringify(answer.body), { status: answer.status, headers: answer.headers });
+}
+
+/** The answer to a request over the limit of its address (rate-limit.ts). */
+export function tooManyRequests(retryAfterSeconds: number): ProblemAnswer {
+  return answer(
+    429,
+    CODES.requests,
+    "Too many requests from this address. Wait the seconds that Retry-After gives before the next one.",
+    {},
+    retryAfter(retryAfterSeconds),
+  );
+}
+
 /** The answer to a body that is not JSON, or not in UTF-8. */
 export function malformedJson(): ProblemAnswer {
   return answer(400, CODES.malformed, "The body is not valid JSON in UTF-8.");
@@ -176,6 +193,21 @@ export function notFound(): ProblemAnswer {
 export function methodNotAllowed(allow: readonly string[]): ProblemAnswer {
   const methods = allow.join(", ");
   return answer(405, CODES.method, `The path takes only ${methods}.`, {}, { Allow: methods });
+}
+
+/**
+ * The answer of /mcp to a request that names no actor, before its message is
+ * read: 401, with the challenge that names the protected resource metadata,
+ * where an MCP client's discovery of the login starts.
+ */
+export function mcpAuthenticationRequired(challenge: string): ProblemAnswer {
+  return answer(
+    401,
+    CODES.authentication,
+    "The request names no actor. An MCP client sends an MCP access token in the Authorization header: the protected resource metadata that WWW-Authenticate names tells where to get one.",
+    {},
+    { "WWW-Authenticate": challenge },
+  );
 }
 
 /** The answer to a request to /mcp from a browser origin that may not call it. */

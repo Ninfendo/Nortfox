@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The app: /v1 from the registry, /mcp with a tool for each of its
-// operations, the API description at /openapi.json, and problem details for
-// an unknown path and for an error the server did not expect. createApp
+// operations, the MCP login's metadata documents and OAuth endpoints, which
+// the install's public origin issues (api/oauth.ts), the API description at
+// /openapi.json, and problem details for an unknown path and for an error
+// the server did not expect. The operations that run before sign-in and the
+// OAuth routes share one limit per address (api/rate-limit.ts). createApp
 // checks what it is given: the registry guard runs on the registry, each
 // operation must have exactly one handler, and each allowed origin must be
 // an origin as a browser sends it. It never listens; startServer does that,
@@ -29,11 +32,13 @@ import { KeysInFlight } from "./api/idempotency.ts";
 import { CompanyTurns } from "./api/turns.ts";
 import type { Handler } from "./api/operation.ts";
 import { mountMcp } from "./api/mcp.ts";
-import { internalError, notFound } from "./api/problem.ts";
+import { mountOAuth } from "./api/oauth.ts";
+import { internalError, notFound, problemResponse } from "./api/problem.ts";
+import { RequestLimiter, addressLimit } from "./api/rate-limit.ts";
 import { reportSafely } from "./api/report.ts";
-import { mountV1, problemResponse, type V1Env } from "./api/v1.ts";
+import { mountV1, type V1Env } from "./api/v1.ts";
 import type { InstallKey } from "./auth/install-key.ts";
-import { allowedOrigins } from "./auth/origin.ts";
+import { allowedOrigins, isOrigin } from "./auth/origin.ts";
 import { PasswordHasher } from "./auth/password.ts";
 import type { Database } from "./db/database.ts";
 import type { InstallMail } from "./mail/mailer.ts";
@@ -80,6 +85,20 @@ export interface AppOptions {
    * mail-not-configured.
    */
   readonly mail?: InstallMail;
+  /**
+   * The origin people open NortFox at, such as https://nortfox.example: the
+   * issuer of the MCP login, and the origin of its resource, /mcp. Its web
+   * app's page takes the person's step of an authorization request.
+   */
+  readonly publicOrigin: string;
+  /**
+   * Whether a proxy that adds X-Forwarded-For, such as the stack's Caddy,
+   * stands in front of the server (NORTFOX_TRUST_PROXY). Then the server
+   * reads a request's address from the proxy's hop of that header, for the
+   * limit of each address and for a sign-in's entries. By default none does,
+   * and the address is the socket's.
+   */
+  readonly trustProxy?: boolean;
 }
 
 /** The app as the server serves it: the Hono app, the registry it serves under /v1, and the work it runs after its answers. */
@@ -136,9 +155,14 @@ export function createApp(options: AppOptions): ServerApp {
   if (options.cursorKey.length < CURSOR_KEY_BYTES) {
     throw new Error(`The cursor key must be at least ${String(CURSOR_KEY_BYTES)} bytes long.`);
   }
+  if (!isOrigin(options.publicOrigin)) {
+    throw new Error(`The public origin "${options.publicOrigin}" is not an origin as a browser sends it, such as https://nortfox.example.`);
+  }
 
   const hono = new Hono<V1Env>();
   const afterAnswer = new AfterAnswerQueue(report);
+  const now = options.now ?? systemClock;
+  const trustProxy = options.trustProxy ?? false;
   const deps = {
     resolve: options.resolve,
     database: options.database,
@@ -146,13 +170,16 @@ export function createApp(options: AppOptions): ServerApp {
     fingerprintKey: options.installKey.key("idempotency-fingerprint v1"),
     keysInFlight: new KeysInFlight(),
     turns: new CompanyTurns(),
-    now: options.now ?? systemClock,
-    services: { passwords: options.passwordHasher ?? new PasswordHasher(), installKey: options.installKey, mail: options.mail },
+    now,
+    services: { passwords: options.passwordHasher ?? new PasswordHasher(), installKey: options.installKey, mail: options.mail, publicOrigin: options.publicOrigin },
     report,
     afterAnswer,
     allowedOrigins: allowedOrigins(options.allowedOrigins ?? []),
+    trustProxy,
+    limit: addressLimit(new RequestLimiter(now), trustProxy),
   };
   mountV1(hono, handlers, deps);
+  mountOAuth(hono, { database: options.database, now, publicOrigin: options.publicOrigin, trustProxy, limit: deps.limit });
   mountMcp(hono, handlers, { ...deps, version: options.version });
   // The description is rendered once, at start.
   const description = JSON.stringify(openApiDocument(registry, options.version));

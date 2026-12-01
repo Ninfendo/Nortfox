@@ -11,7 +11,7 @@
 
 import { DatabaseError } from "pg";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { TEST_INSTALL_KEY, CURSOR_KEY, TEST_VERSION, principalOf, testResolver, untouchedDatabase } from "../../test/api.ts";
+import { TEST_INSTALL_KEY, TEST_PUBLIC_ORIGIN, CURSOR_KEY, TEST_VERSION, principalOf, testResolver, untouchedDatabase } from "../../test/api.ts";
 import { createApp } from "../app.ts";
 import { newToken } from "../auth/tokens.ts";
 import { errorReport, reportSafely, scrub } from "./report.ts";
@@ -159,6 +159,7 @@ describe("the default reporter", () => {
       database,
       cursorKey: CURSOR_KEY,
       installKey: TEST_INSTALL_KEY,
+      publicOrigin: TEST_PUBLIC_ORIGIN,
     });
     const response = await hono.request("/v1/company", { headers: { authorization: "Bearer t" } });
     expect(response.status).toBe(500);

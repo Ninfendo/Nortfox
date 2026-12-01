@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// H1's web half (issue 12, Behandlingshistorik 1): a sign-in writes an entry
-// in the company it signs in to, when the web app chooses the company
-// (selectCompany, at each choice, also when switching: choice 8): Program
-// "Användare", Rubrik "Inloggning", and in Händelse the method, the second
-// step and the time of the identification (when the session began, after
-// its last step), the personnummer when the method gives one, the
-// application "Webb" and the IP address. The time of the identification
-// tells a switch of company from a new sign-in. The entry is one row of access.events, written by the
-// person, and its history row is the behandlingshistorik's entry. The
-// server's table of screen words gives the program's and the heading's
-// words. The MCP login's half comes with OAuth, in a later part.
+// H1's web and MCP halves (issue 12, Behandlingshistorik 1): a sign-in
+// writes an entry in the company it signs in to, when the web app chooses
+// the company (selectCompany, at each choice, also when switching: choice
+// 8), and when an MCP login's person approves its request in a company
+// (approveAuthorizationRequest): Program "Användare", Rubrik "Inloggning",
+// and in Händelse the method, the second step and the time of the
+// identification (when the session began, after its last step), the
+// personnummer when the method gives one, the application, "Webb" for the
+// web app and the MCP client's name for an MCP login, and the IP address.
+// The time of the identification tells a switch of company from a new
+// sign-in. The entry is one row of access.events, written by the person,
+// and its history row is the behandlingshistorik's entry. The server's table
+// of screen words gives the program's and the heading's words. The BankID
+// half comes with BankID, in a later part.
 
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -19,6 +22,7 @@ import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { PERSONAL_IDENTITY_NUMBERS } from "../../../test/identities.ts";
 import { addCompanyWithOwner } from "../../../test/ledger.ts";
 import { aCompany, addMembership } from "../../../test/memberships.ts";
+import { approveThroughStep, authorizeOverHttp, denyRequest, expectNoTokensButIssued, registerOverHttp, someVerifier } from "../../../test/oauth.ts";
 import {
   MINUTE,
   addSignInIdentity,
@@ -26,7 +30,6 @@ import {
   chooseCompany,
   codeOf,
   expectNoSecretsAtRestFromSignInApps,
-  expectNoTokensFromSignInApps,
   passwordStep,
   setCookiesOf,
   signIn,
@@ -123,9 +126,10 @@ describe("the behandlingshistorik of a sign-in", () => {
       identifiedAt: "Identifiering",
       personalIdentityNumber: "Personnummer",
       application: "Applikation",
+      clientName: "Applikation",
       ipAddress: "IP-adress",
     });
-    expect(ENTRY_WORDS.applications.web).toBe("Webb");
+    expect(ENTRY_WORDS.applications).toEqual({ web: "Webb", "mcp-client": "MCP-klient" });
   });
 
   it("writes an IPv4 client's address as IPv4, also when the socket gives it in the IPv4-mapped IPv6 form", async () => {
@@ -212,8 +216,94 @@ describe("the behandlingshistorik of a sign-in", () => {
     expect((await superuser.query("SELECT 1 FROM access.events WHERE company_id = $1", [gamma.id])).rows).toEqual([]);
   });
 
-  it("leaves no token in an answer and no secret at rest", async () => {
-    expectNoTokensFromSignInApps();
+  it("an MCP login writes the application mcp-client with the client's id and name, in the company the person approves it in", async () => {
+    const person = await addSignInIdentity(owner);
+    const alfa = await companyOf(person, "Testbolaget Alfa AB");
+    const beta = await aCompany(app, "Testbolaget Beta AB");
+    await addMembership(app, owner, beta, { user: person.id });
+    server.clock.advance(MINUTE);
+    const { session } = await signIn(server, person, { ipAddress: SIGN_IN_ADDRESS });
+    const signedInAt = server.clock.now().toISOString();
+    const clientId = await registerOverHttp(server, { client_name: "Kodassistenten" });
+    server.clock.advance(MINUTE);
+    await approveThroughStep(server, session, beta.id, { clientId, ipAddress: CHOICE_ADDRESS });
+    const details = {
+      method: "password-email",
+      secondStep: "totp",
+      identifiedAt: signedInAt,
+      application: "mcp-client",
+      clientId,
+      clientName: "Kodassistenten",
+      ipAddress: CHOICE_ADDRESS,
+      outcome: "succeeded",
+    };
+    const signIns = async (company: string): Promise<Entry[]> => (await entriesIn(company, person)).filter((entry) => entry.heading === "sign-in");
+    expect(await signIns(beta.id)).toEqual([{ company_id: beta.id, program: "users", heading: "sign-in", subject_id: person.id, details, at: server.clock.now() }]);
+    expect(await signIns(alfa)).toEqual([]);
+    // The entry's history row is by the person, a user, beside the consent's own entry.
+    const history = await superuser.query<{ actor_id: string; actor_kind: string; heading: string; details: unknown }>(
+      `SELECT actor_id, actor_kind, new_values ->> 'heading' AS heading, new_values -> 'details' AS details FROM audit.history
+       WHERE company_id = $1 AND table_name = 'access.events' ORDER BY id`,
+      [beta.id],
+    );
+    expect(history.rows.filter((row) => row.heading === "sign-in")).toEqual([{ actor_id: person.id, actor_kind: "user", heading: "sign-in", details }]);
+    expect(history.rows.map((row) => row.heading)).toContain("consent-given");
+    expect(ENTRY_WORDS.headings["consent-given"]).toBe("MCP-samtycke givet");
+    expect(ENTRY_WORDS.headings["consent-revoked"]).toBe("MCP-samtycke återkallat");
+    // A denial writes no sign-in.
+    const denied = await authorizeOverHttp(server, clientId, someVerifier());
+    expect((await denyRequest(server, session, denied.request, { login: denied.binding })).status).toBe(200);
+    expect(await signIns(beta.id)).toHaveLength(1);
+  });
+
+  it("an MCP login after a sign-in with the personnummer and the password writes the personnummer too", async () => {
+    const number = PERSONAL_IDENTITY_NUMBERS[1];
+    const person = await addSignInIdentity(owner, { personalIdentityNumber: number });
+    const company = await companyOf(person);
+    server.clock.advance(MINUTE);
+    const challenge = await challengeOf(await passwordStep(server, number, person.password));
+    const signedIn = await totpStep(server, challenge, codeOf(person, server.clock.now()));
+    const session = setCookiesOf(signedIn)["__Host-nortfox-session"]?.value ?? "";
+    const clientId = await registerOverHttp(server, { client_name: "Rapportroboten" });
+    await approveThroughStep(server, session, company, { clientId });
+    expect((await entriesIn(company, person)).filter((entry) => entry.heading === "sign-in").map((entry) => entry.details)).toEqual([
+      {
+        method: "password-personnummer",
+        secondStep: "totp",
+        identifiedAt: server.clock.now().toISOString(),
+        personalIdentityNumber: number,
+        application: "mcp-client",
+        clientId,
+        clientName: "Rapportroboten",
+        outcome: "succeeded",
+      },
+    ]);
+  });
+
+  // A client names itself at its registration, so its name never takes the
+  // place of the web app's code: the kind and the name are apart.
+  it("an MCP client that calls itself web or Webb still writes an MCP login, never the web app's application", async () => {
+    const person = await addSignInIdentity(owner);
+    const company = await companyOf(person);
+    server.clock.advance(MINUTE);
+    const { session } = await signIn(server, person);
+    const clients: string[] = [];
+    for (const name of ["web", "Webb"]) {
+      const clientId = await registerOverHttp(server, { client_name: name });
+      clients.push(clientId);
+      // A minute apart, so the entries come in this order.
+      server.clock.advance(MINUTE);
+      await approveThroughStep(server, session, company, { clientId });
+    }
+    const signIns = (await entriesIn(company, person)).filter((entry) => entry.heading === "sign-in");
+    expect(signIns.map((entry) => [entry.details["application"], entry.details["clientId"], entry.details["clientName"]])).toEqual([
+      ["mcp-client", clients[0], "web"],
+      ["mcp-client", clients[1], "Webb"],
+    ]);
+  });
+
+  it("leaves no token in an answer but the codes the approvals gave, and no secret at rest", async () => {
+    expectNoTokensButIssued(server);
     await expectNoSecretsAtRestFromSignInApps(db);
   });
 });

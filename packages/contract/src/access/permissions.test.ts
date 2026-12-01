@@ -2,10 +2,11 @@
 
 // The permissions a membership holds by being one, and by its admin level
 // (issue 12, "Roles, admin levels, programs and permissions"; "API tokens"
-// 3): every active member reads the company and runs their own API tokens,
-// and the owner and the admin hold the same (open point 1), every token of
-// the company among it, with none of the catalogue's work rights. Each permission is on
-// the contract's list. The admin levels are the database's.
+// 3; OAuth for MCP clients 7): every active member reads the company and
+// runs their own API tokens and consents, and the owner and the admin hold
+// the same (open point 1), every token and consent of the company among it,
+// with none of the catalogue's work rights. Each permission is on the
+// contract's list. The admin levels are the database's.
 
 import { describe, expect, it } from "vitest";
 import * as contract from "../index.ts";
@@ -13,9 +14,9 @@ import { PERMISSIONS } from "../operation.ts";
 import { ADMIN_LEVELS, MEMBER_PERMISSIONS, PROGRAM_ADMINISTRATOR_PERMISSIONS, SYSTEM_ADMINISTRATOR_PERMISSIONS, platformPermissions } from "./permissions.ts";
 
 describe("the platform permissions", () => {
-  it("gives a member with no admin level exactly the member's own: reading the company, and their own API tokens", () => {
-    expect([...platformPermissions(null)]).toEqual(["company:read", "tokens:own"]);
-    expect(MEMBER_PERMISSIONS).toEqual(["company:read", "tokens:own"]);
+  it("gives a member with no admin level exactly the member's own: reading the company, and their own API tokens and consents", () => {
+    expect([...platformPermissions(null)]).toEqual(["company:read", "tokens:own", "consents:own"]);
+    expect(MEMBER_PERMISSIONS).toEqual(["company:read", "tokens:own", "consents:own"]);
   });
 
   it.each(ADMIN_LEVELS)("gives the %s the member's own and a system administrator's", (level) => {
@@ -29,9 +30,19 @@ describe("the platform permissions", () => {
     expect(platformPermissions("owner")).toEqual(platformPermissions("admin"));
   });
 
-  it("gives a system administrator the company's details, its users and their programs, every API token of the company, and no work right", () => {
-    expect(SYSTEM_ADMINISTRATOR_PERMISSIONS).toEqual(["company:update", "users:read", "users:admin", "programs:grant", "tokens:all"]);
-    expect([...platformPermissions("owner")]).toEqual(["company:read", "tokens:own", "company:update", "users:read", "users:admin", "programs:grant", "tokens:all"]);
+  it("gives a system administrator the company's details, its users and their programs, every API token and consent of the company, and no work right", () => {
+    expect(SYSTEM_ADMINISTRATOR_PERMISSIONS).toEqual(["company:update", "users:read", "users:admin", "programs:grant", "tokens:all", "consents:all"]);
+    expect([...platformPermissions("owner")]).toEqual([
+      "company:read",
+      "tokens:own",
+      "consents:own",
+      "company:update",
+      "users:read",
+      "users:admin",
+      "programs:grant",
+      "tokens:all",
+      "consents:all",
+    ]);
   });
 
   it("gives a program administrator the users to read and the programs to grant, and never what runs the users or the company", () => {

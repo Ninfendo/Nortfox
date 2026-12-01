@@ -52,6 +52,7 @@ function testApp(): { readonly request: (path: string, init: RequestInit) => Pro
     handlers: shapesHandlers(shapeLog()),
     permissions: ALL_PERMISSIONS,
     allowedOrigins: [SITE],
+    publicOrigin: SITE,
   });
   return { request: (path, init) => Promise.resolve(hono.request(path, init)), asked };
 }

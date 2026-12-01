@@ -1,27 +1,112 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Keeps the backup settings, the log settings and the migrate step of an
-// install (docs/decisions/0007-self-hosting-and-backups.md) in the files that
-// set them: the compose file, pgBackRest's config, the two images and the first
-// start's script that takes the first full backups. The
-// point-in-time restore test, deploy/backup-test/pitr.sh, checks the same
-// settings on a running stack. This guard makes a changed copy of a file fail
-// without one. It also keeps the restore test's own compose file from changing
-// a setting, so the test runs the install's own settings, and keeps the
-// install's secrets and env files out of the images' build context.
+// Keeps the backup settings, the log settings, the migrate step, the server
+// and Caddy of an install (docs/decisions/0007-self-hosting-and-backups.md and
+// 0008-authentication.md) in the files that set them: the compose file,
+// pgBackRest's config, the two images, the first start's script that takes
+// the first full backups, and the Caddyfile. The point-in-time restore test,
+// deploy/backup-test/pitr.sh, checks the backup settings on a running stack,
+// and the compose test, deploy/compose-test/run.sh, the server and Caddy. This
+// guard makes a changed copy of a file fail without one. It also keeps the two
+// tests' own compose files from changing a setting, so each test runs the
+// install's own settings, and keeps the install's secrets and env files out of
+// the images' build context.
 //
-// The guard reads the compose files line by line. So they keep to plain block
-// YAML: one key to a line, and no anchor, alias or merge key.
+// The guard reads the compose files and the Caddyfile line by line. So the
+// compose files keep to plain block YAML: one key to a line, and no anchor,
+// alias or merge key. The Caddyfile keeps one directive to a line, opens a
+// block at the end of its line and closes it on a line of its own.
 
 import { imagesIn, isPostgres } from "./images.ts";
 
 export const COMPOSE = "deploy/compose.yaml";
 export const BACKUP_TEST_COMPOSE = "deploy/backup-test/compose.yaml";
+export const COMPOSE_TEST_COMPOSE = "deploy/compose-test/compose.yaml";
 export const PGBACKREST_CONF = "deploy/postgres/pgbackrest.conf";
 export const POSTGRES_IMAGE = "deploy/postgres/Dockerfile";
 export const SERVER_IMAGE = "deploy/server/Dockerfile";
 export const DOCKERIGNORE = ".dockerignore";
 export const STANZA_SCRIPT = "deploy/postgres/initdb/20-stanza.sh";
+export const CADDYFILE = "deploy/caddy/Caddyfile";
+
+/**
+ * The paths that Caddy passes to the server (issue 12, Caddy; decision 8):
+ * the API under /v1, the OAuth endpoints among them, MCP, the API's
+ * description, and the OAuth discovery paths under /.well-known/ with the
+ * forms that carry a path after them. Every other path gets the web app's
+ * page, so a client never gets the page in place of the server's answer.
+ */
+export const SERVER_PATHS: readonly string[] = [
+  "/v1",
+  "/v1/*",
+  "/mcp",
+  "/openapi.json",
+  "/.well-known/oauth-protected-resource",
+  "/.well-known/oauth-protected-resource/*",
+  "/.well-known/oauth-authorization-server",
+  "/.well-known/oauth-authorization-server/*",
+  "/.well-known/openid-configuration",
+];
+
+/** A path of SERVER_PATHS as a pattern of RE2: its dots literal, and a last /* as the rest of a path, with no query. */
+function serverPathPattern(path: string): string {
+  return path.replaceAll(".", "[.]").replace(/\/\*$/, "/[^?]*");
+}
+
+/**
+ * The one line of @server: a CEL expression over the request's URI as Caddy
+ * passes it to the server, {http.request.uri}, its path still escaped. It
+ * matches exactly SERVER_PATHS, in their letter case, with any query, and no
+ * path with a dot segment, written or escaped, which the server's URL parser
+ * would resolve to another path. Caddy's path matcher would not do: it
+ * ignores letter case, and decodes and cleans the path before it compares,
+ * while the server gets the path as it came.
+ */
+export const SERVER_MATCHER =
+  "expression `{http.request.uri}.matches(\"^(" +
+  SERVER_PATHS.map(serverPathPattern).join("|") +
+  ")([?].*)?$\") && !{http.request.uri}.matches(\"^[^?]*/([.]|%2[Ee])([.]|%2[Ee])?([/?]|$)\")`";
+
+/**
+ * The global options, line by line, a block's lines between its head and its
+ * end: no trust store, HTTP/1.1 and HTTP/2 alone, and Caddy's log as JSON
+ * with every NortFox token in a request's URI replaced, and with no address
+ * of the client. Caddy logs the URI and the addresses of a request that it
+ * cannot pass to the server. A setup link, an invitation and an
+ * authorization request travel in a path. A client's address is personal
+ * data, which NortFox keeps only in a sign-in's entries (issue 12), so the
+ * log keeps neither the connection's address, the client's, nor an
+ * X-Forwarded-For that the client or a proxy before Caddy sent.
+ */
+export const GLOBAL_OPTIONS: readonly string[] = [
+  "skip_install_trust",
+  "servers {",
+  "protocols h1 h2",
+  "}",
+  "log default {",
+  "format filter {",
+  "wrap json",
+  "request>uri regexp nf[a-z]_[A-Za-z0-9_-]+ REDACTED",
+  "request>remote_ip delete",
+  "request>client_ip delete",
+  "request>headers>X-Forwarded-For delete",
+  "}",
+  "}",
+];
+
+/**
+ * The headers that Caddy sets on every answer over HTTPS: HTTPS only, no
+ * frame on another site, so the consent page cannot be framed (RFC 9700,
+ * 4.16), no Referer, which would take a token in a path to another site,
+ * and no guessing of a content type.
+ */
+export const BROWSER_HEADERS: readonly (readonly [name: string, value: string])[] = [
+  ["Strict-Transport-Security", "max-age=31536000"],
+  ["Content-Security-Policy", "frame-ancestors 'none'"],
+  ["X-Frame-Options", "DENY"],
+  ["Referrer-Policy", "no-referrer"],
+  ["X-Content-Type-Options", "nosniff"],
+];
 
 /**
  * The postgres service's command: WAL archiving through pgBackRest, a closed
@@ -160,11 +245,135 @@ function yamlFormProblems(path: string, lines: readonly Line[]): string[] {
 
 const OFFSITE = (variable: string): RegExp => new RegExp(`^\\$\\{${variable}:\\?[^}]+\\}$`);
 
+/** The entry at a path of keys in the compose file. */
+type At = (...path: string[]) => Entry | undefined;
+
+/** A service that runs its image's own command, with its environment from the compose file alone. */
+function ownCommandProblems(at: At, service: string): string[] {
+  return ["command", "entrypoint", "env_file"]
+    .filter((key) => at("services", service, key) !== undefined)
+    .map(
+      (key) =>
+        `${COMPOSE}: services.${service} sets ${key}. The service runs its image's own command, ` +
+        "and takes its environment from the compose file alone, where the guard reads it.",
+    );
+}
+
+/**
+ * What is wrong with the server service: the server's image, as the app
+ * role, with the install secret and the public origin, reading the
+ * client's address from the hop that Caddy adds, with the app role's
+ * password and the install secret as its only secrets, once the migrations
+ * are applied.
+ */
+function serverServiceProblems(at: At): string[] {
+  const problems: string[] = [];
+  const need = (ok: boolean, problem: string): void => {
+    if (!ok) {
+      problems.push(`${COMPOSE}: ${problem}`);
+    }
+  };
+  const environment = (name: string): string | undefined => at("services", "server", "environment", name)?.value;
+  need(
+    sameLines(trimmed(at("services", "server", "build")), ["context: ..", "dockerfile: deploy/server/Dockerfile"]),
+    "services.server.build must be the context .. and the dockerfile deploy/server/Dockerfile: the server's image.",
+  );
+  need(
+    environment("NORTFOX_DATABASE_URL") === "postgres://nortfox_app@postgres:5432/nortfox",
+    "services.server.environment.NORTFOX_DATABASE_URL must be postgres://nortfox_app@postgres:5432/nortfox: " +
+      "the server runs as the app role, which row level security holds.",
+  );
+  need(
+    environment("NORTFOX_DATABASE_PASSWORD_FILE") === "/run/secrets/app-password",
+    "services.server.environment.NORTFOX_DATABASE_PASSWORD_FILE must be /run/secrets/app-password, the app role's password.",
+  );
+  need(
+    environment("NORTFOX_SECRET_KEY_FILE") === "/run/secrets/install-key",
+    "services.server.environment.NORTFOX_SECRET_KEY_FILE must be /run/secrets/install-key, the install secret.",
+  );
+  need(
+    OFFSITE("NORTFOX_PUBLIC_ORIGIN").test(environment("NORTFOX_PUBLIC_ORIGIN") ?? ""),
+    "services.server.environment.NORTFOX_PUBLIC_ORIGIN must be the required variable ${NORTFOX_PUBLIC_ORIGIN:?...}, " +
+      "so the server does not start without the install's origin.",
+  );
+  need(
+    environment("NORTFOX_TRUST_PROXY") === '"1"',
+    'services.server.environment.NORTFOX_TRUST_PROXY must be "1": Caddy stands in front of the server, ' +
+      "so the server reads each request's address from the hop that Caddy adds to X-Forwarded-For.",
+  );
+  need(
+    sameLines(trimmed(at("services", "server", "secrets")), ["- app-password", "- install-key"]),
+    "services.server.secrets must be app-password and install-key alone: the app role's password and the install secret. " +
+      "The server gets no other secret.",
+  );
+  need(
+    sameLines(trimmed(at("services", "server", "depends_on")), ["migrate:", "condition: service_completed_successfully"]),
+    "services.server.depends_on must be migrate with the condition service_completed_successfully, " +
+      "so the server starts once the migrations are applied.",
+  );
+  need(
+    at("secrets", "install-key", "file")?.value === "./secrets/install-key",
+    "secrets.install-key.file must be ./secrets/install-key: the install secret, beside the other secrets.",
+  );
+  return [...problems, ...ownCommandProblems(at, "server")];
+}
+
+/** The official caddy image at an exact version; its digest is the image guard's to check. */
+const CADDY_IMAGE = /^caddy:\d+\.\d+\.\d+(?:-alpine)?@sha256:[0-9a-f]{64}$/;
+
+/**
+ * What is wrong with the caddy service: the official image, HTTPS and HTTP
+ * on the ports that the env file sets, the Caddyfile and the web app's
+ * files read-only, its certificates on volumes of their own, the site
+ * address from a required variable, and a start once the server answers.
+ */
+function caddyServiceProblems(at: At): string[] {
+  const problems: string[] = [];
+  const need = (ok: boolean, problem: string): void => {
+    if (!ok) {
+      problems.push(`${COMPOSE}: ${problem}`);
+    }
+  };
+  need(
+    CADDY_IMAGE.test(at("services", "caddy", "image")?.value ?? ""),
+    "services.caddy.image must be the official caddy image at an exact version, as caddy:2.11.9-alpine@sha256: and its digest.",
+  );
+  need(
+    sameLines(trimmed(at("services", "caddy", "ports")), ['- "${NORTFOX_HTTPS_PORT:-443}:443"', '- "${NORTFOX_HTTP_PORT:-80}:80"']),
+    'services.caddy.ports must be "${NORTFOX_HTTPS_PORT:-443}:443" and "${NORTFOX_HTTP_PORT:-80}:80" alone: ' +
+      "HTTPS and HTTP on the ports that deploy/.env sets, 443 and 80 by default.",
+  );
+  need(
+    sameLines(trimmed(at("services", "caddy", "volumes")), [
+      "- ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro",
+      "- ./caddy/web:/srv:ro",
+      "- caddy-data:/data",
+      "- caddy-config:/config",
+    ]),
+    "services.caddy.volumes must mount caddy/Caddyfile at /etc/caddy/Caddyfile and caddy/web at /srv, both read-only, " +
+      "and the volumes caddy-data at /data and caddy-config at /config.",
+  );
+  need(
+    OFFSITE("NORTFOX_SITE_ADDRESS").test(at("services", "caddy", "environment", "NORTFOX_SITE_ADDRESS")?.value ?? ""),
+    "services.caddy.environment.NORTFOX_SITE_ADDRESS must be the required variable ${NORTFOX_SITE_ADDRESS:?...}, " +
+      "so Caddy does not start without the install's host name.",
+  );
+  need(
+    sameLines(trimmed(at("services", "caddy", "depends_on")), ["server:", "condition: service_healthy"]),
+    "services.caddy.depends_on must be server with the condition service_healthy, so Caddy starts once the server answers.",
+  );
+  need(
+    at("volumes", "caddy-data") !== undefined && at("volumes", "caddy-config") !== undefined,
+    "volumes must declare caddy-data and caddy-config, so Caddy's certificates, its keys and its own certificate authority outlive its container.",
+  );
+  return [...problems, ...ownCommandProblems(at, "caddy")];
+}
+
 /** What is wrong with deploy/compose.yaml; empty when nothing is. */
 export function composeProblems(text: string): string[] {
   const lines = yamlLines(text);
   const problems = yamlFormProblems(COMPOSE, lines);
-  const at = (...path: string[]): Entry | undefined => entryAt(lines, path);
+  const at: At = (...path) => entryAt(lines, path);
   const need = (ok: boolean, problem: string): void => {
     if (!ok) {
       problems.push(`${COMPOSE}: ${problem}`);
@@ -253,6 +462,23 @@ export function composeProblems(text: string): string[] {
     "services.migrate.depends_on must be postgres with the condition service_healthy, so the migrations run once PostgreSQL is set up.",
   );
 
+  need(
+    sameLines(trimmed(at("networks")), ["default:", "enable_ipv6: true"]),
+    "networks must set the default network's enable_ipv6 to true, and nothing else: Docker then hands a client that comes over IPv6 to Caddy with its own address. " +
+      "On a network of IPv4 alone, Caddy sees the network's gateway as every IPv6 client, which then share one limit and record the gateway's address at a sign-in.",
+  );
+  problems.push(...serverServiceProblems(at), ...caddyServiceProblems(at));
+  for (const [service, entry] of keysIn(at("services")?.block ?? [])) {
+    for (const key of ["ports", "network_mode"]) {
+      if (service !== "caddy" && entryIn(entry.block, key) !== undefined) {
+        problems.push(
+          `${COMPOSE}: services.${service} sets ${key}. Only Caddy publishes a port: ` +
+            "the server, PostgreSQL and the migrate step are reached on the stack's own network alone.",
+        );
+      }
+    }
+  }
+
   const inCommand = new Set([command?.line, ...(command?.block.map((line) => line.number) ?? [])]);
   for (const line of lines) {
     const setting = COMMAND_SETTING.exec(line.text)?.[1];
@@ -263,8 +489,8 @@ export function composeProblems(text: string): string[] {
   return problems;
 }
 
-/** What may stand at each place in the backup test's compose file. */
-const BACKUP_TEST_KEYS: ReadonlyMap<string, readonly string[] | "any"> = new Map<string, readonly string[] | "any">([
+/** What may stand at each place in a test's compose file. */
+const TEST_COMPOSE_KEYS: ReadonlyMap<string, readonly string[] | "any"> = new Map<string, readonly string[] | "any">([
   ["", ["name", "services", "secrets", "volumes"]],
   ["services", ["postgres"]],
   ["services.postgres", ["volumes"]],
@@ -273,26 +499,30 @@ const BACKUP_TEST_KEYS: ReadonlyMap<string, readonly string[] | "any"> = new Map
   ["volumes", "any"],
 ]);
 
-/** What is wrong with deploy/backup-test/compose.yaml; empty when nothing is. */
-export function backupTestProblems(text: string): string[] {
+/**
+ * What is wrong with a test's compose file, which the test runs on top of
+ * deploy/compose.yaml: its own project name, the file of each of the
+ * install's secrets, made up by `script`, and a local volume as the off-site
+ * repository, and nothing else. So the test runs the install's own settings
+ * and never reads an install's own secrets.
+ */
+function testComposeProblems(path: string, name: string, script: string, text: string, compose: string): string[] {
   const lines = yamlLines(text);
-  const problems = yamlFormProblems(BACKUP_TEST_COMPOSE, lines);
-  if (entryAt(lines, ["name"])?.value !== "nortfox-backup-test") {
-    problems.push(
-      `${BACKUP_TEST_COMPOSE}: name must be nortfox-backup-test, a project of its own, so the test never touches an install's containers or volumes.`,
-    );
+  const problems = yamlFormProblems(path, lines);
+  if (entryAt(lines, ["name"])?.value !== name) {
+    problems.push(`${path}: name must be ${name}, a project of its own, so the test never touches an install's containers or volumes.`);
   }
-  const walk = (block: readonly Line[], path: string, rule: string): void => {
-    const allowed = BACKUP_TEST_KEYS.get(rule);
+  const walk = (block: readonly Line[], where: string, rule: string): void => {
+    const allowed = TEST_COMPOSE_KEYS.get(rule);
     for (const [key, entry] of keysIn(block)) {
-      const where = path === "" ? key : `${path}.${key}`;
+      const at = where === "" ? key : `${where}.${key}`;
       if (allowed === "any") {
-        walk(entry.block, where, `${rule}.*`);
+        walk(entry.block, at, `${rule}.*`);
       } else if (allowed?.includes(key) === true) {
-        walk(entry.block, where, where);
+        walk(entry.block, at, at);
       } else {
         problems.push(
-          `${BACKUP_TEST_COMPOSE}:${String(entry.line)} sets ${where}. On top of deploy/compose.yaml the test sets only its project name, ` +
+          `${path}:${String(entry.line)} sets ${at}. On top of deploy/compose.yaml the test sets only its project name, ` +
             "its secrets' files and the off-site volume, so it runs the install's own settings.",
         );
       }
@@ -300,11 +530,28 @@ export function backupTestProblems(text: string): string[] {
   };
   walk(lines, "", "");
   if (!sameLines(trimmed(entryAt(lines, ["services", "postgres", "volumes"])), ["- offsite:/var/lib/pgbackrest-offsite"])) {
-    problems.push(
-      `${BACKUP_TEST_COMPOSE}: services.postgres.volumes must be offsite at /var/lib/pgbackrest-offsite alone, the stand-in for the off-site repository.`,
-    );
+    problems.push(`${path}: services.postgres.volumes must be offsite at /var/lib/pgbackrest-offsite alone, the stand-in for the off-site repository.`);
+  }
+  const files = keysIn(entryAt(lines, ["secrets"])?.block ?? []);
+  for (const secret of keysIn(entryAt(yamlLines(compose), ["secrets"])?.block ?? []).keys()) {
+    if (entryIn(files.get(secret)?.block ?? [], "file") === undefined) {
+      problems.push(
+        `${path} must set the file of each secret of deploy/compose.yaml, and sets none for ${secret}. ` +
+          `So the test reads only the made-up secrets that ${script} makes, never an install's own.`,
+      );
+    }
   }
   return problems;
+}
+
+/** What is wrong with deploy/backup-test/compose.yaml, given deploy/compose.yaml; empty when nothing is. */
+export function backupTestProblems(text: string, compose: string): string[] {
+  return testComposeProblems(BACKUP_TEST_COMPOSE, "nortfox-backup-test", "pitr.sh", text, compose);
+}
+
+/** What is wrong with deploy/compose-test/compose.yaml, given deploy/compose.yaml; empty when nothing is. */
+export function composeTestProblems(text: string, compose: string): string[] {
+  return testComposeProblems(COMPOSE_TEST_COMPOSE, "nortfox-compose-test", "run.sh", text, compose);
 }
 
 interface Option {
@@ -462,7 +709,65 @@ export function serverImageProblems(text: string, packageJson: string): string[]
   if (!lines.includes("COPY db/migrations db/migrations")) {
     problems.push(`${SERVER_IMAGE} must hold the line "COPY db/migrations db/migrations": the migrate step applies the migrations of the same commit.`);
   }
-  return problems;
+  return [...problems, ...serverNodeProblems(text, manifest)];
+}
+
+/** A node image at an exact version: the version, and the image without its digest. */
+const NODE_IMAGE = /^((?:docker\.io\/library\/)?node:(\d+)\.(\d+)\.(\d+)-[a-z0-9.-]+)@sha256:[0-9a-f]{64}$/;
+
+/** The Node versions that the engines range in package.json allows: from a lowest version up to a major it stays below. */
+function enginesOf(manifest: unknown): { range: string; lowest: readonly [number, number, number]; below: number } | string {
+  const engines = typeof manifest === "object" && manifest !== null && "engines" in manifest ? manifest.engines : undefined;
+  const range = typeof engines === "object" && engines !== null && "node" in engines ? engines.node : undefined;
+  const write = 'Write it as ">=24.7 <25", so the guard can tell which Node versions it allows.';
+  if (typeof range !== "string") {
+    return `The engines range in package.json is missing. ${write}`;
+  }
+  const bounds = /^>=\s*(\d+)\.(\d+)(?:\.(\d+))?\s+<\s*(\d+)$/.exec(range.trim());
+  if (bounds === null) {
+    return `The engines range in package.json is ${JSON.stringify(range)}. ${write}`;
+  }
+  return { range, lowest: [Number(bounds[1]), Number(bounds[2]), Number(bounds[3] ?? "0")], below: Number(bounds[4]) };
+}
+
+/**
+ * What is wrong with the Node that the server image runs: each stage builds
+ * FROM one node image, at an exact version that the engines range in
+ * package.json allows. The server needs Node 24.7 or later, for the Argon2id
+ * of node:crypto.
+ */
+function serverNodeProblems(text: string, manifest: unknown): string[] {
+  const engines = enginesOf(manifest);
+  if (typeof engines === "string") {
+    return [engines];
+  }
+  const uses = imagesIn(SERVER_IMAGE, text);
+  const nodes = uses.map((use) => NODE_IMAGE.exec(use.image)).filter((found) => found !== null);
+  const [first] = nodes;
+  if (first === undefined || nodes.length !== uses.length) {
+    return [
+      `${SERVER_IMAGE} must build FROM node at an exact version, as node:24.22.2-bookworm-slim@sha256: and its digest, ` +
+        "so the guard can tell which Node the image runs.",
+    ];
+  }
+  const other = nodes.find((found) => found[0] !== first[0]);
+  if (other !== undefined) {
+    return [
+      `${SERVER_IMAGE} builds on ${first[1] ?? ""} and runs on ${other[1] ?? ""}. ` +
+        "Both stages use one node image, so the server runs on the Node it was built with.",
+    ];
+  }
+  const version = [Number(first[2]), Number(first[3]), Number(first[4])];
+  const [low, mid, high] = engines.lowest;
+  const [major = 0, minor = 0, patch = 0] = version;
+  const fromLowest = (major - low || minor - mid || patch - high) >= 0;
+  if (!fromLowest || major >= engines.below) {
+    return [
+      `${SERVER_IMAGE} runs Node ${version.join(".")}, but the engines range in package.json is ${JSON.stringify(engines.range)}. ` +
+        "The server needs Node 24.7 or later, for its Argon2id.",
+    ];
+  }
+  return [];
 }
 
 /**
@@ -569,11 +874,148 @@ export function stanzaScriptProblems(text: string): string[] {
   return problems;
 }
 
+/** A line of the Caddyfile: a directive, or the head of a block with the lines in it. */
+interface CaddyNode {
+  readonly line: number;
+  /** The line without its comment and the brace that opens its block, its spaces made one. */
+  readonly text: string;
+  /** The lines in its block; undefined for a line that opens none. */
+  readonly block: CaddyNode[] | undefined;
+}
+
+/** The Caddyfile's lines as a tree of blocks, or the problems that keep the guard from reading it. */
+function caddyTree(text: string): { nodes: CaddyNode[]; problems: string[] } {
+  const nodes: CaddyNode[] = [];
+  const open: CaddyNode[][] = [nodes];
+  const problems: string[] = [];
+  for (const [index, raw] of text.split(/\r?\n/).entries()) {
+    const line = raw.replace(/(?:^|\s)#.*$/, "").trim().replace(/\s+/g, " ");
+    const current = open.at(-1) ?? nodes;
+    if (line === "") {
+      continue;
+    } else if (line === "}") {
+      if (open.length === 1) {
+        problems.push(`${CADDYFILE}:${String(index + 1)} closes a block that is not open.`);
+      } else {
+        open.pop();
+      }
+    } else if (line === "{" || line.endsWith(" {")) {
+      const node: CaddyNode = { line: index + 1, text: line.slice(0, -1).trim(), block: [] };
+      current.push(node);
+      open.push(node.block ?? []);
+    } else {
+      current.push({ line: index + 1, text: line, block: undefined });
+    }
+  }
+  if (open.length > 1) {
+    problems.push(`${CADDYFILE} leaves a block open.`);
+  }
+  return { nodes, problems };
+}
+
+/** A block's lines, line by line, each block's lines between its head and its end, as GLOBAL_OPTIONS lists them. */
+function linesOf(nodes: readonly CaddyNode[]): string[] {
+  return nodes.flatMap((node) => (node.block === undefined ? [node.text] : [`${node.text} {`, ...linesOf(node.block), "}"]));
+}
+
+/** The texts of a block's lines, when none of them opens a block of its own. */
+function leavesOf(node: CaddyNode | undefined): string[] | undefined {
+  const block = node?.block;
+  return block === undefined || block.some((child) => child.block !== undefined) ? undefined : block.map((child) => child.text);
+}
+
+const sameSet = (found: readonly string[] | undefined, wanted: readonly string[]): boolean =>
+  found !== undefined && sameLines([...found].sort(), [...wanted].sort());
+
+/** The site's blocks, by their heads, and what each must hold. */
+const SITE_BLOCKS = ["header", "@server", "handle @server", "handle"];
+
+/**
+ * What is wrong with deploy/caddy/Caddyfile; empty when nothing is. It holds
+ * the global options, which keep the tokens out of Caddy's log, and one
+ * site, the install's host name, whose blocks set the five headers on every
+ * answer over HTTPS, Caddy's own errors too, pass exactly the server's paths
+ * to the server, and give every other path the web app's files, or its page
+ * when the path is no file.
+ */
+export function caddyfileProblems(text: string): string[] {
+  const { nodes, problems } = caddyTree(text);
+  if (problems.length > 0) {
+    return problems;
+  }
+  const site = nodes.find((node) => node.text === "{$NORTFOX_SITE_ADDRESS}" && node.block !== undefined);
+  const others = nodes.filter((node) => node !== site && !(node.text === "" && node.block !== undefined));
+  if (site?.block === undefined || others.length > 0 || nodes.length !== 2) {
+    return [
+      `${CADDYFILE} must hold the global options and one site, {$NORTFOX_SITE_ADDRESS}, and nothing else: ` +
+        "no other site, snippet or import, so no other address or path reaches the server.",
+    ];
+  }
+  const options = nodes.find((node) => node.text === "")?.block ?? [];
+  if (!sameLines(linesOf(options), GLOBAL_OPTIONS)) {
+    problems.push(
+      `${CADDYFILE}: the global options must be exactly skip_install_trust, servers with protocols h1 h2 alone, ` +
+        "and log default, whose format filter wraps json, has request>uri regexp nf[a-z]_[A-Za-z0-9_-]+ REDACTED, " +
+        "and deletes request>remote_ip, request>client_ip and request>headers>X-Forwarded-For, and nothing else. " +
+        "Caddy logs the URI and the addresses of a request that it cannot pass to the server: a setup link, an invitation or an authorization request travels in the URI, " +
+        "and a client's address is personal data, which NortFox keeps only in a sign-in's entries.",
+    );
+  }
+  const seen = new Set<string>();
+  for (const node of site.block) {
+    if (!SITE_BLOCKS.includes(node.text) || node.block === undefined || seen.has(node.text)) {
+      problems.push(
+        `${CADDYFILE}:${String(node.line)} sets "${node.text}" in the site. The site holds the header block, @server, handle @server and handle alone, ` +
+          "so no other path reaches the server and no answer over HTTPS goes without the five headers.",
+      );
+    }
+    seen.add(node.text);
+  }
+  const block = (head: string): CaddyNode | undefined => site.block?.find((node) => node.text === head && node.block !== undefined);
+
+  const headers = BROWSER_HEADERS.map(([name, value]) => `${name} "${value}"`);
+  if (!sameSet(leavesOf(block("header")), headers)) {
+    problems.push(
+      `${CADDYFILE}: the site's header block must set exactly these five headers, and nothing else: ${headers.slice(0, -1).join(", ")} and ${headers.at(-1) ?? ""}. ` +
+        "Caddy then sets them before it hands a request on, so every answer over HTTPS carries them: the server's, the web app's page, and an error that Caddy writes itself, " +
+        "such as a 502 while the server restarts. With defer, such an error would go without them.",
+    );
+  }
+
+  if (!sameLines(leavesOf(block("@server")) ?? [], [SERVER_MATCHER])) {
+    problems.push(
+      `${CADDYFILE}: @server must hold one line alone, ${SERVER_MATCHER}. It matches exactly the server's paths, ${SERVER_PATHS.join(", ")}, ` +
+        "in their letter case, on the URI that Caddy passes to the server, and no path with a dot segment. Those reach the server, and every other path gets the web app's page. " +
+        "Caddy's path matcher ignores letter case and cleans the path first, so it would pass other paths too.",
+    );
+  }
+
+  if (!sameLines(leavesOf(block("handle @server")) ?? [], ["reverse_proxy server:4100"])) {
+    problems.push(`${CADDYFILE}: handle @server must hold reverse_proxy server:4100 alone: the server, on its port in the stack.`);
+  }
+  if (!sameSet(leavesOf(block("handle")), ["root * /srv", "try_files {path} /index.html", "file_server"])) {
+    problems.push(
+      `${CADDYFILE}: handle, for every other path, must hold root * /srv, try_files {path} /index.html and file_server alone: ` +
+        "the web app's files, and its page for a path that is no file.",
+    );
+  }
+  return problems;
+}
+
 /** What is wrong with the files of an install; empty when nothing is. */
 export function deployProblems(read: (path: string) => string | undefined): string[] {
-  const files = [COMPOSE, BACKUP_TEST_COMPOSE, PGBACKREST_CONF, POSTGRES_IMAGE, SERVER_IMAGE, DOCKERIGNORE, STANZA_SCRIPT, "package.json"].map(
-    (path) => [path, read(path)] as const,
-  );
+  const files = [
+    COMPOSE,
+    BACKUP_TEST_COMPOSE,
+    COMPOSE_TEST_COMPOSE,
+    PGBACKREST_CONF,
+    POSTGRES_IMAGE,
+    SERVER_IMAGE,
+    DOCKERIGNORE,
+    STANZA_SCRIPT,
+    CADDYFILE,
+    "package.json",
+  ].map((path) => [path, read(path)] as const);
   const missing = files.filter(([, text]) => text === undefined).map(([path]) => `${path} is missing.`);
   if (missing.length > 0) {
     return missing;
@@ -581,11 +1023,13 @@ export function deployProblems(read: (path: string) => string | undefined): stri
   const text = (path: string): string => read(path) ?? "";
   return [
     ...composeProblems(text(COMPOSE)),
-    ...backupTestProblems(text(BACKUP_TEST_COMPOSE)),
+    ...backupTestProblems(text(BACKUP_TEST_COMPOSE), text(COMPOSE)),
+    ...composeTestProblems(text(COMPOSE_TEST_COMPOSE), text(COMPOSE)),
     ...pgbackrestProblems(text(PGBACKREST_CONF)),
     ...postgresImageProblems(text(POSTGRES_IMAGE)),
     ...serverImageProblems(text(SERVER_IMAGE), text("package.json")),
     ...dockerignoreProblems(text(DOCKERIGNORE)),
     ...stanzaScriptProblems(text(STANZA_SCRIPT)),
+    ...caddyfileProblems(text(CADDYFILE)),
   ];
 }

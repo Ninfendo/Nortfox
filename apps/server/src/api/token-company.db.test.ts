@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // A token stays in its company (issue 12, "Who acts" 4; "Done when", Tokens
-// and MCP clients; plan 2.3), generated from the registry. This is the API
-// token's half: for every operation that names a scope, a person's API token
-// of company Alfa is used where the same person is an active member, and a
-// system administrator, of company Beta too. Each call, made with arguments
-// that succeed (test/operation-arguments.ts):
+// and MCP clients; plan 2.3), generated from the registry: for every
+// operation that names a scope, a person's API token of company Alfa, by
+// REST, and the person's MCP token of Alfa, through the operation's tool,
+// are used where the same person is an active member, and a system
+// administrator, of company Beta too. Each token has every scope. Each call,
+// made with arguments that succeed (test/operation-arguments.ts):
 //
 // - writes no row in Beta: Beta's behandlingshistorik and the install-wide
 //   rows that name Beta are as they were;
@@ -17,17 +18,17 @@
 // 422 company-not-available, the same answer as for a company that does not
 // exist, and changes nothing. listCompanies gives the token only Alfa. Each
 // operation gets its own person and companies, so no call's success changes
-// another's. Part 5 adds the MCP token's half. The people and the companies
-// are made up.
+// another's. The people, the companies and the clients are made up.
 
 import { REGISTRY, SCOPES, isCompanyInput, type Operation } from "@nortfox/contract";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { appPool, type AppPool } from "../../test/api.ts";
+import { appPool, callTool, mcpClient, type AppPool } from "../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../test/database.ts";
 import { someEmail } from "../../test/identities.ts";
 import { OPERATION_ARGUMENTS, type ArgumentsFixture } from "../../test/operation-arguments.ts";
-import { expectNoSecretsAtRestFromSignInApps, expectNoTokensFromSignInApps, jsonOf, signInApp, testClock, writeAs, type SignInApp } from "../../test/sign-in.ts";
+import { approveThroughStep, expectNoTokensButIssued, logInThroughStep, mcpLogin, refresh, tokensOf } from "../../test/oauth.ts";
+import { expectNoSecretsAtRestFromSignInApps, getAs, jsonOf, signInApp, testClock, writeAs, type SignInApp } from "../../test/sign-in.ts";
 import { asToken, callWithToken, makeApiToken } from "../../test/tokens.ts";
 import { apiCompany, calls, invite, joinWith, newMember, type ApiCompany } from "../../test/users.ts";
 
@@ -72,13 +73,14 @@ describe("a token stays in its company", () => {
     await db.close();
   });
 
-  /** A person who owns Alfa and is a system administrator of Beta, which another person made, and the person's token of Alfa with every scope. */
-  async function scene(): Promise<Scene> {
+  /** A person who owns Alfa and is a system administrator of Beta, which another person made, and the person's token of Alfa with every scope: an API token, or an MCP client's access token. */
+  async function scene(kind: "api-token" | "mcp-token" = "api-token"): Promise<Scene> {
     const alfa = await apiCompany(server, { app, owner }, "Testbolaget Alfa AB");
     const beta = await apiCompany(server, { app, owner }, "Testbolaget Beta AB");
     const inBeta = await joinWith(server, alfa.creator, (await invite(server, beta.session, alfa.creator.email, "Alva Berg")).token);
     await jsonOf(await calls.updateUser(server, beta.session, inBeta, { adminLevel: "admin" }));
-    const { token } = await makeApiToken(server, alfa.session, { scopes: [...SCOPES] });
+    const token =
+      kind === "api-token" ? (await makeApiToken(server, alfa.session, { scopes: [...SCOPES] })).token : (await mcpLogin(server, alfa.session, alfa.id, SCOPES)).tokens.access_token;
     const betaFacts = [beta.id, beta.row.name, `"databaseNumber":${String(beta.row.database_number)}`, inBeta, beta.membership, beta.creator.id, beta.creator.email];
     return { alfa, beta, inBeta, token, betaFacts };
   }
@@ -107,6 +109,12 @@ describe("a token stays in its company", () => {
         return scene.alfa.id;
       },
       tokenOf: async () => (await makeApiToken(server, scene.alfa.session, { name: "Att återkalla", scopes: ["companyinformation"] })).id,
+      authorizationRequest: () => Promise.reject(new Error("No operation with a scope takes an authorization request.")),
+      consentOf: async () => {
+        const { clientId } = await approveThroughStep(server, scene.alfa.session, scene.alfa.id);
+        const listed = await jsonOf<{ items: { id: string; client: { clientId: string } }[] }>(await getAs(server, scene.alfa.session, "/v1/consents"));
+        return listed.items.find((consent) => consent.client.clientId === clientId)?.id ?? "";
+      },
     };
   }
 
@@ -116,6 +124,7 @@ describe("a token stays in its company", () => {
       `SELECT pg_catalog.jsonb_build_array(
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM audit.history AS t WHERE t.company_id = $1),
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.api_tokens AS t WHERE t.token_company_id = $1),
+         (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.consents AS t WHERE t.consent_company_id = $1),
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.idempotency_keys AS t WHERE t.key_company_id = $1),
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.chosen_at) FROM access.recent_companies AS t WHERE t.chosen_company_id = $1),
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.membership_id) FROM access.membership_contacts AS t WHERE t.contact_company_id = $1),
@@ -189,6 +198,50 @@ describe("a token stays in its company", () => {
     },
   );
 
+  it.each(SCOPED.map((operation) => [operation.operationId, operation] as const))(
+    "%s through an MCP token writes no row in and tells no fact about another company of the person, but createCompany writes in the company it makes",
+    async (id, operation) => {
+      const at = await scene("mcp-token");
+      const argumentsOf = OPERATION_ARGUMENTS[id];
+      if (argumentsOf === undefined) {
+        throw new Error(`${id} has no arguments in test/operation-arguments.ts.`);
+      }
+      const args = await argumentsOf(fixtureOf(at), at.alfa.creator);
+      const beta = await rowsOf(at.beta.id);
+      const client = await mcpClient(server.app, { token: at.token });
+      try {
+        const source = operation["x-nortfox"].company;
+        if (isCompanyInput(source)) {
+          // Naming Beta gets the answer of a company that does not exist.
+          const toBeta = await callTool(client, id, { ...args, [source.input]: at.beta.id, idempotencyKey: `${id}-to-beta` });
+          const toNowhere = await callTool(client, id, { ...args, [source.input]: NOWHERE, idempotencyKey: `${id}-to-nowhere` });
+          expect(toBeta).toMatchObject({ isError: true, structured: { code: "company-not-available", pointer: `/${source.input}` } });
+          expect(toNowhere).toEqual(toBeta);
+          expect(await rowsOf(at.beta.id), `${id} naming Beta`).toBe(beta);
+        }
+        const mark = await historyMark();
+        const answer = await callTool(client, id, args);
+        const text = JSON.stringify(answer.structured);
+        expect(answer.isError, `${id}: ${text}`).toBe(false);
+        expect(await rowsOf(at.beta.id), `${id} wrote in Beta`).toBe(beta);
+        for (const fact of at.betaFacts) {
+          expect(text, `${id}'s answer`).not.toContain(fact);
+        }
+        const written = await companiesWrittenAfter(mark);
+        if (id === "createCompany") {
+          expect(written).toEqual([(answer.structured as { id: string }).id]);
+        } else {
+          expect(written.filter((company) => company !== at.alfa.id), `${id} wrote outside Alfa`).toEqual([]);
+        }
+        if (id === "listCompanies") {
+          expect((answer.structured as { items: { company: { id: string } }[] }).items.map((item) => item.company.id)).toEqual([at.alfa.id]);
+        }
+      } finally {
+        await client.close();
+      }
+    },
+  );
+
   it("never replays an answer that another credential of the person stored: createCompany's key of the person's session, or of another token, is another request", async () => {
     const at = await scene();
     const body = { name: "Testbolaget Gamma AB", organizationNumber: "556000-0167" };
@@ -222,8 +275,45 @@ describe("a token stays in its company", () => {
     expect(secondText).not.toContain(made.id);
   });
 
-  it("leaves no token in an answer and no secret at rest", async () => {
-    expectNoTokensFromSignInApps();
+  it("never replays across an MCP client's consents: one client's token of Beta stores createCompany's answer, and its token of Alfa gets another request, while a refreshed token of the same consent replays it", async () => {
+    const at = await scene();
+    // One client, approved by the person in Alfa and in Beta: two consents of one client.
+    const inAlfa = await mcpLogin(server, at.alfa.session, at.alfa.id);
+    const inBeta = await logInThroughStep(server, at.alfa.session, at.beta.id, { clientId: inAlfa.clientId, scopes: SCOPES, extra: { scope: SCOPES.join(" ") } });
+    const args = { name: "Testbolaget Gamma AB", organizationNumber: "556000-0167", idempotencyKey: "consent-key-1" };
+    const companies = async (): Promise<{ company_id: string }[]> => (await superuser.query<{ company_id: string }>("SELECT company_id FROM ledger.companies ORDER BY company_id")).rows;
+    const byBeta = await mcpClient(server.app, { token: inBeta.tokens.access_token });
+    const byAlfa = await mcpClient(server.app, { token: inAlfa.tokens.access_token });
+    try {
+      const made = await callTool(byBeta, "createCompany", args);
+      expect(made.isError, JSON.stringify(made.structured)).toBe(false);
+      const gamma = made.structured as { id: string; databaseNumber: number };
+      const before = await companies();
+      // The client's token of Alfa sends the same key with the same input: another request, which makes nothing and tells nothing of Gamma.
+      const replayed = await callTool(byAlfa, "createCompany", args);
+      expect(replayed).toMatchObject({ isError: true, structured: { code: "idempotency-key-reused" } });
+      const text = JSON.stringify(replayed.structured);
+      for (const fact of [gamma.id, `"databaseNumber":${String(gamma.databaseNumber)}`]) {
+        expect(text).not.toContain(fact);
+      }
+      expect(await companies()).toEqual(before);
+      // A refresh keeps the consent, so the client's retry with its new access token of Beta gets its own answer again.
+      const renewed = await tokensOf(await refresh(server, inBeta.clientId, inBeta.tokens.refresh_token ?? ""));
+      const byRenewed = await mcpClient(server.app, { token: renewed.access_token });
+      try {
+        expect(await callTool(byRenewed, "createCompany", args)).toEqual(made);
+      } finally {
+        await byRenewed.close();
+      }
+      expect(await companies()).toEqual(before);
+    } finally {
+      await byBeta.close();
+      await byAlfa.close();
+    }
+  });
+
+  it("leaves no token in an answer but the codes of the consents, and no secret at rest", async () => {
+    expectNoTokensButIssued(server);
     await expectNoSecretsAtRestFromSignInApps(db);
   });
 });

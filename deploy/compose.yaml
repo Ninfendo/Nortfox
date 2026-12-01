@@ -1,19 +1,21 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # NortFox, self-hosted (docs/decisions/0007-self-hosting-and-backups.md):
-# PostgreSQL with pgBackRest, and the one-shot migrate step. The server and
-# Caddy come with later slices. deploy/README.md says how to set it up, take
-# backups and restore one.
+# PostgreSQL with pgBackRest, the one-shot migrate step, the server, and
+# Caddy in front of it. deploy/README.md says how to set it up, take backups
+# and restore one.
 #
-# Before the first start: the secret files in deploy/secrets/, and the
-# off-site repository's type and path in NORTFOX_REPO2_TYPE and
-# NORTFOX_REPO2_PATH, for example in deploy/.env. The stack does not start
-# without them.
+# Before the first start: the secret files in deploy/secrets/, and in
+# deploy/.env the off-site repository's type and path (NORTFOX_REPO2_TYPE and
+# NORTFOX_REPO2_PATH), the origin people open NortFox at
+# (NORTFOX_PUBLIC_ORIGIN) and the host name that Caddy serves
+# (NORTFOX_SITE_ADDRESS). The stack does not start without them.
 #
-# scripts/guards/deploy.ts pins the backup settings and the migrate step in
-# this file, and deploy/backup-test/pitr.sh checks them on a running stack.
-# The guard reads the file line by line, so it keeps to plain block YAML: one
-# key per line, two spaces a level, no anchor, alias or merge key.
+# scripts/guards/deploy.ts pins the backup settings, the migrate step, the
+# server and Caddy in this file. deploy/backup-test/pitr.sh checks the backup
+# settings on a running stack, and deploy/compose-test/run.sh the server and
+# Caddy. The guard reads the file line by line, so it keeps to plain block
+# YAML: one key per line, two spaces a level, no anchor, alias or merge key.
 
 name: nortfox
 
@@ -92,6 +94,75 @@ services:
         condition: service_healthy
     restart: "no"
 
+  # The server: the API under /v1, the OAuth endpoints under /v1/oauth and
+  # MCP at /mcp, as nortfox_app, once the migrations are applied. It
+  # publishes no port: only Caddy reaches it, on the stack's own network.
+  # Caddy puts each client's address in X-Forwarded-For, which the server
+  # reads with NORTFOX_TRUST_PROXY. The mail settings may be left out, as a
+  # group; a password's file for the mail server comes as a secret of
+  # compose.override.yaml (deploy/README.md).
+  server:
+    build:
+      context: ..
+      dockerfile: deploy/server/Dockerfile
+    environment:
+      NORTFOX_DATABASE_URL: postgres://nortfox_app@postgres:5432/nortfox
+      NORTFOX_DATABASE_PASSWORD_FILE: /run/secrets/app-password
+      NORTFOX_SECRET_KEY_FILE: /run/secrets/install-key
+      NORTFOX_PUBLIC_ORIGIN: ${NORTFOX_PUBLIC_ORIGIN:?Set NORTFOX_PUBLIC_ORIGIN to the origin people open NortFox at, as deploy/README.md says.}
+      NORTFOX_TRUST_PROXY: "1"
+      NORTFOX_SMTP_URL: ${NORTFOX_SMTP_URL:-}
+      NORTFOX_SMTP_PASSWORD_FILE: ${NORTFOX_SMTP_PASSWORD_FILE:-}
+      NORTFOX_MAIL_FROM: ${NORTFOX_MAIL_FROM:-}
+    secrets:
+      - app-password
+      - install-key
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    # Healthy once it answers /v1/health on its own port.
+    healthcheck:
+      test: ["CMD", "node", "--eval", "fetch('http://127.0.0.1:4100/v1/health').then((answer) => process.exit(answer.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 1m
+      start_interval: 2s
+    restart: unless-stopped
+
+  # Caddy: HTTPS for the host name in NORTFOX_SITE_ADDRESS, with a
+  # certificate it gets itself. It passes the server's paths to the server,
+  # gives every other path the web app's files, and sets the browser headers
+  # on every answer over HTTPS (caddy/Caddyfile). Its HTTP port only
+  # redirects to HTTPS. It is the only service that publishes a port: HTTPS
+  # and HTTP, on the ports in deploy/.env, 443 and 80 by default.
+  caddy:
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    environment:
+      NORTFOX_SITE_ADDRESS: ${NORTFOX_SITE_ADDRESS:?Set NORTFOX_SITE_ADDRESS to the host name people open NortFox at, as deploy/README.md says.}
+    ports:
+      - "${NORTFOX_HTTPS_PORT:-443}:443"
+      - "${NORTFOX_HTTP_PORT:-80}:80"
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy/web:/srv:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      server:
+        condition: service_healthy
+    restart: unless-stopped
+
+networks:
+  # The stack's own network, with IPv6 as well as IPv4. Docker then hands a
+  # client that comes over IPv6 to Caddy with its own address. On a network
+  # of IPv4 alone, Docker's userland proxy would carry it, and Caddy would
+  # see the network's gateway as every such client: every IPv6 client would
+  # share one limit of the server, and each of their sign-ins would record
+  # the gateway's address. Docker gives the network a subnet of its own.
+  default:
+    enable_ipv6: true
+
 secrets:
   # The superuser, postgres. Only the first start and the operator use it.
   postgres-password:
@@ -99,9 +170,12 @@ secrets:
   # nortfox_owner: the migrations, and later the restore tool.
   owner-password:
     file: ./secrets/owner-password
-  # nortfox_app: the server, which this file runs from slice 2c on.
+  # nortfox_app: the server.
   app-password:
     file: ./secrets/app-password
+  # The install secret: its key id and the secret (deploy/README.md).
+  install-key:
+    file: ./secrets/install-key
   # The off-site repository's other options, in pgBackRest's own form.
   repo2-options:
     file: ./secrets/repo2.conf
@@ -111,3 +185,7 @@ volumes:
   data:
   # repo1, the local pgBackRest repository.
   backups:
+  # Caddy's certificates and keys, and its own certificate authority.
+  caddy-data:
+  # Caddy's own state.
+  caddy-config:

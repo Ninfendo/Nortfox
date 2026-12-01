@@ -302,6 +302,45 @@ describe("createClient", () => {
     ]);
   });
 
+  it("sends each operation of the MCP login's step and of the consents as its operation takes it", async () => {
+    const request = `nfq_${"A".repeat(43)}`;
+    const read = { clientName: "Kodassistenten", redirectHost: "127.0.0.1", scopes: ["profile"], companies: [] };
+    const back = { redirectTo: "http://127.0.0.1:33418/callback?error=access_denied&iss=https%3A%2F%2Fnortfox.example" };
+    const consent = {
+      id: "5f6a7b8c-9d0e-4f1a-8b2c-3d4e5f6a7b8c",
+      client: { clientId: `nfk_${"B".repeat(22)}`, clientName: "Kodassistenten" },
+      scopes: ["profile"],
+      userId: "4e5f6a7b-8c9d-4e0f-9a1b-2c3d4e5f6a7b",
+      approvedAt: "2090-03-15T10:00:00.000Z",
+    };
+    const answers: Response[] = [Response.json(read), Response.json(back), Response.json(back), Response.json({ items: [consent], total: 1 }), new Response(null, { status: 204 })];
+    const calls: [string, RequestInit][] = [];
+    const client = createClient({
+      baseUrl: "https://nortfox.example",
+      fetch: (input, init) => {
+        calls.push([input, init]);
+        return Promise.resolve(answers.shift() ?? Response.json({}));
+      },
+    });
+    const company = "3d4e5f6a-7b8c-4d9e-8f0a-1b2c3d4e5f6a";
+    await expect(client.getAuthorizationRequest({ requestId: request })).resolves.toEqual(read);
+    await expect(client.approveAuthorizationRequest({ requestId: request, companyId: company, scopes: ["profile"] }, { idempotencyKey: "approve-1" })).resolves.toEqual(back);
+    await expect(client.denyAuthorizationRequest({ requestId: request }, { idempotencyKey: "deny-1" })).resolves.toEqual(back);
+    await expect(client.listConsents()).resolves.toEqual({ items: [consent], total: 1 });
+    await expect(client.revokeConsent({ consentId: consent.id }, { idempotencyKey: "revoke-1" })).resolves.toBeUndefined();
+    const json = { accept: "application/json", "content-type": "application/json" };
+    expect(calls).toEqual([
+      [`https://nortfox.example/v1/oauth/requests/${request}`, { method: "GET", headers: { accept: "application/json" } }],
+      [
+        `https://nortfox.example/v1/oauth/requests/${request}/approve`,
+        { method: "POST", headers: { ...json, "idempotency-key": "approve-1" }, body: `{"companyId":"${company}","scopes":["profile"]}` },
+      ],
+      [`https://nortfox.example/v1/oauth/requests/${request}/deny`, { method: "POST", headers: { accept: "application/json", "idempotency-key": "deny-1" } }],
+      ["https://nortfox.example/v1/consents", { method: "GET", headers: { accept: "application/json" } }],
+      [`https://nortfox.example/v1/consents/${consent.id}`, { method: "DELETE", headers: { accept: "application/json", "idempotency-key": "revoke-1" } }],
+    ]);
+  });
+
   it("sends an API token as a bearer token with every call, when the options give one", async () => {
     const calls: [string, RequestInit][] = [];
     const client = createClient({
