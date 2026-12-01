@@ -1396,7 +1396,7 @@ const PROFILE_TOOLS = [
     name: "enrolTotp",
     title: "Make a new TOTP secret",
     description: `Makes a new TOTP secret for you. ${BROWSER_SESSION}`,
-    inputSchema: { type: "object", properties: { verification: VERIFICATION, idempotencyKey: IDEMPOTENCY_KEY }, required: ["verification", "idempotencyKey"], additionalProperties: false },
+    inputSchema: { type: "object", properties: { verification: VERIFICATION, idempotencyKey: SECRET_IDEMPOTENCY_KEY }, required: ["verification", "idempotencyKey"], additionalProperties: false },
     outputSchema: {
       type: "object",
       properties: {
@@ -1441,7 +1441,7 @@ const PROFILE_TOOLS = [
     name: "createRecoveryCode",
     title: "Make a recovery code",
     description: `Makes a recovery code for you. ${BROWSER_SESSION}`,
-    inputSchema: { type: "object", properties: { verification: VERIFICATION, idempotencyKey: IDEMPOTENCY_KEY }, required: ["verification", "idempotencyKey"], additionalProperties: false },
+    inputSchema: { type: "object", properties: { verification: VERIFICATION, idempotencyKey: SECRET_IDEMPOTENCY_KEY }, required: ["verification", "idempotencyKey"], additionalProperties: false },
     outputSchema: {
       type: "object",
       properties: {
