@@ -951,7 +951,12 @@ describe("the lookup functions", () => {
       const person = await addIdentity(owner);
       const other = await addIdentity(owner);
       const hashes = [tokenHash(), tokenHash(), tokenHash()];
-      const [keep = "", ...rest] = await Promise.all(hashes.map(async (hash) => (await openSession(hash, person, null)) ?? ""));
+      // One after another: each opens in a transaction of its own on the one client.
+      const opened: string[] = [];
+      for (const hash of hashes) {
+        opened.push((await openSession(hash, person, null)) ?? "");
+      }
+      const [keep = "", ...rest] = opened;
       const theirs = tokenHash();
       await openSession(theirs, other, null);
       const ended = await first(
