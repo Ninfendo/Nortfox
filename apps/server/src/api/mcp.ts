@@ -28,7 +28,16 @@
 //    runs without an actor, initialize and tools/list neither. The principal
 //    rides to the SDK's server factory in authInfo, the Caller, which the SDK
 //    passes on as it is and never reads from a header itself.
-// 3. The SDK reads the JSON-RPC message. tools/list lists exactly the
+// 3. /mcp reads the body of a POST itself, as /v1 reads one: JSON in UTF-8,
+//    of at most 1 MiB. A Content-Length over the limit is refused before a
+//    byte is read, and a body without one as it comes, with HTTP 413; bytes
+//    that are not UTF-8, and text that is not JSON, with HTTP 400 and the
+//    JSON-RPC parse error, -32700. Each answer is a JSON-RPC error with no
+//    id, as the SDK writes its own. So the SDK never turns a byte that is
+//    not UTF-8 into U+FFFD: it gets the parsed message, and reads no body of
+//    its own. A POST of another media type goes to the SDK unread, which
+//    answers it 415, and a GET or a DELETE 405.
+// 4. The SDK reads the JSON-RPC message. tools/list lists exactly the
 //    registry: the tool name is the operation id, the title its summary, the
 //    description its tool text, and the input and output schemas the
 //    contract's (tool-schema.ts). tools/call of an unknown name is a protocol
@@ -40,7 +49,7 @@
 //    browser session refuses a token's call with 403 session-required. A
 //    principal whose company access the one membership function did not
 //    give is a fault of the server: 500 internal-error.
-// 4. The arguments are the operation's flat input: a path parameter goes to
+// 5. The arguments are the operation's flat input: a path parameter goes to
 //    the path parameters, a query field to the query, idempotencyKey to a
 //    write's key, and every other argument to the body, or to the query of an
 //    operation without a body, where the operation's strict schema names it
@@ -66,6 +75,7 @@ import {
   ProtocolError,
   ProtocolErrorCode,
   createMcpHandler,
+  isJsonContentType,
   type AuthInfo,
   type CallToolResult,
   type Tool,
@@ -84,7 +94,7 @@ import { WELL_KNOWN, resourceOf } from "../modules/oauth/metadata.ts";
 import type { Principal, RequestContext } from "./context.ts";
 import { authorize, runOperation, type Handler, type Outcome, type Refusal } from "./operation.ts";
 import { browserOnly, internalError, mcpAuthenticationRequired, originNotAllowed, problemOf, problemResponse } from "./problem.ts";
-import { BODY_LIMIT, type V1Deps, type V1Env } from "./v1.ts";
+import { BODY_LIMIT, parseJsonBytes, type V1Deps, type V1Env } from "./v1.ts";
 
 /** Where the app serves MCP. */
 export const MCP_PATH = "/mcp";
@@ -271,9 +281,55 @@ function serverFor(principal: Principal, tools: readonly ServedTool[], deps: Mcp
   return server;
 }
 
+/** A refusal of a body before its message is read, as the SDK writes one: a JSON-RPC error with no id. */
+function bodyRefusal(status: 400 | 413, code: number, message: string): Response {
+  return Response.json({ jsonrpc: "2.0", error: { code, message }, id: null }, { status });
+}
+
+/**
+ * The bytes of a body of at most BODY_LIMIT bytes, or undefined for a larger
+ * one: a Content-Length over the limit before a byte is read, and a body
+ * without one as it comes.
+ */
+async function limitedBytes(request: Request): Promise<Uint8Array | undefined> {
+  if (Number(request.headers.get("content-length")) > BODY_LIMIT) {
+    return undefined;
+  }
+  if (request.body === null) {
+    return new Uint8Array();
+  }
+  // undici types a body as a stream of any; its chunks are bytes.
+  const reader: ReadableStreamDefaultReader<Uint8Array> = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (let read = await reader.read(); !read.done; read = await reader.read()) {
+    size += read.value.byteLength;
+    if (size > BODY_LIMIT) {
+      await reader.cancel();
+      return undefined;
+    }
+    chunks.push(read.value);
+  }
+  return Buffer.concat(chunks);
+}
+
+/** Reads a POST's message as /v1 reads a body: JSON in UTF-8, of at most 1 MiB. Gives the parsed message, or the answer that refuses the body. */
+async function readMessage(request: Request): Promise<{ readonly ok: true; readonly message: unknown } | { readonly ok: false; readonly answer: Response }> {
+  const bytes = await limitedBytes(request);
+  if (bytes === undefined) {
+    return { ok: false, answer: bodyRefusal(413, -32000, `Payload Too Large: Request body must not exceed ${String(BODY_LIMIT)} bytes`) };
+  }
+  try {
+    return { ok: true, message: parseJsonBytes(bytes) };
+  } catch {
+    return { ok: false, answer: bodyRefusal(400, ProtocolErrorCode.ParseError, "Parse error: the body is not valid JSON in UTF-8.") };
+  }
+}
+
 /** Mounts /mcp, with a tool for each handler's operation. */
 export function mountMcp(app: Hono<V1Env>, handlers: readonly Handler[], deps: McpDeps): void {
   const tools = handlers.map(servedTool);
+  // The SDK gets each POST of JSON parsed, so it reads no body itself; the limit holds should it ever read one.
   const mcp = createMcpHandler((context) => serverFor(callerPrincipal(context.authInfo), tools, deps), {
     legacy: "stateless",
     maxRequestBodySize: BODY_LIMIT,
@@ -293,6 +349,13 @@ export function mountMcp(app: Hono<V1Env>, handlers: readonly Handler[], deps: M
     if (principal === undefined) {
       return problemResponse(mcpAuthenticationRequired(mcpChallenge(publicOrigin, "invalid_token")));
     }
-    return mcp.fetch(c.req.raw, { authInfo: new Caller(principal, resource) });
+    const authInfo = new Caller(principal, resource);
+    const { raw } = c.req;
+    if (raw.method !== "POST" || !isJsonContentType(headers.get("content-type"))) {
+      // The SDK answers these without reading a body: a POST of another media type 415, and a GET or a DELETE 405.
+      return mcp.fetch(raw, { authInfo });
+    }
+    const read = await readMessage(raw);
+    return read.ok ? mcp.fetch(raw, { authInfo, parsedBody: read.message }) : read.answer;
   });
 }

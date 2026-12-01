@@ -38,6 +38,7 @@ import {
   testResolver,
   untouchedDatabase,
   voucherBody,
+  type McpEra,
 } from "../../test/api.ts";
 import { SHAPES_REGISTRY, SHAPE_OPERATIONS, fakeDatabase, shapeLog, shapesHandlers } from "../../test/shapes.ts";
 import { createApp } from "../app.ts";
@@ -1509,6 +1510,89 @@ describe("tools/call", () => {
       expect(response.status).toBe(405);
     }
     expect(database.asked).toEqual([]);
+  });
+});
+
+describe("the body of a message", () => {
+  /** The headers of a tools/call of `name` as a client of `era` sends it, with JSON. */
+  function callHeaders(era: McpEra, name: string): Record<string, string> {
+    const revision = era === "2025" ? { "mcp-protocol-version": "2025-06-18" } : { "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/call", "mcp-name": name };
+    return { ...bearer("writer"), "content-type": "application/json", accept: "application/json, text/event-stream", ...revision };
+  }
+
+  /** A tools/call of the test-only write as a client of `era` sends it, with `bytes` in place of the description's text. */
+  function voucherCall(era: McpEra, bytes: readonly number[]): Uint8Array {
+    const meta = { [PROTOCOL_VERSION_META_KEY]: "2026-07-28", [CLIENT_INFO_META_KEY]: { name: "nortfox-tests", version: "0.0.0" }, [CLIENT_CAPABILITIES_META_KEY]: {} };
+    const args = { ...voucherBody("125.00", "DESCRIPTION"), idempotencyKey: "k-1" };
+    const message = { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "testBookVoucher", arguments: args, ...(era === "2025" ? {} : { _meta: meta }) } };
+    const [before, after] = JSON.stringify(message).split("DESCRIPTION") as [string, string];
+    const encoder = new TextEncoder();
+    return new Uint8Array([...encoder.encode(before), ...bytes, ...encoder.encode(after)]);
+  }
+
+  /** The JSON-RPC error of a body that is not JSON in UTF-8. */
+  const PARSE_ERROR = { jsonrpc: "2.0", error: { code: -32700, message: "Parse error: the body is not valid JSON in UTF-8." }, id: null };
+
+  it.each(MCP_ERAS)("refuses bytes that are not UTF-8 with HTTP 400 and a JSON-RPC parse error, as /v1 refuses them, and runs nothing (%s)", async (era) => {
+    const database = untouchedDatabase();
+    const response = await testApp(database).hono.request("/mcp", { method: "POST", headers: callHeaders(era, "testBookVoucher"), body: voucherCall(era, [0xe5, 0xff]) });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual(PARSE_ERROR);
+    expect(database.asked).toEqual([]);
+  });
+
+  it.each(MCP_ERAS)("runs the same call with the description in UTF-8 (%s)", async (era) => {
+    const database = untouchedDatabase();
+    const response = await testApp(database).hono.request("/mcp", { method: "POST", headers: callHeaders(era, "testBookVoucher"), body: voucherCall(era, [0xc3, 0xa5]) });
+    expect(response.status).toBe(200);
+    // The test's database refuses the write, so the call reached it.
+    expect(database.asked).toEqual(["write"]);
+  });
+
+  it.each([
+    ["a body that is not JSON", "{not json"],
+    ["an empty body", ""],
+    ["a POST with no body", undefined],
+  ])("refuses %s with HTTP 400 and the same parse error, and runs nothing", async (_name, body) => {
+    const database = untouchedDatabase();
+    const headers = callHeaders("2026-07-28", "getHealth");
+    const response = await testApp(database).hono.request("/mcp", body === undefined ? { method: "POST", headers } : { method: "POST", headers, body });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual(PARSE_ERROR);
+    expect(database.asked).toEqual([]);
+  });
+
+  it("refuses a body over 1 MiB with 413, by its Content-Length before a byte is read, and as it comes without one", async () => {
+    const database = untouchedDatabase();
+    const app = testApp(database);
+    const TOO_LARGE = { jsonrpc: "2.0", error: { code: -32000, message: "Payload Too Large: Request body must not exceed 1048576 bytes" }, id: null };
+    const headers = callHeaders("2026-07-28", "getHealth");
+    const counted = await app.hono.request("/mcp", { method: "POST", headers: { ...headers, "content-length": String(1024 * 1024 + 1) }, body: "{}" });
+    expect(counted.status).toBe(413);
+    expect(await counted.json()).toEqual(TOO_LARGE);
+    const streamed = await app.hono.request("/mcp", { method: "POST", headers, body: " ".repeat(1024 * 1024 + 1) });
+    expect(streamed.status).toBe(413);
+    expect(await streamed.json()).toEqual(TOO_LARGE);
+    // A body of exactly 1 MiB is read.
+    const MESSAGE = JSON.stringify({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "getHealth", arguments: {} } });
+    const full = await app.hono.request("/mcp", { method: "POST", headers: callHeaders("2025", "getHealth"), body: MESSAGE.padEnd(1024 * 1024, " ") });
+    expect(full.status).toBe(200);
+    expect(database.asked).toEqual([]);
+  });
+
+  it("refuses another media type with 415, and reads no body", async () => {
+    const response = await testApp().hono.request("/mcp", {
+      method: "POST",
+      headers: { ...callHeaders("2026-07-28", "getHealth"), "content-type": "text/plain" },
+      body: new ReadableStream({
+        pull() {
+          throw new Error("The body was read.");
+        },
+      }),
+      duplex: "half",
+    });
+    expect(response.status).toBe(415);
+    expect(await response.json()).toMatchObject({ jsonrpc: "2.0", error: { code: -32000 } });
   });
 });
 

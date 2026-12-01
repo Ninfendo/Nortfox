@@ -169,6 +169,11 @@ const JSON_MEDIA_TYPE = /^application\/json[ \t]*(;|$)/i;
 
 const UTF8 = new TextDecoder("utf-8", { fatal: true });
 
+/** Parses bytes as JSON in UTF-8. Throws on bytes that are not UTF-8, as on text that is not JSON: /v1 and /mcp read a body the same way. */
+export function parseJsonBytes(bytes: ArrayBuffer | Uint8Array): unknown {
+  return JSON.parse(UTF8.decode(bytes)) as unknown;
+}
+
 /** Reads a request's body as JSON: application/json in UTF-8, and nothing else. */
 export async function readBody(request: Request): Promise<BodyRead> {
   if (!JSON_MEDIA_TYPE.test(request.headers.get("content-type") ?? "")) {
@@ -176,7 +181,7 @@ export async function readBody(request: Request): Promise<BodyRead> {
   }
   const bytes = await request.arrayBuffer();
   try {
-    return { ok: true, value: JSON.parse(UTF8.decode(bytes)) as unknown };
+    return { ok: true, value: parseJsonBytes(bytes) };
   } catch {
     return { ok: false, answer: malformedJson() };
   }
