@@ -57,12 +57,14 @@ Appearance is a set of values. Never CSS.
   "chart": "standard",      // standard | one of the 17 hues
   "mode": "light",          // light | dark | system
   "radius": "default",      // default (0.625rem, same as medium) | none | small | medium | large
-  "menu": "default",        // default | inverted
+  "menu": "default",        // default | inverted | default-translucent | inverted-translucent
   "menuAccent": "subtle",   // subtle | bold
   "body": "inter",          // font id, one of the 26 fonts
   "heading": "inherit",     // "inherit" (same as body) or a font id
   "density": "compact",     // compact (32 px rows) | standard (40 px)
   "rowTint": "action",      // off | action (warning and destructive rows) | all
+  "numberFormat": "browser", // browser | space-comma | comma-point. The person's own: no company layer, no lock
+  "singleKeyShortcuts": true, // person only: one-key shortcuts on or off, set in the Kortkommandon dialog
   "primaryFg": "auto",      // builder only: auto | light | dark
   "custom": { "h": 250, "l": 0.55 }  // builder only, with accent "custom"
 }
@@ -113,9 +115,43 @@ Two entries to the same controls:
 - **User menu, then `Utseende`:** a non-modal side panel on the right (420 px). The app stays visible and changes as you choose. Footer: `Följer företagets stil` or `Egna inställningar`, `Öppna som sida`, `Återställ`.
 - **Inställningar, then `Mitt utseende`:** the same controls on a page, style tiles four across.
 
-Control order: Läge (Ljust, Mörkt, System), Stil (tiles with a small shape preview), Basfärg, Temafärg, Diagramfärger, Hörn, Tabeller (Täthet, Radfärg), Meny (Färg, Accent), Typsnitt (Brödtext, Rubriker).
+Control order: Läge (Ljust, Mörkt, System), Stil (tiles with a small shape preview), Basfärg, Temafärg, Diagramfärger, Hörn, Tabeller (Täthet, Radfärg), Meny (Färg, Accent), Typsnitt (Brödtext, Rubriker), Talformat.
 
 Every control is a radio group with `aria-checked`; colour swatches have `aria-label` with the colour name, and the selected name is written next to the heading.
+
+Under 768 px the side panel opens as a full-screen sheet: the header with `Stäng` stays on top, the controls run in one column, style tiles two across, and `Återställ` sits at the bottom.
+
+**Saving.** Every change applies at once and is saved 400 ms after the last change. The panel header has one status line (`role="status"`): `Sparar.`, then `Sparat.`. If the save fails or the person is offline, it says `Kunde inte spara. Ändringen gäller i den här webbläsaren tills den sparas.` in `--destructive-ink` with `cloud-off`, and the next change tries again. A refused value (400 `invalid-value`) shows on its control.
+
+### Words in the switcher
+
+- **Läge:** Ljust, Mörkt, System.
+- **Hörn:** Stilens, Inga, Små, Mellan, Stora. A style that forces square corners replaces the control with `Raka hörn` and its reason.
+- **Meny, Färg:** Standard, Inverterad, Glas, Inverterat glas (`default`, `inverted`, `default-translucent`, `inverted-translucent`). Two locks, each shown read-only with its reason under the control: an inverted menu in dark mode gives the standard menu, `I mörkt läge visas menyn i standardfärg.`; the two glass menus always use the subtle accent, `En meny av glas har alltid diskret markering.` (the Accent control then shows Diskret, read-only).
+- **Meny, Accent:** Diskret, Tydlig.
+- **Temafärg:** the base colour's own grey, then the hues in [Colours and fonts](#colours-and-fonts).
+- **Diagramfärger:** Standard, or one of the hues by the same names.
+- **Typsnitt:** Brödtext, Rubriker (`Samma som brödtext` or a font). When the body font has no tabular digits, a note under the control: `Raleway saknar tabellsiffror. Belopp i kolumner visas i Inter.`
+- **Talformat:** below.
+
+### Talformat
+
+The last control, after Typsnitt, in the `Utseende` side panel and on `Mitt utseende`. A radio group of three with `aria-checked`, one Tab stop; the arrow keys move and choose.
+
+| Value | Label | Shows |
+|---|---|---|
+| `browser` (default) | `Som webbläsarens språk` | the form it gives now, for example `-1 234,50` |
+| `space-comma` | the example itself | `-1 234,50` |
+| `comma-point` | the example itself | `-1,234.50` |
+
+- Each example is drawn by the same amount component as every amount cell.
+- `browser` reads the browser's languages in order; the first that is Swedish or English decides. With neither, the Swedish form applies. It follows a change of the browser's language.
+- A change applies to every amount on screen at once, with no reload. `Återställ` sets it back to `browser`.
+- It has no lock and no company layer: it is always the person's own, and the style builder does not show it.
+- Under the control: `Gäller belopp på skärmen. Filer och exporter behåller sina fasta format.`
+- A value outside the catalogue gets 400 `invalid-value` at `/numberFormat`, shown on the control.
+- The minus is always the hyphen-minus. Amount cells never wrap. Amount inputs read the same form (rules.md section 1).
+- The established workflow has no such setting; Talformat is NortFox's own.
 
 ## The style builder (company admins)
 

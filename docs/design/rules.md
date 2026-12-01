@@ -6,12 +6,12 @@ Where a screen spec says otherwise, the screen spec wins. The voucher screens ([
 
 ## 1. Numbers and dates
 
-Format with `Intl.NumberFormat('sv-SE')`. The API always sends and receives amounts as decimals and dates as ISO 8601. Formatting is a display concern only.
+Amounts follow the person's **Talformat** ([theming.md](theming.md#talformat)): `-1 234,50` (space and comma, the Swedish form) or `-1,234.50` (comma and point, the English form). By default it follows the browser's language. The digits are NortFox's own formatting, not the output of `Intl.NumberFormat`. The API always sends and receives amounts as decimals and dates as ISO 8601; formatting is a display concern only. Files and exports (SIE, reports, PDFs, the archive) keep their fixed formats.
 
 | Type | Display | Rule |
 |---|---|---|
-| Amount | `1 234,50` | Two decimals, space between thousands (no-break), decimal comma |
-| Negative amount | `−1 234,50` | Minus sign before (sv-SE output, U+2212). Never brackets. Never colour alone |
+| Amount | `1 234,50` | Two decimals, a space between thousands, decimal comma. English form `1,234.50`. The exact space character is chosen in plan slice 2d: the one that pastes as a number into a spreadsheet set to Swedish |
+| Negative amount | `-1 234,50` | The hyphen-minus (U+002D) before the number, never the typographic minus (U+2212). Never brackets. Never colour alone |
 | Foreign currency | `420,00 EUR` | Currency code after the amount. SEK is not written where everything is SEK |
 | Exchange rate | `11,4586` | Four decimals |
 | Percent | `25 %` | Space before % |
@@ -27,14 +27,15 @@ Format with `Intl.NumberFormat('sv-SE')`. The API always sends and receives amou
 
 **Input parsing** happens when the field loses focus:
 - Dates: `2026-11-01`. Whether a date field also accepts shorthands such as `20261101`, `261101` and `1101` follows the screen spec. The voucher screens accept ISO dates only.
-- Amounts: `1234,5`, `1234.5`, `1 234,50` all become `1 234,50`.
+- Amounts in the Swedish form: `1234,5`, `1234.5`, `1 234,50` all become `1 234,50`. In the English form: `1234.5` and `1,234.50` both become `1,234.50`, and `1234,5` gets an inline error.
 - Invalid input stays in the field as typed and gets an inline error.
+- Amount inputs read the person's Talformat only. Text that the two forms would read as two different amounts is refused with its own error, for example `1,234` in a currency with three decimals.
 
 ## 2. Tables and lists
 
 - **Density** is a per-user setting: *Kompakt* (32 px rows, the default) or *Standard* (40 px). Use `--row-h`; never hard-code a row height. A list whose screen spec gives it its own row height control follows the screen spec (the voucher list cycles three heights, remembered in the browser).
 - **Column order:** identifier (number), date, text, dimensions (cost centre, project), amounts, status, row actions.
-- **Amount columns:** header and cells right-aligned, tabular digits, Swedish format, no currency symbol when all values are SEK. Debit and credit are separate columns. An empty value is an empty cell, never `0,00` and never a dash.
+- **Amount columns:** header and cells right-aligned, tabular digits, the person's Talformat, no currency symbol when all values are SEK. Debit and credit are separate columns. An empty value is an empty cell, never `0,00` and never a dash.
 - **Sorting:** click the header; one column at a time; the arrow shows direction; `aria-sort` on the `th`. Every list declares a default sort (vouchers: voucher number ascending, per series, so B9 comes before B10). Sorting never moves the totals row.
 - **Totals row:** where the screen spec has one: in `tfoot`, `--muted` background, weight 600. The label says what is summed and the count: `Summa, 12 fakturor`. With an active filter: `Summa för urvalet, 4 fakturor`. Only sum columns where the sum means something. The voucher list has no totals row.
 - **Text** truncates with an ellipsis and shows in full on hover (`title`). Amounts and dates never truncate. On narrow screens the table scrolls horizontally inside its card.
@@ -66,6 +67,20 @@ Format with `Intl.NumberFormat('sv-SE')`. The API always sends and receives amou
 - **Field width follows content:** date 128 px, account 88 px, amount 144 px right-aligned, text fills.
 - **Tab order** equals visual order, unless the screen spec gives a measured Tab path. Whether `Ctrl Enter` (`Cmd Enter`) runs the form's primary action follows the screen spec.
 - **Field order** follows the workflow of the task, as defined in each screen spec.
+
+### Sign-in and account patterns
+
+Used by [screens/login.md](screens/login.md) and [screens/profile.md](screens/profile.md).
+
+- **Password field.** Label above, `type="password"`, `autocomplete="current-password"` (sign-in, verification) or `"new-password"` (new password). A show/hide toggle inside the field on the right: an icon button with the fixed name `Visa lösenord` and `aria-pressed` (`eye` when hidden, `eye-off` when shown). A new password has the hint `Minst 12 tecken. Fler tecken ger säkrare lösenord.` and accepts 12 to 1024 characters.
+- **One-time code.** One field, not six boxes. Six digits, `inputmode="numeric"`, `autocomplete="one-time-code"`, tabular digits with a little letter spacing. A paste of the whole code works; spaces and other characters are dropped as you type.
+- **QR code and secret.** The QR code is one SVG path drawn by the page, black on white with a quiet zone of four modules, never inverted, also in dark mode (the exception in [README.md](README.md), rule 2). Next to it the same secret as text, in groups of four, for a person who cannot scan.
+- **A secret shown once.** A heading that receives focus, the secret, `Kopiera`, and one line that it shows only once. It lives in page memory only: never stored, logged or put into `Kopiera fel-ID`, and a reload does not bring it back.
+- **"Check your e-mail."** The form is replaced by one text that is the same whatever the address, so it never tells whether an address exists. A `Tillbaka` link.
+- **A dead link.** One text for an expired, used or unknown link, never the cause, plus the next step as a link or button.
+- **Who is signed in.** On a standalone page: initials, `Inloggad som` and the name, the e-mail address, and `Logga ut från NortFox` as a link-style button. It comes before any action.
+- **Two steps on one page.** Step 2 replaces step 1 in the same card. Focus moves to step 2's first field. `Tillbaka` returns to step 1 with its values kept, except secrets.
+- **Verification dialog.** A change that needs proof of identity opens a dialog with `Lösenord` (focus there) and `Avbryt`, `Verifiera`. See [screens/profile.md](screens/profile.md#the-verification-dialog).
 
 ## 4. Locked, with its reason
 
@@ -101,7 +116,7 @@ Patterns:
 
 | Kind | Cause | Look | Content | Action |
 |---|---|---|---|---|
-| You may not | 403, business rule | Neutral surface (`--card`, border), `shield-x` icon | What is blocked, which role is required, who can grant it | Link to roles. No retry |
+| You may not | 403, business rule | Neutral surface (`--card`, border), `shield-x` icon | What is blocked and the permission's label, and that a system administrator of the company can grant it. It names no person | No retry. A link to the roles page only once one exists |
 | The server failed | 5xx, timeout | `--destructive-tint` / `--destructive-ink`, `server-off` icon | What did **not** happen, error id | `Försök igen`, `Kopiera fel-ID` |
 | You are offline | No network | `--warning-tint` / `--warning-ink`, `wifi-off` icon, one bar under the top bar, app-wide | What still works, what will sync | None. Disappears by itself |
 
@@ -150,7 +165,7 @@ Dialogs never stack. A dialog may open from a side panel. Whether closing a dial
 - **Focus ring:** 2 px `outline` in `--ring`, 2 px offset, at least 3:1 against the background. Global `:focus-visible` rule. Never removed.
 - Every page starts with a `Hoppa till innehållet` skip link.
 - Tab order equals visual order, unless the screen spec gives a measured Tab path.
-- Single-letter shortcuts only fire when focus is not in a field.
+- One-key shortcuts (one character with no modifier: `?`, `/`, `N`) only fire when focus is not in a field, and only while the person's switch `Kortkommandon med en tangent` is on (WCAG 2.1.4). It is on by default and sits in the Kortkommandon dialog ([app-shell.md](app-shell.md#kortkommandon)). `Ctrl K`, `Ctrl Enter` and `Esc` do not obey it.
 
 | Key | Action |
 |---|---|
@@ -180,3 +195,5 @@ The keys `/`, `N`, `?` and `Ctrl Enter` apply where the screen spec lists them; 
 | Karin Ek har låst perioden t.o.m. 2026-09-30. | Åtgärden är inte tillåten. |
 | 2026-01-01 till 2026-12-31 | 2026-01-01 (dash) 2026-12-31 |
 | Servern svarade inte. Inget har sparats. | Något gick fel. |
+
+One exception: BankID's own messages are copied exactly from BankID's list of recommended user messages, including `Något gick fel. Försök igen.` (RFA22), which this table otherwise avoids. See [screens/login.md](screens/login.md#4-bankid).
