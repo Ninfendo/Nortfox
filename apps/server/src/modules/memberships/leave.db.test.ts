@@ -6,13 +6,15 @@
 // next request, and the company is in no list. The membership stays, with
 // the status left, as the person's own act in the behandlingshistorik, and
 // its work contacts are erased. Only a new invitation lets the person back,
-// as a new membership, and the old session stays refused. The last system
-// administrator cannot leave (the REST half of M10, which
-// last-system-administrator.db.test.ts holds with its races).
+// as a new membership, and the old session stays refused. A leave that runs
+// on after a disconnect and the next person's acceptance reaches nothing of
+// the next person's. The last system administrator cannot leave (the REST
+// half of M10, which last-system-administrator.db.test.ts holds with its
+// races).
 
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { appPool, type AppPool, type ProblemBody } from "../../../test/api.ts";
+import { appPool, appPoolHolding, type AppPool, type ProblemBody } from "../../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import {
   MINUTE,
@@ -61,6 +63,12 @@ describe("leaving a company", () => {
       [id],
     );
     return found.rows[0];
+  }
+
+  /** The ids of a membership's rows in the behandlingshistorik, in order. */
+  async function historyOf(id: string): Promise<string[]> {
+    const found = await superuser.query<{ id: string }>("SELECT id::text AS id FROM audit.history WHERE table_name = 'access.memberships' AND row_id = $1 ORDER BY id", [id]);
+    return found.rows.map((row) => row.id);
   }
 
   it("the person no longer reaches the company", async () => {
@@ -174,6 +182,32 @@ describe("leaving a company", () => {
     expect(await rowOf(member.id)).toEqual(
       change === "deactivation" ? { status, user_id: member.person.id, live_user_id: member.person.id } : { status, user_id: null, live_user_id: null },
     );
+  });
+
+  it("a leave that runs on after a disconnect and the next person's acceptance finds the company no longer available, and leaves the next person's membership alone", async () => {
+    const member = await newMember(server, { app, owner }, company);
+    expect((await calls.updateUser(server, company.session, member.id, { workEmail: "hugo.arbete@example.com" })).status).toBe(200);
+    const session = await sessionIn(server, member.person, company.id);
+    // The leave runs in a second server app. It has found the person's active membership, and waits before it locks the row.
+    const held = appPoolHolding(db, 2, /^SELECT id, company_id, user_id, status, admin_level, idle_timeout_minutes FROM access\.memberships WHERE id = ANY/);
+    try {
+      const racer = signInApp(held.database, { clock: server.clock });
+      const leaving = calls.leaveCompany(racer, session, company.id);
+      await held.gate.reached;
+      // The disconnect and the next person's acceptance commit meanwhile: the row is active again, with the next person.
+      expect((await calls.disconnectUserIdentity(server, company.session, member.id)).status).toBe(200);
+      const token = server.mail.invitationTokenTo("hugo.arbete@example.com");
+      const accepted = await jsonOf<{ user: { id: string } }>(await calls.acceptInvitation(server, token, { newIdentity: { name: "Hugo Ny", password: "hugos-lösenord!" } }));
+      const history = await historyOf(member.id);
+      held.gate.open();
+      expect(await jsonOf<ProblemBody>(await leaving, 422)).toMatchObject({ code: "company-not-available", pointer: "/companyId" });
+      // The next person's membership is as the acceptance made it, and the leave wrote no history.
+      expect(await rowOf(member.id)).toEqual({ status: "active", user_id: accepted.user.id, live_user_id: accepted.user.id });
+      expect(await historyOf(member.id)).toEqual(history);
+    } finally {
+      held.gate.open();
+      await held.pool.end();
+    }
   });
 
   it("the last system administrator cannot leave", async () => {
