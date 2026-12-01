@@ -72,7 +72,7 @@ import {
 import type { Context, Hono, Handler as RouteHandler, MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { z } from "zod";
-import { DEVICE_COOKIE, readCookie, setCookieHeader } from "../auth/cookies.ts";
+import { DEVICE_COOKIE, LOGIN_COOKIE, readCookie, setCookieHeader } from "../auth/cookies.ts";
 import { carriesBearer, crossSiteRefused } from "../auth/origin.ts";
 import type { AfterAnswerQueue } from "./after-answer.ts";
 import { isToken, type ContextResolver, type Principal, type RequestContext } from "./context.ts";
@@ -205,24 +205,26 @@ function successResponse(outcome: Extract<Outcome, { readonly ok: true }>): Resp
 }
 
 /**
- * What /v1 knows of a request besides its input: its Origin, its address
- * and its device cookie. The address is the socket's, when the server runs
- * on Node, or the proxy's hop of X-Forwarded-For with NORTFOX_TRUST_PROXY
- * (rate-limit.ts); none through app.request, as in most tests. The server
- * listens on IPv6 and IPv4 at once, so the socket gives an IPv4 client's
- * address in the IPv4-mapped form, ::ffff:a.b.c.d. That address is given as
- * IPv4, a.b.c.d, as the client has it. Any other address is given as it
- * came.
+ * What /v1 knows of a request besides its input: its Origin, its address,
+ * its device cookie and its login cookie. The address is the socket's, when
+ * the server runs on Node, or the proxy's hop of X-Forwarded-For with
+ * NORTFOX_TRUST_PROXY (rate-limit.ts); none through app.request, as in most
+ * tests. The server listens on IPv6 and IPv4 at once, so the socket gives an
+ * IPv4 client's address in the IPv4-mapped form, ::ffff:a.b.c.d. That
+ * address is given as IPv4, a.b.c.d, as the client has it. Any other address
+ * is given as it came.
  */
 function factsOf(c: Context<V1Env>, trustProxy: boolean): RequestFacts {
   const { headers } = c.req.raw;
   const origin = headers.get("origin");
   const ipAddress = clientAddress(headers, c.env, trustProxy);
   const device = readCookie(headers, DEVICE_COOKIE);
+  const login = readCookie(headers, LOGIN_COOKIE);
   return {
     ...(origin === null ? {} : { origin }),
     ...(ipAddress === undefined ? {} : { ipAddress }),
     ...(device === undefined ? {} : { device }),
+    ...(login === undefined ? {} : { login }),
   };
 }
 

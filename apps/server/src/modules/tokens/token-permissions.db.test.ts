@@ -53,7 +53,7 @@ describe("a token's permissions", () => {
   it("a token of a member with a Bokföring grant holds vouchers.view in getMe and passes a read that needs it, from the grants of its own company", async () => {
     const { token } = await makeApiToken(server, await sessionIn(server, member.person, alfa.id), { scopes: ["profile", "bookkeeping"] });
     const me = await jsonOf<Me>(await asToken(server, token, "GET", "/v1/me"));
-    expect(me.permissions).toEqual(["company:read", "tokens:own", "vouchers.view"]);
+    expect(me.permissions).toEqual(["company:read", "consents:own", "tokens:own", "vouchers.view"]);
     expect(me.company?.id).toBe(alfa.id);
     expect(me.membership?.programs.map((grant) => [grant.program, grant.permissions])).toEqual([["bookkeeping", ["vouchers.view"]]]);
     expect(await jsonOf(await asToken(server, token, "GET", rightPath("vouchers.view")))).toEqual({ permission: "vouchers.view" });
@@ -69,7 +69,7 @@ describe("a token's permissions", () => {
     await jsonOf(await calls.updateUser(server, alfa.session, administrator.id, { programsAdministered: [{ program: "read" }] }));
     const { token } = await makeApiToken(server, await sessionIn(server, administrator.person, alfa.id), { scopes: ["profile", "users"] });
     const me = await jsonOf<Me>(await asToken(server, token, "GET", "/v1/me"));
-    expect(me.permissions).toEqual(["company:read", "programs:grant", "tokens:own", "users:read"]);
+    expect(me.permissions).toEqual(["company:read", "consents:own", "programs:grant", "tokens:own", "users:read"]);
     expect(me.membership?.programsAdministered).toEqual([{ program: "read" }]);
     // A program administrator sees the users, and only the programs they administer.
     const users = await jsonOf<{ items: { id: string; programs: { program: string }[] }[] }>(await asToken(server, token, "GET", "/v1/users"));
@@ -79,7 +79,7 @@ describe("a token's permissions", () => {
   it("holds a system administrator's rights, all the tokens of the company among them", async () => {
     const { token } = await makeApiToken(server, alfa.session, { scopes: ["profile"] });
     const me = await jsonOf<Me>(await asToken(server, token, "GET", "/v1/me"));
-    expect(me.permissions).toEqual(["company:read", "company:update", "programs:grant", "tokens:all", "tokens:own", "users:admin", "users:read"]);
+    expect(me.permissions).toEqual(["company:read", "company:update", "consents:all", "consents:own", "programs:grant", "tokens:all", "tokens:own", "users:admin", "users:read"]);
   });
 
   it("leaves no token in an answer and no secret at rest", async () => {

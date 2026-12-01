@@ -35,8 +35,21 @@ describe("signInEntryDetails", () => {
     expect(signInEntryDetails({ method: "bankid", request: {}, outcome: "failed" })).toEqual({ method: "bankid", application: "web", outcome: "failed" });
   });
 
+  it("names an MCP login's application by the client's name, in the application's place", () => {
+    const details = signInEntryDetails({ method: "password-email", secondStep: "totp", request: { ipAddress: "192.0.2.5" }, outcome: "succeeded", application: "Kodassistenten" });
+    expect(details).toEqual({ method: "password-email", secondStep: "totp", application: "Kodassistenten", ipAddress: "192.0.2.5", outcome: "succeeded" });
+    expect(Object.keys(details)).toEqual(["method", "secondStep", "application", "ipAddress", "outcome"]);
+  });
+
   it("has a screen word for each code it writes, and one line for the method and the time of the identification", () => {
     expect(ENTRY_WORDS.events["sign-in"]).toBe("Inloggning via NortFox ID");
     expect(ENTRY_WORDS.details.identifiedAt).toBe(ENTRY_WORDS.details.method);
+    expect(ENTRY_WORDS.headings).toEqual({
+      "sign-in": "Inloggning",
+      "api-token-created": "API-token skapad",
+      "api-token-revoked": "API-token återkallad",
+      "consent-given": "MCP-samtycke givet",
+      "consent-revoked": "MCP-samtycke återkallat",
+    });
   });
 });

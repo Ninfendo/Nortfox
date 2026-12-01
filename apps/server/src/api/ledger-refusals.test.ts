@@ -64,7 +64,8 @@ describe("the ledger's refusals", () => {
 
   it("are every ledger code that PROBLEM_CODES lists, and no other", () => {
     const listed = Object.entries(PROBLEM_CODES)
-      // The surface's own 422, the sign-in's refusals, the company choice's, the user administration's, the invitations', the unique keys' and the API tokens' are no rule of the ledger.
+      // The surface's own 422, the sign-in's refusals, the company choice's, the user administration's, the invitations', the unique keys', the API tokens',
+      // the MCP login's step's and the consents' are no rule of the ledger.
       .filter(
         ([code, status]) =>
           status === 422 &&
@@ -89,6 +90,9 @@ describe("the ledger's refusals", () => {
             "sign-in-required",
             "email-taken",
             "api-token-not-found",
+            "authorization-request-invalid",
+            "scope-not-requested",
+            "consent-not-found",
             "personal-identity-number-taken",
           ].includes(code),
       )

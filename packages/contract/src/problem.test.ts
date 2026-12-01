@@ -51,8 +51,8 @@ const INVITATION_REFUSALS = [
   "personal-identity-number-taken",
 ] as const;
 
-/** The refusals of the API tokens, each at 422. */
-const TOKEN_REFUSALS = ["api-token-not-found"] as const;
+/** The refusals of the API tokens, of the person's step of the MCP login, and of the consents, each at 422. */
+const TOKEN_REFUSALS = ["api-token-not-found", "authorization-request-invalid", "scope-not-requested", "consent-not-found"] as const;
 
 describe("jsonPointer", () => {
   it.each([
@@ -364,8 +364,13 @@ describe("the problem codes", () => {
     expect(Object.fromEntries(INVITATION_REFUSALS.map((code) => [code, PROBLEM_CODES[code]]))).toEqual(Object.fromEntries(INVITATION_REFUSALS.map((code) => [code, 422])));
   });
 
-  it("list the refusals of the API tokens, each at 422", () => {
-    expect(Object.fromEntries(TOKEN_REFUSALS.map((code) => [code, PROBLEM_CODES[code]]))).toEqual({ "api-token-not-found": 422 });
+  it("list the refusals of the API tokens, the MCP login's step and the consents, each at 422", () => {
+    expect(Object.fromEntries(TOKEN_REFUSALS.map((code) => [code, PROBLEM_CODES[code]]))).toEqual({
+      "api-token-not-found": 422,
+      "authorization-request-invalid": 422,
+      "scope-not-requested": 422,
+      "consent-not-found": 422,
+    });
   });
 
   it("list every code a field problem can have", () => {

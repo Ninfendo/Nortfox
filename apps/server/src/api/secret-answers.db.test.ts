@@ -8,14 +8,18 @@
 // and try again with a new key. The same key with another request gets 422,
 // as for any write. These run through /v1 and /mcp as nortfox_app, with
 // createApiToken: a token shown once, which the database keeps only as its
-// hash. The scan of the database at the end finds no token anywhere, the
-// stored answers and the behandlingshistorik included.
+// hash; and through /v1 with approveAuthorizationRequest, whose redirect
+// back to the MCP client carries the code, and denyAuthorizationRequest,
+// whose redirect carries the client's state. The scan of the database at the
+// end finds no token anywhere, the stored answers and the
+// behandlingshistorik included.
 
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { appPool, callTool, mcpClient, type AppPool, type ProblemBody } from "../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../test/database.ts";
+import { approveRequest, authorizeOverHttp, denyRequest, exchangeCode, expectNoTokensButIssued, redirectParams, registerOverHttp, someVerifier, tokensOf } from "../../test/oauth.ts";
 import { expectNoTokens, tokensIn } from "../../test/secrets.ts";
 import {
   TEST_ORIGIN,
@@ -23,7 +27,6 @@ import {
   chooseCompany,
   cookieHeader,
   expectNoSecretsAtRestFromSignInApps,
-  expectNoTokensFromSignInApps,
   jsonOf,
   signIn,
   signInApp,
@@ -130,12 +133,60 @@ describe("a write whose answer holds a secret", () => {
     expect(await tokensNamed("Lönefil två")).toEqual([]);
   });
 
+  /** The answers that the person's keys keep for `key`. */
+  async function keptPersonAnswers(key: string): Promise<unknown[]> {
+    return (await superuser.query<{ response_body: unknown }>("SELECT response_body FROM access.idempotency_keys WHERE idempotency_key = $1", [key])).rows.map(
+      (row) => row.response_body,
+    );
+  }
+
+  /** The problem of a repeat of a write whose first answer held a secret, with the rest of that answer. */
+  function shownOnceWith(answer: Record<string, unknown>): ProblemBody & { readonly answer: unknown } {
+    return {
+      type: "about:blank",
+      title: "Conflict",
+      status: 409,
+      detail:
+        "The first answer to this idempotency key held a secret, which is shown only once. answer gives the rest of it, such as the id of what it made. " +
+        "If the secret is lost, end what it made and send the request again with a new key.",
+      code: "answer-shown-once",
+      answer,
+    };
+  }
+
+  it("keeps the answer of an approval's key without the redirect that holds the code, and refuses its repeat with answer-shown-once", async () => {
+    const clientId = await registerOverHttp(server);
+    const verifier = someVerifier();
+    const opened = await authorizeOverHttp(server, clientId, verifier);
+    const body = { companyId, scopes: ["companyinformation"] };
+    const first = await jsonOf<{ redirectTo: string }>(await approveRequest(server, session, opened.request, body, { login: opened.binding, key: "approve-once" }));
+    const code = redirectParams(first.redirectTo)["code"] ?? "";
+    expect(code).toMatch(/^nfa_[A-Za-z0-9_-]{43}$/);
+    expect(await keptAnswers("approve-once")).toEqual([{}]);
+    const again = await approveRequest(server, session, opened.request, body, { login: opened.binding, key: "approve-once" });
+    expect(await jsonOf(again, 409)).toEqual(shownOnceWith({}));
+    // The same key with another request is another request's.
+    const other = await approveRequest(server, session, opened.request, { ...body, scopes: ["profile"] }, { login: opened.binding, key: "approve-once" });
+    expect((await jsonOf<ProblemBody>(other, 422)).code).toBe("idempotency-key-reused");
+    // The code works, once.
+    expect((await tokensOf(await exchangeCode(server, clientId, code, verifier))).scope).toBe("companyinformation");
+  });
+
+  it("keeps the answer of a denial's key without the redirect that holds the state, and refuses its repeat with answer-shown-once", async () => {
+    const opened = await authorizeOverHttp(server, await registerOverHttp(server), someVerifier());
+    const first = await jsonOf<{ redirectTo: string }>(await denyRequest(server, session, opened.request, { login: opened.binding, key: "deny-once" }));
+    expect(redirectParams(first.redirectTo)).toMatchObject({ error: "access_denied", state: "made-up-state" });
+    expect(await keptPersonAnswers("deny-once")).toEqual([{}]);
+    expect(await jsonOf(await denyRequest(server, session, opened.request, { login: opened.binding, key: "deny-once" }), 409)).toEqual(shownOnceWith({}));
+  });
+
   it("leaves no token in any answer but the first, nor in the database: the kept answers and the behandlingshistorik hold none", async () => {
     const histories = (await superuser.query<{ row: string }>("SELECT pg_catalog.to_jsonb(h)::text AS row FROM audit.history AS h WHERE company_id = $1", [companyId])).rows;
     expect(histories.length).toBeGreaterThan(0);
     expectNoTokens(histories.map((history) => history.row));
     expect(tokensIn(await keptAnswers("make-export"))).toEqual([]);
-    expectNoTokensFromSignInApps();
+    expect(tokensIn(await keptAnswers("approve-once"))).toEqual([]);
+    expectNoTokensButIssued(server);
     await expectNoSecretsAtRestFromSignInApps(db);
   });
 });

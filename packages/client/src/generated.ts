@@ -32,6 +32,38 @@ export interface ApiToken {
 }
 
 /**
+ * Where the browser goes back to the MCP client, with the answer to its authorization request.
+ */
+export interface AuthorizationRedirect {
+  /**
+   * The client's redirect URI with the answer's parameters after its own query: code, state when the request gave one, and iss, the issuer; or error=access_denied, state and iss. Send the browser there. It is shown once: the code works once, for 10 minutes.
+   */
+  readonly redirectTo: string;
+}
+
+/**
+ * An MCP client's authorization request, as the person's step shows it: the client, where the browser goes back to, the scopes asked, and the companies to choose from.
+ */
+export interface AuthorizationRequest {
+  /**
+   * The MCP client's name, as it registered itself.
+   */
+  readonly clientName: string;
+  /**
+   * The host of the redirect URI that the browser goes back to, without its port: where the code goes.
+   */
+  readonly redirectHost: string;
+  /**
+   * The scopes the client asks for, each once, in the order of the list of scopes: every scope when it named none.
+   */
+  readonly scopes: readonly Scope[];
+  /**
+   * The companies where the person is an active member, by name: the approval takes one of them.
+   */
+  readonly companies: readonly CompanySummary[];
+}
+
+/**
  * A company: its id, name, organisation number and tenant id, and its postal and visiting addresses and contact details when they are set.
  */
 export interface Company {
@@ -121,6 +153,29 @@ export interface CompanySummary {
    * The company's number for programs, its tenant id. It never changes.
    */
   readonly databaseNumber: number;
+}
+
+/**
+ * A consent: the scopes a person approved for one MCP client in one company, who approved them and when.
+ */
+export interface Consent {
+  /**
+   * The consent's id, which revokeConsent takes.
+   */
+  readonly id: string;
+  readonly client: OAuthClient;
+  /**
+   * The scopes approved, each once, in the order of the list of scopes.
+   */
+  readonly scopes: readonly Scope[];
+  /**
+   * The person who approved them, whom the client's tokens act as.
+   */
+  readonly userId: string;
+  /**
+   * When the person approved them.
+   */
+  readonly approvedAt: string;
 }
 
 /**
@@ -345,6 +400,20 @@ export interface NewApiToken {
    * The token, nft_ and 43 characters: send it as Authorization: Bearer <token>. It is shown once, in this answer, and the server keeps only its hash.
    */
   readonly token: string;
+}
+
+/**
+ * An MCP client: a program that logs in to /mcp through NortFox's OAuth 2.1 server.
+ */
+export interface OAuthClient {
+  /**
+   * The client's id, nfk_ and 22 characters, which it registered itself with. It is public.
+   */
+  readonly clientId: string;
+  /**
+   * The client's name, as it registered itself.
+   */
+  readonly clientName: string;
 }
 
 /**
@@ -953,6 +1022,69 @@ export interface Operations {
   ): Promise<Company>;
 
   /**
+   * List the consents
+   *
+   * Lists the live consents of the company, in the order they were given: the actor's own, or every one of the company for a system administrator. A revoked consent is not listed.
+   *
+   * `GET /v1/consents`
+   *
+   * Needs the permission `consents:own`, in the company that the credential names.
+   *
+   * A token needs the scope `tokens`.
+   *
+   * Credential: the cookie `__Host-nortfox-session`, or a bearer token in `Authorization`, which the option `token` sends.
+   */
+  listConsents(
+    input?: {
+      /**
+       * How many items a page holds: from 1 to 500. Any other whole number gives 100.
+       */
+      readonly limit?: number;
+      /**
+       * Where the page starts: the nextCursor of the page before. Leave it out for the first page.
+       */
+      readonly cursor?: string;
+    },
+    options?: CallOptions,
+  ): Promise<{
+  /**
+   * The items of this page, in the list's order.
+   */
+  readonly items: readonly Consent[];
+  /**
+   * Where the next page starts. It is absent on the last page.
+   */
+  readonly nextCursor?: string;
+  /**
+   * How many items the whole list holds.
+   */
+  readonly total: number;
+}>;
+
+  /**
+   * Revoke a consent
+   *
+   * Revokes a live consent of the company: the actor's own, or any of the company's for a system administrator. Every token it gave is refused from the next request on. Any other id, also one of a revoked consent or of another's for a member, gets 422 consent-not-found.
+   *
+   * `DELETE /v1/consents/{consentId}`
+   *
+   * Needs the permission `consents:own`, in the company that the credential names.
+   *
+   * A token needs the scope `tokens`.
+   *
+   * Credential: the cookie `__Host-nortfox-session`, or a bearer token in `Authorization`, which the option `token` sends.
+   */
+  revokeConsent(
+    input: {
+      /**
+       * The consent's id.
+       */
+      readonly consentId: string;
+    },
+    options: WriteOptions,
+  ): Promise<void>;
+
+  /**
    * Check that the server is up
    *
    * Answers as soon as the server runs. It reads no data.
@@ -1117,6 +1249,88 @@ export interface Operations {
     },
     options: WriteOptions,
   ): Promise<void>;
+
+  /**
+   * Read an authorization request
+   *
+   * Gives an MCP client's authorization request, in the browser that started it: the client's name, the host of its redirect URI, the scopes it asks for, and the companies where the signed-in person is an active member. A request that is unknown, approved or denied already, past its 10 minutes, or started in another browser, whose login cookie this request does not carry, gets one answer, 422 authorization-request-invalid.
+   *
+   * `GET /v1/oauth/requests/{requestId}`
+   *
+   * Needs a signed-in person, and works in no company.
+   *
+   * Credential: the cookie `__Host-nortfox-session`.
+   *
+   * Serves the browser's session: its MCP tool refuses every call.
+   */
+  getAuthorizationRequest(
+    input: {
+      /**
+       * The authorization request's id, nfq_ and 43 characters, from the query of the web app's page /oauth/authorize.
+       */
+      readonly requestId: string;
+    },
+    options?: CallOptions,
+  ): Promise<AuthorizationRequest>;
+
+  /**
+   * Approve an authorization request
+   *
+   * Approves an MCP client's authorization request, in the browser that started it, once: the signed-in person gives the client a consent in the company that companyId names, where the person must be an active member, with the scopes given, which must be among those asked. The person's live consent for the same client and company is revoked, so its tokens are refused from the next request. The company's behandlingshistorik gets the consent and the sign-in, with the client's name as the application. The answer is the redirect back to the client with the code, which works once for 10 minutes, and is shown once. Any other company, also one that does not exist, gets 422 company-not-available, and a scope that the request does not ask for 422 scope-not-requested. A request that is unknown, approved or denied already, past its 10 minutes, or started in another browser, whose login cookie this request does not carry, gets one answer, 422 authorization-request-invalid.
+   *
+   * `POST /v1/oauth/requests/{requestId}/approve`
+   *
+   * Needs a signed-in person, and works in the company that `companyId` names, where the person must be an active member.
+   *
+   * Credential: the cookie `__Host-nortfox-session`.
+   *
+   * Serves the browser's session: its MCP tool refuses every call.
+   *
+   * The answer holds a secret, which no other answer gives: `/redirectTo`. A repeat with its idempotency key gets 409 `answer-shown-once`, without the secret.
+   */
+  approveAuthorizationRequest(
+    input: {
+      /**
+       * The authorization request's id, nfq_ and 43 characters, from the query of the web app's page /oauth/authorize.
+       */
+      readonly requestId: string;
+    } & {
+      /**
+       * The id of the company the client works in: one where the person is an active member.
+       */
+      readonly companyId: string;
+      /**
+       * The scopes the person approves, one or more of those the request asks for. Each is kept once, in the order of the list of scopes.
+       */
+      readonly scopes: readonly Scope[];
+    },
+    options: WriteOptions,
+  ): Promise<AuthorizationRedirect>;
+
+  /**
+   * Deny an authorization request
+   *
+   * Denies an MCP client's authorization request, in the browser that started it, once. The answer is the redirect back to the client with error=access_denied, which is shown once, since it holds the client's state. A request that is unknown, approved or denied already, past its 10 minutes, or started in another browser, whose login cookie this request does not carry, gets one answer, 422 authorization-request-invalid.
+   *
+   * `POST /v1/oauth/requests/{requestId}/deny`
+   *
+   * Needs a signed-in person, and works in no company.
+   *
+   * Credential: the cookie `__Host-nortfox-session`.
+   *
+   * Serves the browser's session: its MCP tool refuses every call.
+   *
+   * The answer holds a secret, which no other answer gives: `/redirectTo`. A repeat with its idempotency key gets 409 `answer-shown-once`, without the secret.
+   */
+  denyAuthorizationRequest(
+    input: {
+      /**
+       * The authorization request's id, nfq_ and 43 characters, from the query of the web app's page /oauth/authorize.
+       */
+      readonly requestId: string;
+    },
+    options: WriteOptions,
+  ): Promise<AuthorizationRedirect>;
 
   /**
    * List the permissions
@@ -1596,6 +1810,21 @@ export function createOperations(send: Send): Operations {
     createCompany: async (input, options) => (await send({ method: "POST", path: "/v1/companies", body: true, key: true }, input, options)) as Company,
     getCompany: async (options) => (await send({ method: "GET", path: "/v1/company" }, undefined, options)) as Company,
     updateCompany: async (input, options) => (await send({ method: "PATCH", path: "/v1/company", body: true, key: true }, input, options)) as Company,
+    listConsents: async (input, options) => (await send({ method: "GET", path: "/v1/consents", query: ["limit", "cursor"] }, input, options)) as {
+  /**
+   * The items of this page, in the list's order.
+   */
+  readonly items: readonly Consent[];
+  /**
+   * Where the next page starts. It is absent on the last page.
+   */
+  readonly nextCursor?: string;
+  /**
+   * How many items the whole list holds.
+   */
+  readonly total: number;
+},
+    revokeConsent: async (input, options) => { await send({ method: "DELETE", path: "/v1/consents/{consentId}", params: ["consentId"], key: true, answer: "none" }, input, options); },
     getHealth: async (options) => (await send({ method: "GET", path: "/v1/health" }, undefined, options)) as Health,
     getInvitation: async (input, options) => (await send({ method: "GET", path: "/v1/invitations/{token}", params: ["token"] }, input, options)) as Invitation,
     acceptInvitation: async (input, options) => (await send({ method: "POST", path: "/v1/invitations/{token}/accept", params: ["token"], body: true }, input, options)) as InvitationAcceptance,
@@ -1603,6 +1832,9 @@ export function createOperations(send: Send): Operations {
     listRecentCompanies: async (options) => (await send({ method: "GET", path: "/v1/me/companies/recent" }, undefined, options)) as RecentCompanies,
     updateMyMembership: async (input, options) => (await send({ method: "PATCH", path: "/v1/me/companies/{companyId}", params: ["companyId"], body: true, key: true }, input, options)) as Membership,
     leaveCompany: async (input, options) => { await send({ method: "POST", path: "/v1/me/companies/{companyId}/leave", params: ["companyId"], key: true, answer: "none" }, input, options); },
+    getAuthorizationRequest: async (input, options) => (await send({ method: "GET", path: "/v1/oauth/requests/{requestId}", params: ["requestId"] }, input, options)) as AuthorizationRequest,
+    approveAuthorizationRequest: async (input, options) => (await send({ method: "POST", path: "/v1/oauth/requests/{requestId}/approve", params: ["requestId"], body: true, key: true }, input, options)) as AuthorizationRedirect,
+    denyAuthorizationRequest: async (input, options) => (await send({ method: "POST", path: "/v1/oauth/requests/{requestId}/deny", params: ["requestId"], key: true }, input, options)) as AuthorizationRedirect,
     listPermissions: async (options) => (await send({ method: "GET", path: "/v1/permissions" }, undefined, options)) as PermissionCatalogue,
     getSession: async (options) => (await send({ method: "GET", path: "/v1/session" }, undefined, options)) as Session,
     selectCompany: async (input, options) => (await send({ method: "POST", path: "/v1/session/company", body: true, key: true }, input, options)) as Session,

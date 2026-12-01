@@ -7,21 +7,28 @@
 // screen's words; its details are an object of facts in camelCase.
 //
 // - A sign-in: Program "Användare" (users), Rubrik "Inloggning" (sign-in),
-//   written in the company that the web app chooses, at each choice, by the
-//   person (selectCompany). Its details: the method, the second step, the
-//   time of the identification (when the session began, once the sign-in's
-//   last step passed), the personnummer when the method gives one, the
-//   application (web, "Webb"), the IP address and the outcome. The method
-//   and the time share the line Identifiering, as the established entry
-//   shows them: "Identifiering: <method>, <date and time>". So an entry
-//   of a switch of company is told from one of a new sign-in.
+//   written by the person in the company that the web app chooses, at each
+//   choice (selectCompany), and in the company where the person approves an
+//   MCP client's authorization request (approveAuthorizationRequest). Its
+//   details: the method, the second step, the time of the identification
+//   (when the session began, once the sign-in's last step passed), the
+//   personnummer when the method gives one, the application (web, "Webb",
+//   for the web app; the client's name for an MCP login), the IP address and
+//   the outcome. The method and the time share the line Identifiering, as
+//   the established entry shows them: "Identifiering: <method>, <date and
+//   time>". So an entry of a switch of company is told from one of a new
+//   sign-in.
 // - A failed sign-in: the same, with the outcome failed, in each company
 //   where the tried identity is an active member, by that identity (choice
-//   7), after the answer. At most one entry per identity, company and minute
-//   (choice 22), with the count of the identity's failed sign-ins in the
-//   last hour, from its Kontoaktivitet, which gets each one. A failure for
-//   an identifier that names no identity is written nowhere: its caller
-//   knows of no identity.
+//   7), after the answer. At the authorization step of an MCP login its
+//   application is the client's name. At most one entry per identity,
+//   company and minute (choice 22), with the count of the identity's failed
+//   sign-ins in the last hour, from its Kontoaktivitet, which gets each one.
+//   A failure for an identifier that names no identity is written nowhere:
+//   its caller knows of no identity.
+// - A consent given and revoked: Rubrik "MCP-samtycke givet" and
+//   "MCP-samtycke återkallat" (consent-given, consent-revoked), NortFox's own
+//   headings, which the consents' trigger writes (db/README.md).
 
 import type { RequestFacts } from "../../api/operation.ts";
 import type { SecondStep, SignInMethod } from "../../api/context.ts";
@@ -36,7 +43,13 @@ import { activeMemberships, resolveActive } from "../memberships/resolve.ts";
  */
 export const ENTRY_WORDS = {
   programs: { users: "Användare" },
-  headings: { "sign-in": "Inloggning", "api-token-created": "API-token skapad", "api-token-revoked": "API-token återkallad" },
+  headings: {
+    "sign-in": "Inloggning",
+    "api-token-created": "API-token skapad",
+    "api-token-revoked": "API-token återkallad",
+    "consent-given": "MCP-samtycke givet",
+    "consent-revoked": "MCP-samtycke återkallat",
+  },
   events: { "sign-in": "Inloggning via NortFox ID" },
   details: { method: "Identifiering", identifiedAt: "Identifiering", personalIdentityNumber: "Personnummer", application: "Applikation", ipAddress: "IP-adress" },
   applications: { web: "Webb" },
@@ -77,16 +90,21 @@ export interface SignIn {
   readonly personalIdentityNumber?: string | undefined;
   readonly request: RequestFacts;
   readonly outcome: "succeeded" | "failed";
+  /** The application it signed in to: the MCP client's name for an MCP login. By default web, the web app. */
+  readonly application?: string | undefined;
 }
 
-/** The details of a sign-in's entry, through /v1, the web app's surface. */
+/** The application of a sign-in through /v1 in the web app. */
+export const WEB = "web";
+
+/** The details of a sign-in's entry, through /v1: the web app's, or an MCP login's at its authorization step. */
 export function signInEntryDetails(signIn: SignIn): EntryDetails {
   return {
     method: signIn.method,
     ...(signIn.secondStep === undefined ? {} : { secondStep: signIn.secondStep }),
     ...(signIn.identifiedAt === undefined ? {} : { identifiedAt: signIn.identifiedAt.toISOString() }),
     ...(signIn.personalIdentityNumber === undefined ? {} : { personalIdentityNumber: signIn.personalIdentityNumber }),
-    application: "web",
+    application: signIn.application ?? WEB,
     ...(signIn.request.ipAddress === undefined ? {} : { ipAddress: signIn.request.ipAddress }),
     outcome: signIn.outcome,
   };

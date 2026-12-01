@@ -159,6 +159,7 @@ const CALLABLE_FUNCTIONS: Readonly<Record<string, readonly string[]>> = {
     "access.lock_attempts",
     "access.lock_session",
     "access.oauth_access_token_by_token",
+    "access.oauth_client_of_binding",
     "access.oauth_request_by_token",
     "access.open_challenge",
     "access.open_oauth_request",

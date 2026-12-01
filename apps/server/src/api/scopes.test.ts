@@ -57,7 +57,16 @@ function withoutScope(scope: string): Promise<Principal> {
 describe("authorize with a token", () => {
   it("sorts every operation of the registry into one of the three kinds", () => {
     expect(byScope.length + sessionOnly.length + anyone.length).toBe(REGISTRY.length);
-    expect(sessionOnly.map((operation) => operation.operationId)).toEqual(["logout", "getSession", "listRecentCompanies", "selectCompany", "createApiToken"]);
+    expect(sessionOnly.map((operation) => operation.operationId)).toEqual([
+      "logout",
+      "getSession",
+      "listRecentCompanies",
+      "selectCompany",
+      "createApiToken",
+      "getAuthorizationRequest",
+      "approveAuthorizationRequest",
+      "denyAuthorizationRequest",
+    ]);
   });
 
   it.each(cases(sessionOnly))("refuses %s, which serves or needs a browser session, with session-required, also with every scope and permission", (_id, operation) => {

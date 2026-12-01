@@ -282,6 +282,8 @@ export function wrongCodeOf(identity: TestIdentity, at: Date): string {
 export interface Cookies {
   readonly session?: string;
   readonly device?: string;
+  /** The login cookie, which binds an authorization request of the MCP login to the browser that started it. */
+  readonly login?: string;
 }
 
 /** The Cookie header of the browser's cookies. */
@@ -289,6 +291,7 @@ export function cookieHeader(cookies: Cookies): Record<string, string> {
   const parts = [
     ...(cookies.session === undefined ? [] : [`__Host-nortfox-session=${cookies.session}`]),
     ...(cookies.device === undefined ? [] : [`__Host-nortfox-device=${cookies.device}`]),
+    ...(cookies.login === undefined ? [] : [`__Host-nortfox-login=${cookies.login}`]),
   ];
   return parts.length === 0 ? {} : { cookie: parts.join("; ") };
 }
@@ -480,14 +483,18 @@ export function getAs(app: SignInApp, session: string, path: string, browser: Om
   return sendAsBrowser(app, "GET", path, { ...browser, cookies: { session } });
 }
 
-/** Sends a write with a body and an idempotency key, with the browser's session cookie, as the web app does. */
+/**
+ * Sends a write with a body and an idempotency key, with the browser's
+ * session cookie, as the web app does, and with its login cookie when the
+ * test gives one.
+ */
 export function writeAs(
   app: SignInApp,
   session: string,
   method: "POST" | "PATCH" | "PUT" | "DELETE",
   path: string,
   body: unknown,
-  options: { readonly key?: string; readonly ipAddress?: string } = {},
+  options: { readonly key?: string; readonly ipAddress?: string; readonly login?: string } = {},
 ): Promise<Response> {
   return app.send(
     path,
@@ -497,7 +504,7 @@ export function writeAs(
         origin: TEST_ORIGIN,
         "content-type": "application/json",
         "idempotency-key": options.key ?? randomUUID(),
-        ...cookieHeader({ session }),
+        ...cookieHeader({ session, ...(options.login === undefined ? {} : { login: options.login }) }),
       },
       body: JSON.stringify(body),
     },

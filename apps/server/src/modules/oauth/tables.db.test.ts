@@ -490,6 +490,26 @@ describe("the tables of the MCP login", () => {
       expect(await use(app, ended.hash, ended.binding, later(T0, 9))).toHaveLength(1);
     });
 
+    it("names the client of a live request by its login cookie alone, for a sign-in at its authorization step, and nothing for any other", async () => {
+      const clientOf = (binding: Buffer, at = T0): Promise<{ client_name: string }[]> =>
+        anonymously<{ client_name: string }>(app, "SELECT * FROM access.oauth_client_of_binding($1, $2)", [binding, at]);
+      const client = await registerClient(app, { name: "Kodassistenten" });
+      const request = await openRequest(app, client.id);
+      expect(await clientOf(request.binding)).toEqual([{ client_name: "Kodassistenten" }]);
+      expect(await clientOf(request.binding, later(T0, 9))).toEqual([{ client_name: "Kodassistenten" }]);
+      // No other cookie, and nothing from the request's end on, or once it is used.
+      expect(await clientOf(tokenHash())).toEqual([]);
+      expect(await clientOf(request.hash)).toEqual([]);
+      expect(await clientOf(request.binding, later(T0, 10))).toEqual([]);
+      await use(app, request.hash, request.binding, later(T0, 1));
+      expect(await clientOf(request.binding, later(T0, 2))).toEqual([]);
+      // A request whose client is gone names none.
+      const gone = await registerClient(app, { name: "Borttagen" });
+      const orphan = await openRequest(app, gone.id);
+      await owner.query("DELETE FROM access.oauth_clients WHERE id = $1", [gone.id]);
+      expect(await clientOf(orphan.binding)).toEqual([]);
+    });
+
     it("keeps the time a request was used once it is set, for every role", async () => {
       const client = await registerClient(app);
       const request = await openRequest(app, client.id);

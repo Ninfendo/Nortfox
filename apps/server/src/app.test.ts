@@ -111,9 +111,12 @@ describe("GET /openapi.json", () => {
     });
     expect(Object.keys(document.components.schemas).sort()).toEqual([
       "ApiToken",
+      "AuthorizationRedirect",
+      "AuthorizationRequest",
       "Company",
       "CompanyChoice",
       "CompanySummary",
+      "Consent",
       "FieldProblem",
       "Health",
       "Invitation",
@@ -122,6 +125,7 @@ describe("GET /openapi.json", () => {
       "Member",
       "Membership",
       "NewApiToken",
+      "OAuthClient",
       "PasswordSignIn",
       "Permission",
       "PermissionCatalogue",

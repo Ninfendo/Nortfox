@@ -944,6 +944,156 @@ const TOKEN_TOOLS = [
   },
 ];
 
+/** An authorization request's id, as the tools of the person's step take it. */
+const REQUEST_ID = {
+  type: "string",
+  pattern: "^nfq_[A-Za-z0-9_-]{43}$",
+  description: "The authorization request's id, nfq_ and 43 characters, from the query of the web app's page /oauth/authorize.",
+};
+
+/** The redirect back to the MCP client, which ends its authorization request. */
+const AUTHORIZATION_REDIRECT = {
+  type: "object",
+  properties: {
+    redirectTo: {
+      type: "string",
+      description:
+        "The client's redirect URI with the answer's parameters after its own query: code, state when the request gave one, and iss, the issuer; or error=access_denied, state and iss. " +
+        "Send the browser there. It is shown once: the code works once, for 10 minutes.",
+    },
+  },
+  required: ["redirectTo"],
+  additionalProperties: false,
+  description: "Where the browser goes back to the MCP client, with the answer to its authorization request.",
+};
+
+/** The tools of the person's step of the MCP login, which refuse every call, as tools/list gives them. */
+const AUTHORIZATION_STEP_TOOLS = [
+  {
+    name: "getAuthorizationRequest",
+    title: "Read an authorization request",
+    description: "Reads an MCP client's authorization request. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
+    inputSchema: { type: "object", properties: { requestId: REQUEST_ID }, required: ["requestId"], additionalProperties: false },
+    outputSchema: {
+      type: "object",
+      properties: {
+        clientName: { type: "string", description: "The MCP client's name, as it registered itself." },
+        redirectHost: { type: "string", description: "The host of the redirect URI that the browser goes back to, without its port: where the code goes." },
+        scopes: { type: "array", items: SCOPE, description: "The scopes the client asks for, each once, in the order of the list of scopes: every scope when it named none." },
+        companies: { type: "array", items: COMPANY_SUMMARY, description: "The companies where the person is an active member, by name: the approval takes one of them." },
+      },
+      required: ["clientName", "redirectHost", "scopes", "companies"],
+      additionalProperties: false,
+      description: "An MCP client's authorization request, as the person's step shows it: the client, where the browser goes back to, the scopes asked, and the companies to choose from.",
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "approveAuthorizationRequest",
+    title: "Approve an authorization request",
+    description: "Approves an MCP client's authorization request. It serves the browser's sign-in, so this tool refuses every call: an MCP client can never approve its own consent.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        requestId: REQUEST_ID,
+        companyId: { ...UUID, description: "The id of the company the client works in: one where the person is an active member." },
+        scopes: {
+          minItems: 1,
+          maxItems: 17,
+          type: "array",
+          items: SCOPE,
+          description: "The scopes the person approves, one or more of those the request asks for. Each is kept once, in the order of the list of scopes.",
+        },
+        idempotencyKey: IDEMPOTENCY_KEY,
+      },
+      required: ["requestId", "companyId", "scopes", "idempotencyKey"],
+      additionalProperties: false,
+    },
+    outputSchema: AUTHORIZATION_REDIRECT,
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: "denyAuthorizationRequest",
+    title: "Deny an authorization request",
+    description: "Denies an MCP client's authorization request. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
+    inputSchema: {
+      type: "object",
+      properties: { requestId: REQUEST_ID, idempotencyKey: IDEMPOTENCY_KEY },
+      required: ["requestId", "idempotencyKey"],
+      additionalProperties: false,
+    },
+    outputSchema: AUTHORIZATION_REDIRECT,
+    annotations: { readOnlyHint: false },
+  },
+];
+
+/** The tools of the consents of the MCP clients, as tools/list gives them. */
+const CONSENT_TOOLS = [
+  {
+    name: "listConsents",
+    title: "List the consents",
+    description: "Lists the live consents of MCP clients in the company you work in: your own, or every one for a system administrator.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        limit: { type: "integer", default: 100, description: "How many items a page holds: from 1 to 500. Any other whole number gives 100." },
+        cursor: { description: "Where the page starts: the nextCursor of the page before. Leave it out for the first page.", type: "string" },
+      },
+      additionalProperties: false,
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        items: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              id: { ...UUID, description: "The consent's id, which revokeConsent takes." },
+              client: {
+                type: "object",
+                properties: {
+                  clientId: { type: "string", description: "The client's id, nfk_ and 22 characters, which it registered itself with. It is public." },
+                  clientName: { type: "string", description: "The client's name, as it registered itself." },
+                },
+                required: ["clientId", "clientName"],
+                additionalProperties: false,
+                description: "An MCP client: a program that logs in to /mcp through NortFox's OAuth 2.1 server.",
+              },
+              scopes: { type: "array", items: SCOPE, description: "The scopes approved, each once, in the order of the list of scopes." },
+              userId: { ...UUID, description: "The person who approved them, whom the client's tokens act as." },
+              approvedAt: { ...DATE_TIME, description: "When the person approved them." },
+            },
+            required: ["id", "client", "scopes", "userId", "approvedAt"],
+            additionalProperties: false,
+            description: "A consent: the scopes a person approved for one MCP client in one company, who approved them and when.",
+          },
+          description: "The items of this page, in the list's order.",
+        },
+        nextCursor: { description: "Where the next page starts. It is absent on the last page.", type: "string" },
+        total: { type: "integer", minimum: 0, maximum: 9007199254740991, description: "How many items the whole list holds." },
+      },
+      required: ["items", "total"],
+      additionalProperties: false,
+      description: "A page of the list.",
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "revokeConsent",
+    title: "Revoke a consent",
+    description: "Revokes a consent of an MCP client in the company you work in: your own, or any for a system administrator.",
+    inputSchema: {
+      type: "object",
+      properties: { consentId: { ...UUID, description: "The consent's id." }, idempotencyKey: IDEMPOTENCY_KEY },
+      required: ["consentId", "idempotencyKey"],
+      additionalProperties: false,
+    },
+    outputSchema: NO_OUTPUT,
+    annotations: { readOnlyHint: false },
+  },
+];
+
 const SIGN_IN_TOOLS = [
   {
     name: "completeSetup",
@@ -1140,6 +1290,8 @@ const TOOLS = [
   ...USER_TOOLS,
   ...INVITATION_TOOLS,
   ...TOKEN_TOOLS,
+  ...AUTHORIZATION_STEP_TOOLS,
+  ...CONSENT_TOOLS,
   {
     name: "testBookVoucher",
     title: "Book a voucher",
@@ -1474,7 +1626,7 @@ describe("/mcp on the real server", () => {
         era === "2025" ? {} : { versionNegotiation: { mode: { pin: "2026-07-28" } } },
       );
       await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${String(server.port)}/mcp`)));
-      expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(["getHealth", "getCompany", ...[...SIGN_IN_TOOLS, ...COMPANY_TOOLS, ...USER_TOOLS, ...INVITATION_TOOLS, ...TOKEN_TOOLS].map((tool) => tool.name)]);
+      expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(["getHealth", "getCompany", ...[...SIGN_IN_TOOLS, ...COMPANY_TOOLS, ...USER_TOOLS, ...INVITATION_TOOLS, ...TOKEN_TOOLS, ...AUTHORIZATION_STEP_TOOLS, ...CONSENT_TOOLS].map((tool) => tool.name)]);
       expect(await callTool(client, "getHealth")).toEqual({ isError: false, structured: { status: "ok", version: TEST_VERSION } });
       await client.close();
     } finally {

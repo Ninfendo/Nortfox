@@ -12,9 +12,10 @@
 //
 // - sign-in: method (password-email or password-personnummer), secondStep
 //   (totp or known-device, when the sign-in got that far), application (web
-//   for a sign-in through /v1), ipAddress when the server knows it, and
-//   outcome (succeeded or failed). A wrong password and a wrong TOTP code
-//   are each a failed sign-in.
+//   for a sign-in through /v1, and the MCP client's name for one at the
+//   authorization step of its request: signInApplication), ipAddress when
+//   the server knows it, and outcome (succeeded or failed). A wrong password
+//   and a wrong TOTP code are each a failed sign-in.
 // - sign-in-locked: step (password or totp) and until, when the step opens
 //   again. The first lock of a window writes it once.
 // - logout.
@@ -32,8 +33,9 @@
 
 import type { Later, RequestFacts } from "../../api/operation.ts";
 import type { SignInMethod } from "../../api/context.ts";
+import { tokenHash } from "../../auth/tokens.ts";
 import { commit, type Channel, type Database, type Queryable } from "../../db/database.ts";
-import { addFailedSignInEntries } from "../audit/entries.ts";
+import { WEB, addFailedSignInEntries } from "../audit/entries.ts";
 
 export type AccountEventKind = "sign-in" | "sign-in-locked" | "logout" | "company-created" | "refresh-token-reused";
 
@@ -50,12 +52,33 @@ export async function addAccountEvent(tx: Queryable, identityId: string, event: 
   await tx.query("INSERT INTO access.account_events (identity_id, kind, details) VALUES ($1, $2, $3)", [identityId, event.kind, event.details]);
 }
 
-/** The details of a sign-in, or of a failed one, through /v1. */
-export function signInDetails(method: SignInMethod, secondStep: "totp" | "known-device" | undefined, request: RequestFacts, outcome: "succeeded" | "failed"): AccountEventDetails {
+/**
+ * The application of a sign-in through /v1 (plan 2.10): the MCP client's
+ * name when the browser's login cookie binds a live authorization request
+ * of that client, whose authorization step the sign-in then takes; web, the
+ * web app, otherwise. One lookup by the cookie's hash, for a known and an
+ * unknown identifier alike.
+ */
+export async function signInApplication(tx: Queryable, request: RequestFacts, at: Date): Promise<string> {
+  if (request.login === undefined) {
+    return WEB;
+  }
+  const found = await tx.query<{ client_name: string }>("SELECT client_name FROM access.oauth_client_of_binding($1, $2)", [tokenHash(request.login), at]);
+  return found.rows[0]?.client_name ?? WEB;
+}
+
+/** The details of a sign-in, or of a failed one, through /v1, at the application that signInApplication gives. */
+export function signInDetails(
+  method: SignInMethod,
+  secondStep: "totp" | "known-device" | undefined,
+  request: RequestFacts,
+  outcome: "succeeded" | "failed",
+  application: string,
+): AccountEventDetails {
   return {
     method,
     ...(secondStep === undefined ? {} : { secondStep }),
-    application: "web",
+    application,
     ...(request.ipAddress === undefined ? {} : { ipAddress: request.ipAddress }),
     outcome,
   };

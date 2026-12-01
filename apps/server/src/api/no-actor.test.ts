@@ -109,6 +109,11 @@ describe("no actor", () => {
       "createApiToken",
       "listApiTokens",
       "revokeApiToken",
+      "getAuthorizationRequest",
+      "approveAuthorizationRequest",
+      "denyAuthorizationRequest",
+      "listConsents",
+      "revokeConsent",
       "testBookVoucher",
       "testListAccounts",
     ]);
@@ -129,6 +134,8 @@ describe("no actor", () => {
       "createApiToken",
       "listApiTokens",
       "revokeApiToken",
+      "listConsents",
+      "revokeConsent",
       "testBookVoucher",
       "testListAccounts",
     ]);
@@ -158,6 +165,9 @@ describe("no actor", () => {
       ...writeLabels("/v1/me/companies/{companyId}/leave"),
       ...writeLabels("/v1/api-tokens"),
       ...writeLabels("/v1/api-tokens/{tokenId}", "DELETE"),
+      ...writeLabels("/v1/oauth/requests/{requestId}/approve"),
+      ...writeLabels("/v1/oauth/requests/{requestId}/deny"),
+      ...writeLabels("/v1/consents/{consentId}", "DELETE"),
       ...writeLabels("/v1/test-vouchers"),
     ]);
   });
@@ -306,6 +316,8 @@ describe("no actor by MCP", () => {
       "createApiToken",
       "listApiTokens",
       "revokeApiToken",
+      "listConsents",
+      "revokeConsent",
       "testBookVoucher",
       "testListAccounts",
     ]);

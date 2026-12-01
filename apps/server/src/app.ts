@@ -171,7 +171,7 @@ export function createApp(options: AppOptions): ServerApp {
     keysInFlight: new KeysInFlight(),
     turns: new CompanyTurns(),
     now,
-    services: { passwords: options.passwordHasher ?? new PasswordHasher(), installKey: options.installKey, mail: options.mail },
+    services: { passwords: options.passwordHasher ?? new PasswordHasher(), installKey: options.installKey, mail: options.mail, publicOrigin: options.publicOrigin },
     report,
     afterAnswer,
     allowedOrigins: allowedOrigins(options.allowedOrigins ?? []),

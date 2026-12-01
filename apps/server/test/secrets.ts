@@ -75,12 +75,16 @@ function isChallengeAnswer(body: string): boolean {
 
 /**
  * Fails on any token in the answers' bodies but the challenge in the answer
- * of loginWithPassword that gives it, and on any token at all in what the
- * reporter received. So a challenge that comes back in a problem or a report
- * fails too.
+ * of loginWithPassword that gives it, and the tokens in `expected`, such as
+ * the code and the tokens that the MCP login's answers give; and on any
+ * token at all in what the reporter received. So a challenge that comes back
+ * in a problem or a report fails too.
  */
-export function expectNoTokensButChallenges(bodies: readonly string[], reports: readonly unknown[]): void {
-  expectNoTokens(bodies.filter((body) => !isChallengeAnswer(body)));
+export function expectNoTokensButChallenges(bodies: readonly string[], reports: readonly unknown[], expected: readonly string[] = []): void {
+  expectNoTokens(
+    bodies.filter((body) => !isChallengeAnswer(body)),
+    expected,
+  );
   expectNoTokens(reports);
 }
 

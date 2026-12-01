@@ -251,17 +251,24 @@ export type Later = (task: AfterAnswerTask) => void;
 
 /**
  * What the surface knows of a request besides its input: the Origin it came
- * with, the address it came from, and the known device's token from its
- * device cookie. Only an operation that runs before sign-in reads them.
+ * with, the address it came from, the known device's token from its device
+ * cookie, and the login binding from its login cookie. Only the operations
+ * that serve the browser's session read the cookies.
  */
 export interface RequestFacts {
   readonly origin?: string;
   readonly ipAddress?: string;
   /** The value of the device cookie, when the request carries it once and in the form NortFox writes. */
   readonly device?: string;
+  /**
+   * The value of the login cookie, when the request carries it once and in
+   * the form NortFox writes: the binding of a sign-in that leaves the site
+   * and comes back, such as an MCP client's authorization request.
+   */
+  readonly login?: string;
 }
 
-/** What the server's own handlers use besides the database: the password wrapper, the install secret and the install's mail. */
+/** What the server's own handlers use besides the database: the password wrapper, the install secret, the install's mail and its public origin. */
 export interface Services {
   /** The one wrapper of passwords (auth/password.ts). */
   readonly passwords: PasswordHasher;
@@ -269,6 +276,8 @@ export interface Services {
   readonly installKey: InstallKey;
   /** The install's mail, or undefined when the install has none set up (mail/mailer.ts). */
   readonly mail: InstallMail | undefined;
+  /** The origin people open NortFox at: the issuer of the MCP login, which each redirect back to an MCP client names. */
+  readonly publicOrigin: string;
 }
 
 /** What a handler of an operation that runs before sign-in gets besides its input. It opens its own transactions. */
@@ -324,11 +333,13 @@ export interface PersonCall {
   readonly tx: Queryable;
   /** The company the call works in. */
   readonly company: PersonCompany;
-  /** What the surface knows of the request: its Origin, its address and its device cookie. */
+  /** What the surface knows of the request: its Origin, its address and its cookies. */
   readonly request: RequestFacts;
   /** The server's clock. */
   readonly now: () => Date;
   readonly later: Later;
+  /** What the server's own handlers use besides the database, such as the install's public origin. */
+  readonly services: Services;
 }
 
 /** What a handler of a signed-in person's list gets besides its input: the page, in the person's transaction in no company. */
@@ -1090,7 +1101,7 @@ function runPerson(handler: PersonHandler, context: RequestContext, read: ReadCa
   const { input, key } = read;
   const source = operation["x-nortfox"].company;
   const person: PersonSettings = { ...actorOf(context), channel: context.channel };
-  const runIn = (tx: Queryable, company: PersonCompany): Promise<Answer<unknown>> => handler.run({ context, tx, company, request, now: deps.now, later }, input);
+  const runIn = (tx: Queryable, company: PersonCompany): Promise<Answer<unknown>> => handler.run({ context, tx, company, request, now: deps.now, later, services: deps.services }, input);
   const keyed = (stores: KeyStores, via?: Via): Omit<KeyedWrite, "operation" | "frame"> | undefined =>
     key === undefined ? undefined : { actorId: context.personId, input, key, ...stores, via };
   // A person's own keys, which belong to no company: the call's token is in the fingerprint.

@@ -1,19 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// T2 (issue 12, "API tokens" 3 and 4). This is the API token's half: a
-// member sees and revokes only their own tokens (tokens:own); a system
-// administrator sees and revokes every token of the company (tokens:all),
-// and none of another company. A revoked token is refused on the next
-// request, the list holds it no more, and a second revoke finds nothing.
-// The same holds through a token with the scope tokens, which acts as its
-// person. Part 5 completes this file with the consents. The people and the
-// companies are made up.
+// T2 (issue 12, "API tokens" 3 and 4; OAuth for MCP clients 7). A member
+// sees and revokes only their own API tokens (tokens:own) and consents
+// (consents:own); a system administrator sees and revokes every token and
+// every consent of the company (tokens:all, consents:all), and none of
+// another company. A revoked token is refused on the next request, and so is
+// every token of a revoked consent, its access tokens and its refresh
+// tokens; the list holds it no more, and a second revoke finds nothing. The
+// same holds through an API token with the scope tokens, which acts as its
+// person. A consent is given through the person's step of the MCP login
+// (modules/oauth/authorization-step.db.test.ts), and its tokens come from
+// the token endpoint. An MCP access token is checked with the lookup that
+// the resolver of /mcp reads (part 5, step 4). The people, the companies and
+// the clients are made up.
 
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appPool, type AppPool, type ProblemBody } from "../../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
-import { expectNoSecretsAtRestFromSignInApps, expectNoTokensFromSignInApps, getAs, jsonOf, signInApp, testClock, writeAs, type SignInApp } from "../../../test/sign-in.ts";
+import { expectNoTokensButIssued, liveAccessToken, logInThroughStep, oauthErrorOf, refresh, tokensOf, type StepTokens } from "../../../test/oauth.ts";
+import { expectNoSecretsAtRestFromSignInApps, getAs, jsonOf, signInApp, testClock, writeAs, type SignInApp } from "../../../test/sign-in.ts";
 import { asToken, makeApiToken, type MadeApiToken } from "../../../test/tokens.ts";
 import { apiCompany, newMember, sessionIn, type ApiCompany } from "../../../test/users.ts";
 
@@ -150,8 +156,145 @@ describe("own and all API tokens", () => {
     expect(paged).toEqual(all);
   });
 
-  it("leaves no token in an answer and no secret at rest", async () => {
-    expectNoTokensFromSignInApps();
+  /** A consent as listConsents gives it. */
+  interface ListedConsent {
+    readonly id: string;
+    readonly client: { readonly clientId: string; readonly clientName: string };
+    readonly scopes: readonly string[];
+    readonly userId: string;
+    readonly approvedAt: string;
+  }
+
+  async function consentsOf(session: string): Promise<ListedConsent[]> {
+    const page = await jsonOf<{ items: ListedConsent[]; total: number }>(await getAs(server, session, "/v1/consents"));
+    expect(page.total).toBe(page.items.length);
+    return page.items;
+  }
+
+  /** The one live consent of a login's client in the list of `session`. */
+  async function consentOf(session: string, login: StepTokens): Promise<ListedConsent> {
+    const [found, ...more] = (await consentsOf(session)).filter((consent) => consent.client.clientId === login.clientId);
+    expect(more).toEqual([]);
+    if (found === undefined) {
+      throw new Error("The list holds no consent of the client.");
+    }
+    return found;
+  }
+
+  function revokeConsent(session: string, id: string): Promise<Response> {
+    return writeAs(server, session, "DELETE", `/v1/consents/${id}`, undefined);
+  }
+
+  /** Whether a login's access token still names its person, as the resolver of /mcp reads it. */
+  async function accessWorks(login: StepTokens): Promise<boolean> {
+    return (await liveAccessToken(app, login.tokens.access_token, server.clock.now())) !== undefined;
+  }
+
+  const CONSENT_NOT_FOUND: ProblemBody = {
+    type: "about:blank",
+    title: "Unprocessable Content",
+    status: 422,
+    detail: "The company has no live consent with the id that consentId names that the actor may revoke.",
+    code: "consent-not-found",
+    pointer: "/consentId",
+  };
+
+  it("a member sees and revokes only their own consents", async () => {
+    const mine = await logInThroughStep(server, first.session, company.id, { scopes: ["companyinformation"] });
+    const theirs = await logInThroughStep(server, second.session, company.id, { scopes: ["profile"] });
+    const own = await consentOf(first.session, mine);
+    expect(own).toEqual({
+      id: expect.any(String) as unknown,
+      client: { clientId: mine.clientId, clientName: "Testklienten" },
+      scopes: ["companyinformation"],
+      userId: first.id,
+      approvedAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/) as unknown,
+    });
+    expect((await consentsOf(first.session)).map((consent) => consent.userId)).toEqual([first.id]);
+    const others = await consentOf(second.session, theirs);
+    expect((await consentsOf(first.session)).map((consent) => consent.id)).not.toContain(others.id);
+    // Another's consent is not found, the same as one that does not exist, and its tokens stay live.
+    expect(await jsonOf<ProblemBody>(await revokeConsent(first.session, others.id), 422)).toEqual(CONSENT_NOT_FOUND);
+    expect(await jsonOf<ProblemBody>(await revokeConsent(first.session, "0b1c2d3e-4f50-4617-8899-aabbccddeeff"), 422)).toEqual(CONSENT_NOT_FOUND);
+    expect(await accessWorks(theirs)).toBe(true);
+    // Through an API token with the scope tokens, as its person: only the person's own.
+    const token = await makeApiToken(server, first.session, { name: "Samtycken", scopes: ["tokens"] });
+    const page = await jsonOf<{ items: ListedConsent[] }>(await asToken(server, token.token, "GET", "/v1/consents"));
+    expect(page.items.map((consent) => consent.userId)).toEqual([first.id]);
+    expect(await jsonOf<ProblemBody>(await asToken(server, token.token, "DELETE", `/v1/consents/${others.id}`), 422)).toEqual(CONSENT_NOT_FOUND);
+    expect((await asToken(server, token.token, "DELETE", `/v1/consents/${own.id}`)).status).toBe(204);
+    expect(await accessWorks(mine)).toBe(false);
+  });
+
+  it("a system administrator sees and revokes every consent of the company, and none of another company", async () => {
+    const owners = await logInThroughStep(server, company.session, company.id);
+    const members = await logInThroughStep(server, first.session, company.id);
+    const elsewhere = await logInThroughStep(server, other.session, other.id);
+    const all = await consentsOf(company.session);
+    const clients = all.map((consent) => consent.client.clientId);
+    expect(clients).toEqual(expect.arrayContaining([owners.clientId, members.clientId]));
+    expect(clients).not.toContain(elsewhere.clientId);
+    expect(new Set(all.map((consent) => consent.userId))).toEqual(new Set([company.creator.id, first.id, second.id]));
+    // The list is in the order the consents were given.
+    expect(all.map((consent) => consent.approvedAt)).toEqual(all.map((consent) => consent.approvedAt).sort());
+    const membersConsent = await consentOf(company.session, members);
+    expect((await revokeConsent(company.session, membersConsent.id)).status).toBe(204);
+    expect(await accessWorks(members)).toBe(false);
+    // Another company's consent is not found, and its tokens stay live.
+    const othersConsent = await consentOf(other.session, elsewhere);
+    expect(await jsonOf<ProblemBody>(await revokeConsent(company.session, othersConsent.id), 422)).toEqual(CONSENT_NOT_FOUND);
+    expect(await accessWorks(elsewhere)).toBe(true);
+    // Through the owner's API token too.
+    const through = await logInThroughStep(server, second.session, company.id);
+    const ownersToken = await makeApiToken(server, company.session, { name: "Administrera samtycken", scopes: ["tokens"] });
+    const throughConsent = await consentOf(second.session, through);
+    expect((await jsonOf<{ items: ListedConsent[] }>(await asToken(server, ownersToken.token, "GET", "/v1/consents"))).items).toContainEqual(throughConsent);
+    expect((await asToken(server, ownersToken.token, "DELETE", `/v1/consents/${throughConsent.id}`)).status).toBe(204);
+    expect(await accessWorks(through)).toBe(false);
+    expect(await accessWorks(owners)).toBe(true);
+  });
+
+  it("a revoked consent stops every token it gave on the next request, the list holds it no more, and a second revoke finds nothing", async () => {
+    const login = await logInThroughStep(server, second.session, company.id);
+    // A refresh gives a second access token and a new refresh token of the same consent.
+    const refreshed = await tokensOf(await refresh(server, login.clientId, login.tokens.refresh_token ?? ""));
+    expect(await liveAccessToken(app, refreshed.access_token, server.clock.now())).toBeDefined();
+    const consent = await consentOf(second.session, login);
+    expect((await revokeConsent(second.session, consent.id)).status).toBe(204);
+    expect(await accessWorks(login)).toBe(false);
+    expect(await liveAccessToken(app, refreshed.access_token, server.clock.now())).toBeUndefined();
+    expect((await oauthErrorOf(await refresh(server, login.clientId, refreshed.refresh_token ?? ""))).error).toBe("invalid_grant");
+    expect((await consentsOf(second.session)).map((each) => each.id)).not.toContain(consent.id);
+    expect(await jsonOf<ProblemBody>(await revokeConsent(second.session, consent.id), 422)).toEqual(CONSENT_NOT_FOUND);
+    // A repeat with the revoke's key gives its first answer.
+    const again = await consentOf(second.session, await logInThroughStep(server, second.session, company.id));
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      expect((await writeAs(server, second.session, "DELETE", `/v1/consents/${again.id}`, undefined, { key: "revoke-consent-once" })).status).toBe(204);
+    }
+  });
+
+  it("pages the consents in the order they were given, with limit and cursor", async () => {
+    for (let made = 0; made < 3; made += 1) {
+      await logInThroughStep(server, company.session, company.id);
+    }
+    const all = await consentsOf(company.session);
+    expect(all.length).toBeGreaterThan(3);
+    const paged: ListedConsent[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await jsonOf<{ items: ListedConsent[]; total: number; nextCursor?: string }>(
+        await getAs(server, company.session, `/v1/consents?limit=2${cursor === undefined ? "" : `&cursor=${encodeURIComponent(cursor)}`}`),
+      );
+      expect(page.total).toBe(all.length);
+      expect(page.items.length).toBeLessThanOrEqual(2);
+      paged.push(...page.items);
+      cursor = page.nextCursor;
+    } while (cursor !== undefined);
+    expect(paged).toEqual(all);
+  });
+
+  it("leaves no token in an answer but those the MCP login gave, and no secret at rest", async () => {
+    expectNoTokensButIssued(server);
     await expectNoSecretsAtRestFromSignInApps(db);
   });
 });

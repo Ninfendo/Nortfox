@@ -20,6 +20,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appPool, appPoolHolding, callTool, mcpClient, untilAtGate, type AppPool, type ProblemBody } from "../../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { PERSONAL_IDENTITY_NUMBERS, deleteIdentity } from "../../../test/identities.ts";
+import { authorizeOverHttp, registerOverHttp, someVerifier } from "../../../test/oauth.ts";
 import { OPERATION_ARGUMENTS, type ArgumentsFixture } from "../../../test/operation-arguments.ts";
 import {
   TEST_ORIGIN,
@@ -221,10 +222,21 @@ describe("an API token", () => {
       invitationToken: () => Promise.reject(new Error("No such operation takes an invitation's link.")),
       joinedCompanyOf: () => Promise.resolve(alfa.id),
       tokenOf: () => Promise.reject(new Error("No such operation takes a token.")),
+      authorizationRequest: async () => (await authorizeOverHttp(server, await registerOverHttp(server), someVerifier())).request,
+      consentOf: () => Promise.reject(new Error("No such operation takes a consent.")),
     };
 
     it("covers every operation that serves or needs a browser session", () => {
-      expect(SESSION_OPERATIONS.map((operation) => operation.operationId)).toEqual(["logout", "getSession", "listRecentCompanies", "selectCompany", "createApiToken"]);
+      expect(SESSION_OPERATIONS.map((operation) => operation.operationId)).toEqual([
+        "logout",
+        "getSession",
+        "listRecentCompanies",
+        "selectCompany",
+        "createApiToken",
+        "getAuthorizationRequest",
+        "approveAuthorizationRequest",
+        "denyAuthorizationRequest",
+      ]);
     });
 
     it.each(SESSION_OPERATIONS.map((operation) => [operation.operationId, operation] as const))("%s refuses a token with session-required", async (_id, operation) => {

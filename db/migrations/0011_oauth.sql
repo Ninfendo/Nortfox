@@ -418,6 +418,21 @@ BEGIN ATOMIC
     AND r.used_at IS NULL AND r.expires_at > oauth_request_by_token.at;
 END;
 
+-- The name of the client of a live request, by the hash of the login cookie
+-- it is bound to alone: not used, before its end, with its client. A
+-- sign-in in that browser takes place at the request's authorization step,
+-- and names the client as its application (plan 2.10). Nothing for any
+-- other cookie.
+CREATE FUNCTION access.oauth_client_of_binding(binding_hash bytea, at timestamptz)
+RETURNS TABLE (client_name text)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+BEGIN ATOMIC
+  SELECT c.client_name
+  FROM access.oauth_requests AS r JOIN access.oauth_clients AS c ON c.id = r.oauth_client_id
+  WHERE r.binding_hash = oauth_client_of_binding.binding_hash AND r.used_at IS NULL AND r.expires_at > oauth_client_of_binding.at;
+END;
+
 -- Uses a live request once, as an approval or a denial does, and gives it as
 -- access.oauth_request_by_token does; nothing when it is not live. It locks
 -- the request's row and its client's, FOR NO KEY UPDATE, and reads them
@@ -719,6 +734,7 @@ GRANT EXECUTE ON FUNCTION
   access.register_oauth_client(text, text, text[], text[], timestamptz),
   access.open_oauth_request(bytea, uuid, text, text[], text, text, text, bytea, timestamptz, timestamptz),
   access.oauth_request_by_token(bytea, bytea, timestamptz),
+  access.oauth_client_of_binding(bytea, timestamptz),
   access.use_oauth_request(bytea, bytea, timestamptz),
   access.issue_oauth_code(bytea, uuid, uuid, timestamptz, timestamptz),
   access.redeem_oauth_code(bytea, text, text, text, bytea, bytea, timestamptz, timestamptz, timestamptz),

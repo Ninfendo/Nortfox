@@ -27,7 +27,8 @@ import { appPool, type AppPool } from "../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../test/database.ts";
 import { someEmail } from "../../test/identities.ts";
 import { OPERATION_ARGUMENTS, type ArgumentsFixture } from "../../test/operation-arguments.ts";
-import { expectNoSecretsAtRestFromSignInApps, expectNoTokensFromSignInApps, jsonOf, signInApp, testClock, writeAs, type SignInApp } from "../../test/sign-in.ts";
+import { approveThroughStep, expectNoTokensButIssued } from "../../test/oauth.ts";
+import { expectNoSecretsAtRestFromSignInApps, getAs, jsonOf, signInApp, testClock, writeAs, type SignInApp } from "../../test/sign-in.ts";
 import { asToken, callWithToken, makeApiToken } from "../../test/tokens.ts";
 import { apiCompany, calls, invite, joinWith, newMember, type ApiCompany } from "../../test/users.ts";
 
@@ -107,6 +108,12 @@ describe("a token stays in its company", () => {
         return scene.alfa.id;
       },
       tokenOf: async () => (await makeApiToken(server, scene.alfa.session, { name: "Att återkalla", scopes: ["companyinformation"] })).id,
+      authorizationRequest: () => Promise.reject(new Error("No operation with a scope takes an authorization request.")),
+      consentOf: async () => {
+        const { clientId } = await approveThroughStep(server, scene.alfa.session, scene.alfa.id);
+        const listed = await jsonOf<{ items: { id: string; client: { clientId: string } }[] }>(await getAs(server, scene.alfa.session, "/v1/consents"));
+        return listed.items.find((consent) => consent.client.clientId === clientId)?.id ?? "";
+      },
     };
   }
 
@@ -116,6 +123,7 @@ describe("a token stays in its company", () => {
       `SELECT pg_catalog.jsonb_build_array(
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM audit.history AS t WHERE t.company_id = $1),
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.api_tokens AS t WHERE t.token_company_id = $1),
+         (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.consents AS t WHERE t.consent_company_id = $1),
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.idempotency_keys AS t WHERE t.key_company_id = $1),
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.chosen_at) FROM access.recent_companies AS t WHERE t.chosen_company_id = $1),
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.membership_id) FROM access.membership_contacts AS t WHERE t.contact_company_id = $1),
@@ -222,8 +230,8 @@ describe("a token stays in its company", () => {
     expect(secondText).not.toContain(made.id);
   });
 
-  it("leaves no token in an answer and no secret at rest", async () => {
-    expectNoTokensFromSignInApps();
+  it("leaves no token in an answer but the codes of the consents, and no secret at rest", async () => {
+    expectNoTokensButIssued(server);
     await expectNoSecretsAtRestFromSignInApps(db);
   });
 });

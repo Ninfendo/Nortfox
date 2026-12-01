@@ -84,7 +84,7 @@ describe("a deactivated member", () => {
     const session = await sessionIn(server, member.person, company.id);
     const { token } = await makeApiToken(server, session, { scopes: ["profile"] });
     const before = await jsonOf<{ permissions: string[]; membership: unknown }>(await getAs(server, session, "/v1/me"));
-    expect(before.permissions).toEqual(["company:read", "programs:grant", "tokens:own", "users:read", ...new Set([...fullPermissions("auditor"), "vouchers.book", "reports.vat"])].sort());
+    expect(before.permissions).toEqual(["company:read", "consents:own", "programs:grant", "tokens:own", "users:read", ...new Set([...fullPermissions("auditor"), "vouchers.book", "reports.vat"])].sort());
     const beforeByToken = await jsonOf<{ permissions: string[] }>(await asToken(server, token, "GET", "/v1/me"));
     expect(beforeByToken.permissions).toEqual(before.permissions);
     await calls.updateUser(server, company.session, member.id, { active: false });

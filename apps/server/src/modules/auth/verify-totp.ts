@@ -19,7 +19,10 @@
 //    error goes to the report, and the answer is 500.
 // 3. A wrong code has counted already. The tenth in 15 minutes locks the step
 //    for 15 minutes. Each wrong code, and the lock once, is written to
-//    Kontoaktivitet after the answer.
+//    Kontoaktivitet after the answer. Its application is the MCP client's
+//    name when the browser's login cookie binds a live authorization request
+//    of the client, and web otherwise (signInApplication), read in the first
+//    transaction.
 // 4. A right code, in one transaction as the person: it gives back its count
 //    of the identity's wrong codes; the challenge is used, and gives its
 //    attempt back; the code's step is taken once, so one code gives one
@@ -43,7 +46,7 @@ import { open } from "../../auth/secret-box.ts";
 import { matchingStep } from "../../auth/totp.ts";
 import { newToken, tokenHash } from "../../auth/tokens.ts";
 import { commit, rollBack, type Ending, type Queryable } from "../../db/database.ts";
-import { addAccountEvent, addFailedSignIn, asPerson, signInDetails, type AccountEvent } from "./account-events.ts";
+import { addAccountEvent, addFailedSignIn, asPerson, signInApplication, signInDetails, type AccountEvent } from "./account-events.ts";
 import { TOTP_CAP, TOTP_WINDOW_MS, countFailure, giveBackFailure, lockAttempts, totpLockEnd, totpWait, type AttemptCounter } from "./limits.ts";
 import { CODE_FAILED, openSession } from "./sign-in.ts";
 
@@ -58,8 +61,8 @@ interface ChallengeRow {
   readonly totp_secret: Buffer | null;
 }
 
-/** What the first transaction found: a claimed attempt with the identity's counter after its count, a lock to wait for, or nothing. */
-type Claimed = { readonly claimed: ChallengeRow; readonly counted: AttemptCounter } | { readonly wait: number } | undefined;
+/** What the first transaction found: a claimed attempt with the identity's counter after its count and the application it signs in to, a lock to wait for, or nothing. */
+type Claimed = { readonly claimed: ChallengeRow; readonly counted: AttemptCounter; readonly application: string } | { readonly wait: number } | undefined;
 
 /**
  * The browser's device: the challenge's when the person knows it already, at
@@ -108,7 +111,7 @@ async function unopened(call: NoneCall, person: string, secret: { readonly id: s
 }
 
 /** A wrong code, which counted before its check: the tenth locks the step, and both go to Kontoaktivitet after the answer, the code to the person's companies too. */
-async function wrongCode(call: NoneCall, challenge: ChallengeRow, counted: AttemptCounter, at: Date): Promise<Answer<never>> {
+async function wrongCode(call: NoneCall, challenge: ChallengeRow, counted: AttemptCounter, application: string, at: Date): Promise<Answer<never>> {
   const { database, channel } = call;
   const person = challenge.identity_id;
   const until = totpLockEnd(at);
@@ -120,7 +123,7 @@ async function wrongCode(call: NoneCall, challenge: ChallengeRow, counted: Attem
     });
     lock = { kind: "sign-in-locked", details: { step: "totp", until: until.toISOString() } };
   }
-  addFailedSignIn(call.later, database, channel, person, signInDetails(challenge.method, "totp", call.request, "failed"), lock, at);
+  addFailedSignIn(call.later, database, channel, person, signInDetails(challenge.method, "totp", call.request, "failed", application), lock, at);
   return refused(CODE_FAILED);
 }
 
@@ -147,7 +150,10 @@ export const verifyTotpHandler = handleNone(verifyTotp, async (call, { body }): 
     }
     const claim = await tx.query<{ attempt: number | null }>("SELECT access.claim_attempt($1, $2) AS attempt", [challenge.challenge_id, at]);
     // A SELECT of one function call gives one row: the attempt's number, or NULL when none was left.
-    return (claim.rows as [{ readonly attempt: number | null }])[0].attempt === null ? rollBack(undefined) : commit({ claimed: challenge, counted: after });
+    if ((claim.rows as [{ readonly attempt: number | null }])[0].attempt === null) {
+      return rollBack(undefined);
+    }
+    return commit({ claimed: challenge, counted: after, application: await signInApplication(tx, request, at) });
   });
   if (found === undefined) {
     return refused(CODE_FAILED);
@@ -155,14 +161,14 @@ export const verifyTotpHandler = handleNone(verifyTotp, async (call, { body }): 
   if ("wait" in found) {
     return tooManyAttempts(found.wait);
   }
-  const { claimed: challenge, counted } = found;
+  const { claimed: challenge, counted, application } = found;
   const secret = secretOf(challenge, call);
   if (secret !== undefined && "unopened" in secret) {
     return unopened(call, challenge.identity_id, secret);
   }
   const step = secret === undefined ? undefined : matchingStep(secret.secret, body.code, at);
   if (secret === undefined || step === undefined) {
-    return wrongCode(call, challenge, counted, at);
+    return wrongCode(call, challenge, counted, application, at);
   }
   const secretId = secret.id;
   const person = challenge.identity_id;
@@ -182,11 +188,11 @@ export const verifyTotpHandler = handleNone(verifyTotp, async (call, { body }): 
     if (session === undefined) {
       return rollBack("not-active");
     }
-    await addAccountEvent(tx, person, { kind: "sign-in", details: signInDetails(challenge.method, "totp", request, "succeeded") });
+    await addAccountEvent(tx, person, { kind: "sign-in", details: signInDetails(challenge.method, "totp", request, "succeeded", application) });
     return commit(device.token === undefined ? { session } : { session, device: device.token });
   });
   if (opened === "step-used") {
-    return wrongCode(call, challenge, counted, at);
+    return wrongCode(call, challenge, counted, application, at);
   }
   if (typeof opened === "string") {
     // A right code that found no use: it was no wrong code, so it gives its count back.

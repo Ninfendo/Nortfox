@@ -2,8 +2,10 @@
 
 import { completeSetup, loginWithPassword, logout, verifyTotp } from "./operations/auth.ts";
 import { createCompany, getCompany, leaveCompany, listCompanies, listRecentCompanies, updateCompany, updateMyMembership } from "./operations/companies.ts";
+import { listConsents, revokeConsent } from "./operations/consents.ts";
 import { acceptInvitation, getInvitation } from "./operations/invitations.ts";
 import { getMe } from "./operations/me.ts";
+import { approveAuthorizationRequest, denyAuthorizationRequest, getAuthorizationRequest } from "./operations/oauth.ts";
 import { listPermissions } from "./operations/permissions.ts";
 import { getSession, selectCompany } from "./operations/session.ts";
 import { getHealth } from "./operations/status.ts";
@@ -59,4 +61,9 @@ export const REGISTRY = [
   createApiToken,
   listApiTokens,
   revokeApiToken,
+  getAuthorizationRequest,
+  approveAuthorizationRequest,
+  denyAuthorizationRequest,
+  listConsents,
+  revokeConsent,
 ] as const;

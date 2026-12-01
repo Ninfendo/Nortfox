@@ -241,9 +241,9 @@ export function testHandlers(controls: BookingControls = bookingControls(), vers
   return [...serverHandlers(version), testBookVoucherHandler(controls), testListAccountsHandler];
 }
 
-/** The services of a handler that a test calls directly: the passwords at the tests' small cost, the test install key, and no mail. */
+/** The services of a handler that a test calls directly: the passwords at the tests' small cost, the test install key, no mail, and the test's public origin. */
 export function testServices(): Services {
-  return { passwords: testPasswords(), installKey: TEST_INSTALL_KEY, mail: undefined };
+  return { passwords: testPasswords(), installKey: TEST_INSTALL_KEY, mail: undefined, publicOrigin: TEST_PUBLIC_ORIGIN };
 }
 
 /** The clock of the runner in a test that calls it directly. */
@@ -430,6 +430,27 @@ export function appPoolHolding(db: TestDatabase, max: number, statement: RegExp)
   });
   const errors: Error[] = [];
   return { pool, database: databaseOver(pool, (error) => errors.push(error)), errors, gate: held };
+}
+
+/**
+ * A pool of the app whose statements `rewrite` changes before they reach the
+ * database, for a test that makes the database answer what it never does by
+ * itself, such as a function that gives nothing.
+ */
+export function appPoolRewriting(db: TestDatabase, max: number, rewrite: (text: string) => string): AppPool {
+  const pool = new Pool({ ...connectionConfig(urlOf("nortfox_app", db.name)), max });
+  pool.on("connect", (client) => {
+    const query = client.query.bind(client) as (text: unknown, values?: unknown) => Promise<unknown>;
+    Object.assign(client, {
+      query: (text: unknown, values?: unknown): Promise<unknown> => {
+        const changed = typeof text === "string" ? rewrite(text) : text;
+        // A statement that the test changed takes none of the old one's parameters.
+        return changed === text ? query(text, values) : query(changed);
+      },
+    });
+  });
+  const errors: Error[] = [];
+  return { pool, database: databaseOver(pool, (error) => errors.push(error)), errors };
 }
 
 /** The test app: the test registry and handlers, the passwords at the tests' small cost, the test public origin, and the routes checked as startServer checks them. */

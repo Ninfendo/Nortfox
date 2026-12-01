@@ -15,7 +15,8 @@ import { newToken, tokenHash as hashOf } from "../src/auth/tokens.ts";
 import { inTransaction } from "./database.ts";
 import { anonymously, later, tokenHash } from "./identities.ts";
 import type { Actor } from "./ledger.ts";
-import { TEST_ORIGIN, type SignInApp } from "./sign-in.ts";
+import { expectNoTokensButChallenges } from "./secrets.ts";
+import { TEST_ORIGIN, sendAsBrowser, writeAs, type SignInApp } from "./sign-in.ts";
 
 /** A loopback redirect URI, where a native MCP client listens (RFC 8252). */
 export const REDIRECT_URI = "http://127.0.0.1:33418/callback";
@@ -509,7 +510,16 @@ export async function liveAccessToken(app: Client, token: string, at: Date): Pro
   return row;
 }
 
-/** Every token of the token endpoint's good answers that `server` gave: the only tokens its answers may hold. */
+/** The code of a redirect back to the client, or undefined when it holds none. */
+function codeIn(redirectTo: unknown): string | undefined {
+  return typeof redirectTo === "string" && URL.canParse(redirectTo) ? (new URL(redirectTo).searchParams.get("code") ?? undefined) : undefined;
+}
+
+/**
+ * Every token of the token endpoint's good answers that `server` gave, and
+ * every code of an approval's redirect back to the client: the only tokens
+ * its answers may hold.
+ */
 export function issuedTokens(server: SignInApp): string[] {
   return server.bodies.flatMap((body) => {
     let parsed: unknown;
@@ -518,7 +528,129 @@ export function issuedTokens(server: SignInApp): string[] {
     } catch {
       return [];
     }
-    const { access_token: access, refresh_token: refreshed } = (parsed ?? {}) as Partial<TokenAnswer>;
-    return [access, refreshed].filter((token): token is string => typeof token === "string");
+    const { access_token: access, refresh_token: refreshed, redirectTo } = (parsed ?? {}) as Partial<TokenAnswer> & { readonly redirectTo?: unknown };
+    return [access, refreshed, codeIn(redirectTo)].filter((token): token is string => typeof token === "string");
   });
+}
+
+/**
+ * Fails on a token in an answer or a report of `server`, but a login
+ * challenge where loginWithPassword gives it, and the codes and tokens that
+ * the MCP login's answers give (issuedTokens).
+ */
+export function expectNoTokensButIssued(server: SignInApp): void {
+  expectNoTokensButChallenges(server.bodies, server.reports, issuedTokens(server));
+}
+
+// The person's step of an authorization request over HTTP (issue 12, OAuth
+// for MCP clients 3), as the web app's page /oauth/authorize takes it: in
+// the browser that started the request, which holds its login cookie, with
+// the person's session. getAuthorizationRequest reads the request, and
+// approveAuthorizationRequest or denyAuthorizationRequest answers where the
+// browser goes back to the client.
+
+/** The authorization request as getAuthorizationRequest gives it. */
+export interface AuthorizationRequestAnswer {
+  readonly clientName: string;
+  readonly redirectHost: string;
+  readonly scopes: readonly string[];
+  readonly companies: readonly { readonly id: string; readonly name: string; readonly organizationNumber: string; readonly databaseNumber: number }[];
+}
+
+/** The cookies of a browser of the step: the session's and the login cookie, each when the test gives it. */
+function stepCookies(session: string | undefined, login: string | undefined): { readonly session?: string; readonly login?: string } {
+  return { ...(session === undefined ? {} : { session }), ...(login === undefined ? {} : { login }) };
+}
+
+/** Reads the request `requestId` with getAuthorizationRequest, with the session `session` and the login cookie `login`, each when given. */
+export function getRequest(server: SignInApp, session: string | undefined, requestId: string, login: string | undefined): Promise<Response> {
+  return sendAsBrowser(server, "GET", `/v1/oauth/requests/${requestId}`, { cookies: stepCookies(session, login) });
+}
+
+/** What an approval or a denial sends beside its session: the login cookie, an idempotency key and the address, each when given. */
+export interface StepOptions {
+  readonly login?: string;
+  readonly key?: string;
+  readonly ipAddress?: string;
+}
+
+/** Approves the request `requestId` with approveAuthorizationRequest, in a company with scopes, as the web app does. */
+export function approveRequest(
+  server: SignInApp,
+  session: string,
+  requestId: string,
+  body: { readonly companyId: string; readonly scopes: readonly string[] },
+  options: StepOptions = {},
+): Promise<Response> {
+  return writeAs(server, session, "POST", `/v1/oauth/requests/${requestId}/approve`, body, options);
+}
+
+/** Denies the request `requestId` with denyAuthorizationRequest, as the web app does. */
+export function denyRequest(server: SignInApp, session: string, requestId: string, options: StepOptions = {}): Promise<Response> {
+  return writeAs(server, session, "POST", `/v1/oauth/requests/${requestId}/deny`, undefined, options);
+}
+
+/** The parameters of a redirect back to the client, by name, after checking that it goes to `redirectUri`. */
+export function redirectParams(redirectTo: string, redirectUri = REDIRECT_URI): Readonly<Record<string, string>> {
+  const url = new URL(redirectTo);
+  if (`${url.origin}${url.pathname}` !== redirectUri) {
+    throw new Error(`The redirect goes to ${url.origin}${url.pathname}, not to ${redirectUri}.`);
+  }
+  return Object.fromEntries(url.searchParams);
+}
+
+/** A request approved through the person's step: its client and verifier, what the authorization endpoint gave the browser, and the redirect with the code. */
+export interface StepApproval {
+  readonly clientId: string;
+  readonly verifier: string;
+  readonly opened: OpenedOverHttp;
+  readonly redirectTo: string;
+  readonly code: string;
+}
+
+/** What a test may give a login through the person's step. */
+export interface StepLogin {
+  /** The client, by its client id. By default a new one. */
+  readonly clientId?: string;
+  /** The scopes approved. By default those the request asks: companyinformation and profile. */
+  readonly scopes?: readonly string[];
+  /** Parameters of the authorization request to add or change (authorizationQuery). */
+  readonly extra?: Readonly<Record<string, string>>;
+  readonly ipAddress?: string;
+}
+
+/**
+ * Registers a client (unless one is given), opens a request through the
+ * authorization endpoint, and approves it with the session `session` in
+ * `companyId`, in the browser that started it, through the person's step.
+ */
+export async function approveThroughStep(server: SignInApp, session: string, companyId: string, login: StepLogin = {}): Promise<StepApproval> {
+  const clientId = login.clientId ?? (await registerOverHttp(server));
+  const verifier = someVerifier();
+  const opened = await authorizeOverHttp(server, clientId, verifier, login.extra);
+  const answer = await approveRequest(
+    server,
+    session,
+    opened.request,
+    { companyId, scopes: login.scopes ?? ["companyinformation", "profile"] },
+    { login: opened.binding, ...(login.ipAddress === undefined ? {} : { ipAddress: login.ipAddress }) },
+  );
+  const text = await answer.text();
+  const redirectTo = answer.status === 200 ? (JSON.parse(text) as { redirectTo?: unknown }).redirectTo : undefined;
+  const code = codeIn(redirectTo);
+  if (typeof redirectTo !== "string" || code === undefined) {
+    throw new Error(`The approval answered ${String(answer.status)}: ${text}`);
+  }
+  return { clientId, verifier, opened, redirectTo, code };
+}
+
+/** A whole login through the person's step: the approval, and the tokens of its code. */
+export interface StepTokens extends StepApproval {
+  readonly tokens: TokenAnswer;
+}
+
+/** Approves through the person's step (approveThroughStep), and exchanges the code at the token endpoint. */
+export async function logInThroughStep(server: SignInApp, session: string, companyId: string, login: StepLogin = {}): Promise<StepTokens> {
+  const approval = await approveThroughStep(server, session, companyId, login);
+  return { ...approval, tokens: await tokensOf(await exchangeCode(server, approval.clientId, approval.code, approval.verifier)) };
 }

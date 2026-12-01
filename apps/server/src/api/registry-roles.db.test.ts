@@ -64,7 +64,6 @@ import {
   TEST_ORIGIN,
   cookieHeader,
   expectNoSecretsAtRestFromSignInApps,
-  expectNoTokensFromSignInApps,
   getAs,
   jsonOf,
   signInApp,
@@ -72,6 +71,7 @@ import {
   type SignInApp,
   type TestIdentity,
 } from "../../test/sign-in.ts";
+import { approveThroughStep, expectNoTokensButIssued } from "../../test/oauth.ts";
 import { makeApiToken } from "../../test/tokens.ts";
 import { apiCompany, calls, invite, newMember, sessionIn, type ApiCompany, type TestMember } from "../../test/users.ts";
 
@@ -87,19 +87,21 @@ const OPERATIONS: readonly Operation[] = [
   ...RIGHT_CHECKS,
 ];
 
-/** What every active member holds (issue 12, "Roles, admin levels, programs and permissions" 2; "API tokens" 3): they read the company, and run their own API tokens. */
-const MEMBER = ["company:read", "tokens:own"];
+/** What every active member holds (issue 12, "Roles, admin levels, programs and permissions" 2; "API tokens" 3; OAuth for MCP clients 7): they read the company, and run their own API tokens and consents. */
+const MEMBER = ["company:read", "tokens:own", "consents:own"];
 
-/** What a system administrator holds, the owner and the admin alike: a member's own, the company's details, its users and their programs, and every API token of the company. */
-const SYSTEM_ADMINISTRATOR = [...MEMBER, "company:update", "users:read", "users:admin", "programs:grant", "tokens:all"];
+/** What a system administrator holds, the owner and the admin alike: a member's own, the company's details, its users and their programs, and every API token and consent of the company. */
+const SYSTEM_ADMINISTRATOR = [...MEMBER, "company:update", "users:read", "users:admin", "programs:grant", "tokens:all", "consents:all"];
 
 /**
  * The permissions that no operation needs: each widens what an operation
  * gives. tokens:all lets listApiTokens and revokeApiToken, which need
- * tokens:own, reach every token of the company, not only the actor's own
+ * tokens:own, reach every token of the company, not only the actor's own,
+ * and consents:all lets listConsents and revokeConsent, which need
+ * consents:own, reach every consent of the company
  * (modules/tokens/own-and-all.db.test.ts).
  */
-const WIDENING = ["tokens:all"];
+const WIDENING = ["tokens:all", "consents:all"];
 
 /** What a program administrator holds: a member's own, and the users and the grants of their programs. */
 const PROGRAM_ADMINISTRATOR = [...MEMBER, "users:read", "programs:grant"];
@@ -198,6 +200,7 @@ describe("every operation and every role", () => {
   let reader: TestMember;
   let invited: string;
   let ownersToken: string;
+  let ownersConsent: string;
 
   beforeAll(async () => {
     db = await freshDatabase();
@@ -213,6 +216,9 @@ describe("every operation and every role", () => {
     await jsonOf(await calls.assignProgram(server, company.session, reader.id, "read", { full: true }));
     invited = (await invite(server, company.session, "tove.ny@example.com", "Tove Ny")).id;
     ownersToken = (await makeApiToken(server, company.session, { name: "Bokföringsexport", scopes: ["companyinformation"] })).id;
+    await approveThroughStep(server, company.session, company.id);
+    const [consent] = (await jsonOf<{ items: { id: string }[] }>(await getAs(server, company.session, "/v1/consents"))).items;
+    ownersConsent = consent?.id ?? "";
   });
 
   afterAll(async () => {
@@ -231,6 +237,8 @@ describe("every operation and every role", () => {
     invitationToken: () => Promise.reject(new Error("No operation with a permission takes an invitation's link.")),
     joinedCompanyOf: () => Promise.reject(new Error("No operation with a permission takes another company.")),
     tokenOf: () => Promise.resolve(ownersToken),
+    authorizationRequest: () => Promise.reject(new Error("No operation with a permission takes an authorization request.")),
+    consentOf: () => Promise.resolve(ownersConsent),
   };
 
   /** Arguments of `operation` that succeed for a holder: the test-only reads take none. */
@@ -251,6 +259,8 @@ describe("every operation and every role", () => {
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.invitations AS t),
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.invitation_links AS t),
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.events AS t),
+         (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.api_tokens AS t),
+         (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.consents AS t),
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.idempotency_keys AS t),
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM ledger.idempotency_keys AS t),
          (SELECT pg_catalog.count(*) FROM audit.history)
@@ -354,6 +364,8 @@ describe("every operation and every role", () => {
       "createApiToken",
       "listApiTokens",
       "revokeApiToken",
+      "listConsents",
+      "revokeConsent",
     ]);
     expect(RIGHT_CHECKS).toHaveLength(64);
     const holders = [...SIX_ROLES, ...SMALLEST_SETS];
@@ -412,8 +424,8 @@ describe("every operation and every role", () => {
     );
   });
 
-  it("leaves no token in an answer and no secret at rest", async () => {
-    expectNoTokensFromSignInApps();
+  it("leaves no token in an answer but the code of the owner's consent, and no secret at rest", async () => {
+    expectNoTokensButIssued(server);
     await expectNoSecretsAtRestFromSignInApps(db);
   });
 });
