@@ -6,14 +6,15 @@
 // test names only the right passwords. It must fail on every TOTP secret that
 // the file made for a person, or that an answer gave, also when the test
 // names none. It must fail on every PKCE verifier that the file made or
-// that a sign-in app sent, also when the test names none. And it must fail
-// on a token of any kind in clear.
+// that a sign-in app sent, also when the test names none. It must fail on a
+// token of any kind in clear. And it must take no transaction id for a code.
 
 import { randomBytes } from "node:crypto";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appPool, type AppPool } from "../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../test/database.ts";
+import { addCompanyWithOwner } from "../../test/ledger.ts";
 import { someVerifier } from "../../test/oauth.ts";
 import { expectNoSecretsAtRest } from "../../test/secrets.ts";
 import {
@@ -114,5 +115,30 @@ describe("the scan of the database after sign-ins", () => {
     await owner.query("UPDATE access.identities SET name = 'Tove Lind' WHERE id = $1", [person.id]);
     await expectNoSecretsAtRest(db);
     await expectNoSecretsAtRestFromSignInApps(db);
+  });
+
+  // PostgreSQL writes an xid8 as a JSON string of digits. A code with the
+  // digits of a transaction id is no hit in audit.history or
+  // ledger.transaction_actors, at any count of digits, but still is in any
+  // other column.
+  it("takes no transaction id for a code, but finds its digits in another column", async () => {
+    const app = await db.connect("app");
+    const made = await addCompanyWithOwner(app);
+    await app.end();
+    const admin = await db.admin();
+    const ids = await admin.query<{ source: string; id: string }>(
+      `SELECT 'audit.history' AS source, transaction_id::text AS id FROM audit.history
+       UNION SELECT 'ledger.transaction_actors', transaction_id::text FROM ledger.transaction_actors`,
+    );
+    await admin.end();
+    expect(new Set(ids.rows.map((row) => row.source))).toEqual(new Set(["audit.history", "ledger.transaction_actors"]));
+    const codes = [...new Set(ids.rows.map((row) => row.id))];
+    await expectNoSecretsAtRest(db, { codes });
+    for (const leak of codes) {
+      await owner.query("UPDATE access.identities SET name = $2 WHERE id = $1", [made.owner, leak]);
+      await expect(expectNoSecretsAtRest(db, { codes })).rejects.toThrow("The database holds a token or a secret in clear.");
+    }
+    await owner.query("UPDATE access.identities SET name = 'Dagny Lund' WHERE id = $1", [made.owner]);
+    await expectNoSecretsAtRest(db, { codes });
   });
 });

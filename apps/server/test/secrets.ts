@@ -16,9 +16,13 @@
 //   and on any password, TOTP secret, code or PKCE verifier that the test
 //   used, in clear. A password, a secret or a verifier counts anywhere in a
 //   row, in any letter case. A code of six digits counts as a whole JSON
-//   string, so the digits of a time or an id are no hit. The sign-in apps
-//   keep every password and code they send, and test/sign-in.ts gives them
-//   to the scan.
+//   string, so the digits of a time or an id are no hit. Nor is a
+//   transaction id: to_jsonb writes an xid8 as a JSON string of digits, which
+//   can be a code's. So the scan sets the value of each xid8 column to null
+//   before it looks for a code, at the top level of a row and of the old and
+//   the new row in audit.history, and no column of another type may have the
+//   name of one. The sign-in apps keep every password and code they send, and
+//   test/sign-in.ts gives them to the scan.
 //
 // A PKCE verifier has no prefix to find it by, so the test file keeps each
 // one it uses: test/oauth.ts every one that someVerifier makes, and
@@ -156,20 +160,58 @@ export interface SecretsInClear {
 /** The schemas whose every table the scan reads. */
 const SCANNED_SCHEMAS = ["ledger", "audit", "access"];
 
+/** Where a scanned table's rows hold PostgreSQL's own transaction ids: the table, as schema.name, and the names of the xid8 columns of the scanned schemas. */
+export interface TransactionIds {
+  readonly table: string;
+  readonly columns: readonly string[];
+}
+
+/** The members of a table's row that hold a whole row of another table, whose top level holds that table's columns. */
+const WHOLE_ROWS: Readonly<Partial<Record<string, readonly string[]>>> = { "audit.history": ["old_values", "new_values"] };
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * A row, as JSON text, with the value of each xid8 column set to null: a
+ * member with a column's name and a value of digits, at the top level of the
+ * row and of each whole row that it holds. A key with that name deeper inside
+ * a jsonb value stays.
+ */
+function withoutTransactionIds(row: string, ids: TransactionIds): string {
+  const parsed = parsedBody(row);
+  if (!isObject(parsed)) {
+    return row;
+  }
+  for (const values of [parsed, ...(WHOLE_ROWS[ids.table] ?? []).map((member) => parsed[member])].filter(isObject)) {
+    for (const column of ids.columns) {
+      const value = values[column];
+      if (typeof value === "string" && /^[0-9]+$/.test(value)) {
+        values[column] = null;
+      }
+    }
+  }
+  return JSON.stringify(parsed);
+}
+
 /**
  * Whether a row, as JSON text, holds a secret in clear: a password, a TOTP
  * secret or a PKCE verifier anywhere in it, in any letter case, a secret and
  * a verifier also as the hexadecimal of their bytes, or a code as a whole
- * JSON string. An empty password is no secret: every text holds it.
+ * JSON string, but not as the value of an xid8 column of `ids`. An empty
+ * password is no secret: every text holds it.
  */
-export function holdsSecret(row: string, secrets: SecretsInClear): boolean {
+export function holdsSecret(row: string, secrets: SecretsInClear, ids?: TransactionIds): boolean {
   const folded = row.toLowerCase();
   const anywhere = [
     ...(secrets.passwords ?? []).filter((password) => password !== ""),
     ...(secrets.totpSecrets ?? []).flatMap((secret) => [Buffer.from(secret).toString("hex"), base32Encode(secret)]),
     ...(secrets.verifiers ?? []).flatMap((verifier) => [verifier, Buffer.from(verifier, "ascii").toString("hex")]),
   ];
-  return anywhere.some((secret) => folded.includes(secret.toLowerCase())) || (secrets.codes ?? []).some((code) => row.includes(JSON.stringify(code)));
+  const codes = secrets.codes ?? [];
+  const coded = codes.length === 0 || ids === undefined ? row : withoutTransactionIds(row, ids);
+  return anywhere.some((secret) => folded.includes(secret.toLowerCase())) || codes.some((code) => coded.includes(JSON.stringify(code)));
 }
 
 /**
@@ -188,6 +230,16 @@ export async function expectNoSecretsAtRest(db: TestDatabase, named: SecretsInCl
       [SCANNED_SCHEMAS],
     );
     expect(tables.rows.map((table) => table.schema)).toContain("access");
+    const columns = await admin.query<{ relation: string; name: string; xid8: boolean }>(
+      `SELECT n.nspname || '.' || c.relname AS relation, a.attname AS name, a.atttypid = 'pg_catalog.xid8'::pg_catalog.regtype AS xid8
+       FROM pg_catalog.pg_attribute AS a JOIN pg_catalog.pg_class AS c ON c.oid = a.attrelid JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+       WHERE c.relkind IN ('r', 'p') AND n.nspname = ANY ($1) AND a.attnum > 0 AND NOT a.attisdropped`,
+      [SCANNED_SCHEMAS],
+    );
+    const xids = [...new Set(columns.rows.filter((column) => column.xid8).map((column) => column.name))];
+    expect(xids).toContain("transaction_id");
+    const clashes = columns.rows.filter((column) => !column.xid8 && xids.includes(column.name)).map((column) => `${column.relation}.${column.name}`);
+    expect(clashes, "A column of another type has the name of an xid8 column, whose value the scan takes for a transaction id.").toEqual([]);
     const found: string[] = [];
     for (const { schema, name } of tables.rows) {
       const rows = await admin.query<{ row: string }>(`SELECT pg_catalog.to_jsonb(t)::text AS row FROM ${admin.escapeIdentifier(schema)}.${admin.escapeIdentifier(name)} AS t`);
@@ -195,7 +247,7 @@ export async function expectNoSecretsAtRest(db: TestDatabase, named: SecretsInCl
         for (const token of row.matchAll(ANY_TOKEN)) {
           found.push(`${schema}.${name} holds a token`, token[0]);
         }
-        if (holdsSecret(row, secrets)) {
+        if (holdsSecret(row, secrets, { table: `${schema}.${name}`, columns: xids })) {
           found.push(`${schema}.${name} holds a secret in clear`);
         }
       }

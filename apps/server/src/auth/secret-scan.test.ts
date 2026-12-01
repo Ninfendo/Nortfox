@@ -6,7 +6,7 @@
 // or token outside the one answer that issues it, and a PKCE verifier that
 // the test made or sent in any answer. The scan of the database must find a
 // password, a code, a TOTP secret or a PKCE verifier in clear in a row, and
-// take no digits of a time or an id for a code.
+// take no digits of a time, an id or a transaction id for a code.
 
 import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
@@ -28,6 +28,38 @@ describe("the scan of a database row", () => {
     expect(holdsSecret(row({ details: { code: "123456" } }), { codes: ["123456"] })).toBe(true);
     expect(holdsSecret(row({ name: "123456" }), { codes: ["123456"] })).toBe(true);
     expect(holdsSecret(row({}), { codes: ["123456", "567890"] })).toBe(false);
+  });
+
+  // PostgreSQL writes an xid8 as a JSON string of digits, so a transaction id
+  // can have the six digits of a code that a test sent. The value of an xid8
+  // column is no hit: at the top level of a row, and at the top level of the
+  // old and the new row that audit.history holds. The same digits anywhere
+  // else are.
+  it("takes no transaction id for a code", () => {
+    const columns = ["created_xact", "deleted_xact", "transaction_id"];
+    const code = { codes: ["476399"] };
+    // A void range, and the history row of transaction 476399, which made it
+    // or changed it from `old`, as the scan reads them: PostgreSQL's own text
+    // of to_jsonb.
+    const range = (reason = "Felslag", more = ""): string =>
+      `{"id": "4b0e7f3a-2c1d-4e5f-8a9b-0c1d2e3f4a5b", "reason": "${reason}", ${more}"company_id": "6c2f9e1d-3a4b-4c5d-9e6f-7a8b9c0d1e2f", "last_number": 9, "created_xact": "476399", "first_number": 7}`;
+    const history = (made = range(), old = "null", tableName = "ledger.void_ranges"): string =>
+      `{"at": "2090-03-15T10:00:00.123456+00:00", "id": 17, "row_id": "4b0e7f3a-2c1d-4e5f-8a9b-0c1d2e3f4a5b", "via_id": null, "channel": "rest", "actor_id": "0d1a5c3e-1234-4567-8901-123456789012", "via_kind": null, "operation": "${old === "null" ? "INSERT" : "UPDATE"}", "actor_kind": "user", "company_id": "6c2f9e1d-3a4b-4c5d-9e6f-7a8b9c0d1e2f", "new_values": ${made}, "old_values": ${old}, "table_name": "${tableName}", "transaction_id": "476399"}`;
+    const inHistory = { table: "audit.history", columns };
+    expect(holdsSecret(history(), code, inHistory)).toBe(false);
+    expect(holdsSecret(history(range("Rättat"), range()), code, inHistory)).toBe(false);
+    // The same digits in any other field are a hit: in the new row, in the old row, in the history row.
+    expect(holdsSecret(history(range("476399")), code, inHistory)).toBe(true);
+    expect(holdsSecret(history(range(), range("476399")), code, inHistory)).toBe(true);
+    expect(holdsSecret(history(range(), "null", "476399"), code, inHistory)).toBe(true);
+    // So is a key with an xid8 column's name deeper inside a jsonb value: in a history row's new row, or in access.events.details.
+    expect(holdsSecret(history(range("Felslag", '"details": {"created_xact": "476399"}, ')), code, inHistory)).toBe(true);
+    const event = `{"at": "2090-03-15T10:00:00.123456+00:00", "id": "8e7d6c5b-4a39-4281-9f0e-1d2c3b4a5968", "details": {"transaction_id": "476399"}, "heading": "sign-in", "program": "registry", "company_id": "6c2f9e1d-3a4b-4c5d-9e6f-7a8b9c0d1e2f", "subject_id": null}`;
+    expect(holdsSecret(event, code, { table: "access.events", columns })).toBe(true);
+    // Only audit.history holds whole rows. Another table holds a transaction id at its top level only, as ledger.transaction_actors does.
+    expect(holdsSecret(history(), code, { table: "access.events", columns })).toBe(true);
+    const actor = `{"via_id": null, "channel": null, "actor_id": "0d1a5c3e-1234-4567-8901-123456789012", "via_kind": null, "actor_kind": "user", "backend_pid": 4711, "transaction_id": "476399", "transaction_began": "2090-03-15T10:00:00.123456+00:00"}`;
+    expect(holdsSecret(actor, code, { table: "ledger.transaction_actors", columns })).toBe(false);
   });
 
   it("finds a TOTP secret in hexadecimal or in base32", () => {
