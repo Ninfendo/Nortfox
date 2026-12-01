@@ -7,15 +7,19 @@
 // a hash or an identifier and gives the columns its caller needs, of one
 // row, with the identity's status. Each one that uses up a row that works
 // once does it with one conditional update, so two parallel calls use it
-// once. The times are the server's clock, which the server passes in, so a
-// test moves it. The set-once columns never change once they are set. The
-// setup functions take the setup links' table lock, and the key check the
-// install keys', so two at once come one after the other. The setup
-// functions run at READ COMMITTED only (read_committed_only): at REPEATABLE
-// READ or SERIALIZABLE their checks would read the snapshot from before the
-// lock, and leave two live links and two first identities. A setup link made
-// while the first identity never confirmed its TOTP secret replaces that
-// identity (setup-new-link.db.test.ts has the whole flow and its races).
+// once. access.complete_setup is the exception: it reads its link under the
+// setup links' table lock, and marks it used in its last statement, together
+// with the identity it made (setup_tokens_used_with_identity). So two uses
+// take the lock in turn, and the second finds the link used. The times are
+// the server's clock, which the server passes in, so a test moves it. The
+// set-once columns never change once they are set. The setup functions take
+// the setup links' table lock, and the key check the install keys', so two
+// at once come one after the other. The setup functions run at READ
+// COMMITTED only (read_committed_only): at REPEATABLE READ or SERIALIZABLE
+// their checks would read the snapshot from before the lock, and leave two
+// live links and two first identities. A setup link made while the first
+// identity never confirmed its TOTP secret replaces that identity
+// (setup-new-link.db.test.ts has the whole flow and its races).
 
 import { randomBytes, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";

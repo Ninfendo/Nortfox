@@ -1385,7 +1385,7 @@ export interface Operations {
   /**
    * Disconnect a user's identity
    *
-   * Takes the identity from an active or inactive member, so it no longer reaches the company, and sends the member a new invitation, to the person's name and the member's work e-mail address: a new or an existing identity may accept it. The member keeps the admin level and the programs, and is invited again; their sessions end, their API tokens are revoked, and their work contacts are erased. The mail holds a link that works once, for 14 days, and stops the link of the member's earlier invitation. With no mail set up for the install, the call gets 422 mail-not-configured, and nothing changes. An invited member gets 422 user-invited. A member whose work e-mail address has its local part, before the @, outside ASCII gets 422 work-email-not-mailable, since NortFox sends no mail to it: set another work e-mail first. The company always keeps an active system administrator.
+   * Takes the identity from an active or inactive member, so it no longer reaches the company, and sends the member a new invitation, to the person's name and the member's work e-mail address: a new or an existing identity may accept it. The member keeps the admin level and the programs, and is invited again; their sessions end, their API tokens are revoked, and their work contacts are erased. The mail holds a link that works once, for 14 days, and stops the link of the member's earlier invitation. With no mail set up for the install, the call gets 422 mail-not-configured, and nothing changes. An invited member gets 422 user-invited. A member whose work e-mail address is not one that NortFox mails, one mailbox with its local part, before the @, in ASCII, gets 422 work-email-not-mailable: set another work e-mail first. The company always keeps an active system administrator.
    *
    * `POST /v1/users/{memberId}/disconnect`
    *
@@ -1410,7 +1410,7 @@ export interface Operations {
   /**
    * Send a new invitation
    *
-   * Skicka en ny inbjudan: sends an invited member a new invitation, to the name and the e-mail address of their latest one. The mail holds a link that works once, for 14 days, and stops the link of the member's earlier invitation. With no mail set up for the install, the call gets 422 mail-not-configured, and nothing changes. A member who is not invited gets 422 user-not-invited.
+   * Skicka en ny inbjudan: sends an invited member a new invitation, to the name of their latest one, and to the work e-mail address that updateUser gave them, or else to the address of their latest one. The mail holds a link that works once, for 14 days, and stops the link of the member's earlier invitation. With no mail set up for the install, the call gets 422 mail-not-configured, and nothing changes. A member who is not invited gets 422 user-not-invited.
    *
    * `POST /v1/users/{memberId}/invitation`
    *

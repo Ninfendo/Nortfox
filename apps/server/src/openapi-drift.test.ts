@@ -33,6 +33,17 @@ describe("packages/client/openapi.json", () => {
     expect(renderOpenApi([getHealth], "0.0.0")).toBe(`${JSON.stringify(openApiDocument([getHealth], "0.0.0"), null, 2)}\n`);
   });
 
+  it("describes completeSetup's e-mail address as RFC 6531's, idn-email, whose pattern takes the address outside ASCII that the server takes", () => {
+    // JSON Schema 2020-12's format email is RFC 5321's, ASCII only, so a client that asserts formats would refuse such an address before it sent it.
+    interface Body {
+      readonly paths: Record<string, Record<string, { readonly requestBody?: { readonly content: Record<string, { readonly schema: { readonly properties: Record<string, Record<string, unknown>> } }> } }>>;
+    }
+    const email = (JSON.parse(committed) as Body).paths["/v1/setup/{token}"]?.["post"]?.requestBody?.content["application/json"]?.schema.properties["email"];
+    expect(email?.["format"]).toBe("idn-email");
+    // apps/server/src/modules/auth/setup.db.test.ts makes an identity with it.
+    expect(new RegExp(String(email?.["pattern"]), "u").test("Åsa.Berg@example.com")).toBe(true);
+  });
+
   it("shows a changed registry as drift", () => {
     expect(openApiDrift(committed, renderOpenApi([...REGISTRY, testListAccounts], readServerVersion()))).toBe(DRIFT);
     expect(openApiDrift(committed, renderOpenApi([getHealth], readServerVersion()))).toBe(DRIFT);

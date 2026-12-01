@@ -466,6 +466,28 @@ describe("invitations", () => {
       expect((await asNew(renewed, "Ulla Om", "ullas-lösenord!")).status).toBe(200);
     });
 
+    it("goes to the work e-mail that updateUser gave the invited member, so a corrected address reaches the mail and the acceptance keeps it", async () => {
+      const { id } = await invite(server, company.session, "greta.fel@typo.example.com", "Greta Fel");
+      const corrected = await jsonOf<{ workEmail: string }>(await calls.updateUser(server, company.session, id, { workEmail: "greta.ratt@example.com" }));
+      expect(corrected.workEmail).toBe("greta.ratt@example.com");
+      server.clock.advance(MINUTE);
+      expect((await calls.resendInvitation(server, company.session, id)).status).toBe(204);
+      expect(server.mail.to("greta.fel@typo.example.com")).toHaveLength(1);
+      const token = server.mail.invitationTokenTo("greta.ratt@example.com");
+      expect(await jsonOf<{ name: string; email: string }>(await calls.getInvitation(server, token))).toMatchObject({ name: "Greta Fel", email: "greta.ratt@example.com" });
+      expect((await invitationsOf(id)).map((invitation) => [invitation.name, invitation.email, invitation.superseded])).toEqual([
+        ["Greta Fel", "greta.fel@typo.example.com", true],
+        ["Greta Fel", "greta.ratt@example.com", false],
+      ]);
+      // A second resend goes to the corrected address again.
+      server.clock.advance(MINUTE);
+      expect((await calls.resendInvitation(server, company.session, id)).status).toBe(204);
+      expect(server.mail.to("greta.ratt@example.com")).toHaveLength(2);
+      const accepted = await jsonOf<Acceptance>(await asNew(server.mail.invitationTokenTo("greta.ratt@example.com"), "Greta Rätt", "gretas-lösenord!"));
+      expect(accepted.user.email).toBe("greta.ratt@example.com");
+      expect(accepted.membership).toMatchObject({ id, status: "active", workEmail: "greta.ratt@example.com" });
+    });
+
     it("stops the link of an acceptance that waits for the member while the resend runs", async () => {
       const { id, token } = await invite(server, company.session, "astrid.vantar@example.com", "Astrid Väntar");
       // The resend holds the member's row, and has stopped the old link, when it waits before its commit.

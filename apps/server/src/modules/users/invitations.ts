@@ -15,8 +15,11 @@
 //   waits for it in this process before it asks the pool for a connection,
 //   so no other company's request waits for it either.
 // - resendInvitation, "Skicka en ny inbjudan": a new invitation of an
-//   invited member, to their latest one's name and address. The database
-//   stops the old one and its link.
+//   invited member, to their latest one's name, and to the work e-mail that
+//   updateUser gave them, or else to their latest one's address, as the
+//   established system sends it to the user's one e-mail field. So a
+//   corrected address reaches the mail, and the acceptance keeps it. The
+//   database stops the old one and its link.
 // - disconnectUserIdentity: the member's identity no longer reaches the
 //   company, and a new invitation goes to the person's name and the member's
 //   work e-mail, which a new or an existing identity may accept. The member
@@ -24,8 +27,9 @@
 //   system administrator: the check takes the administrators' turn alone, so
 //   a change that takes another one away commits first or waits for the
 //   disconnect, and the one of the two that loses sends no mail. A work
-//   e-mail with its local part outside ASCII is refused before anything
-//   changes (work-email-not-mailable), the owner's rule of 2026-11-09:
+//   e-mail that NortFox does not mail, with its local part outside ASCII or
+//   not one mailbox, is refused before anything changes
+//   (work-email-not-mailable), the owner's rule of 2026-11-09:
 //   createCompany's copy of the person's own address, and 0009's fill, can
 //   hold one, which the fields refuse. So no invitation holds such an
 //   address, and resendInvitation never mails one either.
@@ -41,7 +45,7 @@ import { handleData, ok, refused, type RuleRefusal } from "../../api/operation.t
 import type { Queryable } from "../../db/database.ts";
 import { MAIL_NOT_CONFIGURED, type InstallMail } from "../../mail/mailer.ts";
 import { invitationLink, invitationMail } from "../../mail/texts.ts";
-import { INVITATIONS_TURN, addInvitation, addInvitedMember, addressInCompany, latestInvitation, takeInvitationsTurn, type InvitationTo } from "../memberships/invitations.ts";
+import { INVITATIONS_TURN, addInvitation, addInvitedMember, addressInCompany, resentTo, takeInvitationsTurn, type InvitationTo } from "../memberships/invitations.ts";
 import { ADMINISTRATORS_TURN, disconnectMember, hasOtherAdministrator, heldMemberNow, holdMember, invitedAgain, lastAdministrator, takesAdministrator } from "../memberships/members.ts";
 import { userNotFound } from "./users.ts";
 
@@ -66,7 +70,7 @@ const NO_IDENTITY: RuleRefusal = {
 const WORK_EMAIL_NOT_MAILABLE: RuleRefusal = {
   code: "work-email-not-mailable",
   detail:
-    "The member's work e-mail address has its local part, before the @, outside ASCII, so NortFox sends no invitation to it. Set a work e-mail address with its local part in ASCII with updateUser first.",
+    "The member's work e-mail address is not one that NortFox sends an invitation to: one mailbox, with its local part, before the @, in ASCII. Set another work e-mail address with updateUser first.",
   pointer: "/memberId",
 };
 
@@ -105,11 +109,11 @@ export const resendInvitationHandler = handleData(resendInvitation, async ({ con
   if (member === undefined) {
     return userNotFound();
   }
-  const latest = member.status === "invited" ? await latestInvitation(tx, member.id) : undefined;
-  if (latest === undefined) {
+  const to = member.status === "invited" ? await resentTo(tx, member.id) : undefined;
+  if (to === undefined) {
     return refused(NOT_INVITED);
   }
-  await sendInvitation(tx, mail, context.company.companyId, member.id, latest, now());
+  await sendInvitation(tx, mail, context.company.companyId, member.id, to, now());
   return ok({});
 });
 
@@ -130,7 +134,7 @@ export const disconnectUserIdentityHandler = handleData(disconnectUserIdentity, 
     return lastAdministrator(member);
   }
   const to = await invitedAgain(tx, member);
-  // The owner's rule of 2026-11-09: NortFox mails only a local part in ASCII. createCompany's copy of the person's own address, and 0009's fill, can hold another.
+  // The owner's rule of 2026-11-09: NortFox mails only one mailbox with its local part in ASCII, which localPartInAscii tests whole. createCompany's copy of the person's own address, and 0009's fill, can hold another.
   if (!localPartInAscii(to.email)) {
     return refused(WORK_EMAIL_NOT_MAILABLE);
   }

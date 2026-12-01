@@ -13,10 +13,11 @@
 // read in it. A quoted local part and an address literal are not taken. The
 // local part holds at most 64 characters, and the address at most 254.
 //
-// The server stores an invitation's and a new identity's address in NFC,
-// which can be longer than the text sent, and can change a character: U+0958
-// is two characters in NFC, and U+037E is a semicolon. So the form, the
-// local part's 64 and the address's 254 hold for the NFC form too.
+// The server stores every address in NFC: the schema checks the address as
+// it is sent, and then gives it in NFC, so a handler only ever sees that
+// form. NFC can be longer than the text sent, and can change a character:
+// U+0958 is two characters in NFC, and U+037E is a semicolon. So the form,
+// the local part's 64 and the address's 254 hold for the NFC form too.
 //
 // The domain is written as a mail is sent to it (writtenAsMailed). A mail
 // program maps a domain by IDNA's UTS 46 before it sends, as nodemailer, the
@@ -263,12 +264,13 @@ function formChecks(rules: readonly FormRule[]): z.core.$ZodCheck<string>[] {
   );
 }
 
-/** An address of one mailbox, at most 254 characters, also in NFC, that keeps `rules`, with `pattern` as its published pattern. */
+/** An address of one mailbox, at most 254 characters, also in NFC, that keeps `rules`, with `pattern` as its published pattern. The schema gives it in NFC, the form the server stores. */
 function addressOf(pattern: string, rules: readonly FormRule[]): z.ZodEmail {
   return z
     .email({ pattern: MAILBOX })
     .max(EMAIL_MAX)
     .check(noNul(), wellFormed(), storedFits(), ...formChecks(rules))
+    .normalize("NFC")
     .meta({ format: "idn-email", pattern });
 }
 
