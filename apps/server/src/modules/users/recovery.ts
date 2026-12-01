@@ -29,7 +29,9 @@
 //      an unknown identifier, an identity with a personnummer, a wrong code
 //      and a used one. The failure has counted; the one that brings the
 //      counter to 100 locks it until the window's hour has passed, and
-//      Kontoaktivitet records the lock after the answer.
+//      Kontoaktivitet records the lock after the answer, when the identifier
+//      is an e-mail address: the one form a recovery code is used with. A
+//      personnummer's lock locks no code, so it writes none.
 //   4. A right code acts as the person, and gives back its own count. A new
 //      mobile number holds at once, and uses the code up. A new e-mail
 //      address opens a change that waits on the code, and sends its code of
@@ -51,12 +53,12 @@ import { base32Encode } from "../../auth/totp.ts";
 import { commit, rollBack, type Ending } from "../../db/database.ts";
 import { MAIL_NOT_CONFIGURED_FOR_CODE } from "../../mail/mailer.ts";
 import { addAccountEvent, asPerson, changeDetails } from "../auth/account-events.ts";
-import { readIdentifier, unknownSubject } from "../auth/identifier.ts";
+import { formSubject, readIdentifier } from "../auth/identifier.ts";
 import { PASSWORD_CAP, PASSWORD_WINDOW_MS, countFailure, giveBackFailure, lockAttempts, passwordLockEnd, passwordWait, type AttemptCounter } from "../auth/limits.ts";
 import { findLogin } from "../auth/login.ts";
 import { claimEmailChange, codeMatches, openEmailChange } from "./email-change.ts";
 import { readMe } from "./identity.ts";
-import { CODE_FAILED, checkPassword, whileActive } from "./verification.ts";
+import { CODE_FAILED, checkPassword, whileActive, type PasswordChecked } from "./verification.ts";
 
 /** The random bytes of a recovery code: 128 bits. */
 export const RECOVERY_CODE_BYTES = 16;
@@ -94,7 +96,7 @@ const RECOVERY_FAILED: RuleRefusal = { code: "recovery-failed", detail: "The rec
 /** The refusal of an e-mail code of the second call that confirms no change: wrong, used, past its end, or of no change. */
 const EMAIL_CODE_FAILED: RuleRefusal = { ...CODE_FAILED, pointer: "/emailCode" };
 
-export const createRecoveryCodeHandler = handlePerson(
+export const createRecoveryCodeHandler = handlePerson<typeof createRecoveryCode, PasswordChecked>(
   createRecoveryCode,
   whileActive(async ({ context, tx, now, request, services }) => {
     const person = context.personId;
@@ -110,7 +112,7 @@ export const createRecoveryCodeHandler = handlePerson(
     }
     await addAccountEvent(tx, person, { kind: "recovery-code-made", details: changeDetails(request) });
     return ok({ code });
-  }),
+  }, (checked) => checked),
   { check: (call, { body }) => checkPassword(call, body.verification.password, "/verification") },
 );
 
@@ -139,8 +141,13 @@ function codeIsRight(installKey: InstallKey, attempt: Attempt, code: string): bo
   return same && attempt.stored !== undefined;
 }
 
-/** A refused attempt: its count stays, and the one that brought the counter to the cap locks it, with Kontoaktivitet's entry after the answer. */
-async function failed(call: NoneCall, attempt: Attempt): Promise<Answer<never>> {
+/**
+ * A refused attempt: its count stays, and the one that brought the counter
+ * to the cap locks it, with Kontoaktivitet's entry after the answer when
+ * `byEmail`: an identity's e-mail address is the one form whose lock locks
+ * its recovery code.
+ */
+async function failed(call: NoneCall, attempt: Attempt, byEmail: boolean): Promise<Answer<never>> {
   const { database, channel, later } = call;
   if (attempt.counted.failures === PASSWORD_CAP) {
     const until = passwordLockEnd(attempt.counted);
@@ -149,7 +156,7 @@ async function failed(call: NoneCall, attempt: Attempt): Promise<Answer<never>> 
       return commit(undefined);
     });
     const { person } = attempt;
-    if (person !== undefined) {
+    if (person !== undefined && byEmail) {
       later(() =>
         database.write(asPerson(person, channel), async (tx) => {
           await addAccountEvent(tx, person, { kind: "recovery-locked", details: { until: until.toISOString() } });
@@ -172,7 +179,7 @@ export const useRecoveryCodeHandler = handleNone(useRecoveryCode, async (call, {
   const claim = await database.write({ channel }, async (tx): Promise<Ending<Attempt | { readonly wait: number }>> => {
     const { login, form } = await findLogin(tx, identifier.value);
     const person = login?.identityId;
-    const subject = unknownSubject(services.installKey, form);
+    const subject = formSubject(services.installKey, form);
     const { before, after } = await countFailure(tx, subject, "recovery", PASSWORD_WINDOW_MS, at, person);
     const wait = passwordWait(before, at);
     if (wait !== undefined) {
@@ -187,7 +194,7 @@ export const useRecoveryCodeHandler = handleNone(useRecoveryCode, async (call, {
   }
   const { person, stored } = claim;
   if (!codeIsRight(services.installKey, claim, body.recoveryCode) || person === undefined || stored === undefined) {
-    return failed(call, claim);
+    return failed(call, claim, identifier.kind === "email");
   }
   const settings = asPerson(person, channel);
   const details = changeDetails(request);

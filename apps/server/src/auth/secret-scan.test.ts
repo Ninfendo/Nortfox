@@ -4,14 +4,16 @@
 // answers and reports must fail on a token that leaks, also a login
 // challenge outside the one answer that gives it, and an MCP login's code
 // or token outside the one answer that issues it, and a PKCE verifier that
-// the test made or sent in any answer. The scan of the database must find a
+// the test made or sent in any answer; and on a password, a recovery code or
+// a code of the test in an answer that does not need it or in a report. The
+// scan of the database must find a
 // password, a code, a TOTP secret or a PKCE verifier in clear in a row, and
 // take no digits of a time, an id or a transaction id for a code.
 
 import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { challengeOf, expectNoTokensButIssued, someVerifier } from "../../test/oauth.ts";
-import { expectNoTokens, expectNoTokensButChallenges, holdsSecret, keepVerifiersOf, keptVerifiers } from "../../test/secrets.ts";
+import { expectNoSecretsInAnswers, expectNoTokens, expectNoTokensButChallenges, holdsSecret, keepVerifiersOf, keptVerifiers } from "../../test/secrets.ts";
 import { base32Encode, newTotpSecret } from "./totp.ts";
 import { newToken } from "./tokens.ts";
 
@@ -147,6 +149,44 @@ describe("the scan of answers and reports", () => {
     expect(() => {
       expectNoTokensButChallenges([JSON.stringify({ outcome: "totp-required", challenge: newToken("session") })], []);
     }).toThrow("A token reached an answer, a tool result or a report.");
+  });
+});
+
+describe("the scan of answers and reports for passwords and codes", () => {
+  const password = "ett-lösenord-i-klartext";
+  const recoveryCode = "ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ";
+  const code = "482913";
+  const secrets = { passwords: [password, recoveryCode, recoveryCode.replaceAll("-", "")], codes: [code] };
+
+  it("lets a recovery code through only in createRecoveryCode's answer, and passes answers and reports that hold none", () => {
+    expect(() => {
+      expectNoSecretsInAnswers(
+        [JSON.stringify({ code: recoveryCode }), "", JSON.stringify({ user: { name: "Lina Ek" }, at: "2090-03-15T10:48:29.130Z", id: "0d1a5c3e-1234-4567-8901-482913123456" })],
+        [new Error("A fault at line 4829130.")],
+        secrets,
+      );
+    }).not.toThrow();
+  });
+
+  it("fails on a password, a recovery code or a code in an answer that does not need it", () => {
+    for (const body of [
+      JSON.stringify({ detail: `The password ${password.toUpperCase()} is wrong.` }),
+      JSON.stringify({ code: recoveryCode, extra: true }),
+      JSON.stringify({ name: recoveryCode.replaceAll("-", "").toLowerCase() }),
+      JSON.stringify({ emailCode: code }),
+    ]) {
+      expect(() => {
+        expectNoSecretsInAnswers([body], [], secrets);
+      }).toThrow("A password or a code reached an answer.");
+    }
+  });
+
+  it("fails on a password, a recovery code or a code in a report, as a code's six digits too", () => {
+    for (const report of [new Error(`A sign-in failed with ${password}.`), new Error(`A recovery failed with the code ${recoveryCode}.`), new Error(`The code was ${code}.`), `code=${code};`]) {
+      expect(() => {
+        expectNoSecretsInAnswers([], [report], secrets);
+      }).toThrow("A password or a code reached a report.");
+    }
   });
 });
 

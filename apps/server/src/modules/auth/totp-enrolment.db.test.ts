@@ -27,6 +27,7 @@ import {
   getAs,
   jsonOf,
   passwordStep,
+  passwordsWith,
   signIn,
   signInApp,
   testClock,
@@ -197,6 +198,23 @@ describe("a new TOTP secret", () => {
     expect((await getAs(server, session, "/v1/session")).status).toBe(200);
     const ended = await superuser.query<{ end_reason: string }>("SELECT end_reason FROM access.sessions WHERE identity_id = $1 AND ended_at IS NOT NULL", [person.id]);
     expect(ended.rows).toEqual([{ end_reason: "credentials-changed" }]);
+  });
+
+  it("an enrolment whose check ran while the person's password change ended its session gets 401, and makes no secret", async () => {
+    const person = await newPerson();
+    server.clock.advance(MINUTE);
+    const { session } = await signIn(server, person);
+    server.clock.advance(MINUTE);
+    const other = (await signIn(server, person)).session;
+    const racing = signInApp(pool.database, {
+      clock: server.clock,
+      passwords: passwordsWith(async () => {
+        expect((await profile.changePassword(server, session, { oldPassword: person.password, newPassword: "lösenordet-medan-den-andra-väntar" })).status).toBe(204);
+      }),
+    });
+    expect(await jsonOf(await profile.enrolTotp(racing, other, verification(person.password)), 401)).toMatchObject({ code: "authentication-required" });
+    const pending = await superuser.query("SELECT 1 FROM access.totp_secrets WHERE identity_id = $1 AND state = 'pending'", [person.id]);
+    expect(pending.rowCount).toBe(0);
   });
 
   it("leaves no token in an answer or a report, and no TOTP secret or password in clear in the database", async () => {

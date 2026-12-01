@@ -10,19 +10,23 @@
 
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { appPool, type AppPool } from "../../../test/api.ts";
+import { appPool, problemIn, type AppPool } from "../../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { profile, verification } from "../../../test/profile.ts";
 import {
   MINUTE,
+  PASSWORD_FAILED,
   addSignInIdentity,
   expectNoSecretsAtRestFromSignInApps,
   expectNoTokensFromSignInApps,
   getAs,
   jsonOf,
   passwordStep,
+  passwordsWith,
+  setCookiesOf,
   signIn,
   signInApp,
+  signInFailed,
   testClock,
   type SignInApp,
   type TestIdentity,
@@ -92,6 +96,28 @@ describe("updateTwoStep", () => {
     expect((await getAs(server, session, "/v1/session")).status).toBe(200);
     const ended = await superuser.query<{ end_reason: string }>("SELECT end_reason FROM access.sessions WHERE identity_id = $1 AND ended_at IS NOT NULL", [person.id]);
     expect(ended.rows).toEqual([{ end_reason: "credentials-changed" }]);
+  });
+
+  it("a password step on a known device that checked the password while every_login was set opens no session after it", async () => {
+    const person = await addSignInIdentity(owner);
+    people.push(person);
+    server.clock.advance(MINUTE);
+    const browser = await signIn(server, person);
+    const racing = signInApp(pool.database, {
+      clock: server.clock,
+      passwords: passwordsWith(async () => {
+        expect((await profile.updateTwoStep(server, browser.session, { twoStep: "every_login", ...verification(person.password) })).status).toBe(204);
+      }),
+    });
+    server.clock.advance(MINUTE);
+    const answer = await passwordStep(racing, person.email, person.password, { cookies: { device: browser.device } });
+    expect(answer.status).toBe(422);
+    expect(await problemIn(answer)).toEqual(signInFailed(PASSWORD_FAILED));
+    expect(setCookiesOf(answer)).toEqual({});
+    const live = await superuser.query("SELECT 1 FROM access.sessions WHERE identity_id = $1 AND ended_at IS NULL", [person.id]);
+    expect(live.rowCount).toBe(1);
+    // The next step on the device asks for the code, as every_login does.
+    expect(await jsonOf(await passwordStep(server, person.email, person.password, { cookies: { device: browser.device } }))).toMatchObject({ outcome: "totp-required" });
   });
 
   it("leaves no token in an answer or a report, and no password in clear in the database", async () => {

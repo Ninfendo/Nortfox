@@ -438,6 +438,37 @@ describe("deleting an identity", () => {
       expect(await held()).toEqual({ counters: 0, sessions: 0, events: 0 });
     });
 
+    it("waits for a work contact that another transaction holds, and then erases it: the purge never would", async () => {
+      const person = await addIdentity(owner, { name: "Vera Strand" });
+      const membership = await addMembership(app, owner, alfa, { user: person });
+      await asMember(app, alfa.id, alfa.asOwner, "INSERT INTO access.membership_contacts (contact_company_id, membership_id, work_email, work_phone) VALUES ($1, $2, $3, '070-174 06 10')", [
+        alfa.id,
+        membership,
+        "vera.arbete@example.com",
+      ]);
+      await leave(alfa, membership, person);
+      // Another transaction holds the left membership's contacts; no server path does, so the deletion may wait for it.
+      const holder = await db.admin();
+      try {
+        await holder.query("BEGIN");
+        await holder.query("SELECT 1 FROM access.membership_contacts WHERE membership_id = $1 FOR UPDATE", [membership]);
+        const pid = await backendPid(first);
+        const deleting = inTransaction(first, { actor: person, kind: "user", channel: "rest" }, async () => {
+          await first.query("SET LOCAL lock_timeout = '20s'");
+          await first.query(DELETE_IDENTITY, [person]);
+        });
+        const waited = await Promise.race([untilWaitingForLock(app, pid).then(() => "waited", () => "never"), deleting.then(() => "done")]);
+        await holder.query("COMMIT");
+        await deleting;
+        expect(waited).toBe("waited");
+        expect(await identityOf(person)).toMatchObject({ status: "deleted" });
+        const left = await holder.query<{ count: number }>("SELECT count(*)::int AS count FROM access.membership_contacts WHERE membership_id = $1", [membership]);
+        expect(left.rows).toEqual([{ count: 0 }]);
+      } finally {
+        await holder.end();
+      }
+    });
+
     it("erases the attempt counts and Kontoaktivitet of an identity that a setup link replaced, and its other login rows", async () => {
       const install = await freshDatabase();
       try {

@@ -17,29 +17,38 @@
 
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { appPool, gate, type AppPool } from "../../../test/api.ts";
+import { appPool, gate, problemIn, type AppPool } from "../../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
-import { resetTokenFor, signedOut } from "../../../test/profile.ts";
+import { openEmailChange, profile, resetTokenFor, signedOut } from "../../../test/profile.ts";
 import {
+  CODE_FAILED,
   MINUTE,
+  PASSWORD_FAILED,
   SECOND,
   addSignInIdentity,
   answeredWithin,
   challengeOf,
+  codeOf,
+  eventually,
   expectNoSecretsAtRestFromSignInApps,
   expectNoTokensFromSignInApps,
   getAs,
   jsonOf,
   passwordStep,
+  passwordsWith,
+  setCookiesOf,
   signIn,
   signInApp,
   signInApps,
+  signInFailed,
   testClock,
+  totpStep,
   type SignInApp,
   type TestIdentity,
 } from "../../../test/sign-in.ts";
 import { newToken } from "../../auth/tokens.ts";
 import type { Database } from "../../db/database.ts";
+import { RESET_ADDRESS_NOT_MAILABLE } from "./password-reset.ts";
 
 /** The one refusal of a reset link that does not work: unknown, used or past its end. */
 const RESET_LINK_INVALID = {
@@ -179,14 +188,54 @@ describe("a forgotten password", () => {
       expect(mailless.reports[0]).toMatchObject({ message: "The install has no mail set up, so no password reset link went out." });
     });
 
-    it("reports a mail that the mail server refused, and keeps no link of it", async () => {
+    it("reports a mail that the mail server refused, whose link reaches no one", async () => {
       const person = await newPerson();
       server.mail.failNext();
       expect((await signedOut.requestPasswordReset(server, person.email)).status).toBe(202);
       const reports = server.reports.length;
       await server.app.afterAnswer.idle();
       expect(server.reports.slice(reports)).toEqual([expect.objectContaining({ message: "The test's mail server refused the mail." })]);
+      // The link's token went nowhere: the server keeps only its hash, and the link ends unused.
+      expect(server.mail.to(person.email)).toEqual([]);
+      expect(await linksOf(person.id)).toEqual([expect.objectContaining({ used_at: null })]);
+    });
+
+    it("sends each mail beside the work after the answer: a slow mail server holds back no other caller's work", async () => {
+      const slow = await newPerson();
+      const quick = await newPerson();
+      const held = server.mail.holdNext();
+      const came = { done: false };
+      try {
+        expect((await signedOut.requestPasswordReset(server, slow.email)).status).toBe(202);
+        await held.reached;
+        // While the first mail waits at the mail server, another reset and a failed sign-in's entry go on.
+        expect((await signedOut.requestPasswordReset(server, quick.email)).status).toBe(202);
+        expect((await passwordStep(server, quick.email, "ett-fel-lösenord-under-tiden")).status).toBe(422);
+        came.done = await eventually(async () => {
+          const failed = await superuser.query("SELECT 1 FROM access.account_events WHERE identity_id = $1 AND kind = 'sign-in'", [quick.id]);
+          return server.mail.to(quick.email).length === 1 && failed.rowCount === 1;
+        });
+        expect(server.mail.to(slow.email)).toEqual([]);
+      } finally {
+        held.open();
+        await server.app.afterAnswer.idle();
+      }
+      expect(came.done, "The other caller's mail and entry came while the first mail waited.").toBe(true);
+      expect(server.mail.to(slow.email)).toHaveLength(1);
+    });
+
+    it("mails no address whose local part is outside ASCII, makes no link, and reports it without the address", async () => {
+      const person = await addSignInIdentity(owner, { email: "åsa.berg@example.com" });
+      people.push(person);
+      expect((await signedOut.requestPasswordReset(server, person.email)).status).toBe(202);
+      const reports = server.reports.length;
+      await server.app.afterAnswer.idle();
+      expect(server.mail.to(person.email)).toEqual([]);
       expect(await linksOf(person.id)).toEqual([]);
+      const told = server.reports.slice(reports);
+      expect(told).toEqual([expect.objectContaining({ message: RESET_ADDRESS_NOT_MAILABLE })]);
+      const texts = told.map((report) => (report instanceof Error ? `${report.message}\n${report.stack ?? ""}` : String(report)));
+      expect(texts.join("\n")).not.toContain("åsa.berg");
     });
 
     it("takes one request of an address's bucket, as each operation before sign-in does", async () => {
@@ -301,6 +350,77 @@ describe("a forgotten password", () => {
       // Every device is a new one: the next sign-in asks for a TOTP code there too.
       server.clock.advance(MINUTE);
       expect(await jsonOf(await passwordStep(server, person.email, "efter-återställningen", { cookies: { device: first.device } }))).toMatchObject({ outcome: "totp-required" });
+    });
+
+    it("a login challenge that the old password opened gets sign-in-failed after the reset, and gives no session", async () => {
+      const person = await newPerson();
+      const challenge = await challengeOf(await passwordStep(server, person.email, person.password));
+      const token = await resetTokenFor(server, person.email);
+      expect((await signedOut.resetPassword(server, token, "lösenordet-efter-utmaningen")).status).toBe(204);
+      server.clock.advance(MINUTE);
+      const answer = await totpStep(server, challenge, codeOf(person, server.clock.now()));
+      expect(answer.status).toBe(422);
+      expect(await problemIn(answer)).toEqual(signInFailed(CODE_FAILED));
+      expect(setCookiesOf(answer)).toEqual({});
+      const sessions = await superuser.query("SELECT 1 FROM access.sessions WHERE identity_id = $1", [person.id]);
+      expect(sessions.rowCount).toBe(0);
+      const challenges = await superuser.query("SELECT 1 FROM access.login_challenges WHERE identity_id = $1", [person.id]);
+      expect(challenges.rowCount).toBe(0);
+    });
+
+    it("a password step that checked the old password while the reset ran opens no challenge after it", async () => {
+      const person = await newPerson();
+      const racing = signInApp(pool.database, {
+        clock: server.clock,
+        passwords: passwordsWith(async () => {
+          const token = await resetTokenFor(server, person.email);
+          expect((await signedOut.resetPassword(server, token, "lösenordet-under-steget")).status).toBe(204);
+        }),
+      });
+      const answer = await passwordStep(racing, person.email, person.password);
+      expect(answer.status).toBe(422);
+      expect(await problemIn(answer)).toEqual(signInFailed(PASSWORD_FAILED));
+      const challenges = await superuser.query("SELECT 1 FROM access.login_challenges WHERE identity_id = $1", [person.id]);
+      expect(challenges.rowCount).toBe(0);
+      server.clock.advance(MINUTE);
+      await challengeOf(await passwordStep(server, person.email, "lösenordet-under-steget"));
+    });
+
+    it("a change whose check ran while the reset ended its session gets 401, and leaves the reset's password", async () => {
+      const person = await newPerson();
+      const { session } = await signIn(server, person);
+      const racing = signInApp(pool.database, {
+        clock: server.clock,
+        passwords: passwordsWith(async () => {
+          const token = await resetTokenFor(server, person.email);
+          expect((await signedOut.resetPassword(server, token, "lösenordet-från-länken")).status).toBe(204);
+        }),
+      });
+      const late = await profile.changePassword(racing, session, { oldPassword: person.password, newPassword: "lösenordet-som-kom-för-sent" });
+      expect(await jsonOf(late, 401)).toMatchObject({ code: "authentication-required" });
+      server.clock.advance(MINUTE);
+      expect((await passwordStep(server, person.email, "lösenordet-som-kom-för-sent")).status).toBe(422);
+      await challengeOf(await passwordStep(server, person.email, "lösenordet-från-länken"));
+    });
+
+    it("a link mailed to the old address works no more once the personal e-mail address has changed", async () => {
+      const person = await newPerson();
+      const { session } = await signIn(server, person);
+      const old = await resetTokenFor(server, person.email);
+      const moved = `flyttad.${person.id.slice(0, 8)}@example.com`;
+      const code = await openEmailChange(server, session, person.password, moved);
+      // A link asked for while the change waits for its code goes to the old address too.
+      const waiting = await resetTokenFor(server, person.email);
+      expect((await profile.confirmPersonalEmail(server, session, code)).status).toBe(200);
+      const before = await hashOf(person.id);
+      for (const token of [old, waiting]) {
+        expect(await jsonOf(await signedOut.resetPassword(server, token, "lösenordet-från-gamla-adressen"), 422)).toEqual(RESET_LINK_INVALID);
+      }
+      expect(await hashOf(person.id)).toBe(before);
+      expect((await getAs(server, session, "/v1/session")).status).toBe(200);
+      // A link to the new address works.
+      const fresh = await resetTokenFor(server, moved);
+      expect((await signedOut.resetPassword(server, fresh, "lösenordet-från-nya-adressen")).status).toBe(204);
     });
 
     it("sets one password when two uses of one link come at once", async () => {

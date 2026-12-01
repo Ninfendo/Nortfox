@@ -3,13 +3,13 @@
 // The identifier of a password sign-in: a personnummer in 10 or 12 digits,
 // which the server writes in its twelve digits with the hyphen, as the
 // database keeps it; or else an e-mail address, in NFC, which the database
-// finds in any letter case. An identifier that names no identity is counted
-// under the HMAC of its normalised form, with the key's id.
+// finds in any letter case. Every identifier is counted under the HMAC of
+// its normalised form, with the key's id, whether it names an identity or not.
 
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { TEST_INSTALL_KEY } from "../../../test/api.ts";
-import { readIdentifier, unknownSubject } from "./identifier.ts";
+import { formSubject, readIdentifier } from "./identifier.ts";
 
 const TODAY = new Date("2026-11-04T09:00:00.000Z");
 
@@ -38,14 +38,14 @@ describe("readIdentifier", () => {
   });
 });
 
-describe("unknownSubject", () => {
+describe("formSubject", () => {
   it("is the HMAC, with the key's id, of the form that the database matches on", () => {
     // The database gives the form (access.identifier_form): the server takes it as it is.
-    const subject = unknownSubject(TEST_INSTALL_KEY, "okand@example.com");
+    const subject = formSubject(TEST_INSTALL_KEY, "okand@example.com");
     expect(subject).toBe(`hmac:9:${TEST_INSTALL_KEY.mac("identifier v1", "okand@example.com")}`);
     expect(subject).toMatch(/^hmac:[0-9]{1,3}:[0-9a-f]{64}$/);
-    expect(unknownSubject(TEST_INSTALL_KEY, "19900101-2385")).toBe(`hmac:9:${TEST_INSTALL_KEY.mac("identifier v1", "19900101-2385")}`);
-    expect(unknownSubject(TEST_INSTALL_KEY, "Okand@example.com")).not.toBe(subject);
+    expect(formSubject(TEST_INSTALL_KEY, "19900101-2385")).toBe(`hmac:9:${TEST_INSTALL_KEY.mac("identifier v1", "19900101-2385")}`);
+    expect(formSubject(TEST_INSTALL_KEY, "Okand@example.com")).not.toBe(subject);
   });
 });
 

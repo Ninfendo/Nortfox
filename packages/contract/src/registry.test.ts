@@ -365,6 +365,21 @@ describe("REGISTRY", () => {
     });
   });
 
+  it("names what each of the nine operations that check a verification of the person's verifies, and none else", () => {
+    const verifying = REGISTRY.filter((entry) => entry["x-nortfox"].verifies !== null).map((entry) => [entry.operationId, entry["x-nortfox"].verifies]);
+    expect(Object.fromEntries(verifying)).toEqual({
+      updateMe: "password",
+      confirmPersonalEmail: "code",
+      addPersonalIdentityNumber: "password",
+      changePassword: "password",
+      enrolTotp: "password",
+      confirmTotp: "code",
+      updateTwoStep: "password",
+      createRecoveryCode: "password",
+      deleteMe: "password",
+    });
+  });
+
   it("lets a token call exactly the operations that name a scope: neither public, nor serving or needing a browser session", () => {
     for (const entry of REGISTRY) {
       const { permission, session, scope } = entry["x-nortfox"];

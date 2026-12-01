@@ -6,7 +6,7 @@
 // inside those 90 days it gives a session without a code. A device is known
 // once a TOTP step has passed on it. A new identity starts with
 // new_device_90_days (open point 15). The test sets every_login as the
-// owner, since the operation that changes it comes in a later part. The
+// owner for its setup; updateTwoStep has its own tests. The
 // server's clock is moved forwards for the 90 days.
 
 import type { Client } from "pg";

@@ -8,7 +8,8 @@
  * x-nortfox, so openapi.json shows each operation's permission and scope,
  * its MCP tool text, whether it writes, is a list or is open to the
  * assistant, whether it serves or needs the browser's session, where its
- * company comes from, and which fields of its answer are personal or secret.
+ * company comes from, which fields of its answer are personal or secret, and
+ * whether it checks a password or a code of the person's before it runs.
  * OpenAPI's own `security` names the credentials that can name its actor.
  */
 
@@ -105,6 +106,15 @@ export const METHODS = ["get", "post", "put", "patch", "delete"] as const;
 
 export type Method = (typeof METHODS)[number];
 
+/**
+ * What a signed-in operation checks of the person's before it runs, counted
+ * as every verification is: a password, which the server hashes, so the
+ * operation can answer 429 and 503; or a code, so it can answer 429.
+ */
+export const VERIFIES = ["password", "code"] as const;
+
+export type Verifies = (typeof VERIFIES)[number];
+
 /** NortFox's own parts of a registry entry, in x-nortfox. */
 export interface OperationMeta {
   /** The permission the actor needs: "public", "none", "signed-in" or a key of PERMISSIONS. */
@@ -139,6 +149,8 @@ export interface OperationMeta {
    * list from the output schema. A write's key keeps its answer without them.
    */
   readonly secretOutput: readonly string[];
+  /** What it checks of the person's before it runs (VERIFIES), or null for none. */
+  readonly verifies: Verifies | null;
 }
 
 /** An object schema, for the path parameters, a query or a body. */
@@ -223,6 +235,8 @@ interface Texts {
   readonly session?: "flow" | "only";
   /** Where the request's company comes from. By default the credential for an operation with a permission, and none for any other. */
   readonly company?: CompanySource;
+  /** What a signed-in operation checks of the person's before it runs: a password or a code. None by default. */
+  readonly verifies?: Verifies;
 }
 
 export interface OperationDefinition<
@@ -418,16 +432,18 @@ export function idempotencyKeyDescription(operation: Pick<Operation, "x-nortfox"
 /**
  * The refusals an operation can give. They depend on who may call it, whether
  * it writes and takes a key, whether it takes a body, where its company comes
- * from, and, for a 403, its method (forbiddenCauses). An operation that
- * runs before sign-in can be refused by a rule even when it only reads, such
- * as a link that has ended. It can also be refused for too many attempts, or
- * because the server checks as many passwords as it can at once. An
+ * from, what it verifies, and, for a 403, its method (forbiddenCauses). An
+ * operation that runs before sign-in can be refused by a rule even when it
+ * only reads, such as a link that has ended. It can also be refused for too
+ * many attempts, or because the server checks as many passwords as it can at
+ * once; and so can one that checks a password of the person's, and one that
+ * checks a code for too many attempts. An
  * operation whose input names its company is refused by a rule when the
  * person is no active member there, and a read that names a thing in its
  * path, such as a member, when the company holds none.
  */
 function refusals(meta: OperationMeta, hasBody: boolean, hasParams: boolean, forbidden: readonly string[]): RefusalStatus[] {
-  const { permission, writes } = meta;
+  const { permission, writes, verifies } = meta;
   const anyone = permission === PUBLIC || permission === NONE;
   const key = writes && permission !== NONE;
   return [
@@ -437,9 +453,9 @@ function refusals(meta: OperationMeta, hasBody: boolean, hasParams: boolean, for
     ...(key ? ([409] as const) : []),
     ...(writes || permission === NONE || isCompanyInput(meta.company) || hasParams ? ([422] as const) : []),
     ...(hasBody ? ([413, 415] as const) : []),
-    ...(permission === NONE ? ([429] as const) : []),
+    ...(permission === NONE || verifies !== null ? ([429] as const) : []),
     500,
-    ...(permission === NONE ? ([503] as const) : []),
+    ...(permission === NONE || verifies === "password" ? ([503] as const) : []),
   ];
 }
 
@@ -521,6 +537,7 @@ function build<Query extends Shape | undefined, Body extends Shape | undefined, 
     company: definition.company ?? ((OPEN_PERMISSIONS as readonly string[]).includes(permission) ? "none" : "credential"),
     personalOutput: answersNoBody(status) ? [] : personalPointers(output),
     secretOutput: answersNoBody(status) ? [] : secretPointers(output),
+    verifies: definition.verifies ?? null,
   };
   const keyed = takesIdempotencyKey({ "x-nortfox": meta });
   if (keyed) {

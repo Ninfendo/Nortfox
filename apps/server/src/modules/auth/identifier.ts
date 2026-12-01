@@ -13,15 +13,16 @@
 // - Anything else is an e-mail address, in NFC, so Å written as A and a
 //   combining ring is the same address as Å.
 //
-// The spaces around an identifier are left out. An identifier that names no
-// identity is counted under the HMAC of the form that access.find_login
-// matches on, which the database gives (access.identifier_form): an e-mail
-// address folded with casefold() between NFD and NFC, as the unique index
-// folds it. So every
-// spelling that would find one identity is counted as one, for an unknown
-// address as for an identity, and the database never holds the address.
-// The server never folds the case itself: JavaScript's lower case folds
-// less than casefold() does, such as the long s and the sharp s.
+// The spaces around an identifier are left out. Every identifier is counted
+// under the HMAC of the form that access.find_login matches on, whether it
+// names an identity or not (plan 2.20, an identity's two identifier forms),
+// which the database gives (access.identifier_form): an e-mail address
+// folded with casefold() between NFD and NFC, as the unique index folds it.
+// So every spelling that would find one identity is counted as one, for an
+// unknown address as for an identity, and the database never holds the
+// address. An identity's own counter beside it counts under its id
+// (limits.ts). The server never folds the case itself: JavaScript's lower
+// case folds less than casefold() does, such as the long s and the sharp s.
 
 import type { InstallKey } from "../../auth/install-key.ts";
 
@@ -53,7 +54,7 @@ export function readIdentifier(text: string, today: Date): Identifier {
   return { kind: "email", value: trimmed.normalize("NFC") };
 }
 
-/** The attempt counter's subject of an identifier that names no identity: the HMAC, with the key's id, of the form that the database matches on. */
-export function unknownSubject(installKey: InstallKey, form: string): string {
+/** The attempt counter's subject of an identifier's form, whether it names an identity or not: the HMAC, with the key's id, of the form that the database matches on. */
+export function formSubject(installKey: InstallKey, form: string): string {
   return `hmac:${String(installKey.keyId)}:${installKey.mac("identifier v1", form)}`;
 }

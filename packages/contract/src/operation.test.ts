@@ -116,6 +116,7 @@ describe("defineOperation", () => {
       company: "credential",
       personalOutput: [],
       secretOutput: [],
+      verifies: null,
     });
     expect(write["x-nortfox"]).toEqual({
       permission: "test:write",
@@ -128,6 +129,7 @@ describe("defineOperation", () => {
       company: "credential",
       personalOutput: [],
       secretOutput: [],
+      verifies: null,
     });
   });
 
@@ -471,6 +473,35 @@ describe("a signed-in operation", () => {
     expect(statuses(readPerson)).toEqual(["200", "400", "401", "500"]);
   });
 
+  it("can be refused for too many attempts when it checks a password or a code, and the password's also for a busy server, each with Retry-After", () => {
+    const checking = (verifies: "password" | "code") =>
+      defineOperation({
+        id: verifies === "password" ? "changeItemPassword" : "confirmItemCode",
+        method: "post",
+        path: verifies === "password" ? "/v1/item-passwords" : "/v1/item-codes",
+        tags: ["items"],
+        summary: "Change",
+        description: "Changes.",
+        body: z.strictObject({ code: z.string() }),
+        output: NoBody,
+        status: 204,
+        permission: "signed-in",
+        session: "only",
+        verifies,
+        tool: "Changes.",
+        writes: true,
+      });
+    const password = checking("password");
+    const code = checking("code");
+    expect(password["x-nortfox"].verifies).toBe("password");
+    expect(statuses(password)).toEqual(["204", "400", "401", "403", "409", "413", "415", "422", "429", "500", "503"]);
+    expect(statuses(code)).toEqual(["204", "400", "401", "403", "409", "413", "415", "422", "429", "500"]);
+    for (const status of ["429", "503"]) {
+      expect(password.responses[status]?.headers).toEqual({ "Retry-After": { description: "The whole seconds to wait before the next attempt.", schema: { type: "string" } } });
+    }
+    expect(endSession["x-nortfox"].verifies).toBeNull();
+  });
+
   it("takes a company source of its own", () => {
     const inCompany = defineOperation({
       id: "readItemCompany",
@@ -809,6 +840,7 @@ describe("defineListOperation", () => {
       company: "credential",
       personalOutput: [],
       secretOutput: [],
+      verifies: null,
     });
     const query = querySchema(list);
     expect(Object.keys(query?.shape ?? {})).toEqual(["name", "limit", "cursor"]);

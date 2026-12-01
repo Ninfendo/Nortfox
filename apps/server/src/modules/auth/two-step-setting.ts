@@ -10,11 +10,11 @@
 
 import { updateTwoStep } from "@nortfox/contract";
 import { handlePerson, ok } from "../../api/operation.ts";
-import { checkPassword, whileActive } from "../users/verification.ts";
+import { checkPassword, whileActive, type PasswordChecked } from "../users/verification.ts";
 import { addAccountEvent, changeDetails } from "./account-events.ts";
 import { endOtherSessions } from "./sign-in.ts";
 
-export const updateTwoStepHandler = handlePerson(
+export const updateTwoStepHandler = handlePerson<typeof updateTwoStep, PasswordChecked>(
   updateTwoStep,
   whileActive(async ({ context, tx, now, request }, { body }) => {
     const at = now();
@@ -22,6 +22,6 @@ export const updateTwoStepHandler = handlePerson(
     await endOtherSessions(tx, updateTwoStep.operationId, context, at);
     await addAccountEvent(tx, context.personId, { kind: "two-step-changed", details: changeDetails(request, { twoStep: body.twoStep }) });
     return ok({});
-  }),
+  }, (checked) => checked),
   { check: (call, { body }) => checkPassword(call, body.verification.password, "/verification") },
 );

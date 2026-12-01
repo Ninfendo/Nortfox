@@ -109,26 +109,30 @@ BEGIN ATOMIC
     old.failures, old.window_started_at, old.last_failure_at, old.locked_until;
 END;
 
--- Counts one failure of a password sign-in in one statement, the same for a
--- known and an unknown identifier: in the counter of its identifier form,
--- `subject`, which keeps `person`, and, when the form names an identity,
--- also in that identity's own counter, after the form's. It gives a row of
--- each counter it counted in, after the count and as it was just before, as
--- count_failure gives them: `form` first, then `identity`.
-CREATE FUNCTION access.count_password_failure(subject text, person uuid, span interval, at timestamptz)
+-- The identity's part of a password sign-in's count, in one statement, the
+-- same for a known and an unknown identifier. The server first counts the
+-- failure in the counter of its identifier form, `subject`, naming no
+-- identity (count_failure), and decides from that count alone whether the
+-- attempt may run: so an attempt that must wait does the same work for every
+-- identifier, and rolls it back. For an attempt that may run, this names
+-- `person`, or none, on the form's counter, and, when `person` is given,
+-- counts the failure in that identity's own counter too. It gives the row
+-- of the identity's counter after the count and as it was just before, as
+-- count_failure gives it; none when `person` is NULL.
+CREATE FUNCTION access.count_password_identity(subject text, person uuid, span interval, at timestamptz)
 RETURNS TABLE (
-  counter text, failures integer, window_started_at timestamptz, last_failure_at timestamptz, locked_until timestamptz,
+  failures integer, window_started_at timestamptz, last_failure_at timestamptz, locked_until timestamptz,
   before_failures integer, before_window_started_at timestamptz, before_last_failure_at timestamptz, before_locked_until timestamptz
 )
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $count$
 BEGIN
-  RETURN QUERY SELECT 'form'::text, c.*
-    FROM access.count_failure(count_password_failure.subject, 'password', count_password_failure.span, count_password_failure.at, count_password_failure.person) AS c;
-  IF count_password_failure.person IS NOT NULL THEN
-    RETURN QUERY SELECT 'identity'::text, c.*
-      FROM access.count_failure(count_password_failure.person::text, 'password', count_password_failure.span, count_password_failure.at) AS c;
+  UPDATE access.attempt_counters AS a SET identity_id = count_password_identity.person
+  WHERE a.subject = count_password_identity.subject AND a.kind = 'password';
+  IF count_password_identity.person IS NOT NULL THEN
+    RETURN QUERY SELECT c.*
+      FROM access.count_failure(count_password_identity.person::text, 'password', count_password_identity.span, count_password_identity.at) AS c;
   END IF;
 END
 $count$;
@@ -411,7 +415,11 @@ END;
 -- code up in the same call, and only while it is unused and the identity has
 -- no personnummer. It locks the identity's row first, then the recovery
 -- code's, so of two uses at once, of the change or of its code, the second
--- waits for the first, and then finds it used.
+-- waits for the first, and then finds it used. The person's unused reset
+-- links go too: each was mailed to the address that the change replaces, so
+-- the mailbox the person leaves can set the password no more. A use of a
+-- link takes the identity's row first too, so it comes before the change, or
+-- finds its link gone.
 CREATE FUNCTION access.use_email_change(change uuid, at timestamptz) RETURNS text
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
@@ -447,13 +455,14 @@ BEGIN
   IF waits IS NOT NULL THEN
     UPDATE access.recovery_codes AS r SET used_at = use_email_change.at WHERE r.id = waits;
   END IF;
+  DELETE FROM access.reset_tokens AS t WHERE t.identity_id = person AND t.used_at IS NULL;
   RETURN address;
 END
 $use$;
 
 GRANT EXECUTE ON FUNCTION
   access.count_failure(text, text, interval, timestamptz, uuid),
-  access.count_password_failure(text, uuid, interval, timestamptz),
+  access.count_password_identity(text, uuid, interval, timestamptz),
   access.issue_reset_token(bytea, text, timestamptz, timestamptz),
   access.use_reset_token(bytea, timestamptz),
   access.make_recovery_code(bytea, integer, timestamptz),
@@ -490,7 +499,11 @@ END;
 
 -- Sets the transaction's person's password, the server's Argon2id hash of
 -- it, and gives true; false for an identity that is not active, or no
--- person.
+-- person. Every login challenge of the person goes with the old password: a
+-- challenge is a sign-in that passed the old password, so none ends in a
+-- session after the change. A TOTP step that holds its challenge comes
+-- first, and the change then ends the session it opened with the others; or
+-- it finds its challenge gone.
 CREATE FUNCTION access.set_password(password_hash text, at timestamptz) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
@@ -505,9 +518,53 @@ BEGIN
   INSERT INTO access.password_credentials AS p (identity_id, password_hash, changed_at)
   VALUES (person, set_password.password_hash, set_password.at)
   ON CONFLICT (identity_id) DO UPDATE SET password_hash = excluded.password_hash, changed_at = excluded.changed_at;
+  DELETE FROM access.login_challenges AS c WHERE c.identity_id = person;
   RETURN true;
 END
 $set$;
+
+-- Holds the login that a password step read and checked, for the rest of
+-- its transaction: the identity `person` FOR SHARE, active, with the two-step
+-- choice `two_step` and the password hash `password_hash` still. It gives
+-- true then, and false otherwise. The step checks the password with no
+-- transaction open, between the read and the session or challenge it then
+-- opens; a change of the password or of the two-step choice in between
+-- (set_password, updateTwoStep) holds the row FOR NO KEY UPDATE, which the
+-- share lock waits for. So such a change comes first, and the step finds the
+-- login changed and opens nothing; or it waits for the step, and then ends
+-- what the step opened.
+CREATE FUNCTION access.hold_password_login(person uuid, two_step text, password_hash text) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $hold$
+BEGIN
+  PERFORM FROM access.identities AS i
+  WHERE i.id = hold_password_login.person AND i.status = 'active' AND i.two_step = hold_password_login.two_step
+  FOR SHARE;
+  IF NOT FOUND THEN
+    RETURN false;
+  END IF;
+  -- A statement after the lock, so it reads the password as the change that came first left it.
+  PERFORM FROM access.password_credentials AS p
+  WHERE p.identity_id = hold_password_login.person AND p.password_hash = hold_password_login.password_hash;
+  RETURN FOUND;
+END
+$hold$;
+
+-- Whether the session `session` of the transaction's person has not ended. A
+-- change of the person's login data reads it once it holds the identity's
+-- row: a change of the password ends the person's other sessions, and a
+-- reset every session, while each holds that row, so a call whose session
+-- such a change ended finds it ended, and changes nothing.
+CREATE FUNCTION access.session_lives(session uuid) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+BEGIN ATOMIC
+  SELECT EXISTS (
+    SELECT FROM access.sessions AS s
+    WHERE s.id = session_lives.session AND s.identity_id = access.current_person_id() AND s.ended_at IS NULL
+  );
+END;
 
 -- Makes a new pending TOTP secret of the transaction's person, sealed by the
 -- server and bound to its id, in place of the pending one, if any, and gives
@@ -601,6 +658,8 @@ $forget$;
 GRANT EXECUTE ON FUNCTION
   access.verification_password(),
   access.set_password(text, timestamptz),
+  access.hold_password_login(uuid, text, text),
+  access.session_lives(uuid),
   access.enrol_totp_secret(uuid, bytea, timestamptz),
   access.pending_totp_secret(),
   access.confirm_totp_secret(uuid, bigint, timestamptz),
@@ -707,9 +766,14 @@ $erase$;
 -- replaces. It refuses while the identity holds an active or an inactive
 -- membership (identity_has_memberships), which it reads through the owner's
 -- policy on a deleted identity's memberships, whatever the transaction's
--- settings; and then erases the rest (above), and the work e-mail and phone
--- of every membership of the identity, in the same transaction, but for a
--- row that another transaction holds, which the purge erases. A
+-- settings; and then erases the rest (above), but for a row that another
+-- transaction holds, which the purge erases. Last, it erases the work e-mail
+-- and phone of every membership of the identity, in the same transaction.
+-- Those memberships are all removed or left by then, and the purge never
+-- reads the memberships, so this delete waits for a row that another
+-- transaction holds, and erases it then: no transaction that holds the
+-- contacts of a membership that is no longer live waits for the identity's
+-- row, so the wait closes no circle. A
 -- change that makes the identity a member locks its row FOR SHARE (below),
 -- which the update waits for: so the update either comes first, and the
 -- change then finds the identity deleted, or waits, and then reads the
@@ -729,7 +793,6 @@ BEGIN
     SELECT x.contact_company_id, x.membership_id FROM access.membership_contacts AS x
     JOIN access.memberships AS m ON m.company_id = x.contact_company_id AND m.id = x.membership_id
     WHERE m.user_id = NEW.id
-    FOR UPDATE OF x SKIP LOCKED
   );
   RETURN NULL;
 END
@@ -742,8 +805,9 @@ CREATE TRIGGER identities_erase AFTER UPDATE ON access.identities
 -- idempotency key that the server keeps with deleteMe's answer before the
 -- commit: erased at the commit, as the update erased the rest, so a deleted
 -- identity keeps no key of its last write. It is deferred to the commit, so
--- it runs after every statement of the transaction; like the update's own
--- erasure, it never waits for a row that another transaction holds.
+-- it runs after every statement of the transaction; it erases with
+-- erase_identity_rows alone, which never waits for a row that another
+-- transaction holds.
 CREATE FUNCTION access.erase_identity_at_commit() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp

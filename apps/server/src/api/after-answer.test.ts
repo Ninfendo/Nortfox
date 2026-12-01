@@ -2,9 +2,10 @@
 
 // The work that a handler queues for after its answer. A call's tasks wait
 // in its batch until the surface releases it, once the answer is built; then
-// they run in the process, one at a time, in the order queued. A task that
-// fails goes to the reporter, and the next task still runs. The tests wait
-// for the queue with idle().
+// they run in the process, one at a time, in the order queued. A task may
+// put work aside, which runs beside the queue and holds no task back. A task
+// or work put aside that fails goes to the reporter, and the next task still
+// runs. The tests wait for the queue with idle().
 
 import { describe, expect, it } from "vitest";
 import { gate } from "../../test/api.ts";
@@ -87,6 +88,51 @@ describe("AfterAnswerQueue", () => {
     await queue.idle();
     expect(reported).toEqual([failure, new Error("A task that throws before it gives a promise.")]);
     expect(ran).toEqual(["after the failures"]);
+  });
+
+  it("runs work that a task puts aside beside the queue: the next task does not wait for it, and idle() does", async () => {
+    const reported: unknown[] = [];
+    const queue = new AfterAnswerQueue((error) => reported.push(error));
+    const ran: string[] = [];
+    const held = gate();
+    const batch = queue.batch();
+    batch.later((aside) => {
+      aside(async () => {
+        ran.push("aside starts");
+        await held.pass();
+        ran.push("aside ends");
+      });
+      return Promise.resolve(void ran.push("first"));
+    });
+    batch.later(() => Promise.resolve(void ran.push("second")));
+    batch.release();
+    await held.reached;
+    const idle = queue.idle();
+    await someTurns();
+    // The second task ran while the work put aside waits; idle() waits for that work.
+    expect(ran).toEqual(["aside starts", "first", "second"]);
+    expect(await settled(idle)).toBe(false);
+    held.open();
+    await idle;
+    expect(ran).toEqual(["aside starts", "first", "second", "aside ends"]);
+    expect(reported).toEqual([]);
+  });
+
+  it("reports work put aside that fails, and runs the next task", async () => {
+    const reported: unknown[] = [];
+    const queue = new AfterAnswerQueue((error) => reported.push(error));
+    const ran: string[] = [];
+    const failure = new Error("The mail server refused the mail.");
+    const batch = queue.batch();
+    batch.later((aside) => {
+      aside(() => Promise.reject(failure));
+      return Promise.resolve();
+    });
+    batch.later(() => Promise.resolve(void ran.push("next")));
+    batch.release();
+    await queue.idle();
+    expect(reported).toEqual([failure]);
+    expect(ran).toEqual(["next"]);
   });
 
   it("keeps running when the reporter itself fails", async () => {

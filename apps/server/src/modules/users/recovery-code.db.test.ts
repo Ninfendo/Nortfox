@@ -17,9 +17,9 @@
 // the install, a new address is refused with mail-not-configured before
 // anything counts. The people, the numbers and the addresses are made up.
 
-import type { Client } from "pg";
+import type { Client, QueryResultRow } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { TEST_INSTALL_KEY, TEST_INSTALL_SECRET, appPool, appPoolHolding, problemIn, untilAtGate, type AppPool } from "../../../test/api.ts";
+import { TEST_INSTALL_KEY, TEST_INSTALL_SECRET, appPool, appPoolHolding, gate, problemIn, untilAtGate, type AppPool } from "../../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { PERSONAL_IDENTITY_NUMBERS, deleteIdentity } from "../../../test/identities.ts";
 import { makeRecoveryCode, profile, signedOut, verification } from "../../../test/profile.ts";
@@ -27,6 +27,7 @@ import {
   MINUTE,
   SECOND,
   addSignInIdentity,
+  answeredWithin,
   challengeOf,
   expectNoSecretsAtRestFromSignInApps,
   expectNoTokensFromSignInApps,
@@ -41,7 +42,8 @@ import {
 } from "../../../test/sign-in.ts";
 import { InstallKey, type MacPurpose } from "../../auth/install-key.ts";
 import { base32Decode, base32Encode } from "../../auth/totp.ts";
-import { unknownSubject } from "../auth/identifier.ts";
+import type { Database } from "../../db/database.ts";
+import { formSubject } from "../auth/identifier.ts";
 
 /** The one refusal of every recovery that fails. */
 const RECOVERY_FAILED = {
@@ -179,9 +181,21 @@ describe("the recovery code", () => {
   async function counterOf(form: string): Promise<{ failures: number; identity_id: string | null }[]> {
     const found = await superuser.query<{ failures: number; identity_id: string | null }>(
       "SELECT failures, identity_id FROM access.attempt_counters WHERE subject = $1 AND kind = 'recovery'",
-      [unknownSubject(TEST_INSTALL_KEY, form)],
+      [formSubject(TEST_INSTALL_KEY, form)],
     );
     return found.rows;
+  }
+
+  /** Runs `work` on a new install of its own, as the app and as the owner, whose personnummer no other test of the file holds. */
+  async function onAnInstallOfItsOwn(work: (database: Database, installOwner: Client) => Promise<void>): Promise<void> {
+    const install = await freshDatabase();
+    const installPool = appPool(install, 4);
+    try {
+      await work(installPool.database, await install.connect("owner"));
+    } finally {
+      await installPool.pool.end();
+      await install.close();
+    }
   }
 
   describe("createRecoveryCode", () => {
@@ -245,9 +259,9 @@ describe("the recovery code", () => {
       const { person, session } = await signedIn();
       const old = await makeRecoveryCode(server, session, person.password);
       const code = await makeRecoveryCode(server, session, person.password);
-      expect(await jsonOf(await signedOut.useRecoveryCode(server, { identifier: person.email, recoveryCode: old, mobile: "070-100 00 01" }), 422)).toEqual(RECOVERY_FAILED);
-      expect((await signedOut.useRecoveryCode(server, { identifier: person.email, recoveryCode: code, mobile: "070-100 00 02" })).status).toBe(204);
-      expect((await identityOf(person.id)).mobile).toBe("070-100 00 02");
+      expect(await jsonOf(await signedOut.useRecoveryCode(server, { identifier: person.email, recoveryCode: old, mobile: "070-174 06 20" }), 422)).toEqual(RECOVERY_FAILED);
+      expect((await signedOut.useRecoveryCode(server, { identifier: person.email, recoveryCode: code, mobile: "070-174 06 21" })).status).toBe(204);
+      expect((await identityOf(person.id)).mobile).toBe("070-174 06 21");
     });
   });
 
@@ -255,15 +269,15 @@ describe("the recovery code", () => {
     it("it changes the phone while signed out", async () => {
       const { person, code } = await withCode();
       // The person types it in lower case, without the hyphens, and the e-mail address in another letter case.
-      const answer = await signedOut.useRecoveryCode(server, { identifier: person.email.toUpperCase(), recoveryCode: code.replaceAll("-", "").toLowerCase(), mobile: "070-123 45 67" });
+      const answer = await signedOut.useRecoveryCode(server, { identifier: person.email.toUpperCase(), recoveryCode: code.replaceAll("-", "").toLowerCase(), mobile: "070-174 06 22" });
       expect(answer.status).toBe(204);
       expect(await answer.text()).toBe("");
-      expect(await identityOf(person.id)).toEqual({ email: person.email, mobile: "070-123 45 67" });
+      expect(await identityOf(person.id)).toEqual({ email: person.email, mobile: "070-174 06 22" });
       expect(await codeUsedAt(person.id)).toEqual([server.clock.now()]);
       expect(await eventsOf(person.id, ["mobile-changed", "recovery-code-used"])).toEqual(["mobile-changed", "recovery-code-used"]);
       // The code works once.
-      expect(await jsonOf(await signedOut.useRecoveryCode(server, { identifier: person.email, recoveryCode: code, mobile: "070-765 43 21" }), 422)).toEqual(RECOVERY_FAILED);
-      expect((await identityOf(person.id)).mobile).toBe("070-123 45 67");
+      expect(await jsonOf(await signedOut.useRecoveryCode(server, { identifier: person.email, recoveryCode: code, mobile: "070-174 06 23" }), 422)).toEqual(RECOVERY_FAILED);
+      expect((await identityOf(person.id)).mobile).toBe("070-174 06 22");
     });
 
     it("it changes the e-mail while signed out, once the code sent to it is given", async () => {
@@ -340,7 +354,7 @@ describe("the recovery code", () => {
         200,
       );
       const used = await withCode();
-      expect((await signedOut.useRecoveryCode(server, { identifier: used.person.email, recoveryCode: used.code, mobile: "070-200 00 00" })).status).toBe(204);
+      expect((await signedOut.useRecoveryCode(server, { identifier: used.person.email, recoveryCode: used.code, mobile: "070-174 06 24" })).status).toBe(204);
       const deleted = await withCode();
       await deleteIdentity(app, deleted.person.id);
       const before = await Promise.all([person, numbered.person, used.person].map((each) => personRows(each.id)));
@@ -352,7 +366,7 @@ describe("the recovery code", () => {
         { identifier: used.person.email, recoveryCode: used.code },
         { identifier: deleted.person.email, recoveryCode: deleted.code },
       ];
-      for (const change of [{ mobile: "070-300 00 00" }, { email: "kim.ny@example.com" }, { emailCode: "123456" }]) {
+      for (const change of [{ mobile: "070-174 06 25" }, { email: "kim.ny@example.com" }, { emailCode: "123456" }]) {
         for (const attempt of tries) {
           const answer = await signedOut.useRecoveryCode(server, { ...attempt, ...change });
           expect(await jsonOf(answer, 422), JSON.stringify([attempt.identifier, change])).toEqual(RECOVERY_FAILED);
@@ -370,14 +384,14 @@ describe("the recovery code", () => {
       const numbered = await signedIn(own, { personalIdentityNumber: PERSONAL_IDENTITY_NUMBERS[2] });
       const macsOf = async (body: Readonly<Record<string, unknown>>): Promise<number> => {
         const before = key.recoveryMacs;
-        await signedOut.useRecoveryCode(own, { ...body, mobile: "070-400 00 00" });
+        await signedOut.useRecoveryCode(own, { ...body, mobile: "070-174 06 26" });
         return key.recoveryMacs - before;
       };
       expect(await macsOf({ identifier: "okand.person@example.com", recoveryCode: code })).toBe(1);
       expect(await macsOf({ identifier: numbered.person.email, recoveryCode: code })).toBe(1);
       expect(await macsOf({ identifier: person.email, recoveryCode: wrongCode(code) })).toBe(1);
       expect(await macsOf({ identifier: person.email, recoveryCode: code })).toBe(1);
-      expect((await identityOf(person.id)).mobile).toBe("070-400 00 00");
+      expect((await identityOf(person.id)).mobile).toBe("070-174 06 26");
     });
 
     it("uses a code once when two changes use it at once: the second finds it used", async () => {
@@ -385,12 +399,12 @@ describe("the recovery code", () => {
       const held = appPoolHolding(db, 4, /access\.use_recovery_code/);
       try {
         const holding = signInApp(held.database, { clock: server.clock });
-        const running = signedOut.useRecoveryCode(holding, { identifier: person.email, recoveryCode: code, mobile: "070-500 00 01" });
+        const running = signedOut.useRecoveryCode(holding, { identifier: person.email, recoveryCode: code, mobile: "070-174 06 27" });
         await untilAtGate(held.gate, running);
-        expect((await signedOut.useRecoveryCode(server, { identifier: person.email, recoveryCode: code, mobile: "070-500 00 02" })).status).toBe(204);
+        expect((await signedOut.useRecoveryCode(server, { identifier: person.email, recoveryCode: code, mobile: "070-174 06 28" })).status).toBe(204);
         held.gate.open();
         expect(await jsonOf(await running, 422)).toEqual(RECOVERY_FAILED);
-        expect((await identityOf(person.id)).mobile).toBe("070-500 00 02");
+        expect((await identityOf(person.id)).mobile).toBe("070-174 06 28");
       } finally {
         await held.pool.end();
       }
@@ -403,7 +417,7 @@ describe("the recovery code", () => {
         const holding = signInApp(held.database, { clock: server.clock });
         const running = signedOut.useRecoveryCode(holding, { identifier: person.email, recoveryCode: code, email: "lova.ny@example.com" });
         await untilAtGate(held.gate, running);
-        expect((await signedOut.useRecoveryCode(server, { identifier: person.email, recoveryCode: code, mobile: "070-600 00 00" })).status).toBe(204);
+        expect((await signedOut.useRecoveryCode(server, { identifier: person.email, recoveryCode: code, mobile: "070-174 06 29" })).status).toBe(204);
         held.gate.open();
         expect(await jsonOf(await running, 422)).toEqual(RECOVERY_FAILED);
         expect(holding.mail.messages).toEqual([]);
@@ -422,10 +436,10 @@ describe("the recovery code", () => {
         const holding = signInApp(held.database, { clock: server.clock });
         const running = signedOut.useRecoveryCode(holding, { identifier: person.email, recoveryCode: code, emailCode });
         await untilAtGate(held.gate, running);
-        expect((await signedOut.useRecoveryCode(server, { identifier: person.email, recoveryCode: code, mobile: "070-700 00 00" })).status).toBe(204);
+        expect((await signedOut.useRecoveryCode(server, { identifier: person.email, recoveryCode: code, mobile: "070-174 06 30" })).status).toBe(204);
         held.gate.open();
         expect(await jsonOf(await running, 422)).toEqual(RECOVERY_FAILED);
-        expect(await identityOf(person.id)).toEqual({ email: person.email, mobile: "070-700 00 00" });
+        expect(await identityOf(person.id)).toEqual({ email: person.email, mobile: "070-174 06 30" });
       } finally {
         await held.pool.end();
       }
@@ -435,9 +449,9 @@ describe("the recovery code", () => {
       const { person, code } = await withCode();
       const none = await signedOut.useRecoveryCode(server, { identifier: person.email, recoveryCode: code });
       expect(await jsonOf(none, 400)).toMatchObject({ code: "invalid-request", errors: [{ code: "missing-field", pointer: "/mobile" }] });
-      const two = await signedOut.useRecoveryCode(server, { identifier: person.email, recoveryCode: code, mobile: "070-800 00 00", email: "nora.ny@example.com" });
+      const two = await signedOut.useRecoveryCode(server, { identifier: person.email, recoveryCode: code, mobile: "070-174 06 31", email: "nora.ny@example.com" });
       expect(await jsonOf(two, 400)).toMatchObject({ code: "invalid-request", errors: [{ code: "invalid-value", pointer: "/email" }] });
-      const malformed = await signedOut.useRecoveryCode(server, { identifier: person.email, recoveryCode: `${code}-AB`, mobile: "070-800 00 00" });
+      const malformed = await signedOut.useRecoveryCode(server, { identifier: person.email, recoveryCode: `${code}-AB`, mobile: "070-174 06 31" });
       expect(await jsonOf(malformed, 400)).toMatchObject({ code: "invalid-request", errors: [{ code: "bad-format", pointer: "/recoveryCode" }] });
       expect(await codeUsedAt(person.id)).toEqual([null]);
     });
@@ -455,8 +469,8 @@ describe("the recovery code", () => {
       });
       expect(await personRows(person.id)).toBe(before);
       expect(await counterOf(person.email)).toEqual([]);
-      expect((await signedOut.useRecoveryCode(mailless, { identifier: person.email, recoveryCode: code, mobile: "070-900 00 00" })).status).toBe(204);
-      expect((await identityOf(person.id)).mobile).toBe("070-900 00 00");
+      expect((await signedOut.useRecoveryCode(mailless, { identifier: person.email, recoveryCode: code, mobile: "070-174 06 32" })).status).toBe(204);
+      expect((await identityOf(person.id)).mobile).toBe("070-174 06 32");
     });
   });
 
@@ -467,16 +481,16 @@ describe("the recovery code", () => {
       const known: Seen[] = [];
       const unknown: Seen[] = [];
       for (let attempt = 1; attempt <= 6; attempt += 1) {
-        known.push(await seen(await signedOut.useRecoveryCode(own, { identifier: person.email, recoveryCode: wrongCode(code), mobile: "071-000 00 01" })));
-        unknown.push(await seen(await signedOut.useRecoveryCode(own, { identifier: "ingen.annan@example.com", recoveryCode: code, mobile: "071-000 00 01" })));
+        known.push(await seen(await signedOut.useRecoveryCode(own, { identifier: person.email, recoveryCode: wrongCode(code), mobile: "070-174 06 33" })));
+        unknown.push(await seen(await signedOut.useRecoveryCode(own, { identifier: "ingen.annan@example.com", recoveryCode: code, mobile: "070-174 06 33" })));
       }
       expect(known).toEqual([FAILED, FAILED, FAILED, FAILED, FAILED, wait(1)]);
       expect(unknown).toEqual(known);
       // The right code waits too, and is not used.
-      expect(await seen(await signedOut.useRecoveryCode(own, { identifier: person.email, recoveryCode: code, mobile: "071-000 00 02" }))).toEqual(wait(1));
+      expect(await seen(await signedOut.useRecoveryCode(own, { identifier: person.email, recoveryCode: code, mobile: "070-174 06 34" }))).toEqual(wait(1));
       expect(await codeUsedAt(person.id)).toEqual([null]);
       own.clock.advance(SECOND);
-      expect((await signedOut.useRecoveryCode(own, { identifier: person.email, recoveryCode: code, mobile: "071-000 00 02" })).status).toBe(204);
+      expect((await signedOut.useRecoveryCode(own, { identifier: person.email, recoveryCode: code, mobile: "070-174 06 34" })).status).toBe(204);
       expect(await counterOf(person.email)).toEqual([{ failures: 5, identity_id: person.id }]);
       expect(await counterOf("ingen.annan@example.com")).toEqual([{ failures: 5, identity_id: null }]);
     });
@@ -498,11 +512,11 @@ describe("the recovery code", () => {
       const at = own.clock.now();
       await owner.query(
         "INSERT INTO access.attempt_counters (subject, kind, window_started_at, failures, last_failure_at, identity_id) VALUES ($1, 'recovery', $2, 99, $3, $4)",
-        [unknownSubject(TEST_INSTALL_KEY, person.email), new Date(at.getTime() - 20 * MINUTE), new Date(at.getTime() - 2 * MINUTE), person.id],
+        [formSubject(TEST_INSTALL_KEY, person.email), new Date(at.getTime() - 20 * MINUTE), new Date(at.getTime() - 2 * MINUTE), person.id],
       );
-      expect(await seen(await signedOut.useRecoveryCode(own, { identifier: person.email, recoveryCode: wrongCode(code), mobile: "072-000 00 01" }))).toEqual(FAILED);
+      expect(await seen(await signedOut.useRecoveryCode(own, { identifier: person.email, recoveryCode: wrongCode(code), mobile: "070-174 06 35" }))).toEqual(FAILED);
       own.clock.advance(MINUTE);
-      expect(await seen(await signedOut.useRecoveryCode(own, { identifier: person.email, recoveryCode: code, mobile: "072-000 00 01" }))).toEqual(wait(39 * 60));
+      expect(await seen(await signedOut.useRecoveryCode(own, { identifier: person.email, recoveryCode: code, mobile: "070-174 06 35" }))).toEqual(wait(39 * 60));
       await own.app.afterAnswer.idle();
       const events = await superuser.query<{ kind: string; details: Record<string, unknown> }>(
         "SELECT kind, details FROM access.account_events WHERE identity_id = $1 AND kind = 'recovery-locked'",
@@ -511,7 +525,110 @@ describe("the recovery code", () => {
       expect(events.rows).toEqual([{ kind: "recovery-locked", details: { until: new Date(at.getTime() + 40 * MINUTE).toISOString() } }]);
       expect(await codeUsedAt(person.id)).toEqual([null]);
       own.clock.advance(39 * MINUTE);
-      expect((await signedOut.useRecoveryCode(own, { identifier: person.email, recoveryCode: code, mobile: "072-000 00 01" })).status).toBe(204);
+      expect((await signedOut.useRecoveryCode(own, { identifier: person.email, recoveryCode: code, mobile: "070-174 06 35" })).status).toBe(204);
+    });
+
+    it("sends the same statements in the counting transaction for an unknown identifier, an identity with no code, one with a personnummer and a wrong code", async () => {
+      await onAnInstallOfItsOwn(async (database, installOwner) => {
+        const statements: string[] = [];
+        // The anonymous transactions: the counting one, and a lock's; the person's own come after a right code, or the answer.
+        const recording: Database = {
+          ...database,
+          write: (settings, work) =>
+            database.write(settings, (tx) =>
+              work(
+                settings.actorId !== undefined
+                  ? tx
+                  : {
+                      query: <Row extends QueryResultRow>(text: string, values?: readonly unknown[]) => {
+                        statements.push(text);
+                        return tx.query<Row>(text, values);
+                      },
+                    },
+              ),
+            ),
+        };
+        const own = signInApp(recording, { clock: testClock() });
+        const [person, codeless, numbered] = await Promise.all([
+          addSignInIdentity(installOwner),
+          addSignInIdentity(installOwner),
+          addSignInIdentity(installOwner, { personalIdentityNumber: PERSONAL_IDENTITY_NUMBERS[0] }),
+        ]);
+        people.push(person, codeless, numbered);
+        const code = await makeRecoveryCode(own, (await signIn(own, person)).session, person.password);
+        const tries = [
+          { identifier: "ingen.sadan.alls@example.com", recoveryCode: code },
+          { identifier: codeless.email, recoveryCode: code },
+          { identifier: numbered.email, recoveryCode: code },
+          { identifier: person.email, recoveryCode: wrongCode(code) },
+        ];
+        const sent: string[][] = [];
+        for (const attempt of tries) {
+          statements.length = 0;
+          expect(await seen(await signedOut.useRecoveryCode(own, { ...attempt, mobile: "070-174 06 37" }))).toEqual(FAILED);
+          sent.push([...statements]);
+        }
+        const [first, ...others] = sent;
+        expect(first?.some((text) => text.includes("access.recovery_code_for"))).toBe(true);
+        for (const other of others) {
+          expect(other).toEqual(first);
+        }
+        await own.app.afterAnswer.idle();
+      });
+    });
+
+    it("writes the lock's Kontoaktivitet only after the answer", async () => {
+      const { person, code } = await withCode();
+      const held = gate();
+      const order: string[] = [];
+      // The person's own writes wait at the gate: in a refused recovery, only its Kontoaktivitet is such a write.
+      const holding: Database = {
+        ...pool.database,
+        write: async (settings, work) => {
+          if (settings.actorId === person.id) {
+            order.push("entry");
+            await held.pass();
+          }
+          return pool.database.write(settings, work);
+        },
+      };
+      const own = signInApp(holding, { clock: testClock() });
+      const at = own.clock.now();
+      await owner.query(
+        "INSERT INTO access.attempt_counters (subject, kind, window_started_at, failures, last_failure_at, identity_id) VALUES ($1, 'recovery', $2, 99, $3, $4)",
+        [formSubject(TEST_INSTALL_KEY, person.email), new Date(at.getTime() - 20 * MINUTE), new Date(at.getTime() - 2 * MINUTE), person.id],
+      );
+      const answer = await answeredWithin(signedOut.useRecoveryCode(own, { identifier: person.email, recoveryCode: wrongCode(code), mobile: "070-174 06 38" }), 5000);
+      order.push("answer");
+      expect(answer === "no answer" ? answer : answer.status).toBe(422);
+      await held.reached;
+      expect(await eventsOf(person.id, ["recovery-locked"])).toEqual([]);
+      held.open();
+      await own.app.afterAnswer.idle();
+      expect(order).toEqual(["answer", "entry"]);
+      expect(await eventsOf(person.id, ["recovery-locked"])).toEqual(["recovery-locked"]);
+    });
+
+    it("writes no recovery-locked for a personnummer's identifier, which no recovery code is used with", async () => {
+      await onAnInstallOfItsOwn(async (database, installOwner) => {
+        const own = signInApp(database, { clock: testClock() });
+        const person = await addSignInIdentity(installOwner, { personalIdentityNumber: PERSONAL_IDENTITY_NUMBERS[0] });
+        people.push(person);
+        const at = own.clock.now();
+        await installOwner.query(
+          "INSERT INTO access.attempt_counters (subject, kind, window_started_at, failures, last_failure_at, identity_id) VALUES ($1, 'recovery', $2, 99, $3, $4)",
+          [formSubject(TEST_INSTALL_KEY, PERSONAL_IDENTITY_NUMBERS[0]), new Date(at.getTime() - 20 * MINUTE), new Date(at.getTime() - 2 * MINUTE), person.id],
+        );
+        const tried = { identifier: PERSONAL_IDENTITY_NUMBERS[0], recoveryCode: "AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AA", mobile: "070-174 06 39" };
+        expect(await seen(await signedOut.useRecoveryCode(own, tried))).toEqual(FAILED);
+        own.clock.advance(MINUTE);
+        // The personnummer's form is locked, and the e-mail address's is not.
+        expect(await seen(await signedOut.useRecoveryCode(own, tried))).toEqual(wait(39 * 60));
+        expect(await seen(await signedOut.useRecoveryCode(own, { ...tried, identifier: person.email }))).toEqual(FAILED);
+        await own.app.afterAnswer.idle();
+        const events = await installOwner.query("SELECT 1 FROM access.account_events WHERE identity_id = $1 AND kind = 'recovery-locked'", [person.id]);
+        expect(events.rowCount).toBe(0);
+      });
     });
 
     it("stops an identifier that names no identity at 100 failures the same way, with the same answers, and writes no Kontoaktivitet", async () => {
@@ -520,14 +637,14 @@ describe("the recovery code", () => {
       const at = own.clock.now();
       const unknown = "ingen.alls.har.den@example.com";
       await owner.query("INSERT INTO access.attempt_counters (subject, kind, window_started_at, failures, last_failure_at) VALUES ($1, 'recovery', $2, 99, $3)", [
-        unknownSubject(TEST_INSTALL_KEY, unknown),
+        formSubject(TEST_INSTALL_KEY, unknown),
         new Date(at.getTime() - 20 * MINUTE),
         new Date(at.getTime() - 2 * MINUTE),
       ]);
       const events = await superuser.query<{ count: number }>("SELECT count(*)::int AS count FROM access.account_events WHERE kind = 'recovery-locked'");
-      expect(await seen(await signedOut.useRecoveryCode(own, { identifier: unknown, recoveryCode: code, mobile: "072-000 00 02" }))).toEqual(FAILED);
+      expect(await seen(await signedOut.useRecoveryCode(own, { identifier: unknown, recoveryCode: code, mobile: "070-174 06 36" }))).toEqual(FAILED);
       own.clock.advance(MINUTE);
-      expect(await seen(await signedOut.useRecoveryCode(own, { identifier: unknown, recoveryCode: code, mobile: "072-000 00 02" }))).toEqual(wait(39 * 60));
+      expect(await seen(await signedOut.useRecoveryCode(own, { identifier: unknown, recoveryCode: code, mobile: "070-174 06 36" }))).toEqual(wait(39 * 60));
       await own.app.afterAnswer.idle();
       expect((await superuser.query<{ count: number }>("SELECT count(*)::int AS count FROM access.account_events WHERE kind = 'recovery-locked'")).rows).toEqual(events.rows);
     });

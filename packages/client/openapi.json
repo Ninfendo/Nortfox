@@ -1541,7 +1541,8 @@
           "session": null,
           "company": "none",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "responses": {
           "200": {
@@ -1595,7 +1596,8 @@
           "session": null,
           "company": "credential",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -1691,7 +1693,8 @@
           "session": null,
           "company": "credential",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -1955,7 +1958,8 @@
           ],
           "secretOutput": [
             "/totpEnrolment/otpauthUri"
-          ]
+          ],
+          "verifies": null
         },
         "parameters": [
           {
@@ -2135,7 +2139,8 @@
           "personalOutput": [],
           "secretOutput": [
             "/challenge"
-          ]
+          ],
+          "verifies": null
         },
         "requestBody": {
           "required": true,
@@ -2293,7 +2298,8 @@
           "session": "flow",
           "company": "none",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "requestBody": {
           "required": true,
@@ -2443,7 +2449,8 @@
           "session": "flow",
           "company": "none",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -2567,7 +2574,8 @@
             "/user/name",
             "/user/email"
           ],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -2669,7 +2677,8 @@
             "/membership/workEmail",
             "/membership/workPhone"
           ],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -2771,7 +2780,8 @@
             "/mobile",
             "/emailChange/email"
           ],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": "password"
         },
         "security": [
           {
@@ -2934,8 +2944,44 @@
               }
             }
           },
+          "429": {
+            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed. The answer holds no detail of the error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server checks as many passwords as it can at once: send the request again after the seconds that Retry-After gives.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2963,7 +3009,8 @@
           "session": "only",
           "company": "none",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": "password"
         },
         "security": [
           {
@@ -3100,8 +3147,44 @@
               }
             }
           },
+          "429": {
+            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed. The answer holds no detail of the error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server checks as many passwords as it can at once: send the request again after the seconds that Retry-After gives.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -3131,7 +3214,8 @@
           "session": null,
           "company": "new",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -3308,7 +3392,8 @@
           "session": null,
           "company": "none",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -3465,7 +3550,8 @@
           "session": "only",
           "company": "none",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -3565,7 +3651,8 @@
             "/user/name",
             "/user/email"
           ],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -3739,7 +3826,8 @@
             "/workEmail",
             "/workPhone"
           ],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -3941,7 +4029,8 @@
           "session": null,
           "company": "none",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -4043,7 +4132,8 @@
             "/items/*/workEmail",
             "/items/*/workPhone"
           ],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -4190,7 +4280,8 @@
             "/workEmail",
             "/workPhone"
           ],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -4375,7 +4466,8 @@
             "/workEmail",
             "/workPhone"
           ],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -4498,7 +4590,8 @@
             "/workEmail",
             "/workPhone"
           ],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -4721,7 +4814,8 @@
           "session": null,
           "company": "credential",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -4856,7 +4950,8 @@
           "session": null,
           "company": "credential",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -5060,7 +5155,8 @@
           "session": null,
           "company": "credential",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -5211,7 +5307,8 @@
           "session": null,
           "company": "credential",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -5418,7 +5515,8 @@
           "session": null,
           "company": "credential",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -5604,7 +5702,8 @@
           "session": null,
           "company": "credential",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -5743,7 +5842,8 @@
             "/workEmail",
             "/workPhone"
           ],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -5889,7 +5989,8 @@
             "/email",
             "/inviterName"
           ],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "parameters": [
           {
@@ -6019,7 +6120,8 @@
           ],
           "secretOutput": [
             "/totpEnrolment/otpauthUri"
-          ]
+          ],
+          "verifies": null
         },
         "parameters": [
           {
@@ -6198,7 +6300,8 @@
             "input": "companyId"
           },
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -6335,7 +6438,8 @@
           "personalOutput": [],
           "secretOutput": [
             "/token"
-          ]
+          ],
+          "verifies": null
         },
         "security": [
           {
@@ -6513,7 +6617,8 @@
           "session": null,
           "company": "credential",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -6658,7 +6763,8 @@
           "session": null,
           "company": "credential",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -6793,7 +6899,8 @@
           "session": "flow",
           "company": "none",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -6915,7 +7022,8 @@
           "personalOutput": [],
           "secretOutput": [
             "/redirectTo"
-          ]
+          ],
+          "verifies": null
         },
         "security": [
           {
@@ -7107,7 +7215,8 @@
           "personalOutput": [],
           "secretOutput": [
             "/redirectTo"
-          ]
+          ],
+          "verifies": null
         },
         "security": [
           {
@@ -7246,7 +7355,8 @@
           "session": null,
           "company": "credential",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -7391,7 +7501,8 @@
           "session": null,
           "company": "credential",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -7532,7 +7643,8 @@
             "/mobile",
             "/emailChange/email"
           ],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": "code"
         },
         "security": [
           {
@@ -7670,6 +7782,24 @@
               }
             }
           },
+          "429": {
+            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed. The answer holds no detail of the error.",
             "content": {
@@ -7707,7 +7837,8 @@
             "/mobile",
             "/emailChange/email"
           ],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": "password"
         },
         "security": [
           {
@@ -7851,8 +7982,44 @@
               }
             }
           },
+          "429": {
+            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed. The answer holds no detail of the error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server checks as many passwords as it can at once: send the request again after the seconds that Retry-After gives.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7882,7 +8049,8 @@
           "session": "only",
           "company": "none",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": "password"
         },
         "security": [
           {
@@ -8018,8 +8186,44 @@
               }
             }
           },
+          "429": {
+            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed. The answer holds no detail of the error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server checks as many passwords as it can at once: send the request again after the seconds that Retry-After gives.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8051,7 +8255,8 @@
           "personalOutput": [],
           "secretOutput": [
             "/otpauthUri"
-          ]
+          ],
+          "verifies": "password"
         },
         "security": [
           {
@@ -8187,8 +8392,44 @@
               }
             }
           },
+          "429": {
+            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed. The answer holds no detail of the error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server checks as many passwords as it can at once: send the request again after the seconds that Retry-After gives.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8218,7 +8459,8 @@
           "session": "only",
           "company": "none",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": "code"
         },
         "security": [
           {
@@ -8349,6 +8591,24 @@
               }
             }
           },
+          "429": {
+            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed. The answer holds no detail of the error.",
             "content": {
@@ -8380,7 +8640,8 @@
           "session": "only",
           "company": "none",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": "password"
         },
         "security": [
           {
@@ -8518,8 +8779,44 @@
               }
             }
           },
+          "429": {
+            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed. The answer holds no detail of the error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server checks as many passwords as it can at once: send the request again after the seconds that Retry-After gives.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8551,7 +8848,8 @@
           "personalOutput": [],
           "secretOutput": [
             "/code"
-          ]
+          ],
+          "verifies": "password"
         },
         "security": [
           {
@@ -8687,8 +8985,44 @@
               }
             }
           },
+          "429": {
+            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "500": {
             "description": "The server failed. The answer holds no detail of the error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server checks as many passwords as it can at once: send the request again after the seconds that Retry-After gives.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8718,7 +9052,8 @@
           "session": "flow",
           "company": "none",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "requestBody": {
           "required": true,
@@ -8887,7 +9222,8 @@
           "session": "flow",
           "company": "none",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "requestBody": {
           "required": true,
@@ -9033,7 +9369,8 @@
           "session": "flow",
           "company": "none",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "requestBody": {
           "required": true,
@@ -9182,7 +9519,8 @@
           "session": "only",
           "company": "none",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {

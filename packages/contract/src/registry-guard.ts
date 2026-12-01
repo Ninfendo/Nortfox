@@ -7,15 +7,16 @@
  * Idempotency-Key header, a mark it does not know, credentials in security
  * that its permission does not ask for, a scope where no token calls the
  * operation or none where one does, a secret in the answer of an operation
- * that a token may call, and every other entry that REST and MCP could not
- * serve the same way.
+ * that a token may call, an operation that needs an actor and takes a
+ * password or a code in its body but does not say what it verifies, and every
+ * other entry that REST and MCP could not serve the same way.
  */
 
 import { z } from "zod";
 import { personalPointers, secretPointers } from "./fields.ts";
 import { IDEMPOTENCY_KEY_ARGUMENT, IDEMPOTENCY_KEY_HEADER } from "./idempotency-key.ts";
 import { jsonSchemaOf, type JsonSchema } from "./json-schema.ts";
-import { COMPANY_SOURCES, METHODS, NONE, OPEN_PERMISSIONS, PUBLIC, SIGNED_IN, securityOf } from "./operation.ts";
+import { COMPANY_SOURCES, METHODS, NONE, OPEN_PERMISSIONS, PUBLIC, SIGNED_IN, VERIFIES, securityOf } from "./operation.ts";
 import { SCOPES } from "./scopes.ts";
 
 const ID = /^[a-z][A-Za-z0-9]{0,63}$/;
@@ -25,7 +26,10 @@ const PARAMETER = String.raw`\{[a-z][A-Za-z0-9]*\}`;
 const PATH = new RegExp(`^/v1/${WORD}(/(${WORD}|${PARAMETER}))*$`);
 
 /** The marks of x-nortfox, in the order they are read. */
-const MARKS = ["permission", "scope", "tool", "assistant", "writes", "list", "session", "company", "personalOutput", "secretOutput"];
+const MARKS = ["permission", "scope", "tool", "assistant", "writes", "list", "session", "company", "personalOutput", "secretOutput", "verifies"];
+
+/** The fields of a body that carry a password or a code of the person's, which an operation that needs an actor checks before it runs. */
+const VERIFYING_FIELDS: readonly string[] = ["verification", "password", "oldPassword", "code"];
 
 /** The session marks: one that serves the browser's session, one that needs it, and none. */
 const SESSION_MARKS: readonly unknown[] = ["flow", "only", null];
@@ -143,7 +147,7 @@ function strings(value: unknown): value is readonly string[] {
 /** What is wrong with the values of x-nortfox, each one by itself. */
 function markProblems(name: string, meta: Entry, permissions: ReadonlySet<string>): string[] {
   const problems: string[] = [];
-  const { permission, scope, tool, writes, assistant, list, session, company, personalOutput, secretOutput } = meta;
+  const { permission, scope, tool, writes, assistant, list, session, company, personalOutput, secretOutput, verifies } = meta;
   for (const mark of Object.keys(meta).filter((key) => !MARKS.includes(key))) {
     problems.push(`${name} has the mark ${JSON.stringify(mark)} in x-nortfox, which the registry does not know.`);
   }
@@ -172,6 +176,9 @@ function markProblems(name: string, meta: Entry, permissions: ReadonlySet<string
   }
   if (!strings(secretOutput)) {
     problems.push(`${name} has the secret output ${shown(secretOutput)}. It is the list of the JSON Pointers of the output's secret fields.`);
+  }
+  if (verifies !== null && !(VERIFIES as readonly unknown[]).includes(verifies)) {
+    problems.push(`${name} verifies ${shown(verifies)}. It is "password", "code" or null.`);
   }
   return problems;
 }
@@ -210,8 +217,11 @@ function scopeProblems(name: string, meta: Entry): string[] {
 
 /** What is wrong with how the marks of a well-formed x-nortfox go together. */
 function pairingProblems(name: string, meta: Entry): string[] {
-  const { permission, writes, session, company } = meta;
+  const { permission, writes, session, company, verifies } = meta;
   const problems: string[] = [];
+  if (verifies !== null && permission !== SIGNED_IN) {
+    problems.push(`${name} verifies ${JSON.stringify(verifies)}, which only a signed-in operation does: its permission is "signed-in", not ${JSON.stringify(permission)}.`);
+  }
   if (permission === PUBLIC && writes === true) {
     problems.push(`${name} is public and writes. A public operation reads and writes no data.`);
   }
@@ -453,7 +463,7 @@ function entryProblems(entry: Entry, name: string, permissions: ReadonlySet<stri
   const meta = entry["x-nortfox"];
   if (!isRecord(meta)) {
     problems.push(
-      `${name} declares no x-nortfox: its permission, scope, MCP tool text, assistant flag, writes flag, list flag, session mark, company source, personal output and secret output.`,
+      `${name} declares no x-nortfox: its permission, scope, MCP tool text, assistant flag, writes flag, list flag, session mark, company source, personal output, secret output and what it verifies.`,
     );
   } else {
     const marks = metaProblems(name, meta, permissions);
@@ -480,6 +490,11 @@ function entryProblems(entry: Entry, name: string, permissions: ReadonlySet<stri
   const body = bodyConfig === undefined ? undefined : strictObject(field(bodyConfig, "content", "application/json", "schema"));
   if (bodyConfig !== undefined && body === undefined) {
     problems.push(`${name}: its body must be a strict object, and so must every object in it.`);
+  }
+  const verifying = fieldNames(body).filter((fieldName) => VERIFYING_FIELDS.includes(fieldName));
+  const actor = field(meta, "permission") !== PUBLIC && field(meta, "permission") !== NONE;
+  if (verifying.length > 0 && actor && field(meta, "verifies") === null) {
+    problems.push(`${name} needs an actor and takes ${JSON.stringify(verifying)} in its body, so it says what it verifies: "password" or "code".`);
   }
   if (bodyConfig !== undefined && method === "get") {
     problems.push(`${name} is a GET with a body. A GET takes its input in the path and the query: HTTP gives a GET's content no meaning, and fetch cannot send it.`);

@@ -1418,6 +1418,8 @@ export interface Operations {
    * Credential: the cookie `__Host-nortfox-session`.
    *
    * Needs a browser session: a token is refused it with 403 `session-required`.
+   *
+   * Checks the person's password first, counted: too many attempts get 429 `too-many-attempts`, and a server that checks as many passwords as it can 503 `server-busy`, each with `Retry-After`.
    */
   deleteMe(
     input: {
@@ -1442,6 +1444,8 @@ export interface Operations {
    * Credential: the cookie `__Host-nortfox-session`.
    *
    * Needs a browser session: a token is refused it with 403 `session-required`.
+   *
+   * Checks the person's password first, counted: too many attempts get 429 `too-many-attempts`, and a server that checks as many passwords as it can 503 `server-busy`, each with `Retry-After`.
    *
    * The answer holds personal data: `/user/name`, `/user/email`, `/personalIdentityNumber`, `/mobile`, `/emailChange/email`.
    */
@@ -1572,6 +1576,8 @@ export interface Operations {
    *
    * Needs a browser session: a token is refused it with 403 `session-required`.
    *
+   * Checks a code of the person's first, counted: too many attempts get 429 `too-many-attempts` with `Retry-After`.
+   *
    * The answer holds personal data: `/user/name`, `/user/email`, `/personalIdentityNumber`, `/mobile`, `/emailChange/email`.
    */
   confirmPersonalEmail(
@@ -1596,6 +1602,8 @@ export interface Operations {
    * Credential: the cookie `__Host-nortfox-session`.
    *
    * Needs a browser session: a token is refused it with 403 `session-required`.
+   *
+   * Checks the person's password first, counted: too many attempts get 429 `too-many-attempts`, and a server that checks as many passwords as it can 503 `server-busy`, each with `Retry-After`.
    */
   changePassword(
     input: {
@@ -1623,6 +1631,8 @@ export interface Operations {
    * Credential: the cookie `__Host-nortfox-session`.
    *
    * Needs a browser session: a token is refused it with 403 `session-required`.
+   *
+   * Checks the person's password first, counted: too many attempts get 429 `too-many-attempts`, and a server that checks as many passwords as it can 503 `server-busy`, each with `Retry-After`.
    *
    * The answer holds personal data: `/user/name`, `/user/email`, `/personalIdentityNumber`, `/mobile`, `/emailChange/email`.
    */
@@ -1653,6 +1663,8 @@ export interface Operations {
    *
    * Needs a browser session: a token is refused it with 403 `session-required`.
    *
+   * Checks the person's password first, counted: too many attempts get 429 `too-many-attempts`, and a server that checks as many passwords as it can 503 `server-busy`, each with `Retry-After`.
+   *
    * The answer holds a secret, which no other answer gives: `/code`. A repeat with its idempotency key gets 409 `answer-shown-once`, without the secret.
    */
   createRecoveryCode(
@@ -1675,6 +1687,8 @@ export interface Operations {
    *
    * Needs a browser session: a token is refused it with 403 `session-required`.
    *
+   * Checks the person's password first, counted: too many attempts get 429 `too-many-attempts`, and a server that checks as many passwords as it can 503 `server-busy`, each with `Retry-After`.
+   *
    * The answer holds a secret, which no other answer gives: `/otpauthUri`. A repeat with its idempotency key gets 409 `answer-shown-once`, without the secret.
    */
   enrolTotp(
@@ -1696,6 +1710,8 @@ export interface Operations {
    * Credential: the cookie `__Host-nortfox-session`.
    *
    * Needs a browser session: a token is refused it with 403 `session-required`.
+   *
+   * Checks a code of the person's first, counted: too many attempts get 429 `too-many-attempts` with `Retry-After`.
    */
   confirmTotp(
     input: {
@@ -1719,6 +1735,8 @@ export interface Operations {
    * Credential: the cookie `__Host-nortfox-session`.
    *
    * Needs a browser session: a token is refused it with 403 `session-required`.
+   *
+   * Checks the person's password first, counted: too many attempts get 429 `too-many-attempts`, and a server that checks as many passwords as it can 503 `server-busy`, each with `Retry-After`.
    */
   updateTwoStep(
     input: {

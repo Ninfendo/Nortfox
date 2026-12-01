@@ -238,10 +238,10 @@ describe("a change of login data", () => {
 
   it("updateMe changes the name and the mobile number, keeps what it is not given, and null takes the mobile number away; its own address opens no change", async () => {
     const { person, session } = await signedIn();
-    const set = await jsonOf(await profile.updateMe(server, session, { name: "Alva Lind", mobile: "070-123 45 67", ...verification(person.password) }));
-    expect(set).toEqual({ user: { id: person.id, name: "Alva Lind", email: person.email, language: "sv" }, mobile: "070-123 45 67", twoStep: "new_device_90_days" });
+    const set = await jsonOf(await profile.updateMe(server, session, { name: "Alva Lind", mobile: "070-174 06 40", ...verification(person.password) }));
+    expect(set).toEqual({ user: { id: person.id, name: "Alva Lind", email: person.email, language: "sv" }, mobile: "070-174 06 40", twoStep: "new_device_90_days" });
     // A change of the language alone keeps the name and the mobile number.
-    expect(await jsonOf(await profile.updateMe(server, session, { language: "en" }))).toMatchObject({ user: { name: "Alva Lind", language: "en" }, mobile: "070-123 45 67" });
+    expect(await jsonOf(await profile.updateMe(server, session, { language: "en" }))).toMatchObject({ user: { name: "Alva Lind", language: "en" }, mobile: "070-174 06 40" });
     // The person's own address, given again, opens no change and sends no mail.
     const mails = server.mail.messages.length;
     const same = await jsonOf(await profile.updateMe(server, session, { email: person.email, ...verification(person.password) }));
@@ -334,11 +334,11 @@ describe("a change of login data", () => {
       expect(await jsonOf(answer, 400), field).toMatchObject({ code: "invalid-request", errors: [{ code: "unknown-field", pointer: `/${field}` }] });
     }
     // The person's own operations act on the person who calls them: the owner's change is the owner's alone.
-    expect((await profile.updateMe(server, company.session, { mobile: "070-111 22 33", ...verification(company.creator.password) })).status).toBe(200);
+    expect((await profile.updateMe(server, company.session, { mobile: "070-174 06 41", ...verification(company.creator.password) })).status).toBe(200);
     // As the app, with the system administrator as the transaction's person, no statement reaches the member's row.
     await inTransaction(app, { actor: company.creator.id, kind: "user", channel: "rest" }, async () => {
       const changed = await app.query(
-        "UPDATE access.identities SET name = 'Någon Annan', mobile = '070-999 99 99', two_step = 'every_login', personal_identity_number = $2 WHERE id = $1",
+        "UPDATE access.identities SET name = 'Någon Annan', mobile = '070-174 06 42', two_step = 'every_login', personal_identity_number = $2 WHERE id = $1",
         [member.person.id, PERSONAL_IDENTITY_NUMBERS[1]],
       );
       expect(changed.rowCount).toBe(0);

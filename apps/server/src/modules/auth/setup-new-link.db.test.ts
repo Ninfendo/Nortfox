@@ -415,7 +415,7 @@ describe("a new setup link once the first identity confirmed its TOTP secret, or
     const person = await firstIdentity(install);
     const before = await newLink(install);
     expect(before.replaces).toBe(true);
-    // Deleted as the person, as a later part could: a deleted identity is no unfinished one, and no link replaces it.
+    // Deleted as the person, as deleteMe does: a deleted identity is no unfinished one, and no link replaces it.
     const app = await install.db.connect("app");
     await deleteIdentity(app, person.id);
     await expect(newLink(install)).rejects.toThrow(NO_LINK);

@@ -28,8 +28,10 @@ import {
   addSignInIdentity,
   expectNoSecretsAtRestFromSignInApps,
   getAs,
+  holdingWrites,
   jsonOf,
   passwordStep,
+  passwordsWith,
   signIn,
   signInApp,
   testClock,
@@ -178,7 +180,7 @@ describe("deleting an identity", () => {
         [alfa, session],
         [beta, inBetaSession],
       ] as const) {
-        const changed = await writeAs(server, at, "PATCH", `/v1/me/companies/${company.id}`, { workEmail: "alva.arbete@example.org", workPhone: "08-123 456 78" });
+        const changed = await writeAs(server, at, "PATCH", `/v1/me/companies/${company.id}`, { workEmail: "alva.arbete@example.org", workPhone: "070-174 06 43" });
         expect(changed.status).toBe(200);
       }
       tokens = [await makeApiToken(server, session, { name: "Alfas export" }), await makeApiToken(server, inBetaSession, { name: "Betas export" })];
@@ -325,7 +327,7 @@ describe("deleting an identity", () => {
       );
       expect(contacts.rowCount).toBe(0);
       const inHistory = await superuser.query(
-        "SELECT 1 FROM audit.history AS h WHERE strpos(h.old_values::text, 'alva.arbete@example.org') > 0 OR strpos(h.new_values::text, 'alva.arbete@example.org') > 0 OR strpos(h.new_values::text, '08-123 456 78') > 0 OR strpos(h.old_values::text, '08-123 456 78') > 0",
+        "SELECT 1 FROM audit.history AS h WHERE strpos(h.old_values::text, 'alva.arbete@example.org') > 0 OR strpos(h.new_values::text, 'alva.arbete@example.org') > 0 OR strpos(h.new_values::text, '070-174 06 43') > 0 OR strpos(h.old_values::text, '070-174 06 43') > 0",
       );
       expect(inHistory.rowCount).toBe(0);
     });
@@ -427,7 +429,7 @@ describe("deleting an identity", () => {
     await join(left, person);
     const { token } = await invite(server, joined.session, person.email);
     const elsewhere = await freshSession(server, person);
-    const answer = await deletionWaitingAt(person, /SET status = 'deleted'/, async () => {
+    const answer = await deletionWaitingAt(person, /status = 'active' FOR UPDATE/, async () => {
       expect((await calls.acceptInvitation(server, token, {}, elsewhere)).status).toBe(200);
     });
     expect(await jsonOf<ProblemBody>(answer, 422)).toEqual({
@@ -449,12 +451,56 @@ describe("deleting an identity", () => {
     const company = await apiCompany(server, { app, owner }, "Testbolaget Dubbel AB", await aPerson());
     await join(company, person);
     const other = await freshSession(server, person);
-    const late = await deletionWaitingAt(person, /SET status = 'deleted'/, async () => {
+    const late = await deletionWaitingAt(person, /status = 'active' FOR UPDATE/, async () => {
       expect((await deleteMe(server, other, confirmed(person.password))).status).toBe(204);
     });
     expect(late.status).toBe(401);
     expect((await identityOf(person.id))?.["status"]).toBe("deleted");
     expect(await heldOf(person.id)).toEqual(Object.fromEntries(Object.keys(ERASED).map((table) => [table, 0])));
+  });
+
+  it("a deletion whose check comes after another deletion committed gets 401, and counts nothing for the deleted identity", async () => {
+    const person = await aPerson();
+    const first = await freshSession(server, person);
+    const second = await freshSession(server, person);
+    // The person's first write, the check's count, waits at the gate: after the request was resolved, before its check.
+    const { database, gate: held } = holdingWrites(pool.database, (settings) => settings.actorId === person.id, "start");
+    const racer = signInApp(database, { clock: server.clock });
+    const late = deleteMe(racer, second, confirmed(person.password));
+    await untilAtGate(held, late);
+    expect((await deleteMe(server, first, confirmed(person.password))).status).toBe(204);
+    held.open();
+    expect(await jsonOf(await late, 401)).toMatchObject({ code: "authentication-required" });
+    expect(await heldOf(person.id)).toEqual(Object.fromEntries(Object.keys(ERASED).map((table) => [table, 0])));
+  });
+
+  it("a deletion whose check ran while the person's password change ended its session gets 401, and leaves no company", async () => {
+    const person = await aPerson();
+    const company = await apiCompany(server, { app, owner }, "Testbolaget Kvar AB", await aPerson());
+    await join(company, person);
+    const changer = await freshSession(server, person);
+    const other = await freshSession(server, person);
+    const racing = signInApp(pool.database, {
+      clock: server.clock,
+      passwords: passwordsWith(async () => {
+        expect((await profile.changePassword(server, changer, { oldPassword: person.password, newPassword: "lösenordet-som-räddade-kontot" })).status).toBe(204);
+      }),
+    });
+    expect(await jsonOf(await deleteMe(racing, other, confirmed(person.password)), 401)).toMatchObject({ code: "authentication-required" });
+    expect(await membershipsOf(person.id)).toEqual({ [company.id]: ["active", null] });
+    expect((await identityOf(person.id))?.["status"]).toBe("active");
+    expect((await getAs(server, changer, "/v1/session")).status).toBe(200);
+  });
+
+  it("a deletion whose password the person's change replaced after its check gets verification-failed, and keeps the identity", async () => {
+    const person = await aPerson();
+    const changer = await freshSession(server, person);
+    const late = await deletionWaitingAt(person, /status = 'active' FOR UPDATE/, async () => {
+      expect((await profile.changePassword(server, changer, { oldPassword: person.password, newPassword: "lösenordet-efter-kontrollen" })).status).toBe(204);
+    });
+    expect(await jsonOf(late, 422)).toMatchObject({ code: "verification-failed", pointer: "/verification" });
+    expect((await identityOf(person.id))?.["status"]).toBe("active");
+    expect((await getAs(server, changer, "/v1/session")).status).toBe(200);
   });
 
   it("leaves no token in an answer or a report, and no secret in clear in the database", async () => {

@@ -35,7 +35,7 @@ import { MAIL_NOT_CONFIGURED_FOR_CODE } from "../../mail/mailer.ts";
 import { addAccountEvent, changeDetails } from "../auth/account-events.ts";
 import { claimEmailChange, codeMatches, openEmailChange } from "./email-change.ts";
 import { readMe } from "./identity.ts";
-import { CODE_FAILED, VERIFICATION_REQUIRED, checkPassword, verified, whileActive } from "./verification.ts";
+import { CODE_FAILED, VERIFICATION_REQUIRED, checkPassword, verified, whileActive, type PasswordChecked } from "./verification.ts";
 
 /** The person's profile: the login data, and the new personal e-mail address that waits for its code, while one does. */
 export async function readProfile(tx: Queryable, personId: string, at: Date): Promise<Profile> {
@@ -45,7 +45,7 @@ export async function readProfile(tx: Queryable, personId: string, at: Date): Pr
   return change === undefined ? identity : { ...identity, emailChange: { email: change.email, expiresAt: change.expires_at.toISOString() } };
 }
 
-export const updateMeHandler = handlePerson(
+export const updateMeHandler = handlePerson<typeof updateMe, PasswordChecked | undefined>(
   updateMe,
   whileActive(async ({ context, tx, now, request, services }, { body }) => {
     const at = now();
@@ -62,7 +62,7 @@ export const updateMeHandler = handlePerson(
       await openEmailChange(tx, services.mail, services.installKey, { person, name, email: body.email }, at);
     }
     return ok(await readProfile(tx, person, at));
-  }),
+  }, (checked) => checked),
   {
     check: async (call, { body }) => {
       if (body.email !== undefined && call.services.mail === undefined) {
@@ -73,7 +73,7 @@ export const updateMeHandler = handlePerson(
       }
       // Språk alone needs no verification.
       const changesLoginData = body.name !== undefined || body.email !== undefined || body.mobile !== undefined;
-      return changesLoginData ? refused(VERIFICATION_REQUIRED) : ok(true);
+      return changesLoginData ? refused(VERIFICATION_REQUIRED) : ok(undefined);
     },
   },
 );
@@ -111,7 +111,7 @@ const NUMBER_SET: RuleRefusal = {
   pointer: "/personalIdentityNumber",
 };
 
-export const addPersonalIdentityNumberHandler = handlePerson(
+export const addPersonalIdentityNumberHandler = handlePerson<typeof addPersonalIdentityNumber, PasswordChecked>(
   addPersonalIdentityNumber,
   whileActive(async ({ context, tx, now, request }, { body }) => {
     const person = context.personId;
@@ -121,6 +121,6 @@ export const addPersonalIdentityNumberHandler = handlePerson(
     await tx.query("UPDATE access.identities SET personal_identity_number = $2 WHERE id = $1", [person, body.personalIdentityNumber]);
     await addAccountEvent(tx, person, { kind: "personal-identity-number-added", details: changeDetails(request) });
     return ok(await readProfile(tx, person, now()));
-  }),
+  }, (checked) => checked),
   { check: (call, { body }) => checkPassword(call, body.password, "/password") },
 );

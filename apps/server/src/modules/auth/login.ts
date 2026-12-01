@@ -19,12 +19,15 @@
 //    (limits.ts). An attempt that comes too soon after the form's failures,
 //    or while the form is locked, rolls its count back and gets 429
 //    too-many-attempts and the seconds to wait. Its password is not checked.
+//    That count names no identity, so such an attempt does the same work for
+//    every identifier, and can be sent again and again with no time to tell.
 //    So attempts sent at once come one after another, and a burst gets no
-//    more checked than one attempt after another would. For an identity, the
-//    attempt counts under its id too, after the form, in a cap of 100 an hour
-//    across its two forms. While the identity is at its cap, an attempt by a
-//    form that may run is refused silently: its password is checked against
-//    the dummy hash, as for an unknown identifier, and it gets 422
+//    more checked than one attempt after another would. For an attempt that
+//    may run, one more statement names the identity on the form's counter,
+//    and counts the attempt under the identity's id too, in a cap of 100 an
+//    hour across its two forms. While the identity is at its cap, an attempt
+//    by a form that may run is refused silently: its password is checked
+//    against the dummy hash, as for an unknown identifier, and it gets 422
 //    sign-in-failed, also with the right password, and counts in its form.
 // 3. The password is checked through the one wrapper: against the dummy hash
 //    when there is no identity or no password, or the identity is at its
@@ -43,13 +46,20 @@
 //    authorization request of the client, and web otherwise
 //    (signInApplication, account-events.ts), read in the first transaction. The kind stays apart from the name, which the client
 //    chose, so no client's name takes the web app's code.
-// 5. A right password clears its form's count, and gives back its own count
-//    of the identity's: the failures by the other form stay, as the
-//    identity's cap does. With new_device_90_days, on a device
-//    the person knows whose last TOTP step is less than 90 days old, it opens
-//    a session at once: the session cookie, and a sign-in in Kontoaktivitet.
-//    Otherwise it opens a login challenge for the TOTP step, bound to the
-//    browser's device cookie if it has one, and gives the challenge.
+// 5. A right password first holds the login it was checked against
+//    (access.hold_password_login): the identity, active, with the same
+//    two-step choice and the same password hash. A change of the password or
+//    of the two-step choice that came while the password was checked, such as
+//    changePassword, resetPassword or updateTwoStep, makes it 422
+//    sign-in-failed, with nothing opened; one that comes after waits for the
+//    hold, and then ends what the step opened. Then it clears its form's
+//    count, and gives back its own count of the identity's: the failures by
+//    the other form stay, as the identity's cap does. With
+//    new_device_90_days, on a device the person knows whose last TOTP step is
+//    less than 90 days old, it opens a session at once: the session cookie,
+//    and a sign-in in Kontoaktivitet. Otherwise it opens a login challenge for
+//    the TOTP step, bound to the browser's device cookie if it has one, and
+//    gives the challenge.
 //
 // An identity that is deleted between the steps gets no challenge and no
 // session: the database's functions make them only for an active identity.
@@ -61,11 +71,13 @@ import { newToken, tokenHash } from "../../auth/tokens.ts";
 import { commit, rollBack, type Ending, type Queryable } from "../../db/database.ts";
 import type { SignInApplication } from "../audit/entries.ts";
 import { addAccountEvent, addFailedSignIn, asPerson, signInApplication, signInDetails, type AccountEvent } from "./account-events.ts";
-import { readIdentifier, unknownSubject } from "./identifier.ts";
+import { formSubject, readIdentifier } from "./identifier.ts";
 import {
   PASSWORD_CAP,
+  PASSWORD_WINDOW_MS,
   clearAttempts,
-  countPasswordFailure,
+  countFailure,
+  countPasswordIdentity,
   giveBackFailure,
   lockAttempts,
   passwordCapped,
@@ -170,13 +182,15 @@ export const loginWithPasswordHandler = handleNone(loginWithPassword, async (cal
   const claim = await database.write({ channel }, async (tx): Promise<Ending<Claim>> => {
     const { login, form } = await findLogin(tx, identifier.value);
     // The form's HMAC is taken for a known identifier too, so both cost the same, and count the same way.
-    const subject = unknownSubject(services.installKey, form);
-    // One statement for a known and an unknown identifier: the form's count, and an identity's own after it, as every attempt locks them.
-    const { form: counts, identity } = await countPasswordFailure(tx, subject, login?.identityId, at);
+    const subject = formSubject(services.installKey, form);
+    // The form's count alone decides the wait, and names no identity: an attempt that must wait does the same work for every identifier.
+    const counts = await countFailure(tx, subject, "password", PASSWORD_WINDOW_MS, at);
     const wait = passwordWait(counts.before, at);
     if (wait !== undefined) {
       return rollBack({ wait });
     }
+    // One statement for a known and an unknown identifier: the identity on the form's counter, and an identity's own count, after the form's.
+    const identity = await countPasswordIdentity(tx, subject, login?.identityId, at);
     return commit({
       login,
       subject,
@@ -216,6 +230,13 @@ export const loginWithPasswordHandler = handleNone(loginWithPassword, async (cal
   }
   const deviceHash = deviceHashOf(request.device);
   const opened = await database.write(asPerson(login.identityId, channel), async (tx): Promise<Ending<Opened>> => {
+    // The login the password was checked against, held: a change of it since the read gets the one answer, and nothing opens.
+    // A right password was checked against the identity's own hash, so the hash is there.
+    const held = await tx.query<{ held: boolean }>("SELECT access.hold_password_login($1, $2, $3) AS held", [login.identityId, login.twoStep, login.passwordHash]);
+    // A SELECT of one function call gives one row.
+    if (!(held.rows as [{ readonly held: boolean }])[0].held) {
+      return rollBack(undefined);
+    }
     // The form's count is cleared; of the identity's, this attempt's own is given back, and the other form's failures stay.
     await clearAttempts(tx, subject, "password");
     await giveBackFailure(tx, login.identityId, "password");

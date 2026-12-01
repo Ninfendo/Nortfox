@@ -248,6 +248,8 @@ describe("generateClient", () => {
             post: { operationId: "makeI", parameters: [keyHeader], responses: created, "x-nortfox": meta({ permission: "tokens:own", session: "only", writes: true, secretOutput: ["/token"] }) },
           },
           "/v1/j": { post: { operationId: "startJ", responses: created, "x-nortfox": meta({ permission: "none", session: "flow", writes: true, secretOutput: ["/challenge"] }) } },
+          "/v1/k": { post: { operationId: "changeK", parameters: [keyHeader], responses: created, "x-nortfox": meta({ session: "only", writes: true, verifies: "password" }) } },
+          "/v1/l": { post: { operationId: "confirmL", parameters: [keyHeader], responses: created, "x-nortfox": meta({ session: "only", writes: true, verifies: "code" }) } },
         },
       ),
     );
@@ -263,6 +265,11 @@ describe("generateClient", () => {
       "   * `POST /v1/j`\n   *\n   * Needs no actor: anyone may call it, before signing in.\n   *\n   * Serves the browser's session: its MCP tool refuses every call.\n   *\n" +
         "   * The answer holds a secret, which no other answer gives: `/challenge`.\n   */\n  startJ(",
     );
+    expect(source).toContain(
+      "   * Needs a browser session: a token is refused it with 403 `session-required`.\n   *\n" +
+        "   * Checks the person's password first, counted: too many attempts get 429 `too-many-attempts`, and a server that checks as many passwords as it can 503 `server-busy`, each with `Retry-After`.\n   */\n  changeK(",
+    );
+    expect(source).toContain("   * Checks a code of the person's first, counted: too many attempts get 429 `too-many-attempts` with `Retry-After`.\n   */\n  confirmL(");
   });
 
   it("writes a union, such as a nullable field, an enum of numbers and an enum that takes null", () => {
@@ -540,6 +547,10 @@ describe("generateClient", () => {
     [
       documentWith({}, { "/v1/x": getOperation({ type: "string" }, { "x-nortfox": { permission: "public", session: "Only" } }) }),
       'paths["/v1/x"].get.x-nortfox.session is "Only", which the generator does not support yet.',
+    ],
+    [
+      documentWith({}, { "/v1/x": getOperation({ type: "string" }, { "x-nortfox": { permission: "public", verifies: "sms" } }) }),
+      'paths["/v1/x"].get.x-nortfox.verifies is "sms", which the generator does not support yet.',
     ],
     [
       documentWith({}, { "/v1/x": getOperation({ type: "string" }, { "x-nortfox": { permission: "public", scope: 7 } }) }),

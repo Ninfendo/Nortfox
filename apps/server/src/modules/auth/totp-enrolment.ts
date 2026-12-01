@@ -27,11 +27,11 @@ import { open, seal } from "../../auth/secret-box.ts";
 import { matchingStep, newTotpSecret, otpauthUri } from "../../auth/totp.ts";
 import type { Queryable } from "../../db/database.ts";
 import { readMe } from "../users/identity.ts";
-import { CODE_FAILED, checkPassword, verified, whileActive } from "../users/verification.ts";
+import { CODE_FAILED, checkPassword, verified, whileActive, type PasswordChecked } from "../users/verification.ts";
 import { addAccountEvent, changeDetails } from "./account-events.ts";
 import { endOtherSessions } from "./sign-in.ts";
 
-export const enrolTotpHandler = handlePerson(
+export const enrolTotpHandler = handlePerson<typeof enrolTotp, PasswordChecked>(
   enrolTotp,
   whileActive(async ({ context, tx, now, services }) => {
     const person = context.personId;
@@ -40,7 +40,7 @@ export const enrolTotpHandler = handlePerson(
     // The identity's row is held active, so the database keeps the secret.
     await tx.query("SELECT access.enrol_totp_secret($1, $2, $3)", [secretId, seal(services.installKey, "totp-secret v1", secret, [person, secretId]), now()]);
     return ok({ otpauthUri: otpauthUri(secret, (await readMe(tx, person)).user.email) });
-  }),
+  }, (checked) => checked),
   { check: (call, { body }) => checkPassword(call, body.verification.password, "/verification") },
 );
 

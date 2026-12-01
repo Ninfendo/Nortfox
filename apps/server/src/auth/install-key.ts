@@ -8,8 +8,9 @@
 //   as its info and no salt, so no two uses share a key. Three uses seal a
 //   value that the server reads again (secret-box.ts): a TOTP secret, a
 //   provider's secret, and the key check value. Four make an HMAC: an e-mail
-//   code, a recovery code, an identifier that names no identity, and a
-//   request's fingerprint. A sealed value keeps the key id in its header,
+//   code, a recovery code, the form of an identifier, which every sign-in and
+//   recovery counts under, and a request's fingerprint. A sealed value keeps
+//   the key id in its header,
 //   and an identifier's HMAC keeps it in its subject (hmac:<key id>:...). A
 //   request's fingerprint keeps none: it is 64 hexadecimal digits, which the
 //   idempotency key tables check. So after a change of install key, a retry

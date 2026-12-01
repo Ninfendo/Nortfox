@@ -35,7 +35,7 @@ import {
   type TestIdentity,
 } from "../../../test/sign-in.ts";
 import { PasswordHasher } from "../../auth/password.ts";
-import { unknownSubject } from "./identifier.ts";
+import { formSubject as subjectOfForm } from "./identifier.ts";
 
 const [KNOWN_NUMBER, UNKNOWN_NUMBER, CAPPED_NUMBER] = PERSONAL_IDENTITY_NUMBERS;
 
@@ -52,7 +52,7 @@ async function seen(response: Response): Promise<Seen> {
 
 /** The subject of a form's counter: the HMAC of the form, the same for a known and an unknown identifier. */
 function formSubject(form: string): string {
-  return unknownSubject(TEST_INSTALL_KEY, form);
+  return subjectOfForm(TEST_INSTALL_KEY, form);
 }
 
 describe("the counters of an identity's two identifier forms", () => {
@@ -261,24 +261,31 @@ describe("the counters of an identity's two identifier forms", () => {
     expect(await failuresOf(known.id)).toEqual({ failures: 3, identity_id: null });
   });
 
-  it("access.count_password_failure counts, as the app, the form and then the identity in one statement, and the form alone for an identifier that names none", async () => {
+  it("access.count_password_identity names, as the app, the identity on the form's counter and counts the identity's own, in one statement, and names none for an identifier that names none", async () => {
     const at = new Date(TEST_NOW.getTime() + 10 * DAY);
     const person = await addSignInIdentity(owner);
     people.push(person);
+    // The form's count comes first, naming no one, as the sign-in decides the wait from it alone.
     const formOf = formSubject("nils.ett@example.com");
-    const both = await anonymously<{ counter: string; failures: number; before_failures: number | null }>(
+    await anonymously(app, "SELECT access.count_failure($1, 'password', '1 hour', $2)", [formOf, at]);
+    expect(await failuresOf(formOf)).toEqual({ failures: 1, identity_id: null });
+    const identity = await anonymously<{ failures: number; before_failures: number | null }>(
       app,
-      "SELECT counter, failures, before_failures FROM access.count_password_failure($1, $2, '1 hour', $3)",
+      "SELECT failures, before_failures FROM access.count_password_identity($1, $2, '1 hour', $3)",
       [formOf, person.id, at],
     );
-    expect(both).toEqual([
-      { counter: "form", failures: 1, before_failures: null },
-      { counter: "identity", failures: 1, before_failures: null },
-    ]);
+    expect(identity).toEqual([{ failures: 1, before_failures: null }]);
     expect(await failuresOf(formOf)).toEqual({ failures: 1, identity_id: person.id });
+    expect(await failuresOf(person.id)).toEqual({ failures: 1, identity_id: null });
+    // An identifier that names none: the form's counter names no one, and no identity counts.
     const alone = formSubject("ingen.nils@example.com");
-    expect(await anonymously(app, "SELECT counter, failures FROM access.count_password_failure($1, NULL, '1 hour', $2)", [alone, at])).toEqual([{ counter: "form", failures: 1 }]);
+    await anonymously(app, "SELECT access.count_failure($1, 'password', '1 hour', $2)", [alone, at]);
+    expect(await anonymously(app, "SELECT failures FROM access.count_password_identity($1, NULL, '1 hour', $2)", [alone, at])).toEqual([]);
     expect(await failuresOf(alone)).toEqual({ failures: 1, identity_id: null });
+    // A form that named an identity before, such as an address it left, names none once an attempt finds no identity by it.
+    await anonymously(app, "SELECT access.count_failure($1, 'password', '1 hour', $2)", [formOf, at]);
+    await anonymously(app, "SELECT access.count_password_identity($1, NULL, '1 hour', $2)", [formOf, at]);
+    expect(await failuresOf(formOf)).toEqual({ failures: 2, identity_id: null });
   });
 
   it("leaves no token in an answer or a report, and no secret in clear in the database", async () => {

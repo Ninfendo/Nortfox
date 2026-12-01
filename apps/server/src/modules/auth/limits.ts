@@ -180,12 +180,6 @@ export async function countFailure(tx: Queryable, subject: string, kind: Attempt
   return countedOf((found.rows as [CountRow])[0]);
 }
 
-/** A counted attempt of the password step: its form's counter, and the identity's own when the form names one. */
-export interface PasswordCounted {
-  readonly form: Counted;
-  readonly identity: Counted | undefined;
-}
-
 /** A counter as a count's row gives it: just before the count, if there was one, and after it. */
 function countedOf(row: CountRow): Counted {
   const after: AttemptCounter = { failures: row.failures, windowStartedAt: row.window_started_at, lastFailureAt: row.last_failure_at, lockedUntil: row.locked_until };
@@ -197,22 +191,22 @@ function countedOf(row: CountRow): Counted {
 }
 
 /**
- * Counts one attempt of the password step before it is checked, in one
- * statement for a known and an unknown identifier alike
- * (access.count_password_failure): in the counter of its identifier form,
- * `subject`, and, for an identity, in the identity's own counter, after the
- * form's, in the password's window of an hour.
+ * The identity's part of a password step's count, once the count of its
+ * form allowed the attempt to run, in one statement for a known and an
+ * unknown identifier alike (access.count_password_identity): the form's
+ * counter names the identity, or none, and an identity's own counter counts
+ * the attempt too, in the password's window of an hour. It gives the
+ * identity's counter, or undefined for an identifier that names none.
  */
-export async function countPasswordFailure(tx: Queryable, subject: string, identityId: string | undefined, at: Date): Promise<PasswordCounted> {
-  const found = await tx.query<CountRow>("SELECT * FROM access.count_password_failure($1, $2, $3::interval, $4)", [
+export async function countPasswordIdentity(tx: Queryable, subject: string, identityId: string | undefined, at: Date): Promise<Counted | undefined> {
+  const found = await tx.query<CountRow>("SELECT * FROM access.count_password_identity($1, $2, $3::interval, $4)", [
     subject,
     identityId ?? null,
     `${String(PASSWORD_WINDOW_MS)} milliseconds`,
     at,
   ]);
-  // The function gives the form's row first, and the identity's after it when the form names one.
-  const [form, identity] = found.rows as [CountRow, CountRow | undefined];
-  return { form: countedOf(form), identity: identity === undefined ? undefined : countedOf(identity) };
+  const [identity] = found.rows;
+  return identity === undefined ? undefined : countedOf(identity);
 }
 
 /** Gives back an attempt that was counted before its check, when the check found no failure. */

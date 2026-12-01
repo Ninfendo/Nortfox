@@ -202,6 +202,7 @@ export const updateMe = defineOperation({
   output: Profile,
   permission: "signed-in",
   session: "only",
+  verifies: "password",
   tool: `Changes your own name, personal e-mail address, mobile number and language. ${BROWSER_SESSION}`,
   writes: true,
 });
@@ -224,6 +225,7 @@ export const confirmPersonalEmail = defineOperation({
   output: Profile,
   permission: "signed-in",
   session: "only",
+  verifies: "code",
   tool: `Confirms your new personal e-mail address with the code that was sent to it. ${BROWSER_SESSION}`,
   writes: true,
 });
@@ -247,6 +249,7 @@ export const addPersonalIdentityNumber = defineOperation({
   output: Profile,
   permission: "signed-in",
   session: "only",
+  verifies: "password",
   tool: `Adds your personnummer, once, confirmed with your password. ${BROWSER_SESSION}`,
   writes: true,
 });
@@ -270,6 +273,7 @@ export const changePassword = defineOperation({
   status: 204,
   permission: "signed-in",
   session: "only",
+  verifies: "password",
   tool: `Changes your password. ${BROWSER_SESSION}`,
   writes: true,
 });
@@ -290,6 +294,7 @@ export const enrolTotp = defineOperation({
   status: 201,
   permission: "signed-in",
   session: "only",
+  verifies: "password",
   tool: `Makes a new TOTP secret for you. ${BROWSER_SESSION}`,
   writes: true,
 });
@@ -313,6 +318,7 @@ export const confirmTotp = defineOperation({
   status: 204,
   permission: "signed-in",
   session: "only",
+  verifies: "code",
   tool: `Confirms your new TOTP secret with a code of it. ${BROWSER_SESSION}`,
   writes: true,
 });
@@ -333,6 +339,7 @@ export const updateTwoStep = defineOperation({
   status: 204,
   permission: "signed-in",
   session: "only",
+  verifies: "password",
   tool: `Changes how often a password sign-in asks you for a TOTP code. ${BROWSER_SESSION}`,
   writes: true,
 });
@@ -472,6 +479,7 @@ export const deleteMe = defineOperation({
   status: 204,
   permission: "signed-in",
   session: "only",
+  verifies: "password",
   tool: `Deletes your NortFox ID. ${BROWSER_SESSION}`,
   writes: true,
 });
@@ -493,6 +501,7 @@ export const createRecoveryCode = defineOperation({
   status: 201,
   permission: "signed-in",
   session: "only",
+  verifies: "password",
   tool: `Makes a recovery code for you. ${BROWSER_SESSION}`,
   writes: true,
 });

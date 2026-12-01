@@ -10,24 +10,35 @@
 //   nor its time tells whether an identity has the address. The work makes a
 //   link with a long random token (nfp_), which the database keeps only as
 //   its hash, for the active identity whose e-mail address it is, in any
-//   letter case, for 20 minutes; and mails it, in the same transaction, to the
-//   address as the identity has it, so a mail that fails keeps no link. An
-//   address that no identity has gets no mail, and the same statement. With
-//   no mail set up for the install, the work makes no link and reports that
-//   no mail went out, never a link. Its errors go to the reporter.
+//   letter case, for 20 minutes, in one transaction, the same statement for
+//   an address that no identity has. Then it puts the mail aside, to the
+//   address as the identity has it: the mail runs beside the queue, outside
+//   any transaction, so a slow mail server holds back no other caller's work
+//   after the answer, whose time would tell whether this address had an
+//   identity. A mail that fails leaves its link unused: only its hash is
+//   kept, and the token went nowhere, so it reaches no one, and the purge
+//   deletes it at its end. NortFox mails only an address whose local part is
+//   in ASCII (the owner's rule of 2026-11-09): for an identity whose address
+//   has another, the work keeps no link and reports that no mail went out,
+//   without the address. With no mail set up for the install, the work makes
+//   no link and reports that no mail went out, never a link. Its errors go to
+//   the reporter.
 // - resetPassword takes the link's token and a new password of 12 to 1024
 //   characters, which the body's schema checks. It hashes the password with
 //   Argon2id through the one wrapper first, with no transaction open, so no
 //   connection waits for a hash. Then one transaction finds the link by its
 //   token's hash and uses it once, before its end, as the credential of a
 //   signed-out person (db/database.ts, the lookup): from then on it acts as
-//   the link's person, sets the password, ends every session of the person
-//   and forgets every known device, so the next sign-in on each device asks
-//   for a TOTP code, and writes the reset to Kontoaktivitet. A link that is
+//   the link's person, sets the password, which takes every login challenge
+//   of the person away with the old one (access.set_password), ends every
+//   session of the person and forgets every known device, so the next sign-in
+//   on each device asks for the new password and a TOTP code, and writes the
+//   reset to Kontoaktivitet. A link that is
 //   unknown, used or past its end gets 422 reset-link-invalid, and nothing
 //   changes.
 
-import { requestPasswordReset, resetPassword } from "@nortfox/contract";
+import { localPartInAscii, requestPasswordReset, resetPassword } from "@nortfox/contract";
+import type { AsideWork } from "../../api/after-answer.ts";
 import { handleNone, ok, refused, type NoneCall, type RuleRefusal } from "../../api/operation.ts";
 import { newToken, tokenHash } from "../../auth/tokens.ts";
 import { commit, rollBack, type Ending } from "../../db/database.ts";
@@ -40,6 +51,10 @@ const RESET_LINK_MS = RESET_LINK_MINUTES * 60 * 1000;
 /** What the reporter is told when a reset link is asked for on an install with no mail set up. */
 export const NO_RESET_MAIL = "The install has no mail set up, so no password reset link went out.";
 
+/** What the reporter is told when a reset link is asked for an identity whose address NortFox does not mail. It never names the address. */
+export const RESET_ADDRESS_NOT_MAILABLE =
+  "A password reset link was asked for an identity whose e-mail address has its local part outside ASCII, which NortFox does not mail, so no link went out.";
+
 /** The refusal of a reset link that does not work. */
 const RESET_LINK_INVALID: RuleRefusal = {
   code: "reset-link-invalid",
@@ -47,35 +62,39 @@ const RESET_LINK_INVALID: RuleRefusal = {
   pointer: "/token",
 };
 
+/** Whom a link's mail goes to: the address as the identity has it, and the person's name. */
+interface Recipient {
+  readonly email: string;
+  readonly name: string;
+}
+
 /**
  * The work after the answer: a link for the identity of `email`, if any,
- * and its mail. An install with no mail set up gets no link, and the
- * reporter hears of it.
+ * and its mail, put aside. An install with no mail set up gets no link, and
+ * the reporter hears of it; so does an address that NortFox does not mail.
  */
-async function sendResetLink(call: NoneCall, email: string): Promise<void> {
+async function sendResetLink(call: NoneCall, email: string, aside: (work: AsideWork) => void): Promise<void> {
   const { mail } = call.services;
   if (mail === undefined) {
     throw new Error(NO_RESET_MAIL);
   }
   const token = newToken("reset");
   const at = call.now();
-  await call.database.write({ channel: call.channel }, async (tx) => {
-    const found = await tx.query<{ email: string; name: string }>("SELECT email, name FROM access.issue_reset_token($1, $2, $3, $4)", [
-      tokenHash(token),
-      email,
-      at,
-      new Date(at.getTime() + RESET_LINK_MS),
-    ]);
-    const [to] = found.rows;
-    if (to !== undefined) {
-      await mail.mailer.send(resetMail({ to: to.email, name: to.name, link: resetLink(mail.publicOrigin, token) }));
-    }
-    return commit(undefined);
+  const to = await call.database.write({ channel: call.channel }, async (tx): Promise<Ending<Recipient | "not mailable" | undefined>> => {
+    const found = await tx.query<Recipient>("SELECT email, name FROM access.issue_reset_token($1, $2, $3, $4)", [tokenHash(token), email, at, new Date(at.getTime() + RESET_LINK_MS)]);
+    const [recipient] = found.rows;
+    return recipient === undefined || localPartInAscii(recipient.email) ? commit(recipient) : rollBack("not mailable");
   });
+  if (to === "not mailable") {
+    throw new Error(RESET_ADDRESS_NOT_MAILABLE);
+  }
+  if (to !== undefined) {
+    aside(() => mail.mailer.send(resetMail({ to: to.email, name: to.name, link: resetLink(mail.publicOrigin, token) })));
+  }
 }
 
 export const requestPasswordResetHandler = handleNone(requestPasswordReset, (call, { body }) => {
-  call.later(() => sendResetLink(call, body.email));
+  call.later((aside) => sendResetLink(call, body.email, aside));
   return Promise.resolve(ok({}));
 });
 

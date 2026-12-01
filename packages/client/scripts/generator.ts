@@ -63,8 +63,10 @@ const BEARER_SCHEME_KEYS = new Set(["type", "scheme", "description"]);
  * of those but the permission that it does not know; the others only
  * document, for the server and MCP.
  */
-const NORTFOX_KEYS = new Set(["permission", "scope", "tool", "assistant", "writes", "list", "session", "company", "personalOutput", "secretOutput"]);
+const NORTFOX_KEYS = new Set(["permission", "scope", "tool", "assistant", "writes", "list", "session", "company", "personalOutput", "secretOutput", "verifies"]);
 const SESSION_MARKS = [null, "flow", "only"] as const;
+/** What an operation checks of the person's before it runs, or nothing. */
+const VERIFIES_MARKS = [null, "password", "code"] as const;
 const COMPANY_SOURCES = ["none", "credential", "current", "new"] as const;
 /** A scope's name: small letters a to z alone. */
 const SCOPE_NAME = /^[a-z]+$/;
@@ -293,6 +295,8 @@ interface Meta {
   readonly personalOutput?: readonly string[];
   /** The JSON Pointers of the answer's secret fields. */
   readonly secretOutput?: readonly string[];
+  /** What the operation checks of the person's before it runs. */
+  readonly verifies?: (typeof VERIFIES_MARKS)[number];
 }
 
 /** One field of an operation's input that is not in its body: a path parameter or a query field. */
@@ -420,6 +424,7 @@ function metaOf(value: unknown, where: string): Meta {
   const company = companySourceOf(meta["company"], `${where}.company`);
   const personalOutput = pointersOf(meta["personalOutput"], `${where}.personalOutput`);
   const secretOutput = pointersOf(meta["secretOutput"], `${where}.secretOutput`);
+  const verifies = oneOf(meta["verifies"], VERIFIES_MARKS, `${where}.verifies`);
   return {
     permission: text(meta["permission"], `${where}.permission`),
     ...(scope === undefined ? {} : { scope }),
@@ -427,6 +432,7 @@ function metaOf(value: unknown, where: string): Meta {
     ...(company === undefined ? {} : { company }),
     ...(personalOutput === undefined ? {} : { personalOutput }),
     ...(secretOutput === undefined ? {} : { secretOutput }),
+    ...(verifies === undefined ? {} : { verifies }),
   };
 }
 
@@ -659,6 +665,14 @@ function sessionLine(meta: Meta): string | undefined {
   return meta.session === "only" ? "Needs a browser session: a token is refused it with 403 `session-required`." : undefined;
 }
 
+/** The line of the doc comment that says what the operation checks of the person's first, and the refusals its count can give. */
+function verifiesLine(meta: Meta): string | undefined {
+  if (meta.verifies === "password") {
+    return "Checks the person's password first, counted: too many attempts get 429 `too-many-attempts`, and a server that checks as many passwords as it can 503 `server-busy`, each with `Retry-After`.";
+  }
+  return meta.verifies === "code" ? "Checks a code of the person's first, counted: too many attempts get 429 `too-many-attempts` with `Retry-After`." : undefined;
+}
+
 /** The pointers of a doc comment's line, each in backticks. */
 function pointerList(pointers: readonly string[]): string {
   return pointers.map((pointer) => `\`${pointer}\``).join(", ");
@@ -688,7 +702,7 @@ function operationDocs(operation: Operation): string[] {
   const { meta } = operation;
   const scope = typeof meta.scope === "string" ? `A token needs the scope \`${meta.scope}\`.` : undefined;
   const credential = operation.credentials.length === 0 ? undefined : `Credential: ${operation.credentials.join(", or ")}.`;
-  for (const line of [permissionLine(meta), scope, credential, sessionLine(meta), personalLine(meta), secretLine(operation)]) {
+  for (const line of [permissionLine(meta), scope, credential, sessionLine(meta), verifiesLine(meta), personalLine(meta), secretLine(operation)]) {
     if (line !== undefined) {
       lines.push("", line);
     }

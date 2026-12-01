@@ -83,6 +83,7 @@ describe("GET /openapi.json", () => {
       company: "none",
       personalOutput: [],
       secretOutput: [],
+      verifies: null,
     });
     expect(Object.keys(health?.responses ?? {})).toEqual(["200", "400", "500"]);
     expect(health?.responses?.["400"]?.content).toEqual({
@@ -100,6 +101,7 @@ describe("GET /openapi.json", () => {
       company: "credential",
       personalOutput: [],
       secretOutput: [],
+      verifies: null,
     });
     expect(Object.keys(company?.responses ?? {})).toEqual(["200", "400", "401", "403", "500"]);
     expect(company?.responses?.["401"]?.headers).toEqual({

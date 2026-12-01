@@ -19,7 +19,7 @@ import { TEST_INSTALL_KEY, appPool, gate, problemIn, type AppPool } from "../../
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { MINUTE, SECOND, addSignInIdentity, expectNoSecretsAtRestFromSignInApps, expectNoTokensFromSignInApps, passwordStep, signInApp, testClock, type SignInApp, type TestIdentity } from "../../../test/sign-in.ts";
 import { PasswordHasher, nodeArgon2id, type Argon2id } from "../../auth/password.ts";
-import { unknownSubject } from "./identifier.ts";
+import { formSubject } from "./identifier.ts";
 
 /** An answer as the tests compare them: its status, Retry-After and problem. */
 interface Seen {
@@ -140,8 +140,8 @@ describe("the limits of the password step", () => {
     const person = await addSignInIdentity(owner);
     people.push(person);
     const cases: [string, string][] = [
-      [person.email, unknownSubject(TEST_INSTALL_KEY, person.email)],
-      ["okand.person@example.com", unknownSubject(TEST_INSTALL_KEY, "okand.person@example.com")],
+      [person.email, formSubject(TEST_INSTALL_KEY, person.email)],
+      ["okand.person@example.com", formSubject(TEST_INSTALL_KEY, "okand.person@example.com")],
     ];
     const answers: Seen[][] = [];
     for (const [identifier, subject] of cases) {
@@ -216,8 +216,8 @@ describe("the limits of the password step", () => {
     const person = await addSignInIdentity(owner);
     people.push(person);
     const cases: [string, string][] = [
-      [person.email, unknownSubject(TEST_INSTALL_KEY, person.email)],
-      ["okand.taket@example.com", unknownSubject(TEST_INSTALL_KEY, "okand.taket@example.com")],
+      [person.email, formSubject(TEST_INSTALL_KEY, person.email)],
+      ["okand.taket@example.com", formSubject(TEST_INSTALL_KEY, "okand.taket@example.com")],
     ];
     const answers: Seen[][] = [];
     for (const [identifier, subject] of cases) {

@@ -11,22 +11,29 @@
 
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { appPool, appPoolHolding, untilAtGate, type AppPool } from "../../../test/api.ts";
+import { appPool, appPoolHolding, problemIn, untilAtGate, type AppPool } from "../../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { DELETE_IDENTITY } from "../../../test/identities.ts";
 import { profile } from "../../../test/profile.ts";
 import {
+  CODE_FAILED,
   MINUTE,
+  PASSWORD_FAILED,
   addSignInIdentity,
   challengeOf,
+  codeOf,
   expectNoSecretsAtRestFromSignInApps,
   expectNoTokensFromSignInApps,
   getAs,
   jsonOf,
   passwordStep,
+  passwordsWith,
+  setCookiesOf,
   signIn,
   signInApp,
+  signInFailed,
   testClock,
+  totpStep,
   writeAs,
   type SignInApp,
   type TestIdentity,
@@ -138,6 +145,86 @@ describe("changePassword", () => {
     // The repeat checked no password, so it counted no failure.
     const counted = await superuser.query("SELECT 1 FROM access.attempt_counters WHERE subject = $1", [person.id]);
     expect(counted.rowCount).toBe(0);
+  });
+
+  it("a login challenge that the old password opened gets sign-in-failed after the change, and gives no session", async () => {
+    const { person, session } = await signedIn();
+    const challenge = await challengeOf(await passwordStep(server, person.email, person.password));
+    expect((await profile.changePassword(server, session, { oldPassword: person.password, newPassword: "lösenordet-efter-steget" })).status).toBe(204);
+    // A code of a later step than the sign-in's, inside the challenge's 20 minutes.
+    server.clock.advance(MINUTE);
+    const answer = await totpStep(server, challenge, codeOf(person, server.clock.now()));
+    expect(answer.status).toBe(422);
+    expect(await problemIn(answer)).toEqual(signInFailed(CODE_FAILED));
+    expect(setCookiesOf(answer)).toEqual({});
+    const live = await superuser.query("SELECT 1 FROM access.sessions WHERE identity_id = $1 AND ended_at IS NULL", [person.id]);
+    expect(live.rowCount).toBe(1);
+    const challenges = await superuser.query("SELECT 1 FROM access.login_challenges WHERE identity_id = $1", [person.id]);
+    expect(challenges.rowCount).toBe(0);
+  });
+
+  it("a password step that checked the old password while the change ran opens no session and no challenge after it", async () => {
+    for (const device of [true, false]) {
+      const { person, session } = await signedIn();
+      let browser = {};
+      if (device) {
+        server.clock.advance(MINUTE);
+        browser = { cookies: { device: (await signIn(server, person)).device } };
+      }
+      const newPassword = `lösenordet-under-steget-${String(device)}`;
+      const racing = signInApp(pool.database, {
+        clock: server.clock,
+        passwords: passwordsWith(async () => {
+          expect((await profile.changePassword(server, session, { oldPassword: person.password, newPassword })).status).toBe(204);
+        }),
+      });
+      const answer = await passwordStep(racing, person.email, person.password, browser);
+      expect(answer.status, `with a known device: ${String(device)}`).toBe(422);
+      expect(await problemIn(answer)).toEqual(signInFailed(PASSWORD_FAILED));
+      expect(setCookiesOf(answer)).toEqual({});
+      // Only the session that made the change lives, and no challenge waits.
+      const live = await superuser.query("SELECT 1 FROM access.sessions WHERE identity_id = $1 AND ended_at IS NULL", [person.id]);
+      expect(live.rowCount).toBe(1);
+      const challenges = await superuser.query("SELECT 1 FROM access.login_challenges WHERE identity_id = $1 AND used_at IS NULL", [person.id]);
+      expect(challenges.rowCount).toBe(0);
+      server.clock.advance(MINUTE);
+      await challengeOf(await passwordStep(server, person.email, newPassword));
+    }
+  });
+
+  it("a change whose check ran while the person's own change ended its session gets 401, and changes nothing", async () => {
+    const { person, session } = await signedIn();
+    server.clock.advance(MINUTE);
+    const other = (await signIn(server, person)).session;
+    const theirs = "lösenordet-från-den-andra";
+    const racing = signInApp(pool.database, {
+      clock: server.clock,
+      passwords: passwordsWith(async () => {
+        expect((await profile.changePassword(server, session, { oldPassword: person.password, newPassword: "lösenordet-som-personen-valde" })).status).toBe(204);
+      }),
+    });
+    expect(await jsonOf(await profile.changePassword(racing, other, { oldPassword: person.password, newPassword: theirs }), 401)).toMatchObject({ code: "authentication-required" });
+    expect((await getAs(server, session, "/v1/session")).status).toBe(200);
+    const changes = await superuser.query("SELECT 1 FROM access.account_events WHERE identity_id = $1 AND kind = 'password-changed'", [person.id]);
+    expect(changes.rowCount).toBe(1);
+    server.clock.advance(MINUTE);
+    expect((await passwordStep(server, person.email, theirs)).status).toBe(422);
+    await challengeOf(await passwordStep(server, person.email, "lösenordet-som-personen-valde"));
+  });
+
+  it("a change whose check verified a password that the same session's change replaced since gets verification-failed, and changes nothing", async () => {
+    const { person, session } = await signedIn();
+    const racing = signInApp(pool.database, {
+      clock: server.clock,
+      passwords: passwordsWith(async () => {
+        expect((await profile.changePassword(server, session, { oldPassword: person.password, newPassword: "lösenordet-som-hann-före" })).status).toBe(204);
+      }),
+    });
+    const late = await profile.updateTwoStep(racing, session, { twoStep: "every_login", verification: { password: person.password } });
+    expect(await jsonOf(late, 422)).toMatchObject({ code: "verification-failed", pointer: "/verification" });
+    const twoStep = await superuser.query<{ two_step: string }>("SELECT two_step FROM access.identities WHERE id = $1", [person.id]);
+    expect(twoStep.rows).toEqual([{ two_step: "new_device_90_days" }]);
+    expect((await getAs(server, session, "/v1/session")).status).toBe(200);
   });
 
   it("leaves no token in an answer or a report, and no password in clear in the database", async () => {

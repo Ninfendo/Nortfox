@@ -93,6 +93,7 @@ describe("the shapes of slice 2c in the API description", () => {
       company: "none",
       personalOutput: [],
       secretOutput: [],
+      verifies: null,
     });
     expect(signIn?.parameters).toBeUndefined();
     expect(pathOf("/v1/test-person", "get")?.["x-nortfox"]).toMatchObject({ permission: "signed-in", scope: "profile", session: null, company: "none" });

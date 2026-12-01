@@ -11,6 +11,11 @@
 //   answer that issues each (test/oauth.ts), in that answer only; a
 //   session's token never is, since it comes only in a cookie. It also fails
 //   on any PKCE verifier that the test file kept (below), in any answer.
+//   Beside it, expectNoSecretsInAnswers fails on any password, recovery code
+//   or code of six digits that the test sent, was shown or was mailed, in an
+//   answer that does not need it or in what the reporter received: only
+//   createRecoveryCode's answer shows a recovery code, once, and no answer
+//   ever shows a password or a code (test/sign-in.ts gathers them).
 // - expectNoSecretsAtRest reads, as the cluster's superuser, every column of
 //   every table in ledger, audit and access, as text. It fails on any token,
 //   and on any password, TOTP secret, code or PKCE verifier that the test
@@ -147,6 +152,45 @@ export function expectNoTokensButChallenges(bodies: readonly string[], reports: 
   expectNoVerifiers(bodies);
   expectNoTokens(bodies.filter((body) => !isChallengeAnswer(body) && !issuing(body)));
   expectNoTokens(reports);
+}
+
+/** A recovery code as createRecoveryCode's answer shows it: 26 characters of base32 in groups of four. */
+export const RECOVERY_CODE_SHOWN = /[A-Z2-7]{4}(-[A-Z2-7]{4}){5}-[A-Z2-7]{2}/g;
+
+/** Whether a body is createRecoveryCode's answer: its one field, the code it shows once, and nothing else. */
+export function isRecoveryCodeAnswer(body: string): boolean {
+  const parsed = parsedBody(body);
+  return (
+    typeof parsed === "object" &&
+    parsed !== null &&
+    Object.keys(parsed).join() === "code" &&
+    new RegExp(`^${RECOVERY_CODE_SHOWN.source}$`).test(String((parsed as { code?: unknown }).code))
+  );
+}
+
+/** Whether a text, such as a report's message and stack, holds a password anywhere, in any letter case, or a code as six digits with no digit beside them. */
+function textHoldsSecret(text: string, secrets: SecretsInClear): boolean {
+  const folded = text.toLowerCase();
+  const passwords = (secrets.passwords ?? []).filter((password) => password !== "");
+  const codes = (secrets.codes ?? []).filter((code) => code !== "");
+  const holdsCode = (code: string): boolean => (/^[0-9]+$/.test(code) ? new RegExp(`(?<![0-9])${code}(?![0-9])`).test(text) : text.includes(code));
+  return passwords.some((password) => folded.includes(password.toLowerCase())) || codes.some(holdsCode);
+}
+
+/**
+ * Fails on a password, a recovery code or a code of the test, `secrets`,
+ * in an answer that does not need it or in what the reporter received: in an
+ * answer anywhere, a code as a whole JSON string; in a report anywhere, a
+ * code as its six digits. Only createRecoveryCode's answer shows a recovery
+ * code, once (isRecoveryCodeAnswer), and no answer ever shows a password or a
+ * code.
+ */
+export function expectNoSecretsInAnswers(bodies: readonly string[], reports: readonly unknown[], secrets: SecretsInClear): void {
+  const sought: SecretsInClear = { passwords: secrets.passwords ?? [], codes: (secrets.codes ?? []).filter((code) => code !== "") };
+  const inAnswers = bodies.filter((body) => !isRecoveryCodeAnswer(body) && holdsSecret(body, sought));
+  expect(inAnswers.length, "A password or a code reached an answer.").toBe(0);
+  const inReports = reports.map(textOf).filter((text) => textHoldsSecret(text, secrets));
+  expect(inReports.length, "A password or a code reached a report.").toBe(0);
 }
 
 /** What a test used in clear, which the database must never hold so. */

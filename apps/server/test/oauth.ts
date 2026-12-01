@@ -18,7 +18,7 @@ import { inTransaction } from "./database.ts";
 import { anonymously, later, tokenHash } from "./identities.ts";
 import type { Actor } from "./ledger.ts";
 import { expectNoTokensButChallenges, keepVerifier, parsedBody, tokensIn } from "./secrets.ts";
-import { TEST_ORIGIN, sendAsBrowser, signInApps, writeAs, type SignInApp } from "./sign-in.ts";
+import { TEST_ORIGIN, expectNoSecretsFromSignInApps, sendAsBrowser, signInApps, writeAs, type SignInApp } from "./sign-in.ts";
 
 /** A loopback redirect URI, where a native MCP client listens (RFC 8252). */
 export const REDIRECT_URI = "http://127.0.0.1:33418/callback";
@@ -699,11 +699,14 @@ export function mcpLogin(server: SignInApp, session: string, companyId: string, 
  * Fails on a token in an answer or a report of any sign-in app that the test
  * file made, but a login challenge where loginWithPassword gives it, and the
  * codes and tokens that the MCP login's answers give (issuesTokens), each in
- * that answer only.
+ * that answer only; and on a password, a recovery code or a code of the test
+ * file in an answer that does not need it or in a report
+ * (expectNoSecretsFromSignInApps).
  */
 export function expectNoTokensButIssuedFromSignInApps(): void {
   expect(signInApps().length, "The test file made no sign-in app.").toBeGreaterThan(0);
   for (const server of signInApps()) {
     expectNoTokensButIssued(server);
   }
+  expectNoSecretsFromSignInApps();
 }

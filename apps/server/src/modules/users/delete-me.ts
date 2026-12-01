@@ -8,6 +8,11 @@
 // of its own, before the call's transaction:
 //
 // 1. The password, counted as every verification is (verification.ts).
+//    Then one write as the person holds the identity, and reads that the
+//    call's session lives and the password is the person's still
+//    (holdVerified): a deletion whose session the person's own
+//    changePassword or resetPassword ended while the password was checked
+//    gets 401, and changes nothing.
 // 2. Every company first, before any change: a read as the person lists
 //    their live memberships, active and inactive, from the one membership
 //    function (liveForDeletion, modules/memberships/resolve.ts). For each
@@ -17,7 +22,10 @@
 // 3. Each company in turn, by its name: the company's turn of its
 //    administrators in this process (api/turns.ts), and then one write as
 //    the person in that company, entered from the live membership that the
-//    function gives in it, which leaves it (leaveForDeletion,
+//    function gives in it, which holds the identity and leaves the company
+//    only while the password is still the person's (holdPassword; a leave
+//    ends the sessions that chose its company, the call's own among them, so
+//    it reads no session), and then leaves it (leaveForDeletion,
 //    modules/memberships/members.ts): the membership is left, its sessions
 //    end, its work contacts are erased, and the person's API tokens and
 //    consents there are revoked, which the database writes in that company's
@@ -30,8 +38,10 @@
 //    identity stays, so a retry finishes once the company has another system
 //    administrator.
 //
-// Then the call's transaction deletes the identity, with one update of the
-// person's own row: the status deleted, and no e-mail, personnummer or
+// Then the call's transaction holds the identity's row, FOR UPDATE, as the
+// deletion's update does, goes on only while the password is still the
+// person's, and deletes the identity, with one update of the person's own
+// row: the status deleted, and no e-mail, personnummer or
 // mobile number. The database refuses it with identity-has-memberships when
 // a membership came since step 3, such as an invitation that the person
 // accepted at the same time. Its trigger erases the rest of the login and
@@ -48,7 +58,7 @@ import { credentialEnded, handlePerson, ok, type Answer, type CheckCall } from "
 import { commit, rollBack, type Ending, type PersonQueryable, type PersonSettings } from "../../db/database.ts";
 import { ADMINISTRATORS_TURN, lastAdministrator, leaveForDeletion, otherAdministratorNow } from "../memberships/members.ts";
 import { liveForDeletion, type LiveMembership } from "../memberships/resolve.ts";
-import { checkPassword } from "./verification.ts";
+import { checkPassword, holdPassword, holdVerified, passwordUnchanged, type PasswordChecked } from "./verification.ts";
 
 /** The deletion's transactions: the person as the actor, in no company at first. */
 function personOf(context: RequestContext): PersonSettings {
@@ -89,13 +99,18 @@ async function lastAdministratorOfAny(call: CheckCall, companies: readonly LiveM
   return undefined;
 }
 
-/** Leaves each of `companies`, one write in each, in the company's turn: the refusal of the first leave that is refused. */
-async function leaveEach(call: CheckCall, companies: readonly LiveMembership[]): Promise<Answer<never> | undefined> {
+/**
+ * Leaves each of `companies`, one write in each, in the company's turn: the
+ * refusal of the first leave that is refused. Each write holds the person's
+ * identity first, and leaves only while `password` is still the person's
+ * (holdPassword).
+ */
+async function leaveEach(call: CheckCall, companies: readonly LiveMembership[], password: PasswordChecked): Promise<Answer<never> | undefined> {
   for (const company of companies) {
     const release = await call.turns.take(company.companyId, ADMINISTRATORS_TURN.shared);
     try {
       const refusal = await inLiveMembership<Answer<never> | undefined>(call, "write", company.companyId, undefined, async (tx, live) => {
-        const refused = await leaveForDeletion(tx, live);
+        const refused = (await holdPassword(tx, call.context, password)) ?? (await leaveForDeletion(tx, live));
         return refused === undefined ? commit(undefined) : rollBack(refused);
       });
       if (refusal !== undefined) {
@@ -108,24 +123,42 @@ async function leaveEach(call: CheckCall, companies: readonly LiveMembership[]):
   return undefined;
 }
 
-/** The check of a deletion: the password, then every company, then the leaves. */
-async function checked(call: CheckCall, password: string): Promise<Answer<undefined>> {
+/** The session and the password, read while a transaction of the person's holds the identity (holdVerified): the refusal, or undefined. */
+function stillVerifiedNow(call: CheckCall, password: PasswordChecked): Promise<Answer<never> | undefined> {
+  return call.database.person("write", personOf(call.context), async (tx) => {
+    const refusal = await holdVerified(tx, call.context, password);
+    return refusal === undefined ? commit(undefined) : rollBack(refusal);
+  });
+}
+
+/** The check of a deletion: the password, then every company, then the leaves. It gives the password it verified. */
+async function checked(call: CheckCall, password: string): Promise<Answer<PasswordChecked>> {
   const verified = await checkPassword(call, password, "/verification");
   if (!verified.ok) {
     return verified;
   }
+  const ended = await stillVerifiedNow(call, verified.output);
+  if (ended !== undefined) {
+    return ended;
+  }
   const companies = await call.database.person("read", personOf(call.context), async (tx) => commit(await liveForDeletion(tx)));
-  return (await lastAdministratorOfAny(call, companies)) ?? (await leaveEach(call, companies)) ?? ok(undefined);
+  return (await lastAdministratorOfAny(call, companies)) ?? (await leaveEach(call, companies, verified.output)) ?? verified;
 }
 
-export const deleteMeHandler = handlePerson(
+export const deleteMeHandler = handlePerson<typeof deleteMe, PasswordChecked>(
   deleteMe,
-  async ({ context, tx }) => {
-    const deleted = await tx.query(
-      "UPDATE access.identities SET status = 'deleted', email = NULL, personal_identity_number = NULL, mobile = NULL WHERE id = $1 AND status = 'active'",
-      [context.personId],
-    );
-    return deleted.rowCount === 1 ? ok({}) : credentialEnded();
+  async ({ context, tx, checked: password }) => {
+    // The deletion's own lock on the row first, then the password read after it. The leaves may have ended the call's session.
+    const held = await tx.query("SELECT 1 FROM access.identities WHERE id = $1 AND status = 'active' FOR UPDATE", [context.personId]);
+    if (held.rows.length === 0) {
+      return credentialEnded();
+    }
+    const refusal = await passwordUnchanged(tx, password);
+    if (refusal !== undefined) {
+      return refusal;
+    }
+    await tx.query("UPDATE access.identities SET status = 'deleted', email = NULL, personal_identity_number = NULL, mobile = NULL WHERE id = $1", [context.personId]);
+    return ok({});
   },
   { check: (call, { body }) => checked(call, body.verification.password) },
 );
