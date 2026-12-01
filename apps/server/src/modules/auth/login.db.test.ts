@@ -81,7 +81,7 @@ describe("the password sign-in", () => {
   }
 
   it("keeps a stored password as an Argon2id hash with the pinned parameters, and signs in with it", async () => {
-    // The production cost, as main.ts gives the server: this test pins it.
+    // The production cost, PasswordHasher's default: the hash below pins its parameters. server-options.test.ts pins that the server gets it.
     const production = signInApp(pool.database, { passwords: new PasswordHasher() });
     const link = await createSetupLink(pool.database, TEST_ORIGIN, production.clock.now());
     const made = await postAsBrowser(production, new URL(link.url).pathname, FIRST);
