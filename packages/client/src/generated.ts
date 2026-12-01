@@ -1410,7 +1410,7 @@ export interface Operations {
   /**
    * Send a new invitation
    *
-   * Skicka en ny inbjudan: sends an invited member a new invitation, to the name and the e-mail address of their latest one. The mail holds a link that works once, for 14 days, and stops the link of the member's earlier invitation. With no mail set up for the install, the call gets 422 mail-not-configured, and nothing changes. A member who is not invited gets 422 user-not-invited.
+   * Skicka en ny inbjudan: sends an invited member a new invitation, to the name of their latest one, and to the work e-mail address that updateUser gave them, or else to the address of their latest one. The mail holds a link that works once, for 14 days, and stops the link of the member's earlier invitation. With no mail set up for the install, the call gets 422 mail-not-configured, and nothing changes. A member who is not invited gets 422 user-not-invited.
    *
    * `POST /v1/users/{memberId}/invitation`
    *

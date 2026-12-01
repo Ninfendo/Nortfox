@@ -283,7 +283,7 @@ export const resendInvitation = defineOperation({
   tags: ["users"],
   summary: "Send a new invitation",
   description:
-    "Skicka en ny inbjudan: sends an invited member a new invitation, to the name and the e-mail address of their latest one. " +
+    "Skicka en ny inbjudan: sends an invited member a new invitation, to the name of their latest one, and to the work e-mail address that updateUser gave them, or else to the address of their latest one. " +
     `${SENDS} A member who is not invited gets 422 user-not-invited.`,
   params: MemberPath,
   output: NoBody,

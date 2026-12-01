@@ -15,8 +15,11 @@
 //   waits for it in this process before it asks the pool for a connection,
 //   so no other company's request waits for it either.
 // - resendInvitation, "Skicka en ny inbjudan": a new invitation of an
-//   invited member, to their latest one's name and address. The database
-//   stops the old one and its link.
+//   invited member, to their latest one's name, and to the work e-mail that
+//   updateUser gave them, or else to their latest one's address, as the
+//   established system sends it to the user's one e-mail field. So a
+//   corrected address reaches the mail, and the acceptance keeps it. The
+//   database stops the old one and its link.
 // - disconnectUserIdentity: the member's identity no longer reaches the
 //   company, and a new invitation goes to the person's name and the member's
 //   work e-mail, which a new or an existing identity may accept. The member
@@ -41,7 +44,7 @@ import { handleData, ok, refused, type RuleRefusal } from "../../api/operation.t
 import type { Queryable } from "../../db/database.ts";
 import { MAIL_NOT_CONFIGURED, type InstallMail } from "../../mail/mailer.ts";
 import { invitationLink, invitationMail } from "../../mail/texts.ts";
-import { INVITATIONS_TURN, addInvitation, addInvitedMember, addressInCompany, latestInvitation, takeInvitationsTurn, type InvitationTo } from "../memberships/invitations.ts";
+import { INVITATIONS_TURN, addInvitation, addInvitedMember, addressInCompany, resentTo, takeInvitationsTurn, type InvitationTo } from "../memberships/invitations.ts";
 import { ADMINISTRATORS_TURN, disconnectMember, hasOtherAdministrator, heldMemberNow, holdMember, invitedAgain, lastAdministrator, takesAdministrator } from "../memberships/members.ts";
 import { userNotFound } from "./users.ts";
 
@@ -105,11 +108,11 @@ export const resendInvitationHandler = handleData(resendInvitation, async ({ con
   if (member === undefined) {
     return userNotFound();
   }
-  const latest = member.status === "invited" ? await latestInvitation(tx, member.id) : undefined;
-  if (latest === undefined) {
+  const to = member.status === "invited" ? await resentTo(tx, member.id) : undefined;
+  if (to === undefined) {
     return refused(NOT_INVITED);
   }
-  await sendInvitation(tx, mail, context.company.companyId, member.id, latest, now());
+  await sendInvitation(tx, mail, context.company.companyId, member.id, to, now());
   return ok({});
 });
 

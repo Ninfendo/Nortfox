@@ -68,9 +68,20 @@ export async function addressInCompany(tx: Queryable, email: string): Promise<bo
   return found.rows.length > 0;
 }
 
-/** The name and the address of a member's latest invitation, or undefined when the member has none. */
-export async function latestInvitation(tx: Queryable, membershipId: string): Promise<InvitationTo | undefined> {
-  const found = await tx.query<InvitationTo>("SELECT name, email FROM access.invitations WHERE membership_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1", [membershipId]);
+/**
+ * Whom a resend invites an invited member: the name of their latest
+ * invitation, and the work e-mail address that updateUser gave them, or else
+ * the address of their latest invitation. So a corrected address reaches the
+ * new invitation, as it does a disconnect's, and the acceptance keeps it as
+ * the work e-mail. Undefined when the member has no invitation.
+ */
+export async function resentTo(tx: Queryable, membershipId: string): Promise<InvitationTo | undefined> {
+  const found = await tx.query<InvitationTo>(
+    `SELECT i.name, COALESCE(c.work_email, i.email) AS email FROM access.invitations AS i
+     LEFT JOIN access.membership_contacts AS c ON c.contact_company_id = i.company_id AND c.membership_id = i.membership_id
+     WHERE i.membership_id = $1 ORDER BY i.created_at DESC, i.id DESC LIMIT 1`,
+    [membershipId],
+  );
   return found.rows[0];
 }
 
