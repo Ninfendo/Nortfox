@@ -84,6 +84,7 @@ const CODES = {
   internal: "internal-error",
   origin: "origin-not-allowed",
   attempts: "too-many-attempts",
+  requests: "too-many-requests",
   busy: "server-busy",
 } as const satisfies Record<string, ProblemCode>;
 
@@ -150,6 +151,22 @@ export function problemOf(refusal: Refusal): ProblemAnswer {
         retryAfter(refusal.retryAfterSeconds),
       );
   }
+}
+
+/** Problem details as an HTTP answer. */
+export function problemResponse(answer: ProblemAnswer): Response {
+  return new Response(JSON.stringify(answer.body), { status: answer.status, headers: answer.headers });
+}
+
+/** The answer to a request over the limit of its address (rate-limit.ts). */
+export function tooManyRequests(retryAfterSeconds: number): ProblemAnswer {
+  return answer(
+    429,
+    CODES.requests,
+    "Too many requests from this address. Wait the seconds that Retry-After gives before the next one.",
+    {},
+    retryAfter(retryAfterSeconds),
+  );
 }
 
 /** The answer to a body that is not JSON, or not in UTF-8. */

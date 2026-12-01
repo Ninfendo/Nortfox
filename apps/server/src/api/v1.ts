@@ -4,11 +4,14 @@
 // reader and writer. Each operation's route is a chain that checks the
 // caller before it reads anything:
 //
-// 1. the cross-site check (auth/origin.ts), from the headers alone: a write
-//    with the session cookie and no bearer token needs the install's own
-//    Origin, and an operation that runs before sign-in refuses any other
-//    Origin. A refusal is 403 origin-not-allowed, before the resolver reads
-//    the cookie.
+// 1. for an operation that runs before sign-in, the limit of the request's
+//    address (rate-limit.ts): 429 too-many-requests when its bucket is
+//    empty, before anything else of the request is read. Then the
+//    cross-site check (auth/origin.ts), from the headers alone: a write with
+//    the session cookie and no bearer token needs the install's own Origin,
+//    and an operation that runs before sign-in refuses any other Origin. A
+//    refusal is 403 origin-not-allowed, before the resolver reads the
+//    cookie.
 // 2. authorize: the resolver reads the credential from the request's headers,
 //    and the runner's authorize answers 401 (with the operation's challenge) or
 //    403 at once. No query parameter and no byte of the body is read first.
@@ -52,9 +55,9 @@
 // quoted form or bare. The surface passes it to the runner for every write,
 // so a write without one is 400 (idempotency.ts).
 
-import { isIPv4 } from "node:net";
 import {
   IDEMPOTENCY_KEY_HEADER,
+  NONE,
   PUBLIC,
   bearerChallenge,
   bodySchema,
@@ -83,9 +86,11 @@ import {
   methodNotAllowed,
   payloadTooLarge,
   problemOf,
+  problemResponse,
   unsupportedMediaType,
   type ProblemAnswer,
 } from "./problem.ts";
+import { clientAddress, type AddressLimit } from "./rate-limit.ts";
 
 /** What a /v1 request carries from one step of its chain to the next. */
 export interface V1Env {
@@ -100,6 +105,10 @@ export interface V1Deps extends RunnerDeps {
   readonly report: (error: unknown) => void;
   /** Where each call's work for after its answer goes. */
   readonly afterAnswer: AfterAnswerQueue;
+  /** Whether a proxy that adds X-Forwarded-For stands in front of the server (NORTFOX_TRUST_PROXY). */
+  readonly trustProxy: boolean;
+  /** The limit of each address, which the operations that run before sign-in check first (rate-limit.ts). */
+  readonly limit: AddressLimit;
 }
 
 /** The kind of each query parameter an operation declares: a number is read from its text. */
@@ -173,11 +182,6 @@ export async function readBody(request: Request): Promise<BodyRead> {
   }
 }
 
-/** Problem details as an HTTP answer. */
-export function problemResponse(answer: ProblemAnswer): Response {
-  return new Response(JSON.stringify(answer.body), { status: answer.status, headers: answer.headers });
-}
-
 /**
  * A success as /v1 answers it: plain UTF-8 JSON, no body for 202 and 204,
  * and Location with the JSON for 303. Each cookie effect is a Set-Cookie
@@ -200,28 +204,20 @@ function successResponse(outcome: Extract<Outcome, { readonly ok: true }>): Resp
   return new Response(JSON.stringify(output), { status, headers });
 }
 
-/** The prefix of an IPv4 address in the IPv4-mapped IPv6 form (RFC 4291, 2.5.5.2), in any letter case. */
-const IPV4_MAPPED = /^::ffff:/i;
-
 /**
- * The address a request came from, when the server runs on Node; none
- * through app.request, as in most tests. The server listens on IPv6 and
- * IPv4 at once, so the socket gives an IPv4 client's address in the
- * IPv4-mapped form, ::ffff:a.b.c.d. That address is given as IPv4, a.b.c.d,
- * as the client has it. Any other address is given as the socket gives it.
+ * What /v1 knows of a request besides its input: its Origin, its address
+ * and its device cookie. The address is the socket's, when the server runs
+ * on Node, or the proxy's hop of X-Forwarded-For with NORTFOX_TRUST_PROXY
+ * (rate-limit.ts); none through app.request, as in most tests. The server
+ * listens on IPv6 and IPv4 at once, so the socket gives an IPv4 client's
+ * address in the IPv4-mapped form, ::ffff:a.b.c.d. That address is given as
+ * IPv4, a.b.c.d, as the client has it. Any other address is given as it
+ * came.
  */
-function ipAddressOf(env: unknown): string | undefined {
-  const bindings = env as { readonly incoming?: { readonly socket: { readonly remoteAddress?: string } } } | undefined;
-  const address = bindings?.incoming?.socket.remoteAddress;
-  const mapped = address?.replace(IPV4_MAPPED, "");
-  return mapped !== undefined && mapped !== address && isIPv4(mapped) ? mapped : address;
-}
-
-/** What /v1 knows of a request besides its input: its Origin, its address and its device cookie. */
-function factsOf(c: Context<V1Env>): RequestFacts {
+function factsOf(c: Context<V1Env>, trustProxy: boolean): RequestFacts {
   const { headers } = c.req.raw;
   const origin = headers.get("origin");
-  const ipAddress = ipAddressOf(c.env);
+  const ipAddress = clientAddress(headers, c.env, trustProxy);
   const device = readCookie(headers, DEVICE_COOKIE);
   return {
     ...(origin === null ? {} : { origin }),
@@ -256,14 +252,20 @@ export function refusalAnswer(operation: Operation, refusal: Refusal, headers: H
 }
 
 /**
- * The chain's first step: whether another site may have started the request,
- * then who acts, and whether they may call the operation. Nothing of the
- * request but its headers is read. A public operation reads nothing of
- * anyone's, so neither check touches it.
+ * The chain's first step: for an operation that runs before sign-in, the
+ * limit of the request's address; then whether another site may have
+ * started the request, then who acts, and whether they may call the
+ * operation. Nothing of the request but its headers is read. A public
+ * operation reads nothing of anyone's, so neither check touches it.
  */
 function authorizeRequest(operation: Operation, deps: V1Deps): MiddlewareHandler<V1Env> {
   const isPublic = operation["x-nortfox"].permission === PUBLIC;
+  const limited = operation["x-nortfox"].permission === NONE;
   return async (c, next) => {
+    const over = limited ? deps.limit(c.req.raw, c.env) : undefined;
+    if (over !== undefined) {
+      return problemResponse(over);
+    }
     if (!isPublic && crossSiteRefused(operation, c.req.raw, deps.allowedOrigins)) {
       return problemResponse(crossSiteRequest());
     }
@@ -303,7 +305,7 @@ function serve(handler: Handler, fields: QueryFields, deps: V1Deps): RouteHandle
       let outcome: Outcome;
       try {
         const input = { params, query: query.values, body, problems: query.problems };
-        outcome = await runOperation(handler, { context, input, idempotency, request: factsOf(c), later: batch.later }, deps);
+        outcome = await runOperation(handler, { context, input, idempotency, request: factsOf(c, deps.trustProxy), later: batch.later }, deps);
       } catch (error) {
         deps.report(error);
         return problemResponse(internalError());

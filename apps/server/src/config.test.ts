@@ -147,3 +147,21 @@ describe("the server does not start", () => {
     expect(failure(ENV, `7\n${SECRET}\n\n`)).toBe(`The install secret's file ${FILE} must hold two lines: the key id, and the secret.`);
   });
 });
+
+describe("NORTFOX_TRUST_PROXY", () => {
+  const config = (value: string | undefined): boolean => serverConfig({ ...ENV, NORTFOX_TRUST_PROXY: value }, files(`7\n${SECRET}\n`)).trustProxy;
+
+  it("says that a proxy, such as Caddy, stands in front of the server with 1", () => {
+    expect(config("1")).toBe(true);
+  });
+
+  it.each([undefined, "", "0"])("says that none does when it is %j", (value) => {
+    expect(config(value)).toBe(false);
+  });
+
+  it.each(["true", "yes", "2", " 1", "1 "])("stops the start with any other value, such as %j", (value) => {
+    expect(failure({ ...ENV, NORTFOX_TRUST_PROXY: value }, `7\n${SECRET}\n`)).toBe(
+      `NORTFOX_TRUST_PROXY must be 1 when a proxy that adds X-Forwarded-For, such as the stack's Caddy, stands in front of the server, and 0 or unset when none does; "${value}" is neither.`,
+    );
+  });
+});

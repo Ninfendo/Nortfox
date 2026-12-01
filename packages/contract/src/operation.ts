@@ -255,7 +255,7 @@ const REFUSALS = {
   413: "The body is larger than 1 MiB.",
   415: "The body is not application/json.",
   422: "A rule refused the request, or a write's idempotency key belongs to another request.",
-  429: "Too many attempts: wait the seconds that Retry-After gives before the next one.",
+  429: "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
   500: "The server failed. The answer holds no detail of the error.",
   503: "The server checks as many passwords as it can at once: send the request again after the seconds that Retry-After gives.",
 } as const;

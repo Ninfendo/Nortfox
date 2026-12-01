@@ -145,6 +145,7 @@ export const PROBLEM_CODES = {
   "personal-identity-number-taken": 422,
   "api-token-not-found": 422,
   "too-many-attempts": 429,
+  "too-many-requests": 429,
   "internal-error": 500,
   "server-busy": 503,
   ...(Object.fromEntries(LEDGER_RULES.map((code) => [code, 422])) as Record<(typeof LEDGER_RULES)[number], 422>),

@@ -8,7 +8,7 @@
 // that person. A failed sign-in's actor is the identity whose identifier was
 // tried (choice 7), so its entry is found under that person.
 //
-// The kinds part 1 writes, each with its details in camelCase:
+// The kinds the server writes, each with its details in camelCase:
 //
 // - sign-in: method (password-email or password-personnummer), secondStep
 //   (totp or known-device, when the sign-in got that far), application (web
@@ -19,6 +19,9 @@
 //   again. The first lock of a window writes it once.
 // - logout.
 // - company-created: companyId and name, when the person makes a company.
+// - refresh-token-reused: the MCP client's clientId and clientName, and
+//   ipAddress when the server knows it. A refresh token came back after its
+//   use, and its grant family was revoked (modules/oauth/token.ts).
 //
 // The entries of a failure are written after the answer (after-answer.ts),
 // so the time of the answer tells nothing of whether the identifier named an
@@ -32,7 +35,7 @@ import type { SignInMethod } from "../../api/context.ts";
 import { commit, type Channel, type Database, type Queryable } from "../../db/database.ts";
 import { addFailedSignInEntries } from "../audit/entries.ts";
 
-export type AccountEventKind = "sign-in" | "sign-in-locked" | "logout" | "company-created";
+export type AccountEventKind = "sign-in" | "sign-in-locked" | "logout" | "company-created" | "refresh-token-reused";
 
 export type AccountEventDetails = Readonly<Record<string, string>>;
 

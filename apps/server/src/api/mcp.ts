@@ -73,8 +73,8 @@ import {
 import type { Hono } from "hono";
 import type { Principal, RequestContext } from "./context.ts";
 import { authorize, runOperation, type Handler, type Outcome, type Refusal } from "./operation.ts";
-import { browserOnly, internalError, originNotAllowed, problemOf } from "./problem.ts";
-import { BODY_LIMIT, problemResponse, type V1Deps, type V1Env } from "./v1.ts";
+import { browserOnly, internalError, originNotAllowed, problemOf, problemResponse } from "./problem.ts";
+import { BODY_LIMIT, type V1Deps, type V1Env } from "./v1.ts";
 
 /** Where the app serves MCP. */
 export const MCP_PATH = "/mcp";

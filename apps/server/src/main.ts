@@ -46,6 +46,8 @@ async function start(database: Database, config: ReturnType<typeof serverConfig>
     cursorKey: randomBytes(32),
     installKey: config.installKey,
     allowedOrigins: [config.publicOrigin],
+    publicOrigin: config.publicOrigin,
+    trustProxy: config.trustProxy,
     passwordHasher: new PasswordHasher(),
     now: systemClock,
     report: reportSafely,

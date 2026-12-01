@@ -1712,7 +1712,7 @@
             }
           },
           "429": {
-            "description": "Too many attempts: wait the seconds that Retry-After gives before the next one.",
+            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
             "headers": {
               "Retry-After": {
                 "description": "The whole seconds to wait before the next attempt.",
@@ -1872,7 +1872,7 @@
             }
           },
           "429": {
-            "description": "Too many attempts: wait the seconds that Retry-After gives before the next one.",
+            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
             "headers": {
               "Retry-After": {
                 "description": "The whole seconds to wait before the next attempt.",
@@ -2022,7 +2022,7 @@
             }
           },
           "429": {
-            "description": "Too many attempts: wait the seconds that Retry-After gives before the next one.",
+            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
             "headers": {
               "Retry-After": {
                 "description": "The whole seconds to wait before the next attempt.",
@@ -5227,7 +5227,7 @@
             }
           },
           "429": {
-            "description": "Too many attempts: wait the seconds that Retry-After gives before the next one.",
+            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
             "headers": {
               "Retry-After": {
                 "description": "The whole seconds to wait before the next attempt.",
@@ -5411,7 +5411,7 @@
             }
           },
           "429": {
-            "description": "Too many attempts: wait the seconds that Retry-After gives before the next one.",
+            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
             "headers": {
               "Retry-After": {
                 "description": "The whole seconds to wait before the next attempt.",

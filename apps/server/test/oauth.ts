@@ -11,9 +11,11 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import type { Client } from "pg";
+import { newToken, tokenHash as hashOf } from "../src/auth/tokens.ts";
 import { inTransaction } from "./database.ts";
 import { anonymously, later, tokenHash } from "./identities.ts";
 import type { Actor } from "./ledger.ts";
+import { TEST_ORIGIN, type SignInApp } from "./sign-in.ts";
 
 /** A loopback redirect URI, where a native MCP client listens (RFC 8252). */
 export const REDIRECT_URI = "http://127.0.0.1:33418/callback";
@@ -296,4 +298,227 @@ export async function logIn(app: Client, approver: Approver, options: { readonly
   const approval = await approve(app, approver, request);
   const tokens = await redeemCode(app, approval.code, { clientId: client.clientId, challenge: request.challenge });
   return { client, request, approval, tokens };
+}
+
+// The endpoints of the login over HTTP (modules/oauth), as an MCP client and
+// its person's browser call them. The approval is the database's, as the
+// approve step of the authorization step will make it (approveOpened).
+
+/** What a test sends to the registration endpoint by default: a loopback redirect URI, a name, and both grant types. */
+export const CLIENT_METADATA = {
+  redirect_uris: [REDIRECT_URI],
+  client_name: "Testklienten",
+  grant_types: ["authorization_code", "refresh_token"],
+  response_types: ["code"],
+  token_endpoint_auth_method: "none",
+} as const;
+
+/** Posts JSON to the registration endpoint. */
+export function postRegistration(server: SignInApp, body: unknown, headers: Record<string, string> = {}): Promise<Response> {
+  return server.send("/v1/oauth/register", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+}
+
+/** Registers a client through the registration endpoint, and gives its client id. */
+export async function registerOverHttp(server: SignInApp, metadata: Readonly<Record<string, unknown>> = {}): Promise<string> {
+  const response = await postRegistration(server, { ...CLIENT_METADATA, ...metadata });
+  const body = (await response.json()) as { client_id?: unknown };
+  if (response.status !== 201 || typeof body.client_id !== "string") {
+    throw new Error(`The registration answered ${String(response.status)}: ${JSON.stringify(body)}`);
+  }
+  return body.client_id;
+}
+
+/** The query of an authorization request: the client, a challenge of `verifier`, and a state; `extra` adds, and an empty value takes a parameter out. */
+export function authorizationQuery(clientId: string, verifier: string, extra: Readonly<Record<string, string>> = {}): string {
+  const query = new URLSearchParams({
+    client_id: clientId,
+    redirect_uri: REDIRECT_URI,
+    response_type: "code",
+    code_challenge: challengeOf(verifier),
+    code_challenge_method: "S256",
+    state: "made-up-state",
+    scope: "companyinformation profile",
+    resource: `${TEST_ORIGIN}/mcp`,
+  });
+  for (const [name, value] of Object.entries(extra)) {
+    if (value === "") {
+      query.delete(name);
+    } else {
+      query.set(name, value);
+    }
+  }
+  return query.toString();
+}
+
+/** Sends a browser to the authorization endpoint with a query. */
+export function getAuthorize(server: SignInApp, query: string): Promise<Response> {
+  return server.send(`/v1/oauth/authorize?${query}`, { method: "GET" });
+}
+
+/** What the authorization endpoint gave the browser for a good request: the request's token, from Location, and the login cookie's token. */
+export interface OpenedOverHttp {
+  readonly request: string;
+  readonly binding: string;
+}
+
+/** The request's token and the login cookie of an answer of the authorization endpoint, after checking that it sends the browser to the web app's page. */
+export function openedOf(response: Response): OpenedOverHttp {
+  const location = response.headers.get("location") ?? "";
+  const request = /^https:\/\/nortfox\.example\/oauth\/authorize\?request=(nfq_[A-Za-z0-9_-]{43})$/.exec(location)?.[1];
+  const binding = /^__Host-nortfox-login=(nfl_[A-Za-z0-9_-]{43});/.exec(response.headers.get("set-cookie") ?? "")?.[1];
+  if (response.status !== 303 || request === undefined || binding === undefined) {
+    throw new Error(`The authorization endpoint answered ${String(response.status)} to ${location}, not the web app's page with a login cookie.`);
+  }
+  return { request, binding };
+}
+
+/** Opens an authorization request of `clientId` through the authorization endpoint, with a challenge of `verifier`. */
+export async function authorizeOverHttp(server: SignInApp, clientId: string, verifier: string, extra: Readonly<Record<string, string>> = {}): Promise<OpenedOverHttp> {
+  return openedOf(await getAuthorize(server, authorizationQuery(clientId, verifier, extra)));
+}
+
+/** A code in clear, as the approve step gives it to the client, and the consent it was issued for. */
+export interface ApprovedOverHttp {
+  readonly code: string;
+  readonly consent: ConsentRow;
+}
+
+/**
+ * Approves a request that the authorization endpoint opened, in one
+ * transaction of the company as the person, as the approve step will (part
+ * 5, step 3): uses the request with its token and its login cookie, gives
+ * the consent with the scopes asked or `scopes`, and issues a code for it,
+ * which lasts 10 minutes from `at`.
+ */
+export async function approveOpened(app: Client, approver: Approver, opened: OpenedOverHttp, at: Date, scopes?: readonly string[]): Promise<ApprovedOverHttp> {
+  const code = newToken("oauthCode");
+  return inTransaction(app, { company: approver.company, ...approver.who, channel: "rest" }, async () => {
+    const used = await app.query<{ request_id: string; oauth_client_id: string; scopes: string[] }>(
+      "SELECT request_id, oauth_client_id, scopes FROM access.use_oauth_request($1, $2, $3)",
+      [hashOf(opened.request), hashOf(opened.binding), at],
+    );
+    const [found] = used.rows;
+    if (found === undefined) {
+      throw new Error("The request was not used.");
+    }
+    const given = await app.query<ConsentRow>(INSERT_CONSENT, [approver.company, approver.membership, found.oauth_client_id, scopes ?? found.scopes]);
+    const consent = given.rows[0];
+    if (consent === undefined) {
+      throw new Error("The consent was not given.");
+    }
+    const issued = await app.query<{ id: string | null }>("SELECT access.issue_oauth_code($1, $2, $3, $4, $5) AS id", [
+      hashOf(code),
+      found.request_id,
+      consent.id,
+      at,
+      later(at, LIFETIMES.code),
+    ]);
+    if ((issued.rows[0]?.id ?? null) === null) {
+      throw new Error("The code was not issued.");
+    }
+    return { code, consent };
+  });
+}
+
+/** Posts a form to an endpoint of the login, as an MCP client does. */
+export function postForm(server: SignInApp, path: string, form: Readonly<Record<string, string>>, headers: Record<string, string> = {}): Promise<Response> {
+  return server.send(path, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", ...headers }, body: new URLSearchParams(form).toString() });
+}
+
+/** The token endpoint's answer to a good grant (RFC 6749, 5.1). */
+export interface TokenAnswer {
+  readonly access_token: string;
+  readonly token_type: string;
+  readonly expires_in: number;
+  readonly refresh_token?: string;
+  readonly scope: string;
+}
+
+/** An OAuth error's answer (RFC 6749, 5.2). */
+export interface OAuthErrorBody {
+  readonly error: string;
+  readonly error_description: string;
+}
+
+/** Exchanges a code at the token endpoint, as the client of `clientId` with `verifier`; `extra` adds or changes parameters. */
+export function exchangeCode(server: SignInApp, clientId: string, code: string, verifier: string, extra: Readonly<Record<string, string>> = {}): Promise<Response> {
+  return postForm(server, "/v1/oauth/token", { grant_type: "authorization_code", code, redirect_uri: REDIRECT_URI, client_id: clientId, code_verifier: verifier, ...extra });
+}
+
+/** Refreshes at the token endpoint, as the client of `clientId`; `extra` adds parameters, such as scope. */
+export function refresh(server: SignInApp, clientId: string, refreshToken: string, extra: Readonly<Record<string, string>> = {}): Promise<Response> {
+  return postForm(server, "/v1/oauth/token", { grant_type: "refresh_token", refresh_token: refreshToken, client_id: clientId, ...extra });
+}
+
+/** The tokens of a good answer of the token endpoint, after checking its status. */
+export async function tokensOf(response: Response): Promise<TokenAnswer> {
+  const body = (await response.json()) as TokenAnswer;
+  if (response.status !== 200) {
+    throw new Error(`The token endpoint answered ${String(response.status)}: ${JSON.stringify(body)}`);
+  }
+  return body;
+}
+
+/** The OAuth error of an answer, after checking its status. */
+export async function oauthErrorOf(response: Response, status = 400): Promise<OAuthErrorBody> {
+  const body = (await response.json()) as OAuthErrorBody;
+  if (response.status !== status) {
+    throw new Error(`The endpoint answered ${String(response.status)}, not ${String(status)}: ${JSON.stringify(body)}`);
+  }
+  return body;
+}
+
+/** A whole login over HTTP: the client, its verifier, its consent and its first tokens. */
+export interface HttpLogin {
+  readonly clientId: string;
+  readonly verifier: string;
+  readonly consent: ConsentRow;
+  readonly tokens: TokenAnswer;
+}
+
+/** Registers a client (unless one is given), opens a request through the authorization endpoint, approves it as `approver` and exchanges its code, at the server's time. */
+export async function logInOverHttp(
+  server: SignInApp,
+  app: Client,
+  approver: Approver,
+  options: { readonly clientId?: string; readonly extra?: Readonly<Record<string, string>> } = {},
+): Promise<HttpLogin> {
+  const clientId = options.clientId ?? (await registerOverHttp(server));
+  const verifier = someVerifier();
+  const opened = await authorizeOverHttp(server, clientId, verifier, options.extra);
+  const { code, consent } = await approveOpened(app, approver, opened, server.clock.now());
+  const tokens = await tokensOf(await exchangeCode(server, clientId, code, verifier));
+  return { clientId, verifier, consent, tokens };
+}
+
+/** A row of access.oauth_access_token_by_token: the live access token that the resolver of /mcp reads. */
+export interface LiveAccessToken {
+  readonly token_id: string;
+  readonly identity_id: string;
+  readonly consent_id: string;
+  readonly client_id: string;
+  readonly scopes: string[];
+}
+
+/** The live access token of `token` at `at`, as the resolver of /mcp reads it (part 5, step 4), or undefined when it is refused. */
+export async function liveAccessToken(app: Client, token: string, at: Date): Promise<LiveAccessToken | undefined> {
+  const [row] = await anonymously<LiveAccessToken>(app, "SELECT token_id, identity_id, consent_id, client_id, scopes FROM access.oauth_access_token_by_token($1, $2)", [
+    hashOf(token),
+    at,
+  ]);
+  return row;
+}
+
+/** Every token of the token endpoint's good answers that `server` gave: the only tokens its answers may hold. */
+export function issuedTokens(server: SignInApp): string[] {
+  return server.bodies.flatMap((body) => {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(body);
+    } catch {
+      return [];
+    }
+    const { access_token: access, refresh_token: refreshed } = (parsed ?? {}) as Partial<TokenAnswer>;
+    return [access, refreshed].filter((token): token is string => typeof token === "string");
+  });
 }

@@ -19,6 +19,11 @@
 // - NORTFOX_SMTP_URL, NORTFOX_SMTP_PASSWORD_FILE and NORTFOX_MAIL_FROM: the
 //   install's mail (mail/smtp.ts). With none of them set, the install has no
 //   mailer, and the operations that send a mail refuse.
+// - NORTFOX_TRUST_PROXY: 1 when a proxy that adds X-Forwarded-For, such as
+//   the stack's Caddy, stands in front of the server, so the server reads a
+//   request's address from the proxy's hop of that header
+//   (api/rate-limit.ts); 0 or unset when none does. A client that reaches
+//   the server itself could write that header as it likes.
 
 import { readFileSync } from "node:fs";
 import { INSTALL_SECRET_MIN_BYTES, InstallKey } from "./auth/install-key.ts";
@@ -33,6 +38,22 @@ export interface ServerConfig {
   readonly installKey: InstallKey;
   /** The install's SMTP settings, or undefined when it has no mail set up. */
   readonly smtp: SmtpSettings | undefined;
+  /** Whether a proxy that adds X-Forwarded-For stands in front of the server. */
+  readonly trustProxy: boolean;
+}
+
+/** Whether a proxy stands in front of the server, from NORTFOX_TRUST_PROXY: 1 when one does, 0 or unset when none does. Throws on any other value. */
+export function trustProxyOf(env: Environment): boolean {
+  const value = env["NORTFOX_TRUST_PROXY"];
+  if (value === undefined || value === "" || value === "0") {
+    return false;
+  }
+  if (value !== "1") {
+    throw new Error(
+      `NORTFOX_TRUST_PROXY must be 1 when a proxy that adds X-Forwarded-For, such as the stack's Caddy, stands in front of the server, and 0 or unset when none does; "${value}" is neither.`,
+    );
+  }
+  return true;
 }
 
 /** The hosts that a browser treats as this machine, where http keeps a Secure cookie. */
@@ -95,5 +116,5 @@ export function serverConfig(env: Environment, readFile: (path: string) => strin
   if (keyFile === undefined || keyFile === "") {
     throw new Error("NORTFOX_SECRET_KEY_FILE is not set. Set it to the file of the install secret, as deploy/README.md says.");
   }
-  return { publicOrigin, installKey: readInstallKey(keyFile, readFile), smtp: smtpSettingsOf(env, readFile) };
+  return { publicOrigin, installKey: readInstallKey(keyFile, readFile), smtp: smtpSettingsOf(env, readFile), trustProxy: trustProxyOf(env) };
 }

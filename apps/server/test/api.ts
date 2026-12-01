@@ -37,6 +37,9 @@ export const ALL_PERMISSIONS: readonly string[] = [...Object.keys(PERMISSIONS), 
 /** The version the test app reports. */
 export const TEST_VERSION = "0.0.0-test";
 
+/** The test app's public origin: the issuer of the MCP login, and the origin of its resource, /mcp. */
+export const TEST_PUBLIC_ORIGIN = "https://nortfox.example";
+
 /** A fixed key for the cursors of the test app. */
 export const CURSOR_KEY = new Uint8Array(32).fill(7);
 
@@ -429,7 +432,7 @@ export function appPoolHolding(db: TestDatabase, max: number, statement: RegExp)
   return { pool, database: databaseOver(pool, (error) => errors.push(error)), errors, gate: held };
 }
 
-/** The test app: the test registry and handlers, the passwords at the tests' small cost, and the routes checked as startServer checks them. */
+/** The test app: the test registry and handlers, the passwords at the tests' small cost, the test public origin, and the routes checked as startServer checks them. */
 export function buildTestApp(options: Pick<AppOptions, "database" | "resolve"> & Partial<AppOptions>): ServerApp {
   const app = createApp({
     version: TEST_VERSION,
@@ -439,6 +442,7 @@ export function buildTestApp(options: Pick<AppOptions, "database" | "resolve"> &
     handlers: testHandlers(),
     permissions: ALL_PERMISSIONS,
     passwordHasher: testPasswords(),
+    publicOrigin: TEST_PUBLIC_ORIGIN,
     ...options,
   });
   assertV1Routes(app);

@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// What the OAuth endpoints share: how they read a request's parameters
+// (RFC 6749, 3.1), the forms of a client id, a redirect URI, a scope list and
+// a state, and how a redirect URI takes its parameters while its own query
+// stays as the client wrote it (RFC 6749, 3.1.2).
+
+import { SCOPES } from "@nortfox/contract";
+import { describe, expect, it } from "vitest";
+import { LIFETIMES, Params, isClientId, isRedirectUri, isState, newClientId, scopesOf, withParams } from "./protocol.ts";
+
+describe("Params", () => {
+  const params = new Params(new URLSearchParams("a=1&b=&c=2&c=3&d=&d=4&e=&e="));
+
+  it("gives a parameter's first value", () => {
+    expect(params.get("a")).toBe("1");
+    expect(params.get("c")).toBe("2");
+  });
+
+  it("takes a parameter sent without a value as if it were not sent", () => {
+    expect(params.get("b")).toBeUndefined();
+    expect(params.get("e")).toBeUndefined();
+    expect(params.get("d")).toBe("4");
+    expect(params.repeated(["d", "e"])).toBeUndefined();
+  });
+
+  it("names the first of the names that came more than once", () => {
+    expect(params.repeated(["a", "c", "d"])).toBe("c");
+    expect(params.repeated(["a", "b", "z"])).toBeUndefined();
+  });
+});
+
+describe("the client id", () => {
+  it("is nfk_ and 22 characters of base64url, new each time", () => {
+    const made = Array.from({ length: 50 }, newClientId);
+    for (const id of made) {
+      expect(id).toMatch(/^nfk_[A-Za-z0-9_-]{22}$/);
+      expect(isClientId(id)).toBe(true);
+    }
+    expect(new Set(made).size).toBe(50);
+  });
+
+  it.each(["nfk_AAAAAAAAAAAAAAAAAAAAA", "nfk_AAAAAAAAAAAAAAAAAAAAAAA", "NFK_AAAAAAAAAAAAAAAAAAAAAA", "nfk_AAAAAAAAAAAAAAAAAAAAA=", "Testklienten", ""])("refuses %j", (id) => {
+    expect(isClientId(id)).toBe(false);
+  });
+});
+
+describe("a redirect URI", () => {
+  it.each([
+    "https://klient.example/callback",
+    "https://klient.example",
+    "https://klient.example:8443/a/b?c=d&e=f~g",
+    "https://192.0.2.7/cb",
+    "https://[2001:db8::1]:8443/cb",
+    "http://127.0.0.1:33418/callback",
+    "http://[::1]/callback",
+    "http://localhost:6274/oauth/callback",
+    "https://klient.example/callback?",
+  ])("may be %s", (uri) => {
+    expect(isRedirectUri(uri)).toBe(true);
+  });
+
+  it.each([
+    "http://klient.example/callback",
+    "http://127.0.0.2/callback",
+    "https://klient.example/callback#here",
+    "https://anna@klient.example/callback",
+    "https://klient.example/call back",
+    "https://klient.example/\"x\"",
+    "https://-klient.example/cb",
+    "https://[::::]/cb",
+    "https://klient.example:99999/cb",
+    "HTTPS://klient.example/cb",
+    "com.example.klient:/callback",
+    `https://klient.example/${"a".repeat(1978)}`,
+  ])("is never %s", (uri) => {
+    expect(isRedirectUri(uri)).toBe(false);
+  });
+});
+
+describe("withParams", () => {
+  const added = { error: "invalid_request", state: "a b&c", iss: "https://nortfox.example" };
+  const query = "error=invalid_request&state=a+b%26c&iss=https%3A%2F%2Fnortfox.example";
+
+  it("adds a query to a URI that has none", () => {
+    expect(withParams("http://127.0.0.1:33418/callback", added)).toBe(`http://127.0.0.1:33418/callback?${query}`);
+  });
+
+  it("adds its parameters after the URI's own query, which stays as it is", () => {
+    expect(withParams("https://klient.example/cb?next=/a~b", added)).toBe(`https://klient.example/cb?next=/a~b&${query}`);
+  });
+
+  it("adds no separator after a query that ends with one", () => {
+    expect(withParams("https://klient.example/cb?", added)).toBe(`https://klient.example/cb?${query}`);
+    expect(withParams("https://klient.example/cb?x=1&", added)).toBe(`https://klient.example/cb?x=1&${query}`);
+  });
+});
+
+describe("scopesOf", () => {
+  it("gives the scopes of SCOPES that the text names, each once, in SCOPES's order", () => {
+    expect(scopesOf("profile companyinformation")).toEqual(["companyinformation", "profile"]);
+    expect(scopesOf("users  users profile")).toEqual(["profile", "users"]);
+    expect(scopesOf(SCOPES.join(" "))).toEqual([...SCOPES]);
+  });
+
+  it.each(["", "   ", "offline_access", "Profile", "profile openid", "profile,users"])("gives nothing for %j", (text) => {
+    expect(scopesOf(text)).toBeUndefined();
+  });
+});
+
+describe("isState", () => {
+  it.each(["s", "made-up state with spaces ~!", "x".repeat(1000)])("takes %j", (state) => {
+    expect(isState(state)).toBe(true);
+  });
+
+  it.each(["", "x".repeat(1001), "tillstånd", "a\nb", "a\tb"])("refuses %j", (state) => {
+    expect(isState(state)).toBe(false);
+  });
+});
+
+describe("LIFETIMES", () => {
+  it("are open point 9's: the request and the code 10 minutes, the access token an hour, the refresh token 45 days", () => {
+    expect(LIFETIMES).toEqual({ requestMinutes: 10, codeMinutes: 10, accessTokenSeconds: 3600, refreshTokenDays: 45 });
+  });
+});

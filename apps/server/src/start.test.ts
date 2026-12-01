@@ -3,7 +3,7 @@
 import { get, request } from "node:http";
 import { createServer, type Server } from "node:net";
 import { describe, expect, it } from "vitest";
-import { CURSOR_KEY, TEST_INSTALL_KEY, buildTestApp, gate, testHandlers, testResolver, untouchedDatabase } from "../test/api.ts";
+import { CURSOR_KEY, TEST_INSTALL_KEY, TEST_PUBLIC_ORIGIN, buildTestApp, gate, testHandlers, testResolver, untouchedDatabase } from "../test/api.ts";
 import { SHAPES_REGISTRY, fakeDatabase, shapeHandlers, shapeLog, testSendLetter } from "../test/shapes.ts";
 import { handleNone, ok } from "./api/operation.ts";
 import { createApp, type ServerApp } from "./app.ts";
@@ -26,7 +26,14 @@ function getText(port: number, path: string): Promise<{ status: number; body: st
 }
 
 function app() {
-  return createApp({ version: "9.9.9", resolve: testResolver({}), database: untouchedDatabase(), cursorKey: CURSOR_KEY, installKey: TEST_INSTALL_KEY });
+  return createApp({
+    version: "9.9.9",
+    resolve: testResolver({}),
+    database: untouchedDatabase(),
+    cursorKey: CURSOR_KEY,
+    installKey: TEST_INSTALL_KEY,
+    publicOrigin: TEST_PUBLIC_ORIGIN,
+  });
 }
 
 /**
@@ -167,6 +174,7 @@ describe("startServer", () => {
       database: untouchedDatabase(),
       cursorKey: CURSOR_KEY,
       installKey: TEST_INSTALL_KEY,
+      publicOrigin: TEST_PUBLIC_ORIGIN,
     });
     const server = await startServer({ app: built, port: 0 });
     await sendAndLeave(server.port, "GET", "/v1/company", undefined, held.reached);
