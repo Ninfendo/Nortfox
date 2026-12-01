@@ -100,6 +100,9 @@ describe("the SMTP settings", () => {
     ["a sender that is no address", { ...ALL, NORTFOX_MAIL_FROM: "NortFox" }, "NORTFOX_MAIL_FROM must be one e-mail address"],
     ["a sender with a name and no brackets", { ...ALL, NORTFOX_MAIL_FROM: "NortFox nortfox@mail.example" }, "NORTFOX_MAIL_FROM must be one e-mail address"],
     ["a sender that nodemailer reads as two addresses", { ...ALL, NORTFOX_MAIL_FROM: "a,b@mail.example" }, "NORTFOX_MAIL_FROM must be one e-mail address"],
+    // The first entry of each of the next two is a valid mailbox, so only the check for a second entry refuses it.
+    ["a sender with a second entry after a semicolon", { ...ALL, NORTFOX_MAIL_FROM: "nortfox@mail.example;x" }, "NORTFOX_MAIL_FROM must be one e-mail address"],
+    ["a sender with a second entry after a comma", { ...ALL, NORTFOX_MAIL_FROM: "nortfox@mail.example,x" }, "NORTFOX_MAIL_FROM must be one e-mail address"],
     ["a sender with a quote that is never closed", { ...ALL, NORTFOX_MAIL_FROM: '"NortFox <nortfox@mail.example>' }, "NORTFOX_MAIL_FROM must be one e-mail address"],
     ["a sender that nodemailer reads as a group", { ...ALL, NORTFOX_MAIL_FROM: "NortFox: <nortfox@mail.example>" }, "NORTFOX_MAIL_FROM must be one e-mail address"],
     ["a sender of two mailboxes", { ...ALL, NORTFOX_MAIL_FROM: "NortFox <nortfox@mail.example>, Other <other@mail.example>" }, "NORTFOX_MAIL_FROM must be one e-mail address"],
