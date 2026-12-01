@@ -18,7 +18,14 @@
 //   the server knows it, and outcome (succeeded or failed). A wrong password
 //   and a wrong TOTP code are each a failed sign-in.
 // - sign-in-locked: step (password or totp) and until, when the step opens
-//   again. The first lock of a window writes it once.
+//   again. The first lock of a window writes it once: of an identifier form,
+//   or of the identity's own cap across its two forms.
+// - verification-locked: until, when the verification of a change of login
+//   data opens again, after 100 wrong passwords or codes in an hour.
+// - password-changed, email-changed, mobile-changed, totp-changed and
+//   two-step-changed (with twoStep, the new choice), and
+//   personal-identity-number-added: the person changed their login data,
+//   each with ipAddress when the server knows it.
 // - logout.
 // - company-created: companyId and name, when the person makes a company.
 // - refresh-token-reused: the MCP client's clientId and clientName, and
@@ -38,7 +45,24 @@ import { tokenHash } from "../../auth/tokens.ts";
 import { commit, type Channel, type Database, type Queryable } from "../../db/database.ts";
 import { WEB, addFailedSignInEntries, applicationDetails, type SignInApplication } from "../audit/entries.ts";
 
-export type AccountEventKind = "sign-in" | "sign-in-locked" | "logout" | "company-created" | "refresh-token-reused";
+export type AccountEventKind =
+  | "sign-in"
+  | "sign-in-locked"
+  | "verification-locked"
+  | "password-changed"
+  | "email-changed"
+  | "mobile-changed"
+  | "personal-identity-number-added"
+  | "totp-changed"
+  | "two-step-changed"
+  | "logout"
+  | "company-created"
+  | "refresh-token-reused";
+
+/** The details of a change of the person's login data: the address it came from, when the server knows it, and the change's own facts. */
+export function changeDetails(request: RequestFacts, facts: AccountEventDetails = {}): AccountEventDetails {
+  return { ...facts, ...(request.ipAddress === undefined ? {} : { ipAddress: request.ipAddress }) };
+}
 
 export type AccountEventDetails = Readonly<Record<string, string>>;
 
@@ -98,17 +122,31 @@ export function asPerson(identityId: string, channel: Channel): { readonly actor
  * Writes a failed sign-in after the answer: to the person's Kontoaktivitet,
  * with the lock when the failure locked the step, in a transaction of its own
  * as that person; then to the behandlingshistorik of each company where the
- * person is an active member (modules/audit/entries.ts).
+ * person is an active member (modules/audit/entries.ts). An attempt that the
+ * identity's cap refused is no failed sign-in (`failed` undefined): it
+ * writes only the lock of its identifier form.
  */
-export function addFailedSignIn(later: Later, database: Database, channel: Channel, identityId: string, failed: AccountEventDetails, lock: AccountEvent | undefined, at: Date): void {
+export function addFailedSignIn(
+  later: Later,
+  database: Database,
+  channel: Channel,
+  identityId: string,
+  failed: AccountEventDetails | undefined,
+  lock: AccountEvent | undefined,
+  at: Date,
+): void {
   later(async () => {
     await database.write(asPerson(identityId, channel), async (tx) => {
-      await addAccountEvent(tx, identityId, { kind: "sign-in", details: failed });
+      if (failed !== undefined) {
+        await addAccountEvent(tx, identityId, { kind: "sign-in", details: failed });
+      }
       if (lock !== undefined) {
         await addAccountEvent(tx, identityId, lock);
       }
       return commit(undefined);
     });
-    await addFailedSignInEntries(database, channel, identityId, failed, at);
+    if (failed !== undefined) {
+      await addFailedSignInEntries(database, channel, identityId, failed, at);
+    }
   });
 }

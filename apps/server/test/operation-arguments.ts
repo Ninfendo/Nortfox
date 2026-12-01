@@ -47,6 +47,10 @@ export interface ArgumentsFixture {
   readonly authorizationRequest: () => Promise<string>;
   /** A live consent of `person` in the company that companyOf made last for them, given through the person's step of the MCP login: the consent's id. */
   readonly consentOf: (person: TestIdentity) => Promise<string>;
+  /** The code of a live change of `person`'s personal e-mail address, opened with updateMe as the app does: the code that the mail to the new address holds. */
+  readonly emailCodeOf: (person: TestIdentity) => Promise<string>;
+  /** A code of a new TOTP secret of `person`, enrolled with enrolTotp as the app does, at the server's time. */
+  readonly totpCodeOf: (person: TestIdentity) => Promise<string>;
 }
 
 /** The arguments of an operation, from the fixture and, for a signed-in operation, the person whose session calls it. */
@@ -114,6 +118,14 @@ export const OPERATION_ARGUMENTS: Readonly<Record<string, ArgumentsOf>> = {
   denyAuthorizationRequest: async (fixture) => ({ requestId: await fixture.authorizationRequest(), idempotencyKey: "deny-the-request" }),
   listConsents: none,
   revokeConsent: async (fixture, actor) => ({ consentId: await fixture.consentOf(actorOf(actor)), idempotencyKey: "revoke-the-consent" }),
+  updateMe: () => Promise.resolve({ language: "en", idempotencyKey: "change-my-language" }),
+  confirmPersonalEmail: async (fixture, actor) => ({ code: await fixture.emailCodeOf(actorOf(actor)), idempotencyKey: "confirm-my-email" }),
+  addPersonalIdentityNumber: (_fixture, actor) =>
+    Promise.resolve({ personalIdentityNumber: "20100101-2382", password: actorOf(actor).password, idempotencyKey: "add-my-personnummer" }),
+  changePassword: (_fixture, actor) => Promise.resolve({ oldPassword: actorOf(actor).password, newPassword: "ett-helt-nytt-lösenord", idempotencyKey: "change-my-password" }),
+  enrolTotp: (_fixture, actor) => Promise.resolve({ verification: { password: actorOf(actor).password }, idempotencyKey: "enrol-my-totp" }),
+  confirmTotp: async (fixture, actor) => ({ code: await fixture.totpCodeOf(actorOf(actor)), idempotencyKey: "confirm-my-totp" }),
+  updateTwoStep: (_fixture, actor) => Promise.resolve({ twoStep: "every_login", verification: { password: actorOf(actor).password }, idempotencyKey: "change-my-two-step" }),
 };
 
 /** A REST request of `operation` from its flat input: the path parameters in the path, the query, the body and the key. */

@@ -37,6 +37,7 @@ import {
   writeAs,
   type SignInApp,
 } from "../../../test/sign-in.ts";
+import { codeAt, enrolNewTotp, openEmailChange } from "../../../test/profile.ts";
 import { apiTokenBody, asToken, callWithToken, makeApiToken } from "../../../test/tokens.ts";
 import { apiCompany, calls, invite, joinWith, newMember, sessionIn, type ApiCompany } from "../../../test/users.ts";
 import { newToken, tokenHash } from "../../auth/tokens.ts";
@@ -227,6 +228,8 @@ describe("an API token", () => {
       tokenOf: () => Promise.reject(new Error("No such operation takes a token.")),
       authorizationRequest: async () => (await authorizeOverHttp(server, await registerOverHttp(server), someVerifier())).request,
       consentOf: () => Promise.reject(new Error("No such operation takes a consent.")),
+      emailCodeOf: (person) => openEmailChange(server, alfa.session, person.password, "alva.ny.adress@example.com"),
+      totpCodeOf: async (person) => codeAt(server, await enrolNewTotp(server, alfa.session, person.password)),
     };
 
     it("covers every operation that serves or needs a browser session", () => {
@@ -239,6 +242,13 @@ describe("an API token", () => {
         "getAuthorizationRequest",
         "approveAuthorizationRequest",
         "denyAuthorizationRequest",
+        "updateMe",
+        "confirmPersonalEmail",
+        "addPersonalIdentityNumber",
+        "changePassword",
+        "enrolTotp",
+        "confirmTotp",
+        "updateTwoStep",
       ]);
     });
 

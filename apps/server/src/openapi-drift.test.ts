@@ -165,6 +165,13 @@ describe("the credentials in the API description", () => {
       denyAuthorizationRequest: [{ sessionCookie: [] }],
       listConsents: [{ sessionCookie: [] }, { bearer: [] }],
       revokeConsent: [{ sessionCookie: [] }, { bearer: [] }],
+      updateMe: [{ sessionCookie: [] }],
+      confirmPersonalEmail: [{ sessionCookie: [] }],
+      addPersonalIdentityNumber: [{ sessionCookie: [] }],
+      changePassword: [{ sessionCookie: [] }],
+      enrolTotp: [{ sessionCookie: [] }],
+      confirmTotp: [{ sessionCookie: [] }],
+      updateTwoStep: [{ sessionCookie: [] }],
     });
   });
 

@@ -5,6 +5,9 @@
 // company and its sender, says that its link works for 14 days and once, and
 // its link is "Acceptera inbjudan". The page it opens (slice 2d) offers
 // "Skapa ett nytt NortFox ID" and "Koppla ihop med befintligt NortFox ID".
+// The code mail of a new personal e-mail address names the person, gives
+// the code on a line of its own, and says that it works for 20 minutes
+// (issue 12, The login identity 8); it goes to the new address alone.
 // A mail is plain text, so each link stands on a line of its own after its
 // words. Each name it holds stands on one line too: the API takes no name
 // with a line break or another control character, and the text puts a space
@@ -67,6 +70,38 @@ export function invitationMail(mail: InvitationMail): MailMessage {
       "Inbjudan gäller i 14 dagar, och länken fungerar en gång. På sidan som öppnas väljer du Skapa ett nytt NortFox ID eller Koppla ihop med befintligt NortFox ID.",
       "",
       "Väntade du dig inte den här inbjudan kan du bortse från den.",
+    ].join("\n"),
+  };
+}
+
+/** How long the code of a new personal e-mail address works, in minutes (issue 12, The login identity 8). */
+export const EMAIL_CODE_MINUTES = 20;
+
+/** What the code mail of a new personal e-mail address says. */
+export interface EmailCodeMail {
+  /** Where it goes: the new address. */
+  readonly to: string;
+  /** The person's name. */
+  readonly name: string;
+  /** The code: six digits. */
+  readonly code: string;
+}
+
+/** The code mail of a new personal e-mail address. */
+export function emailCodeMail(mail: EmailCodeMail): MailMessage {
+  return {
+    to: mail.to,
+    subject: "Din verifieringskod för NortFox",
+    text: [
+      `Hej ${oneLine(mail.name)}!`,
+      "",
+      "Använd den här koden för att bekräfta din nya e-postadress för ditt NortFox ID:",
+      "",
+      mail.code,
+      "",
+      `Koden gäller i ${String(EMAIL_CODE_MINUTES)} minuter.`,
+      "",
+      "Har du inte bett om att byta e-postadress kan du bortse från det här meddelandet. Ingenting ändras utan koden.",
     ].join("\n"),
   };
 }

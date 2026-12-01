@@ -14,7 +14,7 @@ describe("REGISTRY", () => {
     expect(registryProblems(REGISTRY, Object.keys(PERMISSIONS))).toEqual([]);
   });
 
-  it("holds getHealth and getCompany, the browser's sign-in, the person's own operations, the companies, the catalogue, the users and their programs, the invitations, the API tokens, the MCP login's step and the consents", () => {
+  it("holds getHealth and getCompany, the browser's sign-in, the person's own operations, the companies, the catalogue, the users and their programs, the invitations, the API tokens, the MCP login's step, the consents and the changes of the person's own login data", () => {
     expect(
       REGISTRY.map((entry) => {
         const { permission, assistant, writes, list, session, company, personalOutput } = entry["x-nortfox"];
@@ -182,6 +182,23 @@ describe("REGISTRY", () => {
       ],
       ["listConsents", "GET /v1/consents", "consents:own", { assistant: false, writes: false, list: true, session: null, company: "credential", personalOutput: [] }],
       ["revokeConsent", "DELETE /v1/consents/{consentId}", "consents:own", { assistant: false, writes: true, list: false, session: null, company: "credential", personalOutput: [] }],
+      ...(["updateMe", "confirmPersonalEmail", "addPersonalIdentityNumber"] as const).map((id) => [
+        id,
+        { updateMe: "PATCH /v1/me", confirmPersonalEmail: "POST /v1/me/email/confirm", addPersonalIdentityNumber: "POST /v1/me/personal-identity-number" }[id],
+        "signed-in",
+        {
+          assistant: false,
+          writes: true,
+          list: false,
+          session: "only",
+          company: "none",
+          personalOutput: ["/user/name", "/user/email", "/personalIdentityNumber", "/mobile", "/emailChange/email"],
+        },
+      ]),
+      ["changePassword", "POST /v1/me/password", "signed-in", { assistant: false, writes: true, list: false, session: "only", company: "none", personalOutput: [] }],
+      ["enrolTotp", "POST /v1/me/totp", "signed-in", { assistant: false, writes: true, list: false, session: "only", company: "none", personalOutput: [] }],
+      ["confirmTotp", "POST /v1/me/totp/confirm", "signed-in", { assistant: false, writes: true, list: false, session: "only", company: "none", personalOutput: [] }],
+      ["updateTwoStep", "PUT /v1/me/two-step", "signed-in", { assistant: false, writes: true, list: false, session: "only", company: "none", personalOutput: [] }],
     ]);
   });
 
@@ -238,6 +255,15 @@ describe("REGISTRY", () => {
         "Denies an MCP client's authorization request. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
       listConsents: "Lists the live consents of MCP clients in the company you work in: your own, or every one for a system administrator.",
       revokeConsent: "Revokes a consent of an MCP client in the company you work in: your own, or any for a system administrator.",
+      updateMe:
+        "Changes your own name, personal e-mail address, mobile number and language. It needs a browser session, so this tool refuses a call that comes with a token.",
+      confirmPersonalEmail:
+        "Confirms your new personal e-mail address with the code that was sent to it. It needs a browser session, so this tool refuses a call that comes with a token.",
+      addPersonalIdentityNumber: "Adds your personnummer, once, confirmed with your password. It needs a browser session, so this tool refuses a call that comes with a token.",
+      changePassword: "Changes your password. It needs a browser session, so this tool refuses a call that comes with a token.",
+      enrolTotp: "Makes a new TOTP secret for you. It needs a browser session, so this tool refuses a call that comes with a token.",
+      confirmTotp: "Confirms your new TOTP secret with a code of it. It needs a browser session, so this tool refuses a call that comes with a token.",
+      updateTwoStep: "Changes how often a password sign-in asks you for a TOTP code. It needs a browser session, so this tool refuses a call that comes with a token.",
     });
   });
 
@@ -311,6 +337,13 @@ describe("REGISTRY", () => {
       denyAuthorizationRequest: { scope: null, session: "flow", secretOutput: ["/redirectTo"] },
       listConsents: { scope: "tokens", session: null, secretOutput: [] },
       revokeConsent: { scope: "tokens", session: null, secretOutput: [] },
+      updateMe: { scope: null, session: "only", secretOutput: [] },
+      confirmPersonalEmail: { scope: null, session: "only", secretOutput: [] },
+      addPersonalIdentityNumber: { scope: null, session: "only", secretOutput: [] },
+      changePassword: { scope: null, session: "only", secretOutput: [] },
+      enrolTotp: { scope: null, session: "only", secretOutput: ["/otpauthUri"] },
+      confirmTotp: { scope: null, session: "only", secretOutput: [] },
+      updateTwoStep: { scope: null, session: "only", secretOutput: [] },
     });
   });
 

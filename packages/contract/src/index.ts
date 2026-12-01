@@ -81,7 +81,7 @@ export type {
   Shape,
   SuccessStatus,
 } from "./operation.ts";
-export { PasswordSignIn, SetupResult, TotpEnrolment, completeSetup, loginWithPassword, logout, verifyTotp } from "./operations/auth.ts";
+export { PasswordSignIn, SetupResult, completeSetup, loginWithPassword, logout, verifyTotp } from "./operations/auth.ts";
 export { Invitation, InvitationAcceptance, acceptInvitation, getInvitation } from "./operations/invitations.ts";
 export {
   Company,
@@ -107,7 +107,24 @@ export {
   updateCompany,
   updateMyMembership,
 } from "./operations/companies.ts";
-export { LANGUAGES, Me, TWO_STEP_CHOICES, User, getMe } from "./operations/me.ts";
+export {
+  EmailChange,
+  LANGUAGES,
+  Me,
+  Profile,
+  TWO_STEP_CHOICES,
+  TotpEnrolment,
+  User,
+  Verification,
+  addPersonalIdentityNumber,
+  changePassword,
+  confirmPersonalEmail,
+  confirmTotp,
+  enrolTotp,
+  getMe,
+  updateMe,
+  updateTwoStep,
+} from "./operations/me.ts";
 export {
   PermissionCatalogue,
   PermissionEntry,

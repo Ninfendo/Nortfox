@@ -4,14 +4,16 @@
 // the invitation's subject names the company, its text names the person,
 // the company and the sender, says that the link works for 14 days and
 // once, and names the two choices of the page it opens; its link text is
-// "Acceptera inbjudan", with the link on its own line after it. Each is
-// read back from the fake mail sink, as the tests of the operations read
-// it. The reset mail and the e-mail code's mail come with their operations
-// in part 6.
+// "Acceptera inbjudan", with the link on its own line after it. The code
+// mail of a new personal e-mail address names the person, gives the code on
+// a line of its own, and says that it works for 20 minutes (issue 12, The
+// login identity 8). Each is read back from the fake mail sink, as the
+// tests of the operations read it. The reset mail comes with its operation
+// in a later step of part 6.
 
 import { describe, expect, it } from "vitest";
-import { FakeMailSink, MAIL_ORIGIN, invitationTokenIn } from "../../test/mail.ts";
-import { ACCEPT_INVITATION, INVITATION_PAGE, invitationLink, invitationMail } from "./texts.ts";
+import { FakeMailSink, MAIL_ORIGIN, emailCodeIn, invitationTokenIn } from "../../test/mail.ts";
+import { ACCEPT_INVITATION, EMAIL_CODE_MINUTES, INVITATION_PAGE, emailCodeMail, invitationLink, invitationMail } from "./texts.ts";
 
 const TOKEN = `nfi_${"Q".repeat(43)}`;
 
@@ -71,6 +73,39 @@ describe("the invitation's mail", () => {
   it("links the web app's page of the invitation, on the install's own origin", () => {
     expect(INVITATION_PAGE).toBe("/invitations/");
     expect(invitationLink("https://bokforing.example", TOKEN)).toBe(`https://bokforing.example/invitations/${TOKEN}`);
+  });
+});
+
+describe("the code mail of a new personal e-mail address", () => {
+  it("has its subject, its words and its code on a line of its own, as the fake sink holds it", async () => {
+    const sink = new FakeMailSink();
+    await sink.send(emailCodeMail({ to: "alva.ny@example.com", name: "Alva Berg", code: "042917" }));
+    const mail = sink.lastTo("alva.ny@example.com");
+    expect(mail.subject).toBe("Din verifieringskod för NortFox");
+    expect(mail.text.split("\n")).toEqual([
+      "Hej Alva Berg!",
+      "",
+      "Använd den här koden för att bekräfta din nya e-postadress för ditt NortFox ID:",
+      "",
+      "042917",
+      "",
+      "Koden gäller i 20 minuter.",
+      "",
+      "Har du inte bett om att byta e-postadress kan du bortse från det här meddelandet. Ingenting ändras utan koden.",
+    ]);
+    expect(EMAIL_CODE_MINUTES).toBe(20);
+    expect(emailCodeIn(mail)).toBe("042917");
+  });
+
+  it("puts the name on one line, so no name adds a line to the mail, or a second code", () => {
+    // The API refuses such a name (packages/contract/src/text.ts); the text holds even so.
+    const separators = String.fromCodePoint(0x2028, 0x202e);
+    const mail = emailCodeMail({ to: "alva.ny@example.com", name: `Alva\n\n123456${separators.charAt(0)}Berg${separators.charAt(1)}`, code: "042917" });
+    const lines = mail.text.split("\n");
+    expect(lines).toHaveLength(9);
+    expect(lines[0]).toBe("Hej Alva  123456 Berg !");
+    expect(mail.text).not.toMatch(new RegExp(`[\\r\\t${String.fromCodePoint(0x2028, 0x2029, 0x85, 0x202e)}]`, "u"));
+    expect(emailCodeIn(mail)).toBe("042917");
   });
 });
 

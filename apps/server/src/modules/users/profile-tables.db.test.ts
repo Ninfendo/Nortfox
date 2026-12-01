@@ -404,6 +404,7 @@ describe("the tables of the profile", () => {
       readonly key_id: number;
       readonly code_hmac: Buffer;
       readonly wrong_attempts: number;
+      readonly expires_at: Date;
     }
 
     function changeFor(person: string, recoveryCode: string | null = null, at = T0): Promise<ChangeRow[]> {
@@ -433,7 +434,7 @@ describe("the tables of the profile", () => {
       const person = await addIdentity(owner);
       const hmac = someHmac();
       const id = await open(app, person, { email: "ny.adress@example.com", hmac, keyId: 3, at: T0, end: later(T0, 20) });
-      expect(await changeFor(person)).toEqual([{ change_id: id, email: "ny.adress@example.com", key_id: 3, code_hmac: hmac, wrong_attempts: 0 }]);
+      expect(await changeFor(person)).toEqual([{ change_id: id, email: "ny.adress@example.com", key_id: 3, code_hmac: hmac, wrong_attempts: 0, expires_at: later(T0, 20) }]);
       const kept = await owner.query("SELECT identity_id, recovery_code_id, created_at, expires_at, used_at FROM access.email_changes WHERE id = $1", [id]);
       expect(kept.rows).toEqual([{ identity_id: person, recovery_code_id: null, created_at: T0, expires_at: later(T0, 20), used_at: null }]);
       // From its end on it is gone, and another person, or no person, sees none.

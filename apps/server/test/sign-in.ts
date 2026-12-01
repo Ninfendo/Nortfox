@@ -123,13 +123,16 @@ export async function expectNoSecretsAtRestFromSignInApps(db: TestDatabase, secr
   });
 }
 
+/** The names of the fields that hold a password: a new identity's, a verification's, and changePassword's old and new one. */
+const PASSWORD_FIELDS: ReadonlySet<string> = new Set(["password", "oldPassword", "newPassword"]);
+
 /** Keeps each password and code of a JSON value, at any depth, such as a new identity's password. */
 function keepSecretsOf(value: unknown, sent: SignInApp["sent"]): void {
   if (typeof value !== "object" || value === null) {
     return;
   }
   for (const [name, item] of Object.entries(value)) {
-    if (name === "password" && typeof item === "string") {
+    if (PASSWORD_FIELDS.has(name) && typeof item === "string") {
       sent.passwords.push(item);
     } else if (name === "code" && typeof item === "string") {
       sent.codes.push(item);

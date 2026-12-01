@@ -6,7 +6,7 @@
 // cookie or, for a login challenge, in the answer, and is kept only as its
 // hash (auth/tokens.ts).
 
-import type { SecondStep, SignInMethod } from "../../api/context.ts";
+import { sessionOf, type RequestContext, type SecondStep, type SignInMethod } from "../../api/context.ts";
 import type { RuleRefusal } from "../../api/operation.ts";
 import { newToken, tokenHash, tokenKind } from "../../auth/tokens.ts";
 import type { Queryable } from "../../db/database.ts";
@@ -36,6 +36,17 @@ export async function knownDevice(tx: Queryable, identityId: string, deviceHash:
   const found = await tx.query<{ device_id: string; last_totp_at: Date }>("SELECT device_id, last_totp_at FROM access.known_device($1, $2)", [identityId, deviceHash]);
   const [device] = found.rows;
   return device !== undefined && at.getTime() < device.last_totp_at.getTime() + KNOWN_DEVICE_MS ? device.device_id : undefined;
+}
+
+/**
+ * Ends every other live session of the person who changed their login data,
+ * and keeps the session that made the change (open point 19): the password,
+ * the TOTP secret or the two-step choice. Each ends with the reason
+ * credentials-changed, and its cookie is refused from the next request.
+ */
+export async function endOtherSessions(tx: Queryable, operationId: string, context: RequestContext, at: Date): Promise<void> {
+  const { sessionId } = sessionOf(operationId, context.credential);
+  await tx.query("SELECT access.end_other_sessions($1, $2, 'credentials-changed', $3)", [context.personId, sessionId, at]);
 }
 
 /**

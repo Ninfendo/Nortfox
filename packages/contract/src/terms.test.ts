@@ -66,6 +66,10 @@ const SCHEMAS: Readonly<Record<string, readonly string[]>> = {
   Consent: ["id", "client", "scopes", "userId", "approvedAt"],
   AuthorizationRequest: ["clientName", "redirectHost", "scopes", "companies"],
   AuthorizationRedirect: ["redirectTo"],
+  // Slice 2c, part 6: the person's own login data.
+  Profile: ["user", "personalIdentityNumber", "mobile", "twoStep", "emailChange"],
+  EmailChange: ["email", "expiresAt"],
+  Verification: ["password"],
 };
 
 /**
@@ -122,6 +126,9 @@ const REFERENCES: Readonly<Record<string, string>> = {
   "RoleDefinition.program": "Program",
   // Slice 2c, part 5.
   "Consent.client": "OAuthClient",
+  // Slice 2c, part 6.
+  "Profile.user": "User",
+  "Profile.emailChange": "EmailChange",
 };
 
 /** The fields that hold a list of a schema that a term names, as Schema.field, each with the schema of its items. */
@@ -168,7 +175,8 @@ const TERMS: readonly (readonly [string, readonly string[]])[] = [
       "Member.name",
     ],
   ],
-  ["NortFox ID / login identity", ["User", "Me"]],
+  ["NortFox ID / login identity", ["User", "Me", "Profile", "Profile.emailChange", "EmailChange", "EmailChange.email", "EmailChange.expiresAt"]],
+  ["(no screen word) / verification", ["Verification", "Verification.password"]],
   ["(no screen word) / session", ["Session", "Session.user", "Session.company"]],
   ["Personnummer / personal identity number", ["Me.personalIdentityNumber"]],
   ["Systemadministratör / system administrator", ["SysAdmin", "Membership.adminLevel", "CompanyChoice.adminLevel"]],

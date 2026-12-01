@@ -112,6 +112,15 @@ describe("the production cost", () => {
 });
 
 describe("a new password", () => {
+  it("hashes one that its operation checked, and throws for one that breaks the rule, which hashes nothing", async () => {
+    const { hasher, calls } = watched();
+    const hash = await hasher.hashChecked("tolv-tecken!");
+    expect(await hasher.verify("tolv-tecken!", hash)).toBe(true);
+    const before = calls.length;
+    await expect(hasher.hashChecked("elva-tecken")).rejects.toThrow("A new password that its operation took breaks the password's rule.");
+    expect(calls.length).toBe(before);
+  });
+
   it("refuses 11 characters and takes 12", async () => {
     const { hasher } = watched();
     expect(await hasher.hash("elva-tecken", "/password")).toEqual({

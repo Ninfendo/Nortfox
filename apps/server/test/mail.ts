@@ -66,6 +66,21 @@ export class FakeMailSink implements Mailer {
   invitationTokenTo(to: string): string {
     return invitationTokenIn(this.lastTo(to));
   }
+
+  /** The code in the last mail to `to`: the code mail of a new personal e-mail address. */
+  emailCodeTo(to: string): string {
+    return emailCodeIn(this.lastTo(to));
+  }
+}
+
+/** The one code of a mail: a line of six digits and nothing else. */
+export function emailCodeIn(message: MailMessage): string {
+  const found = message.text.split("\n").filter((line) => /^[0-9]{6}$/.test(line));
+  const [code, ...more] = found;
+  if (code === undefined || more.length > 0) {
+    throw new Error(`The mail holds ${String(found.length)} codes, not one.`);
+  }
+  return code;
 }
 
 /** The token of the one invitation link in a mail. */

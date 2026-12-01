@@ -341,6 +341,46 @@ describe("createClient", () => {
     ]);
   });
 
+  it("sends each change of the person's own login data as its operation takes it", async () => {
+    const profile = {
+      user: { id: "4e5f6a7b-8c9d-4e0f-9a1b-2c3d4e5f6a7b", name: "Alva Berg", email: "alva.berg@example.com", language: "sv" },
+      twoStep: "new_device_90_days",
+      emailChange: { email: "alva.ny@example.com", expiresAt: "2090-03-15T10:20:00.000Z" },
+    } as const;
+    const enrolment = { otpauthUri: "otpauth://totp/NortFox:alva.berg%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=NortFox" };
+    const none = (): Response => new Response(null, { status: 204 });
+    const answers: Response[] = [Response.json(profile), Response.json(profile), Response.json(profile), none(), Response.json(enrolment, { status: 201 }), none(), none()];
+    const calls: [string, RequestInit][] = [];
+    const client = createClient({
+      baseUrl: "https://nortfox.example",
+      fetch: (input, init) => {
+        calls.push([input, init]);
+        return Promise.resolve(answers.shift() ?? Response.json({}));
+      },
+    });
+    const password = { password: "mitt-lösenord-här" };
+    await expect(client.updateMe({ email: "alva.ny@example.com", verification: password }, { idempotencyKey: "me-1" })).resolves.toEqual(profile);
+    await expect(client.confirmPersonalEmail({ code: "042917" }, { idempotencyKey: "me-2" })).resolves.toEqual(profile);
+    await expect(client.addPersonalIdentityNumber({ personalIdentityNumber: "19900101-2385", password: "mitt-lösenord-här" }, { idempotencyKey: "me-3" })).resolves.toEqual(profile);
+    await expect(client.changePassword({ oldPassword: "mitt-lösenord-här", newPassword: "ett-nytt-lösenord" }, { idempotencyKey: "me-4" })).resolves.toBeUndefined();
+    await expect(client.enrolTotp({ verification: password }, { idempotencyKey: "me-5" })).resolves.toEqual(enrolment);
+    await expect(client.confirmTotp({ code: "042917" }, { idempotencyKey: "me-6" })).resolves.toBeUndefined();
+    await expect(client.updateTwoStep({ twoStep: "every_login", verification: password }, { idempotencyKey: "me-7" })).resolves.toBeUndefined();
+    const sent = (key: string) => ({ accept: "application/json", "content-type": "application/json", "idempotency-key": key });
+    expect(calls).toEqual([
+      ["https://nortfox.example/v1/me", { method: "PATCH", headers: sent("me-1"), body: '{"email":"alva.ny@example.com","verification":{"password":"mitt-lösenord-här"}}' }],
+      ["https://nortfox.example/v1/me/email/confirm", { method: "POST", headers: sent("me-2"), body: '{"code":"042917"}' }],
+      [
+        "https://nortfox.example/v1/me/personal-identity-number",
+        { method: "POST", headers: sent("me-3"), body: '{"personalIdentityNumber":"19900101-2385","password":"mitt-lösenord-här"}' },
+      ],
+      ["https://nortfox.example/v1/me/password", { method: "POST", headers: sent("me-4"), body: '{"oldPassword":"mitt-lösenord-här","newPassword":"ett-nytt-lösenord"}' }],
+      ["https://nortfox.example/v1/me/totp", { method: "POST", headers: sent("me-5"), body: '{"verification":{"password":"mitt-lösenord-här"}}' }],
+      ["https://nortfox.example/v1/me/totp/confirm", { method: "POST", headers: sent("me-6"), body: '{"code":"042917"}' }],
+      ["https://nortfox.example/v1/me/two-step", { method: "PUT", headers: sent("me-7"), body: '{"twoStep":"every_login","verification":{"password":"mitt-lösenord-här"}}' }],
+    ]);
+  });
+
   it("sends an API token as a bearer token with every call, when the options give one", async () => {
     const calls: [string, RequestInit][] = [];
     const client = createClient({

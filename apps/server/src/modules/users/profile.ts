@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The person's own NortFox ID (issue 12, The login identity 5, 8, 9 and 10;
+// plan 2.18): updateMe, confirmPersonalEmail and addPersonalIdentityNumber.
+// Each acts on the signed-in person alone, in a browser session, in the
+// person's transaction in no company, and answers the person's profile:
+// their login data, and a new personal e-mail address that waits for its
+// code. The person policy of access.identities lets the app read and change
+// only the person's own row, so no call reaches another person's.
+//
+// - updateMe changes the name, the mobile number and the language at once,
+//   and opens a change of the personal e-mail address, whose code goes to
+//   the new address (email-change.ts). Every field but the language needs
+//   the person's password, which the check verifies before the call's
+//   transaction (verification.ts). A new address on an install with no mail
+//   set up is refused before anything is counted or changed.
+// - confirmPersonalEmail checks the code in its check, which claims one of
+//   the change's five attempts and counts it in the person's verification
+//   counter. The right code uses the change once, and only then is the
+//   address set: one that another identity has gets 422 email-taken, from
+//   the unique index (api/ledger-refusals.ts).
+// - addPersonalIdentityNumber needs the password. An identity that has a
+//   personnummer gets 422 personal-identity-number-set: it is added once,
+//   and the database refuses any change of it. One that another identity
+//   has gets 422 personal-identity-number-taken, from the unique index, also
+//   when two identities add it at once.
+//
+// Kontoaktivitet records each change of the e-mail address, the mobile
+// number and the personnummer.
+
+import { addPersonalIdentityNumber, confirmPersonalEmail, updateMe, type Profile } from "@nortfox/contract";
+import { handlePerson, ok, refused, type RuleRefusal } from "../../api/operation.ts";
+import type { Queryable } from "../../db/database.ts";
+import { MAIL_NOT_CONFIGURED_FOR_CODE } from "../../mail/mailer.ts";
+import { addAccountEvent, changeDetails } from "../auth/account-events.ts";
+import { claimEmailChange, codeMatches, openEmailChange } from "./email-change.ts";
+import { readMe } from "./identity.ts";
+import { CODE_FAILED, VERIFICATION_REQUIRED, checkPassword, verified, whileActive } from "./verification.ts";
+
+/** The person's profile: the login data, and the new personal e-mail address that waits for its code, while one does. */
+export async function readProfile(tx: Queryable, personId: string, at: Date): Promise<Profile> {
+  const identity = await readMe(tx, personId);
+  const found = await tx.query<{ email: string; expires_at: Date }>("SELECT email, expires_at FROM access.email_change_for(NULL, $1)", [at]);
+  const [change] = found.rows;
+  return change === undefined ? identity : { ...identity, emailChange: { email: change.email, expiresAt: change.expires_at.toISOString() } };
+}
+
+export const updateMeHandler = handlePerson(
+  updateMe,
+  whileActive(async ({ context, tx, now, request, services }, { body }) => {
+    const at = now();
+    const person = context.personId;
+    const before = await readMe(tx, person);
+    const name = body.name ?? before.user.name;
+    const mobile = body.mobile === undefined ? (before.mobile ?? null) : body.mobile;
+    await tx.query("UPDATE access.identities SET name = $2, mobile = $3, language = $4 WHERE id = $1", [person, name, mobile, body.language ?? before.user.language]);
+    if (mobile !== (before.mobile ?? null)) {
+      await addAccountEvent(tx, person, { kind: "mobile-changed", details: changeDetails(request) });
+    }
+    // The check refused a new address on an install with no mail set up.
+    if (body.email !== undefined && body.email !== before.user.email && services.mail !== undefined) {
+      await openEmailChange(tx, services.mail, services.installKey, { person, name, email: body.email }, at);
+    }
+    return ok(await readProfile(tx, person, at));
+  }),
+  {
+    check: async (call, { body }) => {
+      if (body.email !== undefined && call.services.mail === undefined) {
+        return refused(MAIL_NOT_CONFIGURED_FOR_CODE);
+      }
+      if (body.verification !== undefined) {
+        return checkPassword(call, body.verification.password, "/verification");
+      }
+      // Språk alone needs no verification.
+      const changesLoginData = body.name !== undefined || body.email !== undefined || body.mobile !== undefined;
+      return changesLoginData ? refused(VERIFICATION_REQUIRED) : ok(true);
+    },
+  },
+);
+
+export const confirmPersonalEmailHandler = handlePerson<typeof confirmPersonalEmail, string>(
+  confirmPersonalEmail,
+  whileActive(async ({ context, tx, now, request, checked }) => {
+    const at = now();
+    const person = context.personId;
+    const used = await tx.query<{ email: string | null }>("SELECT access.use_email_change($1, $2) AS email", [checked, at]);
+    // A SELECT of one function call gives one row: the new address, or NULL when the change was replaced or used since its code was checked.
+    const email = (used.rows as [{ readonly email: string | null }])[0].email;
+    if (email === null) {
+      return refused(CODE_FAILED);
+    }
+    await tx.query("UPDATE access.identities SET email = $2 WHERE id = $1", [person, email]);
+    await addAccountEvent(tx, person, { kind: "email-changed", details: changeDetails(request) });
+    return ok(await readProfile(tx, person, at));
+  }),
+  {
+    check: (call, { body }) =>
+      verified(
+        call,
+        claimEmailChange,
+        (change) => Promise.resolve(change !== undefined && codeMatches(call.services.installKey, call.context.personId, change, body.code) ? change.changeId : undefined),
+        CODE_FAILED,
+      ),
+  },
+);
+
+/** The refusal of a personnummer for an identity that has one. */
+const NUMBER_SET: RuleRefusal = {
+  code: "personal-identity-number-set",
+  detail: "The identity has a personnummer already. It is added once, and never changed.",
+  pointer: "/personalIdentityNumber",
+};
+
+export const addPersonalIdentityNumberHandler = handlePerson(
+  addPersonalIdentityNumber,
+  whileActive(async ({ context, tx, now, request }, { body }) => {
+    const person = context.personId;
+    if ((await readMe(tx, person)).personalIdentityNumber !== undefined) {
+      return refused(NUMBER_SET);
+    }
+    await tx.query("UPDATE access.identities SET personal_identity_number = $2 WHERE id = $1", [person, body.personalIdentityNumber]);
+    await addAccountEvent(tx, person, { kind: "personal-identity-number-added", details: changeDetails(request) });
+    return ok(await readProfile(tx, person, now()));
+  }),
+  { check: (call, { body }) => checkPassword(call, body.password, "/password") },
+);

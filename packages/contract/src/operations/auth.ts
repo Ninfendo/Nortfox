@@ -12,7 +12,7 @@ import { NoBody, defineOperation } from "../operation.ts";
 import { newPassword } from "../password.ts";
 import { identityAddress } from "../address.ts";
 import { noNul, singleLine, wellFormed } from "../text.ts";
-import { User } from "./me.ts";
+import { TotpEnrolment, User } from "./me.ts";
 
 /** A token's form: nf, its kind's letter, an underscore and 43 characters of base64url. */
 export function token(letter: string, description: string): z.ZodString {
@@ -21,18 +21,6 @@ export function token(letter: string, description: string): z.ZodString {
     .regex(new RegExp(`^nf${letter}_[A-Za-z0-9_-]{43}$`))
     .meta({ description });
 }
-
-export const TotpEnrolment = z
-  .strictObject({
-    otpauthUri: secret(
-      z.string().meta({
-        description: "The TOTP secret as an otpauth URI, for an authenticator app: show it as a QR code. The first right code of it confirms it.",
-      }),
-    ),
-  })
-  .meta({ id: "TotpEnrolment", description: "A new TOTP secret, which the person adds to an authenticator app." });
-
-export type TotpEnrolment = z.infer<typeof TotpEnrolment>;
 
 export const SetupResult = z
   .strictObject({

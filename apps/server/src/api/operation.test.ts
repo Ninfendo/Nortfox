@@ -44,6 +44,7 @@ import {
   runOperation,
   tooManyAttempts,
   type Answer,
+  type CheckCall,
   type Handler,
   type ListCall,
   type NoneCall,
@@ -1115,6 +1116,112 @@ describe("runOperation for a signed-in person's operation", () => {
     const handler = handlePerson(testGetPerson, () => Promise.resolve(refused({ code: "person-gone", detail: "Gone." })));
     expect(await runOperation(handler, call(PERSON), runnerDeps(database))).toEqual({ ok: false, refusal: { kind: "rule", refusal: { code: "person-gone", detail: "Gone." } } });
     expect(transactions.map((transaction) => transaction.ended)).toEqual(["rollback"]);
+  });
+
+  describe("with a check", () => {
+    const keyed = (key: string): OperationCall => ({ context: PERSON, input: { query: {}, body: undefined }, idempotency: { key }, request: { ipAddress: "192.0.2.7" }, later: () => undefined });
+
+    it("runs the check first, with the database and no transaction of the call's, after a read that finds no stored answer, and gives the handler what it gave", async () => {
+      const { database, transactions, queries } = recordingDatabase(personKeyAnswers([[], []]));
+      const checks: { readonly database: unknown; readonly personId: string; readonly ipAddress: string | undefined; readonly at: Date; readonly open: number }[] = [];
+      const seen: unknown[] = [];
+      const handler = handlePerson(
+        testEndSession,
+        ({ checked }) => {
+          seen.push(checked);
+          return ending();
+        },
+        {
+          check: (checkCall: CheckCall) => {
+            checks.push({ database: checkCall.database, personId: checkCall.context.personId, ipAddress: checkCall.request.ipAddress, at: checkCall.now(), open: transactions.filter((each) => each.ended === undefined).length });
+            expect(checkCall.services.publicOrigin).toBe("https://nortfox.example");
+            expect(checkCall.later).toBeTypeOf("function");
+            return Promise.resolve(ok("the password was right"));
+          },
+        },
+      );
+      const outcome = await runOperation(handler, keyed("k-1"), runnerDeps(database));
+      expect(outcome).toEqual({ ok: true, status: 204, output: {}, effects: [{ kind: "clear-session" }] });
+      expect(checks).toEqual([{ database, personId: PERSON.personId, ipAddress: "192.0.2.7", at: TEST_NOW, open: 0 }]);
+      expect(seen).toEqual(["the password was right"]);
+      expect(transactions).toEqual([
+        { mode: "read", settings: PERSON_SETTINGS, ended: "commit" },
+        { mode: "write", settings: PERSON_SETTINGS, ended: "commit" },
+      ]);
+      expect(queries.map((query) => query.text.split(/\s+/)[0])).toEqual(["SELECT", "SELECT", "INSERT"]);
+    });
+
+    it("gives the check's refusal, and opens no write for the call", async () => {
+      const { database, transactions } = recordingDatabase(personKeyAnswers([[]]));
+      let runs = 0;
+      const handler = handlePerson(
+        testEndSession,
+        () => {
+          runs += 1;
+          return ending();
+        },
+        { check: () => Promise.resolve(refused({ code: "verification-failed", detail: "Wrong.", pointer: "/verification" })) },
+      );
+      expect(await runOperation(handler, keyed("k-2"), runnerDeps(database))).toEqual({
+        ok: false,
+        refusal: { kind: "rule", refusal: { code: "verification-failed", detail: "Wrong.", pointer: "/verification" } },
+      });
+      expect(runs).toBe(0);
+      expect(transactions).toEqual([{ mode: "read", settings: PERSON_SETTINGS, ended: "commit" }]);
+    });
+
+    it("replays a stored answer before the check, and runs neither the check nor the handler", async () => {
+      const stored = { request_hash: requestHash(FINGERPRINT_KEY, "testEndSession", {}, undefined), response_status: 204, response_body: {} };
+      const { database, transactions } = recordingDatabase(personKeyAnswers([[stored]]));
+      let checks = 0;
+      const handler = handlePerson(testEndSession, ending, {
+        check: () => {
+          checks += 1;
+          return Promise.resolve(ok(undefined));
+        },
+      });
+      expect(await runOperation(handler, keyed("k-3"), runnerDeps(database))).toEqual({ ok: true, status: 204, output: {} });
+      expect(checks).toBe(0);
+      expect(transactions).toEqual([{ mode: "read", settings: PERSON_SETTINGS, ended: "commit" }]);
+    });
+
+    it("answers a check whose password wrapper is full with server-busy, and opens no write", async () => {
+      const { database, transactions } = recordingDatabase(personKeyAnswers([[]]));
+      const handler = handlePerson(testEndSession, ending, { check: () => Promise.reject(new ServerBusy()) });
+      expect(await runOperation(handler, keyed("k-4"), runnerDeps(database))).toEqual({ ok: false, refusal: { kind: "server-busy", retryAfterSeconds: 1 } });
+      expect(transactions.map((transaction) => transaction.mode)).toEqual(["read"]);
+    });
+
+    it("runs the check of a write with the key policy none, then its one transaction, and holds no key", async () => {
+      const { database, transactions, queries } = recordingDatabase();
+      const order: string[] = [];
+      const handler = handlePerson(
+        testEndSession,
+        () => {
+          order.push("run");
+          return ending();
+        },
+        {
+          check: () => {
+            order.push("check");
+            return Promise.resolve(ok(undefined));
+          },
+        },
+      );
+      expect(await runOperation(handler, { context: PERSON, input: { query: {}, body: undefined }, idempotency: "none", later: () => undefined }, runnerDeps(database))).toMatchObject({
+        ok: true,
+        status: 204,
+      });
+      expect(order).toEqual(["check", "run"]);
+      expect(transactions).toEqual([{ mode: "write", settings: PERSON_SETTINGS, ended: "commit" }]);
+      expect(queries).toEqual([]);
+      const refusing = handlePerson(testEndSession, ending, { check: () => Promise.resolve(tooManyAttempts(3)) });
+      expect(await runOperation(refusing, { context: PERSON, input: { query: {}, body: undefined }, idempotency: "none", later: () => undefined }, runnerDeps(database))).toEqual({
+        ok: false,
+        refusal: { kind: "too-many-attempts", retryAfterSeconds: 3 },
+      });
+      expect(transactions).toHaveLength(1);
+    });
   });
 
   it("rolls back a keyed write's refusal of fields or of an attempt, stores no key, and answers server-busy from inside its transaction", async () => {

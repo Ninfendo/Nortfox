@@ -66,6 +66,13 @@ describe("authorize with a token", () => {
       "getAuthorizationRequest",
       "approveAuthorizationRequest",
       "denyAuthorizationRequest",
+      "updateMe",
+      "confirmPersonalEmail",
+      "addPersonalIdentityNumber",
+      "changePassword",
+      "enrolTotp",
+      "confirmTotp",
+      "updateTwoStep",
     ]);
   });
 

@@ -11,6 +11,7 @@ export type {
   CompanyChoice,
   CompanySummary,
   Consent,
+  EmailChange,
   FieldProblem,
   Health,
   Invitation,
@@ -25,6 +26,7 @@ export type {
   PermissionCatalogue,
   PermissionGroup,
   Problem,
+  Profile,
   ProgramAdmin,
   ProgramDefinition,
   ProgramGrant,
@@ -35,6 +37,7 @@ export type {
   TotpEnrolment,
   User,
   UserRights,
+  Verification,
   Operations
 } from "./generated.ts";
 export type { PermissionGroupKey, PermissionKey, Program, RightKey, Role, Scope, SysAdmin } from "./generated.ts";

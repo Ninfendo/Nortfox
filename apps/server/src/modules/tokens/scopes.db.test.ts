@@ -83,6 +83,8 @@ describe("a token without the operation's scope", () => {
     tokenOf: () => Promise.resolve(ownersToken),
     authorizationRequest: () => Promise.reject(new Error("No operation with a scope takes an authorization request.")),
     consentOf: () => Promise.resolve(ownersConsent),
+    emailCodeOf: () => Promise.reject(new Error("No operation with a scope takes the code of a new e-mail address.")),
+    totpCodeOf: () => Promise.reject(new Error("No operation with a scope takes a code of a new TOTP secret.")),
   };
 
   /** What the company holds that an operation writes: a refused call leaves it as it was. */

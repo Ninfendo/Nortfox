@@ -1,8 +1,9 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 --
 -- 0012 the profile: the password reset links, the recovery codes and the
--- e-mail changes that wait for their code; the identity of an identifier
--- form that an attempt counter counts; and the deletion of an identity,
+-- e-mail changes that wait for their code; the functions through which the
+-- person changes their own password and TOTP secret; the identity of an
+-- identifier form that an attempt counter counts; and the deletion of an identity,
 -- which the database refuses while the identity holds an active or an
 -- inactive membership, and which erases the identity's login and profile
 -- data in the same update. See db/README.md, the schema access, and
@@ -103,6 +104,30 @@ BEGIN ATOMIC
   RETURNING new.failures, new.window_started_at, new.last_failure_at, new.locked_until,
     old.failures, old.window_started_at, old.last_failure_at, old.locked_until;
 END;
+
+-- Counts one failure of a password sign-in in one statement, the same for a
+-- known and an unknown identifier: in the counter of its identifier form,
+-- `subject`, which keeps `person`, and, when the form names an identity,
+-- also in that identity's own counter, after the form's. It gives a row of
+-- each counter it counted in, after the count and as it was just before, as
+-- count_failure gives them: `form` first, then `identity`.
+CREATE FUNCTION access.count_password_failure(subject text, person uuid, span interval, at timestamptz)
+RETURNS TABLE (
+  counter text, failures integer, window_started_at timestamptz, last_failure_at timestamptz, locked_until timestamptz,
+  before_failures integer, before_window_started_at timestamptz, before_last_failure_at timestamptz, before_locked_until timestamptz
+)
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $count$
+BEGIN
+  RETURN QUERY SELECT 'form'::text, c.*
+    FROM access.count_failure(count_password_failure.subject, 'password', count_password_failure.span, count_password_failure.at, count_password_failure.person) AS c;
+  IF count_password_failure.person IS NOT NULL THEN
+    RETURN QUERY SELECT 'identity'::text, c.*
+      FROM access.count_failure(count_password_failure.person::text, 'password', count_password_failure.span, count_password_failure.at) AS c;
+  END IF;
+END
+$count$;
 
 -- The password reset links ------------------------------------------------------------
 --
@@ -333,13 +358,13 @@ $open$;
 -- `recovery_code`, or on none when it is NULL: not used, before its end,
 -- with an attempt left, of an active identity. It gives the new address and
 -- the code's HMAC with the key's id, which the server compares with the code
--- given.
+-- given, and the code's end, which the person's profile shows.
 CREATE FUNCTION access.email_change_for(recovery_code uuid, at timestamptz)
-RETURNS TABLE (change_id uuid, email text, key_id integer, code_hmac bytea, wrong_attempts smallint)
+RETURNS TABLE (change_id uuid, email text, key_id integer, code_hmac bytea, wrong_attempts smallint, expires_at timestamptz)
 LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 BEGIN ATOMIC
-  SELECT c.id, c.email, c.key_id::integer, c.code_hmac, c.wrong_attempts
+  SELECT c.id, c.email, c.key_id::integer, c.code_hmac, c.wrong_attempts, c.expires_at
   FROM access.email_changes AS c JOIN access.identities AS i ON i.id = c.identity_id
   WHERE c.identity_id = access.current_person_id() AND i.status = 'active'
     AND c.recovery_code_id IS NOT DISTINCT FROM email_change_for.recovery_code
@@ -407,6 +432,7 @@ $use$;
 
 GRANT EXECUTE ON FUNCTION
   access.count_failure(text, text, interval, timestamptz, uuid),
+  access.count_password_failure(text, uuid, interval, timestamptz),
   access.issue_reset_token(bytea, uuid, timestamptz, timestamptz),
   access.use_reset_token(bytea, timestamptz),
   access.make_recovery_code(bytea, integer, timestamptz),
@@ -416,6 +442,124 @@ GRANT EXECUTE ON FUNCTION
   access.email_change_for(uuid, timestamptz),
   access.claim_email_change_attempt(uuid, timestamptz),
   access.use_email_change(uuid, timestamptz)
+TO nortfox_app;
+
+-- The password and the TOTP secret of the person's own login data -------------------
+--
+-- The app's way to the password and the TOTP secrets when the person changes
+-- them (issue 12, The login identity 4 and 9; plan 2.18). Each acts for the
+-- transaction's person (access.current_person_id) and only for an active
+-- identity. One that writes locks the identity's row first, as those above
+-- do. The person's own name, mobile number, language, two-step choice and
+-- personnummer are columns of the person's own row, which the app changes
+-- itself under the person policy.
+
+-- The password hash of the transaction's person, which the server checks a
+-- verification against; NULL for an identity with no password, one that is
+-- not active, or no person.
+CREATE FUNCTION access.verification_password() RETURNS text
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+BEGIN ATOMIC
+  SELECT p.password_hash
+  FROM access.identities AS i JOIN access.password_credentials AS p ON p.identity_id = i.id
+  WHERE i.id = access.current_person_id() AND i.status = 'active';
+END;
+
+-- Sets the transaction's person's password, the server's Argon2id hash of
+-- it, and gives true; false for an identity that is not active, or no
+-- person.
+CREATE FUNCTION access.set_password(password_hash text, at timestamptz) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $set$
+DECLARE
+  person uuid := access.current_person_id();
+BEGIN
+  PERFORM FROM access.identities AS i WHERE i.id = person AND i.status = 'active' FOR NO KEY UPDATE;
+  IF NOT FOUND THEN
+    RETURN false;
+  END IF;
+  INSERT INTO access.password_credentials AS p (identity_id, password_hash, changed_at)
+  VALUES (person, set_password.password_hash, set_password.at)
+  ON CONFLICT (identity_id) DO UPDATE SET password_hash = excluded.password_hash, changed_at = excluded.changed_at;
+  RETURN true;
+END
+$set$;
+
+-- Makes a new pending TOTP secret of the transaction's person, sealed by the
+-- server and bound to its id, in place of the pending one, if any, and gives
+-- true; false for an identity that is not active, or no person. The active
+-- secret stays the person's until confirm_totp_secret.
+CREATE FUNCTION access.enrol_totp_secret(secret_id uuid, secret bytea, at timestamptz) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $enrol$
+DECLARE
+  person uuid := access.current_person_id();
+BEGIN
+  PERFORM FROM access.identities AS i WHERE i.id = person AND i.status = 'active' FOR NO KEY UPDATE;
+  IF NOT FOUND THEN
+    RETURN false;
+  END IF;
+  DELETE FROM access.totp_secrets AS t WHERE t.identity_id = person AND t.state = 'pending';
+  INSERT INTO access.totp_secrets (id, identity_id, secret, state, created_at)
+  VALUES (enrol_totp_secret.secret_id, person, enrol_totp_secret.secret, 'pending', enrol_totp_secret.at);
+  RETURN true;
+END
+$enrol$;
+
+-- The pending TOTP secret of the transaction's person, whose identity is
+-- active: its id and the sealed secret, which the server opens to check a
+-- code of it.
+CREATE FUNCTION access.pending_totp_secret()
+RETURNS TABLE (secret_id uuid, secret bytea)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+BEGIN ATOMIC
+  SELECT t.id, t.secret
+  FROM access.totp_secrets AS t JOIN access.identities AS i ON i.id = t.identity_id
+  WHERE t.identity_id = access.current_person_id() AND t.state = 'pending' AND i.status = 'active';
+END;
+
+-- Makes the transaction's person's pending secret `secret_id` the person's
+-- active one, once, with the step of a right code of it, which it takes as
+-- a sign-in takes a step: only after the last one taken. The secret it
+-- replaces is deleted, so its codes are refused from then on. It gives
+-- true; false when the secret is not the person's pending one, the step is
+-- not after the last, or the identity is not active. Of two confirmations
+-- at once, the second waits for the first, and then finds no pending secret.
+CREATE FUNCTION access.confirm_totp_secret(secret_id uuid, step bigint, at timestamptz) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $confirm$
+DECLARE
+  person uuid := access.current_person_id();
+BEGIN
+  PERFORM FROM access.identities AS i WHERE i.id = person AND i.status = 'active' FOR NO KEY UPDATE;
+  IF NOT FOUND THEN
+    RETURN false;
+  END IF;
+  PERFORM FROM access.totp_secrets AS t
+  WHERE t.id = confirm_totp_secret.secret_id AND t.identity_id = person AND t.state = 'pending'
+    AND (t.last_used_step IS NULL OR t.last_used_step < confirm_totp_secret.step);
+  IF NOT FOUND THEN
+    RETURN false;
+  END IF;
+  DELETE FROM access.totp_secrets AS t WHERE t.identity_id = person AND t.state = 'active';
+  UPDATE access.totp_secrets AS t
+  SET state = 'active', last_used_step = confirm_totp_secret.step, confirmed_at = confirm_totp_secret.at
+  WHERE t.id = confirm_totp_secret.secret_id;
+  RETURN true;
+END
+$confirm$;
+
+GRANT EXECUTE ON FUNCTION
+  access.verification_password(),
+  access.set_password(text, timestamptz),
+  access.enrol_totp_secret(uuid, bytea, timestamptz),
+  access.pending_totp_secret(),
+  access.confirm_totp_secret(uuid, bigint, timestamptz)
 TO nortfox_app;
 
 -- A deleted identity's memberships ----------------------------------------------------

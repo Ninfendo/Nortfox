@@ -1,8 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+// The signed-in person and their NortFox ID, the one login identity they use
+// for every company (issue 12, The login identity). getMe reads it, with the
+// company the request works in. Only the person changes their own login
+// data, and only in a browser session: a token is refused each change with
+// 403 session-required, so a token with a password never replaces a factor
+// and a TOTP secret never reaches an MCP client. Each change needs a
+// verification given for it, the person's password sent with the change
+// (plan 2.18); a change of the language alone needs none. A new personal
+// e-mail address takes effect only with the code that is sent to it. The
+// BankID kind of verification comes with BankID (slice 2c, part 7).
+
 import { z } from "zod";
-import { personal } from "../fields.ts";
-import { defineOperation } from "../operation.ts";
+import { invitedAddress } from "../address.ts";
+import { personal, secret } from "../fields.ts";
+import { NoBody, defineOperation } from "../operation.ts";
+import { newPassword } from "../password.ts";
+import { noNul, singleLine, wellFormed } from "../text.ts";
 import { Company, Membership } from "./companies.ts";
 
 /** Språk: the languages a person can choose, for every company. */
@@ -10,6 +24,17 @@ export const LANGUAGES = ["sv", "en"] as const;
 
 /** How often a password sign-in asks for a TOTP code (open point 15: a new identity starts with the first). */
 export const TWO_STEP_CHOICES = ["new_device_90_days", "every_login"] as const;
+
+/** A personnummer as the database keeps it: twelve digits with a hyphen. */
+const PERSONAL_IDENTITY_NUMBER = /^[0-9]{8}-[0-9]{4}$/;
+
+/** The six digits of a code that the person types: a TOTP code, or the code of a new personal e-mail address. */
+const SIX_DIGITS = /^[0-9]{6}$/;
+
+/** How often a password sign-in asks for a TOTP code. */
+const TwoStep = z.enum(TWO_STEP_CHOICES).meta({
+  description: "How often a password sign-in asks for a TOTP code: new_device_90_days on each new device and every 90 days on a known one, or every_login.",
+});
 
 export const User = z
   .strictObject({
@@ -28,13 +53,11 @@ export const Me = z
     personalIdentityNumber: personal(
       z
         .string()
-        .regex(/^[0-9]{8}-[0-9]{4}$/)
+        .regex(PERSONAL_IDENTITY_NUMBER)
         .meta({ description: "The person's personnummer, in twelve digits with a hyphen. Absent until one is added, and always through a token." }),
     ).optional(),
     mobile: personal(z.string().meta({ description: "The person's mobile number. Absent when none is set, and always through a token." })).optional(),
-    twoStep: z.enum(TWO_STEP_CHOICES).meta({
-      description: "How often a password sign-in asks for a TOTP code: new_device_90_days on each new device and every 90 days on a known one, or every_login.",
-    }),
+    twoStep: TwoStep,
     // The company the request works in, and the person's membership there: absent when it works in none.
     company: Company.optional(),
     membership: Membership.optional(),
@@ -68,4 +91,241 @@ export const getMe = defineOperation({
     "Gives the person you act as: their name, e-mail address, language, personnummer and mobile number when set, and how often a sign-in asks for a TOTP code; " +
     "and the company you work in, with your membership and permissions there. Through a token it gives no personnummer and no mobile number.",
   writes: false,
+});
+
+export const TotpEnrolment = z
+  .strictObject({
+    otpauthUri: secret(
+      z.string().meta({
+        description: "The TOTP secret as an otpauth URI, for an authenticator app: show it as a QR code. The first right code of it confirms it.",
+      }),
+    ),
+  })
+  .meta({ id: "TotpEnrolment", description: "A new TOTP secret, which the person adds to an authenticator app." });
+
+export type TotpEnrolment = z.infer<typeof TotpEnrolment>;
+
+/**
+ * The verification of a change of login data (plan 2.18): the person's
+ * password, sent with the change. It works for that one change. Part 7 adds
+ * the BankID kind.
+ */
+export const Verification = z
+  .strictObject({
+    password: z.string().min(1).meta({ description: "The person's current password." }),
+  })
+  .meta({
+    id: "Verification",
+    description:
+      "The verification of a change of login data: the person's current password, sent with the change, which it works for alone. " +
+      "A wrong one gets 422 verification-failed, and counts against the person: after 5 wrong ones in an hour each next one waits, and 100 stop them until the hour has passed.",
+  });
+
+export type Verification = z.infer<typeof Verification>;
+
+export const EmailChange = z
+  .strictObject({
+    email: personal(z.string().meta({ description: "The new personal e-mail address, which the code was sent to." })),
+    expiresAt: z.iso.datetime().meta({ description: "When the code stops working: 20 minutes after it was sent." }),
+  })
+  .meta({
+    id: "EmailChange",
+    description: "A new personal e-mail address that waits for its code: it takes the place of the person's address only once confirmPersonalEmail takes the code.",
+  });
+
+export type EmailChange = z.infer<typeof EmailChange>;
+
+export const Profile = z
+  .strictObject({
+    user: User,
+    personalIdentityNumber: personal(
+      z.string().regex(PERSONAL_IDENTITY_NUMBER).meta({ description: "The person's personnummer, in twelve digits with a hyphen. Absent until one is added." }),
+    ).optional(),
+    mobile: personal(z.string().meta({ description: "The person's mobile number. Absent when none is set." })).optional(),
+    twoStep: TwoStep,
+    emailChange: EmailChange.optional(),
+  })
+  .meta({
+    id: "Profile",
+    description: "The signed-in person's NortFox ID: their own login data, and a new personal e-mail address that waits for its code, while one does.",
+  });
+
+export type Profile = z.infer<typeof Profile>;
+
+/** What a tool of an operation that needs a browser session says of a call that comes with a token: every MCP call does. */
+const BROWSER_SESSION = "It needs a browser session, so this tool refuses a call that comes with a token.";
+
+/** What /v1 says of a token's call of an operation that changes login data. */
+const SESSION_ONLY = "It changes login data, so it needs a browser session: a token is refused it with 403 session-required.";
+
+/** Ändra uppgifter: the person's own name, personal e-mail address, mobile number and language. */
+export const updateMe = defineOperation({
+  id: "updateMe",
+  method: "patch",
+  path: "/v1/me",
+  tags: ["me"],
+  summary: "Change your NortFox ID",
+  description:
+    "Changes the signed-in person's own name, personal e-mail address, mobile number and language (Språk). A field left out stays as it is, and null takes the mobile number away. " +
+    "Every field but the language needs a verification, the person's password, in verification: without one the change gets 422 verification-required, and nothing changes. " +
+    "The language alone needs none, and holds at once. " +
+    "A new personal e-mail address takes effect only with the code that is sent to it, which confirmPersonalEmail takes within 20 minutes; until then the answer gives it in emailChange. " +
+    "Whether another identity has the address is told only then. With no mail set up for the install, a new address gets 422 mail-not-configured, and nothing changes. " +
+    SESSION_ONLY,
+  body: z.strictObject({
+    name: z.string().min(1).max(200).check(noNul(), wellFormed(), singleLine()).optional().meta({ description: "The person's name, on one line." }),
+    email: invitedAddress()
+      .meta({
+        description:
+          "A new personal e-mail address, which waits for the code that is sent to it. NortFox sends mail to it, so its local part, before the @, is in ASCII, " +
+          "and no character of it has a case fold other than its lower case, such as ß, ς or ſ.",
+      })
+      .optional(),
+    mobile: z
+      .string()
+      .min(1)
+      .max(50)
+      .check(noNul(), wellFormed(), singleLine())
+      .nullable()
+      .optional()
+      .meta({ description: "The person's mobile number, or null for none." }),
+    language: z.enum(LANGUAGES).optional().meta({ description: "Språk: sv (Svenska) or en (English). It applies in every company, and needs no verification." }),
+    verification: Verification.optional(),
+  }),
+  output: Profile,
+  permission: "signed-in",
+  session: "only",
+  tool: `Changes your own name, personal e-mail address, mobile number and language. ${BROWSER_SESSION}`,
+  writes: true,
+});
+
+/** Confirms a new personal e-mail address with the code that was sent to it (issue 12, The login identity 8). */
+export const confirmPersonalEmail = defineOperation({
+  id: "confirmPersonalEmail",
+  method: "post",
+  path: "/v1/me/email/confirm",
+  tags: ["me"],
+  summary: "Confirm your new e-mail address",
+  description:
+    "Makes the new personal e-mail address that updateMe sent a code to the signed-in person's, with that code: six digits, which work for 20 minutes and once. " +
+    "A wrong code, a used one and one past its 20 minutes get 422 verification-failed; a change takes five codes, and each wrong one counts against the person as a wrong verification does. " +
+    "Only after the right code does it check that no other identity has the address, in any letter case: one that another has gets 422 email-taken. " +
+    SESSION_ONLY,
+  body: z.strictObject({
+    code: z.string().regex(SIX_DIGITS).meta({ description: "The six digits that were sent to the new address." }),
+  }),
+  output: Profile,
+  permission: "signed-in",
+  session: "only",
+  tool: `Confirms your new personal e-mail address with the code that was sent to it. ${BROWSER_SESSION}`,
+  writes: true,
+});
+
+/** Adds the person's personnummer, once, confirmed with the password (issue 12, The login identity 5). */
+export const addPersonalIdentityNumber = defineOperation({
+  id: "addPersonalIdentityNumber",
+  method: "post",
+  path: "/v1/me/personal-identity-number",
+  tags: ["me"],
+  summary: "Add your personnummer",
+  description:
+    "Adds the signed-in person's personnummer, which a BankID sign-in needs, confirmed with the person's password. A personnummer is added once and never changed: " +
+    "an identity that has one gets 422 personal-identity-number-set, and a personnummer that another identity has gets 422 personal-identity-number-taken. " +
+    "A wrong password gets 422 verification-failed. " +
+    SESSION_ONLY,
+  body: z.strictObject({
+    personalIdentityNumber: z.string().regex(PERSONAL_IDENTITY_NUMBER).meta({ description: "The personnummer, in twelve digits with a hyphen." }),
+    password: z.string().min(1).meta({ description: "The person's current password, which confirms the change." }),
+  }),
+  output: Profile,
+  permission: "signed-in",
+  session: "only",
+  tool: `Adds your personnummer, once, confirmed with your password. ${BROWSER_SESSION}`,
+  writes: true,
+});
+
+/** Changes the person's password, with the old one as its verification. */
+export const changePassword = defineOperation({
+  id: "changePassword",
+  method: "post",
+  path: "/v1/me/password",
+  tags: ["me"],
+  summary: "Change your password",
+  description:
+    "Changes the signed-in person's password. The old password is the verification: a wrong one gets 422 verification-failed. The new one has 12 to 1024 characters. " +
+    "The change ends every other session of the person, and keeps the one that made it. " +
+    SESSION_ONLY,
+  body: z.strictObject({
+    oldPassword: z.string().min(1).meta({ description: "The person's current password." }),
+    newPassword: z.string().check(newPassword()).meta({ description: "The new password: 12 to 1024 characters." }),
+  }),
+  output: NoBody,
+  status: 204,
+  permission: "signed-in",
+  session: "only",
+  tool: `Changes your password. ${BROWSER_SESSION}`,
+  writes: true,
+});
+
+/** Makes a new TOTP secret, which waits for confirmTotp (issue 12, The login identity 4 and 9). */
+export const enrolTotp = defineOperation({
+  id: "enrolTotp",
+  method: "post",
+  path: "/v1/me/totp",
+  tags: ["me"],
+  summary: "Make a new TOTP secret",
+  description:
+    "Makes a new TOTP secret for the signed-in person, and gives it as an otpauth URI, once: no answer gives it again, and a repeat of the request gets 409 answer-shown-once. " +
+    "It needs a verification. The new secret waits for confirmTotp, and the old one stays the person's until then. A new enrolment takes the place of one that waits. " +
+    SESSION_ONLY,
+  body: z.strictObject({ verification: Verification }),
+  output: TotpEnrolment,
+  status: 201,
+  permission: "signed-in",
+  session: "only",
+  tool: `Makes a new TOTP secret for you. ${BROWSER_SESSION}`,
+  writes: true,
+});
+
+/** Confirms the new TOTP secret with a code of it, which then replaces the old one. */
+export const confirmTotp = defineOperation({
+  id: "confirmTotp",
+  method: "post",
+  path: "/v1/me/totp/confirm",
+  tags: ["me"],
+  summary: "Confirm your new TOTP secret",
+  description:
+    "Makes the TOTP secret that enrolTotp made the signed-in person's, with a code of it: from then on the old secret's codes are refused. A code works once. " +
+    "A wrong code, or one when no secret waits, gets 422 verification-failed, and counts against the person as a wrong verification does. " +
+    "The change ends every other session of the person, and keeps the one that made it. " +
+    SESSION_ONLY,
+  body: z.strictObject({
+    code: z.string().regex(SIX_DIGITS).meta({ description: "The six digits of the authenticator app, of the new secret." }),
+  }),
+  output: NoBody,
+  status: 204,
+  permission: "signed-in",
+  session: "only",
+  tool: `Confirms your new TOTP secret with a code of it. ${BROWSER_SESSION}`,
+  writes: true,
+});
+
+/** Changes how often a password sign-in asks for a TOTP code (open point 15). */
+export const updateTwoStep = defineOperation({
+  id: "updateTwoStep",
+  method: "put",
+  path: "/v1/me/two-step",
+  tags: ["me"],
+  summary: "Change your two-step choice",
+  description:
+    "Changes how often a password sign-in of the signed-in person asks for a TOTP code: new_device_90_days, on each new device and every 90 days on a known one, or every_login. " +
+    "It needs a verification. The change ends every other session of the person, and keeps the one that made it. " +
+    SESSION_ONLY,
+  body: z.strictObject({ twoStep: TwoStep, verification: Verification }),
+  output: NoBody,
+  status: 204,
+  permission: "signed-in",
+  session: "only",
+  tool: `Changes how often a password sign-in asks you for a TOTP code. ${BROWSER_SESSION}`,
+  writes: true,
 });

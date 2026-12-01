@@ -180,6 +180,19 @@ export class PasswordHasher {
   }
 
   /**
+   * The hash of a new password whose rule its operation has checked already,
+   * such as changePassword's: one that breaks the rule here is a fault of the
+   * server, which throws, and never a password the wrapper hashes.
+   */
+  async hashChecked(password: string): Promise<string> {
+    const made = await this.hash(password, "");
+    if (!made.ok) {
+      throw new Error("A new password that its operation took breaks the password's rule.");
+    }
+    return made.hash;
+  }
+
+  /**
    * Whether `password` is the one that `stored` holds. With no stored hash,
    * it runs against the dummy and gives false. A password longer than any new
    * one can be, or one that is never normalised, is never right: it runs as

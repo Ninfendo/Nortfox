@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// The limits of the password step (choice 21). Failures count per account:
-// the identity's id when the identifier names one, otherwise the HMAC of the
-// normalised identifier, so an unknown identifier is counted and limited the
-// same way, and the answers never tell the two apart. After 5 failures in an
-// hour each further attempt waits 2^(n-5) seconds after the last failure, at
-// most 60, and one that comes sooner gets 429 too-many-attempts with
-// Retry-After, without its password being checked. At 100 failures in an
-// hour every attempt gets that answer until the hour has passed. A right
-// password clears the count. The cap writes one Kontoaktivitet event.
+// The limits of the password step (choice 21). Failures count per
+// identifier form: the HMAC of the normalised identifier, for an identifier
+// that names an identity and for one that names none alike, so an unknown
+// identifier is counted and limited the same way, and the answers never
+// tell the two apart. After 5 failures in an hour each further attempt
+// waits 2^(n-5) seconds after the last failure, at most 60, and one that
+// comes sooner gets 429 too-many-attempts with Retry-After, without its
+// password being checked. At 100 failures in an hour every attempt gets that
+// answer until the hour has passed. A right password clears the count. The
+// cap writes one Kontoaktivitet event. An identity's own cap across its two
+// forms is identifier-counters.db.test.ts's (plan 2.20).
 
 import type { Argon2Parameters } from "node:crypto";
 import type { Client } from "pg";
@@ -107,7 +109,7 @@ describe("the limits of the password step", () => {
     expect(await problemIn(sooner)).toEqual(await problemIn(soonerUnknown));
   });
 
-  it("forgets the failures of a window that has passed, and a right password clears them", async () => {
+  it("forgets the failures of a window that has passed, and a right password clears its identifier's count", async () => {
     const person = await addSignInIdentity(owner);
     people.push(person);
     const { server } = serverWithCount();
@@ -118,8 +120,12 @@ describe("the limits of the password step", () => {
     server.clock.advance(60 * MINUTE);
     expect((await passwordStep(server, person.email, "fel-lösenord-här")).status).toBe(422);
     expect((await passwordStep(server, person.email, person.password)).status).toBe(200);
-    const counters = await owner.query("SELECT 1 FROM access.attempt_counters WHERE subject = $1", [person.id]);
-    expect(counters.rowCount).toBe(0);
+    // The e-mail address's counter, which names the identity, is cleared; the identity's own keeps the failure of its new hour, and the right password gave back its own count.
+    const counters = await owner.query<{ subject: string; failures: number }>(
+      "SELECT subject, failures FROM access.attempt_counters WHERE subject = $1 OR identity_id = $2",
+      [person.id, person.id],
+    );
+    expect(counters.rows).toEqual([{ subject: person.id, failures: 1 }]);
   });
 
   /** Puts a subject's counter at 99 failures of a window that began `ago` milliseconds before `at`, as only a burst of parallel attempts could. */
@@ -134,7 +140,7 @@ describe("the limits of the password step", () => {
     const person = await addSignInIdentity(owner);
     people.push(person);
     const cases: [string, string][] = [
-      [person.email, person.id],
+      [person.email, unknownSubject(TEST_INSTALL_KEY, person.email)],
       ["okand.person@example.com", unknownSubject(TEST_INSTALL_KEY, "okand.person@example.com")],
     ];
     const answers: Seen[][] = [];
@@ -210,7 +216,7 @@ describe("the limits of the password step", () => {
     const person = await addSignInIdentity(owner);
     people.push(person);
     const cases: [string, string][] = [
-      [person.email, person.id],
+      [person.email, unknownSubject(TEST_INSTALL_KEY, person.email)],
       ["okand.taket@example.com", unknownSubject(TEST_INSTALL_KEY, "okand.taket@example.com")],
     ];
     const answers: Seen[][] = [];
@@ -237,7 +243,7 @@ describe("the limits of the password step", () => {
     const failing: Argon2id = () => Promise.reject(new Error("The hash failed."));
     const server = signInApp(pool.database, { clock: testClock(), passwords: new PasswordHasher({ cost: { memory: 64, passes: 1, parallelism: 1 }, argon2id: failing }) });
     expect((await passwordStep(server, person.email, "kan-inte-kollas")).status).toBe(500);
-    const counted = await owner.query("SELECT 1 FROM access.attempt_counters WHERE subject = $1", [person.id]);
+    const counted = await owner.query("SELECT 1 FROM access.attempt_counters WHERE subject = $1 OR identity_id = $2", [person.id, person.id]);
     expect(counted.rowCount).toBe(0);
   });
 

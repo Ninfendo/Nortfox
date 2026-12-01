@@ -4,7 +4,7 @@ import { completeSetup, loginWithPassword, logout, verifyTotp } from "./operatio
 import { createCompany, getCompany, leaveCompany, listCompanies, listRecentCompanies, updateCompany, updateMyMembership } from "./operations/companies.ts";
 import { listConsents, revokeConsent } from "./operations/consents.ts";
 import { acceptInvitation, getInvitation } from "./operations/invitations.ts";
-import { getMe } from "./operations/me.ts";
+import { addPersonalIdentityNumber, changePassword, confirmPersonalEmail, confirmTotp, enrolTotp, getMe, updateMe, updateTwoStep } from "./operations/me.ts";
 import { approveAuthorizationRequest, denyAuthorizationRequest, getAuthorizationRequest } from "./operations/oauth.ts";
 import { listPermissions } from "./operations/permissions.ts";
 import { getSession, selectCompany } from "./operations/session.ts";
@@ -66,4 +66,11 @@ export const REGISTRY = [
   denyAuthorizationRequest,
   listConsents,
   revokeConsent,
+  updateMe,
+  confirmPersonalEmail,
+  addPersonalIdentityNumber,
+  changePassword,
+  enrolTotp,
+  confirmTotp,
+  updateTwoStep,
 ] as const;

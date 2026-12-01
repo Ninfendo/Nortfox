@@ -249,6 +249,8 @@ describe("every operation and every role", () => {
     tokenOf: () => Promise.resolve(ownersToken),
     authorizationRequest: () => Promise.reject(new Error("No operation with a permission takes an authorization request.")),
     consentOf: () => Promise.resolve(ownersConsent),
+    emailCodeOf: () => Promise.reject(new Error("No operation with a permission takes the code of a new e-mail address.")),
+    totpCodeOf: () => Promise.reject(new Error("No operation with a permission takes a code of a new TOTP secret.")),
   };
 
   /** Arguments of `operation` that succeed for a holder: the test-only reads take none. */

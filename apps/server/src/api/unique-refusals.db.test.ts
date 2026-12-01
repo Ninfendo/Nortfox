@@ -9,11 +9,12 @@
 // invitations to the same address, in two companies, accepted at once as
 // new identities, and for completeSetup when another identity with its
 // address is made at the same time; already-member for one person who
-// accepts two invitations of one company at once. Nothing reaches the
-// report, and no answer holds a token. Every other unique violation stays a
-// fault of the server. The personnummer's index gets its code with the
-// operations that set a personnummer (part 6); ledger-refusals.test.ts maps
-// it.
+// accepts two invitations of one company at once; email-taken for
+// confirmPersonalEmail, and personal-identity-number-taken for
+// addPersonalIdentityNumber, when another identity with the address or the
+// personnummer is made at the same time. Nothing reaches the report, and no
+// answer holds a token. Every other unique violation stays a fault of the
+// server.
 
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -34,6 +35,7 @@ import {
   untilSomeoneWaitsForLock,
   type SignInApp,
 } from "../../test/sign-in.ts";
+import { openEmailChange, profile } from "../../test/profile.ts";
 import { apiCompany, calls, invite } from "../../test/users.ts";
 import { createSetupLink } from "../setup.ts";
 
@@ -144,6 +146,47 @@ describe("unique violations a request can meet", () => {
     // Nothing of the setup was kept: the link still works, on an install that now has an identity.
     const used = await superuser.query<{ used: boolean }>("SELECT used_at IS NOT NULL AS used FROM access.setup_tokens");
     expect(used.rows).toEqual([{ used: false }]);
+    expect(server.reports).toEqual([]);
+  });
+
+  it("addPersonalIdentityNumber while another identity with the personnummer is made at the same time: 422 personal-identity-number-taken at /personalIdentityNumber", async () => {
+    const { owner, superuser, server } = await install();
+    const person = await addSignInIdentity(owner);
+    const { session } = await signIn(server, person);
+    // Another transaction makes an identity with the personnummer, and has not committed when the person's own row takes it.
+    await owner.query("BEGIN");
+    await addIdentity(owner, { name: "Jonas Först", personalIdentityNumber: "20000101-2384" });
+    const running = profile.addPersonalIdentityNumber(server, session, { personalIdentityNumber: "20000101-2384", password: person.password });
+    await untilSomeoneWaitsForLock(superuser);
+    await owner.query("COMMIT");
+    const answer = await running;
+    expect(await problemIn(answer)).toEqual({
+      type: "about:blank",
+      title: "Unprocessable Content",
+      status: 422,
+      detail: "Another identity has this personnummer.",
+      code: "personal-identity-number-taken",
+      pointer: "/personalIdentityNumber",
+    });
+    const own = await superuser.query<{ personal_identity_number: string | null }>("SELECT personal_identity_number FROM access.identities WHERE id = $1", [person.id]);
+    expect(own.rows).toEqual([{ personal_identity_number: null }]);
+    expect(server.reports).toEqual([]);
+  });
+
+  it("confirmPersonalEmail while another identity with the new address is made at the same time: 422 email-taken", async () => {
+    const { owner, superuser, server } = await install();
+    const person = await addSignInIdentity(owner);
+    const { session } = await signIn(server, person);
+    const code = await openEmailChange(server, session, person.password, "karl.ny@example.com");
+    // Another transaction makes an identity with the address, and has not committed when the person's own row takes it.
+    await owner.query("BEGIN");
+    await addIdentity(owner, { name: "Karl Först", email: "Karl.Ny@example.com" });
+    const running = profile.confirmPersonalEmail(server, session, code);
+    await untilSomeoneWaitsForLock(superuser);
+    await owner.query("COMMIT");
+    expect(await problemIn(await running)).toEqual(EMAIL_TAKEN);
+    const own = await superuser.query<{ email: string }>("SELECT email FROM access.identities WHERE id = $1", [person.id]);
+    expect(own.rows).toEqual([{ email: person.email }]);
     expect(server.reports).toEqual([]);
   });
 

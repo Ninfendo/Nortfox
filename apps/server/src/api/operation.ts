@@ -55,6 +55,11 @@
 //    browser's sign-in.
 // 5. A write with a key: the key in flight. A running request of the actor
 //    that holds the key gives 409, before the pool is asked for a connection.
+//    A signed-in person's write with a check, such as a change of login
+//    data that a password verifies, looks its key up in a read and gives a
+//    stored answer at once; otherwise its check runs, in transactions of its
+//    own that commit what they count, with no connection held while it
+//    checks a password, and a refusal of the check ends the call (PersonOptions).
 //    Then a write whose handler takes a turn of its company, such as
 //    inviteUser, waits for it in this process (turns.ts), still before the
 //    pool is asked, and holds it until its transaction has ended.
@@ -332,7 +337,7 @@ export function newCompanyId(company: PersonCompany): string {
 }
 
 /** What a handler of a signed-in person's operation gets besides its input. */
-export interface PersonCall {
+export interface PersonCall<Checked = undefined> {
   readonly context: RequestContext;
   /** The request's transaction, as the person, in the company that `company` names, or in none. */
   readonly tx: Queryable;
@@ -345,6 +350,23 @@ export interface PersonCall {
   readonly later: Later;
   /** What the server's own handlers use besides the database, such as the install's public origin. */
   readonly services: Services;
+  /** What the handler's check gave, when it has one (PersonOptions); undefined otherwise. */
+  readonly checked: Checked;
+}
+
+/**
+ * What the check of a signed-in person's write gets (PersonOptions): the
+ * database, whose transactions it opens itself, before the call's own and
+ * while the call holds no connection, and what a handler gets besides.
+ */
+export interface CheckCall {
+  readonly context: RequestContext;
+  readonly database: Database;
+  readonly services: Services;
+  readonly request: RequestFacts;
+  /** The server's clock. */
+  readonly now: () => Date;
+  readonly later: Later;
 }
 
 /** What a handler of a signed-in person's list gets besides its input: the page, in the person's transaction in no company. */
@@ -413,13 +435,30 @@ export interface WriteOptions<In> {
   readonly turn?: (input: In) => Turn | undefined;
 }
 
+/**
+ * What a handler of a signed-in person's operation may say besides its run:
+ * the turn it takes, and a check that runs before the call's transaction.
+ * The check opens its own transactions, which commit what they write, such
+ * as a count of a failed guess, also when it then refuses the call; so a
+ * password or a code is checked with no connection held, and its count
+ * holds. It gives a refusal, which ends the call, or what the run gets as
+ * `checked`. A write whose key a former call stored gives that answer again
+ * first, with no check: that call passed it, and the key's fingerprint holds
+ * the same request.
+ */
+export interface PersonOptions<In, Checked> extends WriteOptions<In> {
+  readonly check?: (call: CheckCall, input: In) => Promise<Answer<Checked>>;
+}
+
 /** The handler of a signed-in person's operation, in the person's transaction. */
 export interface PersonHandler {
   readonly kind: "person";
   readonly operation: Operation;
-  readonly run: (call: PersonCall, input: AnyInput) => Promise<Answer<unknown>>;
+  readonly run: (call: PersonCall<unknown>, input: AnyInput) => Promise<Answer<unknown>>;
   /** The turn of the company that its input names, or of the credential's, that the call takes. */
   readonly turn?: ((input: AnyInput) => Turn | undefined) | undefined;
+  /** The check that runs before the call's transaction. */
+  readonly check?: ((call: CheckCall, input: AnyInput) => Promise<Answer<unknown>>) | undefined;
 }
 
 /** The handler of an operation that reads or writes data, in the request's transaction. */
@@ -493,13 +532,19 @@ export function handleNone<Op extends Operation>(operation: Op, run: (call: None
 }
 
 /** The handler of a signed-in person's operation that is not a list. */
-export function handlePerson<Op extends Operation>(
+export function handlePerson<Op extends Operation, Checked = undefined>(
   operation: Op,
-  run: (call: PersonCall, input: InputOf<Op>) => Promise<Answer<OutputOf<Op>>>,
-  options: WriteOptions<InputOf<Op>> = {},
+  run: (call: PersonCall<Checked>, input: InputOf<Op>) => Promise<Answer<OutputOf<Op>>>,
+  options: PersonOptions<InputOf<Op>, Checked> = {},
 ): PersonHandler {
   expectKind(operation, "person");
-  return { kind: "person", operation, run: run as unknown as PersonHandler["run"], turn: options.turn as PersonHandler["turn"] };
+  return {
+    kind: "person",
+    operation,
+    run: run as unknown as PersonHandler["run"],
+    turn: options.turn as PersonHandler["turn"],
+    check: options.check as PersonHandler["check"],
+  };
 }
 
 /** The handler of a signed-in person's list. */
@@ -874,7 +919,12 @@ interface KeyedWrite {
   readonly via?: KeyVia | undefined;
   /** Opens the write's transactions. */
   readonly frame: Frame;
+  /** The check of a person's write, which runs before the write's transaction: a refusal, or undefined to go on (PersonOptions). */
+  readonly before?: Before | undefined;
 }
+
+/** A check that runs before a call's transaction: its refusal, or undefined to go on. */
+type Before = () => Promise<Outcome | undefined>;
 
 /**
  * Whether a keyed write gives its stored answer also where the person no
@@ -892,10 +942,12 @@ function replaysWhereUnavailable(operation: Operation): boolean {
  * A write with an idempotency key (idempotency.ts): the key in flight, then
  * one write transaction that sets the call's company, looks the key up, runs
  * the handler, checks the output and stores the key with the answer before
- * it commits.
+ * it commits. A write with a check looks its key up first in a read, and
+ * gives a stored answer without the check; otherwise the check runs, and
+ * its refusal ends the call before the write's transaction.
  */
 async function runKeyedWrite(write: KeyedWrite, deps: RunnerDeps): Promise<Outcome> {
-  const { operation, actorId, input, key, store, other, via, frame } = write;
+  const { operation, actorId, input, key, store, other, via, frame, before } = write;
   const release = deps.keysInFlight.claim(store.scope, actorId, key);
   if (release === undefined) {
     return refuse({ kind: "idempotency-key-in-use" });
@@ -908,6 +960,14 @@ async function runKeyedWrite(write: KeyedWrite, deps: RunnerDeps): Promise<Outco
       const stored = (await store.find(tx, actorId, key)) ?? (everywhere && other !== undefined ? await other.find(tx, actorId, key) : undefined);
       return stored === undefined ? undefined : replay(operation, stored, hash);
     };
+    const unavailable = replaysWhereUnavailable(operation) ? (tx: Queryable) => storedAnswer(tx, false) : undefined;
+    if (before !== undefined) {
+      const kept = await answered(operation, () => frame("read", async (tx) => commit(await storedAnswer(tx)), unavailable));
+      const stop = kept ?? (await answered(operation, before));
+      if (stop !== undefined) {
+        return stop;
+      }
+    }
     const first = await answered(operation, () =>
       frame(
         "write",
@@ -926,7 +986,7 @@ async function runKeyedWrite(write: KeyedWrite, deps: RunnerDeps): Promise<Outco
           const kept = await store.store(tx, { key, operationId: operation.operationId, hash, status: outcome.status, body });
           return kept ? commit(outcome) : rollBack(STORED_FIRST_ELSEWHERE);
         },
-        replaysWhereUnavailable(operation) ? (tx) => storedAnswer(tx, false) : undefined,
+        unavailable,
       ),
     );
     if (first !== STORED_FIRST_ELSEWHERE) {
@@ -968,12 +1028,16 @@ function keysFor(operation: Operation, companyId: string): KeyStores {
   return operation["x-nortfox"].personalOutput.length > 0 || replaysWhereUnavailable(operation) ? { store: person, other: company } : { store: company, other: person };
 }
 
-/** Runs a call in its frame: a keyed write, or one transaction, a write for an operation that writes and a read for any other. */
-function runFramed(operation: Operation, frame: Frame, keyed: Omit<KeyedWrite, "operation" | "frame"> | undefined, deps: RunnerDeps): Promise<Outcome> {
+/**
+ * Runs a call in its frame: a keyed write, or one transaction, a write for
+ * an operation that writes and a read for any other; after the check, when
+ * the call has one (`before`).
+ */
+function runFramed(operation: Operation, frame: Frame, keyed: Omit<KeyedWrite, "operation" | "frame"> | undefined, deps: RunnerDeps, before?: Before): Promise<Outcome> {
   if (keyed !== undefined) {
-    return runKeyedWrite({ ...keyed, operation, frame }, deps);
+    return runKeyedWrite({ ...keyed, operation, frame, before }, deps);
   }
-  return answered(operation, () => frame(operation["x-nortfox"].writes ? "write" : "read", async (_tx, run) => ending(operation, await run())));
+  return answered(operation, async () => (await before?.()) ?? frame(operation["x-nortfox"].writes ? "write" : "read", async (_tx, run) => ending(operation, await run())));
 }
 
 /** The queue of a call whose surface gave none: work after the answer is then a fault of the server. */
@@ -1122,11 +1186,25 @@ function keyViaOf(credential: Credential): KeyVia | undefined {
  * other credentials, and a token never replays what they stored.
  */
 function runPerson(handler: PersonHandler, context: RequestContext, read: ReadCall, later: Later, request: RequestFacts, deps: RunnerDeps): Promise<Outcome> {
-  const { operation } = handler;
+  const { operation, check } = handler;
   const { input, key } = read;
   const source = operation["x-nortfox"].company;
   const person: PersonSettings = { ...actorOf(context), channel: context.channel };
-  const runIn = (tx: Queryable, company: PersonCompany): Promise<Answer<unknown>> => handler.run({ context, tx, company, request, now: deps.now, later, services: deps.services }, input);
+  // What the handler's check gave, for its run.
+  let checked: unknown;
+  const before: Before | undefined =
+    check === undefined
+      ? undefined
+      : async () => {
+          const answer = await check({ context, database: deps.database, services: deps.services, request, now: deps.now, later }, input);
+          if (!answer.ok) {
+            return refusedBy(operation, answer.refusal);
+          }
+          checked = answer.output;
+          return undefined;
+        };
+  const runIn = (tx: Queryable, company: PersonCompany): Promise<Answer<unknown>> =>
+    handler.run({ context, tx, company, request, now: deps.now, later, services: deps.services, checked }, input);
   const keyed = (stores: KeyStores, via?: KeyVia): Omit<KeyedWrite, "operation" | "frame"> | undefined =>
     key === undefined ? undefined : { actorId: context.personId, input, key, ...stores, via };
   // A person's own keys, which belong to no company: the call's token is in the fingerprint.
@@ -1138,18 +1216,18 @@ function runPerson(handler: PersonHandler, context: RequestContext, read: ReadCa
     }
     const frame = inputFrame(person, source.input, companyId, (tx, membership) => runIn(tx, { kind: "input", membership }), deps);
     // The company's id in lower case, as a credential's is, so one company has one turn. The turn comes before the membership's check, which ends a call where the person has none at once, so such a call holds it only that long.
-    return runFramed(operation, inTurn(handler.turn?.(input), String(companyId).toLowerCase(), frame, deps), keyed(keysFor(operation, String(companyId))), deps);
+    return runFramed(operation, inTurn(handler.turn?.(input), String(companyId).toLowerCase(), frame, deps), keyed(keysFor(operation, String(companyId))), deps, before);
   }
   if (source === "new") {
-    return runFramed(operation, newCompanyFrame(person, (tx, companyId) => runIn(tx, { kind: "new", companyId }), deps), ownKeys(), deps);
+    return runFramed(operation, newCompanyFrame(person, (tx, companyId) => runIn(tx, { kind: "new", companyId }), deps), ownKeys(), deps, before);
   }
   const access = source === "current" ? context.company : undefined;
   if (access !== undefined) {
     const settings: CompanySettings = { ...person, company: access };
     const frame = inTurn(handler.turn?.(input), access.companyId, settingsFrame(settings, (tx) => runIn(tx, { kind: "current", access }), deps), deps);
-    return runFramed(operation, frame, keyed(keysFor(operation, access.companyId)), deps);
+    return runFramed(operation, frame, keyed(keysFor(operation, access.companyId)), deps, before);
   }
-  return runFramed(operation, settingsFrame(person, (tx) => runIn(tx, { kind: "none" }), deps), ownKeys(), deps);
+  return runFramed(operation, settingsFrame(person, (tx) => runIn(tx, { kind: "none" }), deps), ownKeys(), deps, before);
 }
 
 /**

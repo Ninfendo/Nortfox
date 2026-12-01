@@ -204,6 +204,8 @@ describe("the session operations on /mcp", () => {
       return opened.request;
     },
     consentOf: () => Promise.reject(new Error("No operation that serves the browser's session takes a consent.")),
+    emailCodeOf: () => Promise.reject(new Error("No operation that serves the browser's session takes the code of a new e-mail address.")),
+    totpCodeOf: () => Promise.reject(new Error("No operation that serves the browser's session takes a code of a new TOTP secret.")),
   };
 
   it("covers every session operation, and every operation of the registry has its arguments", () => {

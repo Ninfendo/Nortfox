@@ -117,6 +117,7 @@ describe("GET /openapi.json", () => {
       "CompanyChoice",
       "CompanySummary",
       "Consent",
+      "EmailChange",
       "FieldProblem",
       "Health",
       "Invitation",
@@ -133,6 +134,7 @@ describe("GET /openapi.json", () => {
       "PermissionGroupKey",
       "PermissionKey",
       "Problem",
+      "Profile",
       "Program",
       "ProgramAdmin",
       "ProgramDefinition",
@@ -148,6 +150,7 @@ describe("GET /openapi.json", () => {
       "TotpEnrolment",
       "User",
       "UserRights",
+      "Verification",
     ]);
   });
 
