@@ -188,9 +188,11 @@ interface SplitArguments {
 }
 
 /**
- * Splits a tool's arguments by the names its operation declares. The objects
- * are built with Object.fromEntries, so an argument named __proto__ stays a
- * field of its own, which the schema then names as unknown.
+ * Splits a tool's arguments by the names its operation declares. An argument
+ * named __proto__ never gets here: the SDK's check of the request drops it
+ * before any tool sees it, so /mcp neither refuses nor uses it, where /v1
+ * refuses such a body field as unknown. The objects are built with
+ * Object.fromEntries, so no name sets a prototype.
  */
 function splitArguments(served: ServedTool, args: Readonly<Record<string, unknown>>): SplitArguments {
   const params: [string, unknown][] = [];

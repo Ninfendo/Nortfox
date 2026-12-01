@@ -38,6 +38,7 @@ import {
   testResolver,
   untouchedDatabase,
   voucherBody,
+  writeHeaders,
   type McpEra,
 } from "../../test/api.ts";
 import { SHAPES_REGISTRY, SHAPE_OPERATIONS, fakeDatabase, shapeLog, shapesHandlers } from "../../test/shapes.ts";
@@ -1499,6 +1500,21 @@ describe("tools/call", () => {
     const odd = JSON.parse('{"__proto__": {"limit": 1}, "hasOwnProperty": 4}') as Record<string, unknown>;
     expect(await callTool(client, "testListAccounts", odd)).toEqual(invalid(unknown("/hasOwnProperty")));
     expect(database.asked).toEqual([]);
+    await client.close();
+  });
+
+  it("drops an argument named __proto__ and runs the call, where REST refuses the same body field as unknown, as docs/api.md says", async () => {
+    const database = untouchedDatabase();
+    const app = testApp(database);
+    const fields = '"description": "Kontorsmaterial", "amount": {"amount": "125.00", "currency": "SEK"}, "__proto__": {}';
+    const rest = await app.hono.request("/v1/test-vouchers", { method: "POST", headers: writeHeaders("writer", "k-1"), body: `{${fields}}` });
+    expect(await problemIn(rest)).toMatchObject({ status: 400, errors: [{ code: "unknown-field", pointer: "/__proto__" }] });
+    expect(database.asked).toEqual([]);
+    const client = await mcpClient(app, { token: "writer" });
+    const args = JSON.parse(`{${fields}, "idempotencyKey": "k-1"}`) as Record<string, unknown>;
+    // The write runs: the test's database refuses it, so the call reached it.
+    expect(await callTool(client, "testBookVoucher", args)).toMatchObject({ isError: true, structured: { status: 500 } });
+    expect(database.asked).toEqual(["write"]);
     await client.close();
   });
 
