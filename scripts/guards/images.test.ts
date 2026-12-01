@@ -21,6 +21,12 @@ describe("the repository", () => {
     const dockerfiles = uses.filter((use) => use.path.endsWith("Dockerfile")).map((use) => use.path);
     expect(dockerfiles).toEqual(["deploy/postgres/Dockerfile", "deploy/server/Dockerfile", "deploy/server/Dockerfile"]);
   });
+
+  it("pins Caddy, the one image that the compose file of an install pulls, by its digest", () => {
+    const uses = imagesIn("deploy/compose.yaml", readFileSync(`${ROOT}/deploy/compose.yaml`, "utf8"));
+    expect(uses.map((use) => use.image)).toEqual([expect.stringMatching(/^caddy:\d+\.\d+\.\d+-alpine@sha256:[0-9a-f]{64}$/)]);
+    expect(imageProblems(uses)).toEqual([]);
+  });
 });
 
 describe("the image guard", () => {
@@ -262,6 +268,12 @@ describe("the image guard", () => {
   ])("fails an image with %s", (_case, image) => {
     expect(imageProblems([{ path: "deploy/compose.yaml", line: 3, image }])).toEqual([
       `deploy/compose.yaml:3 uses the image ${image} without its digest. Pin it as name:tag@sha256: and the 64 hex digits of its digest.`,
+    ]);
+  });
+
+  it("fails Caddy by its tag alone", () => {
+    expect(imageProblems(imagesIn("deploy/compose.yaml", "  caddy:\n    image: caddy:2.11.9-alpine\n"))).toEqual([
+      "deploy/compose.yaml:2 uses the image caddy:2.11.9-alpine without its digest. Pin it as name:tag@sha256: and the 64 hex digits of its digest.",
     ]);
   });
 

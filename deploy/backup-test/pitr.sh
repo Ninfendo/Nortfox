@@ -21,6 +21,9 @@
 #   them make a large object, write a WAL message or read pg_locks; the
 #   first start took a full backup to each repository; pgBackRest holds a
 #   full backup and the WAL archive in both repositories;
+# - a made-up check value of the install secret in access.install_keys,
+#   written as the owner before the full backups, comes back byte for byte
+#   with each restore;
 # - write 1, then the time T, then write 2, each a company with its owner: a
 #   restore to T from repo1 gives write 1, with its owner, and not write 2,
 #   and so does a restore to T from repo2. Each
@@ -32,14 +35,16 @@
 # it fails. Run it with `pnpm backup:test`. It needs Docker with Compose v2,
 # and nothing that runs as its project: nortfox-backup-test, as in CI, or the
 # name in NORTFOX_BACKUP_PROJECT, such as nortfox_probe_<something> for a run
-# beside another one. The stack publishes no port.
+# beside another one. It starts PostgreSQL and the migrate step alone, never
+# the server or Caddy, so the stack publishes no port.
 set -euo pipefail
 
 # Git Bash on Windows: pass every argument to docker as written. Paths go to
 # docker through native() below.
 export MSYS_NO_PATHCONV=1
-# The test sets the off-site repository and the secrets itself.
-unset NORTFOX_REPO2_TYPE NORTFOX_REPO2_PATH NORTFOX_TEST_SECRETS
+# The test sets every variable that the compose file reads itself.
+unset NORTFOX_REPO2_TYPE NORTFOX_REPO2_PATH NORTFOX_TEST_SECRETS NORTFOX_PUBLIC_ORIGIN NORTFOX_SITE_ADDRESS \
+  NORTFOX_HTTPS_PORT NORTFOX_HTTP_PORT NORTFOX_SMTP_URL NORTFOX_SMTP_PASSWORD_FILE NORTFOX_MAIL_FROM
 
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd -- "$here/../.." && pwd)
@@ -110,11 +115,13 @@ backrest() {
   compose exec -T --user postgres postgres pgbackrest --stanza=nortfox "$@"
 }
 
-# The test secrets: made-up passwords, and the off-site repository's options,
-# which a local volume does not need.
+# The test secrets: made-up passwords, a made-up install secret, which no
+# service of the test reads, and the off-site repository's options, which a
+# local volume does not need.
 for name in postgres-password owner-password app-password; do
   od -An -N16 -tx1 /dev/urandom | tr -d ' \n' > "$work/secrets/$name"
 done
+printf '1\n%s\n' "$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')" > "$work/secrets/install-key"
 cat > "$work/secrets/repo2.conf" << 'EOF'
 # The restore test's off-site repository is a local volume: its type and path
 # are all it needs.
@@ -123,10 +130,15 @@ EOF
 # Readable inside the containers, whatever user runs them. The folder itself
 # stays the test's own.
 chmod 0644 "$work/secrets"/*
+# The server's origin and Caddy's host name, which the compose file requires.
+# The test starts neither, so they are made up.
+stack_names="NORTFOX_PUBLIC_ORIGIN=https://nortfox.example
+NORTFOX_SITE_ADDRESS=nortfox.example"
 cat > "$work/test.env" << EOF
 NORTFOX_TEST_SECRETS=$(native "$work/secrets")
 NORTFOX_REPO2_TYPE=posix
 NORTFOX_REPO2_PATH=/var/lib/pgbackrest-offsite
+$stack_names
 EOF
 
 # The same, with an off-site repository that is a mount the user postgres
@@ -135,6 +147,7 @@ cat > "$work/broken.env" << EOF
 NORTFOX_TEST_SECRETS=$(native "$work/secrets")
 NORTFOX_REPO2_TYPE=posix
 NORTFOX_REPO2_PATH=/dev
+$stack_names
 EOF
 
 # The same, with an off-site repository of type posix in a folder that the
@@ -144,6 +157,7 @@ cat > "$work/unmounted.env" << EOF
 NORTFOX_TEST_SECRETS=$(native "$work/secrets")
 NORTFOX_REPO2_TYPE=posix
 NORTFOX_REPO2_PATH=/tmp/nortfox-offsite
+$stack_names
 EOF
 
 # The line that 20-stanza.sh writes once the stanza is in both repositories.
@@ -227,9 +241,9 @@ expect_never_healthy "$killed" "a first start killed during its first full backu
 compose down --volumes --remove-orphans > /dev/null 2>&1
 env_file=$work/test.env
 
-step "building and starting the stack."
+step "building and starting PostgreSQL and the migrate step."
 compose down --volumes --remove-orphans > /dev/null 2>&1 || true
-compose up --detach --build
+compose up --detach --build postgres migrate
 
 migrate=$(compose ps --all --quiet migrate)
 for _ in $(seq 300); do
@@ -342,6 +356,22 @@ for repo in 1 2; do
   grep --quiet "repo$repo: backup" <<< "$info" || fail "pgbackrest info shows no backup in repo$repo after the first start."
 done
 step "ok, the first start took a full backup to repo1 and to repo2."
+
+# The check value of the install secret, which the server stores at its
+# first start (deploy/README.md), must come back with a restore, or the
+# server refuses to start after it. The test starts no server, so the owner
+# writes a made-up value, as the server's lookup function would, before the
+# full backups.
+check_value=$(od -An -N48 -tx1 /dev/urandom | tr -d ' \n')
+step "a made-up check value of the install secret, before the full backups."
+sql nortfox_owner <<< "INSERT INTO access.install_keys (key_id, check_value) VALUES (1, decode('$check_value', 'hex'));"
+install_keys() {
+  sql nortfox_owner <<< "SELECT coalesce(string_agg(key_id || ' ' || encode(check_value, 'hex') || ' ' || created_at, ', ' ORDER BY key_id), 'nothing') FROM access.install_keys"
+}
+stored_keys=$(install_keys)
+# One row: the key id 1, the value in hexadecimal and the time it was stored.
+grep --quiet --line-regexp "1 $check_value [^,]*" <<< "$stored_keys" || fail "access.install_keys holds '$stored_keys', not the made-up check value alone."
+step "ok, access.install_keys holds the made-up check value."
 
 step "a full backup to each repository."
 backrest --repo=1 --type=full backup
@@ -480,6 +510,7 @@ restore_to_target() {
   expect "write 1 after the restore from repo$repo" "$(seen "$company_1")" 1
   expect "the owner of write 1 after the restore from repo$repo" "$(owner_of "$company_1")" "$actor"
   expect "write 2 after the restore from repo$repo" "$(seen "$company_2")" 0
+  expect "access.install_keys after the restore from repo$repo, byte for byte" "$(install_keys)" "$stored_keys"
 }
 
 restore_to_target 1

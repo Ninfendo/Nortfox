@@ -22,3 +22,4 @@ A company's books must survive a broken disk or a bad update. Many companies wan
 - Without the live database, the promise holds only if no series gave out more numbers than the margin after the last archived WAL segment. The short `archive_timeout` and the doctor's lag check keep that window to about a minute. An install that books in bulk raises the margin.
 - A restore to an earlier point is for disaster recovery only. A mistake is fixed in the books, as [decision 2](0002-ledger-law-in-postgresql.md) allows, never with a restore.
 - A backup that has never been restored is not trusted. The drill is part of the system.
+- A backup holds the check value of the install secret but never the secret. The operator keeps the secret's file off the host, apart from the backups, and a restored install starts only with the same file ([deploy/README.md](../../deploy/README.md#the-install-secret)).

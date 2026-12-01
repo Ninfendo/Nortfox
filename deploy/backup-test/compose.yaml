@@ -20,6 +20,8 @@ secrets:
     file: ${NORTFOX_TEST_SECRETS:?pitr.sh sets NORTFOX_TEST_SECRETS}/owner-password
   app-password:
     file: ${NORTFOX_TEST_SECRETS:?pitr.sh sets NORTFOX_TEST_SECRETS}/app-password
+  install-key:
+    file: ${NORTFOX_TEST_SECRETS:?pitr.sh sets NORTFOX_TEST_SECRETS}/install-key
   repo2-options:
     file: ${NORTFOX_TEST_SECRETS:?pitr.sh sets NORTFOX_TEST_SECRETS}/repo2.conf
 

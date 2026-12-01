@@ -91,6 +91,11 @@ describe("only the client calls the server, in every part of the repository", ()
     },
   );
 
+  it.each(networkCalls.map((code) => ["deploy/probe.ts", code] as const))("keeps the network ban in the rest of deploy: %s: %s", async (path, code) => {
+    const found = await hits(path, code);
+    expect(found.some((hit) => hit.message.includes(CALL_SERVER)), JSON.stringify(found)).toBe(true);
+  });
+
   it("lets a method that is only called fetch through", async () => {
     expect(await hits("apps/server/src/probe.ts", "const app = { fetch: () => 1 };\nexport const x = app.fetch();")).toEqual([]);
   });
@@ -282,4 +287,60 @@ describe("the server's tests may import the client, and its code may not", () =>
       expect(found.some((hit) => hit.message.includes(CALL_SERVER)), JSON.stringify(found)).toBe(true);
     },
   );
+});
+
+describe("the compose test calls the stack from outside, and imports the client alone", () => {
+  const composeTest = "deploy/compose-test/probe.ts";
+  /** The calls of fetch among the network calls, without the global object as a value. */
+  const withFetch = [
+    'void fetch("/v1/health");',
+    'void globalThis.fetch("/v1/health");',
+    'void window.fetch("/v1/health");',
+    'void self.fetch("/v1/health");',
+    'void global.fetch("/v1/health");',
+    'void globalThis.window.fetch("/v1/health");',
+    'void document.defaultView?.fetch("/v1/health");',
+  ];
+
+  it("knows each call of fetch among the network calls", () => {
+    expect(networkCalls).toEqual(expect.arrayContaining(withFetch));
+  });
+
+  it.each(withFetch)("lets it call the stack over the network with fetch: %s", async (code) => {
+    expect(await hits(composeTest, code)).toEqual([]);
+  });
+
+  it.each(networkCalls.filter((code) => !withFetch.includes(code)))("refuses every other network call: %s", async (code) => {
+    const found = await hits(composeTest, code);
+    expect(found.some((hit) => hit.message.includes("The compose test calls the stack with fetch alone")), JSON.stringify(found)).toBe(true);
+  });
+
+  it.each([
+    ['import { createClient } from "@nortfox/client";\nexport const x = createClient;'],
+    ['export const x = await import("@nortfox/client");'],
+    ['import { Client } from "@modelcontextprotocol/client";\nexport const x = Client;'],
+    ['import { createHmac } from "node:crypto";\nexport const x = createHmac;'],
+  ])("lets it import %s", async (code) => {
+    expect(await hits(composeTest, code)).toEqual([]);
+  });
+
+  it.each([
+    ['import { x } from "@nortfox/server";\nexport const y = x;', "no-restricted-imports"],
+    ['import { x } from "@nortfox/contract";\nexport const y = x;', "no-restricted-imports"],
+    ['import { x } from "@nortfox/engine";\nexport const y = x;', "no-restricted-imports"],
+    ['import { x } from "../../scripts/guards/deploy.ts";\nexport const y = x;', "no-restricted-imports"],
+    ['import { x } from "../../apps/server/src/auth/totp.ts";\nexport const y = x;', "no-restricted-imports"],
+    ['export const x = await import("@nortfox/server");', "no-restricted-syntax"],
+  ])("refuses %s", async (code, rule) => {
+    const found = await hits(composeTest, code);
+    expect(found.map((hit) => hit.rule)).toContain(rule);
+  });
+
+  it.each([
+    ['void eval(\'fetch("/v1/health")\');', "no-eval"],
+    ['export const run = new Function(\'return fetch("/v1/health")\');', "no-new-func"],
+  ])("runs no code from a string: %s", async (code, rule) => {
+    const found = await hits(composeTest, code);
+    expect(found.map((hit) => hit.rule)).toContain(rule);
+  });
 });

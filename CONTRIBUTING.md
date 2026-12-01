@@ -29,6 +29,7 @@ Other commands:
 | `pnpm test` | Runs every test suite once, the database tests too. `pnpm test:coverage` also checks the coverage floors. |
 | `pnpm db:test` | Starts the test database: PostgreSQL in Docker, on 127.0.0.1:55433, with its data in memory. `pnpm db:test:stop` stops it. |
 | `pnpm backup:test` | Runs the point-in-time restore test: the compose file of an install in Docker, restored from each backup repository ([deploy/README.md](deploy/README.md)). It needs bash and Docker. Its project is `nortfox-backup-test`, or the name in `NORTFOX_BACKUP_PROJECT`. CI runs it in the job `backup`. |
+| `pnpm compose:test` | Runs the compose test: the whole compose file of an install in Docker, with Caddy in front of the server on two free ports, and an MCP client's discovery, login and tool call through Caddy ([deploy/README.md](deploy/README.md)). It needs bash, Docker and Node. Its project is `nortfox_probe_<random>`, or the name in `NORTFOX_COMPOSE_PROJECT`. CI runs it in the job `compose`. |
 | `pnpm openapi` | After a change to the registry in `packages/contract`: writes `packages/client/openapi.json` and the generated client. CI fails when they are out of date. |
 | `pnpm changeset` | Records what users will notice in your change. |
 | `pnpm names` | Runs the names check over every file. |

@@ -1,22 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// The deploy guard: the files of an install keep the backup settings and the
-// migrate step, and a copy with any of them changed fails.
+// The deploy guard: the files of an install keep the backup settings, the
+// migrate step, the server and Caddy in front of it, and a copy with any of
+// them changed fails.
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   BACKUP_TEST_COMPOSE,
+  BROWSER_HEADERS,
+  CADDYFILE,
   COMPOSE,
+  COMPOSE_TEST_COMPOSE,
   DOCKERIGNORE,
   PGBACKREST_CONF,
   POSTGRES_HEALTHCHECK,
   POSTGRES_IMAGE,
   SERVER_IMAGE,
+  SERVER_PATHS,
   STANZA_SCRIPT,
   backupTestProblems,
+  caddyfileProblems,
   composeProblems,
+  composeTestProblems,
   deployProblems,
   dockerignoreProblems,
   pgbackrestProblems,
@@ -51,6 +58,9 @@ const serverImage = file(SERVER_IMAGE);
 const packageJson = file("package.json");
 const dockerignore = file(DOCKERIGNORE);
 const stanzaScript = file(STANZA_SCRIPT);
+// Each test of these two fails on its own while they are missing.
+const caddyfile = read(CADDYFILE) ?? "";
+const composeTest = read(COMPOSE_TEST_COMPOSE) ?? "";
 
 /** The text with one part replaced; the part must be there exactly once. */
 function changed(text: string, from: string, to: string): string {
@@ -58,9 +68,24 @@ function changed(text: string, from: string, to: string): string {
   return text.replace(from, to);
 }
 
+/** The text with every copy of a part replaced; the part must be there. */
+function changedEach(text: string, from: string, to: string): string {
+  expect(text).toContain(from);
+  return text.replaceAll(from, to);
+}
+
+/** The line number of the first line that is `line`, trimmed. */
+function lineOf(text: string, line: string): number {
+  return text.split(/\r?\n/).findIndex((found) => found.trim() === line) + 1;
+}
+
 describe("the repository", () => {
-  it("keeps the backup settings and the migrate step in the files of an install", () => {
+  it("keeps the backup settings, the migrate step, the server and Caddy in the files of an install", () => {
     expect(deployProblems(read)).toEqual([]);
+  });
+
+  it.each([CADDYFILE, COMPOSE_TEST_COMPOSE])("reports %s when it is missing", (path) => {
+    expect(deployProblems((wanted) => (wanted === path ? undefined : read(wanted)))).toEqual([`${path} is missing.`]);
   });
 
   it("reports a file of an install that is missing", () => {
@@ -242,8 +267,8 @@ describe("the compose file", () => {
     ],
     [
       "the migrate step from another image",
-      "      dockerfile: deploy/server/Dockerfile\n",
-      "      dockerfile: deploy/other/Dockerfile\n",
+      "      dockerfile: deploy/server/Dockerfile\n    command:",
+      "      dockerfile: deploy/other/Dockerfile\n    command:",
       "deploy/compose.yaml: services.migrate.build must be the context .. and the dockerfile deploy/server/Dockerfile: the server's image.",
     ],
     [
@@ -273,8 +298,8 @@ describe("the compose file", () => {
     ],
     [
       "a migrate step that does not wait for the setup",
-      "        condition: service_healthy\n",
-      "        condition: service_started\n",
+      '        condition: service_healthy\n    restart: "no"\n',
+      '        condition: service_started\n    restart: "no"\n',
       "deploy/compose.yaml: services.migrate.depends_on must be postgres with the condition service_healthy, " +
         "so the migrations run once PostgreSQL is set up.",
     ],
@@ -316,16 +341,289 @@ describe("the compose file", () => {
   });
 });
 
-describe("the backup test's compose file", () => {
+describe("the compose file's server and Caddy", () => {
+  const SERVER_SECRETS =
+    "deploy/compose.yaml: services.server.secrets must be app-password and install-key alone: the app role's password and the install secret. " +
+    "The server gets no other secret.";
+  const NO_PORT = (service: string, key: string): string =>
+    `deploy/compose.yaml: services.${service} sets ${key}. Only Caddy publishes a port: ` +
+    "the server, PostgreSQL and the migrate step are reached on the stack's own network alone.";
+  const PORTS =
+    'deploy/compose.yaml: services.caddy.ports must be "${NORTFOX_HTTPS_PORT:-443}:443" and "${NORTFOX_HTTP_PORT:-80}:80" alone: ' +
+    "HTTPS and HTTP on the ports that deploy/.env sets, 443 and 80 by default.";
+  const VOLUMES =
+    "deploy/compose.yaml: services.caddy.volumes must mount caddy/Caddyfile at /etc/caddy/Caddyfile and caddy/web at /srv, both read-only, " +
+    "and the volumes caddy-data at /data and caddy-config at /config.";
+  const IMAGE =
+    "deploy/compose.yaml: services.caddy.image must be the official caddy image at an exact version, as caddy:2.11.9-alpine@sha256: and its digest.";
+  const ORIGIN =
+    "deploy/compose.yaml: services.server.environment.NORTFOX_PUBLIC_ORIGIN must be the required variable ${NORTFOX_PUBLIC_ORIGIN:?...}, " +
+    "so the server does not start without the install's origin.";
+  const SITE =
+    "deploy/compose.yaml: services.caddy.environment.NORTFOX_SITE_ADDRESS must be the required variable ${NORTFOX_SITE_ADDRESS:?...}, " +
+    "so Caddy does not start without the install's host name.";
+  /** The server's environment, which follows its build. */
+  const SERVER_BUILD = "      dockerfile: deploy/server/Dockerfile\n    environment:\n";
+
+  it.each([
+    [
+      "the server from another image",
+      SERVER_BUILD,
+      "      dockerfile: deploy/other/Dockerfile\n    environment:\n",
+      "deploy/compose.yaml: services.server.build must be the context .. and the dockerfile deploy/server/Dockerfile: the server's image.",
+    ],
+    [
+      "the server as the owner role",
+      "postgres://nortfox_app@postgres:5432/nortfox",
+      "postgres://nortfox_owner@postgres:5432/nortfox",
+      "deploy/compose.yaml: services.server.environment.NORTFOX_DATABASE_URL must be postgres://nortfox_app@postgres:5432/nortfox: " +
+        "the server runs as the app role, which row level security holds.",
+    ],
+    [
+      "the server with the owner's password",
+      "      NORTFOX_DATABASE_PASSWORD_FILE: /run/secrets/app-password\n",
+      "      NORTFOX_DATABASE_PASSWORD_FILE: /run/secrets/owner-password\n",
+      "deploy/compose.yaml: services.server.environment.NORTFOX_DATABASE_PASSWORD_FILE must be /run/secrets/app-password, the app role's password.",
+    ],
+    [
+      "the install secret from elsewhere",
+      "      NORTFOX_SECRET_KEY_FILE: /run/secrets/install-key\n",
+      "      NORTFOX_SECRET_KEY_FILE: /tmp/install-key\n",
+      "deploy/compose.yaml: services.server.environment.NORTFOX_SECRET_KEY_FILE must be /run/secrets/install-key, the install secret.",
+    ],
+    ["a fixed public origin", "${NORTFOX_PUBLIC_ORIGIN:?Set NORTFOX_PUBLIC_ORIGIN to the origin people open NortFox at, as deploy/README.md says.}", "https://nortfox.example", ORIGIN],
+    ["a default for the public origin", "${NORTFOX_PUBLIC_ORIGIN:?", "${NORTFOX_PUBLIC_ORIGIN:-https://localhost", ORIGIN],
+    [
+      "a server that does not read the proxy's hop",
+      '      NORTFOX_TRUST_PROXY: "1"\n',
+      '      NORTFOX_TRUST_PROXY: "0"\n',
+      'deploy/compose.yaml: services.server.environment.NORTFOX_TRUST_PROXY must be "1": Caddy stands in front of the server, ' +
+        "so the server reads each request's address from the hop that Caddy adds to X-Forwarded-For.",
+    ],
+    ["the server with the owner's password as a secret", "      - app-password\n      - install-key\n", "      - app-password\n      - install-key\n      - owner-password\n", SERVER_SECRETS],
+    ["the server without the install secret", "      - app-password\n      - install-key\n", "      - app-password\n", SERVER_SECRETS],
+    [
+      "a server that starts before the migrations are applied",
+      "        condition: service_completed_successfully\n",
+      "        condition: service_started\n",
+      "deploy/compose.yaml: services.server.depends_on must be migrate with the condition service_completed_successfully, " +
+        "so the server starts once the migrations are applied.",
+    ],
+    ["a port on the server", "    restart: unless-stopped\n\n  # Caddy", '    ports:\n      - "4100:4100"\n    restart: unless-stopped\n\n  # Caddy', NO_PORT("server", "ports")],
+    ["the server on the host's network", "    restart: unless-stopped\n\n  # Caddy", "    network_mode: host\n    restart: unless-stopped\n\n  # Caddy", NO_PORT("server", "network_mode")],
+    ["a port on PostgreSQL", "    stop_grace_period: 2m\n", '    ports:\n      - "5432:5432"\n    stop_grace_period: 2m\n', NO_PORT("postgres", "ports")],
+    ["a port on the migrate step", '    restart: "no"\n', '    ports:\n      - "5433:5432"\n    restart: "no"\n', NO_PORT("migrate", "ports")],
+    ["Caddy from another image", "    image: caddy:", "    image: example/caddy:", IMAGE],
+    ["Caddy at a moving tag", "    image: caddy:2.11.9-alpine@", "    image: caddy:2-alpine@", IMAGE],
+    ["a fixed HTTPS port", '      - "${NORTFOX_HTTPS_PORT:-443}:443"\n', '      - "8443:443"\n', PORTS],
+    ["no HTTP port", '      - "${NORTFOX_HTTP_PORT:-80}:80"\n', "", PORTS],
+    ["a port on Caddy's admin endpoint", '      - "${NORTFOX_HTTP_PORT:-80}:80"\n', '      - "${NORTFOX_HTTP_PORT:-80}:80"\n      - "2019:2019"\n', PORTS],
+    ["another Caddyfile", "      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro\n", "      - ./Caddyfile:/etc/caddy/Caddyfile:ro\n", VOLUMES],
+    ["a Caddyfile that Caddy may write", "      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro\n", "      - ./caddy/Caddyfile:/etc/caddy/Caddyfile\n", VOLUMES],
+    ["the web app's files from elsewhere", "      - ./caddy/web:/srv:ro\n", "      - ../apps/web:/srv:ro\n", VOLUMES],
+    ["Caddy's certificates in the container", "      - caddy-data:/data\n", "", VOLUMES],
+    ["a fixed site address", "${NORTFOX_SITE_ADDRESS:?Set NORTFOX_SITE_ADDRESS to the host name people open NortFox at, as deploy/README.md says.}", "localhost", SITE],
+    [
+      "Caddy before the server answers",
+      "        condition: service_healthy\n    restart: unless-stopped\n",
+      "        condition: service_started\n    restart: unless-stopped\n",
+      "deploy/compose.yaml: services.caddy.depends_on must be server with the condition service_healthy, so Caddy starts once the server answers.",
+    ],
+    [
+      "no volume for Caddy's certificates",
+      "  caddy-data:\n",
+      "",
+      "deploy/compose.yaml: volumes must declare caddy-data and caddy-config, so Caddy's certificates, its keys and its own certificate authority outlive its container.",
+    ],
+    [
+      "the install secret from another file",
+      "    file: ./secrets/install-key\n",
+      "    file: ./install-key\n",
+      "deploy/compose.yaml: secrets.install-key.file must be ./secrets/install-key: the install secret, beside the other secrets.",
+    ],
+  ])("fails %s", (_case, from, to, problem) => {
+    expect(composeProblems(changed(compose, from, to))).toEqual([problem]);
+  });
+
+  it.each([
+    ["server", "command", "    restart: unless-stopped\n\n  # Caddy", '    command: ["node", "apps/server/dist/setup-main.js"]\n    restart: unless-stopped\n\n  # Caddy'],
+    ["server", "entrypoint", "    restart: unless-stopped\n\n  # Caddy", "    entrypoint: /bin/sh\n    restart: unless-stopped\n\n  # Caddy"],
+    ["server", "env_file", "    restart: unless-stopped\n\n  # Caddy", "    env_file: .env\n    restart: unless-stopped\n\n  # Caddy"],
+    ["caddy", "command", "        condition: service_healthy\n    restart: unless-stopped\n", "        condition: service_healthy\n    command: caddy file-server\n    restart: unless-stopped\n"],
+    ["caddy", "env_file", "        condition: service_healthy\n    restart: unless-stopped\n", "        condition: service_healthy\n    env_file: .env\n    restart: unless-stopped\n"],
+  ])("fails the %s service with its own %s", (service, key, from, to) => {
+    expect(composeProblems(changed(compose, from, to))).toEqual([
+      `deploy/compose.yaml: services.${service} sets ${key}. The service runs its image's own command, ` +
+        "and takes its environment from the compose file alone, where the guard reads it.",
+    ]);
+  });
+});
+
+describe("the Caddyfile", () => {
+  it("passes as it is, also with Windows line ends and spaces in place of tabs", () => {
+    expect(caddyfile).not.toBe("");
+    expect(caddyfileProblems(caddyfile)).toEqual([]);
+    expect(caddyfileProblems(caddyfile.replaceAll("\n", "\r\n"))).toEqual([]);
+    expect(caddyfileProblems(caddyfile.replaceAll("\t", "    "))).toEqual([]);
+  });
+
+  it("names the server's paths and the five headers as the plan sets them", () => {
+    expect(SERVER_PATHS).toEqual([
+      "/v1",
+      "/v1/*",
+      "/mcp",
+      "/openapi.json",
+      "/.well-known/oauth-protected-resource",
+      "/.well-known/oauth-protected-resource/*",
+      "/.well-known/oauth-authorization-server",
+      "/.well-known/oauth-authorization-server/*",
+      "/.well-known/openid-configuration",
+    ]);
+    expect(BROWSER_HEADERS).toEqual([
+      ["Strict-Transport-Security", "max-age=31536000"],
+      ["Content-Security-Policy", "frame-ancestors 'none'"],
+      ["X-Frame-Options", "DENY"],
+      ["Referrer-Policy", "no-referrer"],
+      ["X-Content-Type-Options", "nosniff"],
+    ]);
+  });
+
+  const PATHS = (found: string): string =>
+    `deploy/caddy/Caddyfile: @server must match exactly the server's paths, ${SERVER_PATHS.join(", ")}. It matches ${found}. ` +
+    "Those reach the server, and every other path gets the web app's page.";
+  const HEADERS =
+    "deploy/caddy/Caddyfile: the site's header block must set exactly these five headers, and defer: " +
+    "Strict-Transport-Security \"max-age=31536000\", Content-Security-Policy \"frame-ancestors 'none'\", X-Frame-Options \"DENY\", " +
+    'Referrer-Policy "no-referrer" and X-Content-Type-Options "nosniff". ' +
+    "Caddy then sets them on every answer, the server's and the web app's page, over any that the server sets.";
+  const PROXY = "deploy/caddy/Caddyfile: handle @server must hold reverse_proxy server:4100 alone: the server, on its port in the stack.";
+  const WEB =
+    "deploy/caddy/Caddyfile: handle, for every other path, must hold root * /srv, try_files {path} /index.html and file_server alone: " +
+    "the web app's files, and its page for a path that is no file.";
+  const TOP =
+    "deploy/caddy/Caddyfile must hold the global options and one site, {$NORTFOX_SITE_ADDRESS}, and nothing else: " +
+    "no other site, snippet or import, so no other address or path reaches the server.";
+  const IN_SITE = (text: string, line: number): string =>
+    `deploy/caddy/Caddyfile:${String(line)} sets "${text}" in the site. The site holds the header block, @server, handle @server and handle alone, ` +
+    "so no other path reaches the server and no answer goes without the five headers.";
+  const all = SERVER_PATHS.join(", ");
+
+  it.each([
+    ["a server path dropped", "\t\tpath /.well-known/openid-configuration\n", "", PATHS(SERVER_PATHS.slice(0, -1).join(", "))],
+    ["a path added", "\t\tpath /mcp\n", "\t\tpath /mcp\n\t\tpath /admin/*\n", PATHS(all.replace("/mcp,", "/mcp, /admin/*,"))],
+    ["a path twice", "\t\tpath /mcp\n", "\t\tpath /mcp\n\t\tpath /mcp\n", PATHS(all.replace("/mcp,", "/mcp, /mcp,"))],
+    ["the whole of /.well-known", "\t\tpath /.well-known/openid-configuration\n", "\t\tpath /.well-known/*\n", PATHS(`${SERVER_PATHS.slice(0, -1).join(", ")}, /.well-known/*`)],
+    ["a header dropped", '\t\tReferrer-Policy "no-referrer"\n', "", HEADERS],
+    ["a header with another value", '"no-referrer"', '"strict-origin-when-cross-origin"', HEADERS],
+    ["a header twice", '\t\tX-Frame-Options "DENY"\n', '\t\tX-Frame-Options "DENY"\n\t\tX-Frame-Options "SAMEORIGIN"\n', HEADERS],
+    ["a sixth header", '\t\tX-Frame-Options "DENY"\n', '\t\tX-Frame-Options "DENY"\n\t\tX-Probe "1"\n', HEADERS],
+    ["the headers set before the server's own", "\t\tdefer\n", "", HEADERS],
+    ["another upstream", "reverse_proxy server:4100", "reverse_proxy server:4200", PROXY],
+    ["a second upstream", "reverse_proxy server:4100", "reverse_proxy server:4100 web:80", PROXY],
+    ["a proxy with its own block", "\t\treverse_proxy server:4100\n", "\t\treverse_proxy server:4100 {\n\t\t\theader_up X-Probe 1\n\t\t}\n", PROXY],
+    ["no fallback to the page", "\t\ttry_files {path} /index.html\n", "", WEB],
+    ["a web path passed to the server", "\t\tfile_server\n", "\t\tfile_server\n\t\treverse_proxy server:4100\n", WEB],
+    ["the web app's files from elsewhere", "\t\troot * /srv\n", "\t\troot * /\n", WEB],
+    ["a fixed site", "{$NORTFOX_SITE_ADDRESS} {", "nortfox.example {", TOP],
+  ])("fails %s", (_case, from, to, problem) => {
+    expect(caddyfileProblems(changed(caddyfile, from, to))).toEqual([problem]);
+  });
+
+  it("fails a matcher of another kind in @server", () => {
+    const text = changed(caddyfile, "\t\tpath /v1\n", "\t\tpath /v1\n\t\tnot path /v1/oauth/*\n");
+    expect(caddyfileProblems(text)).toEqual([`deploy/caddy/Caddyfile:${String(lineOf(text, "not path /v1/oauth/*"))} sets "not path /v1/oauth/*" in @server, which holds path lines alone.`]);
+  });
+
+  it.each([
+    ["a rewrite into /v1", "\thandle @server {\n", "\trewrite /api/* /v1{path}\n\n\thandle @server {\n", "rewrite /api/* /v1{path}"],
+    ["a second handle for the server", "\thandle @server {\n", "\thandle /api/* {\n\t\treverse_proxy server:4100\n\t}\n\n\thandle @server {\n", "handle /api/*"],
+    ["an import", "\thandle @server {\n", "\timport more.caddy\n\n\thandle @server {\n", "import more.caddy"],
+    ["headers for one path alone", "\theader {\n", "\theader /v1/* {\n", "header /v1/*"],
+  ])("fails %s in the site", (_case, from, to, found) => {
+    const text = changed(caddyfile, from, to);
+    const problems = caddyfileProblems(text);
+    expect(problems[0]).toBe(IN_SITE(found, lineOf(text, `${found} {`) || lineOf(text, found)));
+    expect(problems.slice(1)).toEqual(found.startsWith("header ") ? [HEADERS] : []);
+  });
+
+  it.each([
+    ["a second site", "\n{$NORTFOX_SITE_ADDRESS} {", "\n:8080 {\n\treverse_proxy server:4100\n}\n\n{$NORTFOX_SITE_ADDRESS} {"],
+    ["a snippet", "\n{$NORTFOX_SITE_ADDRESS} {", "\n(probe) {\n\tfile_server\n}\n\n{$NORTFOX_SITE_ADDRESS} {"],
+    ["an import", "\n{$NORTFOX_SITE_ADDRESS} {", "\nimport sites/*\n\n{$NORTFOX_SITE_ADDRESS} {"],
+  ])("fails %s beside the site", (_case, from, to) => {
+    expect(caddyfileProblems(changed(caddyfile, from, to))).toEqual([TOP]);
+  });
+
+  it("fails a block that is not closed, or one closed that is not open", () => {
+    expect(caddyfileProblems(`${caddyfile}}\n`)).toEqual([`deploy/caddy/Caddyfile:${String(caddyfile.split("\n").length)} closes a block that is not open.`]);
+    expect(caddyfileProblems(changed(caddyfile, "\t\tfile_server\n\t}\n", "\t\tfile_server\n"))).toEqual(["deploy/caddy/Caddyfile leaves a block open."]);
+  });
+
+  it("reads a comment as nothing, also after a directive", () => {
+    expect(caddyfileProblems(changed(caddyfile, "\t\tpath /mcp\n", "\t\t# path /mcp\n"))).toEqual([PATHS(all.replace("/mcp, ", ""))]);
+    expect(caddyfileProblems(changed(caddyfile, "\t\tpath /mcp\n", "\t\tpath /mcp # MCP\n"))).toEqual([]);
+  });
+});
+
+describe("the server image's Node", () => {
+  const ENGINES = 'the engines range in package.json is ">=24.7 <25"';
+  const EXACT =
+    "deploy/server/Dockerfile must build FROM node at an exact version, as node:24.22.2-bookworm-slim@sha256: and its digest, " +
+    "so the guard can tell which Node the image runs.";
+
+  it.each([
+    ["24.6.0", `deploy/server/Dockerfile runs Node 24.6.0, but ${ENGINES}. The server needs Node 24.7 or later, for its Argon2id.`],
+    ["23.11.0", `deploy/server/Dockerfile runs Node 23.11.0, but ${ENGINES}. The server needs Node 24.7 or later, for its Argon2id.`],
+    ["25.0.0", `deploy/server/Dockerfile runs Node 25.0.0, but ${ENGINES}. The server needs Node 24.7 or later, for its Argon2id.`],
+  ])("fails Node %s", (version, problem) => {
+    expect(serverImageProblems(changedEach(serverImage, "node:24.22.2-", `node:${version}-`), packageJson)).toEqual([problem]);
+  });
+
+  it("passes the first version that the engines range allows", () => {
+    expect(serverImageProblems(changedEach(serverImage, "node:24.22.2-", "node:24.7.0-"), packageJson)).toEqual([]);
+  });
+
+  it.each([
+    ["a major alone", "node:24-"],
+    ["a minor alone", "node:24.22-"],
+    ["no version", "node:lts-"],
+  ])("fails a node image with %s", (_case, tag) => {
+    expect(serverImageProblems(changedEach(serverImage, "node:24.22.2-", tag), packageJson)).toEqual([EXACT]);
+  });
+
+  it("fails a build and a run on two Nodes", () => {
+    const lines = serverImage.split("\n");
+    const last = lines.findLastIndex((line) => line.startsWith("FROM node:24.22.2-"));
+    const text = [...lines.slice(0, last), (lines[last] ?? "").replace("node:24.22.2-", "node:24.23.0-"), ...lines.slice(last + 1)].join("\n");
+    expect(serverImageProblems(text, packageJson)).toEqual([
+      "deploy/server/Dockerfile builds on node:24.22.2-bookworm-slim and runs on node:24.23.0-bookworm-slim. " +
+        "Both stages use one node image, so the server runs on the Node it was built with.",
+    ]);
+  });
+
+  it("fails an engines range it cannot read", () => {
+    const manifest = JSON.stringify({ packageManager: "pnpm@12.16.1", engines: { node: "^24.7.0" } });
+    expect(serverImageProblems(serverImage, manifest)).toEqual([
+      'The engines range in package.json is "^24.7.0". Write it as ">=24.7 <25", so the guard can tell which Node versions it allows.',
+    ]);
+    expect(serverImageProblems(serverImage, JSON.stringify({ packageManager: "pnpm@12.16.1" }))).toEqual([
+      'The engines range in package.json is missing. Write it as ">=24.7 <25", so the guard can tell which Node versions it allows.',
+    ]);
+  });
+});
+
+describe.each([
+  ["the backup test's compose file", BACKUP_TEST_COMPOSE, "nortfox-backup-test", "pitr.sh", backupTest, backupTestProblems],
+  ["the compose test's compose file", COMPOSE_TEST_COMPOSE, "nortfox-compose-test", "run.sh", composeTest, composeTestProblems],
+] as const)("%s", (_file, path, name, script, overlay, problemsOf) => {
   it("passes as it is", () => {
-    expect(backupTestProblems(backupTest)).toEqual([]);
+    expect(problemsOf(overlay, compose)).toEqual([]);
   });
 
   it("fails another project name, or none", () => {
-    const problem =
-      "deploy/backup-test/compose.yaml: name must be nortfox-backup-test, a project of its own, so the test never touches an install's containers or volumes.";
-    expect(backupTestProblems(changed(backupTest, "name: nortfox-backup-test\n", "name: nortfox\n"))).toEqual([problem]);
-    expect(backupTestProblems(changed(backupTest, "name: nortfox-backup-test\n", ""))).toEqual([problem]);
+    const problem = `${path}: name must be ${name}, a project of its own, so the test never touches an install's containers or volumes.`;
+    expect(problemsOf(changed(overlay, `name: ${name}\n`, "name: nortfox\n"), compose)).toEqual([problem]);
+    expect(problemsOf(changed(overlay, `name: ${name}\n`, ""), compose)).toEqual([problem]);
   });
 
   it.each([
@@ -333,22 +631,34 @@ describe("the backup test's compose file", () => {
     ["an environment", "    volumes:\n", "    environment:\n      PGBACKREST_REPO1_PATH: /tmp\n    volumes:\n", "services.postgres.environment"],
     ["another image", "    volumes:\n", "    image: postgres:18\n    volumes:\n", "services.postgres.image"],
     ["another service", "\nsecrets:\n", "  migrate:\n    restart: always\n\nsecrets:\n", "services.migrate"],
+    ["a port on Caddy", "\nsecrets:\n", "  caddy:\n    ports:\n      - 8443:443\n\nsecrets:\n", "services.caddy"],
     ["a top-level key", "\nvolumes:\n", "\nnetworks:\n  default:\n\nvolumes:\n", "networks"],
     ["a secret from the environment", "  owner-password:\n", "  owner-password:\n    environment: OWNER\n", "secrets.owner-password.environment"],
-  ])("fails %s", (_case, from, to, path) => {
-    const text = changed(backupTest, from, to);
-    const key = path.split(".").at(-1) ?? "";
+  ])("fails %s", (_case, from, to, where) => {
+    const text = changed(overlay, from, to);
+    const key = where.split(".").at(-1) ?? "";
     const line = text.split("\n").findIndex((found) => found.trimStart().startsWith(`${key}:`)) + 1;
-    expect(backupTestProblems(text)).toEqual([
-      `deploy/backup-test/compose.yaml:${String(line)} sets ${path}. On top of deploy/compose.yaml the test sets only its project name, ` +
+    expect(problemsOf(text, compose)).toEqual([
+      `${path}:${String(line)} sets ${where}. On top of deploy/compose.yaml the test sets only its project name, ` +
         "its secrets' files and the off-site volume, so it runs the install's own settings.",
     ]);
   });
 
   it("fails another volume on the postgres service", () => {
-    const text = changed(backupTest, "      - offsite:/var/lib/pgbackrest-offsite\n", "      - offsite:/var/lib/pgbackrest\n");
-    expect(backupTestProblems(text)).toEqual([
-      "deploy/backup-test/compose.yaml: services.postgres.volumes must be offsite at /var/lib/pgbackrest-offsite alone, the stand-in for the off-site repository.",
+    const text = changed(overlay, "      - offsite:/var/lib/pgbackrest-offsite\n", "      - offsite:/var/lib/pgbackrest\n");
+    expect(problemsOf(text, compose)).toEqual([
+      `${path}: services.postgres.volumes must be offsite at /var/lib/pgbackrest-offsite alone, the stand-in for the off-site repository.`,
+    ]);
+  });
+
+  it.each(["install-key", "app-password", "repo2-options"])("fails a secret of the install's compose file whose file it does not set: %s", (secret) => {
+    const lines = overlay.split("\n");
+    const at = lines.indexOf(`  ${secret}:`);
+    expect(at).toBeGreaterThan(0);
+    const text = [...lines.slice(0, at), ...lines.slice(at + 2)].join("\n");
+    expect(problemsOf(text, compose)).toEqual([
+      `${path} must set the file of each secret of deploy/compose.yaml, and sets none for ${secret}. ` +
+        `So the test reads only the made-up secrets that ${script} makes, never an install's own.`,
     ]);
   });
 });

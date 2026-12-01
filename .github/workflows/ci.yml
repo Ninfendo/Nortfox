@@ -121,9 +121,35 @@ jobs:
       - name: Point-in-time restore from both repositories
         run: bash deploy/backup-test/pitr.sh
 
+  # The compose test: the compose file of an install with the server and
+  # Caddy, built and run with Docker on the runner. An MCP client finds the
+  # login through Caddy, logs in and calls a tool, every answer carries the
+  # browser headers, and the server refuses to start with another install
+  # key (deploy/compose-test/run.sh). The client is the MCP SDK's, so the
+  # job installs the workspace. It needs no secret and no write scope.
+  compose:
+    name: compose
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read # check out the code
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: MCP discovery, login and a tool call through Caddy
+        run: bash deploy/compose-test/run.sh
+
   ci-ok:
     name: CI OK
-    needs: [build, workflows, backup]
+    needs: [build, workflows, backup, compose]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

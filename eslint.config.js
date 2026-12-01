@@ -129,6 +129,37 @@ const callsNoServer = {
   ],
 };
 
+const fetchAloneMessage = "The compose test calls the stack with fetch alone, as a client from outside does.";
+const otherNetworkGlobals = networkGlobals.filter((name) => name !== "fetch");
+const otherNetworkNames = `/^(${otherNetworkGlobals.join("|")})$/`;
+
+/**
+ * The compose test calls the stack over the network with fetch, and with no
+ * other network global. Each restriction of callsNoServer but those of fetch.
+ */
+const callsWithFetchAlone = {
+  globals: otherNetworkGlobals.map((name) => ({ name, message: fetchAloneMessage })),
+  properties: [
+    ...globalObjects.flatMap((object) => otherNetworkGlobals.map((property) => ({ object, property, message: fetchAloneMessage }))),
+    { object: "navigator", property: "sendBeacon", message: fetchAloneMessage },
+  ],
+  syntax: [
+    {
+      selector:
+        'MemberExpression:matches([property.name="sendBeacon"], [property.value="sendBeacon"]):not([object.name="navigator"])',
+      message: fetchAloneMessage,
+    },
+    {
+      selector: `MemberExpression:matches([property.name=${otherNetworkNames}], [property.value=${otherNetworkNames}])[object.type!="Identifier"]`,
+      message: fetchAloneMessage,
+    },
+    {
+      selector: usedAsAValue(globalObjects),
+      message: `${fetchAloneMessage} Use globalThis, window, self and global only before a dot, as in window.location.`,
+    },
+  ],
+};
+
 const nodeModuleNames = builtinModules.filter((name) => !name.includes("/") && !name.includes(":"));
 const pureMessage = "The engine is pure: pass the time, the data and the settings in.";
 
@@ -271,6 +302,20 @@ export default defineConfig(
     rules: guards(
       callsNoServer,
       onlyImports(["@nortfox/contract", "@nortfox/engine"], "The repository's own checks may import the engine and the contract."),
+    ),
+  },
+  {
+    // The compose test is a client from outside the stack: it calls the
+    // install through Caddy over the network, as a browser and an MCP client
+    // do, and reads what the generated client does not show, such as the
+    // headers of an answer, the web app's page and the authorization
+    // endpoint's redirect. So it may use fetch, and no other network global.
+    // It calls the operations through the client, and imports nothing else
+    // from the repository.
+    files: ["deploy/compose-test/**"],
+    rules: guards(
+      callsWithFetchAlone,
+      onlyImports(["@nortfox/client"], "The compose test may import the client and nothing else from the repository."),
     ),
   },
 
