@@ -13,6 +13,8 @@ import { releaseAgeProblems } from "./release-age.ts";
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const RULE = "An exception to the minimum release age names one exact version, as name@1.2.3, that pnpm-lock.yaml installs, and goes once that version is past the age.";
 const FORM = "Write it as a block list with one name@version on each line, or leave it out when nothing is exempt.";
+const TOP =
+  "is a line that the guard cannot read, so it cannot tell whether the line gives minimumReleaseAgeExclude. Start each key of the file at the first column, as a plain name or in quotes without escapes.";
 
 function read(path: string): string | undefined {
   try {
@@ -175,7 +177,7 @@ describe("the release-age guard", () => {
     ]);
   });
 
-  it.each(["hono@^4.13.20", "hono@~4.13.20", "hono@4", "hono@4.x", "hono@>=4.13.20", "hono@latest", "hono@4.13.020", "hono@v4.13.20", '"@hono/node-server@^2.1.11"', "'@hono/node-server@2'"])(
+  it.each(["hono@^4.13.20", "hono@~4.13.20", "hono@4", "hono@4.x", "hono@>=4.13.20", "hono@latest", '"@hono/node-server@^2.1.11"', "'@hono/node-server@2'"])(
     "fails an entry with a range or a tag, not an exact version: %s",
     (entry) => {
       const text = entry.replace(/^(["'])(.*)\1$/, "$2");
@@ -184,6 +186,22 @@ describe("the release-age guard", () => {
       ]);
     },
   );
+
+  it.each([
+    ["hono@v4.13.20", "hono@4.13.20"],
+    ["hono@=4.13.20", "hono@4.13.20"],
+    ["hono@4.13.020", "hono@4.13.20"],
+    ["hono@04.013.0020", "hono@4.13.20"],
+    ["hono@4.13.20+build.1", "hono@4.13.20"],
+    ["hono@v4.13.20-rc.1+sha.5", "hono@4.13.20-rc.1"],
+    ['"@hono/node-server@v2.1.11"', "@hono/node-server@2.1.11"],
+    ["'@hono/node-server@2.01.11'", "@hono/node-server@2.1.11"],
+  ])("fails an exact version that is not written as the lockfile writes it: %s", (entry, exact) => {
+    const text = entry.replace(/^(["'])(.*)\1$/, "$2");
+    expect(problemsWith("minimumReleaseAgeExclude:", `  - ${entry}`)).toEqual([
+      `pnpm-workspace.yaml:7 exempts ${JSON.stringify(text)}, which is not written as pnpm-lock.yaml writes it. Write ${exact}. ${RULE}`,
+    ]);
+  });
 
   it.each(['"*"', '"@hono/*"', "'@hono/*'", "hono*", '"!hono"', "hono@4.13.*", '"@hono/*@2.1.11"'])("fails a pattern: %s", (entry) => {
     const text = entry.replace(/^(["'])(.*)\1$/, "$2");
@@ -249,6 +267,57 @@ describe("the release-age guard", () => {
     ["entries at two indents", ["minimumReleaseAgeExclude:", "  - hono@4.13.20", "    - hono@4.13.16"], 6],
   ])("fails a minimumReleaseAgeExclude that the guard cannot read: %s", (_, lines, line) => {
     expect(problemsWith(...lines)).toEqual([`pnpm-workspace.yaml:${String(line)} gives minimumReleaseAgeExclude in a form that the guard cannot read. ${FORM}`]);
+  });
+
+  it.each([
+    ["an explicit key", ["? minimumReleaseAgeExclude", ": [hono]"], [6, 7]],
+    ["an explicit key on its own line", ["?", "  minimumReleaseAgeExclude", ": [hono]"], [6, 8]],
+    ["a merge key", ["<<: {minimumReleaseAgeExclude: [hono]}"], [6]],
+    ["a merge key with an alias", ["<<: *exempt"], [6]],
+    ["a key with an escape", [String.raw`"minimumReleaseAge\x45xclude": [hono]`], [6]],
+    ["a key with a Unicode escape", [String.raw`"minimumReleaseAge\u0045xclude": [hono]`], [6]],
+    ["a key with an anchor", ["&exempt minimumReleaseAgeExclude: [hono]"], [6]],
+    ["a key with a tag", ["!!str minimumReleaseAgeExclude: [hono]"], [6]],
+    ["a key that is an alias", ["*exempt : [hono]"], [6]],
+    ["a flow map", ["{minimumReleaseAgeExclude: [hono]}"], [6]],
+    ["a document marker", ["---", "minimumReleaseAgeExclude:", "  - hono@4.13.20"], [6]],
+  ])("fails a line at the first column that the guard cannot read: %s", (_, lines, at) => {
+    expect(problemsWith(...lines)).toEqual(at.map((line) => `pnpm-workspace.yaml:${String(line)} ${TOP}`));
+  });
+
+  it.each(['"minimumReleaseAgeExclude": [hono]', '"minimumReleaseAgeExclude":[hono]', "'minimumReleaseAgeExclude': [hono]", "minimumReleaseAgeExclude : [hono]"])(
+    "reads the key plain or in quotes without escapes: %s",
+    (line) => {
+      expect(problemsWith(line)).toEqual([
+        `pnpm-workspace.yaml:6 exempts "hono" with no version, so every version of it skips the minimum release age, also one not yet published. ${RULE}`,
+      ]);
+    },
+  );
+
+  it("passes other keys at the first column, plain or in quotes", () => {
+    expect(problemsWith("plain_key: 1", '"double": 2', "'it''s': 3", "'minimumReleaseAgeExclude''': [hono]")).toEqual([]);
+  });
+
+  it("fails a file whose keys do not start at the first column", () => {
+    const workspace = exempting("minimumReleaseAgeExclude: [hono]")
+      .split("\n")
+      .map((line) => (line === "" ? line : `  ${line}`))
+      .join("\n");
+    expect(releaseAgeProblems((path) => ({ [WORKSPACE]: workspace, [LOCKFILE]: LOCKFILE_TEXT })[path])).toEqual([`pnpm-workspace.yaml:3 ${TOP}`]);
+  });
+
+  it("reads a key after a carriage return alone, which YAML takes as a line break", () => {
+    const workspace = changed(WORKSPACE_TEXT, "minimumReleaseAge: 4320\n", "minimumReleaseAge: 4320\rminimumReleaseAgeExclude: [hono]\n");
+    expect(releaseAgeProblems((path) => ({ [WORKSPACE]: workspace, [LOCKFILE]: LOCKFILE_TEXT })[path])).toEqual([
+      `pnpm-workspace.yaml:6 exempts "hono" with no version, so every version of it skips the minimum release age, also one not yet published. ${RULE}`,
+    ]);
+  });
+
+  it("reads a key on the first line, after a byte order mark", () => {
+    const workspace = `\uFEFFminimumReleaseAgeExclude: [hono]\n${WORKSPACE_TEXT}`;
+    expect(releaseAgeProblems((path) => ({ [WORKSPACE]: workspace, [LOCKFILE]: LOCKFILE_TEXT })[path])).toEqual([
+      `pnpm-workspace.yaml:1 exempts "hono" with no version, so every version of it skips the minimum release age, also one not yet published. ${RULE}`,
+    ]);
   });
 
   it.each([WORKSPACE, LOCKFILE])("fails when %s is missing", (missing) => {
