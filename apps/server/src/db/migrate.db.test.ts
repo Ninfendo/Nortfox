@@ -7,6 +7,7 @@ import type { Client } from "pg";
 import { afterEach, describe, expect, it } from "vitest";
 import { urlOf } from "../../test/cluster.ts";
 import { emptyDatabase, failureOf, type TestDatabase } from "../../test/database.ts";
+import { addIdentity, anonymously, later, tokenHash } from "../../test/identities.ts";
 import { MIGRATIONS_FOLDER, checksum, migrate, migrateFromEnvironment, readMigrations, type Migration } from "./migrate.ts";
 import { tableGuardProblems } from "./table-guard.ts";
 
@@ -152,6 +153,28 @@ $path$;
     await expect(
       migrate(owner, migrationsWith({ "0002_late.sql": "SELECT 1;\n", "0003_notes.sql": GUARDED_TABLE })),
     ).rejects.toThrow("0002_late.sql is new, but it sorts before 0003_notes.sql, which is applied already. Give it a later number.");
+  });
+
+  it("applies 0007 to a database of 0006 that holds sessions, and deletes every one of them, the ended ones too", async () => {
+    const { db, owner } = await empty();
+    const migrations = readMigrations();
+    const upTo0006 = migrations.slice(0, migrations.findIndex((migration) => migration.name.startsWith("0007_")));
+    expect(upTo0006.at(-1)?.name).toBe("0006_login_identities.sql");
+    await migrate(owner, upTo0006);
+    // A live session and an ended one, opened as 0006's sign-in opens them: with no second step.
+    const app = await db.connect("app");
+    const person = await addIdentity(owner, { name: "Elsa Holm" });
+    const at = new Date("2090-03-15T10:00:00.000Z");
+    const open = async (): Promise<string> => {
+      const [row] = await anonymously<{ id: string }>(app, "SELECT access.open_session($1, $2, 'password-email', NULL, $3) AS id", [tokenHash(), person, at]);
+      return row?.id ?? "";
+    };
+    await open();
+    await anonymously(app, "SELECT access.end_session($1, 'logout', $2)", [await open(), later(at, 5)]);
+    const before = await owner.query<{ ended: boolean }>("SELECT ended_at IS NOT NULL AS ended FROM access.sessions ORDER BY 1");
+    expect(before.rows).toEqual([{ ended: false }, { ended: true }]);
+    expect(await migrate(owner, migrations)).toEqual(migrations.slice(upTo0006.length).map((migration) => migration.name));
+    expect((await owner.query("SELECT id FROM access.sessions")).rows).toEqual([]);
   });
 
   it("lets two runners at once apply each migration once", async () => {
