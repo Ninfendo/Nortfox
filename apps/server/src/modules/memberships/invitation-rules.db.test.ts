@@ -14,18 +14,20 @@
 //   come at once, and an invited member's removal stops theirs; a stopped
 //   invitation stops its link.
 // - A name stands on one line: an invitation's, a link's company and sender,
-//   and a new identity's.
+//   and a new identity's. An invitation's name has 1 to 200 characters, and
+//   its address 1 to 254.
 // - A link is a secret: the app reads none, and reaches them only through
-//   the four functions. A link is made for an open invitation of the
-//   transaction's company only, holds the invitation's name, address and
-//   end, and is found by its hash only while it is live. It is used once,
-//   also by two parallel calls, only in its company, only while it is
-//   neither stopped nor past its end, and only by an active identity; its use
-//   with a new identity, under the same conditions, makes the identity with
-//   the link's address, its password and a pending TOTP secret. The purge
-//   deletes a link at its end.
+//   the four functions. Its token is kept only as a hash of 32 bytes, and
+//   it is used or stopped, never both. A link is made for an open
+//   invitation of the transaction's company only, holds the invitation's
+//   name, address and end, and is found by its hash only while it is
+//   live. It is used once, also by two parallel calls, only in its
+//   company, only while it is neither stopped nor past its end, and only by
+//   an active identity; its use with a new identity, under the same
+//   conditions, makes the identity with the link's address, its password
+//   and a pending TOTP secret. The purge deletes a link at its end.
 
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -43,6 +45,7 @@ import {
 } from "../../../test/database.ts";
 import { addIdentity, deleteIdentity, phcString, sealedSecret, tokenHash } from "../../../test/identities.ts";
 import { aCompany, addMembership, asMember, changeMembership, type Company } from "../../../test/memberships.ts";
+import { newToken } from "../../auth/tokens.ts";
 
 /** An invitation as the database holds it, with its times as text. */
 interface InvitationRow {
@@ -367,6 +370,21 @@ describe("the invitations and their links in the database", () => {
       await asMember(app, alfa.id, alfa.asOwner, insert, [alfa.id, member, "Åsa Öberg-Ängström"]);
     });
 
+    it("holds a name of 1 to 200 characters and an address of 1 to 254", async () => {
+      const member = await addMembership(app, owner, alfa, { status: "invited" });
+      const insert = "INSERT INTO access.invitations (company_id, membership_id, name, email) VALUES ($1, $2, $3, $4)";
+      const address = (length: number): string => `${"k".repeat(length - "@example.com".length)}@example.com`;
+      for (const [name, email, constraint] of [
+        ["", "karin.lund@example.com", /invitations_name_length/],
+        ["K".repeat(201), "karin.lund@example.com", /invitations_name_length/],
+        ["Karin Lund", "", /invitations_email_length/],
+        ["Karin Lund", address(255), /invitations_email_length/],
+      ] as const) {
+        await expectError(asMember(app, alfa.id, alfa.asOwner, insert, [alfa.id, member, name, email]), CHECK_VIOLATION, constraint);
+      }
+      await asMember(app, alfa.id, alfa.asOwner, insert, [alfa.id, member, "K".repeat(200), address(254)]);
+    });
+
     it("stops when its invited member is removed, and its link with it", async () => {
       const link = await liveLink();
       await changeMembership(app, alfa, link.member, "status = 'removed'");
@@ -419,6 +437,32 @@ describe("the invitations and their links in the database", () => {
       const stopped = await invited();
       await invitationOf(alfa, stopped.member);
       expect(await issue(alfa, stopped.id, tokenHash())).toBe(false);
+    });
+
+    it("keeps its token only as a hash of 32 bytes, never in clear", async () => {
+      const { id } = await invited();
+      for (const hash of [randomBytes(31), randomBytes(33), Buffer.from(newToken("invitation"))]) {
+        await expectError(issue(alfa, id, hash), CHECK_VIOLATION, /invitation_links_token_hash_form/);
+      }
+      expect(await issue(alfa, id, tokenHash())).toBe(true);
+    });
+
+    it("is used or stopped, never both, also for the owner", async () => {
+      const used = await liveLink();
+      expect(await use(alfa, await addIdentity(owner), used.hash)).toBe(true);
+      const stopped = await liveLink();
+      await invitationOf(alfa, stopped.member);
+      expect(await linkOf(stopped.hash)).toMatchObject({ used: false, superseded: true });
+      for (const [link, mark] of [
+        [used, "superseded_at"],
+        [stopped, "used_at"],
+      ] as const) {
+        await expectError(
+          inTransaction(owner, {}, () => owner.query(`UPDATE access.invitation_links SET ${mark} = pg_catalog.clock_timestamp() WHERE token_hash = $1`, [link.hash])),
+          CHECK_VIOLATION,
+          /invitation_links_used_or_superseded/,
+        );
+      }
     });
 
     it("is found by its hash only while it is live", async () => {

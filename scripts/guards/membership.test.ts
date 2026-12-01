@@ -512,6 +512,11 @@ describe("the membership guard", () => {
     it.each([
       ["SET LOCAL after a tab", "await tx.query(`\\tSET LOCAL\\tnortfox.company_id = '${companyId}'`);"],
       ["SET LOCAL after a line break, a return, a vertical tab, a form feed, a backspace and a NUL", "await tx.query(`\\n\\r\\v\\f\\b\\0SET LOCAL ${setting} = '${companyId}'`);"],
+      // Each of the next four has one escape as the only space that decides it.
+      ["SET LOCAL with a form feed between", "await tx.query(`SET\\fLOCAL ${setting} = '${companyId}'`);"],
+      ["SET LOCAL with a vertical tab between", "await tx.query(`SET\\vLOCAL ${setting} = '${companyId}'`);"],
+      ["SET LOCAL after a semicolon and a form feed", "await tx.query(`SELECT 1;\\fSET LOCAL ${setting} = '${companyId}'`);"],
+      ["SET LOCAL after a letter and a vertical tab", "await tx.query(`x\\vSET LOCAL ${setting} = '${companyId}'`);"],
       ["SET SESSION with a line break between", "await tx.query(`SET\\nSESSION ${setting} TO '${companyId}'`);"],
       ["a plain SET after a line break", 'await tx.query("\\nSET " + setting + " = $1", [companyId]);'],
       ["a plain SET after a return and a line break", 'await tx.query("SELECT 1;\\r\\nset " + setting + " = $1", [companyId]);'],
@@ -548,6 +553,18 @@ describe("the membership guard", () => {
       ]);
       // A statement that starts the next line is on the next line.
       expect(problemsWith(HANDLER, "const ok = 1;", 'await tx.query("SELECT 1; \\', 'SET LOCAL nortfox.company_id = $1", [companyId]);')).toEqual([`${HANDLER}:3: ${SETS_SETTINGS}`]);
+    });
+
+    it.each([
+      ["a lone return", "\r"],
+      ["a line separator", " "],
+      ["a paragraph separator", " "],
+    ])("joins a setting's name that a JS line continuation before %s splits, and counts no line for it", (_case, lineBreak) => {
+      // None of the three is a line feed, so the lines after keep their numbers as they are.
+      expect(problemsWith(HANDLER, "const ok = 1;", `const name = "nortfox.com\\${lineBreak}pany_id";`, "x as CompanyAccess")).toEqual([
+        `${HANDLER}:2: ${SETS_SETTINGS}`,
+        `${HANDLER}:3: ${builtByHand("CompanyAccess")}`,
+      ]);
     });
 
     it.each([

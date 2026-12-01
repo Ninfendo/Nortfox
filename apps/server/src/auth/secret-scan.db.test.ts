@@ -5,12 +5,13 @@
 // of the file sent, right or wrong, once it is stored in clear, also when the
 // test names only the right passwords. It must fail on every TOTP secret that
 // the file made for a person, or that an answer gave, also when the test
-// names none.
+// names none. And it must fail on a token of any kind in clear.
 
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appPool, type AppPool } from "../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../test/database.ts";
+import { expectNoSecretsAtRest } from "../../test/secrets.ts";
 import {
   addSignInIdentity,
   challengeOf,
@@ -22,6 +23,7 @@ import {
   totpStep,
   wrongCodeOf,
 } from "../../test/sign-in.ts";
+import { newToken } from "./tokens.ts";
 import { base32Encode, newTotpSecret, otpauthUri } from "./totp.ts";
 
 describe("the scan of the database after sign-ins", () => {
@@ -73,6 +75,20 @@ describe("the scan of the database after sign-ins", () => {
       await expect(expectNoSecretsAtRestFromSignInApps(db)).rejects.toThrow("The database holds a token or a secret in clear.");
     }
     await owner.query("UPDATE access.identities SET name = 'Signe Ek' WHERE id = $1", [person.id]);
+    await expectNoSecretsAtRestFromSignInApps(db);
+  });
+
+  it("fails on a token of any kind, once it is in clear in a table", async () => {
+    const person = await addSignInIdentity(owner);
+    await expectNoSecretsAtRest(db);
+    await expectNoSecretsAtRestFromSignInApps(db);
+    for (const leak of [newToken("session"), newToken("challenge")]) {
+      await owner.query("UPDATE access.identities SET name = $2 WHERE id = $1", [person.id, leak]);
+      await expect(expectNoSecretsAtRest(db)).rejects.toThrow("The database holds a token or a secret in clear.");
+      await expect(expectNoSecretsAtRestFromSignInApps(db)).rejects.toThrow("The database holds a token or a secret in clear.");
+    }
+    await owner.query("UPDATE access.identities SET name = 'Tove Lind' WHERE id = $1", [person.id]);
+    await expectNoSecretsAtRest(db);
     await expectNoSecretsAtRestFromSignInApps(db);
   });
 });
