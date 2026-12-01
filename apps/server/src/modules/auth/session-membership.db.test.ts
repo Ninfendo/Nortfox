@@ -8,7 +8,8 @@
 // membership there now, the request is refused as one with no actor, and the
 // session ends with the reason membership. The database ends it already
 // when the membership stops being active, so it stays ended when the
-// membership comes back, also with no request between. A choice of the
+// membership comes back, also with no request between. A session that has
+// already ended keeps its own end, so the change commits. A choice of the
 // company that runs while the membership is deactivated either is refused,
 // or comes first and its session ends with the deactivation, so it never
 // keeps the membership; one that runs while the membership is disconnected
@@ -32,6 +33,7 @@ import {
   expectNoTokensFromSignInApps,
   getAs,
   jsonOf,
+  sendAsBrowser,
   signIn,
   signInApp,
   testClock,
@@ -156,6 +158,37 @@ describe("a session's membership", () => {
     expect([await endOf(another), await endOf(elsewhere)]).toEqual([null, null]);
     expect((await getAs(server, another, "/v1/company")).status).toBe(200);
     expect((await getAs(server, elsewhere, "/v1/session")).status).toBe(200);
+  });
+
+  it("leaves the sessions that have ended alone when the membership stops being active, again and again", async () => {
+    const { person, session: loggedOut, membership } = await memberInCompany();
+    // A second session chooses the company too. A new TOTP code comes with the next 30 seconds.
+    server.clock.advance(MINUTE);
+    const { session: idle } = await signIn(server, person);
+    expect((await chooseCompany(server, idle, company.id)).status).toBe(200);
+    // The first ends by logout, and the second by the membership's idle time of 120 minutes.
+    expect((await sendAsBrowser(server, "POST", "/v1/auth/logout", { cookies: { session: loggedOut } }, { "idempotency-key": randomUUID() })).status).toBe(204);
+    server.clock.advance(120 * MINUTE);
+    expect((await getAs(server, idle, "/v1/company")).status).toBe(401);
+    // A third one is live, and ends with the first deactivation.
+    const { session: live } = await signIn(server, person);
+    expect((await chooseCompany(server, live, company.id)).status).toBe(200);
+    const ends = async (): Promise<{ ended_at: Date | null; end_reason: string | null }[]> =>
+      (
+        await owner.query<{ ended_at: Date | null; end_reason: string | null }>(
+          "SELECT ended_at, end_reason FROM access.sessions WHERE token_hash = ANY ($1) ORDER BY end_reason NULLS LAST",
+          [[loggedOut, idle, live].map((token) => tokenHash(token))],
+        )
+      ).rows;
+    expect((await ends()).map((end) => end.end_reason)).toEqual(["idle", "logout", null]);
+    await changeMembership(app, company, membership, "status = 'inactive'");
+    const ended = await ends();
+    expect(ended.map((end) => end.end_reason)).toEqual(["idle", "logout", "membership"]);
+    // Each change commits, and each ended session keeps its own end.
+    for (const status of ["active", "inactive", "active", "removed"]) {
+      expect((await changeMembership(app, company, membership, "status = $2", [status]))?.status).toBe(status);
+      expect(await ends()).toEqual(ended);
+    }
   });
 
   it("refuses a request whose lookup read the session just before the membership was removed", async () => {
