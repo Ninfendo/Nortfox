@@ -926,6 +926,9 @@ describe("registryProblems", () => {
         ["all", z.boolean().optional()],
         ["tags", z.array(z.string()).optional()],
         ["note", z.string().nullable().optional()],
+        // A nullable number: /v1 reads its text as a number only for a field of the type number or integer alone.
+        ["rate", z.number().nullable().optional()],
+        ["page", z.int().nullable()],
         ["when", z.union([z.string(), z.number()]).optional()],
       ] as const) {
         expect(problemsOf(withRequest(readThing, { query: z.strictObject({ [field]: schema }) }))).toEqual([
