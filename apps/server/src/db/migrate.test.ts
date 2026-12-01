@@ -90,8 +90,8 @@ function unseenCharacters(text: string): string[] {
 
 describe("the migrations' text", () => {
   it("shows each character it holds: the check finds a control of the text's direction, a line separator and a control character", () => {
-    expect(unseenCharacters("CHECK (name !~ '[‪-‮⁦]')")).toEqual(["‪", "‮", "⁦"]);
-    expect(unseenCharacters("a b c\td​e\u0007")).toEqual([" ", " ", "\t", "​", "\u0007"]);
+    expect(unseenCharacters("CHECK (name !~ '[\u{202A}-\u{202E}\u{2066}]')")).toEqual(["\u{202A}", "\u{202E}", "\u{2066}"]);
+    expect(unseenCharacters("a\u{2028}b\u{00A0}c\td\u{200B}e\u0007")).toEqual(["\u{2028}", "\u{00A0}", "\t", "\u{200B}", "\u0007"]);
     expect(unseenCharacters("SELECT 1;\r\n  -- Företagets namn\n")).toEqual([]);
   });
 
