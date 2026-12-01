@@ -1,0 +1,275 @@
+# Screen spec: the pages outside the app (Logga in)
+
+Applies [../rules.md](../rules.md). Where this spec differs from rules.md or [../app-shell.md](../app-shell.md), this spec wins.
+
+This spec follows an established sign-in workflow (called "the reference" below) where one exists, and the reference's words where it has them. The reference has nothing for Google, Microsoft and Apple sign-in, the consent page for AI clients, the authenticator app or Talformat; there NortFox has its own way. Words that are still working words are listed under [Provisional words](#provisional-words).
+
+Pages: `/login` (with BankID), `/companies`, `/oauth/authorize`, `/invitations/<token>`, `/login/forgot`, `/password-reset/<token>`, `/login/recovery`. The page that links a Google, Microsoft or Apple account is in [profile.md](profile.md#the-link-page-meoidcprovidercallback).
+
+## 1. What holds for every page
+
+- **Standalone.** No app frame. The default look: Nova, Neutral, Inter with headings inherited, compact. Light by default; dark is designed and checked for AA as well (open point: following the browser's dark setting).
+- **Swedish** until the person has signed in. No language control for now.
+- **Layout.** The word `NortFox` centred at the top (text, not a link). Below it one column:
+
+  | Width | Column | Gutters | Card |
+  |---|---|---|---|
+  | under 600 px (360 designed) | full width | 16 px | none, the page is the card |
+  | 600 px and up (768, 1280 designed) | 400 px; consent 520 px; company picker 640 px | 24 px, 40 px above the word mark | `--card`, 1 px `--border`, `--radius-xl`, 32 px padding |
+
+  No page scrolls sideways. Fields, sign-in buttons and form buttons are 40 px tall on these pages, wider than `--control-h`, so every sign-in button matches the brand buttons.
+- **One primary per view.** On the login page it is `Logga in`. Buttons sit at full width in a column; a pair (`Tillbaka` and `Verifiera`, `Avböj` and `Godkänn`) sits side by side right-aligned from 600 px, stacked at full width under it, in Tab order.
+- **Failures** (rules.md section 5):
+  - A refusal with a field pointer shows on its field. A refusal without one shows as one message at the top of the card (`--destructive-tint`, `circle-alert`), and focus moves to it.
+  - 429 and 503: the server's text, `--warning-tint`, `clock`, no countdown.
+  - The server failed: `--destructive-tint`, `server-off`, what did not happen (`Servern svarade inte som väntat. Du är inte inloggad.`), `Försök igen`, and `Kopiera fel-ID` only when the answer carries an error id. A timeout after 30 seconds has no error id: `Servern svarade inte inom 30 sekunder. Du är inte inloggad.` and `Försök igen` only.
+  - Offline: a bar at the top, `Du är offline. Inloggning kräver anslutning.`, and every sign-in action is `aria-disabled` with the reason `Kräver anslutning`.
+- **Loading.** A skeleton only after 300 ms. A busy button keeps its label and gains a spinner.
+- **Secrets stay in page memory:** the token in a link's address, the login challenge, a recovery code, a TOTP secret, the address that sends the browser back to an AI client. Never stored, logged or put into `Kopiera fel-ID`. A reload of a token page starts again from the address.
+- **Nothing loads from another site.** Scripts, styles, fonts and images come from the install only; no `data:` or `blob:` images. Every logo is a file the install serves. A QR code is one SVG path the page draws.
+- **Keyboard.** `Hoppa till innehållet` is the first Tab stop. Tab order is the visual order. Enter in a field sends its form. Esc closes a dialog or popover and returns focus to its opener.
+
+## 2. Brand buttons and QR codes
+
+This is the exception to [README.md](../README.md) rule 2. The colours and logos below are fixed by the brands. They are defined here and nowhere else, the AA adjustment never touches them, and they stay the same in every style, theme and mode.
+
+### The four buttons
+
+All four share one size and one weight: 40 px tall, full column width, 14/20 px in the page's own font at weight 500, the logo 12 px from the left edge at one size, the label centred. NortFox's focus ring (rules.md section 9) on every one. Corners follow `--radius-control`, so they are square in square styles and round in round ones; every brand allows that.
+
+| Button | Label | Fill | Border | Text | Logo |
+|---|---|---|---|---|---|
+| BankID | `Logga in med BankID` | `#FFFFFF` | 1 px `#747775` | `#1F1F1F` | BankID logo, original blue `#183E4F`, 20 px tall |
+| Google | `Logga in med Google` | `#FFFFFF` | 1 px `#747775` | `#1F1F1F` | the standard full-colour G, 20 px, 12 px before it, 10 px after |
+| Microsoft | `Logga in med Microsoft` | `#FFFFFF` | 1 px `#8C8C8C` | `#5E5E5E` | the four squares, 19 × 19 px: `#F25022`, `#7FBA00`, `#00A4EF`, `#FFB900` |
+| Apple | `Logga in med Apple` | `#FFFFFF` | 1 px `#000000` | `#000000` | Apple's logo artwork, black, at the button's inner height (38 px) |
+| Any other provider (`kind: oidc`) | `Logga in med {name}` | `--background` | 1 px `--border` | `--foreground` | Lucide `key-round`, no logo |
+
+- **Light and dark mode.** The same white buttons in both. Apple allows only its white style on dark backgrounds, and Google and Microsoft would be weaker than Apple in their dark themes, so all four use their light style everywhere. The plain provider button follows the tokens.
+- **Logo files.** Each brand's own file, unchanged, served by the install: BankID's masterbrand v2 logo (SVG), Google's G from its sign-in assets (SVG), Microsoft's symbol (SVG, 21 × 21 with the 19 px squares), Apple's left-aligned logo artwork for custom buttons (black, sized to the button). Whether NortFox may ship each file is checked against its brand's terms before plan slice 2d builds the login page.
+- **No provider code.** No provider script, button-image service or font is loaded. Each button is NortFox's own, built to these rules.
+- **BankID before plan slice 2f.** The button ships first without the logo: the label `Logga in med BankID` and an empty logo place of the same size, so the button does not change when 2f adds the file.
+- **Where they show.** The login page (all four and other providers); the consent page's sign-in form (all but BankID); the linked accounts in [profile.md](profile.md) as logo tiles on white, inside the frame in the person's own style.
+
+### QR codes
+
+BankID's animated QR code and the authenticator app's QR code: black on white, a quiet zone of four modules, never inverted, also in dark mode, on a white tile. The full-screen QR view is white as well.
+
+### Where a brand rule and NortFox's rules clash
+
+| Clash | Chosen |
+|---|---|
+| Rule 2 (semantic tokens only) against fixed brand colours and black-on-white QR codes | The exception above |
+| Google asks for Google Sans, Microsoft for Segoe UI 15 px weight 600; Apple wants its title at 43% of the button height (17 px at 40 px) | The page's own font at 14/20 px weight 500 for all four, so none is weaker or stronger than another. Neither font is shipped |
+| Google's assets are 40 px tall, Microsoft's 41 px; NortFox controls are 32 px | 40 px for all sign-in buttons and the fields beside them |
+| Google and Microsoft have dark themes; Apple allows only white on dark | Light styles in both modes |
+| BankID forbids the logo inside another graphic element, yet its own UI examples put it in a button | The original blue logo on a plain white button with a thin border, like the three others |
+| BankID asks its logo to stand side by side with other logos at the same size | All logos at one size, at the same x position, in a column of equal buttons. A row of four would need labels like `Google` alone, which Google and Apple forbid |
+| Apple asks that nobody has to scroll to see its button | The buttons come before the password form, so at 360 × 640 all four are in view |
+| rules.md section 10 avoids `Något gick fel.` | BankID's own RFA22 text is kept word for word |
+
+## 3. The login page (`/login`)
+
+**Methods.** `getLoginMethods` gives `bankId` and `oidcProviders` (`id`, `name`, `kind`). The password form always shows; BankID when `bankId` is true; one button per provider by its `kind` (section 2).
+
+**Order and layout.** Working default until the owner has seen the reference: the sign-in buttons first (BankID, Google, Microsoft, Apple, other providers), each at full width, one per row, then a divider `eller`, then the password form. With the password only, the page shows just the form, with no divider. Why buttons first: Apple's button stays in view at 360 px, and every logo stands at one size in one column.
+
+**While the methods load.** The password form shows at once; the buttons appear when the answer comes, without moving focus. If the call fails, the page shows the password form alone, with no error.
+
+**Step 1, the password.**
+- `E-post eller personnummer`: one field, `autocomplete="username"`. Any letter case; a personnummer with 10 or 12 digits.
+- `Lösenord`: `autocomplete="current-password"`, with the show/hide toggle (rules.md section 3).
+- `Logga in` (primary, full width).
+- Links under it: `Glömt ditt lösenord?` (to `/login/forgot`) and `Använd återställningskod` (to `/login/recovery`).
+- Empty fields: `Ange e-post eller personnummer.`, `Ange lösenord.` on the field.
+- `loginWithPassword` answers `signed-in` (a known device inside its 90 days: the company picker comes next) or `totp-required` (step 2).
+
+**Step 2, the code.** Replaces step 1 in the same card.
+- `Öppna autentiseringsappen och skriv in koden med sex siffror.`
+- `Kod`: the one-time code field (rules.md section 3). Focus moves here.
+- `Logga in` (primary), then the link `Tillbaka` to step 1. An ended challenge gets the same refusal as a wrong code, so `Tillbaka` is always there.
+- The words promise no limit. A challenge lasts 20 minutes and takes five codes; ten wrong codes in 15 minutes stop the step for 15 minutes; a code works once in its 30-second step.
+
+**Refusals,** the server's text as one message on the form:
+- `sign-in-failed`: one answer for an unknown identifier, a deleted NortFox ID, a NortFox ID with no password and a wrong password, and at step 2 for a wrong code and an ended challenge. It never says which.
+- `too-many-attempts`, `too-many-requests`, `server-busy`: warning look, no countdown.
+- `oidc-account-not-linked`, shown when the page loads after the provider: `Google-kontot är inte kopplat till något NortFox ID. Logga in på annat sätt och koppla kontot under Hantera NortFox ID.`
+
+**After sign-in** the company picker shows, also for a person with one company. A sign-in on the consent page or the invitation page stays on that page.
+
+**Keyboard path.** Skip link, the sign-in buttons in order, `E-post eller personnummer`, `Lösenord`, the toggle, `Logga in`, `Glömt ditt lösenord?`, `Använd återställningskod`. Focus starts in `E-post eller personnummer`. In step 2 it moves to `Kod`.
+
+**After a reset or a recovery** the page shows a notice above the form (`--ok-tint`, `circle-check`): `Ditt lösenord är ändrat. Logga in med det nya lösenordet.` or `Mobilnumret är ändrat. Logga in som vanligt.`
+
+## 4. BankID
+
+Built in plan slice 2f. `Logga in med BankID` replaces the card's content with the BankID view, heading `Logga in med BankID`.
+
+**Two ways.** On a computer (600 px and up) the QR code comes first, with the link `Öppna BankID på den här enheten`. On a phone, this device comes first, with the link `Använd BankID på en annan enhet`. The link switches way and starts a new order.
+
+**The QR code** (section 2): 200 px, a button that opens it full screen (`QR-kod för BankID. Tryck för att visa den i helskärm.`); the full-screen view has `Stäng` and Esc. It changes every second. Under it the time left, `Tid kvar 0:45` (not read aloud), and when 30 seconds remain `Förläng tiden`. The times are set in 2f.
+
+**On this device:** a phone icon and the status line; the page opens the BankID app.
+
+**The status line** (`role="status"`) changes only at key moments. The texts are BankID's recommended user messages, copied exactly:
+
+| Code | When | Text |
+|---|---|---|
+| RFA1 | QR code shown | `Starta BankID-appen.` |
+| RFA13 | this device, starting the app | `Försöker starta BankID-appen.` |
+| RFA15A | this device, a computer | `Söker efter BankID. Säkerställ att du har ett giltigt BankID på den här datorn. Om du har ett BankID på kort, sätt in kortet i kortläsaren.` |
+| RFA15B | this device, a phone or tablet | `Söker efter BankID. Säkerställ att du har ett giltigt BankID på den här enheten.` |
+| RFA9 | the person is in the app | `Skriv in din säkerhetskod i BankID-appen och välj Identifiera eller Skriv under.` |
+| RFA17A | the app did not start | `Du verkar inte ha BankID-appen/programmet. Installera den och skaffa ett BankID hos din bank.` |
+| RFA17B | the QR code was not read | `Misslyckades att läsa av QR-koden. Starta BankID-appen och läs av QR-koden.` |
+| RFA3 | cancelled | `Åtgärden avbröts. Försök igen.` |
+| RFA22 | another failure | `Något gick fel. Försök igen.` |
+
+After RFA3, RFA17 and RFA22, and when the time has run out (`Tiden för QR-koden har gått ut.`), the view offers `Försök igen` (primary) and `Avbryt`.
+
+**`Avbryt`** returns to the login page. The API has no cancel; the page only stops asking.
+
+**The first BankID login.** Until the NortFox ID has signed in with BankID once, a finished order gives no session. The card shows `Verifiera med lösenord`, the text `Verifiera aktiveringen av e-legitimation genom att ange ditt lösenord.`, `Lösenord`, `Verifiera` (primary) and the link `Avbryt`. A right password turns BankID on and signs the person in without the code step; a wrong one counts as a wrong password at sign-in. NortFox has no way past this step.
+
+**Refusals.** `bankid-unknown-person`: `Inget NortFox ID har det här personnumret. Logga in på annat sätt och lägg till personnumret under Hantera NortFox ID.` `bankid-not-configured`: the server's text. A failed order: BankID's text for its code.
+
+**A BankID session** ends after 2 hours without activity, or after the company's idle logout if shorter. It cannot approve an AI client, make an API token or register a program (section 6, and [profile.md](profile.md)).
+
+## 5. The company picker (`/companies`)
+
+After every login, as a page of its own, without the frame. Also opened from the switcher's `Alla företag`.
+
+- Heading `Välj företag`, then who is signed in with `Logga ut från NortFox`.
+- `Sök namn eller organisationsnummer`: focus starts here. Matches the number with or without the hyphen. Down moves to the first row.
+- **Senaste:** the last three companies. Hidden while a search runs.
+- **Alla företag:** the full list, loading more as the page scrolls. The heading row carries the count, `Visar 40 av 312 företag.`, which changes as rows load (`role="status"`). `Hämtar fler företag.` while loading.
+- **A row:** initials, the name, the org. number with its hyphen, and `Systemadministratör` where the person is one. Nothing else. At the far right a menu button (`Fler val för {företag}`) with one item, `Koppla bort användaren`, which calls `leaveCompany` at once, with no confirmation.
+- **Keyboard.** The rows are one Tab stop (roving): Up and Down move, Enter chooses. The row's menu button follows its row in the Tab order. Esc closes the menu and returns focus to its button.
+- **Choosing** a row calls `selectCompany` and lands on Startsida. `company-not-available` shows under the row (`Du har inte längre tillgång till företaget.`) and the row stays.
+- **Leaving.** Success removes the row from both lists and confirms `Du är bortkopplad från {företag}.` `last-system-administrator` shows the you-may-not look under the row with the server's text, and the row stays. Leaving the company the session is in ends the session, and the login page shows.
+- **No company:** `Ditt NortFox ID har inte tillgång till något företag ännu.` and no next step. **No hits:** `Inget företag matchar ”{text}”.`
+
+## 6. The consent page for AI clients (`/oauth/authorize?request=<id>`)
+
+NortFox's own page. An AI client asks to work in NortFox for its person, who approves it for one company with some or all scopes, or denies it. The request id stays in page memory.
+
+**Not signed in.** Heading `Logga in`, the line `Logga in för att ge ett program åtkomst till NortFox.`, and the login form of section 3 with every sign-in button but BankID. Each carries the request id.
+
+**Signed in.** Heading `Ge ett program åtkomst`, then in this order:
+1. Who is signed in, with `Logga ut från NortFox`, which logs out and shows the sign-in form for the same request.
+2. The client: its name as it registered itself, `Skickar dig tillbaka till {host}` with the host in bold, and `Programmet har valt sitt namn själv. Lita på adressen.`
+3. `Programmet ber om åtkomst till`: one checkbox per scope asked, all checked. At least one must stay: `Behåll minst en behörighet.`
+4. `Företag`: a radio list, none chosen, even with one company. With more than eight companies a `Filtrera företag` field above the list; the list scrolls inside a 264 px box. `Inget företag matchar filtret.`
+5. `Avböj` (outline) and `Godkänn` (primary).
+
+**The one-second gate.** The two buttons act only after the page has been visible for one second, has had focus for one second, and has seen a pointer move or a key press. A click before that does nothing and sends nothing. The buttons look normal during the gate.
+
+**Missing choices** explain on click: `Välj ett företag.` at the company list, focus there; `Behåll minst en behörighet.` at the scopes.
+
+**After the answer** the browser goes back to the client at once. Meanwhile one line: `Skickar dig tillbaka till {host}.`
+
+**Errors.**
+- `authorization-request-invalid`, `answer-shown-once`, or no id: `Begäran gäller inte längre. Gå tillbaka till programmet och börja om.`
+- `bankid-session-not-allowed`: the you-may-not look, `Du är inloggad med BankID. Ett program kan bara få åtkomst när du har loggat in med lösenord.` and `Logga in med lösenord`, which logs out and shows the form for the same request.
+- No company: `Du har inte tillgång till något företag, så programmet kan inte få åtkomst.` and only `Avböj`.
+- `company-not-available`: `Du har inte längre tillgång till företaget. Välj ett annat.` at the company list.
+
+**Keyboard.** Skip link, `Logga ut från NortFox`, the scopes (Space toggles), the filter, the company list (one Tab stop, arrows choose), `Avböj`, `Godkänn`. Focus starts on the heading, never on `Godkänn`.
+
+**Language.** Swedish before sign-in; after sign-in the person's language.
+
+**Scope labels:**
+
+| Scope | Label | Scope | Label |
+|---|---|---|---|
+| `companyinformation` | Företagsuppgifter | `currency` | Valutor |
+| `profile` | Din profil | `supplier` | Leverantörer |
+| `companies` | Företag | `supplierinvoice` | Leverantörsfakturor |
+| `users` | Användare | `payment` | Betalningar |
+| `tokens` | API-nycklar och åtkomst | `connectfile` | Koppla filer |
+| `bookkeeping` | Bokföring | `inbox` | Inkorg |
+| `settings` | Inställningar | `archive` | Arkiv |
+| `costcenter` | Kostnadsställen | `deletevoucher` | Radera verifikationer |
+| `project` | Projekt | | |
+
+## 7. The invitation page (`/invitations/<token>`)
+
+Opened from the invitation mail's `Acceptera inbjudan`. The link works once, for 14 days; a newer invitation stops it.
+
+- Heading `Inbjudan till {företag}`, then `{namn} har bjudit in dig till {företag}.` and `Inbjudan skickades till {namn}, {e-post}.` With a live session, who is signed in with `Logga ut från NortFox`.
+- `Hur vill du gå med?`: two radio cards, `Skapa ett nytt NortFox ID` and `Koppla ihop med befintligt NortFox ID`.
+
+**Skapa ett nytt NortFox ID.**
+- `Namn`, filled with the invitation's name, editable, 1 to 200 characters.
+- `E-post` as text: the new NortFox ID takes the invitation's address.
+- `Lösenord` (new password, rules.md section 3).
+- `Skapa NortFox ID` (primary).
+- Then the secret shown once (rules.md section 3): heading `Ditt NortFox ID är skapat`, `Lägg till NortFox i autentiseringsappen` (focus here), the QR code and the key, `Kopiera`, and `Nyckeln visas bara en gång. Lägg till den i appen innan du går vidare.` Then `Logga in`, which leads to the login page. The first sign-in takes the password and the first code. No recovery code is shown.
+
+**Koppla ihop med befintligt NortFox ID.** The page always signs the person in here, also with a live session, so the invitation goes to the NortFox ID that signed in on this page. Password and code only: another sign-in would leave the page and lose the token. Then it accepts and goes to the company picker with the notice `Du är nu med i {företag}.`
+
+**Errors.** `invitation-link-invalid`, one text for every cause: `Länken har blivit inaktiv. Be den som bjöd in dig att skicka en ny inbjudan.` `already-member` and `email-taken` on the form. A field error at `/newIdentity/name` or `/newIdentity/password` on its field.
+
+**Keyboard.** The choice is a radio group (arrows). Then the fields, then the primary. Focus starts on the heading; after the secret appears, on its heading.
+
+## 8. Password reset
+
+### `/login/forgot`
+
+- Heading `Glömt ditt lösenord?`, `Skriv din e-postadress, så skickar vi en länk där du väljer ett nytt lösenord.`
+- `E-post`, `Skicka` (primary), the link `Tillbaka` to the login page.
+- `requestPasswordReset` answers 202 at once for every address, also on an install with no mail. The form is replaced by the "check your e-mail" state: heading `Kolla din e-post`, `Om adressen finns hos oss har vi skickat en länk dit. Länken gäller i 20 minuter.`, `Tillbaka`.
+- 429: the server's text.
+
+### `/password-reset/<token>`
+
+- Heading `Återställ lösenord`, `Nytt lösenord` with its hint, `Tillbaka` (outline) and `Verifiera` (primary).
+- 204: the login page with `Ditt lösenord är ändrat. Logga in med det nya lösenordet.` Every session ends and every known device is forgotten, so the next sign-in asks for a code.
+- `reset-link-invalid`, shown only after sending, since nothing checks the token on load: `Länken har gått ut eller har redan använts.` with `Be om en ny länk`.
+- Room is left above `Nytt lösenord` for a `Verifieringskod` field, if the owner chooses a mailed code instead of a link.
+
+## 9. The recovery screen (`/login/recovery`)
+
+For a signed-out person whose NortFox ID has no personnummer, to change the personal e-mail address or the mobile number with the recovery code made in the profile.
+
+- Heading `Använd återställningskod`. Two lines: `Har ditt NortFox ID inget personnummer kan du byta personlig e-post eller mobilnummer med återställningskoden.` and `Har du förlorat autentiseringsappen hjälper ett nytt mobilnummer inte. Be en systemadministratör att koppla bort ditt NortFox ID och bjuda in dig på nytt.`
+- `E-post`; `Återställningskod` (26 characters, any letter case, with or without hyphens, grouped `XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XX` when the field is left, `autocomplete="off"`); `Vad vill du ändra?` with `Mobilnummer` and `Personlig e-post`; the new value (`Nytt mobilnummer` or `Ny personlig e-post`); `Fortsätt` (primary); the link `Tillbaka`.
+- A mobile number holds at once and the code is used up: the login page with `Mobilnumret är ändrat. Logga in som vanligt.`
+- A new e-mail address gets a six-digit code valid for 20 minutes. Step 2: `Vi har skickat en kod med sex siffror till {adress}. Koden gäller i 20 minuter.`, `Verifieringskod`, `Verifiera`. Only then is the recovery code used up: the login page with `Din personliga e-post är ändrad. Logga in som vanligt.`
+- Refusals: `recovery-failed`, one text, `E-postadressen eller återställningskoden stämmer inte.`; `verification-failed` on the code field, `Koden stämmer inte.`; `mail-not-configured` and `email-taken` (at the second call): the server's text; 429.
+
+## 10. API operations
+
+| Operation | Used by |
+|---|---|
+| `getSession`, `getLoginMethods` (`GET /v1/auth/methods`) | every page |
+| `loginWithPassword` (`POST /v1/auth/password`; optional `authorizationRequestId`), `verifyTotp` (`POST /v1/auth/totp`) | login, consent, invitation |
+| `startOidcLogin` (`GET /v1/auth/oidc/{provider}/start`, a navigation) | login, consent |
+| `startBankIdLogin`, `collectBankIdLogin` (once a second), `confirmBankIdLogin` | BankID (2f) |
+| `listCompanies`, `listRecentCompanies`, `selectCompany`, `leaveCompany`, `logout` | company picker |
+| `getAuthorizationRequest`, `approveAuthorizationRequest`, `denyAuthorizationRequest` | consent |
+| `getInvitation`, `acceptInvitation` | invitation |
+| `requestPasswordReset`, `resetPassword` | reset |
+| `useRecoveryCode` (`POST /v1/auth/recovery`) | recovery |
+
+## 11. Where NortFox differs from the reference
+
+1. The second step is a code from an authenticator app, not an SMS: at login, on the invitation page and on the recovery screen.
+2. Google, Microsoft and Apple sign-in are NortFox's own. They work only for an account linked from the profile.
+3. The first BankID login asks for the password, with no way past it.
+4. A password reset mails a link, not a code (a default; the owner may choose the code).
+5. Removing the e-mail address and the password for a person with a personnummer is not built.
+6. The invitation page shows no recovery code; it is made in the profile.
+7. The consent page is NortFox's own.
+
+## Open points
+
+- The order of the methods, the button text for BankID and the company row's contents, after the owner has seen the reference's pages.
+- Whether a signed-out page follows the browser's dark setting.
+- Whether the login page has a language control.
+- `Verifiera` on the reset page reads as if a code was typed. If the link stays, `Spara lösenord` would read better.
+- `Tillbaka` after `Skapa NortFox ID`: the secret page has no way back, by design.
+
+## Provisional words
+
+Working words, to replace when a source gives better ones: `E-post eller personnummer`, `Lösenord` (as a label), `eller`, `Kod`, `Tillbaka` (step 2), `Logga in med BankID`, `Öppna BankID på den här enheten`, `Använd BankID på en annan enhet`, `Förläng tiden`, `Tid kvar`, `Verifiera med lösenord`, `Verifiera` (BankID step), `Avbryt` (BankID), `Logga in med {name}`, `Logga in med Google`, `Logga in med Microsoft`, `Välj företag`, `Visar 40 av 312 företag.`, `Hämtar fler företag.`, `Ge ett program åtkomst`, `Programmet ber om åtkomst till`, the scope labels, `Avböj`, `Godkänn`, `Välj ett företag.`, `Inbjudan till {företag}`, `Hur vill du gå med?`, `Namn`, `Skapa NortFox ID`, `Kolla din e-post`, `Skicka`, `Använd återställningskod`, `Återställningskod`, `Fortsätt`, every notice and refusal text written here that is not the server's.
