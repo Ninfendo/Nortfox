@@ -9,8 +9,11 @@
 // (deploy/test-database/compose.yaml, and the service in CI). With one worker
 // to a core, a 16-core machine runs 15 files at once, and a file now and then
 // finds no connection left. So the database project runs at most three files
-// at once, as CI's 4-core runner does. The busiest files hold 22, 21 and 17
-// at once, pools included: 60, under the 97 that the tests' roles may use,
+// at once, as CI's 4-core runner does. Measured with pg_stat_activity, the
+// busiest files hold 25, 22 and 17 at once, pools included: 64. The 25 are
+// the test of that limit in apps/server/src/db/test-cluster.db.test.ts, which
+// opens them on purpose. The 22 and the 17 are roles.db.test.ts and
+// turns.db.test.ts. The 64 are under the 97 that the tests' roles may use,
 // with room for the setup's own, the one that holds the cluster for the run,
 // and a psql session or a probe. A second run on the same cluster waits for
 // the first (apps/server/test/cluster.ts), so the two never need the

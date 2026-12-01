@@ -82,9 +82,10 @@ describe("the test cluster", () => {
   });
 });
 
-// Three test files run at once (vitest.config.ts), so each holds few
-// connections to its database, and their sum fits the test cluster's limit
-// (scripts/guards/database-workers.test.ts).
+// Three test files run at once (vitest.config.ts), so a test database refuses
+// a connection past MOST_CONNECTIONS, and the three busiest files fit the test
+// cluster's limit (scripts/guards/database-workers.test.ts). This test holds
+// all MOST_CONNECTIONS at once, the most of any file.
 describe("a test database", () => {
   /** The backends connected to `name`. */
   async function backendsIn(name: string): Promise<number> {

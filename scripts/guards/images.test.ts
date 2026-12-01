@@ -123,6 +123,91 @@ describe("the image guard", () => {
     ]);
   });
 
+  it("reads a job's container given as a string on the next line, but not the keys of a block map", () => {
+    expect(
+      imagesIn(
+        ".github/workflows/ci.yml",
+        [
+          "jobs:",
+          "  test:",
+          "    container:",
+          "      node:24",
+          "    steps: []",
+          "  build:",
+          "    container: # the image on the next line",
+          "",
+          "      # a comment first",
+          `      "node:24@sha256:${DIGEST}" # quoted`,
+          "  lint:",
+          "    - container:",
+          `        { image: alpine:3@sha256:${OTHER}, options: --cpus 1 }`,
+          "  deploy:",
+          "    container:",
+          `      image: node:24@sha256:${OTHER}`,
+          "      options: --cpus 1",
+          "  none:",
+          "    container:",
+          "    steps: []",
+          "    args:",
+          "      - container:",
+          "      - node:24",
+          "    container:",
+        ].join("\n"),
+      ),
+    ).toEqual([
+      { path: ".github/workflows/ci.yml", line: 4, image: "node:24" },
+      { path: ".github/workflows/ci.yml", line: 10, image: `node:24@sha256:${DIGEST}` },
+      { path: ".github/workflows/ci.yml", line: 13, image: `alpine:3@sha256:${OTHER}` },
+      { path: ".github/workflows/ci.yml", line: 16, image: `node:24@sha256:${OTHER}` },
+    ]);
+    expect(imageProblems(imagesIn("ci.yml", "jobs:\n  test:\n    container:\n      node:24\n    steps: []\n"))).toEqual([
+      "ci.yml:4 uses the image node:24 without its digest. Pin it as name:tag@sha256: and the 64 hex digits of its digest.",
+    ]);
+  });
+
+  it("reads the syntax directive where BuildKit finds it: after a byte order mark or a #! line, in a // comment, and as the syntax key of a file in JSON", () => {
+    const syntax = (text: string) => imagesIn("Dockerfile", text).filter((use) => use.image.startsWith("docker/dockerfile"));
+    const at = (line: number, image = "docker/dockerfile:1") => [{ path: "Dockerfile", line, image }];
+    expect(syntax("\uFEFF# syntax=docker/dockerfile:1\nFROM scratch")).toEqual(at(1));
+    expect(syntax("#!/usr/bin/env buildctl\n# syntax=docker/dockerfile:1\nFROM scratch")).toEqual(at(2));
+    expect(syntax("\uFEFF#!/usr/bin/env buildctl\r\n#\tsyntax = docker/dockerfile:1\r\nFROM scratch")).toEqual(at(2));
+    expect(syntax("// syntax=docker/dockerfile:1\n// check=skip=all")).toEqual(at(1));
+    expect(syntax('#!/usr/bin/env buildctl\n{\n  "escape": "`",\n  "syntax": "docker/dockerfile:1 not cut"\n}')).toEqual(at(2, "docker/dockerfile:1 not cut"));
+    // BuildKit pulls the value's first word only, and drops any white space after the mark.
+    expect(syntax(`# syntax=docker/dockerfile:1@sha256:${OTHER} --an-option\nFROM scratch`)).toEqual(at(1, `docker/dockerfile:1@sha256:${OTHER}`));
+    expect(syntax("#\u00A0syntax=docker/dockerfile:1")).toEqual(at(1));
+    // Not a directive: a #! line after the first, a directive after another kind of line, after a key BuildKit does not know or after a key given twice,
+    // white space before the = that Go's \s does not know, and JSON without a syntax.
+    expect(syntax("# check=skip=all\n#!/usr/bin/env buildctl\n# syntax=docker/dockerfile:1")).toEqual([]);
+    expect(syntax("  # syntax=docker/dockerfile:1\n# a comment\n// syntax=docker/dockerfile:1")).toEqual([]);
+    expect(syntax("# other=1\n# syntax=docker/dockerfile:1")).toEqual([]);
+    expect(syntax("# check=skip=all\n# CHECK=skip=all\n# syntax=docker/dockerfile:1")).toEqual([]);
+    expect(syntax("# syntax\u00A0=docker/dockerfile:1")).toEqual([]);
+    expect(syntax('{ "syntax": 1, "escape": "docker/dockerfile:1" }')).toEqual([]);
+    expect(syntax('["syntax", "docker/dockerfile:1"]')).toEqual([]);
+    expect(syntax("null")).toEqual([]);
+    for (const text of ["\uFEFF# syntax=docker/dockerfile:1", "#!/usr/bin/env buildctl\n# syntax=docker/dockerfile:1", "// syntax=docker/dockerfile:1", '{"syntax":"docker/dockerfile:1"}']) {
+      expect(imageProblems(imagesIn("Dockerfile", text))).toHaveLength(1);
+    }
+  });
+
+  it("reads the escape directive and the lines that go on in the next as BuildKit's parser does", () => {
+    const from = (lines: readonly string[]) => imagesIn("Dockerfile", lines.join("\n")).map((use) => [use.line, use.image]);
+    // The escape directive after a byte order mark, and with an indent.
+    expect(from(["\uFEFF# escape=`", "COPY `", "  --from=alpine:3 /a /b"])).toEqual([[3, "alpine:3"]]);
+    expect(from(["  # escape=`", "COPY `", "  --from=alpine:3 /a /b"])).toEqual([[3, "alpine:3"]]);
+    expect(from(["\u3000# escape=`", "COPY `", "  --from=alpine:3 /a /b"])).toEqual([[3, "alpine:3"]]);
+    // No escape directive: after a key that BuildKit does not know, and after a #! line, which the parser reads as a comment.
+    expect(from(["# other=1", "# escape=`", "COPY \\", "  --from=alpine:3 /a /b"])).toEqual([[4, "alpine:3"]]);
+    expect(from(["#!/usr/bin/env buildctl", "# escape=`", "COPY \\", "  --from=alpine:3 /a /b"])).toEqual([[4, "alpine:3"]]);
+    // A line that ends in an escaped escape character, or in a space other than a space or a tab, does not go on in the next.
+    expect(from(["RUN echo a\\\\", "COPY --from=alpine:3 /a /b"])).toEqual([[2, "alpine:3"]]);
+    expect(from(["RUN echo a \\\u00A0", "COPY --from=alpine:3 /a /b"])).toEqual([[2, "alpine:3"]]);
+    expect(from(["# escape=`", "RUN echo a``", "COPY --from=alpine:3 /a /b"])).toEqual([[3, "alpine:3"]]);
+    // A line that ends in the escape character, then spaces and tabs, goes on, also when the character stands alone.
+    expect(from(["COPY \\ \t", "\\", "  --from=alpine:3 /a /b"])).toEqual([[3, "alpine:3"]]);
+  });
+
   it("fails an unpinned image of a COPY --from, a RUN --mount, a syntax line and a container", () => {
     const pin = (line: number, image: string) =>
       `Dockerfile:${String(line)} uses the image ${image} without its digest. Pin it as name:tag@sha256: and the 64 hex digits of its digest.`;

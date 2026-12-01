@@ -130,8 +130,9 @@ export async function holdCluster(say: (line: string) => void, key = RUN_LOCK): 
  *
  * The cluster keeps PostgreSQL's limit of 100 connections, 3 of them for a
  * superuser only. A test file holds at most 25 connections of its own at
- * once (MOST_CONNECTIONS in test/database.ts refuses one more), and the
- * busiest holds 22, its pools included. So vitest.config.ts runs at most
+ * once (MOST_CONNECTIONS in test/database.ts refuses one more). The busiest
+ * holds all 25: test-cluster.db.test.ts, which tests that limit. The next two
+ * hold 22 and 17, their pools included. So vitest.config.ts runs at most
  * three database test files at once (scripts/guards/database-workers.test.ts).
  * A higher limit of workers can run out of connections.
  */
