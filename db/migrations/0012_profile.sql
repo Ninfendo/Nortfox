@@ -1,0 +1,636 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+--
+-- 0012 the profile: the password reset links, the recovery codes and the
+-- e-mail changes that wait for their code; the identity of an identifier
+-- form that an attempt counter counts; and the deletion of an identity,
+-- which the database refuses while the identity holds an active or an
+-- inactive membership, and which erases the identity's login and profile
+-- data in the same update. See db/README.md, the schema access, and
+-- decisions 0008 and 0009 in docs/decisions/.
+--
+-- The three new tables are install-wide and secret
+-- (apps/server/src/db/table-guard.ts, INSTALL_TABLES): the app reaches them
+-- only through the functions below. A reset link is kept only as the SHA-256
+-- of its token, and a recovery code and an e-mail code only as their HMAC,
+-- under a key that the install secret gives, with the key's id. No column
+-- holds one in clear.
+--
+-- The times come from the server's clock, which the server passes in, so a
+-- test can move it. The database stamps one: when the erasure of a deleted
+-- identity revoked its MCP tokens.
+
+-- A refusal ------------------------------------------------------------------
+--
+-- identity_has_memberships: an identity becomes deleted only while it holds
+-- no active and no inactive membership, and a deleted identity never gets
+-- one. The list gets the new reason in its place by code.
+CREATE OR REPLACE FUNCTION ledger.refusal_reasons() RETURNS TABLE (reason text, code text)
+LANGUAGE sql IMMUTABLE
+SET search_path = pg_catalog, pg_temp
+BEGIN ATOMIC
+  SELECT v.column1, v.column2
+  FROM (VALUES
+    ('unbalanced', 'NF001'),
+    ('too_few_rows', 'NF002'),
+    ('account_missing', 'NF003'),
+    ('account_inactive', 'NF004'),
+    ('series_missing', 'NF005'),
+    ('series_not_manual', 'NF006'),
+    ('no_fiscal_year', 'NF007'),
+    ('date_outside_fiscal_year', 'NF008'),
+    ('description_missing', 'NF009'),
+    ('value_too_long', 'NF010'),
+    ('period_locked_manual', 'NF011'),
+    ('period_locked_automatic', 'NF012'),
+    ('not_last_in_series', 'NF013'),
+    ('reversing_voucher_exists', 'NF014'),
+    ('reversing_other_module', 'NF015'),
+    ('account_has_rows', 'NF016'),
+    ('series_code_invalid', 'NF017'),
+    ('series_code_duplicate', 'NF018'),
+    ('series_code_changed', 'NF019'),
+    ('immutable_field', 'NF020'),
+    ('install_not_empty', 'NF021'),
+    ('last_system_administrator', 'NF022'),
+    ('view_permission_missing', 'NF023'),
+    ('not_in_program', 'NF024'),
+    ('identity_has_memberships', 'NF025'),
+    ('actor_missing', 'NF050'),
+    ('append_only', 'NF051'),
+    ('internal_only', 'NF052'),
+    ('row_removal', 'NF053'),
+    ('counter_move', 'NF054'),
+    ('void_range_not_at_counter', 'NF055'),
+    ('period_outside_fiscal_year', 'NF056'),
+    ('fiscal_year_strands_rows', 'NF057'),
+    ('read_committed_only', 'NF058')
+  ) AS v
+  ORDER BY v.column2;
+END;
+
+-- The identity of an identifier form ------------------------------------------------
+--
+-- An identity has two identifier forms, its e-mail address and its
+-- personnummer, and the server counts the failures of each under the HMAC
+-- of the form (plan 2.20), the same for a known and an unknown identifier.
+-- A counter of a form keeps the identity that the form named at its latest
+-- count, if any, so the identity's deletion erases it. A counter whose
+-- subject is an identity's own id names none: its subject is the identity.
+ALTER TABLE access.attempt_counters
+  ADD COLUMN identity_id uuid CONSTRAINT attempt_counters_identity_id_fkey REFERENCES access.identities (id),
+  ADD CONSTRAINT attempt_counters_identity_of_form CHECK (identity_id IS NULL OR subject LIKE 'hmac:%');
+CREATE INDEX attempt_counters_identity ON access.attempt_counters (identity_id) WHERE identity_id IS NOT NULL;
+
+-- Counts one failure as 0006's count_failure does, and keeps the identity
+-- that `person` names, or none, on the counter. It takes the place of 0006's;
+-- a call with its four arguments names none.
+DROP FUNCTION access.count_failure(text, text, interval, timestamptz);
+CREATE FUNCTION access.count_failure(subject text, kind text, span interval, at timestamptz, person uuid DEFAULT NULL)
+RETURNS TABLE (
+  failures integer, window_started_at timestamptz, last_failure_at timestamptz, locked_until timestamptz,
+  before_failures integer, before_window_started_at timestamptz, before_last_failure_at timestamptz, before_locked_until timestamptz
+)
+LANGUAGE sql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+BEGIN ATOMIC
+  INSERT INTO access.attempt_counters AS a (subject, kind, window_started_at, failures, last_failure_at, identity_id)
+  VALUES (count_failure.subject, count_failure.kind, count_failure.at, 1, count_failure.at, count_failure.person)
+  ON CONFLICT (subject, kind) DO UPDATE SET
+    window_started_at = CASE WHEN a.window_started_at + count_failure.span > count_failure.at THEN a.window_started_at ELSE count_failure.at END,
+    failures = CASE WHEN a.window_started_at + count_failure.span > count_failure.at THEN a.failures + 1 ELSE 1 END,
+    last_failure_at = count_failure.at,
+    identity_id = excluded.identity_id
+  RETURNING new.failures, new.window_started_at, new.last_failure_at, new.locked_until,
+    old.failures, old.window_started_at, old.last_failure_at, old.locked_until;
+END;
+
+-- The password reset links ------------------------------------------------------------
+--
+-- "Glömt ditt lösenord?": a link that carries a long random token (nfp_),
+-- for an identity, valid until its end, 20 minutes by the server's choice
+-- (open point 16), and once. A secret install-wide table.
+CREATE TABLE access.reset_tokens (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  token_hash bytea NOT NULL CONSTRAINT reset_tokens_token_hash_form CHECK (octet_length(token_hash) = 32),
+  identity_id uuid NOT NULL REFERENCES access.identities (id),
+  created_at timestamptz NOT NULL,
+  expires_at timestamptz NOT NULL,
+  used_at timestamptz,
+  CONSTRAINT reset_tokens_token_hash_key UNIQUE (token_hash)
+);
+CREATE TRIGGER reset_tokens_set_once BEFORE UPDATE ON access.reset_tokens
+  FOR EACH ROW EXECUTE FUNCTION access.keep_set_once('used_at');
+SELECT meta.protect_install_table('access.reset_tokens');
+
+-- The recovery codes ----------------------------------------------------------------
+--
+-- Återställning: an identity's recovery code, with which a person without a
+-- personnummer changes the e-mail address or the mobile number while signed
+-- out (issue 12, the login identity 12). It is kept only as its HMAC, under
+-- a key that the install secret gives, with the key's id (1 to 255). An
+-- identity has one at most: a new code replaces the old. It works once.
+-- (identity_id, id) is a key too, so an e-mail change names a code with its
+-- identity. A secret install-wide table.
+CREATE TABLE access.recovery_codes (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  identity_id uuid NOT NULL REFERENCES access.identities (id),
+  code_hmac bytea NOT NULL CONSTRAINT recovery_codes_code_hmac_form CHECK (octet_length(code_hmac) = 32),
+  key_id smallint NOT NULL CONSTRAINT recovery_codes_key_id_range CHECK (key_id BETWEEN 1 AND 255),
+  created_at timestamptz NOT NULL,
+  used_at timestamptz,
+  CONSTRAINT recovery_codes_one_per_identity UNIQUE (identity_id),
+  CONSTRAINT recovery_codes_identity_id_id_key UNIQUE (identity_id, id)
+);
+CREATE TRIGGER recovery_codes_set_once BEFORE UPDATE ON access.recovery_codes
+  FOR EACH ROW EXECUTE FUNCTION access.keep_set_once('used_at');
+SELECT meta.protect_install_table('access.recovery_codes');
+
+-- The e-mail changes ----------------------------------------------------------------
+--
+-- A new personal e-mail address, which takes effect only with the code sent
+-- to it (issue 12, the login identity 8 and 12): the address, 1 to 254
+-- characters whose fold is its lower case, as an identity's address must
+-- be; the code, kept only as its HMAC with the key's id; the recovery code
+-- it waits on, when it came through one, which must be its own identity's
+-- and which it is used up with; its end, 20 minutes by the server's choice;
+-- five wrong attempts, each claimed before its code is checked; and when it
+-- was used. An identity has one at most: a new change replaces the old, and
+-- a new recovery code takes away the change that waited on the old one. A
+-- secret install-wide table.
+CREATE TABLE access.email_changes (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  identity_id uuid NOT NULL REFERENCES access.identities (id),
+  email text NOT NULL
+    CONSTRAINT email_changes_email_length CHECK (char_length(email) BETWEEN 1 AND 254)
+    CONSTRAINT email_changes_email_folds_as_lower_case CHECK (access.folds_as_lower_case(email)),
+  code_hmac bytea NOT NULL CONSTRAINT email_changes_code_hmac_form CHECK (octet_length(code_hmac) = 32),
+  key_id smallint NOT NULL CONSTRAINT email_changes_key_id_range CHECK (key_id BETWEEN 1 AND 255),
+  recovery_code_id uuid,
+  created_at timestamptz NOT NULL,
+  expires_at timestamptz NOT NULL,
+  wrong_attempts smallint NOT NULL DEFAULT 0 CONSTRAINT email_changes_attempts_range CHECK (wrong_attempts BETWEEN 0 AND 5),
+  used_at timestamptz,
+  CONSTRAINT email_changes_one_per_identity UNIQUE (identity_id),
+  CONSTRAINT email_changes_recovery_code_fkey FOREIGN KEY (identity_id, recovery_code_id) REFERENCES access.recovery_codes (identity_id, id) ON DELETE CASCADE
+);
+CREATE TRIGGER email_changes_set_once BEFORE UPDATE ON access.email_changes
+  FOR EACH ROW EXECUTE FUNCTION access.keep_set_once('used_at');
+SELECT meta.protect_install_table('access.email_changes');
+
+-- The functions of the profile ------------------------------------------------------------
+--
+-- The app's only way to the three tables. Each runs as the owner, with its
+-- search path pinned, and only the app may call it. One that makes or uses a
+-- row first locks the identity's row, and reads its status after the lock:
+-- so a deletion of the identity at the same time waits for it, and then
+-- erases what it made, or it waits for the deletion, and then makes or uses
+-- nothing. A function that acts for a person reads the person from the
+-- transaction's settings (access.current_person_id), never from a parameter,
+-- but for the two that a signed-out person's request calls before it knows
+-- the person by the token or the identifier.
+
+-- Issues a reset link for an active identity, and gives its id; NULL for an
+-- identity that is deleted or does not exist. It runs before the person is
+-- known by a session, so it takes the person.
+CREATE FUNCTION access.issue_reset_token(token_hash bytea, person uuid, at timestamptz, expires_at timestamptz) RETURNS uuid
+LANGUAGE sql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+BEGIN ATOMIC
+  INSERT INTO access.reset_tokens (token_hash, identity_id, created_at, expires_at)
+  SELECT issue_reset_token.token_hash, i.id, issue_reset_token.at, issue_reset_token.expires_at
+  FROM access.identities AS i
+  WHERE i.id = issue_reset_token.person AND i.status = 'active'
+  FOR SHARE OF i
+  RETURNING id;
+END;
+
+-- Uses a live reset link once, by its hash, before its end, and gives its
+-- identity; NULL for any other link. It holds the identity's row until the
+-- transaction ends, so the new password that follows is set before a
+-- deletion of the identity, which then erases it, or not at all. Of two uses
+-- at once, the second waits for the first, and then finds the link used.
+CREATE FUNCTION access.use_reset_token(token_hash bytea, at timestamptz) RETURNS uuid
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $use$
+DECLARE
+  person uuid;
+BEGIN
+  SELECT t.identity_id INTO person FROM access.reset_tokens AS t
+  WHERE t.token_hash = use_reset_token.token_hash AND t.used_at IS NULL AND t.expires_at > use_reset_token.at;
+  IF NOT FOUND THEN
+    RETURN NULL;
+  END IF;
+  PERFORM FROM access.identities AS i WHERE i.id = person AND i.status = 'active' FOR SHARE;
+  IF NOT FOUND THEN
+    RETURN NULL;
+  END IF;
+  UPDATE access.reset_tokens AS t SET used_at = use_reset_token.at
+  WHERE t.token_hash = use_reset_token.token_hash AND t.used_at IS NULL AND t.expires_at > use_reset_token.at;
+  IF NOT FOUND THEN
+    RETURN NULL;
+  END IF;
+  RETURN person;
+END
+$use$;
+
+-- Makes a recovery code for the transaction's person, whose identity is
+-- active and has no personnummer, and gives its id; NULL otherwise. The new
+-- code replaces the person's old one, with the e-mail change that waited on
+-- it. It locks the identity's row first, so two codes made at once take
+-- turns, and one code is left.
+CREATE FUNCTION access.make_recovery_code(code_hmac bytea, key_id integer, at timestamptz) RETURNS uuid
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $make$
+DECLARE
+  person uuid := access.current_person_id();
+  made uuid;
+BEGIN
+  PERFORM FROM access.identities AS i WHERE i.id = person AND i.status = 'active' AND i.personal_identity_number IS NULL FOR NO KEY UPDATE;
+  IF NOT FOUND THEN
+    RETURN NULL;
+  END IF;
+  DELETE FROM access.recovery_codes AS r WHERE r.identity_id = person;
+  INSERT INTO access.recovery_codes (identity_id, code_hmac, key_id, created_at)
+  VALUES (person, make_recovery_code.code_hmac, make_recovery_code.key_id, make_recovery_code.at)
+  RETURNING id INTO made;
+  RETURN made;
+END
+$make$;
+
+-- The live recovery code of an identity that is active and has no
+-- personnummer: its id, and its HMAC with the key's id, which the server
+-- compares with the code given. Nothing for a used one. It runs before the
+-- person is known, by the identifier, so it takes the person.
+CREATE FUNCTION access.recovery_code_for(person uuid)
+RETURNS TABLE (code_id uuid, key_id integer, code_hmac bytea)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+BEGIN ATOMIC
+  SELECT r.id, r.key_id::integer, r.code_hmac
+  FROM access.recovery_codes AS r JOIN access.identities AS i ON i.id = r.identity_id
+  WHERE r.identity_id = recovery_code_for.person AND r.used_at IS NULL AND i.status = 'active' AND i.personal_identity_number IS NULL;
+END;
+
+-- Uses a live recovery code of the transaction's person once, for a change
+-- of the mobile number, and gives true; false for any other code, or an
+-- identity that is not active or has a personnummer.
+CREATE FUNCTION access.use_recovery_code(code uuid, at timestamptz) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $use$
+DECLARE
+  person uuid := access.current_person_id();
+BEGIN
+  PERFORM FROM access.identities AS i WHERE i.id = person AND i.status = 'active' AND i.personal_identity_number IS NULL FOR SHARE;
+  IF NOT FOUND THEN
+    RETURN false;
+  END IF;
+  UPDATE access.recovery_codes AS r SET used_at = use_recovery_code.at
+  WHERE r.id = use_recovery_code.code AND r.identity_id = person AND r.used_at IS NULL;
+  RETURN FOUND;
+END
+$use$;
+
+-- Opens an e-mail change for the transaction's person, whose identity is
+-- active, and gives its id; NULL otherwise. With `recovery_code`, the change
+-- waits on that code, which must be a live code of the person's, whose
+-- identity has no personnummer. The new change replaces the person's old
+-- one. It locks the identity's row first, so two changes opened at once take
+-- turns, and one change is left.
+CREATE FUNCTION access.open_email_change(email text, code_hmac bytea, key_id integer, recovery_code uuid, at timestamptz, expires_at timestamptz) RETURNS uuid
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $open$
+DECLARE
+  person uuid := access.current_person_id();
+  numbered boolean;
+  made uuid;
+BEGIN
+  SELECT i.personal_identity_number IS NOT NULL INTO numbered
+  FROM access.identities AS i WHERE i.id = person AND i.status = 'active' FOR NO KEY UPDATE;
+  IF NOT FOUND THEN
+    RETURN NULL;
+  END IF;
+  IF open_email_change.recovery_code IS NOT NULL AND (numbered OR NOT EXISTS (
+    SELECT FROM access.recovery_codes AS r WHERE r.id = open_email_change.recovery_code AND r.identity_id = person AND r.used_at IS NULL
+  )) THEN
+    RETURN NULL;
+  END IF;
+  DELETE FROM access.email_changes AS c WHERE c.identity_id = person;
+  INSERT INTO access.email_changes (identity_id, email, code_hmac, key_id, recovery_code_id, created_at, expires_at)
+  VALUES (
+    person, open_email_change.email, open_email_change.code_hmac, open_email_change.key_id, open_email_change.recovery_code,
+    open_email_change.at, open_email_change.expires_at
+  )
+  RETURNING id INTO made;
+  RETURN made;
+END
+$open$;
+
+-- The live e-mail change of the transaction's person that waits on
+-- `recovery_code`, or on none when it is NULL: not used, before its end,
+-- with an attempt left, of an active identity. It gives the new address and
+-- the code's HMAC with the key's id, which the server compares with the code
+-- given.
+CREATE FUNCTION access.email_change_for(recovery_code uuid, at timestamptz)
+RETURNS TABLE (change_id uuid, email text, key_id integer, code_hmac bytea, wrong_attempts smallint)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+BEGIN ATOMIC
+  SELECT c.id, c.email, c.key_id::integer, c.code_hmac, c.wrong_attempts
+  FROM access.email_changes AS c JOIN access.identities AS i ON i.id = c.identity_id
+  WHERE c.identity_id = access.current_person_id() AND i.status = 'active'
+    AND c.recovery_code_id IS NOT DISTINCT FROM email_change_for.recovery_code
+    AND c.used_at IS NULL AND c.expires_at > email_change_for.at AND c.wrong_attempts < 5;
+END;
+
+-- Claims one attempt of a live e-mail change of the transaction's person,
+-- before its code is checked, and gives the attempt's number, or NULL when
+-- none is left. Parallel calls get five in all.
+CREATE FUNCTION access.claim_email_change_attempt(change uuid, at timestamptz) RETURNS integer
+LANGUAGE sql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+BEGIN ATOMIC
+  UPDATE access.email_changes AS c SET wrong_attempts = c.wrong_attempts + 1
+  WHERE c.id = claim_email_change_attempt.change AND c.identity_id = access.current_person_id()
+    AND c.used_at IS NULL AND c.expires_at > claim_email_change_attempt.at AND c.wrong_attempts < 5
+  RETURNING c.wrong_attempts;
+END;
+
+-- Uses a live e-mail change of the transaction's person once, after a
+-- claimed attempt's right code, gives that attempt back, and gives the new
+-- address; NULL otherwise. A change that waits on a recovery code uses the
+-- code up in the same call, and only while it is unused and the identity has
+-- no personnummer. It locks the identity's row first, then the recovery
+-- code's, so of two uses at once, of the change or of its code, the second
+-- waits for the first, and then finds it used.
+CREATE FUNCTION access.use_email_change(change uuid, at timestamptz) RETURNS text
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $use$
+DECLARE
+  person uuid := access.current_person_id();
+  numbered boolean;
+  waits uuid;
+  address text;
+BEGIN
+  SELECT i.personal_identity_number IS NOT NULL INTO numbered
+  FROM access.identities AS i WHERE i.id = person AND i.status = 'active' FOR NO KEY UPDATE;
+  IF NOT FOUND THEN
+    RETURN NULL;
+  END IF;
+  SELECT c.recovery_code_id INTO waits FROM access.email_changes AS c WHERE c.id = use_email_change.change AND c.identity_id = person;
+  IF waits IS NOT NULL THEN
+    IF numbered THEN
+      RETURN NULL;
+    END IF;
+    PERFORM FROM access.recovery_codes AS r WHERE r.id = waits AND r.used_at IS NULL FOR NO KEY UPDATE;
+    IF NOT FOUND THEN
+      RETURN NULL;
+    END IF;
+  END IF;
+  UPDATE access.email_changes AS c SET used_at = use_email_change.at, wrong_attempts = c.wrong_attempts - 1
+  WHERE c.id = use_email_change.change AND c.identity_id = person
+    AND c.used_at IS NULL AND c.expires_at > use_email_change.at AND c.wrong_attempts > 0
+  RETURNING c.email INTO address;
+  IF NOT FOUND THEN
+    RETURN NULL;
+  END IF;
+  IF waits IS NOT NULL THEN
+    UPDATE access.recovery_codes AS r SET used_at = use_email_change.at WHERE r.id = waits;
+  END IF;
+  RETURN address;
+END
+$use$;
+
+GRANT EXECUTE ON FUNCTION
+  access.count_failure(text, text, interval, timestamptz, uuid),
+  access.issue_reset_token(bytea, uuid, timestamptz, timestamptz),
+  access.use_reset_token(bytea, timestamptz),
+  access.make_recovery_code(bytea, integer, timestamptz),
+  access.recovery_code_for(uuid),
+  access.use_recovery_code(uuid, timestamptz),
+  access.open_email_change(text, bytea, integer, uuid, timestamptz, timestamptz),
+  access.email_change_for(uuid, timestamptz),
+  access.claim_email_change_attempt(uuid, timestamptz),
+  access.use_email_change(uuid, timestamptz)
+TO nortfox_app;
+
+-- A deleted identity's memberships ----------------------------------------------------
+--
+-- The owner also reads the memberships of a deleted identity, in every
+-- company, whatever the transaction's settings: only the identities'
+-- trigger reads through this policy, when an identity becomes deleted, and
+-- this migration, once, for the identities deleted before it. A deleted
+-- identity holds no active or inactive membership (below), so this shows no
+-- reader of the live memberships, such as the one membership function,
+-- anything more. The app has only the company policies.
+CREATE POLICY deleted_owner ON access.memberships FOR SELECT TO nortfox_owner
+  USING (EXISTS (SELECT FROM access.identities AS i WHERE i.id = memberships.user_id AND i.status = 'deleted'));
+
+-- Deleting an identity ------------------------------------------------------------------
+--
+-- What a deleted identity's login and profile hold, and no entry needs
+-- (issue 12, the login identity 13 and 14; plan 2.22), erased for each of
+-- `persons`: its login challenges, its sessions, its counts of failed
+-- attempts, also those of an identifier form of it, the keys of its writes,
+-- Kontoaktivitet, its recovery code, its e-mail change, its reset links,
+-- its known devices, its TOTP secrets, its password and its recent
+-- companies. Every MCP access and refresh token of the person's consents is
+-- revoked, at the database's clock. The identities' trigger (below) erases
+-- the work e-mail and phone of every membership of the identity too, the
+-- removed and left ones among them, since only a trigger may read the
+-- memberships across companies (the one membership function's catalog
+-- check). It keeps the identity's id and name, every membership, the API
+-- tokens and the consents, the invitations, the entries and the
+-- behandlingshistorik, since the entries and the rights history need them.
+--
+-- It never waits for a row that another transaction holds: it skips the
+-- row (SKIP LOCKED), and the purge erases it later (below). A sign-in step
+-- of the identity that runs at the same time holds its counter, its
+-- challenge, its secret or its device, and may then wait for the
+-- identity's row, which the deletion holds: if the erasure waited for that
+-- step, each would wait for the other in a circle (40P01). Such a step finds
+-- the identity deleted, and opens nothing that lets anyone in; what it
+-- held, or wrote at the last moment, stays until the purge's next run.
+-- Only the identities' trigger, the purge and this migration call it, as
+-- the owner.
+CREATE FUNCTION access.erase_identity_rows(persons uuid[]) RETURNS void
+LANGUAGE plpgsql
+SET search_path = pg_catalog, pg_temp
+AS $erase$
+BEGIN
+  DELETE FROM access.login_challenges AS c WHERE c.id IN (
+    SELECT x.id FROM access.login_challenges AS x WHERE x.identity_id = ANY (erase_identity_rows.persons) FOR UPDATE SKIP LOCKED
+  );
+  DELETE FROM access.sessions AS s WHERE s.id IN (
+    SELECT x.id FROM access.sessions AS x WHERE x.identity_id = ANY (erase_identity_rows.persons) FOR UPDATE SKIP LOCKED
+  );
+  DELETE FROM access.attempt_counters AS a WHERE (a.subject, a.kind) IN (
+    SELECT x.subject, x.kind FROM access.attempt_counters AS x
+    WHERE x.subject = ANY (erase_identity_rows.persons::text[]) OR x.identity_id = ANY (erase_identity_rows.persons)
+    FOR UPDATE SKIP LOCKED
+  );
+  DELETE FROM access.idempotency_keys AS k WHERE k.id IN (
+    SELECT x.id FROM access.idempotency_keys AS x WHERE x.actor_id = ANY (erase_identity_rows.persons) FOR UPDATE SKIP LOCKED
+  );
+  DELETE FROM access.account_events AS e WHERE e.id IN (
+    SELECT x.id FROM access.account_events AS x WHERE x.identity_id = ANY (erase_identity_rows.persons) FOR UPDATE SKIP LOCKED
+  );
+  UPDATE access.oauth_access_tokens AS t SET revoked_at = clock_timestamp() WHERE t.id IN (
+    SELECT x.id FROM access.oauth_access_tokens AS x JOIN access.consents AS k ON k.id = x.consent_id
+    WHERE k.identity_id = ANY (erase_identity_rows.persons) AND x.revoked_at IS NULL
+    FOR UPDATE OF x SKIP LOCKED
+  );
+  UPDATE access.oauth_refresh_tokens AS t SET revoked_at = clock_timestamp() WHERE t.id IN (
+    SELECT x.id FROM access.oauth_refresh_tokens AS x JOIN access.consents AS k ON k.id = x.consent_id
+    WHERE k.identity_id = ANY (erase_identity_rows.persons) AND x.revoked_at IS NULL
+    FOR UPDATE OF x SKIP LOCKED
+  );
+  DELETE FROM access.recovery_codes AS r WHERE r.id IN (
+    SELECT x.id FROM access.recovery_codes AS x WHERE x.identity_id = ANY (erase_identity_rows.persons) FOR UPDATE SKIP LOCKED
+  );
+  DELETE FROM access.email_changes AS c WHERE c.id IN (
+    SELECT x.id FROM access.email_changes AS x WHERE x.identity_id = ANY (erase_identity_rows.persons) FOR UPDATE SKIP LOCKED
+  );
+  DELETE FROM access.reset_tokens AS t WHERE t.id IN (
+    SELECT x.id FROM access.reset_tokens AS x WHERE x.identity_id = ANY (erase_identity_rows.persons) FOR UPDATE SKIP LOCKED
+  );
+  DELETE FROM access.known_devices AS d WHERE d.id IN (
+    SELECT x.id FROM access.known_devices AS x WHERE x.identity_id = ANY (erase_identity_rows.persons) FOR UPDATE SKIP LOCKED
+  );
+  DELETE FROM access.totp_secrets AS s WHERE s.id IN (
+    SELECT x.id FROM access.totp_secrets AS x WHERE x.identity_id = ANY (erase_identity_rows.persons) FOR UPDATE SKIP LOCKED
+  );
+  DELETE FROM access.password_credentials AS p WHERE p.identity_id IN (
+    SELECT x.identity_id FROM access.password_credentials AS x WHERE x.identity_id = ANY (erase_identity_rows.persons) FOR UPDATE SKIP LOCKED
+  );
+  DELETE FROM access.recent_companies AS r WHERE (r.identity_id, r.chosen_company_id) IN (
+    SELECT x.identity_id, x.chosen_company_id FROM access.recent_companies AS x WHERE x.identity_id = ANY (erase_identity_rows.persons) FOR UPDATE SKIP LOCKED
+  );
+END
+$erase$;
+
+-- The identities' trigger on the update that deletes an identity: as the
+-- person does it, and as a setup link does it to the unfinished identity it
+-- replaces. It refuses while the identity holds an active or an inactive
+-- membership (identity_has_memberships), which it reads through the owner's
+-- policy on a deleted identity's memberships, whatever the transaction's
+-- settings; and then erases the rest (above), and the work e-mail and phone
+-- of every membership of the identity, in the same transaction, but for a
+-- row that another transaction holds, which the purge erases. A
+-- change that makes the identity a member locks its row FOR SHARE (below),
+-- which the update waits for: so the update either comes first, and the
+-- change then finds the identity deleted, or waits, and then reads the
+-- change's membership. It runs at READ COMMITTED only (read_committed_only),
+-- so that read sees what is committed.
+CREATE FUNCTION access.erase_identity() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $erase$
+BEGIN
+  PERFORM ledger.assert_read_committed();
+  IF EXISTS (SELECT FROM access.memberships AS m WHERE m.user_id = NEW.id AND m.status IN ('active', 'inactive')) THEN
+    PERFORM ledger.refuse('identity_has_memberships');
+  END IF;
+  PERFORM access.erase_identity_rows(ARRAY[NEW.id]);
+  DELETE FROM access.membership_contacts AS c WHERE (c.contact_company_id, c.membership_id) IN (
+    SELECT x.contact_company_id, x.membership_id FROM access.membership_contacts AS x
+    JOIN access.memberships AS m ON m.company_id = x.contact_company_id AND m.id = x.membership_id
+    WHERE m.user_id = NEW.id
+    FOR UPDATE OF x SKIP LOCKED
+  );
+  RETURN NULL;
+END
+$erase$;
+
+CREATE TRIGGER identities_erase AFTER UPDATE ON access.identities
+  FOR EACH ROW WHEN (OLD.status = 'active' AND NEW.status = 'deleted') EXECUTE FUNCTION access.erase_identity();
+
+-- A deleted identity never becomes a member: a membership that becomes
+-- active or inactive with an identity, by an insert, an acceptance or a
+-- change of its person, locks the identity's row FOR SHARE, and refuses
+-- (identity_has_memberships) when it is deleted. An identity that does not
+-- exist is the foreign key's to refuse. The lock waits for a deletion of the
+-- identity that runs at the same time, and the deletion waits for the lock.
+CREATE FUNCTION access.keep_member_identity_active() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $live$
+DECLARE
+  state text;
+BEGIN
+  IF NEW.user_id IS NOT NULL AND NEW.status IN ('active', 'inactive')
+    AND (TG_OP = 'INSERT' OR OLD.user_id IS DISTINCT FROM NEW.user_id OR OLD.status NOT IN ('active', 'inactive')) THEN
+    SELECT i.status INTO state FROM access.identities AS i WHERE i.id = NEW.user_id FOR SHARE;
+    IF state = 'deleted' THEN
+      PERFORM ledger.refuse('identity_has_memberships');
+    END IF;
+  END IF;
+  RETURN NEW;
+END
+$live$;
+
+CREATE TRIGGER memberships_identity_active BEFORE INSERT OR UPDATE ON access.memberships
+  FOR EACH ROW EXECUTE FUNCTION access.keep_member_identity_active();
+
+-- What the identities deleted before this migration still hold, such as one
+-- that a setup link replaced (0008), whose counts of failed attempts and
+-- Kontoaktivitet stayed: erased now, as their deletion erases them from now
+-- on.
+SELECT access.erase_identity_rows(ARRAY(SELECT i.id FROM access.identities AS i WHERE i.status = 'deleted'));
+DELETE FROM access.membership_contacts AS c
+WHERE EXISTS (
+  SELECT FROM access.memberships AS m JOIN access.identities AS i ON i.id = m.user_id
+  WHERE m.company_id = c.contact_company_id AND m.id = c.membership_id AND i.status = 'deleted'
+);
+
+-- The purge, as 0011 made it, and the rows of the profile after the rest: a
+-- recovery code once it is used, with the e-mail change that waited on it;
+-- the e-mail changes and the reset links at their end, used ones too. An
+-- unused recovery code has no end: it stays until a new one replaces it, or
+-- its identity is deleted. Last, it erases what each deleted identity still
+-- holds, as the deletion erases it: what a request in flight held, or wrote
+-- just after the deletion. Like the deletion, it never waits for such a row
+-- that another transaction holds, and takes it at a later run. It deletes no
+-- identity and no consent.
+CREATE OR REPLACE FUNCTION access.purge_expired(at timestamptz) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $purge$
+BEGIN
+  DELETE FROM access.setup_tokens AS t WHERE t.expires_at <= purge_expired.at AND t.used_at IS NULL;
+  DELETE FROM access.invitation_links AS l WHERE l.expires_at <= purge_expired.at;
+  DELETE FROM access.login_challenges AS c WHERE c.expires_at <= purge_expired.at;
+  DELETE FROM access.sessions AS s
+  WHERE s.ended_at <= purge_expired.at - interval '30 days'
+    OR (s.ended_at IS NULL AND s.started_at <= purge_expired.at - interval '30 days 12 hours');
+  DELETE FROM access.attempt_counters AS a
+  WHERE a.window_started_at <= purge_expired.at - interval '1 hour' AND (a.locked_until IS NULL OR a.locked_until <= purge_expired.at);
+  DELETE FROM access.idempotency_keys AS k WHERE k.created_at <= purge_expired.at - interval '24 hours';
+  DELETE FROM access.account_events AS e
+  WHERE e.id IN (
+    SELECT r.id FROM (
+      SELECT x.id, x.kind, x.details, x.at, row_number() OVER (PARTITION BY x.identity_id ORDER BY x.at DESC, x.id DESC) AS place
+      FROM access.account_events AS x
+    ) AS r
+    WHERE r.place > 100
+      AND NOT (r.kind = 'sign-in' AND r.details ->> 'outcome' IS NOT DISTINCT FROM 'failed' AND r.at > clock_timestamp() - interval '1 hour')
+  );
+  DELETE FROM access.oauth_requests AS r WHERE r.expires_at <= purge_expired.at;
+  DELETE FROM access.oauth_codes AS c WHERE c.expires_at <= purge_expired.at;
+  DELETE FROM access.oauth_access_tokens AS t WHERE t.expires_at <= purge_expired.at;
+  DELETE FROM access.oauth_refresh_tokens AS t WHERE t.expires_at <= purge_expired.at;
+  DELETE FROM access.oauth_clients AS c
+  WHERE c.first_consent_at IS NULL
+    AND CASE WHEN c.last_request_at IS NULL THEN c.created_at <= purge_expired.at - interval '24 hours'
+      ELSE c.last_request_at <= purge_expired.at - interval '30 days' END
+    AND NOT EXISTS (SELECT FROM access.consents AS k WHERE k.oauth_client_id = c.id);
+  DELETE FROM access.recovery_codes AS r WHERE r.used_at IS NOT NULL;
+  DELETE FROM access.email_changes AS c WHERE c.expires_at <= purge_expired.at;
+  DELETE FROM access.reset_tokens AS t WHERE t.expires_at <= purge_expired.at;
+  PERFORM access.erase_identity_rows(ARRAY(SELECT i.id FROM access.identities AS i WHERE i.status = 'deleted'));
+END
+$purge$;

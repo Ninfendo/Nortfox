@@ -65,7 +65,7 @@ describe("the install-wide tables", () => {
     );
   }
 
-  it("is the list the guard pins: four person tables, three company tables, five public tables and thirteen secret tables", () => {
+  it("is the list the guard pins: four person tables, three company tables, five public tables and sixteen secret tables", () => {
     expect(Object.fromEntries([...INSTALL_TABLES].map(([table, entry]) => [table, entry.class]))).toEqual({
       "access.account_events": "person",
       "access.api_tokens": "company",
@@ -75,6 +75,7 @@ describe("the install-wide tables", () => {
       "access.catalogue_program_permissions": "public",
       "access.catalogue_programs": "public",
       "access.consents": "company",
+      "access.email_changes": "secret",
       "access.idempotency_keys": "person",
       "access.identities": "person",
       "access.install_keys": "secret",
@@ -89,6 +90,8 @@ describe("the install-wide tables", () => {
       "access.oauth_requests": "secret",
       "access.password_credentials": "secret",
       "access.recent_companies": "person",
+      "access.recovery_codes": "secret",
+      "access.reset_tokens": "secret",
       "access.sessions": "secret",
       "access.setup_tokens": "secret",
       "access.totp_secrets": "secret",

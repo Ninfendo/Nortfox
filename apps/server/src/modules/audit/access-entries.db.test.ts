@@ -30,7 +30,7 @@ import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appPool, callTool, mcpClient, type AppPool } from "../../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
-import { deleteIdentity } from "../../../test/identities.ts";
+import { forceDeleted } from "../../../test/identities.ts";
 import { expectNoTokensButIssuedFromSignInApps, mcpLogin, postForm, registerOverHttp } from "../../../test/oauth.ts";
 import { MINUTE, expectNoSecretsAtRestFromSignInApps, passwordStep, signInApp, testClock, writeAs, type SignInApp } from "../../../test/sign-in.ts";
 import { asToken, makeApiToken } from "../../../test/tokens.ts";
@@ -257,10 +257,12 @@ describe("the entries of an API token", () => {
     // The tokens are revoked all the same: the access token stays refused once the member is active again.
     expect((await calls.updateUser(server, company.session, member.id, { active: true })).status).toBe(200);
     await expect(mcpClient(server.app, { token: login.tokens.access_token })).rejects.toThrow();
-    // Nor while the person's identity is deleted: the revocation still runs, as that person.
+    // Nor while the person's identity is deleted: the revocation still runs, as that person. The database deletes an identity only
+    // once it holds no live membership, and then revokes its MCP tokens itself (identity-deletion.db.test.ts), so the superuser makes
+    // the state that it refuses, to show the endpoint's own check of the identity, through the one membership function.
     const deleted = await newMember(server, { app, owner }, company);
     const deletedLogin = await mcpLogin(server, await sessionIn(server, deleted.person, company.id), company.id, ["companyinformation"]);
-    await deleteIdentity(app, deleted.person.id);
+    await forceDeleted(db, deleted.person.id);
     expect((await postForm(server, "/v1/oauth/revoke", { token: deletedLogin.tokens.refresh_token ?? "", client_id: deletedLogin.clientId })).status).toBe(200);
     expect(await written("mcp-token-revoked", deleted.person.id)).toEqual([]);
     const left = await superuser.query("SELECT count(*)::int AS live FROM access.oauth_refresh_tokens WHERE token_hash = $1 AND revoked_at IS NULL", [

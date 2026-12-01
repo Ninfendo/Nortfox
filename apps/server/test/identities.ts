@@ -10,7 +10,7 @@
 
 import { randomBytes, randomUUID } from "node:crypto";
 import type { Client } from "pg";
-import { inTransaction } from "./database.ts";
+import { inTransaction, type TestDatabase } from "./database.ts";
 
 /** The test personnummer on the fixture guard's list (scripts/fixtures/test-values.txt). */
 export const PERSONAL_IDENTITY_NUMBERS = ["19900101-2385", "20000101-2384", "20100101-2382"] as const;
@@ -109,9 +109,36 @@ export async function addTotpSecret(owner: Client, person: string, state: "pendi
 export const DELETE_IDENTITY =
   "UPDATE access.identities SET status = 'deleted', email = NULL, personal_identity_number = NULL, mobile = NULL WHERE id = $1";
 
-/** Deletes the person's identity as the app, as the person, in a transaction of its own. */
+/**
+ * Deletes the person's identity as the app, as the person, in a transaction
+ * of its own. The database refuses it while the identity holds an active or
+ * an inactive membership (identity_has_memberships).
+ */
 export async function deleteIdentity(app: Client, person: string): Promise<void> {
   await asPerson(app, person, () => app.query(DELETE_IDENTITY, [person]));
+}
+
+/**
+ * Marks an identity deleted as the superuser, with the triggers off, so it
+ * keeps its active and inactive memberships and its login rows: a state that
+ * the database refuses to make (identity_has_memberships), and that its
+ * erasure would clear. Only a test of a second lock uses it: a reader that
+ * checks the identity's status itself too, such as the one membership
+ * function or the resolver, must refuse such an identity all the same.
+ */
+export async function forceDeleted(db: TestDatabase, person: string): Promise<void> {
+  const admin = await db.admin();
+  try {
+    await admin.query("BEGIN");
+    await admin.query("SET LOCAL session_replication_role = replica");
+    await admin.query(
+      "UPDATE access.identities SET status = 'deleted', email = NULL, personal_identity_number = NULL, mobile = NULL, deleted_at = pg_catalog.clock_timestamp() WHERE id = $1",
+      [person],
+    );
+    await admin.query("COMMIT");
+  } finally {
+    await admin.end();
+  }
 }
 
 /** A moment of the server's clock, `minutes` after `from`. */

@@ -69,6 +69,7 @@ describe("the table guard", () => {
       "access.catalogue_program_permissions",
       "access.catalogue_programs",
       "access.consents",
+      "access.email_changes",
       "access.events",
       "access.idempotency_keys",
       "access.identities",
@@ -88,6 +89,8 @@ describe("the table guard", () => {
       "access.program_admins",
       "access.program_grants",
       "access.recent_companies",
+      "access.recovery_codes",
+      "access.reset_tokens",
       "access.sessions",
       "access.setup_tokens",
       "access.totp_secrets",
@@ -494,6 +497,27 @@ describe("the table guard", () => {
     ]);
   });
 
+  // The owner also reads the memberships of a deleted identity, in every
+  // company: the identities' trigger reads them when an identity becomes
+  // deleted, to refuse a deletion while one is active or inactive and to
+  // erase the work contacts of each (migration 0012). The guard pins it too,
+  // and holds the memberships to the policy by person alone before 0012.
+  it("pins the owner's policy on a deleted identity's memberships, from migration 0012 on", async () => {
+    const OF_DELETED = "(EXISTS ( SELECT\n   FROM access.identities i\n  WHERE ((i.id = memberships.user_id) AND (i.status = 'deleted'::text))))";
+    const missing = `access.memberships: has no permissive policy for nortfox_owner on SELECT with USING ${OF_DELETED}.`;
+    const unexpected = "access.memberships: has the permissive policy deleted_owner, which the guard does not expect.";
+    expect(await problemsAfter("ALTER POLICY deleted_owner ON access.memberships USING (true)")).toEqual([missing, unexpected]);
+    expect(await problemsAfter("DROP POLICY deleted_owner ON access.memberships")).toEqual([missing]);
+    expect(await problemsAfter("ALTER POLICY deleted_owner ON access.memberships TO nortfox_owner, nortfox_app")).toEqual([missing, unexpected]);
+    // A wider one: the memberships of any identity, deleted or not.
+    expect(
+      await problemsAfter("ALTER POLICY deleted_owner ON access.memberships USING (EXISTS (SELECT FROM access.identities AS i WHERE i.id = memberships.user_id))"),
+    ).toEqual([missing, unexpected]);
+    // Before 0012 made the profile's tables, the memberships had the policy by person alone.
+    expect(await problemsAfter("DROP TABLE access.email_changes CASCADE")).toEqual([unexpected]);
+    expect(await problemsAfter("DROP TABLE access.email_changes CASCADE; DROP POLICY deleted_owner ON access.memberships")).toEqual([]);
+  });
+
   // The guard runs after each migration. Before 0007 made the memberships,
   // the companies had the company policies alone, and a fresh install still
   // applies those migrations one by one.
@@ -574,6 +598,7 @@ describe("the table guard", () => {
         "access.catalogue_program_permissions",
         "access.catalogue_programs",
         "access.consents",
+        "access.email_changes",
         "access.idempotency_keys",
         "access.identities",
         "access.install_keys",
@@ -588,6 +613,8 @@ describe("the table guard", () => {
         "access.oauth_requests",
         "access.password_credentials",
         "access.recent_companies",
+        "access.recovery_codes",
+        "access.reset_tokens",
         "access.sessions",
         "access.setup_tokens",
         "access.totp_secrets",
@@ -610,7 +637,15 @@ describe("the table guard", () => {
       for (const table of ["access.catalogue_programs", "access.catalogue_groups", "access.catalogue_permissions", "access.catalogue_program_permissions", "access.oauth_clients"]) {
         expect(INSTALL_TABLES.get(table), table).toMatchObject({ class: "public" });
       }
-      for (const table of ["access.oauth_requests", "access.oauth_codes", "access.oauth_access_tokens", "access.oauth_refresh_tokens"]) {
+      for (const table of [
+        "access.oauth_requests",
+        "access.oauth_codes",
+        "access.oauth_access_tokens",
+        "access.oauth_refresh_tokens",
+        "access.reset_tokens",
+        "access.recovery_codes",
+        "access.email_changes",
+      ]) {
         expect(INSTALL_TABLES.get(table), table).toMatchObject({ class: "secret" });
       }
     });

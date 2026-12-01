@@ -20,7 +20,7 @@ import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MCP_ERAS, TEST_PUBLIC_ORIGIN, appPool, appPoolHolding, bearer, callTool, mcpClient, postMcp, untilAtGate, type AppPool, type ProblemBody } from "../../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
-import { PERSONAL_IDENTITY_NUMBERS, deleteIdentity } from "../../../test/identities.ts";
+import { PERSONAL_IDENTITY_NUMBERS, forceDeleted } from "../../../test/identities.ts";
 import { authorizeOverHttp, expectNoTokensButIssuedFromSignInApps, mcpLogin, registerOverHttp, someVerifier } from "../../../test/oauth.ts";
 import { OPERATION_ARGUMENTS, type ArgumentsFixture } from "../../../test/operation-arguments.ts";
 import {
@@ -309,7 +309,8 @@ describe("an API token", () => {
     const member = await newMember(server, { app, owner }, alfa);
     const { token } = await makeApiToken(server, await sessionIn(server, member.person, alfa.id));
     expect((await asToken(server, token, "GET", "/v1/company")).status).toBe(200);
-    await deleteIdentity(app, member.person.id);
+    // The database deletes an identity only once it holds no live membership; the superuser makes that state, to show the resolver's own check.
+    await forceDeleted(db, member.person.id);
     expect(await jsonOf<ProblemBody>(await asToken(server, token, "GET", "/v1/company"), 401)).toMatchObject({ code: "authentication-required" });
   });
 

@@ -264,13 +264,21 @@ describe("the password sign-in", () => {
     expect(after.rows).toEqual([{ kind: "sign-in", details: { method: "password-email", application: "web", outcome: "failed" } }]);
   });
 
+  // The deletion erases the identity's devices, but for one that another transaction holds at that moment, which the purge erases
+  // later (identity-deletion.db.test.ts). So the step with a known device may still find its device, and then opens no session.
   it("gives no challenge and no session to an identity deleted while its password is checked", async () => {
     for (const twoStep of ["every_login", "new_device_90_days"] as const) {
       const person = await addPerson({ twoStep });
       const device = twoStep === "new_device_90_days" ? (await signIn(server, person)).device : undefined;
       const deleting: Argon2id = async (parameters) => {
         const hash = await nodeArgon2id(parameters);
-        await deleteIdentity(app, person.id);
+        await owner.query("BEGIN");
+        try {
+          await owner.query("SELECT 1 FROM access.known_devices WHERE identity_id = $1 FOR UPDATE", [person.id]);
+          await deleteIdentity(app, person.id);
+        } finally {
+          await owner.query("COMMIT");
+        }
         return hash;
       };
       const racing = signInApp(pool.database, { passwords: new PasswordHasher({ cost: { memory: 64, passes: 1, parallelism: 1 }, argon2id: deleting }) });
@@ -278,6 +286,8 @@ describe("the password sign-in", () => {
       expect(response.status).toBe(422);
       expect(await problemIn(response)).toEqual(signInFailed(PASSWORD_FAILED));
       expect(setCookiesOf(response)).toEqual({});
+      const devices = await owner.query("SELECT 1 FROM access.known_devices WHERE identity_id = $1", [person.id]);
+      expect(devices.rowCount).toBe(device === undefined ? 0 : 1);
     }
   });
 

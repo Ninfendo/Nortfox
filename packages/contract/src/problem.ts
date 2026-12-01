@@ -103,6 +103,7 @@ export const LEDGER_RULES = [
   "last-system-administrator",
   "view-permission-missing",
   "not-in-program",
+  "identity-has-memberships",
   "period-outside-fiscal-year",
   "fiscal-year-strands-rows",
 ] as const;

@@ -14,7 +14,7 @@ import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appPool, type AppPool } from "../../../test/api.ts";
 import { failureOf, freshDatabase, type TestDatabase } from "../../../test/database.ts";
-import { addIdentity, deleteIdentity, tokenHash } from "../../../test/identities.ts";
+import { addIdentity, forceDeleted, tokenHash } from "../../../test/identities.ts";
 import { addCompanyWithOwner } from "../../../test/ledger.ts";
 import { aCompany, addMembership, asMember, changeMembership, membershipIn, type Company } from "../../../test/memberships.ts";
 import { commit, type PersonSettings, type Queryable } from "../../db/database.ts";
@@ -144,10 +144,11 @@ describe("the one membership function in the server", () => {
       expect(await pool.database.read(asThePerson(person, "system"), async (tx) => commit(await resolveActive(tx, alfa.id)))).toBeUndefined();
     });
 
+    // The database never deletes an identity that holds an active membership; the superuser makes that state, to show the second lock.
     it("gives nothing for an identity that is not active", async () => {
       const company = await aCompany(app, "Testbolaget Epsilon AB");
       expect((await pool.database.read(asThePerson(company.owner), async (tx) => commit(await resolveActive(tx, company.id))))?.companyId).toBe(company.id);
-      await deleteIdentity(app, company.owner);
+      await forceDeleted(db, company.owner);
       expect(await pool.database.read(asThePerson(company.owner), async (tx) => commit(await resolveActive(tx, company.id)))).toBeUndefined();
     });
   });

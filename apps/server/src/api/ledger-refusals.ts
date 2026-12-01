@@ -6,8 +6,8 @@
 // - A rule that a request can break: NF001 to NF020, which later slices also
 //   answer with the established system's message, NF021 install_not_empty,
 //   NF022 last_system_administrator, NF023 view_permission_missing, NF024
-//   not_in_program, and period_outside_fiscal_year and
-//   fiscal_year_strands_rows. The runner
+//   not_in_program, NF025 identity_has_memberships, and
+//   period_outside_fiscal_year and fiscal_year_strands_rows. The runner
 //   answers it as a rule's refusal, 422. Its code is the reason in kebab-case,
 //   and its facts are the database's with camelCase keys, as /v1 names its
 //   fields, and with amounts as Money. It has no pointer: the database does
@@ -70,6 +70,7 @@ export const LEDGER_REFUSALS = {
   last_system_administrator: { rule: true, detail: "A company needs at least one active system administrator." },
   view_permission_missing: { rule: true, detail: "An action right needs the view right of its group." },
   not_in_program: { rule: true, detail: "The program does not hold that right." },
+  identity_has_memberships: { rule: true, detail: "An identity is not deleted while it holds an active or an inactive membership, and a deleted identity becomes no member." },
   period_outside_fiscal_year: { rule: true, detail: "The period is not inside its fiscal year." },
   fiscal_year_strands_rows: { rule: true, detail: "The new dates would leave periods or vouchers outside the fiscal year." },
   actor_missing: { rule: false },

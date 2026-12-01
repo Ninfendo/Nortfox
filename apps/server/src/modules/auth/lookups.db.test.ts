@@ -47,6 +47,7 @@ import {
   addTotpSecret,
   anonymously,
   deleteIdentity,
+  forceDeleted,
   later,
   phcString,
   sealedSecret,
@@ -817,6 +818,34 @@ describe("the lookup functions", () => {
       await expectError(count(app, subject, T0, "pin"), CHECK_VIOLATION, /attempt_counters_kind_known/);
     });
 
+    // An identity has two identifier forms, its e-mail address and its
+    // personnummer, and each is counted under its HMAC (plan 2.20). Such a
+    // counter keeps the identity that its form named at the latest count, so
+    // the identity's deletion erases it; one of an identity's own id names
+    // none, since its subject is the identity.
+    it("keeps the identity that a counter's identifier form names, from its latest count, and none for a counter of an identity's own id", async () => {
+      const person = await addIdentity(owner);
+      const form = `hmac:1:${randomBytes(32).toString("hex")}`;
+      const identityOf = async (subject: string): Promise<unknown[]> =>
+        (await owner.query<{ identity_id: string | null }>("SELECT identity_id FROM access.attempt_counters WHERE subject = $1 AND kind = 'password'", [subject])).rows;
+      const countFor = (subject: string, who: string | null, at: Date): Promise<Record<string, unknown> | undefined> =>
+        first(anonymously(app, "SELECT * FROM access.count_failure($1, 'password', '1 hour', $2, $3)", [subject, at, who]));
+      expect(await countFor(form, person, T0)).toMatchObject({ failures: 1 });
+      expect(await identityOf(form)).toEqual([{ identity_id: person }]);
+      // A later count of the same form names the identity it names then: none, once no identity has the address.
+      expect(await countFor(form, null, later(T0, 1))).toMatchObject({ failures: 2 });
+      expect(await identityOf(form)).toEqual([{ identity_id: null }]);
+      const other = await addIdentity(owner);
+      expect(await countFor(form, other, later(T0, 2))).toMatchObject({ failures: 3 });
+      expect(await identityOf(form)).toEqual([{ identity_id: other }]);
+      // The four arguments of before count with none.
+      expect(await count(app, form, later(T0, 3))).toMatchObject({ failures: 4 });
+      expect(await identityOf(form)).toEqual([{ identity_id: null }]);
+      // A counter of an identity's own id takes no identity, and one of an identity that does not exist is refused.
+      await expectError(countFor(person, person, T0), CHECK_VIOLATION, /attempt_counters_identity_of_form/);
+      await expectError(countFor(`hmac:1:${randomBytes(32).toString("hex")}`, randomUUID(), T0), FOREIGN_KEY_VIOLATION, /attempt_counters_identity_id_fkey/);
+    });
+
     function remember(person: string, hash: Buffer, at: Date): Promise<string | null | undefined> {
       return first(anonymously<{ id: string | null }>(app, "SELECT access.remember_device($1, $2, $3) AS id", [person, hash, at])).then((row) => row?.id);
     }
@@ -840,9 +869,15 @@ describe("the lookup functions", () => {
       const theirs = await remember(other, hash, T0);
       expect(theirs).not.toBe(id);
       expect(await known(other, hash)).toEqual([{ device_id: theirs, status: "active", last_totp_at: T0 }]);
+      // The deletion of an identity erases its devices (identity-deletion.db.test.ts), and none is remembered after it.
       await deleteIdentity(app, other);
-      expect(await known(other, hash)).toEqual([{ device_id: theirs, status: "deleted", last_totp_at: T0 }]);
+      expect(await known(other, hash)).toEqual([]);
       expect(await remember(other, tokenHash(), T0)).toBeNull();
+      // A device that outlived its identity's deletion, which the erasure never leaves, gives the status, and the server refuses it.
+      const kept = await addIdentity(owner);
+      const keptDevice = await remember(kept, hash, T0);
+      await forceDeleted(db, kept);
+      expect(await known(kept, hash)).toEqual([{ device_id: keptDevice, status: "deleted", last_totp_at: T0 }]);
     });
 
     function openSession(hash: Buffer, person: string, device: string | null, at = T0, method = "password-email"): Promise<string | null | undefined> {
@@ -939,12 +974,18 @@ describe("the lookup functions", () => {
       const other = await addIdentity(owner);
       expect(await openSession(tokenHash(), other, device)).toBeNull();
       expect(await openSession(tokenHash(), other, null, T0, "bankid")).toEqual(expect.any(String));
-      // A live session of a person who is then deleted gives the status, and the server refuses it.
-      const kept = tokenHash();
-      await openSession(kept, other, null);
+      // The deletion of an identity erases its sessions (identity-deletion.db.test.ts), and opens none after it.
+      const erased = tokenHash();
+      await openSession(erased, other, null);
       await deleteIdentity(app, other);
-      expect(await sessionOf(kept)).toEqual([expect.objectContaining({ identity_id: other, status: "deleted" })]);
+      expect(await sessionOf(erased)).toEqual([]);
       expect(await openSession(tokenHash(), other, null)).toBeNull();
+      // A live session that outlived its identity's deletion, which the erasure never leaves, gives the status, and the server refuses it.
+      const third = await addIdentity(owner);
+      const kept = tokenHash();
+      await openSession(kept, third, null);
+      await forceDeleted(db, third);
+      expect(await sessionOf(kept)).toEqual([expect.objectContaining({ identity_id: third, status: "deleted" })]);
       // Only the known methods and reasons.
       await expectError(openSession(tokenHash(), person, null, T0, "password-sms"), CHECK_VIOLATION, /sessions_method_known/);
       const open = (await openSession(tokenHash(), person, null)) ?? "";

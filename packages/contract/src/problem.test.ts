@@ -348,6 +348,7 @@ describe("the problem codes", () => {
       "last-system-administrator",
       "view-permission-missing",
       "not-in-program",
+      "identity-has-memberships",
       "period-outside-fiscal-year",
       "fiscal-year-strands-rows",
     ];
