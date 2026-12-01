@@ -46,6 +46,7 @@ import { open } from "../../auth/secret-box.ts";
 import { matchingStep } from "../../auth/totp.ts";
 import { newToken, tokenHash } from "../../auth/tokens.ts";
 import { commit, rollBack, type Ending, type Queryable } from "../../db/database.ts";
+import type { SignInApplication } from "../audit/entries.ts";
 import { addAccountEvent, addFailedSignIn, asPerson, signInApplication, signInDetails, type AccountEvent } from "./account-events.ts";
 import { TOTP_CAP, TOTP_WINDOW_MS, countFailure, giveBackFailure, lockAttempts, totpLockEnd, totpWait, type AttemptCounter } from "./limits.ts";
 import { CODE_FAILED, openSession } from "./sign-in.ts";
@@ -62,7 +63,7 @@ interface ChallengeRow {
 }
 
 /** What the first transaction found: a claimed attempt with the identity's counter after its count and the application it signs in to, a lock to wait for, or nothing. */
-type Claimed = { readonly claimed: ChallengeRow; readonly counted: AttemptCounter; readonly application: string } | { readonly wait: number } | undefined;
+type Claimed = { readonly claimed: ChallengeRow; readonly counted: AttemptCounter; readonly application: SignInApplication } | { readonly wait: number } | undefined;
 
 /**
  * The browser's device: the challenge's when the person knows it already, at
@@ -111,7 +112,7 @@ async function unopened(call: NoneCall, person: string, secret: { readonly id: s
 }
 
 /** A wrong code, which counted before its check: the tenth locks the step, and both go to Kontoaktivitet after the answer, the code to the person's companies too. */
-async function wrongCode(call: NoneCall, challenge: ChallengeRow, counted: AttemptCounter, application: string, at: Date): Promise<Answer<never>> {
+async function wrongCode(call: NoneCall, challenge: ChallengeRow, counted: AttemptCounter, application: SignInApplication, at: Date): Promise<Answer<never>> {
   const { database, channel } = call;
   const person = challenge.identity_id;
   const until = totpLockEnd(at);

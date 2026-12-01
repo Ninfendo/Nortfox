@@ -10,7 +10,8 @@
 # Then it checks:
 #
 # - the stack starts: PostgreSQL, the migrate step, the server, healthy and
-#   with no port of its own, and Caddy in front of it;
+#   with no port of its own, and Caddy in front of it, on a network with
+#   IPv6, so Docker hands an IPv6 client to Caddy with its own address;
 # - the setup command prints the first identity's link in the running stack;
 # - mcp-login.ts, with Caddy's root certificate: the OAuth discovery paths
 #   answer the server's JSON through Caddy, never the web app's page, every
@@ -21,9 +22,14 @@
 # - right after, a client at another address, inside Caddy's container, gets
 #   a limit of its own: the server reads each client's address from the hop
 #   that Caddy adds (NORTFOX_TRUST_PROXY);
+# - a path with a dot segment, written or escaped, gets the web app's page,
+#   never the server;
 # - the server refuses to start with another, made-up install key, and says
 #   that the key does not open the check value that the install stored at
-#   its first start; with its own key it starts again.
+#   its first start;
+# - while the server is stopped, Caddy's own 502 carries the five browser
+#   headers, and Caddy's log of such a request holds no token of its path;
+#   with its own key the server starts again.
 #
 # The containers, the volumes, the images it built and the secrets go when
 # the test ends, also when it fails. Run it with `pnpm compose:test`. It needs
@@ -91,6 +97,49 @@ expect() {
   echo "compose-test: ok, $1 is '$3'."
 }
 
+# Fails unless $2, the head of an answer as raw_get prints it, holds each of
+# the five browser headers with its value (deploy/caddy/Caddyfile); $1 says
+# which answer it is.
+expect_browser_headers() {
+  local header
+  for header in "strict-transport-security: max-age=31536000" "content-security-policy: frame-ancestors 'none'" \
+    "x-frame-options: DENY" "referrer-policy: no-referrer" "x-content-type-options: nosniff"; do
+    grep --quiet --ignore-case --fixed-strings --line-regexp -- "$header" <<< "$2" || fail "$1 lacks the header $header."
+  done
+  echo "compose-test: ok, $1 carries the five browser headers."
+}
+
+# Sends a GET of the path $1, as it is, to Caddy at $origin, and prints the
+# answer's status, then each header as "name: value", one to a line. fetch
+# resolves a dot segment before it sends a request, so this goes through
+# node:https, which sends the path as it is.
+raw_get() {
+  node --input-type=module --eval '
+import { request } from "node:https";
+const [origin, path] = process.argv.slice(1);
+const { hostname, port } = new URL(origin);
+const sent = request({ hostname, port, path, method: "GET" }, (answer) => {
+  answer.resume();
+  answer.on("end", () => {
+    console.log(answer.statusCode);
+    for (const [name, value] of Object.entries(answer.headers)) {
+      console.log(name + ": " + String(value));
+    }
+  });
+});
+sent.on("error", (error) => {
+  console.error(error.message);
+  process.exit(1);
+});
+sent.end();' "$origin" "$1"
+}
+
+# A made-up token of the kind $1: nf, the kind's letter, an underscore and 43
+# characters.
+made_up_token() {
+  printf 'nf%s_%s\n' "$1" "$(od -An -N22 -tx1 /dev/urandom | tr -d ' \n' | cut -c1-43)"
+}
+
 # A port of this machine that nothing listens on.
 free_port() {
   node --input-type=module --eval 'import { createServer } from "node:net"; const server = createServer().listen(0, () => { console.log(server.address().port); server.close(); });'
@@ -138,6 +187,7 @@ expect "the ports the server publishes" "$(docker port "$server")" ""
 expect "the ports PostgreSQL publishes" "$(docker port "$(compose ps --quiet postgres)")" ""
 caddy=$(compose ps --quiet caddy)
 expect "Caddy's state" "$(docker inspect --format '{{.State.Status}}' "$caddy")" running
+expect "IPv6 on the stack's network" "$(docker network inspect --format '{{.EnableIPv6}}' "${project}_default")" true
 
 step "the setup command in the stack."
 link=$(compose exec -T server node apps/server/dist/setup-main.js | grep --only-matching --extended-regexp "$origin/v1/setup/nfu_[A-Za-z0-9_-]{43}" || true)
@@ -179,6 +229,15 @@ own=$(docker exec "$caddy" sh -c 'n=0; for _ in $(seq 20); do
 done; echo "$n"')
 expect "the requests that another address got answered, of 20, right after this machine's were limited" "$own" 20
 
+# The server's URL parser would resolve each of these to another path, so
+# Caddy passes none of them on.
+step "a path with a dot segment gets the web app's page."
+for path in /v1/../mcp /mcp/. /v1/./health /v1/%2e%2e/mcp /v1/%2E/health /x/../v1/health /x/..%2fv1/health; do
+  answer=$(raw_get "$path")
+  expect "the status and the type of the answer to $path" "$(head -n 1 <<< "$answer") $(grep --ignore-case '^content-type: ' <<< "$answer" || true)" \
+    "200 content-type: text/html; charset=utf-8"
+done
+
 step "the server with another install key."
 install_key > "$work/wrong-key"
 chmod 0644 "$work/wrong-key"
@@ -190,8 +249,26 @@ grep --quiet "The install secret does not open the check value that this install
   fail "the server did not refuse another install key for the key check: $refused"
 step "ok, the server refuses to start with another install key, for the key check."
 
+step "Caddy's own answer and its log while the server is stopped."
+compose stop server > /dev/null
+answer=$(raw_get /v1/health)
+expect "the status of /v1/health while the server is stopped" "$(head -n 1 <<< "$answer")" 502
+expect_browser_headers "Caddy's 502" "$answer"
+request_id=$(made_up_token q)
+setup_token=$(made_up_token u)
+for path in "/v1/oauth/requests/$request_id/approve" "/v1/setup/$setup_token" "/v1/oauth/authorize?request=$request_id"; do
+  expect "the status of a made-up token's path while the server is stopped" "$(raw_get "$path" | head -n 1)" 502
+done
+logs=$(compose logs --no-color caddy)
+grep --quiet --fixed-strings '"uri":"/v1/oauth/requests/REDACTED/approve"' <<< "$logs" ||
+  fail "Caddy's log holds no line of the request that it could not pass to the server."
+if grep --quiet --fixed-strings -e "$request_id" -e "$setup_token" <<< "$logs"; then
+  fail "Caddy's log holds a token of a request's URI."
+fi
+step "ok, Caddy's log replaces the tokens of a request's URI."
+
 step "the server with its own key again."
-compose restart server > /dev/null
+compose start server > /dev/null
 health=starting
 for _ in $(seq 90); do
   health=$(docker inspect --format '{{.State.Health.Status}}' "$server")
@@ -202,4 +279,4 @@ for _ in $(seq 90); do
 done
 expect "the server's health after a start with its own key" "$health" healthy
 
-step "passed: discovery, login and a tool call work through Caddy, and the server refuses another install key."
+step "passed: discovery, login and a tool call work through Caddy, Caddy's own answers carry the headers and its log no token, and the server refuses another install key."

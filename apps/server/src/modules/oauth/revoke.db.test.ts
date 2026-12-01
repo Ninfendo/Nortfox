@@ -17,8 +17,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appPool, bearer, postMcp, type AppPool } from "../../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { aCompany, type Company } from "../../../test/memberships.ts";
-import { issuedTokens, liveAccessToken, logInOverHttp, oauthErrorOf, postForm, refresh, registerOverHttp, tokensOf, type Approver, type HttpLogin } from "../../../test/oauth.ts";
-import { expectNoSecretsAtRest, expectNoTokens } from "../../../test/secrets.ts";
+import { expectNoTokensButIssued, liveAccessToken, logInOverHttp, oauthErrorOf, postForm, refresh, registerOverHttp, tokensOf, type Approver, type HttpLogin } from "../../../test/oauth.ts";
+import { expectNoSecretsAtRest } from "../../../test/secrets.ts";
 import { signInApp, testClock, type SignInApp } from "../../../test/sign-in.ts";
 
 describe("a client's revocation of its token", () => {
@@ -146,8 +146,7 @@ describe("a client's revocation of its token", () => {
   });
 
   it("leaves no token and no secret where it does not belong", async () => {
-    expectNoTokens(server.bodies, issuedTokens(server));
-    expectNoTokens(server.reports);
+    expectNoTokensButIssued(server);
     expect(server.reports).toEqual([]);
     await expectNoSecretsAtRest(db);
   });

@@ -126,9 +126,10 @@ describe("the behandlingshistorik of a sign-in", () => {
       identifiedAt: "Identifiering",
       personalIdentityNumber: "Personnummer",
       application: "Applikation",
+      clientName: "Applikation",
       ipAddress: "IP-adress",
     });
-    expect(ENTRY_WORDS.applications.web).toBe("Webb");
+    expect(ENTRY_WORDS.applications).toEqual({ web: "Webb", "mcp-client": "MCP-klient" });
   });
 
   it("writes an IPv4 client's address as IPv4, also when the socket gives it in the IPv4-mapped IPv6 form", async () => {
@@ -215,7 +216,7 @@ describe("the behandlingshistorik of a sign-in", () => {
     expect((await superuser.query("SELECT 1 FROM access.events WHERE company_id = $1", [gamma.id])).rows).toEqual([]);
   });
 
-  it("an MCP login writes the client's name as the application, in the company the person approves it in", async () => {
+  it("an MCP login writes the application mcp-client with the client's id and name, in the company the person approves it in", async () => {
     const person = await addSignInIdentity(owner);
     const alfa = await companyOf(person, "Testbolaget Alfa AB");
     const beta = await aCompany(app, "Testbolaget Beta AB");
@@ -226,7 +227,16 @@ describe("the behandlingshistorik of a sign-in", () => {
     const clientId = await registerOverHttp(server, { client_name: "Kodassistenten" });
     server.clock.advance(MINUTE);
     await approveThroughStep(server, session, beta.id, { clientId, ipAddress: CHOICE_ADDRESS });
-    const details = { method: "password-email", secondStep: "totp", identifiedAt: signedInAt, application: "Kodassistenten", ipAddress: CHOICE_ADDRESS, outcome: "succeeded" };
+    const details = {
+      method: "password-email",
+      secondStep: "totp",
+      identifiedAt: signedInAt,
+      application: "mcp-client",
+      clientId,
+      clientName: "Kodassistenten",
+      ipAddress: CHOICE_ADDRESS,
+      outcome: "succeeded",
+    };
     const signIns = async (company: string): Promise<Entry[]> => (await entriesIn(company, person)).filter((entry) => entry.heading === "sign-in");
     expect(await signIns(beta.id)).toEqual([{ company_id: beta.id, program: "users", heading: "sign-in", subject_id: person.id, details, at: server.clock.now() }]);
     expect(await signIns(alfa)).toEqual([]);
@@ -254,16 +264,41 @@ describe("the behandlingshistorik of a sign-in", () => {
     const challenge = await challengeOf(await passwordStep(server, number, person.password));
     const signedIn = await totpStep(server, challenge, codeOf(person, server.clock.now()));
     const session = setCookiesOf(signedIn)["__Host-nortfox-session"]?.value ?? "";
-    await approveThroughStep(server, session, company, { clientId: await registerOverHttp(server, { client_name: "Rapportroboten" }) });
+    const clientId = await registerOverHttp(server, { client_name: "Rapportroboten" });
+    await approveThroughStep(server, session, company, { clientId });
     expect((await entriesIn(company, person)).filter((entry) => entry.heading === "sign-in").map((entry) => entry.details)).toEqual([
       {
         method: "password-personnummer",
         secondStep: "totp",
         identifiedAt: server.clock.now().toISOString(),
         personalIdentityNumber: number,
-        application: "Rapportroboten",
+        application: "mcp-client",
+        clientId,
+        clientName: "Rapportroboten",
         outcome: "succeeded",
       },
+    ]);
+  });
+
+  // A client names itself at its registration, so its name never takes the
+  // place of the web app's code: the kind and the name are apart.
+  it("an MCP client that calls itself web or Webb still writes an MCP login, never the web app's application", async () => {
+    const person = await addSignInIdentity(owner);
+    const company = await companyOf(person);
+    server.clock.advance(MINUTE);
+    const { session } = await signIn(server, person);
+    const clients: string[] = [];
+    for (const name of ["web", "Webb"]) {
+      const clientId = await registerOverHttp(server, { client_name: name });
+      clients.push(clientId);
+      // A minute apart, so the entries come in this order.
+      server.clock.advance(MINUTE);
+      await approveThroughStep(server, session, company, { clientId });
+    }
+    const signIns = (await entriesIn(company, person)).filter((entry) => entry.heading === "sign-in");
+    expect(signIns.map((entry) => [entry.details["application"], entry.details["clientId"], entry.details["clientName"]])).toEqual([
+      ["mcp-client", clients[0], "web"],
+      ["mcp-client", clients[1], "Webb"],
     ]);
   });
 

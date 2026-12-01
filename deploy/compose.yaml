@@ -153,6 +153,16 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+networks:
+  # The stack's own network, with IPv6 as well as IPv4. Docker then hands a
+  # client that comes over IPv6 to Caddy with its own address. On a network
+  # of IPv4 alone, Docker's userland proxy would carry it, and Caddy would
+  # see the network's gateway as every such client: every IPv6 client would
+  # share one limit of the server, and each of their sign-ins would record
+  # the gateway's address. Docker gives the network a subnet of its own.
+  default:
+    enable_ipv6: true
+
 secrets:
   # The superuser, postgres. Only the first start and the operator use it.
   postgres-password:

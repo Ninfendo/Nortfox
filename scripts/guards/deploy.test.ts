@@ -14,10 +14,12 @@ import {
   COMPOSE,
   COMPOSE_TEST_COMPOSE,
   DOCKERIGNORE,
+  GLOBAL_OPTIONS,
   PGBACKREST_CONF,
   POSTGRES_HEALTHCHECK,
   POSTGRES_IMAGE,
   SERVER_IMAGE,
+  SERVER_MATCHER,
   SERVER_PATHS,
   STANZA_SCRIPT,
   backupTestProblems,
@@ -356,6 +358,9 @@ describe("the compose file's server and Caddy", () => {
     "and the volumes caddy-data at /data and caddy-config at /config.";
   const IMAGE =
     "deploy/compose.yaml: services.caddy.image must be the official caddy image at an exact version, as caddy:2.11.9-alpine@sha256: and its digest.";
+  const NETWORK =
+    "deploy/compose.yaml: networks must set the default network's enable_ipv6 to true, and nothing else: Docker then hands a client that comes over IPv6 to Caddy with its own address. " +
+    "On a network of IPv4 alone, Caddy sees the network's gateway as every IPv6 client, which then share one limit and record the gateway's address at a sign-in.";
   const ORIGIN =
     "deploy/compose.yaml: services.server.environment.NORTFOX_PUBLIC_ORIGIN must be the required variable ${NORTFOX_PUBLIC_ORIGIN:?...}, " +
     "so the server does not start without the install's origin.";
@@ -435,6 +440,9 @@ describe("the compose file's server and Caddy", () => {
       "",
       "deploy/compose.yaml: volumes must declare caddy-data and caddy-config, so Caddy's certificates, its keys and its own certificate authority outlive its container.",
     ],
+    ["a network of IPv4 alone", "    enable_ipv6: true\n", "    enable_ipv6: false\n", NETWORK],
+    ["no network of its own", "  default:\n    enable_ipv6: true\n", "", NETWORK],
+    ["a network with a subnet that may meet another's", "    enable_ipv6: true\n", "    enable_ipv6: true\n    ipam:\n      config:\n        - subnet: fd00:1::/64\n", NETWORK],
     [
       "the install secret from another file",
       "    file: ./secrets/install-key\n",
@@ -488,14 +496,41 @@ describe("the Caddyfile", () => {
     ]);
   });
 
-  const PATHS = (found: string): string =>
-    `deploy/caddy/Caddyfile: @server must match exactly the server's paths, ${SERVER_PATHS.join(", ")}. It matches ${found}. ` +
-    "Those reach the server, and every other path gets the web app's page.";
+  it("matches the server's paths on the URI as it goes to the server, in their letter case and with no dot segment", () => {
+    expect(SERVER_MATCHER).toBe(
+      "expression `{http.request.uri}.matches(\"^(/v1|/v1/[^?]*|/mcp|/openapi[.]json|/[.]well-known/oauth-protected-resource|/[.]well-known/oauth-protected-resource/[^?]*|" +
+        "/[.]well-known/oauth-authorization-server|/[.]well-known/oauth-authorization-server/[^?]*|/[.]well-known/openid-configuration)([?].*)?$\") && " +
+        "!{http.request.uri}.matches(\"^[^?]*/([.]|%2[Ee])([.]|%2[Ee])?([/?]|$)\")`",
+    );
+    expect(GLOBAL_OPTIONS).toEqual([
+      "skip_install_trust",
+      "servers {",
+      "protocols h1 h2",
+      "}",
+      "log default {",
+      "format filter {",
+      "wrap json",
+      "request>uri regexp nf[a-z]_[A-Za-z0-9_-]+ REDACTED",
+      "}",
+      "}",
+    ]);
+  });
+
+  const MATCHER =
+    `deploy/caddy/Caddyfile: @server must hold one line alone, ${SERVER_MATCHER}. It matches exactly the server's paths, ${SERVER_PATHS.join(", ")}, ` +
+    "in their letter case, on the URI that Caddy passes to the server, and no path with a dot segment. Those reach the server, and every other path gets the web app's page. " +
+    "Caddy's path matcher ignores letter case and cleans the path first, so it would pass other paths too.";
   const HEADERS =
-    "deploy/caddy/Caddyfile: the site's header block must set exactly these five headers, and defer: " +
+    "deploy/caddy/Caddyfile: the site's header block must set exactly these five headers, and nothing else: " +
     "Strict-Transport-Security \"max-age=31536000\", Content-Security-Policy \"frame-ancestors 'none'\", X-Frame-Options \"DENY\", " +
     'Referrer-Policy "no-referrer" and X-Content-Type-Options "nosniff". ' +
-    "Caddy then sets them on every answer, the server's and the web app's page, over any that the server sets.";
+    "Caddy then sets them before it hands a request on, so every answer carries them: the server's, the web app's page, and an error that Caddy writes itself, " +
+    "such as a 502 while the server restarts. With defer, such an error would go without them.";
+  const GLOBAL =
+    "deploy/caddy/Caddyfile: the global options must be exactly skip_install_trust, servers with protocols h1 h2 alone, " +
+    "and log default, whose format filter wraps json and has request>uri regexp nf[a-z]_[A-Za-z0-9_-]+ REDACTED alone. " +
+    "Caddy logs the URI of a request that it cannot pass to the server, and a setup link, an invitation or an authorization request travels in it.";
+  const PATH_LINES = SERVER_PATHS.map((path) => `\t\tpath ${path}\n`).join("");
   const PROXY = "deploy/caddy/Caddyfile: handle @server must hold reverse_proxy server:4100 alone: the server, on its port in the stack.";
   const WEB =
     "deploy/caddy/Caddyfile: handle, for every other path, must hold root * /srv, try_files {path} /index.html and file_server alone: " +
@@ -506,18 +541,27 @@ describe("the Caddyfile", () => {
   const IN_SITE = (text: string, line: number): string =>
     `deploy/caddy/Caddyfile:${String(line)} sets "${text}" in the site. The site holds the header block, @server, handle @server and handle alone, ` +
     "so no other path reaches the server and no answer goes without the five headers.";
-  const all = SERVER_PATHS.join(", ");
 
   it.each([
-    ["a server path dropped", "\t\tpath /.well-known/openid-configuration\n", "", PATHS(SERVER_PATHS.slice(0, -1).join(", "))],
-    ["a path added", "\t\tpath /mcp\n", "\t\tpath /mcp\n\t\tpath /admin/*\n", PATHS(all.replace("/mcp,", "/mcp, /admin/*,"))],
-    ["a path twice", "\t\tpath /mcp\n", "\t\tpath /mcp\n\t\tpath /mcp\n", PATHS(all.replace("/mcp,", "/mcp, /mcp,"))],
-    ["the whole of /.well-known", "\t\tpath /.well-known/openid-configuration\n", "\t\tpath /.well-known/*\n", PATHS(`${SERVER_PATHS.slice(0, -1).join(", ")}, /.well-known/*`)],
+    ["a server path dropped", "|/[.]well-known/openid-configuration)", ")", MATCHER],
+    ["a path added", "|/mcp|", "|/mcp|/admin/[^?]*|", MATCHER],
+    ["the whole of /.well-known", "|/[.]well-known/openid-configuration)", "|/[.]well-known/[^?]*)", MATCHER],
+    ["a path in any letter case", "{http.request.uri}.matches(\"^(", "{http.request.uri}.matches(\"(?i)^(", MATCHER],
+    ["no refusal of a dot segment", ' && !{http.request.uri}.matches("^[^?]*/([.]|%2[Ee])([.]|%2[Ee])?([/?]|$)")', "", MATCHER],
+    ["the decoded and cleaned path", "{http.request.uri}.matches(\"^(", "{http.request.uri.path}.matches(\"^(", MATCHER],
+    ["Caddy's path matcher, which ignores letter case", `\t\t${SERVER_MATCHER}\n`, PATH_LINES, MATCHER],
+    ["a second line in @server", `\t\t${SERVER_MATCHER}\n`, `\t\t${SERVER_MATCHER}\n\t\tnot path /v1/oauth/*\n`, MATCHER],
     ["a header dropped", '\t\tReferrer-Policy "no-referrer"\n', "", HEADERS],
     ["a header with another value", '"no-referrer"', '"strict-origin-when-cross-origin"', HEADERS],
     ["a header twice", '\t\tX-Frame-Options "DENY"\n', '\t\tX-Frame-Options "DENY"\n\t\tX-Frame-Options "SAMEORIGIN"\n', HEADERS],
     ["a sixth header", '\t\tX-Frame-Options "DENY"\n', '\t\tX-Frame-Options "DENY"\n\t\tX-Probe "1"\n', HEADERS],
-    ["the headers set before the server's own", "\t\tdefer\n", "", HEADERS],
+    ["the headers set as the answer goes out, which skips Caddy's own errors", '\t\tX-Content-Type-Options "nosniff"\n', '\t\tX-Content-Type-Options "nosniff"\n\t\tdefer\n', HEADERS],
+    ["no log filter", "\tlog default {\n\t\tformat filter {\n\t\t\twrap json\n\t\t\trequest>uri regexp nf[a-z]_[A-Za-z0-9_-]+ REDACTED\n\t\t}\n\t}\n", "", GLOBAL],
+    ["a log that keeps the tokens", "\t\t\trequest>uri regexp nf[a-z]_[A-Za-z0-9_-]+ REDACTED\n", "", GLOBAL],
+    ["a log filter of one token kind", "regexp nf[a-z]_", "regexp nfq_", GLOBAL],
+    ["a log in the console's format", "\t\t\twrap json\n", "\t\t\twrap console\n", GLOBAL],
+    ["HTTP/3", "\t\tprotocols h1 h2\n", "\t\tprotocols h1 h2 h3\n", GLOBAL],
+    ["a trust store", "\tskip_install_trust\n", "", GLOBAL],
     ["another upstream", "reverse_proxy server:4100", "reverse_proxy server:4200", PROXY],
     ["a second upstream", "reverse_proxy server:4100", "reverse_proxy server:4100 web:80", PROXY],
     ["a proxy with its own block", "\t\treverse_proxy server:4100\n", "\t\treverse_proxy server:4100 {\n\t\t\theader_up X-Probe 1\n\t\t}\n", PROXY],
@@ -527,11 +571,6 @@ describe("the Caddyfile", () => {
     ["a fixed site", "{$NORTFOX_SITE_ADDRESS} {", "nortfox.example {", TOP],
   ])("fails %s", (_case, from, to, problem) => {
     expect(caddyfileProblems(changed(caddyfile, from, to))).toEqual([problem]);
-  });
-
-  it("fails a matcher of another kind in @server", () => {
-    const text = changed(caddyfile, "\t\tpath /v1\n", "\t\tpath /v1\n\t\tnot path /v1/oauth/*\n");
-    expect(caddyfileProblems(text)).toEqual([`deploy/caddy/Caddyfile:${String(lineOf(text, "not path /v1/oauth/*"))} sets "not path /v1/oauth/*" in @server, which holds path lines alone.`]);
   });
 
   it.each([
@@ -560,8 +599,8 @@ describe("the Caddyfile", () => {
   });
 
   it("reads a comment as nothing, also after a directive", () => {
-    expect(caddyfileProblems(changed(caddyfile, "\t\tpath /mcp\n", "\t\t# path /mcp\n"))).toEqual([PATHS(all.replace("/mcp, ", ""))]);
-    expect(caddyfileProblems(changed(caddyfile, "\t\tpath /mcp\n", "\t\tpath /mcp # MCP\n"))).toEqual([]);
+    expect(caddyfileProblems(changed(caddyfile, `\t\t${SERVER_MATCHER}\n`, `\t\t# ${SERVER_MATCHER}\n`))).toEqual([MATCHER]);
+    expect(caddyfileProblems(changed(caddyfile, `\t\t${SERVER_MATCHER}\n`, `\t\t${SERVER_MATCHER} # the server\n`))).toEqual([]);
   });
 });
 

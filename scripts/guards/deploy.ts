@@ -48,6 +48,45 @@ export const SERVER_PATHS: readonly string[] = [
   "/.well-known/openid-configuration",
 ];
 
+/** A path of SERVER_PATHS as a pattern of RE2: its dots literal, and a last /* as the rest of a path, with no query. */
+function serverPathPattern(path: string): string {
+  return path.replaceAll(".", "[.]").replace(/\/\*$/, "/[^?]*");
+}
+
+/**
+ * The one line of @server: a CEL expression over the request's URI as Caddy
+ * passes it to the server, {http.request.uri}, its path still escaped. It
+ * matches exactly SERVER_PATHS, in their letter case, with any query, and no
+ * path with a dot segment, written or escaped, which the server's URL parser
+ * would resolve to another path. Caddy's path matcher would not do: it
+ * ignores letter case, and decodes and cleans the path before it compares,
+ * while the server gets the path as it came.
+ */
+export const SERVER_MATCHER =
+  "expression `{http.request.uri}.matches(\"^(" +
+  SERVER_PATHS.map(serverPathPattern).join("|") +
+  ")([?].*)?$\") && !{http.request.uri}.matches(\"^[^?]*/([.]|%2[Ee])([.]|%2[Ee])?([/?]|$)\")`";
+
+/**
+ * The global options, line by line, a block's lines between its head and its
+ * end: no trust store, HTTP/1.1 and HTTP/2 alone, and Caddy's log as JSON
+ * with every NortFox token in a request's URI replaced. A setup link, an
+ * invitation and an authorization request travel in a path, and Caddy logs
+ * the URI of a request that it cannot pass to the server.
+ */
+export const GLOBAL_OPTIONS: readonly string[] = [
+  "skip_install_trust",
+  "servers {",
+  "protocols h1 h2",
+  "}",
+  "log default {",
+  "format filter {",
+  "wrap json",
+  "request>uri regexp nf[a-z]_[A-Za-z0-9_-]+ REDACTED",
+  "}",
+  "}",
+];
+
 /**
  * The headers that Caddy sets on every answer: HTTPS only, no frame on
  * another site, so the consent page cannot be framed (RFC 9700, 4.16), no
@@ -416,6 +455,11 @@ export function composeProblems(text: string): string[] {
     "services.migrate.depends_on must be postgres with the condition service_healthy, so the migrations run once PostgreSQL is set up.",
   );
 
+  need(
+    sameLines(trimmed(at("networks")), ["default:", "enable_ipv6: true"]),
+    "networks must set the default network's enable_ipv6 to true, and nothing else: Docker then hands a client that comes over IPv6 to Caddy with its own address. " +
+      "On a network of IPv4 alone, Caddy sees the network's gateway as every IPv6 client, which then share one limit and record the gateway's address at a sign-in.",
+  );
   problems.push(...serverServiceProblems(at), ...caddyServiceProblems(at));
   for (const [service, entry] of keysIn(at("services")?.block ?? [])) {
     for (const key of ["ports", "network_mode"]) {
@@ -862,6 +906,11 @@ function caddyTree(text: string): { nodes: CaddyNode[]; problems: string[] } {
   return { nodes, problems };
 }
 
+/** A block's lines, line by line, each block's lines between its head and its end, as GLOBAL_OPTIONS lists them. */
+function linesOf(nodes: readonly CaddyNode[]): string[] {
+  return nodes.flatMap((node) => (node.block === undefined ? [node.text] : [`${node.text} {`, ...linesOf(node.block), "}"]));
+}
+
 /** The texts of a block's lines, when none of them opens a block of its own. */
 function leavesOf(node: CaddyNode | undefined): string[] | undefined {
   const block = node?.block;
@@ -876,10 +925,11 @@ const SITE_BLOCKS = ["header", "@server", "handle @server", "handle"];
 
 /**
  * What is wrong with deploy/caddy/Caddyfile; empty when nothing is. It holds
- * the global options and one site, the install's host name, whose blocks
- * set the five headers on every answer, after the server's own, pass
- * exactly the server's paths to the server, and give every other path the
- * web app's files, or its page when the path is no file.
+ * the global options, which keep the tokens out of Caddy's log, and one
+ * site, the install's host name, whose blocks set the five headers on every
+ * answer, Caddy's own errors too, pass exactly the server's paths to the
+ * server, and give every other path the web app's files, or its page when
+ * the path is no file.
  */
 export function caddyfileProblems(text: string): string[] {
   const { nodes, problems } = caddyTree(text);
@@ -894,6 +944,14 @@ export function caddyfileProblems(text: string): string[] {
         "no other site, snippet or import, so no other address or path reaches the server.",
     ];
   }
+  const options = nodes.find((node) => node.text === "")?.block ?? [];
+  if (!sameLines(linesOf(options), GLOBAL_OPTIONS)) {
+    problems.push(
+      `${CADDYFILE}: the global options must be exactly skip_install_trust, servers with protocols h1 h2 alone, ` +
+        "and log default, whose format filter wraps json and has request>uri regexp nf[a-z]_[A-Za-z0-9_-]+ REDACTED alone. " +
+        "Caddy logs the URI of a request that it cannot pass to the server, and a setup link, an invitation or an authorization request travels in it.",
+    );
+  }
   const seen = new Set<string>();
   for (const node of site.block) {
     if (!SITE_BLOCKS.includes(node.text) || node.block === undefined || seen.has(node.text)) {
@@ -907,27 +965,19 @@ export function caddyfileProblems(text: string): string[] {
   const block = (head: string): CaddyNode | undefined => site.block?.find((node) => node.text === head && node.block !== undefined);
 
   const headers = BROWSER_HEADERS.map(([name, value]) => `${name} "${value}"`);
-  if (!sameSet(leavesOf(block("header")), [...headers, "defer"])) {
+  if (!sameSet(leavesOf(block("header")), headers)) {
     problems.push(
-      `${CADDYFILE}: the site's header block must set exactly these five headers, and defer: ${headers.slice(0, -1).join(", ")} and ${headers.at(-1) ?? ""}. ` +
-        "Caddy then sets them on every answer, the server's and the web app's page, over any that the server sets.",
+      `${CADDYFILE}: the site's header block must set exactly these five headers, and nothing else: ${headers.slice(0, -1).join(", ")} and ${headers.at(-1) ?? ""}. ` +
+        "Caddy then sets them before it hands a request on, so every answer carries them: the server's, the web app's page, and an error that Caddy writes itself, " +
+        "such as a 502 while the server restarts. With defer, such an error would go without them.",
     );
   }
 
-  const matcher = block("@server")?.block ?? [];
-  const paths: string[] = [];
-  for (const node of matcher) {
-    const path = /^path (\S+)$/.exec(node.text)?.[1];
-    if (path === undefined || node.block !== undefined) {
-      problems.push(`${CADDYFILE}:${String(node.line)} sets "${node.text}" in @server, which holds path lines alone.`);
-    } else {
-      paths.push(path);
-    }
-  }
-  if (!sameSet(paths, SERVER_PATHS)) {
+  if (!sameLines(leavesOf(block("@server")) ?? [], [SERVER_MATCHER])) {
     problems.push(
-      `${CADDYFILE}: @server must match exactly the server's paths, ${SERVER_PATHS.join(", ")}. It matches ${paths.length === 0 ? "nothing" : paths.join(", ")}. ` +
-        "Those reach the server, and every other path gets the web app's page.",
+      `${CADDYFILE}: @server must hold one line alone, ${SERVER_MATCHER}. It matches exactly the server's paths, ${SERVER_PATHS.join(", ")}, ` +
+        "in their letter case, on the URI that Caddy passes to the server, and no path with a dot segment. Those reach the server, and every other path gets the web app's page. " +
+        "Caddy's path matcher ignores letter case and cleans the path first, so it would pass other paths too.",
     );
   }
 

@@ -2,11 +2,13 @@
 
 // The tests' scans (test/secrets.ts) are guards of their own. The scan of
 // answers and reports must fail on a token that leaks, also a login
-// challenge outside the one answer that gives it. The scan of the database
+// challenge outside the one answer that gives it, and an MCP login's code
+// or token outside the one answer that issues it. The scan of the database
 // must find a password, a code or a TOTP secret in clear in a row, and take
 // no digits of a time or an id for a code.
 
 import { describe, expect, it } from "vitest";
+import { expectNoTokensButIssued } from "../../test/oauth.ts";
 import { expectNoTokensButChallenges, holdsSecret } from "../../test/secrets.ts";
 import { base32Encode, newTotpSecret } from "./totp.ts";
 import { newToken } from "./tokens.ts";
@@ -62,5 +64,59 @@ describe("the scan of answers and reports", () => {
     expect(() => {
       expectNoTokensButChallenges([JSON.stringify({ outcome: "totp-required", challenge: newToken("session") })], []);
     }).toThrow("A token reached an answer, a tool result or a report.");
+  });
+});
+
+// The MCP login's answers give its tokens: the token endpoint's good answer
+// and an approval's redirect with its code. Each may hold them only in the
+// answer that issues them, so a token that comes back in a later answer, an
+// OAuth error, a problem or a tool result, is a leak.
+describe("the scan of the MCP login's answers", () => {
+  const access = newToken("mcpAccess");
+  const refreshed = newToken("mcpRefresh");
+  const code = newToken("oauthCode");
+  const tokens = JSON.stringify({ access_token: access, token_type: "Bearer", expires_in: 3600, refresh_token: refreshed, scope: "profile" });
+  const approval = JSON.stringify({ redirectTo: `http://127.0.0.1:33418/callback?code=${code}&state=made-up-state&iss=https%3A%2F%2Fnortfox.example` });
+
+  function scan(bodies: string[], reports: unknown[] = []): void {
+    expectNoTokensButIssued({ bodies, reports });
+  }
+
+  it("lets the tokens through in the answers that issue them", () => {
+    expect(() => {
+      scan([tokens, approval, JSON.stringify({ access_token: access, token_type: "Bearer", expires_in: 3600, scope: "profile" }), ""]);
+    }).not.toThrow();
+  });
+
+  it("fails on an issued token in any later answer, and in a report", () => {
+    const leaks: [string[], unknown[]][] = [
+      [[tokens, JSON.stringify({ error: "invalid_grant", error_description: `The refresh token ${refreshed} was used before.` })], []],
+      [[tokens, JSON.stringify({ code: "authentication-required", detail: `No ${access}.` })], []],
+      [[approval, JSON.stringify({ error: "invalid_grant", error_description: `The code ${code} was used.` })], []],
+      [[tokens], [new Error(`It failed for ${refreshed}.`)]],
+    ];
+    for (const [bodies, reports] of leaks) {
+      expect(() => {
+        scan(bodies, reports);
+      }).toThrow("A token reached an answer, a tool result or a report.");
+    }
+  });
+
+  it("fails on a token answer with more fields or another kind of token, and on a redirect with a second token", () => {
+    const leaks = [
+      JSON.stringify({ access_token: access, token_type: "Bearer", expires_in: 3600, refresh_token: refreshed, scope: "profile", note: "x" }),
+      JSON.stringify({ access_token: newToken("session"), token_type: "Bearer", expires_in: 3600, scope: "profile" }),
+      JSON.stringify({ access_token: access, token_type: "Bearer", expires_in: 3600, refresh_token: newToken("apiToken"), scope: "profile" }),
+      JSON.stringify({ access_token: access, token_type: "Bearer", expires_in: 3600, scope: `profile ${refreshed}` }),
+      JSON.stringify({ redirectTo: `http://127.0.0.1:33418/callback?code=${code}&state=${refreshed}` }),
+      JSON.stringify({ redirectTo: `http://127.0.0.1:33418/callback?code=${code}&code=${newToken("oauthCode")}` }),
+      JSON.stringify({ redirectTo: `http://127.0.0.1:33418/callback?code=${newToken("session")}` }),
+      JSON.stringify({ redirectTo: `http://127.0.0.1:33418/callback?code=${code}`, more: true }),
+    ];
+    for (const leak of leaks) {
+      expect(() => {
+        scan([leak]);
+      }, leak).toThrow("A token reached an answer, a tool result or a report.");
+    }
   });
 });

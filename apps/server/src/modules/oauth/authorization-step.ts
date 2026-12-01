@@ -58,6 +58,7 @@ import { LIFETIMES, withParams } from "./protocol.ts";
 interface RequestRow {
   readonly request_id: string;
   readonly oauth_client_id: string;
+  readonly client_id: string;
   readonly client_name: string;
   readonly redirect_uri: string;
   readonly scopes: readonly Scope[];
@@ -85,7 +86,7 @@ async function requestOf(
   if (login === undefined) {
     return undefined;
   }
-  const found = await tx.query<RequestRow>(`SELECT request_id, oauth_client_id, client_name, redirect_uri, scopes, state FROM access.${how}($1, $2, $3)`, [
+  const found = await tx.query<RequestRow>(`SELECT request_id, oauth_client_id, client_id, client_name, redirect_uri, scopes, state FROM access.${how}($1, $2, $3)`, [
     tokenHash(requestId),
     tokenHash(login),
     at,
@@ -165,7 +166,7 @@ export const approveAuthorizationRequestHandler = handlePerson(approveAuthorizat
       personalIdentityNumber,
       request,
       outcome: "succeeded",
-      application: found.client_name,
+      application: { kind: "mcp-client", clientId: found.client_id, clientName: found.client_name },
     }),
     at,
   });

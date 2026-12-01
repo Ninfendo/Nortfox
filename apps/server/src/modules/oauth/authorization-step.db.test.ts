@@ -266,15 +266,16 @@ describe("the person's step of the MCP login", () => {
     const deniedStateless = await opened({ state: "" });
     const bareDenial = await jsonOf<{ redirectTo: string }>(await denyRequest(server, session, deniedStateless.request, { login: deniedStateless.binding }));
     expect(redirectParams(bareDenial.redirectTo)).toEqual({ error: "access_denied", iss: TEST_ORIGIN });
-    // The authorization endpoint's own errors go back with the issuer too.
+    // The authorization endpoint's own errors go back to nobody: no person has signed in there (RFC 9700, 4.11.2).
     const clientId = await registerOverHttp(server);
     for (const [extra, error] of [
       [{ scope: "allt" }, "invalid_scope"],
       [{ response_type: "token" }, "unsupported_response_type"],
       [{ code_challenge_method: "plain" }, "invalid_request"],
     ] as const) {
-      const location = (await getAuthorize(server, authorizationQuery(clientId, someVerifier(), extra))).headers.get("location") ?? "";
-      expect(redirectParams(location)).toMatchObject({ error, state: "made-up-state", iss: TEST_ORIGIN });
+      const answer = await getAuthorize(server, authorizationQuery(clientId, someVerifier(), extra));
+      expect(answer.headers.get("location")).toBeNull();
+      expect(await jsonOf<{ error: string }>(answer, 400)).toMatchObject({ error });
     }
     // A redirect URI with a query of its own keeps it, and the answer's parameters follow it.
     const queried = `${REDIRECT_URI}?app=nortfox`;

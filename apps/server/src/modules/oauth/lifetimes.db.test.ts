@@ -22,7 +22,7 @@ import { appPool, appPoolHolding, bearer, postMcp, untilAtGate, type AppPool } f
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { aCompany, type Company } from "../../../test/memberships.ts";
 import {
-  issuedTokens,
+  expectNoTokensButIssued,
   liveAccessToken,
   logInOverHttp,
   oauthErrorOf,
@@ -32,7 +32,7 @@ import {
   type Approver,
   type HttpLogin,
 } from "../../../test/oauth.ts";
-import { expectNoSecretsAtRest, expectNoTokens } from "../../../test/secrets.ts";
+import { expectNoSecretsAtRest } from "../../../test/secrets.ts";
 import { DAY, HOUR, MINUTE, signInApp, testClock, untilSomeoneWaitsForLock, type SignInApp } from "../../../test/sign-in.ts";
 import { tokenHash } from "../../auth/tokens.ts";
 
@@ -173,7 +173,7 @@ describe("the lifetimes of an MCP client's tokens", () => {
       expect(await liveAccessToken(app, tokens.access_token, server.clock.now())).toBeUndefined();
       expect(await refreshIsLive(renewed.refresh_token ?? "")).toBe(false);
       expect((await reuses()).length).toBe(before + 1);
-      expectNoTokens(racer.bodies, issuedTokens(racer));
+      expectNoTokensButIssued(racer);
     } finally {
       await held.pool.end();
     }
@@ -236,10 +236,12 @@ describe("the lifetimes of an MCP client's tokens", () => {
     expect((await reuses()).at(-1)).toEqual({ kind: "refresh-token-reused", details: { clientId, clientName: "Testklienten", ipAddress: "192.0.2.44" } });
   });
 
-  it("refuses a client_id that names no client with 401 invalid_client, and that changes nothing", async () => {
+  it("refuses a client_id that names no client with 400 invalid_client and no challenge, and that changes nothing", async () => {
     const { clientId, tokens } = await logIn();
     for (const id of ["nfk_AAAAAAAAAAAAAAAAAAAAAA", "Testklienten"]) {
-      expect(await oauthErrorOf(await refresh(server, id, tokens.refresh_token ?? ""), 401), id).toMatchObject({ error: "invalid_client" });
+      const answer = await refresh(server, id, tokens.refresh_token ?? "");
+      expect(answer.headers.get("www-authenticate"), id).toBeNull();
+      expect(await oauthErrorOf(answer), id).toMatchObject({ error: "invalid_client" });
     }
     expect((await refresh(server, clientId, tokens.refresh_token ?? "")).status).toBe(200);
   });
@@ -253,8 +255,7 @@ describe("the lifetimes of an MCP client's tokens", () => {
   });
 
   it("leaves no token and no secret where it does not belong", async () => {
-    expectNoTokens(server.bodies, issuedTokens(server));
-    expectNoTokens(server.reports);
+    expectNoTokensButIssued(server);
     expect(server.reports).toEqual([]);
     await expectNoSecretsAtRest(db);
   });

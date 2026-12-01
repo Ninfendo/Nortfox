@@ -26,17 +26,29 @@
 // RFC 6749 5.1 says. The database checks the grant and issues the tokens in
 // one step (access.redeem_oauth_code and access.redeem_oauth_refresh_token),
 // at READ COMMITTED, which every write runs at, and keeps each token only as
-// its hash. A client_id that names no client is 401 invalid_client, so a
-// client whose registration was purged registers again. The resource, when
-// it is given (RFC 8707), must be the install's /mcp. Each error is RFC
-// 6749's JSON (5.2), whose description never says which part of a grant
-// was wrong.
+// its hash. The endpoint keeps the tokens only while the consent's membership
+// is its person's active one in its company, as the resolver of /mcp asks of
+// an access token: in the same transaction it acts as the person, through
+// the client, and asks the one membership function. Otherwise it rolls
+// back, so a member who is not active (issue 12, "Users in a company" 4) gets
+// invalid_grant, and the code or the refresh token stays unused and works
+// once the member is active again, while it lasts. A reuse is not rolled
+// back: it revokes the family whatever the member's state.
+//
+// A client_id that names no client is invalid_client, so a client whose
+// registration was purged registers again. It is 400, as every other error:
+// RFC 6749 5.2 allows 401 only to name the HTTP scheme of the client's
+// authentication, and a 401 must carry it (RFC 9110, 15.5.2), but a public
+// client authenticates with none. The resource, when it is given (RFC 8707),
+// must be the install's /mcp. Each error is RFC 6749's JSON (5.2), whose
+// description never says which part of a grant was wrong.
 
 import type { Scope } from "@nortfox/contract";
 import type { RequestFacts } from "../../api/operation.ts";
 import { newToken, tokenHash, tokenKind } from "../../auth/tokens.ts";
-import { commit, type Database, type Ending, type Queryable } from "../../db/database.ts";
+import { commit, rollBack, type Database, type Ending, type LookupQueryable, type Queryable } from "../../db/database.ts";
 import { addAccountEvent } from "../auth/account-events.ts";
+import { resolveActive } from "../memberships/resolve.ts";
 import { resourceOf } from "./metadata.ts";
 import { isVerifier, s256Challenge } from "./pkce.ts";
 import { LIFETIMES, isClientId, isRedirectUri, json, oauthError, scopesOf, type OAuthAnswer, type Params } from "./protocol.ts";
@@ -62,6 +74,8 @@ interface ClientRow {
 interface Redemption {
   readonly outcome: "issued" | "reused" | "invalid-scope";
   readonly identity_id: string;
+  readonly consent_company_id: string;
+  readonly membership_id: string;
   readonly scopes: string[];
   readonly refresh_token_id: string | null;
 }
@@ -76,7 +90,7 @@ function invalidGrant(): OAuthAnswer {
 }
 
 function unknownClient(): OAuthAnswer {
-  return oauthError("invalid_client", "client_id names no registered client. Register the client again.", 401);
+  return oauthError("invalid_client", "client_id names no registered client. Register the client again.");
 }
 
 /** The answer to a good grant (RFC 6749, 5.1). */
@@ -93,6 +107,20 @@ function tokensAnswer(access: string, refresh: string | undefined, scopes: reado
 async function clientOf(tx: Queryable, clientId: string): Promise<ClientRow | undefined> {
   const found = await tx.query<ClientRow>("SELECT id, client_name, redirect_uris FROM access.oauth_clients WHERE client_id = $1", [clientId]);
   return found.rows[0];
+}
+
+/** The columns of a redemption that the endpoint reads. */
+const REDEMPTION = "outcome, identity_id, consent_company_id, membership_id, scopes, refresh_token_id";
+
+/**
+ * Whether the consent of an issued redemption still holds: its membership
+ * is its person's active one in its company, by the one membership function,
+ * asked as the person through the client.
+ */
+async function memberIsActive(tx: LookupQueryable, redeemed: Redemption, client: ClientRow): Promise<boolean> {
+  await tx.actAs(redeemed.identity_id, "integration", { kind: "mcp-client", id: client.id });
+  const membership = await resolveActive(tx, redeemed.consent_company_id);
+  return membership?.membershipId === redeemed.membership_id;
 }
 
 /** The new tokens of a redemption, with their ends from `at`. */
@@ -113,7 +141,7 @@ async function codeGrant(deps: TokenDeps, params: Params, clientId: string): Pro
   if (verifier === undefined || !isVerifier(verifier)) {
     return oauthError("invalid_request", "code_verifier is required: 43 to 128 unreserved characters (RFC 7636).");
   }
-  return deps.database.write({ channel: "rest" }, async (tx) => {
+  return deps.database.lookup("rest", async (tx) => {
     const client = await clientOf(tx, clientId);
     if (client === undefined) {
       return commit(unknownClient());
@@ -127,7 +155,7 @@ async function codeGrant(deps: TokenDeps, params: Params, clientId: string): Pro
       return commit(invalidGrant());
     }
     const tokens = newTokens(deps.now());
-    const found = await tx.query<Redemption>("SELECT outcome, identity_id, scopes, refresh_token_id FROM access.redeem_oauth_code($1, $2, $3, $4, $5, $6, $7, $8, $9)", [
+    const found = await tx.query<Redemption>(`SELECT ${REDEMPTION} FROM access.redeem_oauth_code($1, $2, $3, $4, $5, $6, $7, $8, $9)`, [
       tokenHash(code),
       clientId,
       redirectUri,
@@ -138,6 +166,9 @@ async function codeGrant(deps: TokenDeps, params: Params, clientId: string): Pro
     // A used code revoked its family in this transaction, which must commit; any other refusal changed nothing.
     if (redeemed?.outcome !== "issued") {
       return commit(invalidGrant());
+    }
+    if (!(await memberIsActive(tx, redeemed, client))) {
+      return rollBack(invalidGrant());
     }
     return commit(tokensAnswer(tokens.access, redeemed.refresh_token_id === null ? undefined : tokens.refresh, redeemed.scopes));
   });
@@ -158,7 +189,7 @@ async function refreshGrant(deps: TokenDeps, params: Params, clientId: string, r
   if (wanted === undefined) {
     return oauthError("invalid_scope", "scope must name scopes that NortFox has, in their exact letters, separated by spaces.");
   }
-  const refreshed = await deps.database.write({ channel: "rest" }, async (tx): Promise<Ending<Refreshed>> => {
+  const refreshed = await deps.database.lookup("rest", async (tx): Promise<Ending<Refreshed>> => {
     const client = await clientOf(tx, clientId);
     if (client === undefined) {
       return commit({ kind: "answer", answer: unknownClient() });
@@ -168,12 +199,15 @@ async function refreshGrant(deps: TokenDeps, params: Params, clientId: string, r
     }
     const tokens = newTokens(deps.now());
     const found = await tx.query<Redemption>(
-      "SELECT outcome, identity_id, scopes, refresh_token_id FROM access.redeem_oauth_refresh_token($1, $2, $3, $4, $5, $6, $7, $8)",
+      `SELECT ${REDEMPTION} FROM access.redeem_oauth_refresh_token($1, $2, $3, $4, $5, $6, $7, $8)`,
       [tokenHash(refreshToken), clientId, wanted, ...tokens.values],
     );
     const [redeemed] = found.rows;
     switch (redeemed?.outcome) {
       case "issued":
+        if (!(await memberIsActive(tx, redeemed, client))) {
+          return rollBack({ kind: "answer", answer: invalidGrant() });
+        }
         return commit({ kind: "answer", answer: tokensAnswer(tokens.access, tokens.refresh, redeemed.scopes) });
       case "invalid-scope":
         return commit({ kind: "answer", answer: oauthError("invalid_scope", "scope asks for more than the refresh token holds.") });

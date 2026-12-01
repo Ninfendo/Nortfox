@@ -7,15 +7,23 @@
 // back to the client, the scopes asked, and the resource, which must be the
 // install's /mcp when it is given (RFC 8707).
 //
-// Until the endpoint knows the client and its redirect URI, it answers 400
-// itself, with no redirect (RFC 6749, 4.1.2.1): an unknown client_id, a
-// redirect URI that is not exactly one of the client's, and none when the
-// client registered more than one. Any other fault sends the browser back
-// to the redirect URI with the error, the state as it came, and the issuer
-// (RFC 9207): invalid_request for a missing or malformed parameter, a
-// parameter sent twice, no challenge, or a method other than S256;
-// unsupported_response_type; invalid_scope for a scope that NortFox does
-// not have; invalid_target for another resource.
+// The redirect URI must be one of the client's: the same, character for
+// character, or for a loopback redirect URI the same but for the port, which
+// may be any or none (RFC 8252, 7.3; OAuth 2.1). The request keeps the URI
+// it asked for, port and all, and its code is bound to that URI. It may be
+// left out when the client registered one.
+//
+// The endpoint answers every fault with 400 itself, OAuth's JSON, and sends
+// the browser nowhere. Anyone may register a client with any redirect URI,
+// so a faulty request on purpose would otherwise make a link to the
+// install's own endpoint send a browser to any site, before anyone signed
+// in (RFC 9700, 4.11.2; OAuth 2.1, 7.12.2). Only the person's step, after
+// sign-in, sends the browser back to the client. The faults:
+// invalid_request for an unknown client_id, a redirect URI that is not the
+// client's, none when the client registered more than one, a missing or
+// malformed parameter, a parameter sent twice, no challenge, or a method
+// other than S256; unsupported_response_type; invalid_scope for a scope that
+// NortFox does not have; invalid_target for another resource.
 //
 // A good request is stored for 10 minutes as a request token's hash (nfq_),
 // bound to a new login cookie (nfl_, auth/cookies.ts), and the browser goes
@@ -31,7 +39,7 @@ import { newToken, tokenHash } from "../../auth/tokens.ts";
 import { commit, rollBack, type Database } from "../../db/database.ts";
 import { resourceOf } from "./metadata.ts";
 import { isChallenge } from "./pkce.ts";
-import { LIFETIMES, isClientId, isState, oauthError, redirect, scopesOf, withParams, type OAuthAnswer, type Params } from "./protocol.ts";
+import { LIFETIMES, isClientId, isRedirectUri, isState, oauthError, redirect, redirectUriMatches, scopesOf, type OAuthAnswer, type Params } from "./protocol.ts";
 
 /** What the authorization endpoint needs: the database, the server's clock, and the issuer, the install's public origin. */
 export interface AuthorizeDeps {
@@ -40,11 +48,11 @@ export interface AuthorizeDeps {
   readonly issuer: string;
 }
 
-/** The parameters whose faults the endpoint answers itself, since it cannot yet trust where to send the browser. */
+/** The parameters that name the client and where its browser goes back. */
 const OWN = ["client_id", "redirect_uri"] as const;
 
-/** The parameters whose faults go back to the client. */
-const SENT_BACK = ["response_type", "code_challenge", "code_challenge_method", "scope", "state", "resource"] as const;
+/** The other parameters of a request. */
+const OTHERS = ["response_type", "code_challenge", "code_challenge_method", "scope", "state", "resource"] as const;
 
 /** A request as the endpoint stores it. */
 interface AuthorizationRequest {
@@ -54,16 +62,10 @@ interface AuthorizationRequest {
   readonly resource: string | undefined;
 }
 
-/** A fault that goes back to the client: its error code and its description. */
-interface Fault {
-  readonly error: string;
-  readonly description: string;
-}
-
-type Checked = { readonly ok: true; readonly request: AuthorizationRequest } | { readonly ok: false; readonly fault: Fault };
+type Checked = { readonly ok: true; readonly request: AuthorizationRequest } | { readonly ok: false; readonly fault: OAuthAnswer };
 
 function fault(error: string, description: string): Checked {
-  return { ok: false, fault: { error, description } };
+  return { ok: false, fault: oauthError(error, description) };
 }
 
 /** The answer to a client that the endpoint does not know. */
@@ -71,9 +73,9 @@ function unknownClient(): OAuthAnswer {
   return oauthError("invalid_request", "client_id names no registered client.");
 }
 
-/** The request's parameters past the client and its redirect URI, or the fault that goes back. */
+/** The request's parameters past the client and its redirect URI, or the answer to its fault. */
 function requestOf(params: Params, issuer: string): Checked {
-  const repeated = params.repeated(SENT_BACK);
+  const repeated = params.repeated(OTHERS);
   if (repeated !== undefined) {
     return fault("invalid_request", `${repeated} is given more than once.`);
   }
@@ -132,22 +134,12 @@ export async function authorize(deps: AuthorizeDeps, params: Params): Promise<OA
     if (redirectUri === undefined) {
       return rollBack(oauthError("invalid_request", "redirect_uri is required, since the client registered more than one."));
     }
-    if (!client.redirect_uris.includes(redirectUri)) {
+    if (!isRedirectUri(redirectUri) || !client.redirect_uris.some((registered) => redirectUriMatches(registered, redirectUri))) {
       return rollBack(oauthError("invalid_request", "redirect_uri is not one of the redirect URIs that the client registered."));
     }
     const checked = requestOf(params, deps.issuer);
     if (!checked.ok) {
-      const state = params.get("state");
-      return rollBack(
-        redirect(
-          withParams(redirectUri, {
-            error: checked.fault.error,
-            error_description: checked.fault.description,
-            ...(state === undefined ? {} : { state }),
-            iss: deps.issuer,
-          }),
-        ),
-      );
+      return rollBack(checked.fault);
     }
     const { scopes, challenge, state, resource } = checked.request;
     const request = newToken("oauthRequest");

@@ -7,8 +7,9 @@
 //   tool results and what the reporter received. It fails on any token of
 //   NortFox's (nf, a letter, an underscore and 43 characters) that the test
 //   did not expect there. A login challenge in the answer of
-//   loginWithPassword is expected; a session's token never is, since it comes
-//   only in a cookie.
+//   loginWithPassword is expected, and an MCP login's code and tokens in the
+//   answer that issues each (test/oauth.ts), in that answer only; a
+//   session's token never is, since it comes only in a cookie.
 // - expectNoSecretsAtRest reads, as the cluster's superuser, every column of
 //   every table in ledger, audit and access, as text. It fails on any token,
 //   and on any password, TOTP secret or code that the test used, in clear.
@@ -53,7 +54,7 @@ export function expectNoTokens(values: readonly unknown[], expected: readonly st
 }
 
 /** A body as JSON, or undefined when it is none, such as the empty body of a 204. */
-function parsedBody(body: string): unknown {
+export function parsedBody(body: string): unknown {
   try {
     return JSON.parse(body) as unknown;
   } catch {
@@ -75,16 +76,15 @@ function isChallengeAnswer(body: string): boolean {
 
 /**
  * Fails on any token in the answers' bodies but the challenge in the answer
- * of loginWithPassword that gives it, and the tokens in `expected`, such as
- * the code and the tokens that the MCP login's answers give; and on any
- * token at all in what the reporter received. So a challenge that comes back
- * in a problem or a report fails too.
+ * of loginWithPassword that gives it, and the tokens of an answer that
+ * `issuing` takes as one that gives them, such as the MCP login's token
+ * answer (test/oauth.ts); and on any token at all in what the reporter
+ * received. Each is let through only in the answer that gives it, so a
+ * challenge or a token that comes back in a later answer, a problem or a
+ * report fails too.
  */
-export function expectNoTokensButChallenges(bodies: readonly string[], reports: readonly unknown[], expected: readonly string[] = []): void {
-  expectNoTokens(
-    bodies.filter((body) => !isChallengeAnswer(body)),
-    expected,
-  );
+export function expectNoTokensButChallenges(bodies: readonly string[], reports: readonly unknown[], issuing: (body: string) => boolean = () => false): void {
+  expectNoTokens(bodies.filter((body) => !isChallengeAnswer(body) && !issuing(body)));
   expectNoTokens(reports);
 }
 

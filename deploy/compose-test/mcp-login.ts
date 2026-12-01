@@ -7,8 +7,9 @@
 //
 // 1. Each well-known path of the OAuth discovery answers the server's JSON
 //    through Caddy, never the web app's page, and so do the API's other
-//    paths. A path that is not the server's answers the page. Every answer
-//    carries the five browser headers.
+//    paths. A path that is not the server's answers the page, the server's
+//    paths in other letters or with escaped parts too. Every answer carries
+//    the five browser headers, Caddy's own 405 too.
 // 2. A person completes the setup link that run.sh made, logs in with the
 //    password and a TOTP code of the secret that the setup gave, and makes a
 //    company, through the client.
@@ -235,14 +236,28 @@ async function serverPathsAndThePage(): Promise<void> {
   }
   passed("the API, its description and MCP answer from the server through Caddy, with the five headers.");
 
-  for (const path of ["/", "/oauth/authorize?request=made-up", "/invitations/made-up", "/v1x", "/mcp/more", "/.well-known/security.txt"]) {
+  // The server's paths in other letters, with doubled or escaped slashes,
+  // and with an escaped letter are other paths: they get the page too. The
+  // paths with a dot segment are run.sh's, since fetch resolves them.
+  const others = ["/", "/oauth/authorize?request=made-up", "/invitations/made-up", "/v1x", "/mcp/more", "/.well-known/security.txt"];
+  const variants = ["/V1/health", "/V1", "/MCP", "/Mcp", "/OPENAPI.JSON", "/.WELL-KNOWN/openid-configuration", "/.well-known/OPENID-CONFIGURATION"];
+  for (const path of [...others, ...variants, "//v1/health", "/%2fv1/health", "/v1%2fhealth", "/%6Dcp"]) {
     const answer = await fetch(`${ORIGIN}${path}`);
     const page = await answer.text();
     check(answer.status === 200 && mediaTypeOf(answer) === "text/html", `${path} answers ${String(answer.status)} ${mediaTypeOf(answer)}, not the web app's page.`);
     check(page.includes("<title>NortFox</title>"), `${path} answers a page that is not the web app's.`);
     expectBrowserHeaders(answer, path);
   }
-  passed("every other path answers the web app's page, with the five headers.");
+  passed("every other path answers the web app's page, with the five headers: the server's paths in other letters and with escaped parts too.");
+
+  // An error that Caddy writes itself carries the headers too.
+  for (const method of ["POST", "DELETE"]) {
+    const answer = await fetch(`${ORIGIN}/`, { method });
+    await answer.body?.cancel();
+    check(answer.status === 405, `${method} / answers ${String(answer.status)}, not Caddy's 405.`);
+    expectBrowserHeaders(answer, `${method} /`);
+  }
+  passed("Caddy's own 405 carries the five headers.");
 }
 
 /** 2. The first person, a login with password and TOTP, and a company, in the browser. */

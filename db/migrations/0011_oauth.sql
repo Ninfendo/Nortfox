@@ -180,8 +180,10 @@ CREATE INDEX consents_person ON access.consents (consent_company_id, identity_id
 --   new consents of one client take turns; then it revokes the person's live
 --   consent for the same client in the same company, at its own time, and
 --   gives the client its first consent's time when it has none;
--- - a consent is revoked once: revoked_at, which the server gives, is set
---   once and never changes or clears again, and the database stamps who
+-- - a consent is revoked once: revoked_at, which the statement that revokes
+--   it gives (the server's clock for revokeConsent, the database's for a
+--   removal, a leave or a disconnect), is set once and never changes or
+--   clears again, and the database stamps who
 --   revoked it, the transaction's actor, and refuses one that is given;
 -- - nothing else of a consent ever changes.
 -- A refusal of a given or changed field is immutable_field, with the field.
@@ -387,9 +389,30 @@ BEGIN ATOMIC
   RETURNING id;
 END;
 
+-- Whether a redirect URI that a request asks for is a registered one: the
+-- same, character for character, or for a loopback redirect URI, http to
+-- 127.0.0.1, [::1] or localhost, the same but for the port, which may be any
+-- or none (RFC 8252, 7.3; OAuth 2.1): a native client listens on a port that
+-- its system gives it. The server holds the same rule
+-- (apps/server/src/modules/oauth/protocol.ts). No role but the owner may run
+-- it; access.open_oauth_request calls it.
+CREATE FUNCTION access.oauth_redirect_uri_matches(registered text, asked text) RETURNS boolean
+LANGUAGE sql IMMUTABLE
+SET search_path = pg_catalog, pg_temp
+BEGIN ATOMIC
+  SELECT oauth_redirect_uri_matches.registered = oauth_redirect_uri_matches.asked
+    OR (
+      oauth_redirect_uri_matches.registered ~ '^http://(127\.0\.0\.1|\[::1\]|localhost)(:[0-9]{1,5})?([/?]|$)'
+      AND oauth_redirect_uri_matches.asked ~ '^http://(127\.0\.0\.1|\[::1\]|localhost)(:[0-9]{1,5})?([/?]|$)'
+      AND regexp_replace(oauth_redirect_uri_matches.registered, '^(http://(127\.0\.0\.1|\[::1\]|localhost))(:[0-9]{1,5})?', '\1')
+        = regexp_replace(oauth_redirect_uri_matches.asked, '^(http://(127\.0\.0\.1|\[::1\]|localhost))(:[0-9]{1,5})?', '\1')
+    );
+END;
+
 -- Opens a request of a client for one of the client's redirect URIs, and
 -- gives its id; NULL for a client that does not exist, or a redirect URI
--- that is not exactly one of the client's.
+-- that is not one of the client's (access.oauth_redirect_uri_matches). The
+-- request keeps the redirect URI it asked for, port and all.
 CREATE FUNCTION access.open_oauth_request(
   token_hash bytea, oauth_client uuid, redirect_uri text, scopes text[], code_challenge text, state text, resource text,
   binding_hash bytea, at timestamptz, expires_at timestamptz
@@ -401,7 +424,8 @@ BEGIN ATOMIC
   SELECT open_oauth_request.token_hash, c.id, open_oauth_request.redirect_uri, open_oauth_request.scopes, open_oauth_request.code_challenge,
     open_oauth_request.state, open_oauth_request.resource, open_oauth_request.binding_hash, open_oauth_request.at, open_oauth_request.expires_at
   FROM access.oauth_clients AS c
-  WHERE c.id = open_oauth_request.oauth_client AND open_oauth_request.redirect_uri = ANY (c.redirect_uris)
+  WHERE c.id = open_oauth_request.oauth_client
+    AND EXISTS (SELECT FROM unnest(c.redirect_uris) AS u (uri) WHERE access.oauth_redirect_uri_matches(u.uri, open_oauth_request.redirect_uri))
   RETURNING id;
 END;
 
@@ -418,17 +442,17 @@ BEGIN ATOMIC
     AND r.used_at IS NULL AND r.expires_at > oauth_request_by_token.at;
 END;
 
--- The name of the client of a live request, by the hash of the login cookie
--- it is bound to alone: not used, before its end, with its client. A
--- sign-in in that browser takes place at the request's authorization step,
--- and names the client as its application (plan 2.10). Nothing for any
--- other cookie.
+-- The client of a live request, its public id and its name, by the hash of
+-- the login cookie it is bound to alone: not used, before its end, with its
+-- client. A sign-in in that browser takes place at the request's
+-- authorization step, and names the client as its application (plan 2.10).
+-- Nothing for any other cookie.
 CREATE FUNCTION access.oauth_client_of_binding(binding_hash bytea, at timestamptz)
-RETURNS TABLE (client_name text)
+RETURNS TABLE (client_id text, client_name text)
 LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 BEGIN ATOMIC
-  SELECT c.client_name
+  SELECT c.client_id, c.client_name
   FROM access.oauth_requests AS r JOIN access.oauth_clients AS c ON c.id = r.oauth_client_id
   WHERE r.binding_hash = oauth_client_of_binding.binding_hash AND r.used_at IS NULL AND r.expires_at > oauth_client_of_binding.at;
 END;
@@ -481,10 +505,24 @@ BEGIN ATOMIC
   RETURNING id;
 END;
 
+-- The turn of a grant family. Each use of a family takes it first and holds
+-- it until its transaction ends: a redemption of a code or a refresh token,
+-- and a client's revocation of a refresh token. It is an advisory lock on
+-- the hash of the family's id (its code's id), in a class of keys of its
+-- own, as the company's turn is (ledger.take_turn, 0002). The lock of one
+-- token's row is not enough: a reuse or a revocation that ran while a
+-- refresh of another token of the family had not committed would not see
+-- the tokens that refresh made, and they would stay live. With the turn,
+-- the reuse waits for that refresh's commit, and its updates, new
+-- statements at READ COMMITTED, then see and revoke them. A redemption that
+-- comes after it waits too, and finds its token revoked. Two families whose
+-- ids hash alike share a turn, which costs only a wait.
+
 -- Redeems a code, as the token endpoint does with authorization_code. The
 -- code must have been issued to the client of `client_id`, for the redirect
 -- URI and the challenge given (the server gives BASE64URL(SHA256) of the
--- verifier). It locks the code's row and reads it after the lock. A live
+-- verifier). It takes the turn of the code's grant family first (below),
+-- then locks the code's row and reads it after the lock. A live
 -- code of a live consent is used, and gives an access token, and a refresh
 -- token when the client registered the refresh grant, in the code's family,
 -- with the consent's scopes: the outcome issued. A used one revokes every
@@ -494,26 +532,37 @@ END;
 -- of them changes the code. Of two redemptions at once, the second waits for
 -- the first's commit, finds the code used, and revokes what the first got.
 -- So it runs at READ COMMITTED only (read_committed_only): each statement
--- then reads what is committed.
+-- then reads what is committed. An outcome names the consent's person,
+-- company and membership: the server keeps issued tokens only while the one
+-- membership function gives that membership, and rolls back otherwise.
 CREATE FUNCTION access.redeem_oauth_code(
   token_hash bytea, client_id text, redirect_uri text, code_challenge text, access_hash bytea, refresh_hash bytea,
   at timestamptz, access_expires_at timestamptz, refresh_expires_at timestamptz
-) RETURNS TABLE (outcome text, identity_id uuid, scopes text[], access_token_id uuid, refresh_token_id uuid)
+) RETURNS TABLE (
+  outcome text, identity_id uuid, consent_company_id uuid, membership_id uuid, scopes text[], access_token_id uuid, refresh_token_id uuid
+)
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $redeem$
 DECLARE
+  family uuid;
   code record;
   made_access uuid;
   made_refresh uuid;
 BEGIN
   PERFORM ledger.assert_read_committed();
-  SELECT c.id, c.used_at, c.expires_at, k.id AS consent, k.revoked_at AS consent_revoked_at, k.identity_id AS person, k.scopes AS granted, l.grant_types AS grants
+  SELECT c.id INTO family FROM access.oauth_codes AS c WHERE c.token_hash = redeem_oauth_code.token_hash;
+  IF NOT FOUND THEN
+    RETURN;
+  END IF;
+  PERFORM pg_advisory_xact_lock(4646213, hashtext(family::text));
+  SELECT c.id, c.used_at, c.expires_at, k.id AS consent, k.revoked_at AS consent_revoked_at, k.identity_id AS person,
+    k.consent_company_id AS company, k.membership_id AS membership, k.scopes AS granted, l.grant_types AS grants
   INTO code
   FROM access.oauth_codes AS c
   JOIN access.consents AS k ON k.id = c.consent_id
   JOIN access.oauth_clients AS l ON l.id = k.oauth_client_id
-  WHERE c.token_hash = redeem_oauth_code.token_hash AND l.client_id = redeem_oauth_code.client_id
+  WHERE c.id = family AND l.client_id = redeem_oauth_code.client_id
     AND c.redirect_uri = redeem_oauth_code.redirect_uri AND c.code_challenge = redeem_oauth_code.code_challenge
   FOR NO KEY UPDATE OF c;
   IF NOT FOUND THEN
@@ -524,7 +573,7 @@ BEGIN
     WHERE t.family_id = code.id AND t.revoked_at IS NULL AND t.expires_at > redeem_oauth_code.at;
     UPDATE access.oauth_refresh_tokens AS t SET revoked_at = redeem_oauth_code.at
     WHERE t.family_id = code.id AND t.used_at IS NULL AND t.revoked_at IS NULL AND t.expires_at > redeem_oauth_code.at;
-    RETURN QUERY SELECT 'reused'::text, code.person, code.granted, NULL::uuid, NULL::uuid;
+    RETURN QUERY SELECT 'reused'::text, code.person, code.company, code.membership, code.granted, NULL::uuid, NULL::uuid;
     RETURN;
   END IF;
   IF code.expires_at <= redeem_oauth_code.at OR code.consent_revoked_at IS NOT NULL THEN
@@ -539,13 +588,14 @@ BEGIN
     VALUES (redeem_oauth_code.refresh_hash, code.consent, code.id, code.granted, redeem_oauth_code.at, redeem_oauth_code.refresh_expires_at)
     RETURNING id INTO made_refresh;
   END IF;
-  RETURN QUERY SELECT 'issued'::text, code.person, code.granted, made_access, made_refresh;
+  RETURN QUERY SELECT 'issued'::text, code.person, code.company, code.membership, code.granted, made_access, made_refresh;
 END
 $redeem$;
 
 -- Redeems a refresh token, as the token endpoint does with refresh_token.
--- The token must have been issued to the client of `client_id`. It locks
--- the token's row and reads it after the lock. A live token of a live
+-- The token must have been issued to the client of `client_id`. It takes
+-- the turn of the token's grant family first (below), then locks the
+-- token's row and reads it after the lock. A live token of a live
 -- consent is used, and gives a new access token and a new refresh token of
 -- the same family, with the scopes asked, which must be within the token's,
 -- or the token's own when none are asked: the outcome issued. Scopes asked
@@ -556,27 +606,37 @@ $redeem$;
 -- is revoked, and none of them changes the token. Of two redemptions at
 -- once, the second waits for the first's commit, finds the token used, and
 -- revokes the family, with what the first got. So it runs at READ COMMITTED
--- only (read_committed_only).
+-- only (read_committed_only). An outcome names the consent's person, company
+-- and membership, as for a code.
 CREATE FUNCTION access.redeem_oauth_refresh_token(
   token_hash bytea, client_id text, wanted_scopes text[], access_hash bytea, refresh_hash bytea,
   at timestamptz, access_expires_at timestamptz, refresh_expires_at timestamptz
-) RETURNS TABLE (outcome text, identity_id uuid, scopes text[], access_token_id uuid, refresh_token_id uuid)
+) RETURNS TABLE (
+  outcome text, identity_id uuid, consent_company_id uuid, membership_id uuid, scopes text[], access_token_id uuid, refresh_token_id uuid
+)
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $redeem$
 DECLARE
+  family uuid;
   kept record;
   given text[];
   made_access uuid;
   made_refresh uuid;
 BEGIN
   PERFORM ledger.assert_read_committed();
-  SELECT t.id, t.family_id, t.used_at, t.revoked_at, t.expires_at, t.scopes AS held, k.id AS consent, k.revoked_at AS consent_revoked_at, k.identity_id AS person
+  SELECT t.family_id INTO family FROM access.oauth_refresh_tokens AS t WHERE t.token_hash = redeem_oauth_refresh_token.token_hash;
+  IF NOT FOUND THEN
+    RETURN;
+  END IF;
+  PERFORM pg_advisory_xact_lock(4646213, hashtext(family::text));
+  SELECT t.id, t.family_id, t.used_at, t.revoked_at, t.expires_at, t.scopes AS held, k.id AS consent, k.revoked_at AS consent_revoked_at, k.identity_id AS person,
+    k.consent_company_id AS company, k.membership_id AS membership
   INTO kept
   FROM access.oauth_refresh_tokens AS t
   JOIN access.consents AS k ON k.id = t.consent_id
   JOIN access.oauth_clients AS l ON l.id = k.oauth_client_id
-  WHERE t.token_hash = redeem_oauth_refresh_token.token_hash AND l.client_id = redeem_oauth_refresh_token.client_id
+  WHERE t.token_hash = redeem_oauth_refresh_token.token_hash AND t.family_id = family AND l.client_id = redeem_oauth_refresh_token.client_id
   FOR NO KEY UPDATE OF t;
   IF NOT FOUND THEN
     RETURN;
@@ -586,7 +646,7 @@ BEGIN
     WHERE a.family_id = kept.family_id AND a.revoked_at IS NULL AND a.expires_at > redeem_oauth_refresh_token.at;
     UPDATE access.oauth_refresh_tokens AS r SET revoked_at = redeem_oauth_refresh_token.at
     WHERE r.family_id = kept.family_id AND r.used_at IS NULL AND r.revoked_at IS NULL AND r.expires_at > redeem_oauth_refresh_token.at;
-    RETURN QUERY SELECT 'reused'::text, kept.person, kept.held, NULL::uuid, NULL::uuid;
+    RETURN QUERY SELECT 'reused'::text, kept.person, kept.company, kept.membership, kept.held, NULL::uuid, NULL::uuid;
     RETURN;
   END IF;
   IF kept.expires_at <= redeem_oauth_refresh_token.at OR kept.consent_revoked_at IS NOT NULL THEN
@@ -594,7 +654,7 @@ BEGIN
   END IF;
   given := COALESCE(redeem_oauth_refresh_token.wanted_scopes, kept.held);
   IF NOT (kept.held @> given) THEN
-    RETURN QUERY SELECT 'invalid-scope'::text, kept.person, kept.held, NULL::uuid, NULL::uuid;
+    RETURN QUERY SELECT 'invalid-scope'::text, kept.person, kept.company, kept.membership, kept.held, NULL::uuid, NULL::uuid;
     RETURN;
   END IF;
   UPDATE access.oauth_refresh_tokens AS r SET used_at = redeem_oauth_refresh_token.at WHERE r.id = kept.id;
@@ -604,13 +664,15 @@ BEGIN
   INSERT INTO access.oauth_refresh_tokens (token_hash, consent_id, family_id, scopes, created_at, expires_at)
   VALUES (redeem_oauth_refresh_token.refresh_hash, kept.consent, kept.family_id, given, redeem_oauth_refresh_token.at, redeem_oauth_refresh_token.refresh_expires_at)
   RETURNING id INTO made_refresh;
-  RETURN QUERY SELECT 'issued'::text, kept.person, given, made_access, made_refresh;
+  RETURN QUERY SELECT 'issued'::text, kept.person, kept.company, kept.membership, given, made_access, made_refresh;
 END
 $redeem$;
 
 -- A client's revocation of one of its tokens (RFC 7009), by its hash, for
 -- the client of `client_id`. An access token is revoked; a refresh token
--- revokes its whole family, every live refresh and access token of it. It
+-- revokes its whole family, every live refresh and access token of it,
+-- after it took the family's turn (below), so it also revokes what a
+-- redemption of the family that was in flight made. It
 -- gives the kind, access or refresh, how many live tokens it revoked, and
 -- what the entry in the behandlingshistorik needs: the consent, its person,
 -- company and membership, and the client. Nothing for an unknown token or
@@ -649,6 +711,7 @@ BEGIN
     IF NOT FOUND THEN
       RETURN;
     END IF;
+    PERFORM pg_advisory_xact_lock(4646213, hashtext(found_token.family_id::text));
     UPDATE access.oauth_refresh_tokens AS t SET revoked_at = revoke_oauth_token.at
     WHERE t.family_id = found_token.family_id AND t.used_at IS NULL AND t.revoked_at IS NULL AND t.expires_at > revoke_oauth_token.at;
     GET DIAGNOSTICS changed = ROW_COUNT;

@@ -43,6 +43,7 @@ import type { SignInMethod } from "../../api/context.ts";
 import { handleNone, ok, refused, tooManyAttempts, type Answer, type NoneCall } from "../../api/operation.ts";
 import { newToken, tokenHash } from "../../auth/tokens.ts";
 import { commit, rollBack, type Ending, type Queryable } from "../../db/database.ts";
+import type { SignInApplication } from "../audit/entries.ts";
 import { addAccountEvent, addFailedSignIn, asPerson, signInApplication, signInDetails, type AccountEvent } from "./account-events.ts";
 import { readIdentifier, unknownSubject } from "./identifier.ts";
 import { PASSWORD_CAP, PASSWORD_WINDOW_MS, clearAttempts, countFailure, giveBackFailure, lockAttempts, passwordLockEnd, passwordWait, type AttemptCounter } from "./limits.ts";
@@ -88,7 +89,7 @@ async function findLogin(tx: Queryable, identifier: string): Promise<Found> {
 type Opened = { readonly session: string } | { readonly challenge: string } | undefined;
 
 /** The attempt, counted and free to run, with the application it signs in to; or the seconds it must wait. */
-type Claim = { readonly login: Login | undefined; readonly subject: string; readonly counted: AttemptCounter; readonly application: string } | { readonly wait: number };
+type Claim = { readonly login: Login | undefined; readonly subject: string; readonly counted: AttemptCounter; readonly application: SignInApplication } | { readonly wait: number };
 
 /** Checks the password. When the wrapper cannot check it, the attempt gives its count back, and the error goes on. */
 async function checkPassword(call: NoneCall, password: string, login: Login | undefined, subject: string): Promise<boolean> {

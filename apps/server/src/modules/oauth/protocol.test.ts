@@ -7,7 +7,7 @@
 
 import { SCOPES } from "@nortfox/contract";
 import { describe, expect, it } from "vitest";
-import { LIFETIMES, Params, isClientId, isRedirectUri, isState, newClientId, scopesOf, withParams } from "./protocol.ts";
+import { LIFETIMES, Params, isClientId, isRedirectUri, isState, newClientId, redirectUriMatches, scopesOf, withParams } from "./protocol.ts";
 
 describe("Params", () => {
   const params = new Params(new URLSearchParams("a=1&b=&c=2&c=3&d=&d=4&e=&e="));
@@ -75,6 +75,37 @@ describe("a redirect URI", () => {
     `https://klient.example/${"a".repeat(1978)}`,
   ])("is never %s", (uri) => {
     expect(isRedirectUri(uri)).toBe(false);
+  });
+});
+
+// RFC 8252 7.3 and OAuth 2.1: a loopback redirect URI matches with any port,
+// or none; every other part, and every other URI, character for character.
+describe("redirectUriMatches", () => {
+  it.each([
+    ["https://klient.example/callback", "https://klient.example/callback"],
+    ["http://127.0.0.1:33418/callback", "http://127.0.0.1:50123/callback"],
+    ["http://127.0.0.1:33418/callback", "http://127.0.0.1/callback"],
+    ["http://127.0.0.1/callback", "http://127.0.0.1:1/callback"],
+    ["http://[::1]:8080/cb?app=x", "http://[::1]/cb?app=x"],
+    ["http://localhost", "http://localhost:4711"],
+    ["http://localhost/", "http://localhost:4711/"],
+  ])("takes %s for %s", (registered, asked) => {
+    expect(redirectUriMatches(registered, asked)).toBe(true);
+  });
+
+  it.each([
+    ["https://klient.example/callback", "https://klient.example:443/callback"],
+    ["https://klient.example/callback", "https://klient.example:8443/callback"],
+    ["http://127.0.0.1:33418/callback", "http://localhost:33418/callback"],
+    ["http://127.0.0.1:33418/callback", "https://127.0.0.1:33418/callback"],
+    ["http://127.0.0.1:33418/callback", "http://127.0.0.1:33418/callback/"],
+    ["http://127.0.0.1:33418/callback", "http://127.0.0.1:50123/callback?x=1"],
+    ["http://127.0.0.1:33418/callback", "http://127.0.0.1:/callback"],
+    ["http://127.0.0.1:33418/callback", "http://127.0.0.1:123456/callback"],
+    ["http://127.0.0.1:33418/callback", "http://127.0.0.1.example:33418/callback"],
+    ["http://localhost", "http://localhost.example"],
+  ])("refuses %s for %s", (registered, asked) => {
+    expect(redirectUriMatches(registered, asked)).toBe(false);
   });
 });
 

@@ -7,10 +7,11 @@
 // code_verifier. A code sent with another client's client_id gets
 // invalid_grant too (plan 2.12), and changes nothing. The registration takes
 // public clients only, with redirect URIs over https, or over http to the
-// host's own loopback address (RFC 8252). The authorization endpoint sends
-// back to the client only once it knows the client and its redirect URI;
-// before that it answers 400 itself. Each redirect names the issuer
-// (RFC 9207). A good request goes to the web app's page, bound to a new
+// host's own loopback address (RFC 8252), where any port is taken at the
+// request (7.3). The authorization endpoint never sends a browser back to a
+// client before a person has signed in at the step: anyone may register a
+// redirect URI, so it answers each fault of a request with 400 itself (RFC
+// 9700, 4.11.2). A good request goes to the web app's page, bound to a new
 // login cookie. The approval of a request is the database's here, as the
 // approve step will make it (part 5, step 3). The tests move the server's
 // clock forwards only. Every client, name and address is made up.
@@ -30,8 +31,8 @@ import {
   authorizeOverHttp,
   challengeOf,
   exchangeCode,
+  expectNoTokensButIssued,
   getAuthorize,
-  issuedTokens,
   liveAccessToken,
   logInOverHttp,
   oauthErrorOf,
@@ -72,14 +73,6 @@ interface StoredRequest {
   readonly created_at: Date;
   readonly expires_at: Date;
   readonly used_at: Date | null;
-}
-
-/** The pieces of a redirect back to the client, read from its Location. */
-function redirectOf(response: Response): { readonly base: string; readonly params: Record<string, string> } {
-  expect(response.status).toBe(303);
-  const location = response.headers.get("location") ?? "";
-  const url = new URL(location);
-  return { base: `${url.origin}${url.pathname}`, params: Object.fromEntries(url.searchParams) };
 }
 
 describe("the MCP client's registration and its code", () => {
@@ -343,9 +336,16 @@ describe("the MCP client's registration and its code", () => {
       ["no client_id", { client_id: "" }],
       ["an unknown client_id", { client_id: "nfk_AAAAAAAAAAAAAAAAAAAAAA" }],
       ["a client_id that is not one", { client_id: "Testklienten" }],
-      ["a redirect URI that is not the client's", { redirect_uri: "http://127.0.0.1:33419/callback" }],
+      ["a redirect URI that is not the client's", { redirect_uri: "http://127.0.0.1:33418/other" }],
       ["a redirect URI that only begins as the client's", { redirect_uri: `${REDIRECT_URI}/more` }],
       ["a redirect URI in other letters", { redirect_uri: REDIRECT_URI.toUpperCase() }],
+      ["the client's loopback redirect URI on another host", { redirect_uri: "http://localhost:33418/callback" }],
+      ["the client's loopback redirect URI over https", { redirect_uri: "https://127.0.0.1:33418/callback" }],
+      ["the client's loopback redirect URI with a query", { redirect_uri: "http://127.0.0.1:50123/callback?x=1" }],
+      ["the client's loopback redirect URI with an empty port", { redirect_uri: "http://127.0.0.1:/callback" }],
+      ["the client's loopback redirect URI with a port of six digits", { redirect_uri: "http://127.0.0.1:123456/callback" }],
+      ["the client's loopback redirect URI with a port past 65535", { redirect_uri: "http://127.0.0.1:99999/callback" }],
+      ["the client's loopback redirect URI on a host that begins as the loopback address", { redirect_uri: "http://127.0.0.1.example:33418/callback" }],
     ])("answers %s with 400 itself, and sends nobody back", async (_name, extra) => {
       const before = await requestCount();
       const response = await getAuthorize(server, authorizationQuery(clientId, someVerifier(), extra));
@@ -392,40 +392,67 @@ describe("the MCP client's registration and its code", () => {
       ["a state of 1001 characters", { state: "s".repeat(1001) }, "invalid_request"],
       ["a state with a line feed", { state: "made-up\nstate" }, "invalid_request"],
       ["a state outside ASCII", { state: "tillstånd" }, "invalid_request"],
-    ])("sends the browser back to the client for %s, with %s, the state and the issuer, and stores nothing", async (_name, extra, error) => {
+    ])("answers %s with 400 and its error itself, sends nobody back, and stores nothing", async (_name, extra, error) => {
       const before = await requestCount();
       const response = await getAuthorize(server, authorizationQuery(clientId, someVerifier(), extra));
-      const { base, params } = redirectOf(response);
-      expect(base).toBe(REDIRECT_URI);
-      expect(params).toEqual({
-        error,
-        error_description: expect.any(String) as unknown,
-        state: "state" in extra ? extra.state : "made-up-state",
-        iss: TEST_ORIGIN,
-      });
+      expect(response.headers.get("location")).toBeNull();
       expect(response.headers.get("set-cookie")).toBeNull();
       expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(await oauthErrorOf(response)).toEqual({ error, error_description: expect.any(String) as unknown });
       expect(await requestCount()).toBe(before);
     });
 
-    it("refuses a parameter given twice, and sends the browser back with invalid_request", async () => {
+    it("refuses a parameter given twice with 400 invalid_request itself", async () => {
       for (const name of ["response_type", "code_challenge", "code_challenge_method", "scope", "state", "resource"]) {
         const query = authorizationQuery(clientId, someVerifier());
         const response = await getAuthorize(server, `${query}&${name}=${encodeURIComponent(new URLSearchParams(query).get(name) ?? "")}`);
-        expect(redirectOf(response).params, name).toMatchObject({ error: "invalid_request", iss: TEST_ORIGIN });
+        expect(response.headers.get("location"), name).toBeNull();
+        expect(await oauthErrorOf(response), name).toMatchObject({ error: "invalid_request" });
       }
     });
 
-    it("gives no state back when it got none", async () => {
-      const response = await getAuthorize(server, authorizationQuery(clientId, someVerifier(), { state: "", code_challenge: "" }));
-      expect(redirectOf(response).params).toEqual({ error: "invalid_request", error_description: expect.any(String) as unknown, iss: TEST_ORIGIN });
+    // RFC 9700 4.11.2: anyone may register a client with any https redirect
+    // URI, and a faulty request on purpose would make the install's own link
+    // send a browser there. So nothing goes back before a person signed in.
+    it("never sends a browser to a redirect URI that anyone registered before a person signed in at the step, for any fault", async () => {
+      const landing = "https://klient.example/landing";
+      const stranger = await registerOverHttp(server, { redirect_uris: [landing] });
+      for (const extra of [{ response_type: "x" }, { response_type: "" }, { scope: "allt" }, { code_challenge: "" }, { resource: "https://elsewhere.example/mcp" }]) {
+        for (const method of ["GET", "HEAD"]) {
+          const response = await server.send(`/v1/oauth/authorize?${authorizationQuery(stranger, someVerifier(), { redirect_uri: landing, ...extra })}`, { method });
+          expect(response.status, JSON.stringify(extra)).toBe(400);
+          expect(response.headers.get("location")).toBeNull();
+          expect(response.headers.get("set-cookie")).toBeNull();
+        }
+      }
     });
 
-    it("keeps the redirect URI's own query as it is, and adds its parameters after it", async () => {
+    it("keeps a redirect URI's own query as it is", async () => {
       const uri = "https://klient.example/callback?tenant=alfa/beta&x=a~b";
       const own = await registerOverHttp(server, { redirect_uris: [uri] });
-      const response = await getAuthorize(server, authorizationQuery(own, someVerifier(), { redirect_uri: uri, response_type: "token" }));
-      expect(response.headers.get("location")).toMatch(/^https:\/\/klient\.example\/callback\?tenant=alfa\/beta&x=a~b&error=unsupported_response_type&error_description=/);
+      const opened = await authorizeOverHttp(server, own, someVerifier(), { redirect_uri: uri });
+      expect((await storedRequest(opened.request))?.redirect_uri).toBe(uri);
+    });
+
+    // RFC 8252 7.3 and OAuth 2.1: a native client listens on a port that the
+    // system gives it, so a loopback redirect URI matches with any port. The
+    // request keeps the URI it asked for, port and all, and its code is bound
+    // to that URI.
+    it("takes the client's loopback redirect URI with another port, or none, and keeps the one asked", async () => {
+      const loopback = await registerOverHttp(server, { redirect_uris: [REDIRECT_URI, "http://localhost/cb", "http://[::1]:8080/cb?app=x"] });
+      for (const asked of ["http://127.0.0.1:50123/callback", "http://127.0.0.1/callback", "http://localhost:4711/cb", "http://[::1]/cb?app=x", "http://[::1]:65535/cb?app=x"]) {
+        const opened = await authorizeOverHttp(server, loopback, someVerifier(), { redirect_uri: asked });
+        expect((await storedRequest(opened.request))?.redirect_uri, asked).toBe(asked);
+      }
+    });
+
+    it("matches an https redirect URI exactly, port and all", async () => {
+      const remote = await registerOverHttp(server, { redirect_uris: ["https://klient.example/callback"] });
+      for (const asked of ["https://klient.example:8443/callback", "https://klient.example:443/callback"]) {
+        const response = await getAuthorize(server, authorizationQuery(remote, someVerifier(), { redirect_uri: asked }));
+        expect(response.headers.get("location"), asked).toBeNull();
+        expect(await oauthErrorOf(response), asked).toMatchObject({ error: "invalid_request" });
+      }
     });
 
     it("ignores a parameter it does not know", async () => {
@@ -545,6 +572,15 @@ describe("the MCP client's registration and its code", () => {
       expect((await exchangeCode(server, clientId, code, verifier)).status).toBe(200);
     });
 
+    it("binds a code to the loopback redirect URI with the port that its request asked for, and to no other port", async () => {
+      const asked = "http://127.0.0.1:50123/callback";
+      const { code, verifier } = await aCode(clientId, { redirect_uri: asked });
+      for (const uri of [REDIRECT_URI, "http://127.0.0.1/callback", ""]) {
+        expect(await oauthErrorOf(await exchangeCode(server, clientId, code, verifier, { redirect_uri: uri })), uri).toMatchObject({ error: "invalid_grant" });
+      }
+      expect((await exchangeCode(server, clientId, code, verifier, { redirect_uri: asked })).status).toBe(200);
+    });
+
     it("may leave out the redirect URI when the client has one, and must name it when the client has more", async () => {
       const left = await aCode();
       expect((await exchangeCode(server, clientId, left.code, left.verifier, { redirect_uri: "" })).status).toBe(200);
@@ -592,10 +628,15 @@ describe("the MCP client's registration and its code", () => {
       }
     });
 
-    it("refuses a client_id that names no client with 401 invalid_client, and one left out with invalid_request", async () => {
+    // RFC 6749 5.2 allows 401 only to name an HTTP scheme of the client's
+    // authentication, and a 401 must carry one (RFC 9110, 15.5.2). A public
+    // client authenticates with none, so the answer is 400.
+    it("refuses a client_id that names no client with 400 invalid_client and no challenge, and one left out with invalid_request", async () => {
       const { code, verifier } = await aCode();
       for (const id of ["nfk_AAAAAAAAAAAAAAAAAAAAAA", "Testklienten"]) {
-        expect(await oauthErrorOf(await exchangeCode(server, id, code, verifier), 401), id).toMatchObject({ error: "invalid_client" });
+        const answer = await exchangeCode(server, id, code, verifier);
+        expect(answer.headers.get("www-authenticate"), id).toBeNull();
+        expect(await oauthErrorOf(answer), id).toMatchObject({ error: "invalid_client" });
       }
       expect(await oauthErrorOf(await exchangeCode(server, clientId, code, verifier, { client_id: "" }))).toMatchObject({ error: "invalid_request" });
       expect((await exchangeCode(server, clientId, code, verifier)).status).toBe(200);
@@ -670,8 +711,7 @@ describe("the MCP client's registration and its code", () => {
   });
 
   it("leaves no token and no secret where it does not belong", async () => {
-    expectNoTokens(server.bodies, issuedTokens(server));
-    expectNoTokens(server.reports);
+    expectNoTokensButIssued(server);
     expect(server.reports).toEqual([]);
     await expectNoSecretsAtRest(db);
   });

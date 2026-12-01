@@ -261,11 +261,12 @@ describe("the behandlingshistorik of a failed sign-in", () => {
     const clientId = await registerOverHttp(server, { client_name: "Kodassistenten" });
     const request = await authorizeOverHttp(server, clientId, someVerifier());
     const browser = { ipAddress: ADDRESS, cookies: { login: request.binding } };
+    const client = { application: "mcp-client", clientId, clientName: "Kodassistenten" };
     // A wrong password in the browser of the request.
     expect((await passwordStep(server, person.email, "fel-lösenord-i-steget", browser)).status).toBe(422);
     const byPassword = await entriesOf(person);
     expect([...byPassword].sort((a, b) => a.company_id.localeCompare(b.company_id))).toEqual(
-      [alfa, beta].sort().map((company) => failed(company, person, { method: "password-email", application: "Kodassistenten", failuresInLastHour: 1 })),
+      [alfa, beta].sort().map((company) => failed(company, person, { method: "password-email", ...client, failuresInLastHour: 1 })),
     );
     // A wrong TOTP code there, past the minute of the first entries.
     server.clock.advance(MINUTE + SECOND);
@@ -274,16 +275,16 @@ describe("the behandlingshistorik of a failed sign-in", () => {
     const byCode = (await entriesOf(person)).slice(2);
     expect(byCode.map((entry) => entry.company_id).sort()).toEqual([alfa, beta].sort());
     for (const entry of byCode) {
-      expect(entry).toEqual(failed(entry.company_id, person, { method: "password-email", secondStep: "totp", application: "Kodassistenten", failuresInLastHour: 2 }));
+      expect(entry).toEqual(failed(entry.company_id, person, { method: "password-email", secondStep: "totp", ...client, failuresInLastHour: 2 }));
     }
     // Kontoaktivitet names the client for both.
     const account = await owner.query<{ details: Record<string, unknown> }>(
       "SELECT details FROM access.account_events WHERE identity_id = $1 AND kind = 'sign-in' ORDER BY at, id",
       [person.id],
     );
-    expect(account.rows.map((row) => [row.details["outcome"], row.details["application"]])).toEqual([
-      ["failed", "Kodassistenten"],
-      ["failed", "Kodassistenten"],
+    expect(account.rows.map((row) => [row.details["outcome"], row.details["application"], row.details["clientId"], row.details["clientName"]])).toEqual([
+      ["failed", "mcp-client", clientId, "Kodassistenten"],
+      ["failed", "mcp-client", clientId, "Kodassistenten"],
     ]);
     // A login cookie whose request has ended names no client: the application is the web app's.
     server.clock.advance(10 * MINUTE);

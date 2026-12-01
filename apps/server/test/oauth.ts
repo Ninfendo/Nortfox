@@ -17,7 +17,7 @@ import { newToken, tokenHash as hashOf } from "../src/auth/tokens.ts";
 import { inTransaction } from "./database.ts";
 import { anonymously, later, tokenHash } from "./identities.ts";
 import type { Actor } from "./ledger.ts";
-import { expectNoTokensButChallenges } from "./secrets.ts";
+import { expectNoTokensButChallenges, parsedBody, tokensIn } from "./secrets.ts";
 import { TEST_ORIGIN, sendAsBrowser, signInApps, writeAs, type SignInApp } from "./sign-in.ts";
 
 /** A loopback redirect URI, where a native MCP client listens (RFC 8252). */
@@ -517,31 +517,57 @@ function codeIn(redirectTo: unknown): string | undefined {
   return typeof redirectTo === "string" && URL.canParse(redirectTo) ? (new URL(redirectTo).searchParams.get("code") ?? undefined) : undefined;
 }
 
+const ACCESS_TOKEN = /^nfo_[A-Za-z0-9_-]{43}$/;
+const REFRESH_TOKEN = /^nfr_[A-Za-z0-9_-]{43}$/;
+const CODE = /^nfa_[A-Za-z0-9_-]{43}$/;
+
+/** The fields of the token endpoint's good answer, with and without a refresh token (RFC 6749, 5.1). */
+const TOKEN_ANSWER_FIELDS = ["access_token,expires_in,scope,token_type", "access_token,expires_in,refresh_token,scope,token_type"];
+
 /**
- * Every token of the token endpoint's good answers that `server` gave, and
- * every code of an approval's redirect back to the client: the only tokens
- * its answers may hold.
+ * Whether a body is exactly an answer that gives the MCP login's tokens: the
+ * token endpoint's good answer, with an access token, a refresh token when
+ * it has one, and no other token; or an approval's redirect back to the
+ * client, whose one token is its one code. Any other body, and one of those
+ * with a field more, another kind of token or a second token, is not.
  */
-export function issuedTokens(server: SignInApp): string[] {
-  return server.bodies.flatMap((body) => {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(body);
-    } catch {
-      return [];
+export function issuesTokens(body: string): boolean {
+  const parsed = parsedBody(body);
+  if (typeof parsed !== "object" || parsed === null) {
+    return false;
+  }
+  const answer = parsed as Readonly<Record<string, unknown>>;
+  const fields = Object.keys(answer).sort().join();
+  if (fields === "redirectTo") {
+    const { redirectTo } = answer;
+    if (typeof redirectTo !== "string" || !URL.canParse(redirectTo)) {
+      return false;
     }
-    const { access_token: access, refresh_token: refreshed, redirectTo } = (parsed ?? {}) as Partial<TokenAnswer> & { readonly redirectTo?: unknown };
-    return [access, refreshed, codeIn(redirectTo)].filter((token): token is string => typeof token === "string");
-  });
+    const url = new URL(redirectTo);
+    const codes = url.searchParams.getAll("code");
+    url.searchParams.delete("code");
+    return codes.length === 1 && CODE.test(codes[0] ?? "") && tokensIn(url.toString()).length === 0;
+  }
+  return (
+    TOKEN_ANSWER_FIELDS.includes(fields) &&
+    typeof answer["access_token"] === "string" &&
+    ACCESS_TOKEN.test(answer["access_token"]) &&
+    (answer["refresh_token"] === undefined || (typeof answer["refresh_token"] === "string" && REFRESH_TOKEN.test(answer["refresh_token"]))) &&
+    answer["token_type"] === "Bearer" &&
+    typeof answer["expires_in"] === "number" &&
+    typeof answer["scope"] === "string" &&
+    tokensIn(answer["scope"]).length === 0
+  );
 }
 
 /**
  * Fails on a token in an answer or a report of `server`, but a login
- * challenge where loginWithPassword gives it, and the codes and tokens that
- * the MCP login's answers give (issuedTokens).
+ * challenge where loginWithPassword gives it, and the code or the tokens of
+ * an answer of the MCP login that gives them (issuesTokens), each in that
+ * answer only. So a token that comes back in a later answer fails.
  */
-export function expectNoTokensButIssued(server: SignInApp): void {
-  expectNoTokensButChallenges(server.bodies, server.reports, issuedTokens(server));
+export function expectNoTokensButIssued(server: Pick<SignInApp, "bodies" | "reports">): void {
+  expectNoTokensButChallenges(server.bodies, server.reports, issuesTokens);
 }
 
 // The person's step of an authorization request over HTTP (issue 12, OAuth
@@ -670,7 +696,8 @@ export function mcpLogin(server: SignInApp, session: string, companyId: string, 
 /**
  * Fails on a token in an answer or a report of any sign-in app that the test
  * file made, but a login challenge where loginWithPassword gives it, and the
- * codes and tokens that the MCP login's answers give (issuedTokens).
+ * codes and tokens that the MCP login's answers give (issuesTokens), each in
+ * that answer only.
  */
 export function expectNoTokensButIssuedFromSignInApps(): void {
   expect(signInApps().length, "The test file made no sign-in app.").toBeGreaterThan(0);

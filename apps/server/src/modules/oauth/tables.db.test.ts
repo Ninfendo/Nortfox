@@ -54,6 +54,7 @@ import {
   someVerifier,
   type Approver,
   type ConsentRow,
+  type Redemption,
   type RegisteredClient,
 } from "../../../test/oauth.ts";
 import { expectNoSecretsAtRest } from "../../../test/secrets.ts";
@@ -426,6 +427,25 @@ describe("the tables of the MCP login", () => {
       expect((await openRequest(app, randomUUID())).id).toBeNull();
     });
 
+    it("opens a request for the client's loopback redirect URI with any port, or none, keeps the URI asked, and matches every other part exactly", async () => {
+      const client = await registerClient(app, { redirectUris: [REDIRECT_URI, "http://[::1]/cb?app=x", "https://klient.example/cb"] });
+      for (const redirectUri of ["http://127.0.0.1:50123/callback", "http://127.0.0.1/callback", "http://[::1]:8080/cb?app=x", "http://[::1]:1/cb?app=x"]) {
+        const request = await openRequest(app, client.id, { redirectUri });
+        expect((await requestOf(request.hash, request.binding))[0]?.redirect_uri, redirectUri).toBe(redirectUri);
+      }
+      for (const redirectUri of [
+        "http://localhost:33418/callback",
+        "http://127.0.0.1:33418/callback/",
+        "http://127.0.0.1:50123/callback?x",
+        "http://[::1]:8080/cb?app=y",
+        "https://127.0.0.1:33418/callback",
+        "https://klient.example:443/cb",
+        "https://klient.example:8443/cb",
+      ]) {
+        expect((await openRequest(app, client.id, { redirectUri })).id, redirectUri).toBeNull();
+      }
+    });
+
     it("takes hashes of 32 bytes, each once, a challenge of 43 base64url characters, scopes, a state of visible ASCII and a resource URI", async () => {
       const client = await registerClient(app);
       for (const hash of [Buffer.alloc(0), Buffer.alloc(31, 7), Buffer.alloc(33, 7)]) {
@@ -491,12 +511,13 @@ describe("the tables of the MCP login", () => {
     });
 
     it("names the client of a live request by its login cookie alone, for a sign-in at its authorization step, and nothing for any other", async () => {
-      const clientOf = (binding: Buffer, at = T0): Promise<{ client_name: string }[]> =>
-        anonymously<{ client_name: string }>(app, "SELECT * FROM access.oauth_client_of_binding($1, $2)", [binding, at]);
+      const clientOf = (binding: Buffer, at = T0): Promise<{ client_id: string; client_name: string }[]> =>
+        anonymously<{ client_id: string; client_name: string }>(app, "SELECT * FROM access.oauth_client_of_binding($1, $2)", [binding, at]);
       const client = await registerClient(app, { name: "Kodassistenten" });
       const request = await openRequest(app, client.id);
-      expect(await clientOf(request.binding)).toEqual([{ client_name: "Kodassistenten" }]);
-      expect(await clientOf(request.binding, later(T0, 9))).toEqual([{ client_name: "Kodassistenten" }]);
+      const named = { client_id: client.clientId, client_name: "Kodassistenten" };
+      expect(await clientOf(request.binding)).toEqual([named]);
+      expect(await clientOf(request.binding, later(T0, 9))).toEqual([named]);
       // No other cookie, and nothing from the request's end on, or once it is used.
       expect(await clientOf(tokenHash())).toEqual([]);
       expect(await clientOf(request.hash)).toEqual([]);
@@ -1077,6 +1098,19 @@ describe("the tables of the MCP login", () => {
       expect(both.map((redemption) => redemption.outcome).sort()).toEqual(["issued", "reused"]);
     });
 
+    it("revokes, when a used code comes back, the tokens of a refresh of its family that has not committed yet, so the new refresh token is a reuse after it", async () => {
+      const login = await logIn(app, alvaAlfa);
+      const clientId = login.client.clientId;
+      const { held, raced } = await whileRedeeming(
+        (connection) => redeemRefreshToken(connection, login.tokens.refreshHash, { clientId, at: later(T0, 30) }),
+        (connection) => redeemCode(connection, login.approval.code, { clientId, challenge: login.request.challenge, at: later(T0, 31) }),
+      );
+      expect(raced.outcome).toBe("reused");
+      expect(await liveTokens(login.approval.codeId)).toEqual({ access: 0, refresh: 0 });
+      expect(await accessIsLive(held.accessHash, later(T0, 32))).toBe(false);
+      expect((await redeemRefreshToken(app, held.refreshHash, { clientId, at: later(T0, 32) })).outcome).toBe("reused");
+    });
+
     it.each(["repeatable read", "serializable"] as const)("refuses to redeem a code or a refresh token at %s, where a reuse would not see what a parallel use gave", async (isolation) => {
       const login = await logIn(app, alvaAlfa);
       for (const redeem of [
@@ -1106,6 +1140,33 @@ describe("the tables of the MCP login", () => {
       [family],
     );
     return found.rows[0] ?? { access: -1, refresh: -1 };
+  }
+
+  /**
+   * Runs `redeem` on a connection of its own, in a transaction that stays
+   * open, then starts `racing` on another connection, waits until that one
+   * waits for a lock, and commits. Gives what each gave.
+   */
+  async function whileRedeeming<T>(redeem: (connection: Client) => Promise<Redemption>, racing: (connection: Client) => Promise<T>): Promise<{ held: Redemption; raced: T }> {
+    const [holder, other] = parallel as [Client, Client];
+    const otherPid = await backendPid(other);
+    await holder.query("BEGIN");
+    try {
+      const held = await redeem(holder);
+      expect(held.outcome).toBe("issued");
+      const pending = racing(other);
+      await untilWaitingForLock(app, otherPid);
+      await holder.query("COMMIT");
+      return { held, raced: await pending };
+    } catch (error) {
+      await holder.query("ROLLBACK");
+      throw error;
+    }
+  }
+
+  /** Whether the access token of `hash` is live at `at`, by the lookup of /mcp. */
+  async function accessIsLive(hash: Buffer, at: Date): Promise<boolean> {
+    return (await anonymously(app, "SELECT token_id FROM access.oauth_access_token_by_token($1, $2)", [hash, at])).length > 0;
   }
 
   describe("the access tokens", () => {
@@ -1257,6 +1318,23 @@ describe("the tables of the MCP login", () => {
       expect(both.map((redemption) => redemption.outcome).sort()).toEqual(["issued", "reused"]);
     });
 
+    // The uses of one grant family take turns: a reuse waits for a refresh
+    // of another token of the family that has not committed yet, and then
+    // revokes what that refresh made too.
+    it("revokes, when a used refresh token comes back, the tokens of a refresh of the family that has not committed yet, so its new refresh token is a reuse after it", async () => {
+      const login = await logIn(app, alvaAlfa);
+      const grant = { clientId: login.client.clientId };
+      const first = await redeemRefreshToken(app, login.tokens.refreshHash, { ...grant, at: later(T0, 30) });
+      const { held, raced } = await whileRedeeming(
+        (connection) => redeemRefreshToken(connection, first.refreshHash, { ...grant, at: later(T0, 40) }),
+        (connection) => redeemRefreshToken(connection, login.tokens.refreshHash, { ...grant, at: later(T0, 41) }),
+      );
+      expect(raced.outcome).toBe("reused");
+      expect(await liveTokens(login.approval.codeId)).toEqual({ access: 0, refresh: 0 });
+      expect(await accessIsLive(held.accessHash, later(T0, 42))).toBe(false);
+      expect((await redeemRefreshToken(app, held.refreshHash, { ...grant, at: later(T0, 42) })).outcome).toBe("reused");
+    });
+
     it("narrows the scopes to those asked within the token's, and gives invalid-scope without using it for one outside them", async () => {
       const login = await logIn(app, alvaAlfa, { scopes: ["companyinformation", "profile"] });
       const grant = { clientId: login.client.clientId };
@@ -1322,6 +1400,20 @@ describe("the tables of the MCP login", () => {
       expect(await liveTokens(other.approval.codeId)).toEqual({ access: 1, refresh: 1 });
       // The used refresh token of the family revokes it too, with nothing left to revoke.
       expect(await revoke(login.tokens.refreshHash, login.client.clientId)).toMatchObject([{ kind: "refresh", revoked: 0 }]);
+    });
+
+    it("revokes, with a refresh token, the tokens of a refresh of its family that has not committed yet, so the new refresh token is a reuse after it", async () => {
+      const login = await logIn(app, alvaAlfa);
+      const clientId = login.client.clientId;
+      const { held, raced } = await whileRedeeming(
+        (connection) => redeemRefreshToken(connection, login.tokens.refreshHash, { clientId, at: later(T0, 30) }),
+        async (connection) => (await connection.query<RevokeRow>("SELECT * FROM access.revoke_oauth_token($1, $2, $3)", [login.tokens.refreshHash, clientId, later(T0, 31)])).rows,
+      );
+      // The first access token, the new one and the new refresh token.
+      expect(raced).toMatchObject([{ kind: "refresh", revoked: 3 }]);
+      expect(await liveTokens(login.approval.codeId)).toEqual({ access: 0, refresh: 0 });
+      expect(await accessIsLive(held.accessHash, later(T0, 32))).toBe(false);
+      expect((await redeemRefreshToken(app, held.refreshHash, { clientId, at: later(T0, 32) })).outcome).toBe("reused");
     });
 
     it("leaves another client's token as it is, and gives nothing for it or for an unknown token", async () => {

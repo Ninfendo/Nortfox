@@ -26,7 +26,7 @@ export const LIFETIMES = {
 
 /** An answer of an OAuth endpoint, before api/oauth.ts adds what every one carries. */
 export type OAuthAnswer =
-  | { readonly kind: "json"; readonly status: 200 | 201 | 400 | 401; readonly body: Readonly<Record<string, unknown>> }
+  | { readonly kind: "json"; readonly status: 200 | 201 | 400; readonly body: Readonly<Record<string, unknown>> }
   | { readonly kind: "redirect"; readonly location: string; readonly cookies: readonly CookieEffect[] }
   | { readonly kind: "empty" };
 
@@ -35,9 +35,9 @@ export function json(status: 200 | 201, body: Readonly<Record<string, unknown>>)
   return { kind: "json", status, body };
 }
 
-/** An error as RFC 6749 writes it (5.2), and RFC 7591 (3.2.2): its code, and a description in plain words. */
-export function oauthError(error: string, description: string, status: 400 | 401 = 400): OAuthAnswer {
-  return { kind: "json", status, body: { error, error_description: description } };
+/** An error as RFC 6749 writes it (5.2), and RFC 7591 (3.2.2): 400, its code, and a description in plain words. */
+export function oauthError(error: string, description: string): OAuthAnswer {
+  return { kind: "json", status: 400, body: { error, error_description: description } };
 }
 
 /** A redirect of the browser, with 303, so it follows with a GET. */
@@ -103,6 +103,29 @@ const REDIRECT_URI_MAX = 2000;
 /** Whether a text is a redirect URI that a client may register: in the database's form, and a URL as WHATWG parses one, so its host and its port are real. */
 export function isRedirectUri(text: string): boolean {
   return text.length <= REDIRECT_URI_MAX && REDIRECT_URI.test(text) && URL.canParse(text);
+}
+
+/** The scheme and host of a loopback redirect URI, and its port when it has one: http to 127.0.0.1, [::1] or localhost. */
+const LOOPBACK = /^(http:\/\/(?:127\.0\.0\.1|\[::1\]|localhost))(?::[0-9]{1,5})?(?=[/?]|$)/;
+
+/** A loopback redirect URI without its port, or undefined for any other URI. */
+function withoutLoopbackPort(uri: string): string | undefined {
+  return LOOPBACK.test(uri) ? uri.replace(LOOPBACK, "$1") : undefined;
+}
+
+/**
+ * Whether a request's redirect URI, `asked`, is the registered one: the
+ * same, character for character, or for a loopback redirect URI the same
+ * but for the port, which may be any or none (RFC 8252, 7.3; OAuth 2.1): a
+ * native client listens on a port that its system gives it. The database's
+ * access.oauth_redirect_uri_matches holds the same rule.
+ */
+export function redirectUriMatches(registered: string, asked: string): boolean {
+  if (registered === asked) {
+    return true;
+  }
+  const bare = withoutLoopbackPort(registered);
+  return bare !== undefined && bare === withoutLoopbackPort(asked);
 }
 
 /**

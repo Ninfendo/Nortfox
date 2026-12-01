@@ -13,7 +13,7 @@ import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MCP_ERAS, appPool, callTool, mcpClient, postMcp, bearer, type AppPool, type ProblemBody } from "../../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
-import { expectNoTokensButIssuedFromSignInApps, mcpLogin } from "../../../test/oauth.ts";
+import { approveThroughStep, exchangeCode, expectNoTokensButIssuedFromSignInApps, mcpLogin, oauthErrorOf, refresh, tokensOf } from "../../../test/oauth.ts";
 import {
   MINUTE,
   chooseCompany,
@@ -88,6 +88,25 @@ describe("a deactivated member", () => {
     const again = await mcpClient(server.app, { token: tokens.access_token });
     expect(await callTool(again, "getMe")).toMatchObject({ isError: false, structured: { user: { id: member.person.id } } });
     await again.close();
+  });
+
+  it("their MCP client's refresh token and a code approved before are refused while they are inactive, and stay unused, so each works once they are active again", async () => {
+    const member = await newMember(server, { app, owner }, company);
+    const session = await sessionIn(server, member.person, company.id);
+    const login = await mcpLogin(server, session, company.id, ["profile"]);
+    const approval = await approveThroughStep(server, session, company.id, { scopes: ["profile"], extra: { scope: "profile" } });
+    const refreshToken = login.tokens.refresh_token ?? "";
+    expect((await calls.updateUser(server, company.session, member.id, { active: false })).status).toBe(200);
+    expect(await oauthErrorOf(await refresh(server, login.clientId, refreshToken))).toMatchObject({ error: "invalid_grant" });
+    expect(await oauthErrorOf(await exchangeCode(server, approval.clientId, approval.code, approval.verifier))).toMatchObject({ error: "invalid_grant" });
+    expect((await calls.updateUser(server, company.session, member.id, { active: true })).status).toBe(200);
+    const refreshed = await tokensOf(await refresh(server, login.clientId, refreshToken));
+    const exchanged = await tokensOf(await exchangeCode(server, approval.clientId, approval.code, approval.verifier));
+    for (const access of [refreshed.access_token, exchanged.access_token]) {
+      const client = await mcpClient(server.app, { token: access });
+      expect(await callTool(client, "getMe")).toMatchObject({ isError: false, structured: { user: { id: member.person.id } } });
+      await client.close();
+    }
   });
 
   it("reactivating restores the same rights", async () => {
