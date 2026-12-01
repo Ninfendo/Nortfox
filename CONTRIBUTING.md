@@ -11,6 +11,8 @@ You need Node 24, 24.7 or later, for its Argon2id (see `.nvmrc`), and pnpm 12.16
 
 The Node types, `@types/node` in the catalog in `pnpm-workspace.yaml`, keep Node's major, so the type check knows only the APIs that Node 24 has. `scripts/guards/node-types.ts` fails when their major differs from that of `.nvmrc`, of the engines range in `package.json` or of the server image, and Dependabot proposes no new major of them.
 
+A version is installed only after it has been public for three days (`minimumReleaseAge` in `pnpm-workspace.yaml`). An exception to that age, such as for a security release, goes in `minimumReleaseAgeExclude`: one exact version that `pnpm-lock.yaml` installs, as `name@1.2.3`, which is removed once that version is three days old. `scripts/guards/release-age.ts` fails on a bare name, a range, a pattern, a version not written as the lockfile writes it (such as `v1.2.3`), or a version that the lockfile does not install.
+
 ```sh
 pnpm install   # also points git at the hooks in .githooks
 pnpm db:test   # starts the test database in Docker

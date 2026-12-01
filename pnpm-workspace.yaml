@@ -10,12 +10,11 @@ engineStrict: true
 
 # Supply chain: a version is installed only after it has been public for three
 # days, a package whose trust level drops is refused, and no dependency runs an
-# install script unless it is listed in allowBuilds.
+# install script unless it is listed in allowBuilds. An exception to the age,
+# in minimumReleaseAgeExclude, names one exact version that pnpm-lock.yaml
+# installs, and goes once that version is three days old
+# (scripts/guards/release-age.ts).
 minimumReleaseAge: 4320
-minimumReleaseAgeExclude:
-  # A security release (GHSA-4m76-xfj5-7975 and four more). Remove this line
-  # once it is three days old, on 2026-11-04.
-  - hono@4.13.16
 trustPolicy: no-downgrade
 strictDepBuilds: true
 allowBuilds: {}
