@@ -61,6 +61,11 @@ const SCHEMAS: Readonly<Record<string, readonly string[]>> = {
   // Slice 2c, part 4: the API tokens.
   ApiToken: ["id", "name", "scopes", "userId", "createdAt"],
   NewApiToken: ["id", "name", "scopes", "userId", "createdAt", "token"],
+  // Slice 2c, part 5: the MCP login and its consents.
+  OAuthClient: ["clientId", "clientName"],
+  Consent: ["id", "client", "scopes", "userId", "approvedAt"],
+  AuthorizationRequest: ["clientName", "redirectHost", "scopes", "companies"],
+  AuthorizationRedirect: ["redirectTo"],
 };
 
 /**
@@ -115,6 +120,8 @@ const REFERENCES: Readonly<Record<string, string>> = {
   "RoleDefinition.key": "Role",
   "RoleDefinition.adminLevel": "SysAdmin",
   "RoleDefinition.program": "Program",
+  // Slice 2c, part 5.
+  "Consent.client": "OAuthClient",
 };
 
 /** The fields that hold a list of a schema that a term names, as Schema.field, each with the schema of its items. */
@@ -122,6 +129,10 @@ const LISTS: Readonly<Record<string, string>> = {
   // Slice 2c, part 4.
   "ApiToken.scopes": "Scope",
   "NewApiToken.scopes": "Scope",
+  // Slice 2c, part 5.
+  "Consent.scopes": "Scope",
+  "AuthorizationRequest.scopes": "Scope",
+  "AuthorizationRequest.companies": "CompanySummary",
 };
 
 /**
@@ -182,7 +193,25 @@ const TERMS: readonly (readonly [string, readonly string[]])[] = [
     "(no screen word) / API token",
     ["ApiToken", "ApiToken.id", "ApiToken.name", "ApiToken.scopes", "ApiToken.userId", "ApiToken.createdAt", "NewApiToken", "NewApiToken.token"],
   ],
-  ["(no screen word) / scope", ["Scope", "ApiToken.scopes"]],
+  ["(no screen word) / scope", ["Scope", "ApiToken.scopes", "Consent.scopes", "AuthorizationRequest.scopes"]],
+  ["(no screen word) / MCP client", ["OAuthClient", "OAuthClient.clientId", "OAuthClient.clientName", "Consent.client"]],
+  [
+    "(no screen word) / consent",
+    [
+      "Consent",
+      "Consent.id",
+      "Consent.client",
+      "Consent.scopes",
+      "Consent.userId",
+      "Consent.approvedAt",
+      "AuthorizationRequest",
+      "AuthorizationRequest.clientName",
+      "AuthorizationRequest.redirectHost",
+      "AuthorizationRequest.companies",
+      "AuthorizationRedirect",
+      "AuthorizationRedirect.redirectTo",
+    ],
+  ],
 ];
 
 interface DescribedSchema {

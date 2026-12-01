@@ -565,6 +565,50 @@ describe("the Caddyfile", () => {
   });
 });
 
+// deploy/README.md tells an operator which paths reach the server and which
+// headers every answer carries. These tests hold its two tables to the
+// guard's lists, so a path or a header that 2d or 2e adds to the Caddyfile
+// changes the README in the same change.
+describe("deploy/README.md's Caddy section", () => {
+  const README = file("deploy/README.md").split(/\r?\n/);
+
+  /** The body rows, as cells, of the table under "## Caddy" whose header row has these cells. */
+  function table(header: readonly string[]): string[][] {
+    const start = README.indexOf("## Caddy");
+    const end = README.findIndex((line, index) => index > start && line.startsWith("## "));
+    const lines = README.slice(start + 1, end < 0 ? undefined : end);
+    const cellsOf = (line: string): string[] =>
+      line
+        .slice(1, -1)
+        .split("|")
+        .map((cell) => cell.trim());
+    const first = lines.findIndex((line) => line.startsWith("|") && cellsOf(line).join("|") === header.join("|"));
+    expect(start, 'deploy/README.md has no section "## Caddy".').toBeGreaterThanOrEqual(0);
+    expect(first, `deploy/README.md has no table "${header.join(" | ")}" under "## Caddy".`).toBeGreaterThanOrEqual(0);
+    const rows: string[][] = [];
+    for (const line of lines.slice(first + 2)) {
+      if (!line.startsWith("|")) {
+        break;
+      }
+      rows.push(cellsOf(line));
+    }
+    return rows;
+  }
+
+  /** Every name that a cell writes in backticks. */
+  function names(cell: string | undefined): string[] {
+    return [...(cell ?? "").matchAll(/`([^`]+)`/g)].map((match) => String(match[1]));
+  }
+
+  it("lists exactly the paths that Caddy passes to the server, in the guard's order", () => {
+    expect(table(["Paths", "What the server serves there"]).flatMap((cells) => names(cells[0]))).toEqual([...SERVER_PATHS]);
+  });
+
+  it("lists exactly the five headers with their values, in the guard's order", () => {
+    expect(table(["Header", "Value", "Why"]).map((cells) => [...names(cells[0]), ...names(cells[1])])).toEqual(BROWSER_HEADERS.map(([name, value]) => [name, value]));
+  });
+});
+
 describe("the server image's Node", () => {
   const ENGINES = 'the engines range in package.json is ">=24.7 <25"';
   const EXACT =

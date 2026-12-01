@@ -89,9 +89,11 @@ NORTFOX_PUBLIC_ORIGIN=https://nortfox.example
 | `NORTFOX_SITE_ADDRESS` | The host name people open NortFox at, which Caddy serves, such as `nortfox.example`. Required. |
 | `NORTFOX_PUBLIC_ORIGIN` | The same host as an origin: `https://` and the host, with the port when it is not 443, such as `https://nortfox.example`. It is the server's own setting (The server's settings, below). Required. |
 | `NORTFOX_HTTPS_PORT` | The host's port for HTTPS. By default 443. |
-| `NORTFOX_HTTP_PORT` | The host's port for HTTP. By default 80. Caddy answers on it with a redirect to HTTPS, and a certificate authority may check the name on it. |
+| `NORTFOX_HTTP_PORT` | The host's port for HTTP. By default 80. Caddy answers on it with a redirect to HTTPS on port 443, and a certificate authority may check the name on it. With another HTTPS port, that redirect misses it. |
 
 For a public name, Caddy gets the certificate by itself, from a public certificate authority over ACME: the name's DNS record must point at the host, and ports 80 and 443 must reach Caddy from the internet. For `localhost`, Caddy issues the certificate from a certificate authority of its own, which no browser trusts until you add its root certificate, `/data/caddy/pki/authorities/local/root.crt` in the container. The certificates, their keys and that authority are on the volume `caddy-data`.
+
+An install that ran before the compose file held the server and Caddy needs `secrets/install-key`, `NORTFOX_SITE_ADDRESS` and `NORTFOX_PUBLIC_ORIGIN` before its next `docker compose up`: the stack does not start without them. Its next start also starts the server and Caddy, and Caddy takes the host's ports 443 and 80 by default.
 
 ## Start
 
@@ -144,7 +146,7 @@ chmod 0644 secrets/install-key
 
 **The key check.** The first start stores, in `access.install_keys`, a fixed text sealed under the key, with its key id. Each later start opens it with its own key, and refuses to start when it cannot: "The install secret does not open the check value that this install stored for key id 1 at its first start." A start with another key id refuses too: "The install secret has key id 2, but this install stored the check value of key id 1 at its first start." So a key that was made again by mistake, with the same key id or another, stops the server before it writes anything that the old key cannot read. Start the server with the first key again. The server cannot change its install secret yet.
 
-**Keep a copy of the file off the host**, apart from the database and its backups, for example in a password manager: a backup of the database holds the sealed TOTP secrets, and the key must not be beside them. Without the key, the sealed secrets cannot be opened, the server refuses to start on a restored database, and every person needs a new TOTP device. A restore brings the check value back with the data, so the restored install needs the same key.
+**Keep a copy of the file off the host**, apart from the database and its backups, for example in a password manager: a backup of the database holds the sealed TOTP secrets, and the key must not be beside them. So never put it in a pgBackRest repository, the off-site one, repo2, included, nor in their bucket or their folder. Without the key, the sealed secrets cannot be opened, the server refuses to start on a restored database, and every person needs a new TOTP device. A restore brings the check value back with the data, so the restored install needs the same key.
 
 ### The first identity
 
@@ -202,10 +204,14 @@ secrets:
 
 Caddy serves one site, the host name in `NORTFOX_SITE_ADDRESS`, over HTTPS (`caddy/Caddyfile`). It passes exactly these paths to the server, on its port 4100 in the stack:
 
-- `/v1` and `/v1/*`: the API, the OAuth endpoints under `/v1/oauth` among them;
-- `/mcp`;
-- `/openapi.json`;
-- `/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`, each also with a path after it, and `/.well-known/openid-configuration`: the MCP clients' discovery ([decision 8](../docs/decisions/0008-authentication.md)).
+| Paths | What the server serves there |
+| --- | --- |
+| `/v1`, `/v1/*` | The API, with the OAuth endpoints of the MCP login under `/v1/oauth` ([docs/api.md](../docs/api.md)). |
+| `/mcp` | MCP. |
+| `/openapi.json` | The API's description. |
+| `/.well-known/oauth-protected-resource`, `/.well-known/oauth-protected-resource/*` | The metadata of `/mcp` as a protected resource (RFC 9728), where an MCP client's discovery starts ([decision 8](../docs/decisions/0008-authentication.md)). |
+| `/.well-known/oauth-authorization-server`, `/.well-known/oauth-authorization-server/*` | The metadata of the install's authorization server (RFC 8414). |
+| `/.well-known/openid-configuration` | The same metadata, for the clients that ask there first. |
 
 Every other path gets the web app's files, from `caddy/web`, and a path that is no file gets its page, `index.html`, as a single-page app is served. So a client that asks for one of the server's paths never gets the page in its place. Until the web app comes, the page only says that NortFox runs.
 

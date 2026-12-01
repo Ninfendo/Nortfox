@@ -5,7 +5,7 @@ Everything in NortFox works through the API and through MCP. A screen is one cli
 The server has two ways in, built from one list of operations:
 
 - **REST under `/v1`.** Its description is at `/openapi.json`, and the repository commits it as `packages/client/openapi.json`. The TypeScript client in `packages/client` is generated from it.
-- **MCP at `/mcp`.** Each operation is an MCP tool.
+- **MCP at `/mcp`.** Each operation is an MCP tool. An MCP client logs in through OAuth (OAuth for MCP clients, below).
 
 The compatible API, which follows the established system's API so that an existing integration keeps its own code, comes in slice 2e ([decision 12](decisions/0012-compatible-api.md)). It calls the same operations.
 
@@ -112,7 +112,7 @@ The server checks the actor and the permission before it reads the rest of the r
 
 Each request runs in one database transaction, with the company, the actor, the actor's kind (`user`, `system` or `integration`), the channel (`rest` or `mcp`) and, for an integration, its via (the API token or the MCP client it acts through) set for that transaction only. A `signed-in` operation's transaction works in the company that its company source names (the credential's, the one it makes, or the one its input names), or in none. A `none` operation opens its own transactions. A read sees one snapshot, so a page and its total agree. The behandlingshistorik records the actor, its kind, its via and the channel of every change ([db/README.md](../db/README.md)).
 
-A token, an API token or an MCP client's, acts as its person with the actor kind `integration`, in its one company. The server refuses a token before it reads anything of the input: an operation that needs an actor and serves or needs a browser session with 403 `session-required` (Scopes, below), and an operation whose scope the token lacks with 403 `scope-missing`, which names the scope in `scope`, also when the token's person holds the permission. Both come before `company-required` and `permission-missing`. So what a token may do is its scopes and its person's permissions in its company together. A session is not limited by scopes. An operation whose input names its company, such as `updateMyMembership`, refuses a token's call that names another company than the token's with 422 `company-not-available`, the same answer as for a company that does not exist, before the database is asked. An operation that runs before sign-in takes a token's call as a call with no actor, so a token links nothing to an invitation. The server takes API tokens on `/v1` (The API tokens, below); the MCP clients' tokens come later in slice 2c.
+A token, an API token or an MCP client's, acts as its person with the actor kind `integration`, in its one company. The server refuses a token before it reads anything of the input: an operation that needs an actor and serves or needs a browser session with 403 `session-required` (Scopes, below), and an operation whose scope the token lacks with 403 `scope-missing`, which names the scope in `scope`, also when the token's person holds the permission. Both come before `company-required` and `permission-missing`. So what a token may do is its scopes and its person's permissions in its company together. A session is not limited by scopes. An operation whose input names its company, such as `updateMyMembership`, refuses a token's call that names another company than the token's with 422 `company-not-available`, the same answer as for a company that does not exist, before the database is asked. An operation that runs before sign-in takes a token's call as a call with no actor, so a token links nothing to an invitation. An API token works on `/v1` alone (The API tokens, below), and an MCP client's token on `/mcp` alone (MCP, below).
 
 ### Scopes
 
@@ -137,6 +137,8 @@ No scope covers a `public` operation, which anyone may call, nor an operation th
 
 ## Requests on `/v1`
 
+These rules hold for the operations of the registry. The OAuth endpoints under `/v1/oauth` speak OAuth's own forms (OAuth for MCP clients, below).
+
 - Paths and names are case-sensitive. A path has no trailing slash. An unknown path gets 404 `not-found`. A known path with another method gets 405 `method-not-allowed`, with the methods it takes in `Allow`. A fixed path comes before a path with a parameter in its place, as in OpenAPI: `PATCH /v1/me/companies/recent` gets 405 with `Allow: GET, HEAD`, and never reaches `updateMyMembership`.
 - A path parameter is one segment of the path, such as the id in `/v1/users/{memberId}`. Its value is checked like any field: a bad one is a field problem at `/memberId`.
 - A query parameter that the operation does not declare is refused, and so is a parameter given twice.
@@ -145,13 +147,13 @@ No scope covers a `public` operation, which anyone may call, nor an operation th
 
 ## Cross-site requests
 
-A browser's session comes in the cookie `__Host-nortfox-session`, which is `SameSite=Strict`, so a browser never sends it with a request that another site starts. `/v1` also checks the `Origin` header, from the request's headers alone and before it reads the cookie:
+A browser's session comes in the cookie `__Host-nortfox-session`, which is `SameSite=Strict`, so a browser never sends it with a request that another site starts. The operations of `/v1` also check the `Origin` header, from the request's headers alone and before they read the cookie:
 
 - A request whose method is not `GET` or `HEAD`, that carries the session cookie and no bearer token, must carry the install's own origin in `Origin`. A browser sends `Origin` with every such request. Without it, or with another, the request gets 403 `origin-not-allowed`.
 - An operation that runs before sign-in (`permission: none`) refuses an `Origin` that is not the install's, so another site cannot sign a browser in. A request with no `Origin` and no session cookie, from a program that is not a browser, runs. With the session cookie, the first rule holds: a sign-in from a program that still sends an old session cookie gets 403 `origin-not-allowed`.
 - A request with a bearer token is a program's. It ignores the cookie, so the first rule does not touch it.
 
-The install's own origin is the one it is set up with, `NORTFOX_PUBLIC_ORIGIN` ([deploy/README.md](../deploy/README.md)). `/mcp` allows the same one. A `public` operation reads nothing of anyone's, so neither rule touches it. A body is `application/json` only, which a form on another site cannot send without a preflight, and `/v1` answers no preflight.
+The install's own origin is the one it is set up with, `NORTFOX_PUBLIC_ORIGIN` ([deploy/README.md](../deploy/README.md)). `/mcp` allows the same one. A `public` operation reads nothing of anyone's, so neither rule touches it. A body is `application/json` only, which a form on another site cannot send without a preflight, and no operation answers a preflight. The OAuth endpoints and their documents read no cookie, so neither rule touches them either: they take a request from any origin, and answer a preflight, so an MCP client in a browser can use them (OAuth for MCP clients, below).
 
 ## Signing in
 
@@ -308,7 +310,7 @@ An amount is never a JSON number, in a request or in an answer. The install know
 
 ## Errors
 
-Every error on `/v1` is problem details (RFC 9457), as `application/problem+json`:
+Every error on `/v1` is problem details (RFC 9457), as `application/problem+json`, but an OAuth endpoint's own error, which is OAuth's JSON (OAuth for MCP clients, below):
 
 ```json
 {
@@ -445,7 +447,7 @@ A list takes `limit` and `cursor`, and answers its items, `nextCursor` while mor
 
 ## OAuth for MCP clients
 
-An MCP client signs in through NortFox's own OAuth 2.1 server: the authorization code with PKCE, `S256` only, for public clients only ([decision 8](decisions/0008-authentication.md)). The install is its own authorization server, at its public origin, `NORTFOX_PUBLIC_ORIGIN`, which is the issuer. The endpoints speak OAuth's own forms, so they are not operations of the registry, and `openapi.json` does not describe them. The route guard pins them as the only routes under `/v1` outside the registry. Every answer of the endpoints and the documents below carries `Cache-Control: no-store`, and `Access-Control-Allow-Origin: *` without credentials, so an MCP client in a browser can use them. Each answers a CORS preflight with 204, and another method with 405 and `Allow`. The limit of each address covers them (Signing in, The limits). An error is RFC 6749's JSON, `{"error": ..., "error_description": ...}`, with 400, or 401 for `invalid_client`. Its description never says which part of a grant was wrong.
+An MCP client signs in through NortFox's own OAuth 2.1 server: the authorization code with PKCE, `S256` only, for public clients only ([decision 8](decisions/0008-authentication.md)). The install is its own authorization server, at its public origin, `NORTFOX_PUBLIC_ORIGIN`, which is the issuer. The endpoints speak OAuth's own forms, so they are not operations of the registry, and `openapi.json` does not describe them. The route guard pins them as the only routes under `/v1` outside the registry. Every answer of the endpoints and the documents below carries `Cache-Control: no-store`, and `Access-Control-Allow-Origin: *` without credentials, so an MCP client in a browser can use them. Each answers a CORS preflight with 204, and another method with 405 and `Allow`. The limit of each address covers them (Signing in, The limits). An endpoint's own error is RFC 6749's JSON, `{"error": ..., "error_description": ...}`, with 400, or 401 for `invalid_client`. Its description never says which part of a grant was wrong. A 405, a 413 for a body over 1 MiB, a 429 and a 500 are problem details, as on the rest of `/v1`.
 
 **Discovery.** `GET /.well-known/oauth-protected-resource/mcp` (RFC 9728), and the same document at `/.well-known/oauth-protected-resource`, gives the resource `<origin>/mcp`, the authorization server `<origin>`, the scopes, the bearer method `header` and the name "NortFox". `GET /.well-known/oauth-authorization-server` (RFC 8414), and the same document at `/.well-known/openid-configuration`, gives the issuer, the four endpoints below, the response type `code` in the response mode `query`, the grant types `authorization_code` and `refresh_token`, the challenge method `S256`, the client authentication `none` at the token and revocation endpoints, `authorization_response_iss_parameter_supported: true` (RFC 9207), and the scopes. NortFox issues no ID token: the OpenID path answers for the clients that ask there first.
 
