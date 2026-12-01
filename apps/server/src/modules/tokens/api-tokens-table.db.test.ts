@@ -442,5 +442,20 @@ describe("the API tokens' table", () => {
       await expectRefusal(inCompany(alfa.id, alva, "UPDATE access.api_tokens SET name = 'Nytt' WHERE id = $1", [row.id]), "immutable_field");
       expect(await entriesOf(alfa.id, row.id)).toEqual(before);
     });
+
+    it("writes no entry for an update that reaches a token but revokes nothing, live or revoked", async () => {
+      const { row } = await alvasToken();
+      // A live token, whose row the update reaches and keeps as it is.
+      const kept = await inCompany<ApiTokenRow>(alfa.id, alva, `UPDATE access.api_tokens SET name = name WHERE id = $1 RETURNING ${API_TOKEN_COLUMNS}`, [row.id]);
+      expect(kept).toEqual([row]);
+      expect((await entriesOf(alfa.id, row.id)).map((entry) => entry.heading)).toEqual(["api-token-created"]);
+      // A revoked token: its one revoke writes one entry, and an update that keeps its time writes none.
+      await inCompany(alfa.id, alva, "UPDATE access.api_tokens SET revoked_at = $2 WHERE id = $1", [row.id, "2090-03-15T10:00:00.000Z"]);
+      const revoked = await entriesOf(alfa.id, row.id);
+      expect(revoked.map((entry) => entry.heading)).toEqual(["api-token-created", "api-token-revoked"]);
+      const again = await inCompany(alfa.id, alva, "UPDATE access.api_tokens SET revoked_at = revoked_at WHERE id = $1 RETURNING id", [row.id]);
+      expect(again).toEqual([{ id: row.id }]);
+      expect(await entriesOf(alfa.id, row.id)).toEqual(revoked);
+    });
   });
 });
