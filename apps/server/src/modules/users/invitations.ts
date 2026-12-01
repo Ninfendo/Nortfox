@@ -27,8 +27,9 @@
 //   system administrator: the check takes the administrators' turn alone, so
 //   a change that takes another one away commits first or waits for the
 //   disconnect, and the one of the two that loses sends no mail. A work
-//   e-mail with its local part outside ASCII is refused before anything
-//   changes (work-email-not-mailable), the owner's rule of 2026-11-09:
+//   e-mail that NortFox does not mail, with its local part outside ASCII or
+//   not one mailbox, is refused before anything changes
+//   (work-email-not-mailable), the owner's rule of 2026-11-09:
 //   createCompany's copy of the person's own address, and 0009's fill, can
 //   hold one, which the fields refuse. So no invitation holds such an
 //   address, and resendInvitation never mails one either.
@@ -69,7 +70,7 @@ const NO_IDENTITY: RuleRefusal = {
 const WORK_EMAIL_NOT_MAILABLE: RuleRefusal = {
   code: "work-email-not-mailable",
   detail:
-    "The member's work e-mail address has its local part, before the @, outside ASCII, so NortFox sends no invitation to it. Set a work e-mail address with its local part in ASCII with updateUser first.",
+    "The member's work e-mail address is not one that NortFox sends an invitation to: one mailbox, with its local part, before the @, in ASCII. Set another work e-mail address with updateUser first.",
   pointer: "/memberId",
 };
 
@@ -133,7 +134,7 @@ export const disconnectUserIdentityHandler = handleData(disconnectUserIdentity, 
     return lastAdministrator(member);
   }
   const to = await invitedAgain(tx, member);
-  // The owner's rule of 2026-11-09: NortFox mails only a local part in ASCII. createCompany's copy of the person's own address, and 0009's fill, can hold another.
+  // The owner's rule of 2026-11-09: NortFox mails only one mailbox with its local part in ASCII, which localPartInAscii tests whole. createCompany's copy of the person's own address, and 0009's fill, can hold another.
   if (!localPartInAscii(to.email)) {
     return refused(WORK_EMAIL_NOT_MAILABLE);
   }

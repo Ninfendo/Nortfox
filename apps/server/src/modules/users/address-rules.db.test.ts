@@ -70,13 +70,21 @@ function badFormatAt(pointer: string): unknown {
   return [{ code: "bad-format", detail: expect.stringContaining(`The field ${pointer} does not have the format email`) as unknown, pointer, data: { format: "email" } }];
 }
 
-/** A disconnect's refusal of a work e-mail whose local part is outside ASCII. */
+/**
+ * Addresses all in ASCII that are not one mailbox: two dots in a row, a
+ * comma, and an underscore in the domain. z.regexes.unicodeEmail, which
+ * completeSetup took before, takes each, so an install from before can hold
+ * one as a work e-mail.
+ */
+const NOT_ONE_MAILBOX = ["anna..lind@example.com", "anna,lind@example.com", "anna.lind@exa_mple.com"];
+
+/** A disconnect's refusal of a work e-mail that NortFox does not mail: its local part outside ASCII, or not one mailbox. */
 const NOT_MAILABLE: ProblemBody = {
   type: "about:blank",
   title: "Unprocessable Content",
   status: 422,
   detail:
-    "The member's work e-mail address has its local part, before the @, outside ASCII, so NortFox sends no invitation to it. Set a work e-mail address with its local part in ASCII with updateUser first.",
+    "The member's work e-mail address is not one that NortFox sends an invitation to: one mailbox, with its local part, before the @, in ASCII. Set another work e-mail address with updateUser first.",
   code: "work-email-not-mailable",
   pointer: "/memberId",
 };
@@ -173,9 +181,9 @@ describe("the owner's rules for an e-mail address, by the API", () => {
     expect(changed.workEmail).toBe("alva.arbete@exämple.test");
   });
 
-  it("disconnectUserIdentity refuses a work e-mail whose local part is outside ASCII, which createCompany's copy can hold, mails nothing and changes nothing", async () => {
+  it("disconnectUserIdentity refuses a work e-mail whose local part is outside ASCII, which createCompany's copy can hold, or that is not one mailbox, mails nothing and changes nothing", async () => {
     const member = await newMember(server, { app, owner }, company);
-    for (const workEmail of [...WIDE_LOCAL_PARTS, ...SYMBOL_LOCAL_PARTS]) {
+    for (const workEmail of [...WIDE_LOCAL_PARTS, ...SYMBOL_LOCAL_PARTS, ...NOT_ONE_MAILBOX]) {
       // As createCompany copies the person's own address, and as migration 0009 filled the work e-mail.
       await asMember(app, company.id, company.asOwner, "UPDATE access.membership_contacts SET work_email = $2 WHERE membership_id = $1", [member.id, workEmail]);
       const before = await rowsOf(superuser);
