@@ -14,6 +14,7 @@
 // getMe through a token holds no personnummer and no mobile number. The
 // people and the companies are made up.
 
+import { randomUUID } from "node:crypto";
 import { REGISTRY, SCOPES, type Operation } from "@nortfox/contract";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -346,6 +347,28 @@ describe("an API token", () => {
     const bySession = await getAs(server, await sessionIn(server, plain.person, alfa.id), "/v1/users");
     expect(bySession.status).toBe(403);
     expect(bySession.headers.get("www-authenticate")).toBeNull();
+  });
+
+  // A request with a bearer token skips the Origin rule, so a session that such a request fell back to would write with no Origin check.
+  it("names no actor when it is revoked or unknown, also beside its person's live session cookie, which is never read: a write with no Origin changes nothing", async () => {
+    const revoked = await makeApiToken(server, alfa.session);
+    expect((await writeAs(server, alfa.session, "DELETE", `/v1/api-tokens/${revoked.id}`, undefined)).status).toBe(204);
+    const before = await jsonOf(await getAs(server, alfa.session, "/v1/company"));
+    for (const token of [revoked.token, newToken("apiToken")]) {
+      const headers = { authorization: `Bearer ${token}`, ...cookieHeader({ session: alfa.session }) };
+      const me = await server.send("/v1/me", { headers });
+      expect(await jsonOf<ProblemBody>(me, 401)).toEqual(NO_ACTOR);
+      expect(me.headers.get("www-authenticate")).toContain(`Bearer realm="NortFox", error="invalid_token"`);
+      const write = await server.send("/v1/company", {
+        method: "PATCH",
+        headers: { ...headers, "content-type": "application/json", "idempotency-key": randomUUID() },
+        body: JSON.stringify({ city: "Visby" }),
+      });
+      expect(await jsonOf<ProblemBody>(write, 401)).toEqual(NO_ACTOR);
+      expect(write.headers.get("www-authenticate")).toContain(`Bearer realm="NortFox", error="invalid_token"`);
+    }
+    // The session still works, and the company is as it was.
+    expect(await jsonOf(await getAs(server, alfa.session, "/v1/company"))).toEqual(before);
   });
 
   it("is not made for a membership that stops being active while the call runs", async () => {

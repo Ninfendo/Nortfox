@@ -7,7 +7,9 @@
 // the file made for a person, or that an answer gave, also when the test
 // names none. It must fail on every PKCE verifier that the file made or
 // that a sign-in app sent, also when the test names none. It must fail on a
-// token of any kind in clear. And it must take no transaction id for a code.
+// token of any kind in clear. And it must take no transaction id for a code,
+// and fail on a column of another type with the name of an xid8 column,
+// whose value it would skip.
 
 import { randomBytes } from "node:crypto";
 import type { Client } from "pg";
@@ -140,5 +142,30 @@ describe("the scan of the database after sign-ins", () => {
     }
     await owner.query("UPDATE access.identities SET name = 'Dagny Lund' WHERE id = $1", [made.owner]);
     await expectNoSecretsAtRest(db, { codes });
+  });
+
+  // The scan skips the value of a column by the name of an xid8 column. A
+  // text column of that name could then hide a code, so the scan refuses
+  // one in each scanned schema, with any of the names.
+  it.each([
+    ["ledger", "transaction_id"],
+    ["access", "created_xact"],
+    ["audit", "deleted_xact"],
+  ])("fails on a column in %s of another type than xid8 with the name %s, which would hide a code", async (schema, column) => {
+    const code = "476399";
+    const table = `${schema}.name_clash`;
+    const admin = await db.admin();
+    try {
+      await admin.query(`CREATE TABLE ${table} (${column} text NOT NULL)`);
+      await admin.query(`INSERT INTO ${table} VALUES ($1)`, [code]);
+      // The assertion's message, and the clash it names.
+      await expect(expectNoSecretsAtRest(db, { codes: [code] })).rejects.toThrow(
+        new RegExp(`A column of another type has the name of an xid8 column, whose value the scan takes for a transaction id\\..*'${schema}\\.name_clash\\.${column}'`, "s"),
+      );
+    } finally {
+      await admin.query(`DROP TABLE IF EXISTS ${table}`);
+      await admin.end();
+    }
+    await expectNoSecretsAtRest(db, { codes: [code] });
   });
 });
