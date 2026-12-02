@@ -45,7 +45,7 @@ import { apiTokenBody, asToken, callWithToken, makeApiToken } from "../../../tes
 import { apiCompany, calls, invite, joinWith, newMember, sessionIn, type ApiCompany } from "../../../test/users.ts";
 import { bankIdSignIn, turnOnBankId, verifiedOrder } from "../../../test/bankid.ts";
 import { TestIdentityProvider } from "../../../test/identity-provider.ts";
-import { oidcLinkOf, oidcLinkedOf } from "../../../test/oidc.ts";
+import { linkAccount, oidcLinkOf, oidcLinkedOf, oidcSession } from "../../../test/oidc.ts";
 import { newToken, tokenHash } from "../../auth/tokens.ts";
 
 /** The operations a token may never call: those that serve or need a browser session, but the ones that run before sign-in, which anyone may call. */
@@ -338,6 +338,15 @@ describe("an API token", () => {
     expect(after.rows).toEqual(before.rows);
     // A session from a password sign-in of the same person still makes one.
     expect((await makeApiToken(server, alfa.session)).token).toMatch(/^nft_/);
+  });
+
+  it("createApiToken makes a token in a session from an OIDC sign-in: only a BankID session is refused it", async () => {
+    const delta = await apiCompany(server, { app, owner }, "Testbolaget Delta AB");
+    const account = idp.addAccount("test-idp", { id: `account-${randomUUID()}` }).id;
+    await linkAccount(server, idp, delta.session, "test-idp", account, delta.creator.password);
+    const session = await oidcSession(server, idp, "test-idp", account);
+    expect((await chooseCompany(server, session, delta.id)).status).toBe(200);
+    expect((await makeApiToken(server, session)).token).toMatch(/^nft_[A-Za-z0-9_-]{43}$/);
   });
 
   it("createApiToken takes each scope of SCOPES and refuses any other name, also one that differs only in letter case", async () => {

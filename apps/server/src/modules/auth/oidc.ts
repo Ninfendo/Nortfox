@@ -11,7 +11,12 @@
 //
 // The client is openid-client, an OpenID Certified relying party: discovery,
 // the authorization code flow with PKCE (S256), a state and a nonce, and the
-// ID token's checks (its signature, issuer, audience, times and nonce). Each
+// ID token's checks of its issuer, audience, authorized party, algorithm,
+// times and nonce. The ID token comes only from the provider's token
+// endpoint, in its answer over TLS, which stands in for the token's
+// signature (OIDC Core 3.1.3.7 (6)): openid-client checks the signature only
+// for non-repudiation, which NortFox does not turn on, and no ID token from
+// the browser, such as the one Apple's form POST carries, is read. Each
 // provider's metadata is discovered once, at its first use, and kept for the
 // process; a discovery that fails is tried again at the next use.
 //

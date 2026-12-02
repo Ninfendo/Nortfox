@@ -214,7 +214,12 @@ describe("REGISTRY", () => {
       ["useRecoveryCode", "POST /v1/auth/recovery", "none", { assistant: false, writes: true, list: false, session: "flow", company: "none", personalOutput: [] }],
       ["requestPasswordReset", "POST /v1/auth/password/forgot", "none", { assistant: false, writes: true, list: false, session: "flow", company: "none", personalOutput: [] }],
       ["resetPassword", "POST /v1/auth/password/reset", "none", { assistant: false, writes: true, list: false, session: "flow", company: "none", personalOutput: [] }],
-      ["listMyActivity", "GET /v1/me/activity", "signed-in", { assistant: false, writes: false, list: false, session: "only", company: "none", personalOutput: [] }],
+      [
+        "listMyActivity",
+        "GET /v1/me/activity",
+        "signed-in",
+        { assistant: false, writes: false, list: false, session: "only", company: "none", personalOutput: ["/events/*/details/accountLabel"] },
+      ],
       ["deleteMe", "DELETE /v1/me", "signed-in", { assistant: false, writes: true, list: false, session: "only", company: "none", personalOutput: [] }],
       [
         "startBankIdVerification",
@@ -346,6 +351,13 @@ describe("REGISTRY", () => {
     expect(me.properties["permissions"]?.description).toContain("A token holds its person's there now, on every request.");
   });
 
+  it("tells, in the description, that a session from a BankID login makes no API token and approves no MCP client (the owner's choice G)", () => {
+    const descriptions = Object.fromEntries(REGISTRY.map((entry) => [entry.operationId, entry.description]));
+    for (const id of ["createApiToken", "approveAuthorizationRequest"]) {
+      expect(descriptions[id], id).toContain("A session from a BankID login gets 422 bankid-session-not-allowed, and nothing changes.");
+    }
+  });
+
   it("names each operation's scope, session mark and secret output", () => {
     expect(
       Object.fromEntries(
@@ -405,13 +417,13 @@ describe("REGISTRY", () => {
       resetPassword: { scope: null, session: "flow", secretOutput: [] },
       listMyActivity: { scope: null, session: "only", secretOutput: [] },
       deleteMe: { scope: null, session: "only", secretOutput: [] },
-      startBankIdVerification: { scope: null, session: "only", secretOutput: ["/orderId"] },
-      collectBankIdVerification: { scope: null, session: "only", secretOutput: [] },
-      startBankIdLogin: { scope: null, session: "flow", secretOutput: ["/orderId"] },
-      collectBankIdLogin: { scope: null, session: "flow", secretOutput: [] },
+      startBankIdVerification: { scope: null, session: "only", secretOutput: ["/orderId", "/autoStartToken", "/qrData"] },
+      collectBankIdVerification: { scope: null, session: "only", secretOutput: ["/qrData"] },
+      startBankIdLogin: { scope: null, session: "flow", secretOutput: ["/orderId", "/autoStartToken", "/qrData"] },
+      collectBankIdLogin: { scope: null, session: "flow", secretOutput: ["/qrData"] },
       confirmBankIdLogin: { scope: null, session: "flow", secretOutput: [] },
-      startOidcLogin: { scope: null, session: "flow", secretOutput: [] },
-      completeOidcLogin: { scope: null, session: "flow", secretOutput: [] },
+      startOidcLogin: { scope: null, session: "flow", secretOutput: ["/location"] },
+      completeOidcLogin: { scope: null, session: "flow", secretOutput: ["/location"] },
       startOidcLink: { scope: null, session: "only", secretOutput: ["/location"] },
       linkOidc: { scope: null, session: "only", secretOutput: [] },
       unlinkOidc: { scope: null, session: "only", secretOutput: [] },

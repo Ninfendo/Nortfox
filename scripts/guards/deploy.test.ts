@@ -510,7 +510,7 @@ describe("the Caddyfile", () => {
       "log default {",
       "format filter {",
       "wrap json",
-      "request>uri regexp nf[a-z]_[A-Za-z0-9_-]+ REDACTED",
+      "request>uri regexp ([?&]code=)[^&]*|nf[a-z]_[A-Za-z0-9_-]+ ${1}REDACTED",
       "request>remote_ip delete",
       "request>client_ip delete",
       "request>headers>X-Forwarded-For delete",
@@ -531,9 +531,9 @@ describe("the Caddyfile", () => {
     "such as a 502 while the server restarts. With defer, such an error would go without them.";
   const GLOBAL =
     "deploy/caddy/Caddyfile: the global options must be exactly skip_install_trust, servers with protocols h1 h2 alone, " +
-    "and log default, whose format filter wraps json, has request>uri regexp nf[a-z]_[A-Za-z0-9_-]+ REDACTED, " +
+    "and log default, whose format filter wraps json, has request>uri regexp ([?&]code=)[^&]*|nf[a-z]_[A-Za-z0-9_-]+ ${1}REDACTED, " +
     "and deletes request>remote_ip, request>client_ip and request>headers>X-Forwarded-For, and nothing else. " +
-    "Caddy logs the URI and the addresses of a request that it cannot pass to the server: a setup link, an invitation or an authorization request travels in the URI, " +
+    "Caddy logs the URI and the addresses of a request that it cannot pass to the server: a setup link, an invitation, an authorization request or an OIDC provider's code travels in the URI, " +
     "and a client's address is personal data, which NortFox keeps only in a sign-in's entries.";
   const PATH_LINES = SERVER_PATHS.map((path) => `\t\tpath ${path}\n`).join("");
   const PROXY = "deploy/caddy/Caddyfile: handle @server must hold reverse_proxy server:4100 alone: the server, on its port in the stack.";
@@ -563,13 +563,15 @@ describe("the Caddyfile", () => {
     ["the headers set as the answer goes out, which skips Caddy's own errors", '\t\tX-Content-Type-Options "nosniff"\n', '\t\tX-Content-Type-Options "nosniff"\n\t\tdefer\n', HEADERS],
     [
       "no log filter",
-      "\tlog default {\n\t\tformat filter {\n\t\t\twrap json\n\t\t\trequest>uri regexp nf[a-z]_[A-Za-z0-9_-]+ REDACTED\n" +
+      "\tlog default {\n\t\tformat filter {\n\t\t\twrap json\n\t\t\trequest>uri regexp ([?&]code=)[^&]*|nf[a-z]_[A-Za-z0-9_-]+ ${1}REDACTED\n" +
         "\t\t\trequest>remote_ip delete\n\t\t\trequest>client_ip delete\n\t\t\trequest>headers>X-Forwarded-For delete\n\t\t}\n\t}\n",
       "",
       GLOBAL,
     ],
-    ["a log that keeps the tokens", "\t\t\trequest>uri regexp nf[a-z]_[A-Za-z0-9_-]+ REDACTED\n", "", GLOBAL],
-    ["a log filter of one token kind", "regexp nf[a-z]_", "regexp nfq_", GLOBAL],
+    ["a log that keeps the tokens", "\t\t\trequest>uri regexp ([?&]code=)[^&]*|nf[a-z]_[A-Za-z0-9_-]+ ${1}REDACTED\n", "", GLOBAL],
+    ["a log filter of one token kind", "|nf[a-z]_", "|nfq_", GLOBAL],
+    ["a log that keeps an OIDC provider's code", "regexp ([?&]code=)[^&]*|nf[a-z]_", "regexp nf[a-z]_", GLOBAL],
+    ["a log that drops the parameter's name with its code", "${1}REDACTED", "REDACTED", GLOBAL],
     ["a log that keeps the connection's address", "\t\t\trequest>remote_ip delete\n", "", GLOBAL],
     ["a log that keeps the client's address", "\t\t\trequest>client_ip delete\n", "", GLOBAL],
     ["a log that keeps the address of X-Forwarded-For", "\t\t\trequest>headers>X-Forwarded-For delete\n", "", GLOBAL],

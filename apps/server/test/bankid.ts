@@ -50,6 +50,16 @@ export class FakeBankId implements BankIdProvider {
     return [...this.orders.values()].map((order) => order.started.qrStartSecret);
   }
 
+  /** Every auto-start token the fake gave, for the scans: only the start's answer holds one, and no row. */
+  get autoStartTokens(): string[] {
+    return [...this.orders.values()].map((order) => order.started.autoStartToken);
+  }
+
+  /** Every QR start token the fake gave, for the scans: only the QR data of a start's or a pending collect's answer holds one, and the order's own row. */
+  get qrStartTokens(): string[] {
+    return [...this.orders.values()].map((order) => order.started.qrStartToken);
+  }
+
   #throwIfFailing(): void {
     const failure = this.#failNext;
     if (failure !== undefined) {

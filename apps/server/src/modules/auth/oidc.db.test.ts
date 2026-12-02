@@ -20,18 +20,21 @@ import { TEST_INSTALL_KEY, appPool, appPoolRewriting, problemIn, type AppPool, t
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { deleteIdentity } from "../../../test/identities.ts";
 import { TestIdentityProvider, codeAndState, type IdpProvider } from "../../../test/identity-provider.ts";
-import { authorizeOverHttp, expectNoTokensButIssuedFromSignInApps, registerOverHttp, someVerifier } from "../../../test/oauth.ts";
+import { approveRequest, authorizeOverHttp, expectNoTokensButIssuedFromSignInApps, redirectParams, registerOverHttp, someVerifier } from "../../../test/oauth.ts";
 import { backAt, callbackOidc, linkAccount, linkCodeOf, linkFields, linkOidcWith, oidcSession, oidcSignIn, readAs, startLink, startOidc, unlinkOidcWith, type LinkCode } from "../../../test/oidc.ts";
+import { profile } from "../../../test/profile.ts";
 import {
   MINUTE,
   TEST_ORIGIN,
   addSignInIdentity,
   expectNoSecretsAtRestFromSignInApps,
   jsonOf,
+  passwordsWith,
   setCookiesOf,
   signIn,
   signInApp,
   testClock,
+  writeAs,
   type SignInApp,
   type TestIdentity,
 } from "../../../test/sign-in.ts";
@@ -342,6 +345,17 @@ describe("the OIDC sign-in and links", () => {
       expect((await server.send(`/v1/oauth/requests/${request.request}`, { method: "GET", headers: { cookie: `__Host-nortfox-session=${session}; __Host-nortfox-login=${request.binding}` } })).status).toBe(200);
     });
 
+    // The owner's choice G refuses only a session from a BankID login: one from an OIDC sign-in approves.
+    it("a session from an OIDC sign-in approves the request, with a code for the client", async () => {
+      const { session: byPassword, account: id } = await linked();
+      const company = (await jsonOf<{ id: string }>(await writeAs(server, byPassword, "POST", "/v1/companies", { name: "Testbolaget Oidc AB", organizationNumber: "556000-0167" }), 201)).id;
+      const request = await opened();
+      const { answer } = await oidcSignIn(server, idp, "test-idp", id, { login: request.binding, authorizationRequestId: request.request });
+      const session = String(setCookiesOf(answer)["__Host-nortfox-session"]?.value);
+      const approved = await jsonOf<{ redirectTo: string }>(await approveRequest(server, session, request.request, { companyId: company, scopes: ["profile"] }, { login: request.binding }));
+      expect(redirectParams(approved.redirectTo)["code"]).toMatch(/^nfa_[A-Za-z0-9_-]{43}$/);
+    });
+
     it("keeps the request's id with the login request, the row id and the sealed nfq_ id", async () => {
       await linked();
       const request = await opened();
@@ -602,6 +616,35 @@ describe("the OIDC sign-in and links", () => {
       expect(await linksOf(person.id)).toEqual([{ provider: "test-idp", subject: id, account_label: "samma.kod@example.org", tid: null }]);
     });
 
+    /** A server of the same install whose first password check lets the same session's changePassword replace the password meanwhile. */
+    function replacingWhileChecked(person: TestIdentity, session: string): SignInApp {
+      return signInApp(pool.database, {
+        clock: server.clock,
+        passwords: passwordsWith(async () => {
+          expect((await profile.changePassword(server, session, { oldPassword: person.password, newPassword: "lösenordet-som-hann-före" })).status).toBe(204);
+        }),
+        options: { oidc: idp.providers() },
+      });
+    }
+
+    it("a linkOidc whose check verified a password that the same session's change replaced since gets verification-failed, links nothing and leaves its request unused", async () => {
+      const { person, session } = await signedIn();
+      const code = await linkCodeOf(server, idp, session, "test-idp", account("test-idp"));
+      const late = await linkOidcWith(replacingWhileChecked(person, session), session, "test-idp", { ...linkFields(code), verification: { password: person.password } });
+      expect(await jsonOf(late, 422)).toMatchObject({ code: "verification-failed", pointer: "/verification" });
+      expect(await linksOf(person.id)).toEqual([]);
+      expect((await requestOf(code.state))?.used).toBe(false);
+      expect((await eventsOf(person.id)).map((event) => event.kind)).not.toContain("oidc-linked");
+    });
+
+    it("an unlinkOidc whose check verified a password that the same session's change replaced since gets verification-failed, and the link stays", async () => {
+      const { person, session, account: id } = await linked();
+      const late = await unlinkOidcWith(replacingWhileChecked(person, session), session, "test-idp", { verification: { password: person.password } });
+      expect(await jsonOf(late, 422)).toMatchObject({ code: "verification-failed", pointer: "/verification" });
+      expect(await linksOf(person.id)).toEqual([{ provider: "test-idp", subject: id, account_label: expect.any(String) as unknown, tid: null }]);
+      expect((await eventsOf(person.id)).map((event) => event.kind)).not.toContain("oidc-unlinked");
+    });
+
     it("oidc-linked, oidc-unlinked and an OIDC sign-in in Kontoaktivitet name the provider and the label", async () => {
       const { person, session } = await signedIn();
       const id = account("plain-idp", { email: "konto.aktiv@example.org" });
@@ -672,6 +715,47 @@ describe("the OIDC sign-in and links", () => {
       } finally {
         await rewriting.pool.end();
       }
+    });
+  });
+
+  // The ID token comes only from the provider's token endpoint, over TLS,
+  // which stands in for its signature (OIDC Core 3.1.3.7 (6)): openid-client
+  // checks its issuer, audience, times and nonce. One that fails a check is
+  // the person's refusal, 422, and no fault of the install's.
+  describe("the ID token's checks", () => {
+    /** A server whose provider answers each token request with an ID token that `rewrite` made of the provider's. */
+    function rewritingIdTokens(rewrite: Parameters<TestIdentityProvider["providersRewritingIdTokens"]>[0]): SignInApp {
+      return signInApp(pool.database, { clock: server.clock, options: { oidc: idp.providersRewritingIdTokens(rewrite) } });
+    }
+
+    it("refuses an ID token past its time, at a sign-in and at a link, with 422, and opens, links and reports nothing", async () => {
+      // An ID token that ended ten minutes ago, as the provider would sign it.
+      const expired = rewritingIdTokens(({ header, claims }, signed) => {
+        const now = Math.floor(Date.now() / 1000);
+        return signed(header, { ...claims, iat: now - 20 * 60, exp: now - 10 * 60 });
+      });
+      const { account: id } = await linked();
+      const before = await written();
+      const signingIn = await oidcSignIn(expired, idp, "test-idp", id);
+      expect(await problemIn(signingIn.answer)).toEqual(SIGN_IN_FAILED);
+      expect(setCookiesOf(signingIn.answer)["__Host-nortfox-session"]).toBeUndefined();
+      expect(await written()).toEqual(before);
+      const { person, session } = await signedIn();
+      const code = linkFields(await linkCodeOf(server, idp, session, "test-idp", account("test-idp")));
+      expect(await problemIn(await linkOidcWith(expired, session, "test-idp", { ...code, verification: { password: person.password } }))).toEqual(LINK_FAILED);
+      expect(await linksOf(person.id)).toEqual([]);
+      expect(expired.reports).toEqual([]);
+    });
+
+    it("takes the ID token of the token endpoint's answer whatever its signature, as TLS stands in for it, and still checks its audience", async () => {
+      const { account: id } = await linked();
+      const unsigned = rewritingIdTokens(({ header, claims }, signed) => `${signed(header, claims).split(".").slice(0, 2).join(".")}.${randomUUID()}`);
+      const answer = (await oidcSignIn(unsigned, idp, "test-idp", id)).answer;
+      expect(answer.status).toBe(303);
+      expect(setCookiesOf(answer)["__Host-nortfox-session"]?.value).toMatch(/^nfs_/);
+      const elsewhere = rewritingIdTokens(({ header, claims }, signed) => signed(header, { ...claims, aud: "another-client" }));
+      expect(await problemIn((await oidcSignIn(elsewhere, idp, "test-idp", id)).answer)).toEqual(SIGN_IN_FAILED);
+      expect([...unsigned.reports, ...elsewhere.reports]).toEqual([]);
     });
   });
 

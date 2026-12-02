@@ -43,7 +43,7 @@
 // verifier that it saw, and every client secret of Apple's, for the secret
 // scans.
 
-import { createHash, generateKeyPairSync, randomBytes, verify, type KeyObject } from "node:crypto";
+import { createHash, createPrivateKey, generateKeyPairSync, randomBytes, sign, verify, type JsonWebKey, type KeyObject } from "node:crypto";
 import { createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import Provider, { interactionPolicy, type Account } from "oidc-provider";
@@ -117,6 +117,18 @@ export const TENANTS = {
 /** The key id and the team id of the apple preset, as Apple gives them: ten capital letters and digits. */
 export const APPLE_KEY_ID = "TESTKEY123";
 export const APPLE_TEAM_ID = "TESTTEAM12";
+
+/** An ID token as a token answer of the providers here carries it: its header and its claims, read, and its signature, as base64url. */
+export interface IdTokenParts {
+  readonly header: Readonly<Record<string, unknown>>;
+  readonly claims: Readonly<Record<string, unknown>>;
+  readonly signature: string;
+}
+
+/** A part of a JWS, read from its base64url. */
+function readPart(part: string): Readonly<Record<string, unknown>> {
+  return JSON.parse(Buffer.from(part, "base64url").toString("utf8")) as Readonly<Record<string, unknown>>;
+}
 
 /** The providers of the tests, by NortFox's id. */
 export const IDP_PROVIDERS = ["test-idp", "plain-idp", "google", "microsoft", "apple"] as const;
@@ -218,6 +230,8 @@ function appleTakes(jwt: string, publicKey: KeyObject, clientId: string): boolea
 /** The identity provider of a test file. */
 export class TestIdentityProvider {
   readonly #server: Server;
+  /** The key that every instance of oidc-provider signs its ID tokens with, as a private JWK. */
+  #signing: JsonWebKey = {};
   readonly #publicOrigin: string;
   /** The origin it listens at: http://127.0.0.1:<port>. */
   readonly origin: string;
@@ -312,6 +326,33 @@ export class TestIdentityProvider {
     return new OidcProviders(entries, { fetch: this.hereFetch });
   }
 
+  /**
+   * The tests' configuration of NortFox's providers, whose token answers
+   * carry an ID token that `rewrite` changed: from its header, its claims and
+   * its signature, as base64url, to the token's three parts. `signed` signs
+   * a header and claims with the providers' own key, so a token of changed
+   * claims is as the provider would sign it.
+   */
+  providersRewritingIdTokens(rewrite: (token: IdTokenParts, signed: (header: object, claims: object) => string) => string): OidcProviders {
+    const fetch: CustomFetch = async (url, options) => {
+      const answer = await this.hereFetch(url, options);
+      if (!new URL(url).pathname.endsWith("/token") || !answer.ok) {
+        return answer;
+      }
+      const body = (await answer.json()) as Record<string, unknown>;
+      const [header = "", claims = "", signature = ""] = String(body["id_token"]).split(".");
+      const parts: IdTokenParts = { header: readPart(header), claims: readPart(claims), signature };
+      return Response.json({ ...body, id_token: rewrite(parts, (newHeader, newClaims) => this.#signed(newHeader, newClaims)) }, { status: answer.status, headers: { "cache-control": "no-store" } });
+    };
+    return new OidcProviders(this.entries(), { fetch });
+  }
+
+  /** A JWS of `header` and `claims`, signed RS256 with the key of the providers here, as base64url parts. */
+  #signed(header: object, claims: object): string {
+    const input = `${Buffer.from(JSON.stringify(header)).toString("base64url")}.${Buffer.from(JSON.stringify(claims)).toString("base64url")}`;
+    return `${input}.${sign("sha256", Buffer.from(input), createPrivateKey({ key: this.#signing, format: "jwk" })).toString("base64url")}`;
+  }
+
   /** The fetch of the tests' configuration: a request to the host of a provider here comes here, with that host in X-Forwarded-Host; any other is refused, as a request that reaches no one. */
   readonly hereFetch: CustomFetch = (url, options) => {
     const target = new URL(url);
@@ -358,7 +399,8 @@ export class TestIdentityProvider {
 
   /** Makes the instances of oidc-provider: each with NortFox's client and the shared signing key. */
   #build(): void {
-    const signing = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ format: "jwk" }) as Record<string, unknown>;
+    this.#signing = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ format: "jwk" });
+    const signing = this.#signing as Record<string, unknown>;
     const make = (key: IdpProvider, issuer: string, prefix: string, options: { readonly selectAccount: boolean; readonly secret: string; readonly accounts: (id: string) => TestAccount | undefined }): Provider => {
       const policy = interactionPolicy.base();
       if (options.selectAccount) {

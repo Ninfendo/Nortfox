@@ -25,7 +25,11 @@
 //   in what the reporter received; on a QR start secret that a BankID
 //   provider gave, in any answer and any report; and on an OIDC request's
 //   nonce in any report, and in any answer but the start's that gives the
-//   provider's address, which carries it.
+//   provider's address, which carries it. expectNoBankIdTokensInAnswers
+//   fails on a BankID auto-start token or QR start token in any report, and
+//   in any answer but the start's that gives them and, for the QR start
+//   token, a pending collect's QR data: so no stored answer that a repeat
+//   shows, and no problem, holds one.
 // - expectNoSecretsInMails reads every mail that the fake mail sink kept. A
 //   mail carries one secret, a link's token or a code on a line of its own,
 //   and holds no other: no password, recovery code or TOTP secret, no token
@@ -36,7 +40,9 @@
 //   secret that the test used, in clear; and on an OIDC request's nonce
 //   anywhere but in its own row's nonce column, which keeps it to check the
 //   ID token: a nonce is no credential, and the provider's ID token carries it
-//   back. A password, a secret or a verifier counts anywhere in a
+//   back. It fails on a BankID auto-start token anywhere, and on a QR start
+//   token anywhere but in its order's own qr_start_token column, which each
+//   collect makes the QR data from. A password, a secret or a verifier counts anywhere in a
 //   row, in any letter case. A code of six digits counts as a whole JSON
 //   string, so the digits of a time or an id are no hit. Nor is a
 //   transaction id: to_jsonb writes an xid8 as a JSON string of digits, which
@@ -374,6 +380,30 @@ export interface SecretsInClear {
   readonly qrStartSecrets?: readonly string[];
   /** The nonces of OIDC requests: only the start's answer, and the request's own row, hold one. */
   readonly nonces?: readonly string[];
+  /** The auto-start tokens that a BankID provider gave: only the start's answer holds one, and no row. */
+  readonly autoStartTokens?: readonly string[];
+  /** The QR start tokens that a BankID provider gave: only the QR data of a start's answer and of a pending collect's hold one, and the order's own row, to make that data. */
+  readonly qrStartTokens?: readonly string[];
+}
+
+/** Whether a body is a pending collect's answer of a BankID order: its status, its hint code and its fresh QR data, and nothing else. */
+function isPendingCollectAnswer(body: string): boolean {
+  const parsed = parsedBody(body);
+  return isObject(parsed) && parsed["status"] === "pending" && Object.keys(parsed).every((key) => ["status", "hintCode", "qrData"].includes(key));
+}
+
+/**
+ * Fails on a BankID auto-start token or QR start token of `secrets` in an
+ * answer that does not need it: the start's answer gives both, and a pending
+ * collect's QR data the QR start token; no other answer, a problem among
+ * them, and no report holds either.
+ */
+export function expectNoBankIdTokensInAnswers(bodies: readonly string[], reports: readonly unknown[], secrets: SecretsInClear): void {
+  const tokens = [...(secrets.autoStartTokens ?? []), ...(secrets.qrStartTokens ?? [])].filter((token) => token !== "");
+  const holds = (text: string): boolean => tokens.some((token) => text.includes(token));
+  const inAnswers = bodies.filter((body) => !isBankIdOrderAnswer(body) && !isPendingCollectAnswer(body) && holds(body));
+  expect(inAnswers.length, "A BankID auto-start token or QR start token reached an answer that does not need it.").toBe(0);
+  expect(reports.map(textOf).filter(holds).length, "A BankID auto-start token or QR start token reached a report.").toBe(0);
 }
 
 /** The schemas whose every table the scan reads. */
@@ -462,6 +492,8 @@ export async function expectNoSecretsAtRest(db: TestDatabase, named: SecretsInCl
     expect(clashes, "A column of another type has the name of an xid8 column, whose value the scan takes for a transaction id.").toEqual([]);
     const found: string[] = [];
     const nonces = (secrets.nonces ?? []).filter((nonce) => nonce !== "");
+    const autoStartTokens = (secrets.autoStartTokens ?? []).filter((token) => token !== "");
+    const qrStartTokens = (secrets.qrStartTokens ?? []).filter((token) => token !== "");
     for (const { schema, name } of tables.rows) {
       const rows = await admin.query<{ row: string }>(`SELECT pg_catalog.to_jsonb(t)::text AS row FROM ${admin.escapeIdentifier(schema)}.${admin.escapeIdentifier(name)} AS t`);
       for (const { row } of rows.rows) {
@@ -479,6 +511,17 @@ export async function expectNoSecretsAtRest(db: TestDatabase, named: SecretsInCl
         const rest = JSON.stringify(parsed);
         if (nonces.some((nonce) => rest.includes(nonce))) {
           found.push(`${schema}.${name} holds an OIDC nonce outside its request's row`);
+        }
+        if (autoStartTokens.some((token) => row.includes(token))) {
+          found.push(`${schema}.${name} holds a BankID auto-start token`);
+        }
+        // An order's own row keeps its QR start token, in clear, to make each collect's QR data: nowhere else.
+        if (`${schema}.${name}` === "access.bankid_orders") {
+          delete parsed["qr_start_token"];
+        }
+        const outsideOrder = JSON.stringify(parsed);
+        if (qrStartTokens.some((token) => outsideOrder.includes(token))) {
+          found.push(`${schema}.${name} holds a BankID QR start token outside its order's row`);
         }
       }
     }

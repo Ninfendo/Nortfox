@@ -1286,6 +1286,27 @@ describe("runOperation for a signed-in person's operation", () => {
       expect(seen).toHaveLength(2);
     });
 
+    it("gives the hook what the check gave, as the run gets it", async () => {
+      const { database } = recordingDatabase(personKeyAnswers([[]]));
+      const given: unknown[] = [];
+      const handler = handlePerson<typeof testEndSession, { readonly count: number }>(
+        testEndSession,
+        ({ checked }) => {
+          given.push(checked);
+          return Promise.resolve(refused(TAKEN));
+        },
+        {
+          check: () => Promise.resolve(ok({ count: 7 })),
+          afterRefusal: (_hookCall, _input, _refusal, checked) => {
+            given.push(checked);
+            return Promise.resolve();
+          },
+        },
+      );
+      expect(await runOperation(handler, keyed("k-h8"), runnerDeps(database))).toEqual({ ok: false, refusal: { kind: "rule", refusal: TAKEN } });
+      expect(given).toEqual([{ count: 7 }, { count: 7 }]);
+    });
+
     it("throws a hook's error on, after the call's transaction has rolled back", async () => {
       const { database, transactions } = recordingDatabase(personKeyAnswers([[]]));
       const handler = handlePerson(testEndSession, () => Promise.resolve(refused(TAKEN)), { afterRefusal: () => Promise.reject(new Error("The count failed.")) });

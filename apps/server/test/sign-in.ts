@@ -19,6 +19,7 @@ import { FakeBankId } from "./bankid.ts";
 import { FakeMailSink, testMail } from "./mail.ts";
 import {
   RECOVERY_CODE_SHOWN,
+  expectNoBankIdTokensInAnswers,
   expectNoSecretsAtRest,
   expectNoSecretsInAnswers,
   expectNoSecretsInMails,
@@ -124,7 +125,9 @@ export function expectNoTokensFromSignInApps(): void {
  * mail's own, in a mail that each app's fake mail sink kept
  * (expectNoSecretsInMails). It fails on a secret of a test identity provider
  * of the test file anywhere, and on an OIDC request's nonce outside the
- * start's answer that carries it (test/identity-provider.ts).
+ * start's answer that carries it (test/identity-provider.ts). It fails on an
+ * auto-start token or a QR start token of a fake BankID provider of the test
+ * file in an answer that does not need it (expectNoBankIdTokensInAnswers).
  */
 export function expectNoSecretsFromSignInApps(): void {
   const providers = keptProviderSecrets();
@@ -136,10 +139,17 @@ export function expectNoSecretsFromSignInApps(): void {
     qrStartSecrets: qrStartSecretsOfSignInApps(),
     nonces: providers.nonces,
   };
+  const bankIdTokens = bankIdTokensOfSignInApps();
   for (const server of made) {
     expectNoSecretsInAnswers(server.bodies, server.reports, secrets);
     expectNoSecretsInMails(server.mail.messages, secrets);
+    expectNoBankIdTokensInAnswers(server.bodies, server.reports, bankIdTokens);
   }
+}
+
+/** Every auto-start token and QR start token that the fake BankID provider of a sign-in app of the test file gave. */
+function bankIdTokensOfSignInApps(): { readonly autoStartTokens: string[]; readonly qrStartTokens: string[] } {
+  return { autoStartTokens: made.flatMap((server) => server.bankId.autoStartTokens), qrStartTokens: made.flatMap((server) => server.bankId.qrStartTokens) };
 }
 
 /** Every recovery code that an answer of a sign-in app of the test file showed, as it was shown and without its hyphens. */
@@ -185,11 +195,13 @@ function givenTotpSecrets(): Buffer[] {
  * every code that a mail held, every TOTP secret that addSignInIdentity
  * made, and every one that an answer gave in its otpauth URI; every secret
  * of a test identity provider of the test file, and every OIDC nonce outside
- * its request's own row.
+ * its request's own row; every auto-start token of a fake BankID provider of
+ * the test file, and every QR start token outside its order's own row.
  */
 export async function expectNoSecretsAtRestFromSignInApps(db: TestDatabase, secrets: SecretsInClear = {}): Promise<void> {
   const sent = secretsOfSignInApps();
   const providers = keptProviderSecrets();
+  const bankIdTokens = bankIdTokensOfSignInApps();
   await expectNoSecretsAtRest(db, {
     ...secrets,
     passwords: [...(secrets.passwords ?? []), ...sent.passwords, ...providers.secrets],
@@ -197,6 +209,8 @@ export async function expectNoSecretsAtRestFromSignInApps(db: TestDatabase, secr
     totpSecrets: [...(secrets.totpSecrets ?? []), ...madeTotpSecrets, ...givenTotpSecrets()],
     codes: [...(secrets.codes ?? []), ...sent.codes],
     qrStartSecrets: [...(secrets.qrStartSecrets ?? []), ...qrStartSecretsOfSignInApps()],
+    autoStartTokens: [...(secrets.autoStartTokens ?? []), ...bankIdTokens.autoStartTokens],
+    qrStartTokens: [...(secrets.qrStartTokens ?? []), ...bankIdTokens.qrStartTokens],
   });
 }
 

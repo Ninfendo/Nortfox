@@ -54,8 +54,11 @@
 // read again: the session alone.
 //
 // A taken personnummer counts too, after a right password
-// (countVerificationFailure): addPersonalIdentityNumber's hook after a
-// refusal writes it once the refused call has rolled back.
+// (checkPasswordKeepingCount): addPersonalIdentityNumber's check keeps the
+// right password's count, under the wait and the cap it was counted with,
+// and the call's own transaction gives it back only when it adds the number.
+// A taken number rolls that back, so the count stays, and the hook after the
+// refusal locks the verification when it was the hundredth.
 //
 // The change itself runs later, in the call's transaction, once that
 // transaction holds the person's identity row (whileActive): the row that a
@@ -121,6 +124,33 @@ export async function verified<Against, Right>(
   refusal: RuleRefusal,
   kind: "password" | "code",
 ): Promise<Answer<Right>> {
+  const checked = await countedCheck(call, read, matches, refusal, kind, false);
+  return checked.ok ? ok(checked.output.right) : checked;
+}
+
+/**
+ * A right attempt whose count in the verification counter its check kept
+ * (checkPasswordKeepingCount): what the check gave, and that count.
+ */
+export interface Kept<Right> {
+  readonly right: Right;
+  readonly counted: Counted;
+}
+
+/**
+ * Checks one verification as verified() does, and gives a right one with its
+ * count in the verification counter. With `keep`, a right one keeps that
+ * count, and gives back only its count in the identity's cap of the
+ * password step: the caller then gives it back, or lets it stand.
+ */
+async function countedCheck<Against, Right>(
+  call: CheckCall,
+  read: (tx: Queryable, at: Date) => Promise<Against>,
+  matches: (against: Against, at: Date) => Promise<Right | undefined>,
+  refusal: RuleRefusal,
+  kind: "password" | "code",
+  keep: boolean,
+): Promise<Answer<Kept<Right>>> {
   const { database, context } = call;
   const person = context.personId;
   const settings = asPerson(person, context.channel);
@@ -147,9 +177,11 @@ export async function verified<Against, Right>(
     return tooManyAttempts(first.wait);
   }
   const { counted, capped } = first;
-  const giveBack = (): Promise<void> =>
+  const giveBack = (verification: boolean): Promise<void> =>
     database.write(settings, async (tx) => {
-      await giveBackFailure(tx, person, "verification", counted);
+      if (verification) {
+        await giveBackFailure(tx, person, "verification", counted);
+      }
       if (capped !== undefined) {
         await giveBackFailure(tx, person, "password", capped);
       }
@@ -159,12 +191,12 @@ export async function verified<Against, Right>(
   try {
     right = await matches(first.against, at);
   } catch (error) {
-    await giveBack();
+    await giveBack(true);
     throw error;
   }
   if (right !== undefined) {
-    await giveBack();
-    return ok(right);
+    await giveBack(!keep);
+    return ok({ right, counted });
   }
   await lockAtCap(call, counted);
   if (capped?.after.failures === PASSWORD_CAP) {
@@ -194,17 +226,45 @@ async function lockAtCap(call: CheckCall, counted: Counted): Promise<void> {
 }
 
 /**
- * Counts one failure in the person's verification counter, in a transaction
- * of its own, as a wrong password counts, with no check: for a refusal that
- * only the database tells after a right password, such as a personnummer
- * that another identity has (plan 2.18). The hundredth locks the
- * verification, as a wrong password's does. It counts nowhere else.
+ * Checks the person's password as checkPassword does, but keeps a right
+ * password's count in the verification counter, under the wait and the cap
+ * that the check counted it with: for a change whose own transaction can
+ * still refuse it as a failure, which only the database tells, such as a
+ * personnummer that another identity has (plan 2.18). The change gives the
+ * count back in its own transaction (giveBackKept), so the count goes only
+ * when the change commits; the hook after a refusal settles it
+ * (settleKept). Until then, the attempt stands as a failure, so a call at
+ * the same time waits for it as for a wrong password. The count in the
+ * identity's cap of the password step goes back at once, as a right
+ * password's does.
  */
-export async function countVerificationFailure(call: CheckCall): Promise<void> {
+export async function checkPasswordKeepingCount(call: CheckCall, password: string, pointer: string): Promise<Answer<Kept<PasswordChecked>>> {
+  return countedCheck(call, passwordHashOf, (stored) => passwordMatches(call, password, pointer, stored), passwordFailed(pointer), "password", true);
+}
+
+/** Gives back, in the change's own transaction, the count that its check kept (checkPasswordKeepingCount): it goes only when the change commits. */
+export async function giveBackKept(tx: Queryable, person: string, kept: Kept<unknown>): Promise<void> {
+  await giveBackFailure(tx, person, "verification", kept.counted);
+}
+
+/**
+ * Settles the count that a check kept (checkPasswordKeepingCount), once the
+ * change's transaction has rolled back with a refusal: one that `counts`, as
+ * a wrong password, leaves the count where the check put it, and the
+ * hundredth locks the verification and writes Kontoaktivitet's lock once, as
+ * a wrong password's does; any other refusal gives it back, as a right
+ * password's.
+ */
+export async function settleKept(call: CheckCall, kept: Kept<unknown>, counts: boolean): Promise<void> {
+  if (counts) {
+    await lockAtCap(call, kept.counted);
+    return;
+  }
   const person = call.context.personId;
-  const at = call.now();
-  const counted = await call.database.write(asPerson(person, call.context.channel), async (tx) => commit(await countFailure(tx, person, "verification", PASSWORD_WINDOW_MS, at)));
-  await lockAtCap(call, counted);
+  await call.database.write(asPerson(person, call.context.channel), async (tx) => {
+    await giveBackKept(tx, person, kept);
+    return commit(undefined);
+  });
 }
 
 /**
@@ -293,17 +353,14 @@ async function passwordHashOf(tx: Queryable): Promise<string | undefined> {
  * person has none. A right one gives the hash it was checked against.
  */
 export function checkPassword(call: CheckCall, password: string, pointer: string): Promise<Answer<PasswordChecked>> {
-  return verified(
-    call,
-    passwordHashOf,
-    async (stored) => {
-      // Against the dummy hash too when there is none, so the time tells nothing; the dummy is never right.
-      const right = await call.services.passwords.verify(password, stored);
-      return right && stored !== undefined ? { hash: stored, pointer } : undefined;
-    },
-    passwordFailed(pointer),
-    "password",
-  );
+  return verified(call, passwordHashOf, (stored) => passwordMatches(call, password, pointer, stored), passwordFailed(pointer), "password");
+}
+
+/** Whether `password` is the person's, whose hash is `stored`: the hash it was checked against, at `pointer`, or undefined. */
+async function passwordMatches(call: CheckCall, password: string, pointer: string, stored: string | undefined): Promise<PasswordChecked | undefined> {
+  // Against the dummy hash too when there is none, so the time tells nothing; the dummy is never right.
+  const right = await call.services.passwords.verify(password, stored);
+  return right && stored !== undefined ? { hash: stored, pointer } : undefined;
 }
 
 /** The text that the BankID app shows for a deletion of the NortFox ID (the owner's choice Q of 2026-12-01; slice 2f's draft text), as plain text. */

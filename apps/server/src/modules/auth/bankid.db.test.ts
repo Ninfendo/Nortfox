@@ -332,6 +332,27 @@ describe("the BankID sign-in", () => {
     }
   });
 
+  it("answers the password step to both of two collects at the same time of an order that reaches it, and the order still takes its password", async () => {
+    const person = await bankIdPerson(false);
+    const order = await startedLogin(server);
+    fake.complete(order.autoStartToken, person.personalIdentityNumber);
+    // The first collect asks the provider, and then waits before it completes the order, so the second moves it to the step first.
+    const collecting = appPoolHolding(db, 2, /complete_bankid_login/);
+    const collector = signInApp(collecting.database, { clock: server.clock, options: { bankId: fake } });
+    try {
+      const late = collectLogin(collector, order.orderId, order.login);
+      await collecting.gate.reached;
+      expect(await jsonOf(await collectLogin(server, order.orderId, order.login))).toEqual({ status: "password-step" });
+      collecting.gate.open();
+      expect(await jsonOf(await late)).toEqual({ status: "password-step" });
+      expect(await orderRow(order.orderId)).toMatchObject({ status: "password-step", identity_id: person.id, used: false });
+      expect((await confirmLogin(server, order.orderId, person.password, order.login)).status).toBe(204);
+      expect(await sessionsOf(person.id)).toEqual([{ method: "bankid", second_step: null }]);
+    } finally {
+      await collecting.pool.end();
+    }
+  });
+
   describe("the first BankID login", () => {
     it("asks for the password once, then BankID works alone", async () => {
       const person = await bankIdPerson(false);

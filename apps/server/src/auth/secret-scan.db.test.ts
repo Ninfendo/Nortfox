@@ -7,9 +7,10 @@
 // the file made for a person, or that an answer gave, also when the test
 // names none. It must fail on every PKCE verifier that the file made or
 // that a sign-in app sent, also when the test names none. It must fail on a
-// token of any kind in clear. And it must take no transaction id for a code,
-// and fail on a column of another type with the name of an xid8 column,
-// whose value it would skip.
+// token of any kind in clear, on a BankID auto-start token anywhere, and on a
+// QR start token outside its order's own row. And it must take no
+// transaction id for a code, and fail on a column of another type with the
+// name of an xid8 column, whose value it would skip.
 
 import { randomBytes } from "node:crypto";
 import type { Client } from "pg";
@@ -17,6 +18,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appPool, type AppPool } from "../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../test/database.ts";
 import { addCompanyWithOwner } from "../../test/ledger.ts";
+import { startLogin } from "../../test/bankid.ts";
 import { someVerifier } from "../../test/oauth.ts";
 import { expectNoSecretsAtRest } from "../../test/secrets.ts";
 import {
@@ -24,6 +26,7 @@ import {
   challengeOf,
   expectNoSecretsAtRestFromSignInApps,
   expectNoTokensFromSignInApps,
+  jsonOf,
   passwordStep,
   sentSecrets,
   signInApp,
@@ -116,6 +119,21 @@ describe("the scan of the database after sign-ins", () => {
     }
     await owner.query("UPDATE access.identities SET name = 'Tove Lind' WHERE id = $1", [person.id]);
     await expectNoSecretsAtRest(db);
+    await expectNoSecretsAtRestFromSignInApps(db);
+  });
+
+  it("fails on a BankID auto-start token anywhere, and on a QR start token outside its order's own row, though the test names neither", async () => {
+    const server = signInApp(pool.database);
+    const answer = await jsonOf<{ autoStartToken: string }>(await startLogin(server));
+    const { started } = server.bankId.orderOf(answer.autoStartToken);
+    const person = await addSignInIdentity(owner);
+    // The order's own row keeps its QR start token, to make each collect's QR data: no hit.
+    await expectNoSecretsAtRestFromSignInApps(db);
+    for (const leak of [started.autoStartToken, started.qrStartToken]) {
+      await owner.query("UPDATE access.identities SET name = $2 WHERE id = $1", [person.id, leak]);
+      await expect(expectNoSecretsAtRestFromSignInApps(db)).rejects.toThrow("The database holds a token or a secret in clear.");
+    }
+    await owner.query("UPDATE access.identities SET name = 'Signe Ek' WHERE id = $1", [person.id]);
     await expectNoSecretsAtRestFromSignInApps(db);
   });
 

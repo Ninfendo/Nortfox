@@ -26,7 +26,8 @@
 //   and a sign-in in Kontoaktivitet. Otherwise the order waits at the
 //   password step, unused, and the answer says so; a collect of it again
 //   says so again, and asks the provider nothing. Of two collects at once,
-//   one gets the session, and the other finds the order used.
+//   one gets the session, and the other finds the order used; or, at the
+//   first login, both answer the password step.
 // - confirmBankIdLogin is the first BankID login's password step (the
 //   owner's choice C): for an order that waits at it, in the browser that
 //   started it, before its end. The password counts as a password by the
@@ -185,7 +186,11 @@ export const collectBankIdLoginHandler = handleNone(collectBankIdLogin, async (c
   const { database, channel, request, services } = call;
   const at = call.now();
   const login = request.login;
-  const order = login === undefined ? undefined : await database.read({ channel }, async (tx) => commit(await loginOrder(tx, params.orderId, login, at)));
+  if (login === undefined) {
+    return refused(ORDER_FAILED);
+  }
+  const current = (): Promise<LoginOrder | undefined> => database.read({ channel }, async (tx) => commit(await loginOrder(tx, params.orderId, login, at)));
+  const order = await current();
   if (order === undefined) {
     return refused(ORDER_FAILED);
   }
@@ -206,7 +211,9 @@ export const collectBankIdLoginHandler = handleNone(collectBankIdLogin, async (c
     case "complete": {
       const completed = await completeLogin(call, order, collected.personalIdentityNumber, at);
       if (completed === "used") {
-        return refused(ORDER_FAILED);
+        // A collect at the same time moved the order on first: to the password step, which this answers too, or to its session, which used it.
+        const now = await current();
+        return now === undefined || now.status === "pending" ? refused(ORDER_FAILED) : ok({ status: now.status });
       }
       if (completed === "unknown") {
         return refused(UNKNOWN_PERSON);

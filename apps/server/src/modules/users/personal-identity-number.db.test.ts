@@ -16,7 +16,7 @@
 
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { appPool, type AppPool, type ProblemBody } from "../../../test/api.ts";
+import { appPool, appPoolHolding, untilAtGate, type AppPool, type ProblemBody } from "../../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { PERSONAL_IDENTITY_NUMBERS } from "../../../test/identities.ts";
 import { profile } from "../../../test/profile.ts";
@@ -24,6 +24,7 @@ import {
   MINUTE,
   SECOND,
   addSignInIdentity,
+  answeredWithoutWaiting,
   challengeOf,
   expectNoSecretsAtRestFromSignInApps,
   expectNoTokensFromSignInApps,
@@ -192,6 +193,8 @@ describe("adding a personnummer", () => {
       });
     }
     expect(await numberOf(person.id)).toBe(SECOND_NUMBER);
+    // A right password counts nothing, also where another rule refuses the call.
+    expect(await countersOf(person.id)).toEqual([]);
   });
 
   it("refuses a personnummer that another identity has with personal-identity-number-taken", async () => {
@@ -285,6 +288,48 @@ describe("adding a personnummer", () => {
         person.id,
       ]);
       expect(events.rows).toEqual([{ details: { until: new Date(at.getTime() + 40 * MINUTE).toISOString() } }]);
+    });
+
+    // The check keeps the count of the right password, under its wait and
+    // its cap, until the call's own transaction tells: the number is added,
+    // and the count is given back with it, or the number is taken, and the
+    // count stays. So a second call while the first still runs waits as it
+    // would after a wrong password, and no taken number is tested beyond the
+    // cap.
+    it("keeps the check's count while the number is written: a call at the same time waits, and the hundredth locks once", async () => {
+      const held = appPoolHolding(db, 4, /^UPDATE access\.identities SET personal_identity_number/);
+      try {
+        const racing = signInApp(held.database, { clock: testClock() });
+        const { person, session } = await signedIn(racing);
+        const at = racing.clock.now();
+        await owner.query("INSERT INTO access.attempt_counters (subject, kind, window_started_at, failures, last_failure_at) VALUES ($1, 'verification', $2, 99, $3)", [
+          person.id,
+          new Date(at.getTime() - 20 * MINUTE),
+          new Date(at.getTime() - 2 * MINUTE),
+        ]);
+        const body = { personalIdentityNumber: THIRD, password: person.password };
+        const first = profile.addPersonalIdentityNumber(racing, session, body);
+        // The first call's password was right, and its transaction holds the identity before it writes the number.
+        await untilAtGate(held.gate, first);
+        const second = profile.addPersonalIdentityNumber(racing, session, body);
+        const early = await answeredWithoutWaiting(superuser, second);
+        held.gate.open();
+        expect(await jsonOf(await first, 422)).toEqual(TAKEN);
+        expect(early).not.toBe("waited");
+        const waited = await second;
+        expect(waited.status).toBe(429);
+        expect(waited.headers.get("retry-after")).toBe(String(40 * 60));
+        const counter = await superuser.query<{ failures: number; locked_until: Date | null }>(
+          "SELECT failures, locked_until FROM access.attempt_counters WHERE subject = $1 AND kind = 'verification'",
+          [person.id],
+        );
+        expect(counter.rows).toEqual([{ failures: 100, locked_until: new Date(at.getTime() + 40 * MINUTE) }]);
+        const events = await superuser.query("SELECT 1 FROM access.account_events WHERE identity_id = $1 AND kind = 'verification-locked'", [person.id]);
+        expect(events.rowCount).toBe(1);
+        expect(racing.reports).toEqual([]);
+      } finally {
+        await held.pool.end();
+      }
     });
   });
 

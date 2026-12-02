@@ -193,7 +193,7 @@ export interface BankIdOrder {
    */
   readonly orderId: string;
   /**
-   * What starts the BankID app on the same device, in its link bankid:///?autostarttoken=<token>.
+   * What starts the BankID app on the same device, in its link bankid:///?autostarttoken=<token>. No answer gives it again.
    */
   readonly autoStartToken: string;
   /**
@@ -1083,7 +1083,7 @@ export interface Operations {
   /**
    * Create an API token
    *
-   * Makes an API token for the company the session works in, with a name and scopes. The token acts as the signed-in person, in that company, on /v1: it may do what its scopes and the person's permissions there both allow, and it works until it is revoked or the person's membership stops. The answer shows the token once; the server keeps only its hash. It needs a browser session, so a token never makes a token: a token is refused it with 403 session-required.
+   * Makes an API token for the company the session works in, with a name and scopes. The token acts as the signed-in person, in that company, on /v1: it may do what its scopes and the person's permissions there both allow, and it works until it is revoked or the person's membership stops. The answer shows the token once; the server keeps only its hash. It needs a browser session, so a token never makes a token: a token is refused it with 403 session-required. A session from a BankID login gets 422 bankid-session-not-allowed, and nothing changes.
    *
    * `POST /v1/api-tokens`
    *
@@ -1143,7 +1143,7 @@ export interface Operations {
    *
    * Serves the browser's session: its MCP tool refuses every call.
    *
-   * The answer holds a secret, which no other answer gives: `/orderId`.
+   * The answer holds a secret, which no other answer gives: `/orderId`, `/autoStartToken`, `/qrData`.
    */
   startBankIdLogin(
     input: {
@@ -1165,6 +1165,8 @@ export interface Operations {
    * Needs no actor: anyone may call it, before signing in.
    *
    * Serves the browser's session: its MCP tool refuses every call.
+   *
+   * The answer holds a secret, which no other answer gives: `/qrData`.
    */
   collectBankIdLogin(
     input: {
@@ -1227,6 +1229,8 @@ export interface Operations {
    * Needs no actor: anyone may call it, before signing in.
    *
    * Serves the browser's session: its MCP tool refuses every call.
+   *
+   * The answer holds a secret, which no other answer gives: `/location`.
    */
   completeOidcLogin(
     input: {
@@ -1264,6 +1268,8 @@ export interface Operations {
    * Needs no actor: anyone may call it, before signing in.
    *
    * Serves the browser's session: its MCP tool refuses every call.
+   *
+   * The answer holds a secret, which no other answer gives: `/location`.
    */
   startOidcLogin(
     input: {
@@ -1798,6 +1804,8 @@ export interface Operations {
    * Credential: the cookie `__Host-nortfox-session`.
    *
    * Needs a browser session: a token is refused it with 403 `session-required`.
+   *
+   * The answer holds personal data: `/events/*\/details/accountLabel`.
    */
   listMyActivity(options?: CallOptions): Promise<AccountActivity>;
 
@@ -2167,7 +2175,7 @@ export interface Operations {
    *
    * Needs a browser session: a token is refused it with 403 `session-required`.
    *
-   * The answer holds a secret, which no other answer gives: `/orderId`. A repeat with its idempotency key gets 409 `answer-shown-once`, without the secret.
+   * The answer holds a secret, which no other answer gives: `/orderId`, `/autoStartToken`, `/qrData`. A repeat with its idempotency key gets 409 `answer-shown-once`, without the secret.
    */
   startBankIdVerification(
     input: {
@@ -2192,6 +2200,8 @@ export interface Operations {
    * Credential: the cookie `__Host-nortfox-session`.
    *
    * Needs a browser session: a token is refused it with 403 `session-required`.
+   *
+   * The answer holds a secret, which no other answer gives: `/qrData`. A repeat with its idempotency key gets 409 `answer-shown-once`, without the secret.
    */
   collectBankIdVerification(
     input: {
@@ -2229,7 +2239,7 @@ export interface Operations {
   /**
    * Approve an authorization request
    *
-   * Approves an MCP client's authorization request, in the browser that started it, once: the signed-in person gives the client a consent in the company that companyId names, where the person must be an active member, with the scopes given, which must be among those asked. The person's live consent for the same client and company is revoked, so its tokens are refused from the next request. The company's behandlingshistorik gets the consent and the sign-in, with the client's name as the application. The answer is the redirect back to the client with the code, which works once for 10 minutes, and is shown once. Any other company, also one that does not exist, gets 422 company-not-available, and a scope that the request does not ask for 422 scope-not-requested. A request that is unknown, approved or denied already, past its 10 minutes, or started in another browser, whose login cookie this request does not carry, gets one answer, 422 authorization-request-invalid.
+   * Approves an MCP client's authorization request, in the browser that started it, once: the signed-in person gives the client a consent in the company that companyId names, where the person must be an active member, with the scopes given, which must be among those asked. The person's live consent for the same client and company is revoked, so its tokens are refused from the next request. The company's behandlingshistorik gets the consent and the sign-in, with the client's name as the application. The answer is the redirect back to the client with the code, which works once for 10 minutes, and is shown once. Any other company, also one that does not exist, gets 422 company-not-available, and a scope that the request does not ask for 422 scope-not-requested. A session from a BankID login gets 422 bankid-session-not-allowed, and nothing changes. A request that is unknown, approved or denied already, past its 10 minutes, or started in another browser, whose login cookie this request does not carry, gets one answer, 422 authorization-request-invalid.
    *
    * `POST /v1/oauth/requests/{requestId}/approve`
    *

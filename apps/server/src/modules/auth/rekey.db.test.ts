@@ -37,6 +37,7 @@ import {
   TEST_ORIGIN,
   addSignInIdentity,
   expectNoSecretsAtRestFromSignInApps,
+  expectNoTokensFromSignInApps,
   jsonOf,
   passwordStep,
   setCookiesOf,
@@ -357,6 +358,10 @@ describe("the rekey command", () => {
       expect(await failureOf(run(pool.database, new InstallKey(11, NEW_SECRET), clock))).toContain("no key is given for key id 10");
       expect(await keyedRows(install.superuser)).toBe(kept);
     });
+
+    it("leaves no secret in clear in the database", async () => {
+      await expectNoSecretsAtRestFromSignInApps(install.db);
+    });
   });
 
   describe("leaves what no key given opens", () => {
@@ -481,6 +486,10 @@ describe("the rekey command", () => {
       expect((await problemIn(await profile.updateMe(rotated, session, { language: "en" }, key))).code).toBe("idempotency-key-reused");
       // The server of the old key still finds the stored answer.
       expect(await jsonOf(await profile.updateMe(before, session, { language: "en" }, key))).toEqual(first);
+    });
+
+    it("leaves no secret in clear in the database", async () => {
+      await expectNoSecretsAtRestFromSignInApps(install.db);
     });
   });
 
@@ -649,7 +658,6 @@ describe("the rekey command", () => {
         ["a value that is no longer the row's", "totp-secret", row, seal(NEW_ALONE, "totp-secret v1", secret, [person, row]), resealed],
         ["a value of another length", "totp-secret", row, sealed, Buffer.concat([resealed, Buffer.from([0])])],
         ["another format version", "totp-secret", row, sealed, Buffer.concat([Buffer.from([2]), resealed.subarray(1)])],
-        ["the same key id", "totp-secret", row, sealed, seal(NEW_ALONE, "totp-secret v1", secret, [person, row])],
         ["a key id with no check value", "totp-secret", row, sealed, seal(new InstallKey(12, Buffer.alloc(32, 12)), "totp-secret v1", secret, [person, row])],
         ["a retired key id", "totp-secret", row, sealed, seal(TEST_INSTALL_KEY, "totp-secret v1", secret, [person, row])],
         ["a value cut short", "totp-secret", row, sealed.subarray(0, 1), resealed.subarray(0, 1)],
@@ -658,6 +666,12 @@ describe("the rekey command", () => {
         expect(await move(kind, id, from, to), name).toBe(false);
         expect(await stored(), name).toEqual(sealed);
       }
+      // The same key id, for a value under key id 11, whose check value is stored and not retired: only that rule refuses it.
+      const pending = randomUUID();
+      const underEleven = seal(current, "totp-secret v1", secret, [person, pending]);
+      await owner.query("INSERT INTO access.totp_secrets (id, identity_id, secret, state, created_at) VALUES ($1, $2, $3, 'pending', pg_catalog.now())", [pending, person, underEleven]);
+      expect(await move("totp-secret", pending, underEleven, seal(current, "totp-secret v1", secret, [person, pending])), "the same key id").toBe(false);
+      expect((await superuser.query<{ secret: Buffer }>("SELECT secret FROM access.totp_secrets WHERE id = $1", [pending])).rows).toEqual([{ secret: underEleven }]);
       expect(await move("totp-secret", row, sealed, resealed)).toBe(true);
       expect(await stored()).toEqual(resealed);
       expect(open(current, "totp-secret v1", resealed, [person, row])).toEqual(secret);
@@ -686,5 +700,9 @@ describe("the rekey command", () => {
         operation: "update",
       });
     });
+  });
+
+  it("leaves no token, password or code in an answer, a report or a mail of any sign-in app of the file", () => {
+    expectNoTokensFromSignInApps();
   });
 });

@@ -47,7 +47,7 @@ import { PERSONAL_IDENTITY_NUMBERS, deleteIdentity } from "../../../test/identit
 import { expectNoTokensButIssuedFromSignInApps, mcpLogin } from "../../../test/oauth.ts";
 import { OPERATION_ARGUMENTS, type ArgumentsFixture } from "../../../test/operation-arguments.ts";
 import { TestIdentityProvider } from "../../../test/identity-provider.ts";
-import { linkAccount, linkCodeOf, linkFields, linkOidcWith, oidcLinkOf, oidcLinkedOf, unlinkOidcWith } from "../../../test/oidc.ts";
+import { linkAccount, linkCodeOf, linkFields, linkOidcWith, oidcLinkOf, oidcLinkedOf, oidcSession, unlinkOidcWith } from "../../../test/oidc.ts";
 import { LOGIN_DATA_OPERATIONS, codeAt, enrolNewTotp, openEmailChange, profile, verification } from "../../../test/profile.ts";
 import {
   MINUTE,
@@ -924,6 +924,30 @@ describe("a change of login data", () => {
       // The password works in either session.
       expect((await profile.updateMe(server, byEmail, { name: "Alva Lösen", ...verification(person.password) })).status).toBe(200);
       expect((await profile.updateMe(server, bankIdSession, { name: "Alva Bankid", ...verification(person.password) })).status).toBe(200);
+    });
+
+    it("startBankIdVerification refuses a session from an OIDC sign-in with bankid-login-required and calls no provider, and the change refuses a BankID order there too", async () => {
+      const { person, number, session: bankIdSession } = await bankIdSigned();
+      server.clock.advance(MINUTE);
+      const byPassword = (await signIn(server, person)).session;
+      const account = idp.addAccount("test-idp", { id: `account-${randomUUID()}` }).id;
+      await linkAccount(server, idp, byPassword, "test-idp", account, person.password);
+      const byOidc = await oidcSession(server, idp, "test-idp", account);
+      expect(await jsonOf(await getAs(server, byOidc, "/v1/session"))).toMatchObject({ method: "oidc" });
+      const orders = await ordersNow();
+      expect(await jsonOf(await startVerification(server, byOidc, "updateMe", { name: "Alva Oidc" }), 422)).toEqual(LOGIN_REQUIRED);
+      expect(await ordersNow()).toEqual(orders);
+      // An order complete for the change, from the person's BankID session, does not count in a session from an OIDC sign-in.
+      const order = await verifiedOrder(server, server.bankId, bankIdSession, number, "updateMe", { name: "Alva Oidc" });
+      const before = await loginRows(person.id);
+      expect(await jsonOf(await profile.updateMe(server, byOidc, { name: "Alva Oidc", verification: { bankIdOrderId: order.orderId } }), 422)).toEqual({
+        ...LOGIN_REQUIRED,
+        pointer: "/verification",
+      });
+      expect(await loginRows(person.id)).toBe(before);
+      expect(await countersOf(person.id)).toEqual([]);
+      // The password works there.
+      expect((await profile.updateMe(server, byOidc, { name: "Alva Oidc", ...verification(person.password) })).status).toBe(200);
     });
 
     it("startBankIdVerification refuses a session from a sign-in by the personnummer and its password too", async () => {

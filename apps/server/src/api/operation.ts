@@ -493,15 +493,17 @@ export interface PersonOptions<In, Checked> extends WriteOptions<In> {
    * The hook after a refusal: it runs once the call's transaction has rolled
    * back with a refusal, of the handler or of the database at a statement or
    * at the commit, and has let its connection go, with that refusal, before
-   * the answer. Its own transactions commit what they write, such as a count
-   * that the refusal decides, which the call's transaction could not keep:
-   * addPersonalIdentityNumber counts a personnummer that another identity
-   * has, which only the database's unique index tells, also for the loser of
-   * two at once. A second connection from inside the call's transaction
-   * could starve the pool. It does not run for a refusal of the check, a key
-   * that another call holds, or a stored answer. An error of it is thrown on.
+   * the answer. Its own transactions commit what they write, such as what
+   * the refusal decides of a count that the check kept, which the call's
+   * transaction could not decide: addPersonalIdentityNumber lets the count
+   * of a personnummer that another identity has stand, which only the
+   * database's unique index tells, also for the loser of two at once, and
+   * gives it back for any other refusal. A second connection from inside the
+   * call's transaction could starve the pool. It gets what the check gave,
+   * as the run does. It does not run for a refusal of the check, a key that
+   * another call holds, or a stored answer. An error of it is thrown on.
    */
-  readonly afterRefusal?: (call: CheckCall, input: In, refusal: Refusal) => Promise<void>;
+  readonly afterRefusal?: (call: CheckCall, input: In, refusal: Refusal, checked: Checked) => Promise<void>;
 }
 
 /** The handler of a signed-in person's operation, in the person's transaction. */
@@ -514,7 +516,7 @@ export interface PersonHandler {
   /** The check that runs before the call's transaction. */
   readonly check?: ((call: CheckCall, input: AnyInput) => Promise<Answer<unknown>>) | undefined;
   /** The hook that runs after a refusal of the call's transaction (PersonOptions). */
-  readonly afterRefusal?: ((call: CheckCall, input: AnyInput, refusal: Refusal) => Promise<void>) | undefined;
+  readonly afterRefusal?: ((call: CheckCall, input: AnyInput, refusal: Refusal, checked: unknown) => Promise<void>) | undefined;
 }
 
 /** The handler of an operation that reads or writes data, in the request's transaction. */
@@ -1326,7 +1328,7 @@ function runPerson(handler: PersonHandler, context: RequestContext, read: ReadCa
   const checkCall: CheckCall = { context, database: deps.database, services: deps.services, request, now: deps.now, later, turns: deps.turns };
   // What the handler's check gave, for its run.
   let checked: unknown;
-  const after: After | undefined = afterRefusal === undefined ? undefined : (refusal) => afterRefusal(checkCall, input, refusal);
+  const after: After | undefined = afterRefusal === undefined ? undefined : (refusal) => afterRefusal(checkCall, input, refusal, checked);
   const before: Before | undefined =
     check === undefined
       ? undefined

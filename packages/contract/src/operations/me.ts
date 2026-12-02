@@ -562,7 +562,9 @@ export const AccountEventDetails = z
     scopes: z.array(z.string()).optional().meta({ description: "The scopes of the API token or the consent." }),
     token: z.enum(["access", "refresh"]).optional().meta({ description: "The kind of MCP token that its client revoked." }),
     provider: z.string().optional().meta({ description: "The OIDC provider of an account linked or unlinked, or of a sign-in with it, by its id." }),
-    accountLabel: z.string().optional().meta({ description: "The label of the OIDC account linked or unlinked, or signed in with: its e-mail address or its username, as the link keeps it." }),
+    accountLabel: personal(
+      z.string().meta({ description: "The label of the OIDC account linked or unlinked, or signed in with: its e-mail address or its username, as the link keeps it." }),
+    ).optional(),
   })
   .meta({ id: "AccountEventDetails", description: "The facts of an event of Kontoaktivitet: each kind has those that tell of it." });
 
@@ -689,8 +691,8 @@ export const BankIdOrder = z
         description: "NortFox's id of the BankID order, for its collect. It works for 10 minutes, and no answer gives it again.",
       }),
     ),
-    autoStartToken: z.string().meta({ description: "What starts the BankID app on the same device, in its link bankid:///?autostarttoken=<token>." }),
-    qrData: z.string().meta({ description: "The data of BankID's animated QR code now, for the BankID app on another device. Each collect gives fresh data." }),
+    autoStartToken: secret(z.string().meta({ description: "What starts the BankID app on the same device, in its link bankid:///?autostarttoken=<token>. No answer gives it again." })),
+    qrData: secret(z.string().meta({ description: "The data of BankID's animated QR code now, for the BankID app on another device. Each collect gives fresh data." })),
   })
   .meta({ id: "BankIdOrder", description: "A BankID order that waits for the person's BankID app." });
 
@@ -700,7 +702,7 @@ export type BankIdOrder = z.infer<typeof BankIdOrder>;
 const HINT_CODE = z.string().optional().meta({
   description: "BankID's hint code, which tells the screen what to show: such as outstandingTransaction or userSign while it waits, or userCancel or expiredTransaction once it failed.",
 });
-const FRESH_QR_DATA = z.string().optional().meta({ description: "While the order is pending: the data of BankID's animated QR code now." });
+const FRESH_QR_DATA = secret(z.string().meta({ description: "While the order is pending: the data of BankID's animated QR code now." })).optional();
 
 export const BankIdVerificationStatus = z
   .strictObject({

@@ -11,14 +11,15 @@
 //
 // The kinds the server writes, each with its details in camelCase:
 //
-// - sign-in: method (password-email, password-personnummer or bankid),
+// - sign-in: method (password-email, password-personnummer, bankid or oidc),
 //   secondStep (totp or known-device, when a password sign-in got that far),
 //   application (web for a sign-in through /v1, and mcp-client with the
 //   client's clientId and clientName for one at the authorization step of
 //   its request, whose id the sign-in passed: signInApplication), ipAddress
-//   when the server knows it, and outcome (succeeded or failed). A wrong
-//   password, a wrong TOTP code and a wrong password at the first BankID
-//   login's password step are each a failed sign-in.
+//   when the server knows it, outcome (succeeded or failed), and for an OIDC
+//   sign-in provider, the provider's id, and accountLabel, the link's label.
+//   A wrong password, a wrong TOTP code and a wrong password at the first
+//   BankID login's password step are each a failed sign-in.
 // - sign-in-locked: step (password or totp) and until, when the step opens
 //   again. The first lock of a window writes it once: of an identifier form,
 //   or of the identity's own cap across its two forms.
@@ -36,6 +37,8 @@
 //   two-step-changed (with twoStep, the new choice), and
 //   personal-identity-number-added: the person changed their login data,
 //   each with ipAddress when the server knows it.
+// - oidc-linked and oidc-unlinked: provider and accountLabel, the link's
+//   label, and ipAddress when the server knows it (modules/users/oidc-link.ts).
 // - logout.
 // - company-created and company-left: companyId and name, when the person
 //   makes a company, and when they leave one, with leaveCompany or with the

@@ -93,6 +93,7 @@ export const approveAuthorizationRequest = defineOperation({
     "so its tokens are refused from the next request. The company's behandlingshistorik gets the consent and the sign-in, with the client's name as the application. " +
     "The answer is the redirect back to the client with the code, which works once for 10 minutes, and is shown once. " +
     "Any other company, also one that does not exist, gets 422 company-not-available, and a scope that the request does not ask for 422 scope-not-requested. " +
+    "A session from a BankID login gets 422 bankid-session-not-allowed, and nothing changes. " +
     REQUEST_INVALID,
   params: RequestPath,
   body: z.strictObject({

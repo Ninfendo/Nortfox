@@ -295,7 +295,7 @@ export const BankIdLoginStatus = z
     hintCode: z.string().optional().meta({
       description: "BankID's hint code, which tells the screen what to show: such as outstandingTransaction or userSign while it waits, or userCancel or expiredTransaction once it failed.",
     }),
-    qrData: z.string().optional().meta({ description: "While the order is pending: the data of BankID's animated QR code now." }),
+    qrData: secret(z.string().meta({ description: "While the order is pending: the data of BankID's animated QR code now." })).optional(),
   })
   .meta({ id: "BankIdLoginStatus", description: "Where a BankID sign-in stands." });
 

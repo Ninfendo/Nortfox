@@ -28,9 +28,12 @@
 //   has gets 422 personal-identity-number-taken, from the unique index, also
 //   when two identities add it at once. After the right password, such a
 //   refusal counts one failure in the person's verification counter, as a
-//   wrong password does, written by the hook after the refusal once the
-//   call's transaction has rolled back: so nobody can test number after
-//   number for an identity.
+//   wrong password does: the check keeps the right password's count, under
+//   its wait and its cap, and the call's transaction gives it back only
+//   when it adds the number. The hook after the refusal locks the
+//   verification at the hundredth, and gives the count back for any other
+//   refusal. So nobody can test number after number for an identity, also
+//   with calls at the same time.
 //
 // Kontoaktivitet records each change of the e-mail address, the mobile
 // number and the personnummer.
@@ -45,13 +48,15 @@ import { readMe } from "./identity.ts";
 import {
   CODE_FAILED,
   VERIFICATION_REQUIRED,
-  checkPassword,
+  checkPasswordKeepingCount,
   checkVerification,
-  countVerificationFailure,
+  giveBackKept,
   passwordOf,
+  settleKept,
   useVerification,
   verified,
   whileActive,
+  type Kept,
   type PasswordChecked,
   type Verified,
 } from "./verification.ts";
@@ -135,24 +140,25 @@ const NUMBER_SET: RuleRefusal = {
   pointer: "/personalIdentityNumber",
 };
 
-export const addPersonalIdentityNumberHandler = handlePerson<typeof addPersonalIdentityNumber, PasswordChecked>(
+export const addPersonalIdentityNumberHandler = handlePerson<typeof addPersonalIdentityNumber, Kept<PasswordChecked>>(
   addPersonalIdentityNumber,
-  whileActive(async ({ context, tx, now, request }, { body }) => {
-    const person = context.personId;
-    if ((await readMe(tx, person)).personalIdentityNumber !== undefined) {
-      return refused(NUMBER_SET);
-    }
-    await tx.query("UPDATE access.identities SET personal_identity_number = $2 WHERE id = $1", [person, body.personalIdentityNumber]);
-    await addAccountEvent(tx, person, { kind: "personal-identity-number-added", details: changeDetails(request) });
-    return ok(await readProfile(tx, person, now()));
-  }, (checked) => checked),
-  {
-    check: (call, { body }) => checkPassword(call, body.password, "/password"),
-    // A personnummer that another identity has, which only the unique index tells, also to the loser of two at once.
-    afterRefusal: async (call, _input, refusal) => {
-      if (refusal.kind === "rule" && refusal.refusal.code === "personal-identity-number-taken") {
-        await countVerificationFailure(call);
+  whileActive(
+    async ({ context, tx, now, request, checked }, { body }) => {
+      const person = context.personId;
+      if ((await readMe(tx, person)).personalIdentityNumber !== undefined) {
+        return refused(NUMBER_SET);
       }
+      await tx.query("UPDATE access.identities SET personal_identity_number = $2 WHERE id = $1", [person, body.personalIdentityNumber]);
+      // After the number, so the counter's row is the last this transaction locks. A taken number rolls this back too, and the check's count stays.
+      await giveBackKept(tx, person, checked);
+      await addAccountEvent(tx, person, { kind: "personal-identity-number-added", details: changeDetails(request) });
+      return ok(await readProfile(tx, person, now()));
     },
+    (checked) => checked.right,
+  ),
+  {
+    check: (call, { body }) => checkPasswordKeepingCount(call, body.password, "/password"),
+    // A personnummer that another identity has, which only the unique index tells, also to the loser of two at once, counts as a wrong password; any other refusal gives the count back.
+    afterRefusal: (call, _input, refusal, checked) => settleKept(call, checked, refusal.kind === "rule" && refusal.refusal.code === "personal-identity-number-taken"),
   },
 );

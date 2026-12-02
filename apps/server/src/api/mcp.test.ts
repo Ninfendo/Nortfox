@@ -1728,7 +1728,7 @@ const BANKID_ORDER = {
   type: "object",
   properties: {
     orderId: { type: "string", pattern: BANKID_ORDER_PATTERN, description: "NortFox's id of the BankID order, for its collect. It works for 10 minutes, and no answer gives it again." },
-    autoStartToken: { type: "string", description: "What starts the BankID app on the same device, in its link bankid:///?autostarttoken=<token>." },
+    autoStartToken: { type: "string", description: "What starts the BankID app on the same device, in its link bankid:///?autostarttoken=<token>. No answer gives it again." },
     qrData: { type: "string", description: "The data of BankID's animated QR code now, for the BankID app on another device. Each collect gives fresh data." },
   },
   required: ["orderId", "autoStartToken", "qrData"],
@@ -1907,7 +1907,7 @@ const BANKID_TOOLS = [
     description: `Collects a BankID verification of a change of your login data. ${BROWSER_SESSION}`,
     inputSchema: {
       type: "object",
-      properties: { orderId: { type: "string", pattern: BANKID_ORDER_PATTERN, description: "The order's id, which startBankIdVerification gave." }, idempotencyKey: IDEMPOTENCY_KEY },
+      properties: { orderId: { type: "string", pattern: BANKID_ORDER_PATTERN, description: "The order's id, which startBankIdVerification gave." }, idempotencyKey: SECRET_IDEMPOTENCY_KEY },
       required: ["orderId", "idempotencyKey"],
       additionalProperties: false,
     },
