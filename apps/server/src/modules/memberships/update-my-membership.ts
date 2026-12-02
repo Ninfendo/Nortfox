@@ -16,14 +16,16 @@
 // membership: the database lowers their idle times in the same transaction,
 // so a session that went past it does not come back when the idle time is
 // raised later. A higher one holds for a session once it is seen under it.
-// The request's own session is seen now under the new idle time, when it
+// The request's own session is seen again under the new idle time, when it
 // still works with this membership at the write: the database checks that,
 // so a session that chose another company meanwhile keeps that company's
-// idle time.
+// idle time. Its last sight moves to the later of this request's time and
+// the one another request of the session noted meanwhile, so that note does
+// not keep the old idle time (seeOwnSession).
 
 import { updateMyMembership } from "@nortfox/contract";
 import { companyNotAvailable, handlePerson, inputMembership, ok } from "../../api/operation.ts";
-import { seeSession } from "../../auth/resolver.ts";
+import { seeOwnSession } from "../../auth/resolver.ts";
 import { changeOwnMembership } from "./membership.ts";
 
 export const updateMyMembershipHandler = handlePerson(updateMyMembership, async ({ context, tx, company, now }, { body }) => {
@@ -35,7 +37,7 @@ export const updateMyMembershipHandler = handlePerson(updateMyMembership, async 
   }
   // A token has no session to note: only a browser session keeps an idle time.
   if (body.idleTimeout !== undefined && context.credential.kind === "session") {
-    await seeSession(tx, context.credential.sessionId, at, changed.idleTimeout, membership.membershipId);
+    await seeOwnSession(tx, context.credential, at, changed.idleTimeout, membership.membershipId);
   }
   return ok(changed);
 });

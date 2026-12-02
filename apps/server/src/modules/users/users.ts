@@ -26,7 +26,7 @@
 
 import { getUser, listUsers, removeUser, updateUser } from "@nortfox/contract";
 import { handleData, handleList, ok, refused, type Answer } from "../../api/operation.ts";
-import { seeSession } from "../../auth/resolver.ts";
+import { seeOwnSession } from "../../auth/resolver.ts";
 import { setWorkContacts } from "../memberships/membership.ts";
 import {
   ADMINISTRATORS_TURN,
@@ -87,7 +87,7 @@ export const updateUserHandler = handleData(updateUser, async ({ context, tx, no
   const at = now();
   // A system administrator who changes their own idle logout notes their session again; a token has none.
   if (body.idleTimeout !== undefined && member.id === context.company.membershipId && context.credential.kind === "session") {
-    await seeSession(tx, context.credential.sessionId, at, idleTimeoutMinutes, member.id);
+    await seeOwnSession(tx, context.credential, at, idleTimeoutMinutes, member.id);
   }
   // updateUser needs users:admin, which only a system administrator holds: they see every program.
   return ok(await heldMemberNow(tx, member, at));

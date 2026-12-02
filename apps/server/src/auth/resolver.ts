@@ -50,7 +50,7 @@
 // company, is judged as it is now. A session runs as its user (decision 2).
 
 import { PROGRAMS, type Program } from "@nortfox/contract";
-import type { ContextResolver, Principal, SecondStep, SignInMethod } from "../api/context.ts";
+import type { ContextResolver, Principal, SecondStep, SessionCredential, SignInMethod } from "../api/context.ts";
 import { commit, type Database, type LookupQueryable, type Queryable } from "../db/database.ts";
 import { apiTokenPrincipal, bearerToken } from "./api-token.ts";
 import { resolveActive, type CompanyAccess } from "../modules/memberships/resolve.ts";
@@ -138,13 +138,31 @@ export function administeredPrograms(snapshot: PermissionSnapshot): Program[] {
  * Notes a request of the session at `at`, under the idle time in force,
  * `idleMinutes`, while the session works with `membershipId`, or in no
  * company when it is null: its last sight moves on, never back, and a
- * session that has chosen another company meanwhile keeps its own. A
- * request of the session that changes the idle time of the membership the
- * session works with notes itself again, so the new idle time holds from its
- * next request.
+ * session that has chosen another company meanwhile keeps its own.
  */
-export async function seeSession(tx: Queryable, sessionId: string, at: Date, idleMinutes: number, membershipId: string | null): Promise<void> {
+async function seeSession(tx: Queryable, sessionId: string, at: Date, idleMinutes: number, membershipId: string | null): Promise<void> {
   await tx.query("SELECT access.touch_session($1, $2, $3, $4)", [sessionId, at, idleMinutes, membershipId]);
+}
+
+/**
+ * Notes the request's own session again, after the request changed the idle
+ * time of `membershipId`, so the new idle time, `idleMinutes`, holds from
+ * the session's next request: while the session still works with that
+ * membership, and so a session that chose another company meanwhile keeps
+ * its own. It locks the session's row (access.lock_session) after the
+ * membership's, in the order of the trigger that lowers the idle times, and
+ * moves the last sight to the later of `at` and the one it reads after the
+ * lock. So another request of the session that noted it under the old idle
+ * time, at a later time than `at`, before this request's note, does not
+ * keep the old idle time: the later sight stays, under the new idle time.
+ */
+export async function seeOwnSession(tx: Queryable, session: SessionCredential, at: Date, idleMinutes: number, membershipId: string): Promise<void> {
+  await tx.query("SELECT access.touch_session(s.session_id, GREATEST(s.last_seen_at, $2), $3, $4) FROM access.lock_session($1) AS s", [
+    session.tokenHash,
+    at,
+    idleMinutes,
+    membershipId,
+  ]);
 }
 
 /** The columns of a session, from either lookup function. */
@@ -250,6 +268,7 @@ function sessionResolver(options: SessionResolverOptions): (request: Request) =>
         credential: {
           kind: "session",
           sessionId: session.session_id,
+          tokenHash: hash,
           method: session.method,
           ...(session.second_step === null ? {} : { secondStep: session.second_step }),
           identifiedAt: session.started_at,

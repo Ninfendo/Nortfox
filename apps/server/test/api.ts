@@ -6,7 +6,7 @@
 // routes as startServer does. The test-only operations live here, outside
 // src, so no build holds them and openapi.json never shows them.
 
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import {
   CLIENT_CAPABILITIES_META_KEY,
   CLIENT_INFO_META_KEY,
@@ -293,7 +293,7 @@ export function personOf(options: Omit<PrincipalOptions, "permissions"> = {}): P
     personId: options.personId ?? randomUUID(),
     actorKind,
     ...(actorKind === "integration" ? { via: options.via ?? { kind: "api-token", id: randomUUID() } } : {}),
-    credential: { kind: "session", sessionId: randomUUID(), method: "password-email", identifiedAt: new Date("2090-03-15T09:00:00.000Z") },
+    credential: { kind: "session", sessionId: randomUUID(), tokenHash: randomBytes(32), method: "password-email", identifiedAt: new Date("2090-03-15T09:00:00.000Z") },
   };
 }
 
