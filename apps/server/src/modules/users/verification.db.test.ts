@@ -785,14 +785,22 @@ describe("a change of login data", () => {
       expect(server.bankId.collects).toBe(collects);
     });
 
-    it("answers two parallel collects of a complete order both complete, and completes it once", async () => {
+    it("answers a collect whose order a collect at the same time completed first complete too, and completes it once", async () => {
       const { number, session } = await bankIdSigned();
       const order = await started(session, "updateMe", { name: "Alva Samtidig" });
       server.bankId.complete(order.autoStartToken, number);
-      const answers = await Promise.all([collectVerification(server, session, order.orderId), collectVerification(server, session, order.orderId)]);
-      for (const answer of answers) {
-        expect(await jsonOf(answer)).toEqual({ status: "complete" });
-      }
+      // The first collect asks the provider, and then waits before it completes the order, so the second completes it first.
+      const collecting = appPoolHolding(db, 2, /complete_bankid_verification/);
+      const collector = signInApp(collecting.database, { clock: server.clock, options: { bankId: server.bankId } });
+      const late = collectVerification(collector, session, order.orderId);
+      await collecting.gate.reached;
+      expect(await jsonOf(await collectVerification(server, session, order.orderId))).toEqual({ status: "complete" });
+      collecting.gate.open();
+      expect(await jsonOf(await late)).toEqual({ status: "complete" });
+      await collecting.pool.end();
+      expect((await superuser.query<{ status: string; personal_identity_number: string }>("SELECT status, personal_identity_number FROM access.bankid_orders WHERE token_hash = $1", [tokenHash(order.orderId)])).rows).toEqual([
+        { status: "complete", personal_identity_number: number },
+      ]);
     });
 
     it("refuses a collect whose identity a deletion deleted meanwhile, and a start, with nothing kept", async () => {

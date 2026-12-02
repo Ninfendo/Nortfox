@@ -22,7 +22,7 @@ import { createHmac } from "node:crypto";
 import { REGISTRY, bodySchema, type Operation } from "@nortfox/contract";
 import type { Client } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { TEST_INSTALL_KEY, appPool, appPoolRewriting, problemIn, type AppPool, type ProblemBody } from "../../../test/api.ts";
+import { TEST_INSTALL_KEY, appPool, appPoolHolding, appPoolRewriting, problemIn, type AppPool, type ProblemBody } from "../../../test/api.ts";
 import {
   collectLogin,
   collectVerification,
@@ -313,15 +313,23 @@ describe("the BankID sign-in", () => {
     expect(await sessionsOf(person.id)).toEqual([{ method: "bankid", second_step: null }]);
   });
 
-  it("gives one session for two parallel collects of a complete order", async () => {
+  it("gives one session for two collects of a complete order at the same time: the one that completes it second gets sign-in-failed", async () => {
     const person = await bankIdPerson();
     const order = await startedLogin(server);
     fake.complete(order.autoStartToken, person.personalIdentityNumber);
-    const answers = await Promise.all([collectLogin(server, order.orderId, order.login), collectLogin(server, order.orderId, order.login)]);
-    expect(answers.map((answer) => answer.status).sort()).toEqual([200, 422]);
-    const refused = answers.find((answer) => answer.status === 422);
-    expect(refused === undefined ? undefined : await problemIn(refused)).toEqual(ORDER_FAILED);
-    expect(await sessionsOf(person.id)).toEqual([{ method: "bankid", second_step: null }]);
+    // The first collect asks the provider, and then waits before it completes the order, so the second completes it first.
+    const collecting = appPoolHolding(db, 2, /complete_bankid_login/);
+    const collector = signInApp(collecting.database, { clock: server.clock, options: { bankId: fake } });
+    try {
+      const late = collectLogin(collector, order.orderId, order.login);
+      await collecting.gate.reached;
+      expect((await collectLogin(server, order.orderId, order.login)).status).toBe(200);
+      collecting.gate.open();
+      expect(await problemIn(await late)).toEqual(ORDER_FAILED);
+      expect(await sessionsOf(person.id)).toEqual([{ method: "bankid", second_step: null }]);
+    } finally {
+      await collecting.pool.end();
+    }
   });
 
   describe("the first BankID login", () => {

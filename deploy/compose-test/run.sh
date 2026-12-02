@@ -27,8 +27,8 @@
 # - Caddy's HTTP port redirects each path to HTTPS, and never sends HTTPS
 #   only (Strict-Transport-Security) over plain HTTP (RFC 6797, 7.2);
 # - the server refuses to start with another, made-up install key, and says
-#   that the key does not open the check value that the install stored at
-#   its first start;
+#   that the key does not open the check value that the install stored for
+#   the key's id;
 # - while the server is stopped, Caddy's own 502 carries the five browser
 #   headers, and Caddy's log of such a request holds no token of its path
 #   and no address of the client, neither its own nor an X-Forwarded-For it
@@ -285,7 +285,7 @@ if refused=$(timeout 300 docker compose "${compose_args[@]}" run --rm --no-deps 
   --volume "$(native "$work/wrong-key"):/run/wrong-key:ro" --env NORTFOX_SECRET_KEY_FILE=/run/wrong-key server 2>&1); then
   fail "the server started with another install key."
 fi
-grep --quiet "The install secret does not open the check value that this install stored for key id 1 at its first start." <<< "$refused" ||
+grep --quiet "The install secret does not open the check value that this install stored for key id 1. It is not the key that the install used under that key id." <<< "$refused" ||
   fail "the server did not refuse another install key for the key check: $refused"
 step "ok, the server refuses to start with another install key, for the key check."
 
