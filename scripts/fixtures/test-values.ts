@@ -45,8 +45,12 @@ function writesDashIn(born: number, year: number): boolean {
   return born > year - 100 && born <= year;
 }
 
-/** Why an entry of this kind and value does not belong on the list in this year, or undefined when it does. */
-function entryProblem(kind: Kind, value: string, year: number): string | undefined {
+/**
+ * Why an entry of this kind and value does not belong on the list in this
+ * year, or undefined when it does. The list of third-party values holds its
+ * addresses to the same rules (third-party.ts).
+ */
+export function entryProblem(kind: Kind, value: string, year: number): string | undefined {
   switch (kind) {
     case "personal-identity-number":
     case "coordination-number": {

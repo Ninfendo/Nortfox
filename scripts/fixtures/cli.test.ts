@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { nameTable, pinLine, sfnt, windowsName } from "../testing/fonts.ts";
 import { address, numberWith } from "../testing/personal-data.ts";
 import { createTestRepo, type TestRepo } from "../testing/repo.ts";
 import { main, processIo } from "./cli.ts";
@@ -20,6 +21,7 @@ import { main, processIo } from "./cli.ts";
 const CLI = fileURLToPath(new URL("./cli.ts", import.meta.url));
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const COMMITTED = readFileSync(new URL("./test-values.txt", import.meta.url), "utf8");
+const THIRD_PARTY = readFileSync(new URL("./third-party.txt", import.meta.url), "utf8");
 
 const SUMMARY_END =
   "The guard never shows what it found. Use a test value from scripts/fixtures/test-values.txt, or an address at example.com or under .test or .invalid.";
@@ -125,12 +127,13 @@ interface Run {
   readonly err: string[];
 }
 
-function run(args: string[], cwd: string, testValues = ""): Run {
+function run(args: string[], cwd: string, testValues = "", thirdParty = ""): Run {
   const out: string[] = [];
   const err: string[] = [];
   const code = main(args, {
     cwd,
     testValues: () => testValues,
+    thirdParty: () => thirdParty,
     out: (line) => out.push(line),
     err: (line) => err.push(line),
   });
@@ -213,6 +216,68 @@ describe("--all", () => {
     expect(run(["--all"], r.dir).err).toEqual([
       "fixtures: docs/a.md:1 holds a real-looking personal identity number (personnummer).",
       `fixtures: checked 1 files; 1 to fix. ${SUMMARY_END}`,
+    ]);
+  });
+});
+
+describe("font files and third-party values", () => {
+  const LIST = "scripts/names/font-files.txt";
+  const OFL = "fonts/t/OFL.txt";
+  const ann = address("ann.berg", "zarquon.zz");
+  const font = sfnt([{ tag: "name", data: nameTable([windowsName(0, `Copyright 2026 (${ann})`)]) }]);
+
+  it("reads a pinned font, lets through the third-party values listed for each file, and fails on a stale entry", () => {
+    const r = repo();
+    r.write(LIST, `${pinLine("fonts/t/T.ttf", font)}\n${pinLine("fonts/t/U.ttf", font, "awaited")}\n`);
+    r.write("fonts/t/T.ttf", font);
+    r.write("fonts/t/V.ttf", font);
+    r.write(OFL, `Copyright 2026 Ann Berg (${ann})\n`);
+    r.commitAll("Add a font");
+    const listed = `fonts/t/T.ttf email ${ann}\n${OFL} email ${ann}\n`;
+    expect(run(["--all"], r.dir, "", listed)).toEqual({
+      code: 1,
+      out: [],
+      err: ["fixtures: fonts/t/V.ttf is a font file that scripts/names/font-files.txt does not pin by its path, size and SHA-256.", `fixtures: checked 4 files; 1 to fix. ${SUMMARY_END}`],
+    });
+    const result = run(["--all"], r.dir, "", `${listed}docs/gone.md email ${ann}\n`);
+    expect(result.err).toContain("fixtures: scripts/fixtures/third-party.txt:3 lists a value that its file does not hold. Remove the line.");
+    expect(run(["--all"], r.dir).err).toEqual([
+      "fixtures: fonts/t/OFL.txt:1 holds an e-mail address outside the reserved example domains.",
+      "fixtures: fonts/t/T.ttf (name record 1) holds an e-mail address outside the reserved example domains.",
+      "fixtures: fonts/t/V.ttf is a font file that scripts/names/font-files.txt does not pin by its path, size and SHA-256.",
+      `fixtures: checked 4 files; 3 to fix. ${SUMMARY_END}`,
+    ]);
+    expectNoValue(result.err);
+  });
+
+  it("fails on a present entry whose file is gone, and an awaited one whose file has come", () => {
+    const r = repo();
+    r.write(LIST, `${pinLine("fonts/gone.ttf", font)}\n${pinLine("fonts/came.ttf", font, "awaited")}\n`);
+    r.write("fonts/came.ttf", font);
+    r.commitAll("Start");
+    expect(run(["--all"], r.dir, "", `fonts/came.ttf email ${ann}\n`).err).toEqual([
+      "fixtures: scripts/names/font-files.txt:1 pins a font file as present that is not in the repository.",
+      "fixtures: scripts/names/font-files.txt:2 marks a font file as awaited that is in the repository. Mark it present.",
+      `fixtures: checked 2 files; 2 to fix. ${SUMMARY_END}`,
+    ]);
+  });
+
+  it("fails on a third-party list that breaks its rules, and names only the lines", () => {
+    const r = repo();
+    r.commitAll("Start");
+    expect(run(["--all"], r.dir, "", `${OFL} phone 0701234567\n`)).toEqual({
+      code: 1,
+      out: [],
+      err: ['fixtures: scripts/fixtures/third-party.txt:1 is not "<path> email <address>".', "fixtures: fix the list of third-party values first."],
+    });
+  });
+
+  it("fails on a pinned list that breaks its rules", () => {
+    const r = repo();
+    r.write(LIST, "broken\n");
+    r.commitAll("Start");
+    expect(run(["--all"], r.dir).err).toEqual([
+      'fixtures: could not read what to check: scripts/names/font-files.txt:1 is not "<state> <path> <bytes> <sha256> <upstream commit> <source address>".',
     ]);
   });
 });
@@ -300,6 +365,7 @@ describe("the command line", () => {
       testValues: () => {
         throw new Error("no list");
       },
+      thirdParty: () => "",
       out: () => undefined,
       err: (line) => {
         expect(line).toBe("fixtures: could not read what to check: no list");
@@ -312,6 +378,7 @@ describe("the command line", () => {
     const io = processIo(ROOT);
     expect(io.cwd).toBe(ROOT);
     expect(io.testValues()).toBe(COMMITTED);
+    expect(io.thirdParty()).toBe(THIRD_PARTY);
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
     try {
@@ -342,7 +409,7 @@ describe("the command line", () => {
 
 describe("the repository", () => {
   it("holds no real-looking value that is not a test value", () => {
-    const result = run(["--all"], ROOT, COMMITTED);
+    const result = run(["--all"], ROOT, COMMITTED, THIRD_PARTY);
     expect(result.err).toEqual([]);
     expect(result.code).toBe(0);
   });

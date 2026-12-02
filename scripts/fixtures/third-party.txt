@@ -1,0 +1,10 @@
+# The fixture guard's list of third-party values (docs/plan.md, section 6):
+# the public values in a file from a third party that the guard would
+# otherwise refuse, such as the public e-mail address of a font's author in
+# the font's licence or in its copyright record. Each entry names its file,
+# and lets the value through in that file only. A file on the list may hold
+# only its listed values, and a listed value that its file does not hold
+# fails the guard, so the list never goes stale. Add an entry in the PR that
+# adds its file, and only for a value that the file's own source publishes.
+#
+# One entry per line: "<path> email <address>", the address in lower case.
