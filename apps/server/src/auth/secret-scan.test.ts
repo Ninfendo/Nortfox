@@ -345,6 +345,25 @@ describe("the scan of mails", () => {
     }
   });
 
+  it("fails on an OIDC nonce, a PKCE verifier, a BankID QR start secret, an auto-start token or a QR start token in a mail", () => {
+    const nonce = randomBytes(32).toString("base64url");
+    // A verifier that the test file kept, which the scan finds though the test names none, and one that the test names.
+    const kept = someVerifier();
+    const named = randomBytes(48).toString("base64url");
+    const qrStartSecret = randomBytes(16).toString("hex");
+    const autoStartToken = randomBytes(16).toString("hex");
+    const qrStartToken = randomBytes(16).toString("hex");
+    const all = { ...secrets, nonces: [nonce], verifiers: [named], qrStartSecrets: [qrStartSecret], autoStartTokens: [autoStartToken], qrStartTokens: [qrStartToken] };
+    expect(() => {
+      expectNoSecretsInMails(mails(), all);
+    }).not.toThrow();
+    for (const leak of [nonce, kept, named, qrStartSecret, autoStartToken, qrStartToken]) {
+      expect(() => {
+        expectNoSecretsInMails([emailCodeMail({ to: "alva.ny@example.com", name: `Alva ${leak}`, code })], all);
+      }).toThrow("A secret reached a mail that does not carry it.");
+    }
+  });
+
   it("fails on a token or a code that is not the mail's own: in the text, a second link, the same link in two mails, a code beside a link", () => {
     const own = mails();
     const [resetOne, invitationOne, codeOne] = own as [MailMessage, MailMessage, MailMessage];

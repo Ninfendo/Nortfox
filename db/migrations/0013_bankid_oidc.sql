@@ -1056,21 +1056,26 @@ END
 $key$;
 
 -- For each key id that the install stored a check value for: whether it is
--- retired, and how many rows need its key. A recovery code that is not
--- used, and an e-mail change that is not used and has not ended at `at`,
+-- retired, and how many rows need its key. A recovery code that can still
+-- be used, and an e-mail change that is not used and has not ended at `at`,
 -- keep their code only as an HMAC under the key of their key id, which no
--- command can make again without the code. A sealed value needs the key of
--- the key id in its header until the rekey command moves it: a TOTP secret,
--- a BankID order's QR start secret, and an OIDC request's code verifier
--- and sealed authorization request id. The rekey command says so for each
--- old key id, and retires one that no row needs.
+-- command can make again without the code. A recovery code can be used
+-- while it is not used and its identity is active and has no personnummer,
+-- as access.recovery_code_for reads it: a person who adds a number keeps
+-- the code's row, which no function uses, replaces or ends after, and a
+-- number is never taken away, so that row needs no key. A sealed value
+-- needs the key of the key id in its header until the rekey command moves
+-- it: a TOTP secret, a BankID order's QR start secret, and an OIDC
+-- request's code verifier and sealed authorization request id. The rekey
+-- command says so for each old key id, and retires one that no row needs.
 CREATE FUNCTION access.install_key_needs(at timestamptz)
 RETURNS TABLE (key_id integer, retired boolean, recovery_codes integer, email_changes integer, sealed integer)
 LANGUAGE sql STABLE SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 BEGIN ATOMIC
   SELECT k.key_id::integer, k.retired_at IS NOT NULL,
-    (SELECT count(*) FROM access.recovery_codes AS r WHERE r.key_id = k.key_id AND r.used_at IS NULL)::integer,
+    (SELECT count(*) FROM access.recovery_codes AS r JOIN access.identities AS i ON i.id = r.identity_id
+      WHERE r.key_id = k.key_id AND r.used_at IS NULL AND i.status = 'active' AND i.personal_identity_number IS NULL)::integer,
     (SELECT count(*) FROM access.email_changes AS c WHERE c.key_id = k.key_id AND c.used_at IS NULL AND c.expires_at > install_key_needs.at)::integer,
     ((SELECT count(*) FROM access.totp_secrets AS t WHERE get_byte(t.secret, 1) = k.key_id)
       + (SELECT count(*) FROM access.bankid_orders AS o WHERE get_byte(o.qr_start_secret, 1) = k.key_id)

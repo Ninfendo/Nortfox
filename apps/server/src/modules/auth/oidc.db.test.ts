@@ -25,6 +25,7 @@ import { backAt, callbackOidc, linkAccount, linkCodeOf, linkFields, linkOidcWith
 import { profile } from "../../../test/profile.ts";
 import {
   MINUTE,
+  SECOND,
   TEST_ORIGIN,
   addSignInIdentity,
   expectNoSecretsAtRestFromSignInApps,
@@ -333,7 +334,7 @@ describe("the OIDC sign-in and links", () => {
       const { person, account: id } = await linked();
       const request = await opened();
       const { answer, login } = await oidcSignIn(server, idp, "test-idp", id, { login: request.binding, authorizationRequestId: request.request });
-      // The start set no cookie: the browser keeps the one that the request is bound to.
+      // The browser keeps the cookie that the request is bound to.
       expect(login).toBe(request.binding);
       expect(answer.status).toBe(303);
       expect(answer.headers.get("location")).toBe(`${TEST_ORIGIN}/oauth/authorize?request=${request.request}`);
@@ -360,7 +361,8 @@ describe("the OIDC sign-in and links", () => {
       await linked();
       const request = await opened();
       const started = await startOidc(server, "test-idp", { login: request.binding, authorizationRequestId: request.request });
-      expect(started.set).toBe(false);
+      // The start sets the same login cookie again, for the 10 minutes of the login request.
+      expect(setCookiesOf(started.response)["__Host-nortfox-login"]).toEqual({ value: request.binding, attributes: ["Path=/", "Max-Age=600", "Secure", "HttpOnly", "SameSite=Lax"] });
       const state = String(new URL(started.location).searchParams.get("state"));
       const row = (await superuser.query<{ oauth_request_id: string | null; sealed: Buffer | null }>("SELECT oauth_request_id, oauth_request_token AS sealed FROM access.oidc_requests WHERE state_hash = $1", [tokenHash(state)])).rows[0];
       const live = (await superuser.query<{ id: string }>("SELECT id FROM access.oauth_requests WHERE token_hash = $1", [tokenHash(request.request)])).rows[0];
@@ -382,13 +384,21 @@ describe("the OIDC sign-in and links", () => {
     it("goes back to the start page when the request ends between the start and the callback, and names the web app", async () => {
       const { person, account: id } = await linked();
       const request = await opened();
+      // The authorization step set the login cookie for 10 minutes (Max-Age=600).
+      let lastSet = { at: server.clock.now().getTime(), value: request.binding, maxAge: 600 };
       server.clock.advance(5 * MINUTE);
       const started = await startOidc(server, "test-idp", { login: request.binding, authorizationRequestId: request.request });
-      expect(started.set).toBe(false);
+      const renewed = setCookiesOf(started.response)["__Host-nortfox-login"];
+      if (renewed !== undefined) {
+        lastSet = { at: server.clock.now().getTime(), value: renewed.value, maxAge: Number(/^Max-Age=([0-9]+)$/.exec(renewed.attributes.find((each) => each.startsWith("Max-Age=")) ?? "")?.[1]) };
+      }
       const back = await backAt(server, await idp.browse(started.location, id));
       // The authorization request lived 10 minutes from its start; the sign-in's request lives on.
       server.clock.advance(6 * MINUTE);
-      const done = await callbackOidc(server, "test-idp", back.search, started.login);
+      // A browser sends the login cookie only while the Max-Age of the last answer that set it lasts.
+      const held = server.clock.now().getTime() < lastSet.at + lastSet.maxAge * SECOND ? lastSet.value : undefined;
+      expect(held).toBe(request.binding);
+      const done = await callbackOidc(server, "test-idp", back.search, held);
       expect(done.headers.get("location")).toBe(`${TEST_ORIGIN}/`);
       expect((await eventsOf(person.id)).at(-1)?.details).toMatchObject({ application: "web" });
     });

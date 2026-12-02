@@ -24,6 +24,7 @@ import {
   expectNoSecretsInAnswers,
   expectNoSecretsInMails,
   expectNoTokensButChallenges,
+  keepProviderCode,
   keepVerifiersOf,
   keptProviderSecrets,
   type SecretsInClear,
@@ -124,14 +125,18 @@ export function expectNoTokensFromSignInApps(): void {
  * And it fails on any of these, and on a token or a code that is not the
  * mail's own, in a mail that each app's fake mail sink kept
  * (expectNoSecretsInMails). It fails on a secret of a test identity provider
- * of the test file anywhere, and on an OIDC request's nonce outside the
- * start's answer that carries it (test/identity-provider.ts). It fails on an
- * auto-start token or a QR start token of a fake BankID provider of the test
- * file in an answer that does not need it (expectNoBankIdTokensInAnswers).
+ * of the test file anywhere, an authorization code, an ID token or an access
+ * token that it gave among them, and on an OIDC request's nonce outside the
+ * start's answer that carries it (test/identity-provider.ts), and in any
+ * mail. It fails on an auto-start token or a QR start token of a fake
+ * BankID provider of the test file in an answer that does not need it
+ * (expectNoBankIdTokensInAnswers), and in any mail, as on a QR start secret
+ * and a PKCE verifier.
  */
 export function expectNoSecretsFromSignInApps(): void {
   const providers = keptProviderSecrets();
   const own = secretsOfSignInApps();
+  const bankIdTokens = bankIdTokensOfSignInApps();
   const secrets = {
     ...own,
     passwords: [...own.passwords, ...providers.secrets],
@@ -139,10 +144,9 @@ export function expectNoSecretsFromSignInApps(): void {
     qrStartSecrets: qrStartSecretsOfSignInApps(),
     nonces: providers.nonces,
   };
-  const bankIdTokens = bankIdTokensOfSignInApps();
   for (const server of made) {
     expectNoSecretsInAnswers(server.bodies, server.reports, secrets);
-    expectNoSecretsInMails(server.mail.messages, secrets);
+    expectNoSecretsInMails(server.mail.messages, { ...secrets, ...bankIdTokens });
     expectNoBankIdTokensInAnswers(server.bodies, server.reports, bankIdTokens);
   }
 }
@@ -285,6 +289,10 @@ export function signInApp(database: Database, options: SignInAppOptions = {}): S
     async send(path, init, bindings) {
       keepSecrets(init.body, sent);
       keepVerifiersOf(init.body);
+      // An OIDC provider's code comes to the sign-in's callback in the query of a GET.
+      if ((init.method ?? "GET").toUpperCase() === "GET" && /^\/v1\/auth\/oidc\/[^/?]+\/callback\?/.test(path)) {
+        keepProviderCode(new URL(path, TEST_ORIGIN).searchParams.get("code"));
+      }
       const response = await app.hono.request(path, init, bindings);
       // The answer keeps its own body: the scan reads a copy.
       bodies.push(await response.clone().text());

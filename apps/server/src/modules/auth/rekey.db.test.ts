@@ -25,8 +25,8 @@ import { randomBytes, randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TEST_INSTALL_KEY, appPool, problemIn, type AppPool } from "../../../test/api.ts";
-import { startedLogin, collectLogin } from "../../../test/bankid.ts";
-import { expectRefusal, freshDatabase, type TestDatabase } from "../../../test/database.ts";
+import { collectLogin, freeNumber, startedLogin } from "../../../test/bankid.ts";
+import { backendPid, expectRefusal, freshDatabase, untilWaitingForLock, type TestDatabase } from "../../../test/database.ts";
 import { addIdentity } from "../../../test/identities.ts";
 import { TestIdentityProvider } from "../../../test/identity-provider.ts";
 import { backAt, callbackOidc, linkAccount, startLink, startOidc } from "../../../test/oidc.ts";
@@ -364,6 +364,49 @@ describe("the rekey command", () => {
     });
   });
 
+  // Part 6 leaves a person's recovery code in its row when they add a
+  // personnummer, and from then on no function uses, replaces or ends it:
+  // the code only works for an identity with no personnummer, and a number
+  // is never taken away. So it needs no key, and keeps no key id.
+  describe("keeps no key id for a recovery code that no one can use", () => {
+    let install: Install;
+
+    beforeAll(async () => {
+      install = await newInstall();
+    });
+
+    afterAll(async () => {
+      await closeInstall(install);
+    });
+
+    it("retires the old key id of a recovery code made before its person added a personnummer", async () => {
+      const { pool, owner, superuser, clock } = install;
+      const server = signInApp(pool.database, { clock });
+      const person = await addSignInIdentity(owner);
+      clock.advance(MINUTE);
+      const { session } = await signIn(server, person);
+      const recoveryCode = await makeRecoveryCode(server, session, person.password);
+      const added = await profile.addPersonalIdentityNumber(server, session, { personalIdentityNumber: await freeNumber(owner), password: person.password });
+      expect(added.status, await added.clone().text()).toBe(200);
+      // The code stays in its row under key id 9, and no use of it works, nor a new code.
+      expect((await superuser.query("SELECT key_id FROM access.recovery_codes WHERE identity_id = $1 AND used_at IS NULL", [person.id])).rows).toEqual([{ key_id: 9 }]);
+      expect((await problemIn(await signedOut.useRecoveryCode(server, { identifier: person.email, recoveryCode, mobile: "070-174 06 26" }))).code).toBe("recovery-failed");
+      const sealedBefore = (await sealedRows(superuser)).length;
+
+      const outcome = await run(pool.database, ROTATED, clock);
+      expect(outcome).toEqual({ keyId: 10, moved: sealedBefore, unmoved: [], oldKeys: [{ keyId: 9, retired: false, recoveryCodes: 0, emailChanges: 0, sealed: 0, retiredNow: true }] });
+      expect(await installKeys(superuser)).toEqual([
+        [9, true],
+        [10, false],
+      ]);
+      await checkInstallKey(pool.database, NEW_ALONE);
+    });
+
+    it("leaves no secret in clear in the database", async () => {
+      await expectNoSecretsAtRestFromSignInApps(install.db);
+    });
+  });
+
   describe("leaves what no key given opens", () => {
     let install: Install;
 
@@ -627,12 +670,15 @@ describe("the rekey command", () => {
           await owner.query(`DELETE FROM ${table}`);
         }
       }
-      // A used recovery code and an e-mail change past its end need no key.
+      // A used recovery code and an e-mail change past its end need no key; nor does the recovery code of an identity that holds a
+      // personnummer, which no function uses, replaces or ends (access.recovery_code_for), and which its person keeps once they add a number.
       await owner.query("INSERT INTO access.recovery_codes (identity_id, code_hmac, key_id, created_at, used_at) VALUES ($1, $2, 10, $3, $3)", [person, randomBytes(32), at]);
       await owner.query(
         "INSERT INTO access.email_changes (identity_id, email, code_hmac, key_id, created_at, expires_at) VALUES ($1, 'hanna.ny@example.com', $2, 10, $3, $3)",
         [person, randomBytes(32), at],
       );
+      const numbered = await addIdentity(owner, { personalIdentityNumber: await freeNumber(owner) });
+      await owner.query("INSERT INTO access.recovery_codes (identity_id, code_hmac, key_id, created_at) VALUES ($1, $2, 10, $3)", [numbered, randomBytes(32), at]);
       expect(await kept()).toEqual(before);
       expect(await retire(10, 11, at)).toBe(true);
       expect(await kept()).toEqual([
@@ -675,6 +721,68 @@ describe("the rekey command", () => {
       expect(await move("totp-secret", row, sealed, resealed)).toBe(true);
       expect(await stored()).toEqual(resealed);
       expect(open(current, "totp-secret v1", resealed, [person, row])).toEqual(secret);
+
+      // The other three kinds keep the same rule: a value that is no longer the row's stays as it is, and the row's own value moves.
+      const { clock } = install;
+      const qrSecret = Buffer.from(randomUUID(), "utf8");
+      const qrContext = ["bankid-qr", "order-ref"];
+      const qrSealed = seal(NEW_ALONE, "provider-secret v1", qrSecret, qrContext);
+      const order = (
+        await owner.query<{ id: string }>(
+          `INSERT INTO access.bankid_orders (token_hash, purpose, binding_hash, order_ref, qr_start_token, qr_start_secret, started_at, expires_at)
+           VALUES ($1, 'login', $1, 'order-ref', 'qr-token', $2, $3, $3::timestamptz + interval '10 minutes') RETURNING id`,
+          [randomBytes(32), qrSealed, clock.now()],
+        )
+      ).rows[0]?.id;
+      const stateHash = randomBytes(32);
+      const verifier = randomBytes(32).toString("base64url");
+      const authorizationRequest = newToken("oauthRequest");
+      const verifierSealed = sealForRequest(NEW_ALONE, stateHash, "verifier", verifier);
+      const requestSealed = sealForRequest(NEW_ALONE, stateHash, "authorization-request", authorizationRequest);
+      const request = (
+        await owner.query<{ id: string }>(
+          `INSERT INTO access.oidc_requests (state_hash, nonce, code_verifier, provider, purpose, binding_hash, oauth_request_id, oauth_request_token, created_at, expires_at)
+           VALUES ($1, $2, $3, 'test-idp', 'login', $1, $4, $5, $6, $6::timestamptz + interval '10 minutes') RETURNING id`,
+          [stateHash, randomBytes(32).toString("base64url"), verifierSealed, randomUUID(), requestSealed, clock.now()],
+        )
+      ).rows[0]?.id;
+      if (order === undefined || request === undefined) {
+        throw new Error("The order or the request was not made.");
+      }
+      const column = async (sql: string, id: string): Promise<Buffer | undefined> => (await superuser.query<{ value: Buffer }>(sql, [id])).rows[0]?.value;
+      const others: [string, string, Buffer, Buffer, Buffer, () => Promise<Buffer | undefined>][] = [
+        [
+          "bankid-qr-start-secret",
+          order,
+          qrSealed,
+          seal(NEW_ALONE, "provider-secret v1", qrSecret, qrContext),
+          seal(current, "provider-secret v1", qrSecret, qrContext),
+          () => column("SELECT qr_start_secret AS value FROM access.bankid_orders WHERE id = $1", order),
+        ],
+        [
+          "oidc-code-verifier",
+          request,
+          verifierSealed,
+          sealForRequest(NEW_ALONE, stateHash, "verifier", verifier),
+          sealForRequest(current, stateHash, "verifier", verifier),
+          () => column("SELECT code_verifier AS value FROM access.oidc_requests WHERE id = $1", request),
+        ],
+        [
+          "oidc-authorization-request",
+          request,
+          requestSealed,
+          sealForRequest(NEW_ALONE, stateHash, "authorization-request", authorizationRequest),
+          sealForRequest(current, stateHash, "authorization-request", authorizationRequest),
+          () => column("SELECT oauth_request_token AS value FROM access.oidc_requests WHERE id = $1", request),
+        ],
+      ];
+      for (const [kind, id, held, stale, moved, read] of others) {
+        expect(stale.length, kind).toBe(held.length);
+        expect(await move(kind, id, stale, moved), `${kind}: a value that is no longer the row's`).toBe(false);
+        expect(await read(), kind).toEqual(held);
+        expect(await move(kind, id, held, moved), kind).toBe(true);
+        expect(await read(), kind).toEqual(moved);
+      }
     });
 
     it("lets only the function change a BankID order's QR start secret, and nothing else of it", async () => {
@@ -699,6 +807,73 @@ describe("the rekey command", () => {
         field: "qr_start_secret",
         operation: "update",
       });
+    });
+
+    // Two runs of the command at once, with install secrets of two key ids
+    // that are both stored, as a second server with another secret would
+    // make them: the install keys' table lock orders a move and a retirement
+    // of its key id, so no value is left under a retired key id. A
+    // retirement waits for a move that has not committed, and then counts
+    // the value it moved; a move waits for a retirement that has not
+    // committed, and then finds its key id retired.
+    it("orders a move and a retirement of its key id: each waits for the other's commit, and no value is left under a retired key id", async () => {
+      const { owner, superuser, db, clock } = install;
+      const eleven = new InstallKey(11, Buffer.from("a third made-up install secret of the rekey test, which no install holds", "utf8"));
+      const twelve = new InstallKey(12, Buffer.from("a fourth made-up install secret of the rekey test, which no install holds", "utf8"), [eleven]);
+      await checkInstallKey(install.pool.database, twelve);
+      expect((await installKeys(superuser)).filter(([, retired]) => !retired).map(([keyId]) => keyId)).toEqual([11, 12]);
+      const person = await addIdentity(owner);
+      const secret = randomBytes(20);
+      /** A pending TOTP secret under key id 11, and the same secret sealed under key id 12. */
+      const underEleven = async (): Promise<{ row: string; sealed: Buffer; moved: Buffer }> => {
+        const row = randomUUID();
+        const sealed = seal(eleven, "totp-secret v1", secret, [person, row]);
+        await owner.query("INSERT INTO access.totp_secrets (id, identity_id, secret, state, created_at) VALUES ($1, $2, $3, 'pending', pg_catalog.now())", [row, person, sealed]);
+        return { row, sealed, moved: seal(twelve, "totp-secret v1", secret, [person, row]) };
+      };
+      const stored = async (row: string) => (await superuser.query<{ secret: Buffer }>("SELECT secret FROM access.totp_secrets WHERE id = $1", [row])).rows[0]?.secret;
+      const mover = await db.connect("app");
+      const retirer = await db.connect("app");
+      try {
+        const moverPid = await backendPid(mover);
+        const retirerPid = await backendPid(retirer);
+        // A move that has not committed: the retirement of its key id waits, and then counts the value it moved.
+        const first = await underEleven();
+        await mover.query("BEGIN");
+        const moving = await mover.query<{ moved: boolean }>("SELECT access.move_sealed_value('totp-secret', $1, $2, $3) AS moved", [first.row, first.sealed, first.moved]);
+        expect(moving.rows[0]?.moved).toBe(true);
+        const retiring = retirer.query<{ retired: boolean }>("SELECT access.retire_install_key(12, 11, $1) AS retired", [clock.now()]);
+        await untilWaitingForLock(install.app, retirerPid);
+        await mover.query("COMMIT");
+        expect((await retiring).rows[0]?.retired).toBe(false);
+        expect(await stored(first.row)).toEqual(first.moved);
+        expect(await installKeys(superuser)).toEqual([
+          [9, true],
+          [10, true],
+          [11, false],
+          [12, false],
+        ]);
+        await owner.query("DELETE FROM access.totp_secrets WHERE id = $1", [first.row]);
+
+        // A retirement that has not committed: a move to its key id waits, and then finds it retired.
+        const second = await underEleven();
+        await retirer.query("BEGIN");
+        expect((await retirer.query<{ retired: boolean }>("SELECT access.retire_install_key(12, 11, $1) AS retired", [clock.now()])).rows[0]?.retired).toBe(true);
+        const late = mover.query<{ moved: boolean }>("SELECT access.move_sealed_value('totp-secret', $1, $2, $3) AS moved", [second.row, second.sealed, second.moved]);
+        await untilWaitingForLock(install.app, moverPid);
+        await retirer.query("COMMIT");
+        expect((await late).rows[0]?.moved).toBe(false);
+        expect(await stored(second.row)).toEqual(second.sealed);
+        expect(await installKeys(superuser)).toEqual([
+          [9, true],
+          [10, true],
+          [11, false],
+          [12, true],
+        ]);
+      } finally {
+        await mover.end();
+        await retirer.end();
+      }
     });
   });
 

@@ -22,7 +22,8 @@
 //    which keep their code only as an HMAC under their row's key id. The
 //    command cannot make such an HMAC again without the code, so they keep
 //    their key id, and they check while the old key's file is given, until
-//    they are used or have ended;
+//    they are used or have ended. A recovery code of a person who has added
+//    a personnummer since can no longer be used, so it needs no key;
 // 4. retires the check value of each old key id that no row needs, so its
 //    file can go: a start needs no key for it after.
 //

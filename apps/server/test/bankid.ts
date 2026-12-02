@@ -216,13 +216,18 @@ export async function bankIdSignIn(server: SignInApp, fake: FakeBankId, person: 
   return sessionCookieOf(collected);
 }
 
-/** A personnummer of the fixture guard's list that no active identity of the database has, for a new identity: a test frees one by deleting the identity that holds it. */
-export async function freeNumber(owner: Client): Promise<string> {
+/** A personnummer of the fixture guard's list that no active identity of the database has, or none when an identity holds each. */
+export async function someFreeNumber(owner: Client): Promise<string | undefined> {
   const taken = await owner.query<{ number: string }>("SELECT personal_identity_number AS number FROM access.identities WHERE personal_identity_number = ANY ($1)", [
     BANKID_NUMBERS,
   ]);
   const held = new Set(taken.rows.map((row) => row.number));
-  const free = BANKID_NUMBERS.find((number) => !held.has(number));
+  return BANKID_NUMBERS.find((number) => !held.has(number));
+}
+
+/** A personnummer of the fixture guard's list that no active identity of the database has, for a new identity: a test frees one by deleting the identity that holds it. */
+export async function freeNumber(owner: Client): Promise<string> {
+  const free = await someFreeNumber(owner);
   if (free === undefined) {
     throw new Error("Every personnummer of the fixture guard's list is taken in this database: delete an identity that holds one first.");
   }

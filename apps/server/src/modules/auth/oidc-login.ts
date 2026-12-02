@@ -12,9 +12,10 @@
 //   authorization step the page passes the id of the request, nfq_ (the
 //   owner's choice B of 2026-12-01): while that request lives and is bound to
 //   the browser's login cookie, the start keeps that cookie instead of
-//   setting a new one, and the login request keeps the request's row id and
+//   making a new one, and the login request keeps the request's row id and
 //   its nfq_ id, sealed as the verifier is. Otherwise a new login cookie
-//   binds the request, which the answer sets for 10 minutes.
+//   binds the request. Either way the answer sets the cookie for 10
+//   minutes, so a kept one lasts as long as the login request too.
 // - completeOidcLogin, where the provider brings the browser back, reads the
 //   login cookie and the state, and uses the login request once: the one of
 //   this provider, bound to this cookie, before its end. Any other, a link
@@ -133,7 +134,8 @@ export const startOidcLoginHandler = handleNone(startOidcLogin, async (call, { p
       at,
       new Date(at.getTime() + OIDC_REQUEST_MS),
     ]);
-    return commit(binding === held ? [] : [{ kind: "set-login", token: binding }]);
+    // The cookie, kept or new, is set for the login request's 10 minutes: a kept one may be near the end of the authorization step's.
+    return commit([{ kind: "set-login", token: binding }]);
   });
   return ok({ location }, effects);
 });

@@ -22,6 +22,16 @@
 // no address of another person's. The test fails when an operation of the
 // registry has no arguments.
 //
+// An operation on a member names a member who holds what the scan looks
+// for: a new person, invited and accepted as the app makes a member, who
+// holds a personnummer of the fixture list while one is free, signs in with
+// BankID, and chooses the company from an address that no caller has, so
+// the member's entry in the company holds both. With no number free, as for
+// the second member of moveProgram, the member signs in with the password
+// from that address. A token's call of such an operation and the REST call
+// each name members of their own, made, called and freed in turn, so each
+// can hold the free number.
+//
 // The calls change the people as they go: the caller's own changes of the
 // password, the e-mail address and the TOTP secret are followed, so the next
 // sign-in uses them, and a logout ends the session, which the next call
@@ -40,12 +50,12 @@ import type { Client as McpClient } from "@modelcontextprotocol/client";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appPool, callTool, mcpClient, postToolCall, type AppPool } from "../../../test/api.ts";
-import { BANKID_NUMBERS, bankIdSignIn, collectLogin, freeNumber, startedLogin, turnOnBankId, verifiedOrder } from "../../../test/bankid.ts";
+import { BANKID_NUMBERS, bankIdSignIn, collectLogin, freeNumber, someFreeNumber, startedLogin, turnOnBankId, verifiedOrder } from "../../../test/bankid.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { deleteIdentity, someEmail } from "../../../test/identities.ts";
 import { TestIdentityProvider } from "../../../test/identity-provider.ts";
 import { addCompanyWithOwner } from "../../../test/ledger.ts";
-import { addMembership } from "../../../test/memberships.ts";
+import { addMembership, asMember } from "../../../test/memberships.ts";
 import { approveThroughStep, authorizeOverHttp, expectNoTokensButIssuedFromSignInApps, logInThroughStep, registerOverHttp, someVerifier } from "../../../test/oauth.ts";
 import { linkAccount, oidcLinkOf, oidcLinkedOf, oidcLoginOf, oidcSignIn } from "../../../test/oidc.ts";
 import { OPERATION_ARGUMENTS, restRequestOf, type ArgumentsFixture } from "../../../test/operation-arguments.ts";
@@ -109,6 +119,15 @@ function numberForms(number: string): string[] {
 
 /** The personnummer of the bookkeeper and of Beta's owner. */
 const NUMBERS: Partial<Record<Who, string>> = { "the bookkeeper": "19900101-2385", "the owner of another company": "20000101-2384" };
+
+/** The address that each member an argument names signs in and chooses the company from: no caller's, so the scan finds it in any answer. */
+const MEMBER_ADDRESS = "198.51.100.250";
+
+/** An identity that an argument made with a personnummer, and its membership, if any: freed after the call, so the number serves the next one. */
+interface Numbered {
+  readonly identity: string;
+  readonly membership?: { readonly company: ApiCompany; readonly id: string };
+}
 
 /** An id that names nothing: a token or a consent of a person in no company, who can make neither. */
 const NOWHERE = "0b1c2d3e-4f50-4617-8899-aabbccddeeff";
@@ -320,12 +339,13 @@ describe("no operation answers another person's personnummer or sign-in address"
     return found.rows[0]?.on === true;
   }
 
-  /** Fails when `text` holds a personnummer of the fixture guard's list that is not the person's own, or an address of another person's. */
+  /** Fails when `text` holds a personnummer of the fixture guard's list that is not the person's own, or an address of another person's, a member's that an argument named among them. */
   async function expectNothingOfOthers(person: Person, text: string, where: string): Promise<void> {
     const own = await numberOf(person);
     const facts = [
       ...BANKID_NUMBERS.filter((number) => number !== own).flatMap(numberForms),
       ...[...people.values()].filter((other) => other !== person).flatMap((other) => addressesOf(other.index)),
+      MEMBER_ADDRESS,
     ];
     expect(
       facts.filter((fact) => text.includes(fact)),
@@ -346,8 +366,24 @@ describe("no operation answers another person's personnummer or sign-in address"
     return session;
   }
 
-  /** The arguments' fixture of the person's calls. An identity that it makes with a personnummer goes in `numbered`, to be deleted after the call. */
-  function fixtureOf(person: Person, numbered: string[]): ArgumentsFixture {
+  /** Frees the personnummer of each identity of `numbered`: ends its membership, as the company's owner, while it is active or inactive still, and deletes the identity. */
+  async function freeNumbers(numbered: Numbered[]): Promise<void> {
+    for (const { identity, membership } of numbered.splice(0)) {
+      if (membership !== undefined) {
+        await asMember(
+          app,
+          membership.company.id,
+          membership.company.asOwner,
+          "UPDATE access.memberships SET status = 'removed' WHERE id = $1 AND user_id = $2 AND status IN ('active', 'inactive')",
+          [membership.id, identity],
+        );
+      }
+      await deleteIdentity(app, identity);
+    }
+  }
+
+  /** The arguments' fixture of the person's calls. An identity that it makes with a personnummer goes in `numbered`, to be freed after the call. */
+  function fixtureOf(person: Person, numbered: Numbered[]): ArgumentsFixture {
     const fixture: ArgumentsFixture = {
       setupToken: () => Promise.resolve(setupToken),
       person: () => addSignInIdentity(owner, { twoStep: "every_login" }),
@@ -358,13 +394,31 @@ describe("no operation answers another person's personnummer or sign-in address"
       companyOf: () => Promise.resolve(companyFor(person).id),
       memberOf: async (_person, program) => {
         // A new person, invited by the company's owner and accepted, as the app makes a member, with the work e-mail that a disconnect mails.
-        const session = await administratorSession(companyFor(person));
-        const other = await addSignInIdentity(owner);
+        // The member holds a free personnummer, signs in with BankID, and chooses the company from an address of its own, so the member's
+        // entry there holds both; with no number free, the member signs in with the password from that address.
+        const company = companyFor(person);
+        const session = await administratorSession(company);
+        const number = await someFreeNumber(owner);
+        const other = await addSignInIdentity(owner, number === undefined ? {} : { personalIdentityNumber: number });
         const { id, token } = await invite(server, session, other.email, "Gunnar Holm");
+        if (number !== undefined) {
+          numbered.push({ identity: other.id, membership: { company, id } });
+        }
         expect((await acceptAs(server, other, token)).status).toBe(200);
         if (program !== undefined) {
           expect((await calls.assignProgram(server, session, id, program, { full: true })).status).toBe(200);
         }
+        const browser = { ipAddress: MEMBER_ADDRESS };
+        let signedIn: string;
+        if (number === undefined) {
+          server.clock.advance(MINUTE);
+          signedIn = (await signIn(server, other, browser)).session;
+        } else {
+          await turnOnBankId(owner, other.id);
+          signedIn = await bankIdSignIn(server, server.bankId, other, browser);
+        }
+        const chosen = await chooseCompany(server, signedIn, company.id, browser);
+        expect(chosen.status, await chosen.clone().text()).toBe(200);
         return id;
       },
       invitedOf: async () => (await invite(server, await administratorSession(companyFor(person)), someEmail(), "Tove Ny")).id,
@@ -412,7 +466,7 @@ describe("no operation answers another person's personnummer or sign-in address"
       bankIdLogin: async () => {
         const number = await freeNumber(owner);
         const other = await addSignInIdentity(owner, { personalIdentityNumber: number });
-        numbered.push(other.id);
+        numbered.push({ identity: other.id });
         await turnOnBankId(owner, other.id);
         const order = await startedLogin(server);
         server.bankId.complete(order.autoStartToken, number);
@@ -422,7 +476,7 @@ describe("no operation answers another person's personnummer or sign-in address"
       bankIdFirstLogin: async () => {
         const number = await freeNumber(owner);
         const other = await addSignInIdentity(owner, { personalIdentityNumber: number });
-        numbered.push(other.id);
+        numbered.push({ identity: other.id });
         const order = await startedLogin(server);
         server.bankId.complete(order.autoStartToken, number);
         expect(await jsonOf(await collectLogin(server, order.orderId, order.login))).toEqual({ status: "password-step" });
@@ -504,6 +558,25 @@ describe("no operation answers another person's personnummer or sign-in address"
     }
   });
 
+  it("names, in an operation on a member, a member whose entry in the company holds their personnummer and the address of their BankID sign-in", async () => {
+    const caller = personOf("the admin");
+    const numbered: Numbered[] = [];
+    try {
+      const member = await fixtureOf(caller, numbered).memberOf(caller.identity);
+      const [held] = numbered;
+      expect(held?.membership?.id).toBe(member);
+      const number = (await superuser.query<{ number: string | null }>("SELECT personal_identity_number AS number FROM access.identities WHERE id = $1", [held?.identity])).rows[0]?.number;
+      expect(BANKID_NUMBERS).toContain(number);
+      const entries = await superuser.query<{ details: Record<string, unknown> }>(
+        "SELECT details FROM access.events WHERE company_id = $1 AND heading = 'sign-in' AND subject_id = $2 ORDER BY id",
+        [alfa.id, held?.identity],
+      );
+      expect(entries.rows.map((row) => [row.details["method"], row.details["personalIdentityNumber"], row.details["ipAddress"]])).toContainEqual(["bankid", number, MEMBER_ADDRESS]);
+    } finally {
+      await freeNumbers(numbered);
+    }
+  });
+
   it.each(CASES)("as %s, %s never answers another person's personnummer or sign-in address, by MCP or by REST", async (who, id) => {
     const person = personOf(who);
     const operation = REGISTRY.find((each) => each.operationId === id);
@@ -511,12 +584,13 @@ describe("no operation answers another person's personnummer or sign-in address"
     if (operation === undefined || argumentsOf === undefined) {
       throw new Error(`${id} is not in the registry, or has no arguments in test/operation-arguments.ts.`);
     }
-    const numbered: string[] = [];
+    const numbered: Numbered[] = [];
     try {
       const fixture = fixtureOf(person, numbered);
-      const forRest = keyed(await argumentsOf(fixture, person.identity), person, "rest");
-      // A tool that a token may call runs, so it gets arguments of its own. Any other refuses every call before it reads them.
-      const forMcp = operation["x-nortfox"].scope === null ? forRest : keyed(await argumentsOf(fixture, person.identity), person, "mcp");
+      // A tool that a token may call runs, so it gets arguments of its own, made, called and freed before the REST call's. Any other
+      // refuses every call before it reads them, so it shares the REST call's.
+      const ownForMcp = operation["x-nortfox"].scope !== null;
+      const forMcp = keyed(await argumentsOf(fixture, person.identity), person, ownForMcp ? "mcp" : "rest");
       const client = await mcpOf(person);
       if (client === undefined) {
         const answer = await postToolCall(server.app, "2026-07-28", id, forMcp);
@@ -524,6 +598,11 @@ describe("no operation answers another person's personnummer or sign-in address"
         await expectNothingOfOthers(person, await answer.text(), `${id} by MCP for ${who}`);
       } else {
         await expectNothingOfOthers(person, JSON.stringify(await callTool(client, id, forMcp)), `${id} by MCP for ${who}`);
+      }
+      let forRest = forMcp;
+      if (ownForMcp) {
+        await freeNumbers(numbered);
+        forRest = keyed(await argumentsOf(fixture, person.identity), person, "rest");
       }
       const session = await liveSession(person);
       // An authorization request's operations, a BankID login order's and an OIDC sign-in's callback work only with the login cookie of the browser that started it.
@@ -542,9 +621,7 @@ describe("no operation answers another person's personnummer or sign-in address"
       await expectNothingOfOthers(person, text, `${id} by REST for ${who}`);
       follow(person, id, forRest, response.status);
     } finally {
-      for (const each of numbered) {
-        await deleteIdentity(app, each);
-      }
+      await freeNumbers(numbered);
     }
   });
 

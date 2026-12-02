@@ -14,11 +14,14 @@
 // - NORTFOX_OLD_SECRET_KEY_FILES: after a change of install secret, the old
 //   keys' files, each of the same form.
 
+import { execFile } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import { InstallKey } from "./auth/install-key.ts";
 import { installKeyOf, serverConfig } from "./config.ts";
@@ -281,6 +284,8 @@ describe("NORTFOX_TRUST_PROXY", () => {
 // copies holds none of it.
 describe("the BankID provider", () => {
   const SERVER = fileURLToPath(new URL("..", import.meta.url));
+  /** The names of the fake provider of the tests: its file, apps/server/test/bankid.ts, and its class. */
+  const FAKE_NAMES = /FakeBankId|test\/bankid/;
 
   it("is none: an install has no BankID provider", () => {
     expect(serverConfig(ENV, files(`7\n${SECRET}\n`)).bankId).toBeUndefined();
@@ -301,17 +306,17 @@ describe("the BankID provider", () => {
     expect(serverConfig({ ...ENV, ...fakeEverywhere }, files(`7\n${SECRET}\n`)).bankId).toBeUndefined();
   });
 
-  it("no file of the build imports the fake: no file under apps/server/src but a test names apps/server/test/bankid.ts", () => {
+  it("no file of the build imports the fake: no file under apps/server/src but a test names apps/server/test/bankid.ts or the fake's class", () => {
     const sources = readdirSync(join(SERVER, "src"), { recursive: true, encoding: "utf8" }).filter((path) => path.endsWith(".ts") && !path.endsWith(".test.ts"));
     expect(sources.length).toBeGreaterThan(50);
-    const importing = sources.filter((path) => /test\/bankid(\.ts)?["']/.test(readFileSync(join(SERVER, "src", path), "utf8")));
-    expect(importing).toEqual([]);
+    const naming = sources.filter((path) => FAKE_NAMES.test(readFileSync(join(SERVER, "src", path), "utf8")));
+    expect(naming).toEqual([]);
     // The tests that use the fake import it from apps/server/test, outside the build.
     const tests = readdirSync(join(SERVER, "src"), { recursive: true, encoding: "utf8" }).filter((path) => path.endsWith(".test.ts"));
     expect(tests.some((path) => /test\/bankid\.ts["']/.test(readFileSync(join(SERVER, "src", path), "utf8")))).toBe(true);
   });
 
-  it("the build that the server image copies holds no fake: it compiles apps/server/src alone, without its tests, and apps/server/dist names no fake", () => {
+  it("the build that the server image copies holds no fake: it compiles apps/server/src alone, without its tests, and a build made now names no fake", async () => {
     const build = JSON.parse(readFileSync(join(SERVER, "tsconfig.build.json"), "utf8").replace(/^\s*\/\/.*$/gm, "")) as {
       readonly compilerOptions: { readonly rootDir: string; readonly outDir: string };
       readonly include: readonly string[];
@@ -323,14 +328,38 @@ describe("the BankID provider", () => {
     const dockerfile = readFileSync(join(SERVER, "..", "..", "deploy", "server", "Dockerfile"), "utf8");
     expect(dockerfile).toContain("COPY --from=build /nortfox/apps/server/dist apps/server/dist");
     expect(dockerfile).not.toMatch(/apps\/server\/test/);
-    // A build made before this test, such as the last pnpm build, holds no file of the tests and no fake.
-    const dist = join(SERVER, "dist");
-    const built = existsSync(dist) ? readdirSync(dist, { recursive: true, encoding: "utf8" }).filter((path) => path.endsWith(".js")) : [];
-    for (const path of built) {
-      expect(path, path).not.toMatch(/(^|[\\/])test[\\/]/);
-      expect(readFileSync(join(dist, path), "utf8"), path).not.toMatch(/FakeBankId|test\/bankid/);
+    // The build of the sources as they are now, with the build's own configuration, into a folder of the test's: the same files as
+    // apps/server/dist, also where no build ran before the tests, as in CI. pnpm typecheck and pnpm build check the types; this reads the output.
+    const out = mkdtempSync(join(tmpdir(), "nortfox-build-"));
+    try {
+      const typescript = createRequire(join(SERVER, "package.json")).resolve("typescript/package.json");
+      const tsc = join(dirname(typescript), (JSON.parse(readFileSync(typescript, "utf8")) as { readonly bin: { readonly tsc: string } }).bin.tsc);
+      await promisify(execFile)(process.execPath, [
+        tsc,
+        "-p",
+        join(SERVER, "tsconfig.build.json"),
+        "--outDir",
+        out,
+        "--noCheck",
+        "--declaration",
+        "false",
+        "--declarationMap",
+        "false",
+        "--sourceMap",
+        "false",
+      ]);
+      const built = readdirSync(out, { recursive: true, encoding: "utf8" }).filter((path) => path.endsWith(".js"));
+      expect(built).toContain("main.js");
+      expect(built.length).toBeGreaterThan(50);
+      for (const path of built) {
+        expect(path, path).not.toMatch(/(^|[\\/])test[\\/]/);
+        expect(readFileSync(join(out, path), "utf8"), path).not.toMatch(FAKE_NAMES);
+      }
+    } finally {
+      rmSync(out, { recursive: true, force: true });
     }
-  });
+    // The compiler takes half a second alone, and longer while the other test files run beside it.
+  }, 60_000);
 });
 
 // The install's OIDC providers (plan 2.17; the owner's choice S): a JSON

@@ -40,8 +40,9 @@
 // Each browse is a browser of its own at the provider, with no session
 // there. The provider counts the token requests of each provider, so a test
 // tells whether NortFox asked it anything, and keeps every nonce and PKCE
-// verifier that it saw, and every client secret of Apple's, for the secret
-// scans.
+// verifier that it saw, every client secret of Apple's, and every
+// authorization code, ID token and access token that it gave, for the
+// secret scans.
 
 import { createHash, createPrivateKey, generateKeyPairSync, randomBytes, sign, verify, type JsonWebKey, type KeyObject } from "node:crypto";
 import { createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -342,7 +343,9 @@ export class TestIdentityProvider {
       const body = (await answer.json()) as Record<string, unknown>;
       const [header = "", claims = "", signature = ""] = String(body["id_token"]).split(".");
       const parts: IdTokenParts = { header: readPart(header), claims: readPart(claims), signature };
-      return Response.json({ ...body, id_token: rewrite(parts, (newHeader, newClaims) => this.#signed(newHeader, newClaims)) }, { status: answer.status, headers: { "cache-control": "no-store" } });
+      const rewritten = rewrite(parts, (newHeader, newClaims) => this.#signed(newHeader, newClaims));
+      keepProviderSecret(rewritten);
+      return Response.json({ ...body, id_token: rewritten }, { status: answer.status, headers: { "cache-control": "no-store" } });
     };
     return new OidcProviders(this.entries(), { fetch });
   }
@@ -434,12 +437,25 @@ export class TestIdentityProvider {
         },
       });
       provider.proxy = true;
-      // Each PKCE verifier that a token request carried, for the secret scans.
+      // Each PKCE verifier and code that a token request carried, and each ID token and access token that an answer gave, for the secret scans.
       provider.use(async (ctx, next) => {
         await next();
         const verifier = ctx.oidc?.body?.["code_verifier"];
         if (typeof verifier === "string") {
           keepVerifier(verifier);
+        }
+        const code = ctx.oidc?.body?.["code"];
+        if (typeof code === "string") {
+          keepProviderSecret(code);
+        }
+        const answer: unknown = ctx.body;
+        if (typeof answer === "object" && answer !== null) {
+          for (const name of ["id_token", "access_token", "refresh_token"]) {
+            const token = (answer as Readonly<Record<string, unknown>>)[name];
+            if (typeof token === "string") {
+              keepProviderSecret(token);
+            }
+          }
         }
       });
       this.#instances.push({ provider, key, prefix });
@@ -657,6 +673,8 @@ export class TestIdentityProvider {
     let url = new URL(location);
     for (let hop = 0; hop < 20; hop += 1) {
       if (!this.#isHere(url)) {
+        // The code it sends the browser back with, for the secret scans.
+        keepProviderSecret(url.searchParams.get("code") ?? "");
         return { kind: "redirect", url };
       }
       const cookies = jar.get(url.host) ?? new Map<string, string>();
@@ -687,7 +705,11 @@ export class TestIdentityProvider {
         continue;
       }
       const page = await answer.text();
-      return (answer.status === 200 ? formOf(page) : undefined) ?? { kind: "error", status: answer.status };
+      const form = answer.status === 200 ? formOf(page) : undefined;
+      if (form?.kind === "form") {
+        keepProviderSecret(form.fields["code"] ?? "");
+      }
+      return form ?? { kind: "error", status: answer.status };
     }
     throw new Error("The test's browser went round at the identity provider.");
   }

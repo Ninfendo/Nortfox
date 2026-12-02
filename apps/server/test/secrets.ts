@@ -33,7 +33,15 @@
 // - expectNoSecretsInMails reads every mail that the fake mail sink kept. A
 //   mail carries one secret, a link's token or a code on a line of its own,
 //   and holds no other: no password, recovery code or TOTP secret, no token
-//   or code but its own, and no link or code of another mail.
+//   or code but its own, no link or code of another mail, no OIDC nonce or
+//   PKCE verifier, and no BankID QR start secret, auto-start token or QR
+//   start token.
+//
+// The secrets of the test identity providers count as passwords in every
+// scan: NortFox's client secrets there, Apple's key and the client secrets
+// that NortFox signed, and each authorization code, ID token and access
+// token that a provider gave (test/identity-provider.ts), and each
+// provider's code that a sign-in app sent a callback (test/sign-in.ts).
 // - expectNoSecretsAtRest reads, as the cluster's superuser, every column of
 //   every table in ledger, audit and access, as text. It fails on any token,
 //   and on any password, TOTP secret, code, PKCE verifier or BankID QR start
@@ -118,15 +126,33 @@ export function keptVerifiers(): readonly string[] {
   return [...verifiers];
 }
 
-/** The secrets of the test identity providers of the test file: NortFox's client secrets there, Apple's key and the client secrets that NortFox signed with it. */
+/**
+ * The secrets of the test identity providers of the test file: NortFox's
+ * client secrets there, Apple's key and the client secrets that NortFox
+ * signed with it, and each authorization code, ID token and access token
+ * that a provider gave; and each provider's code that a sign-in app sent
+ * NortFox's callback.
+ */
 const providerSecrets = new Set<string>();
 
 /** The nonces of the OIDC requests that a test identity provider of the test file saw. */
 const nonces = new Set<string>();
 
-/** Keeps a secret of a test identity provider, which no answer, report or row may hold. */
+/** Keeps a secret of a test identity provider, which no answer, report, mail or row may hold. */
 export function keepProviderSecret(value: string): void {
   if (value !== "") {
+    providerSecrets.add(value);
+  }
+}
+
+/**
+ * Keeps a provider's authorization code that a test sent NortFox, as a
+ * secret of the provider's. A short code, such as "c0de", which a test
+ * makes up on purpose, is not kept, since any text could hold it; nor is
+ * one longer than NortFox takes (4096 characters).
+ */
+export function keepProviderCode(value: string | null): void {
+  if (value !== null && value.length >= 20 && value.length <= 4096) {
     providerSecrets.add(value);
   }
 }
@@ -138,7 +164,7 @@ export function keepNonce(value: string): void {
   }
 }
 
-/** The secrets of the test identity providers, and the nonces they saw, that the test file kept. */
+/** The secrets of the test identity providers, and the codes and tokens they gave, and the nonces they saw, that the test file kept. */
 export function keptProviderSecrets(): { readonly secrets: readonly string[]; readonly nonces: readonly string[] } {
   return { secrets: [...providerSecrets], nonces: [...nonces] };
 }
@@ -342,7 +368,9 @@ const CODE_LINE = /^[0-9]{6}$/;
  * of its own; and each in one mail only. Its subject and the rest of its
  * text hold no token and no code of six digits that the test used or that a
  * mail carries, and no mail holds a password, a recovery code, a TOTP secret
- * or an otpauth URI. The expectation tells how many mails, never the
+ * or an otpauth URI, an OIDC nonce, a PKCE verifier (those of `secrets` and
+ * every one that the test file kept), a BankID QR start secret, auto-start
+ * token or QR start token. The expectation tells how many mails, never the
  * secrets.
  */
 export function expectNoSecretsInMails(messages: readonly MailMessage[], secrets: SecretsInClear): void {
@@ -359,12 +387,21 @@ export function expectNoSecretsInMails(messages: readonly MailMessage[], secrets
   const codes = [...(secrets.codes ?? []), ...carried.flatMap((mail) => mail.codes)].filter((code) => /^[0-9]+$/.test(code));
   const totp = totpTexts(secrets);
   const passwords = (secrets.passwords ?? []).filter((password) => password !== "").map((password) => password.toLowerCase());
+  const others = [
+    ...(secrets.nonces ?? []),
+    ...(secrets.verifiers ?? []),
+    ...keptVerifiers(),
+    ...(secrets.qrStartSecrets ?? []),
+    ...(secrets.autoStartTokens ?? []),
+    ...(secrets.qrStartTokens ?? []),
+  ].filter((secret) => secret !== "");
   const leaks = carried.filter(
     (mail) =>
       mail.tokens.length + mail.codes.length > 1 ||
       tokensIn(mail.rest).length > 0 ||
       codes.some((code) => new RegExp(`(?<![0-9])${code}(?![0-9])`).test(mail.rest)) ||
       passwords.some((password) => mail.text.toLowerCase().includes(password)) ||
+      others.some((secret) => mail.text.includes(secret)) ||
       holdsTotp(mail.text, totp),
   );
   expect(leaks.length + allCarried.length - new Set(allCarried).size, "A secret reached a mail that does not carry it.").toBe(0);
