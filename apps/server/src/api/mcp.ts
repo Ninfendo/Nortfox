@@ -31,9 +31,11 @@
 // 3. /mcp reads the body of a POST itself, as /v1 reads one: JSON in UTF-8,
 //    of at most 1 MiB. A Content-Length over the limit is refused before a
 //    byte is read, and a body without one as it comes, with HTTP 413; bytes
-//    that are not UTF-8, and text that is not JSON, with HTTP 400 and the
-//    JSON-RPC parse error, -32700. Each answer is a JSON-RPC error with no
-//    id, as the SDK writes its own. So the SDK never turns a byte that is
+//    that are not UTF-8, text that is not JSON, and a body that ends early,
+//    as when its client closes the connection, with HTTP 400 and the
+//    JSON-RPC parse error, -32700. The last is the client's failure, not the
+//    server's, so nothing is reported. Each answer is a JSON-RPC error with
+//    no id, as the SDK writes its own. So the SDK never turns a byte that is
 //    not UTF-8 into U+FFFD: it gets the parsed message, and reads no body of
 //    its own. A POST of another media type goes to the SDK unread, which
 //    answers it 415, and a GET or a DELETE 405.
@@ -315,16 +317,32 @@ async function limitedBytes(request: Request): Promise<Uint8Array | undefined> {
   return Buffer.concat(chunks);
 }
 
-/** Reads a POST's message as /v1 reads a body: JSON in UTF-8, of at most 1 MiB. Gives the parsed message, or the answer that refuses the body. */
+/** The refusal of a body that is not JSON in UTF-8: JSON-RPC's parse error. */
+function parseError(): Response {
+  return bodyRefusal(400, ProtocolErrorCode.ParseError, "Parse error: the body is not valid JSON in UTF-8.");
+}
+
+/**
+ * Reads a POST's message as /v1 reads a body: JSON in UTF-8, of at most 1
+ * MiB. Gives the parsed message, or the answer that refuses the body. A body
+ * whose read fails, as one that ends early when its client closes the
+ * connection, is not JSON either: the client's failure, not the server's, so
+ * nothing is reported.
+ */
 async function readMessage(request: Request): Promise<{ readonly ok: true; readonly message: unknown } | { readonly ok: false; readonly answer: Response }> {
-  const bytes = await limitedBytes(request);
+  let bytes: Uint8Array | undefined;
+  try {
+    bytes = await limitedBytes(request);
+  } catch {
+    return { ok: false, answer: parseError() };
+  }
   if (bytes === undefined) {
     return { ok: false, answer: bodyRefusal(413, -32000, `Payload Too Large: Request body must not exceed ${String(BODY_LIMIT)} bytes`) };
   }
   try {
     return { ok: true, message: parseJsonBytes(bytes) };
   } catch {
-    return { ok: false, answer: bodyRefusal(400, ProtocolErrorCode.ParseError, "Parse error: the body is not valid JSON in UTF-8.") };
+    return { ok: false, answer: parseError() };
   }
 }
 
