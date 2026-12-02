@@ -25,9 +25,9 @@
 //      deactivation, a removal, a leave or a disconnect that committed first
 //      gives no consent, and one that comes later waits for it. It is held
 //      before anything of the client is locked: an approval that waits for
-//      a change of the membership, such as a disconnect that sends its mail
-//      before its commit, holds up no new request of the client and no
-//      approval of it in another company;
+//      a change of the membership, such as a disconnect that has not
+//      committed yet, holds up no new request of the client and no approval
+//      of it in another company;
 //   2. the request is used, once: access.use_oauth_request locks it and its
 //      client, so of two approvals at once, the second finds it used;
 //   3. the scopes must be among those asked, or scope-not-requested; a

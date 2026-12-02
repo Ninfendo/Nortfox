@@ -325,9 +325,9 @@ describe("an MCP client's login", () => {
   });
 
   // A member's approval waits for their membership while a system
-  // administrator disconnects them and sends the new invitation's mail. It
-  // holds no lock of the client meanwhile, so the client's logins in other
-  // companies go on: its new requests, and their approvals.
+  // administrator's disconnect of them waits before its commit. It holds no
+  // lock of the client meanwhile, so the client's logins in other companies
+  // go on: its new requests, and their approvals.
   it("lets another company's login with a client go on while a member's approval of the client waits for a disconnect", async () => {
     const beta = await apiCompany(server, { app, owner }, "Testbolaget Beta AB");
     const leaving = await newMember(server, { app, owner }, beta);
