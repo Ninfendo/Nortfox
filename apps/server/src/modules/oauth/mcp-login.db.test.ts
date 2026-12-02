@@ -9,8 +9,10 @@
 // tools with the person's rights in the company, within the approved scopes,
 // and nothing more. Its tokens work on /mcp and nowhere else, and it cannot
 // make an API token. The client is the MCP SDK's own, with its own OAuth
-// flow: the test only plays the person's browser. The people, the company
-// and the client are made up.
+// flow: the test only plays the person's browser. A member's approval that
+// waits for a disconnect of the member keeps no other company's login with
+// the client waiting (issue 88). The people, the companies and the clients
+// are made up.
 
 import { SCOPES } from "@nortfox/contract";
 import {
@@ -26,10 +28,34 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TEST_PUBLIC_ORIGIN, appPool, bearer, callTool, mcpClient, postMcp, type AppPool, type ProblemBody } from "../../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { anonymously } from "../../../test/identities.ts";
-import { REDIRECT_URI, approveRequest, expectNoTokensButIssuedFromSignInApps, mcpLogin, openedOf, redirectParams } from "../../../test/oauth.ts";
-import { HOUR, cookieHeader, expectNoSecretsAtRestFromSignInApps, jsonOf, signInApp, testClock, type SignInApp } from "../../../test/sign-in.ts";
+import {
+  REDIRECT_URI,
+  approveRequest,
+  authorizationQuery,
+  authorizeOverHttp,
+  expectNoTokensButIssuedFromSignInApps,
+  getAuthorize,
+  mcpLogin,
+  openedOf,
+  redirectParams,
+  registerOverHttp,
+  someVerifier,
+} from "../../../test/oauth.ts";
+import {
+  HOUR,
+  MINUTE,
+  answeredWithin,
+  answeredWithoutWaiting,
+  cookieHeader,
+  expectNoSecretsAtRestFromSignInApps,
+  jsonOf,
+  signIn,
+  signInApp,
+  testClock,
+  type SignInApp,
+} from "../../../test/sign-in.ts";
 import { asToken } from "../../../test/tokens.ts";
-import { apiCompany, newMember, sessionIn, type ApiCompany } from "../../../test/users.ts";
+import { apiCompany, calls, newMember, sessionIn, type ApiCompany } from "../../../test/users.ts";
 import { WELL_KNOWN } from "./metadata.ts";
 
 /** Where the client finds the install's MCP server: the resource that the metadata names. */
@@ -295,6 +321,56 @@ describe("an MCP client's login", () => {
     } finally {
       await client.close();
     }
+  });
+
+  // A member's approval waits for their membership while a system
+  // administrator disconnects them and sends the new invitation's mail. It
+  // holds no lock of the client meanwhile, so the client's logins in other
+  // companies go on: its new requests, and their approvals.
+  it("lets another company's login with a client go on while a member's approval of the client waits for a disconnect that sends its mail", async () => {
+    const beta = await apiCompany(server, { app, owner }, "Testbolaget Beta AB");
+    const leaving = await newMember(server, { app, owner }, beta);
+    const alfaSession = await sessionIn(server, company.creator, company.id);
+    // The member signs in, and chooses no company: the approval names Beta.
+    server.clock.advance(MINUTE);
+    const { session } = await signIn(server, leaving.person);
+    const clientId = await registerOverHttp(server);
+    const inBeta = await authorizeOverHttp(server, clientId, someVerifier());
+    const inAlfa = await authorizeOverHttp(server, clientId, someVerifier());
+    // Beta's owner disconnects the member, and waits for a slow mail server before the commit.
+    const held = server.mail.holdNext();
+    const disconnecting = calls.disconnectUserIdentity(server, beta.session, leaving.id);
+    await held.reached;
+    // The member approves the client in Beta meanwhile, and the approval waits for the membership.
+    const approving = approveRequest(server, session, inBeta.request, { companyId: beta.id, scopes: ["profile"] }, { login: inBeta.binding });
+    let waited: Response | "waited";
+    let waiting: string[];
+    let opened: Response | "no answer";
+    let approvedInAlfa: Response | "no answer";
+    try {
+      waited = await answeredWithoutWaiting(superuser, approving);
+      waiting = (
+        await superuser.query<{ query: string }>("SELECT query FROM pg_catalog.pg_stat_activity WHERE datname = pg_catalog.current_database() AND wait_event_type = 'Lock'")
+      ).rows.map((row) => row.query);
+      // A new request of the client answers, and so does the approval of the client in Alfa by Alfa's owner.
+      opened = await answeredWithin(getAuthorize(server, authorizationQuery(clientId, someVerifier())), 5_000);
+      approvedInAlfa = await answeredWithin(approveRequest(server, alfaSession, inAlfa.request, { companyId: company.id, scopes: ["profile"] }, { login: inAlfa.binding }), 5_000);
+    } finally {
+      held.open();
+    }
+    expect(waited).toBe("waited");
+    // It waits where it holds the membership.
+    expect(waiting).toEqual([expect.stringContaining("FOR SHARE")]);
+    expect(opened === "no answer" ? opened : opened.status).toBe(303);
+    expect(approvedInAlfa === "no answer" ? approvedInAlfa : approvedInAlfa.status).toBe(200);
+    expect((await disconnecting).status).toBe(200);
+    // The disconnect came first: the member's approval gives no consent.
+    expect(await jsonOf<ProblemBody>(await approving, 422)).toMatchObject({ code: "company-not-available", pointer: "/companyId" });
+    const consents = await superuser.query<{ consent_company_id: string; identity_id: string }>(
+      "SELECT k.consent_company_id, k.identity_id FROM access.consents AS k JOIN access.oauth_clients AS c ON c.id = k.oauth_client_id WHERE c.client_id = $1",
+      [clientId],
+    );
+    expect(consents.rows).toEqual([{ consent_company_id: company.id, identity_id: company.creator.id }]);
   });
 
   it("leaves no token in an answer but those the MCP login gave, and no secret at rest", async () => {

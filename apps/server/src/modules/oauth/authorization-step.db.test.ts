@@ -378,8 +378,8 @@ describe("the person's step of the MCP login", () => {
     const { session } = await signIn(server, person);
     const request = await opened();
     const body = { companyId: beta.id, scopes: ["profile"] };
-    // The approval has found the membership, and waits before it uses the request; a deactivation commits meanwhile.
-    const held = appPoolHolding(db, 2, /access\.use_oauth_request/);
+    // The approval has found the membership, and waits before it holds it; a deactivation commits meanwhile.
+    const held = appPoolHolding(db, 2, /live_user_id = \$2 FOR SHARE/);
     try {
       const racing = signInApp(held.database, { clock: server.clock });
       const approving = approveRequest(racing, session, request.request, body, { login: request.binding });

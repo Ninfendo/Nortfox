@@ -21,13 +21,17 @@
 // - approveAuthorizationRequest, in one transaction as the person, in the
 //   company that companyId names, which the runner entered from the one
 //   membership function (any other company is refused before this runs):
-//   1. the request is used, once: access.use_oauth_request locks it and its
-//      client, so of two approvals at once, the second finds it used;
-//   2. the scopes must be among those asked, or scope-not-requested; a
-//      refusal rolls the use back, so the request still works;
-//   3. the membership is held until the commit (holdActive), so a
+//   1. the membership is held until the commit (holdActive), so a
 //      deactivation, a removal, a leave or a disconnect that committed first
-//      gives no consent, and one that comes later waits for it;
+//      gives no consent, and one that comes later waits for it. It is held
+//      before anything of the client is locked: an approval that waits for
+//      a change of the membership, such as a disconnect that sends its mail
+//      before its commit, holds up no new request of the client and no
+//      approval of it in another company;
+//   2. the request is used, once: access.use_oauth_request locks it and its
+//      client, so of two approvals at once, the second finds it used;
+//   3. the scopes must be among those asked, or scope-not-requested; a
+//      refusal rolls the use back, so the request still works;
 //   4. the consent, with the scopes once each in the order of SCOPES. The
 //      database stamps its person and time, revokes the person's live
 //      consent for the same client in the same company, and writes the
@@ -117,6 +121,9 @@ export const getAuthorizationRequestHandler = handlePerson(getAuthorizationReque
 export const approveAuthorizationRequestHandler = handlePerson(approveAuthorizationRequest, async ({ context, tx, company, request, now, services }, { params, body }) => {
   const membership = inputMembership(company);
   const at = now();
+  if ((await holdActive(tx, membership.membershipId, membership.personId)) === undefined) {
+    return companyNotAvailable(approveAuthorizationRequest);
+  }
   const found = await requestOf(tx, "use_oauth_request", params.requestId, request.login, at);
   if (found === undefined) {
     return refused(REQUEST_INVALID);
@@ -130,9 +137,6 @@ export const approveAuthorizationRequestHandler = handlePerson(approveAuthorizat
       pointer,
       data: { scope: notAsked },
     });
-  }
-  if ((await holdActive(tx, membership.membershipId, membership.personId)) === undefined) {
-    return companyNotAvailable(approveAuthorizationRequest);
   }
   const given = await tx.query<{ id: string }>("INSERT INTO access.consents (consent_company_id, membership_id, oauth_client_id, scopes) VALUES ($1, $2, $3, $4) RETURNING id", [
     membership.companyId,
