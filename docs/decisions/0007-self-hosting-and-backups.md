@@ -1,6 +1,6 @@
 # 7. Self-hosting and backups
 
-Status: accepted, 2026-11-01. Amended 2026-11-02: Caddy passes the compatible API's paths, and a mistake is fixed in the books as decision 2 allows.
+Status: accepted, 2026-11-01. Amended 2026-11-02: Caddy passes the compatible API's paths, and a mistake is fixed in the books as decision 2 allows. Amended 2026-12-02: a restored install needs the old key files of a change of install secret too.
 
 ## Context
 
@@ -23,3 +23,4 @@ A company's books must survive a broken disk or a bad update. Many companies wan
 - A restore to an earlier point is for disaster recovery only. A mistake is fixed in the books, as [decision 2](0002-ledger-law-in-postgresql.md) allows, never with a restore.
 - A backup that has never been restored is not trusted. The drill is part of the system.
 - A backup holds the check value of the install secret but never the secret. The operator keeps the secret's file off the host, apart from the backups, and a restored install starts only with the same file ([deploy/README.md](../../deploy/README.md#the-install-secret)).
+- After a change of install secret, the server opens what an old key sealed with that key's file, until the rekey command has moved every value off it and retired its key id. A restore to a time before the retirement needs that old key's file too, so the operator keeps each old key file as long as a backup from before its retirement is kept.

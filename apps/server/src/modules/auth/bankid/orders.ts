@@ -24,7 +24,7 @@ export const BANKID_NOT_CONFIGURED: RuleRefusal = {
 };
 
 /** The row an order's QR start secret is sealed for: the provider's order reference. */
-function qrContext(orderRef: string): string[] {
+export function qrContext(orderRef: string): string[] {
   return ["bankid-qr", orderRef];
 }
 

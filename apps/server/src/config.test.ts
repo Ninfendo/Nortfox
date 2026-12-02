@@ -11,6 +11,8 @@
 //   is the key id, a whole number from 1 to 255, and its second line the
 //   secret: at least 32 random bytes, in hexadecimal. No message ever holds
 //   the secret.
+// - NORTFOX_OLD_SECRET_KEY_FILES: after a change of install secret, the old
+//   keys' files, each of the same form.
 
 import { generateKeyPairSync } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -19,7 +21,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { InstallKey } from "./auth/install-key.ts";
-import { serverConfig } from "./config.ts";
+import { installKeyOf, serverConfig } from "./config.ts";
 
 const SECRET = "4b6d8f0a2c4e6b8d0f1a3c5e7b9d1f3a5c7e9b0d2f4a6c8e0b1d3f5a7c9e1b3d";
 const FILE = "/run/secrets/install-key";
@@ -147,6 +149,109 @@ describe("the server does not start", () => {
   it("with a key file of more than two lines", () => {
     expect(failure(ENV, `7\n${SECRET}\n${SECRET}\n`)).toBe(`The install secret's file ${FILE} must hold two lines: the key id, and the secret.`);
     expect(failure(ENV, `7\n${SECRET}\n\n`)).toBe(`The install secret's file ${FILE} must hold two lines: the key id, and the secret.`);
+  });
+});
+
+// The old key files (plan 2.5; part 7): after a change of install secret,
+// NORTFOX_OLD_SECRET_KEY_FILES lists the files of the install's old keys,
+// with a comma between two, each with its key id and its secret on two
+// lines as the install secret's file has them. The install secret carries
+// each by its key id, so a value sealed under an old key still opens, until
+// the rekey command has moved every value off it. The secrets are made up.
+describe("the old key files", () => {
+  const OLD_SECRET = "0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9";
+  const OLDER_SECRET = "f9e8d7c6b5a4938271605f4e3d2c1b0af9e8d7c6b5a4938271605f4e3d2c1b0a";
+  const OLD = "/run/secrets/old-install-key-6";
+  const OLDER = "/run/secrets/old-install-key-2";
+  const TABLE: Readonly<Record<string, string>> = { [FILE]: `7\n${SECRET}\n`, [OLD]: `6\n${OLD_SECRET}\n`, [OLDER]: `2\r\n${OLDER_SECRET}` };
+
+  function withFiles(table: Readonly<Record<string, string>>): (path: string) => string {
+    return (path) => {
+      const content = table[path];
+      if (content === undefined) {
+        throw new Error(`ENOENT: no such file, open '${path}'`);
+      }
+      return content;
+    };
+  }
+
+  /** The error that serverConfig throws with this environment and these files, after checking it never names a secret. */
+  function oldFailure(value: string, table: Readonly<Record<string, string>> = TABLE): string {
+    try {
+      serverConfig({ ...ENV, NORTFOX_OLD_SECRET_KEY_FILES: value }, withFiles(table));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      for (const secret of [SECRET, OLD_SECRET, OLDER_SECRET]) {
+        expect(message).not.toContain(secret);
+        expect(message).not.toContain(secret.slice(0, 16));
+      }
+      return message;
+    }
+    throw new Error("The server would start.");
+  }
+
+  it("are none while NORTFOX_OLD_SECRET_KEY_FILES is unset or empty", () => {
+    expect(serverConfig(ENV, withFiles(TABLE)).installKey.oldKeyIds).toEqual([]);
+    expect(serverConfig({ ...ENV, NORTFOX_OLD_SECRET_KEY_FILES: "" }, withFiles(TABLE)).installKey.oldKeyIds).toEqual([]);
+  });
+
+  it("are a list of files with a comma between two, each with its key id and its secret on two lines, which the install secret carries by key id", () => {
+    const key = serverConfig({ ...ENV, NORTFOX_OLD_SECRET_KEY_FILES: `${OLD}, ${OLDER}` }, withFiles(TABLE)).installKey;
+    expect(key.keyId).toBe(7);
+    expect(key.oldKeyIds).toEqual([2, 6]);
+    expect(key.keyOf(6)?.key("totp-secret v1")).toEqual(new InstallKey(6, Buffer.from(OLD_SECRET, "hex")).key("totp-secret v1"));
+    expect(key.keyOf(2)?.key("totp-secret v1")).toEqual(new InstallKey(2, Buffer.from(OLDER_SECRET, "hex")).key("totp-secret v1"));
+    expect(key.key("totp-secret v1")).toEqual(new InstallKey(7, Buffer.from(SECRET, "hex")).key("totp-secret v1"));
+    expect(serverConfig({ ...ENV, NORTFOX_OLD_SECRET_KEY_FILES: OLD }, withFiles(TABLE)).installKey.oldKeyIds).toEqual([6]);
+  });
+
+  it("are read by the rekey command with the install secret alone, without the server's other settings", () => {
+    const key = installKeyOf({ NORTFOX_SECRET_KEY_FILE: FILE, NORTFOX_OLD_SECRET_KEY_FILES: OLD }, withFiles(TABLE));
+    expect([key.keyId, ...key.oldKeyIds]).toEqual([7, 6]);
+    expect(() => installKeyOf({ NORTFOX_OLD_SECRET_KEY_FILES: OLD }, withFiles(TABLE))).toThrow(
+      "NORTFOX_SECRET_KEY_FILE is not set. Set it to the file of the install secret, as deploy/README.md says.",
+    );
+  });
+
+  it("stop the start with a file that cannot be read, and name it", () => {
+    expect(oldFailure(`${OLD},/run/secrets/no-such-key`)).toBe("The old key file /run/secrets/no-such-key cannot be read.");
+  });
+
+  it.each([
+    ["no key id", `${OLD_SECRET}\n`, "The first line of the old key file /run/secrets/old-install-key-6 must be its key id, a whole number from 1 to 255."],
+    ["the key id 0", `0\n${OLD_SECRET}\n`, "The first line of the old key file /run/secrets/old-install-key-6 must be its key id, a whole number from 1 to 255."],
+    [
+      "a short secret",
+      `6\n${OLD_SECRET.slice(2)}\n`,
+      "The second line of the old key file /run/secrets/old-install-key-6 must be the secret: at least 32 random bytes as 64 or more hexadecimal digits, an even number of them.",
+    ],
+    ["a third line", `6\n${OLD_SECRET}\n${OLD_SECRET}\n`, "The old key file /run/secrets/old-install-key-6 must hold two lines: the key id, and the secret."],
+  ])("stop the start with a file of %s, and name it", (_case, content, message) => {
+    expect(oldFailure(OLD, { ...TABLE, [OLD]: content })).toBe(message);
+  });
+
+  it.each([`${OLD},,${OLDER}`, `${OLD},`, `,${OLD}`, " ", `${OLD}, ,${OLDER}`])("stop the start with an empty file name in the list, as in %j", (value) => {
+    expect(oldFailure(value)).toBe(
+      "NORTFOX_OLD_SECRET_KEY_FILES lists an empty file name. List the old key files with a comma between two, such as /run/secrets/old-install-key-1,/run/secrets/old-install-key-2.",
+    );
+  });
+
+  it("stop the start with a key id given twice, and name both files", () => {
+    const twin = "/run/secrets/another-key-6";
+    expect(oldFailure(`${OLD},${OLDER},${twin}`, { ...TABLE, [twin]: `6\n${OLDER_SECRET}\n` })).toBe(
+      `The old key files ${OLD} and ${twin} both have key id 6. Each old key has a key id of its own.`,
+    );
+    // The same file twice gives its key id twice too.
+    expect(oldFailure(`${OLD},${OLD}`)).toBe(`The old key files ${OLD} and ${OLD} both have key id 6. Each old key has a key id of its own.`);
+  });
+
+  it("stop the start with the install secret's own key id among the old ones", () => {
+    const same = "/run/secrets/old-install-key-7";
+    expect(oldFailure(`${OLD},${same}`, { ...TABLE, [same]: `7\n${OLD_SECRET}\n` })).toBe(
+      `The old key file ${same} has key id 7, the install secret's own. An old key file holds a key that the install used before, under a key id of its own.`,
+    );
+    // The install secret's own file among the old ones, too.
+    expect(oldFailure(FILE)).toBe(`The old key file ${FILE} has key id 7, the install secret's own. An old key file holds a key that the install used before, under a key id of its own.`);
   });
 });
 

@@ -27,7 +27,13 @@
 -- locks the identity's row first, and acts only for an active identity.
 --
 -- The times come from the server's clock, which the server passes in, so a
--- test can move it.
+-- test can move it, but when the rekey command retires a key id's check
+-- value: the database stamps that, as it stamps when the value was stored.
+--
+-- A change of install secret (the end of this file): access.install_key
+-- stores the check value of a new key id once the server gives a key for
+-- every key id that is not retired, and the rekey command moves each sealed
+-- value to the current key and retires an old key id once no row needs it.
 
 -- The time BankID was turned on ------------------------------------------------------
 --
@@ -185,6 +191,28 @@ BEGIN ATOMIC
     AND r.used_at IS NULL AND r.expires_at > oauth_client_of_request.at;
 END;
 
+-- The path of a statement ----------------------------------------------------------
+--
+-- Whether the statement that fired the calling trigger runs in the function
+-- named `function_name` (such as access.retire_install_key), called by
+-- itself: the outermost frame of the call stack is that function's. A
+-- trigger lets the one change that only that function makes. A statement
+-- that a role sends itself, a DO block, or another function has another
+-- outermost frame. The frame names the function with its schema, since
+-- the search path of every function here leaves the schema access out.
+CREATE FUNCTION access.called_from(function_name text) RETURNS boolean
+LANGUAGE plpgsql
+SET search_path = pg_catalog, pg_temp
+AS $called$
+DECLARE
+  stack text;
+BEGIN
+  GET DIAGNOSTICS stack = PG_CONTEXT;
+  -- The last line of the stack is its outermost frame: the greedy .* takes every line before it.
+  RETURN strpos(' ' || regexp_replace(stack, '^.*\n', ''), ' ' || function_name || '(') > 0;
+END
+$called$;
+
 -- The BankID orders -----------------------------------------------------------------
 --
 -- A BankID order (plan 2.16): NortFox's own order id (nfb_), kept only as
@@ -242,7 +270,10 @@ CREATE TABLE access.bankid_orders (
 CREATE INDEX bankid_orders_identity ON access.bankid_orders (identity_id) WHERE identity_id IS NOT NULL;
 
 -- An order is made pending, and its status moves once, from pending; an
--- order made with another status, or a move from another, is refused.
+-- order made with another status, or a move from another, is refused. Its
+-- QR start secret changes only when the rekey command moves it to the
+-- current key (access.move_sealed_value, at the end of this file), for every
+-- role: the secret stays the same, sealed anew.
 CREATE FUNCTION access.bankid_orders_rules() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
@@ -254,6 +285,9 @@ BEGIN
   IF TG_OP = 'UPDATE' AND NEW.status IS DISTINCT FROM OLD.status AND OLD.status <> 'pending' THEN
     PERFORM ledger.refuse('immutable_field', jsonb_build_object('field', 'status', 'operation', 'update'));
   END IF;
+  IF TG_OP = 'UPDATE' AND NEW.qr_start_secret IS DISTINCT FROM OLD.qr_start_secret AND NOT access.called_from('access.move_sealed_value') THEN
+    PERFORM ledger.refuse('immutable_field', jsonb_build_object('field', 'qr_start_secret', 'operation', 'update'));
+  END IF;
   RETURN NEW;
 END
 $rules$;
@@ -262,7 +296,7 @@ CREATE TRIGGER bankid_orders_rules BEFORE INSERT OR UPDATE ON access.bankid_orde
   FOR EACH ROW EXECUTE FUNCTION access.bankid_orders_rules();
 CREATE TRIGGER bankid_orders_set_once BEFORE UPDATE ON access.bankid_orders
   FOR EACH ROW EXECUTE FUNCTION access.keep_set_once(
-    'order_ref', 'qr_start_token', 'qr_start_secret', 'started_at', 'identity_id', 'personal_identity_number', 'used_at'
+    'order_ref', 'qr_start_token', 'started_at', 'identity_id', 'personal_identity_number', 'used_at'
   );
 SELECT meta.protect_install_table('access.bankid_orders');
 
@@ -942,3 +976,217 @@ BEGIN
   PERFORM access.erase_identity_rows(ARRAY(SELECT i.id FROM access.identities AS i WHERE i.status = 'deleted'));
 END
 $purge$;
+
+-- A change of install secret ------------------------------------------------------------
+--
+-- After a change of install secret (plan 2.5), the server starts with the
+-- new key and the old keys' files. A value sealed under an old key still
+-- opens, and a recovery code's or an e-mail code's HMAC is checked under its
+-- row's key id. The rekey command (apps/server/src/rekey.ts) moves every
+-- sealed value to the current key, and retires an old key id's check value
+-- once no row needs that key, so its file can go. A start needs no key for a
+-- retired key id, and a retired key id is never the install secret again.
+
+-- When the rekey command retired the key id's check value, by the
+-- database's clock, or none.
+ALTER TABLE access.install_keys ADD COLUMN retired_at timestamptz;
+
+-- The rules of the check values, in the place of 0006's, which refused
+-- every change and every deletion. A check value is stored with no
+-- retirement. It never changes and is never deleted, by any role, the owner
+-- too, but for its retirement: retired_at goes from none to a time once, on
+-- the path of access.retire_install_key alone, and nothing else of the row
+-- changes with it.
+CREATE OR REPLACE FUNCTION access.install_keys_rules() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $rules$
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.retired_at IS NOT NULL THEN
+      PERFORM ledger.refuse('immutable_field', jsonb_build_object('field', 'retired_at', 'operation', 'create'));
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF TG_OP = 'UPDATE' AND OLD.retired_at IS NULL AND NEW.retired_at IS NOT NULL
+    AND NEW.key_id = OLD.key_id AND NEW.check_value = OLD.check_value AND NEW.created_at = OLD.created_at
+    AND access.called_from('access.retire_install_key') THEN
+    RETURN NEW;
+  END IF;
+  PERFORM ledger.refuse('append_only', jsonb_build_object('table', 'access.install_keys', 'operation', TG_OP));
+  RETURN NULL;
+END
+$rules$;
+
+DROP TRIGGER install_keys_rules ON access.install_keys;
+CREATE TRIGGER install_keys_rules BEFORE INSERT OR UPDATE OR DELETE ON access.install_keys
+  FOR EACH ROW EXECUTE FUNCTION access.install_keys_rules();
+
+-- Stores the check value of a key id, and gives every stored key id with
+-- its check value and whether it is retired. It takes the place of 0006's,
+-- which stored one only on an install that had none. It stores the value of
+-- `key_id` when the install has none for that key id, and every check value
+-- that is not retired is of a key id in `old_key_ids`: the old keys' files
+-- that the start gives. The start checks after the call, in the same
+-- transaction, that each value opens with its key (auth/install-key.ts), so
+-- a wrong old key file rolls the new value back. So an install's first
+-- start stores its value, and a start with a new key id stores its value
+-- only beside the old keys' files: a key made again by mistake, with a new
+-- key id and no old key file, stores nothing. The function takes the
+-- install keys' table lock, so of two starts at once the second waits for
+-- the first, and gets what it stored. A call with two arguments gives no
+-- old key.
+DROP FUNCTION access.install_key(integer, bytea);
+CREATE FUNCTION access.install_key(key_id integer, check_value bytea, old_key_ids integer[] DEFAULT '{}')
+RETURNS TABLE (kept_key_id integer, kept bytea, retired boolean)
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $key$
+BEGIN
+  LOCK TABLE access.install_keys IN SHARE ROW EXCLUSIVE MODE;
+  IF NOT EXISTS (SELECT FROM access.install_keys AS k WHERE k.key_id = install_key.key_id)
+    AND NOT EXISTS (
+      SELECT FROM access.install_keys AS k
+      WHERE k.retired_at IS NULL AND k.key_id <> ALL (COALESCE(install_key.old_key_ids, '{}'))
+    ) THEN
+    INSERT INTO access.install_keys (key_id, check_value) VALUES (install_key.key_id, install_key.check_value);
+  END IF;
+  RETURN QUERY SELECT k.key_id::integer, k.check_value, k.retired_at IS NOT NULL FROM access.install_keys AS k ORDER BY k.key_id;
+END
+$key$;
+
+-- For each key id that the install stored a check value for: whether it is
+-- retired, and how many rows need its key. A recovery code that is not
+-- used, and an e-mail change that is not used and has not ended at `at`,
+-- keep their code only as an HMAC under the key of their key id, which no
+-- command can make again without the code. A sealed value needs the key of
+-- the key id in its header until the rekey command moves it: a TOTP secret,
+-- a BankID order's QR start secret, and an OIDC request's code verifier
+-- and sealed authorization request id. The rekey command says so for each
+-- old key id, and retires one that no row needs.
+CREATE FUNCTION access.install_key_needs(at timestamptz)
+RETURNS TABLE (key_id integer, retired boolean, recovery_codes integer, email_changes integer, sealed integer)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+BEGIN ATOMIC
+  SELECT k.key_id::integer, k.retired_at IS NOT NULL,
+    (SELECT count(*) FROM access.recovery_codes AS r WHERE r.key_id = k.key_id AND r.used_at IS NULL)::integer,
+    (SELECT count(*) FROM access.email_changes AS c WHERE c.key_id = k.key_id AND c.used_at IS NULL AND c.expires_at > install_key_needs.at)::integer,
+    ((SELECT count(*) FROM access.totp_secrets AS t WHERE get_byte(t.secret, 1) = k.key_id)
+      + (SELECT count(*) FROM access.bankid_orders AS o WHERE get_byte(o.qr_start_secret, 1) = k.key_id)
+      + (SELECT count(*) FROM access.oidc_requests AS o WHERE get_byte(o.code_verifier, 1) = k.key_id)
+      + (SELECT count(*) FROM access.oidc_requests AS o WHERE get_byte(o.oauth_request_token, 1) = k.key_id))::integer
+  FROM access.install_keys AS k
+  ORDER BY k.key_id;
+END;
+
+-- Every sealed value whose key id is not `key_id`, the current one, with
+-- what it is sealed for: a TOTP secret with its identity, a BankID order's
+-- QR start secret with its order reference, and an OIDC request's code
+-- verifier and sealed authorization request id with the request's state
+-- hash. The rekey command opens each with the key of its key id, and seals
+-- it again under the current key.
+CREATE FUNCTION access.sealed_values_to_move(key_id integer)
+RETURNS TABLE (kind text, row_id uuid, identity_id uuid, order_ref text, state_hash bytea, sealed bytea)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+BEGIN ATOMIC
+  SELECT v.kind, v.row_id, v.identity_id, v.order_ref, v.state_hash, v.sealed
+  FROM (
+    SELECT 'totp-secret' AS kind, t.id AS row_id, t.identity_id, NULL::text AS order_ref, NULL::bytea AS state_hash, t.secret AS sealed
+    FROM access.totp_secrets AS t
+    UNION ALL
+    SELECT 'bankid-qr-start-secret', o.id, o.identity_id, o.order_ref, NULL, o.qr_start_secret FROM access.bankid_orders AS o
+    UNION ALL
+    SELECT 'oidc-code-verifier', o.id, o.identity_id, NULL, o.state_hash, o.code_verifier FROM access.oidc_requests AS o
+    UNION ALL
+    SELECT 'oidc-authorization-request', o.id, o.identity_id, NULL, o.state_hash, o.oauth_request_token
+    FROM access.oidc_requests AS o WHERE o.oauth_request_token IS NOT NULL
+  ) AS v
+  WHERE get_byte(v.sealed, 1) <> sealed_values_to_move.key_id
+  ORDER BY v.kind, v.row_id;
+END;
+
+-- Moves one sealed value of the kind `kind` in the row `row_id` from
+-- `sealed`, as the row holds it, to `moved`, the same secret sealed under
+-- the current key, and gives whether it did. It changes nothing, and gives
+-- false, unless `moved` is a sealed value of the same length as `sealed`, of
+-- the format's version 1, under another key id than `sealed`, whose check
+-- value is stored and not retired, and the row still holds `sealed`: a
+-- value that a request used, replaced or deleted since the rekey command
+-- read it stays as it is. The database cannot open either, so the command
+-- answers for what `moved` holds. The function takes the install keys'
+-- table in SHARE mode, so a retirement waits for it, and then counts the
+-- value it moved. A BankID order's QR start secret changes on this path
+-- alone (access.bankid_orders_rules).
+CREATE FUNCTION access.move_sealed_value(kind text, row_id uuid, sealed bytea, moved bytea) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $move$
+BEGIN
+  LOCK TABLE access.install_keys IN SHARE MODE;
+  IF move_sealed_value.moved IS NULL OR move_sealed_value.sealed IS NULL
+    OR octet_length(move_sealed_value.moved) <> octet_length(move_sealed_value.sealed) OR octet_length(move_sealed_value.moved) < 2 THEN
+    RETURN false;
+  END IF;
+  IF get_byte(move_sealed_value.moved, 0) <> 1 OR get_byte(move_sealed_value.moved, 1) = get_byte(move_sealed_value.sealed, 1)
+    OR NOT EXISTS (SELECT FROM access.install_keys AS k WHERE k.key_id = get_byte(move_sealed_value.moved, 1) AND k.retired_at IS NULL) THEN
+    RETURN false;
+  END IF;
+  CASE move_sealed_value.kind
+    WHEN 'totp-secret' THEN
+      UPDATE access.totp_secrets AS t SET secret = move_sealed_value.moved
+      WHERE t.id = move_sealed_value.row_id AND t.secret = move_sealed_value.sealed;
+    WHEN 'bankid-qr-start-secret' THEN
+      UPDATE access.bankid_orders AS o SET qr_start_secret = move_sealed_value.moved
+      WHERE o.id = move_sealed_value.row_id AND o.qr_start_secret = move_sealed_value.sealed;
+    WHEN 'oidc-code-verifier' THEN
+      UPDATE access.oidc_requests AS o SET code_verifier = move_sealed_value.moved
+      WHERE o.id = move_sealed_value.row_id AND o.code_verifier = move_sealed_value.sealed;
+    WHEN 'oidc-authorization-request' THEN
+      UPDATE access.oidc_requests AS o SET oauth_request_token = move_sealed_value.moved
+      WHERE o.id = move_sealed_value.row_id AND o.oauth_request_token = move_sealed_value.sealed;
+    ELSE
+      RETURN false;
+  END CASE;
+  RETURN FOUND;
+END
+$move$;
+
+-- Retires the check value of the old key id `key_id` once no row needs its
+-- key, and gives whether it did: a start then needs no key for it, and its
+-- file can go. It retires nothing, and gives false, when `key_id` is
+-- `current_key_id`, the key id of the rekey command's install secret; when
+-- that one has no check value that is not retired; when `key_id` has none
+-- that is not retired; or when a row still needs its key
+-- (access.install_key_needs, with the end of an e-mail change at `at`). It
+-- takes the install keys' table lock first, so a start or a move at the
+-- same time waits for it, or it for them, and then it counts what they
+-- wrote. The database stamps the retirement with its own clock.
+CREATE FUNCTION access.retire_install_key(key_id integer, current_key_id integer, at timestamptz) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $retire$
+BEGIN
+  LOCK TABLE access.install_keys IN SHARE ROW EXCLUSIVE MODE;
+  IF retire_install_key.key_id = retire_install_key.current_key_id
+    OR NOT EXISTS (SELECT FROM access.install_keys AS k WHERE k.key_id = retire_install_key.current_key_id AND k.retired_at IS NULL)
+    OR NOT EXISTS (SELECT FROM access.install_keys AS k WHERE k.key_id = retire_install_key.key_id AND k.retired_at IS NULL)
+    OR EXISTS (
+      SELECT FROM access.install_key_needs(retire_install_key.at) AS n
+      WHERE n.key_id = retire_install_key.key_id AND n.recovery_codes + n.email_changes + n.sealed > 0
+    ) THEN
+    RETURN false;
+  END IF;
+  UPDATE access.install_keys AS k SET retired_at = clock_timestamp() WHERE k.key_id = retire_install_key.key_id;
+  RETURN true;
+END
+$retire$;
+
+GRANT EXECUTE ON FUNCTION
+  access.install_key(integer, bytea, integer[]),
+  access.install_key_needs(timestamptz),
+  access.sealed_values_to_move(integer),
+  access.move_sealed_value(text, uuid, bytea, bytea),
+  access.retire_install_key(integer, integer, timestamptz)
+TO nortfox_app;

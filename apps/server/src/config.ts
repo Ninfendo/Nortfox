@@ -16,6 +16,13 @@
 //   1 to 255 written without a leading zero, and its second line is the
 //   secret: at least 32 random bytes, as an even number of hexadecimal
 //   digits. Nothing else is in the file but a line end after the secret.
+// - NORTFOX_OLD_SECRET_KEY_FILES: after a change of install secret, the
+//   files of the install's old keys, with a comma between two, each with its
+//   key id and its secret on two lines as the install secret's file has
+//   them. The install secret carries each by its key id, so a value sealed
+//   under an old key still opens, until the rekey command has moved every
+//   value off it (rekey.ts). Unset or empty, there is none. An old key file
+//   of the install secret's own key id, or two of one key id, stop the start.
 // - NORTFOX_SMTP_URL, NORTFOX_SMTP_PASSWORD_FILE and NORTFOX_MAIL_FROM: the
 //   install's mail (mail/smtp.ts). With none of them set, the install has no
 //   mailer, and the operations that send a mail refuse.
@@ -56,7 +63,7 @@ import type { OidcProviderEntry } from "./modules/auth/oidc.ts";
 export interface ServerConfig {
   /** The origin people open NortFox at: the one browser origin that /v1 and /mcp allow. */
   readonly publicOrigin: string;
-  /** The install secret. */
+  /** The install secret, with the old keys of its old key files. */
   readonly installKey: InstallKey;
   /** The install's SMTP settings, or undefined when it has no mail set up. */
   readonly smtp: SmtpSettings | undefined;
@@ -121,41 +128,91 @@ const KEY_ID = /^(?:[1-9][0-9]{0,2})$/;
 /** The secret: an even number of hexadecimal digits, at least two for each of its bytes. */
 const SECRET = new RegExp(`^(?:[0-9A-Fa-f]{2}){${String(INSTALL_SECRET_MIN_BYTES)},}$`);
 
-/** Reads the install secret's file at `path`. */
-export function readInstallKey(path: string, readFile: (path: string) => string): InstallKey {
+/** A key file as it holds the key: its key id and its secret. */
+interface KeyFile {
+  readonly path: string;
+  readonly keyId: number;
+  readonly secret: Buffer;
+}
+
+/** Reads the key file at `path`, which a message names as `what`: the install secret's file, or an old key file. */
+function readKeyFile(path: string, what: "install secret's file" | "old key file", readFile: (path: string) => string): KeyFile {
   let text: string;
   try {
     text = readFile(path);
   } catch {
-    throw new Error(`The install secret's file ${path} cannot be read.`);
+    throw new Error(`The ${what} ${path} cannot be read.`);
   }
   // split always gives a first line, which may be empty.
   const [keyId, secret = "", ...more] = text.replace(/\r?\n$/, "").split(/\r?\n/) as [string, ...string[]];
   if (!KEY_ID.test(keyId) || Number(keyId) > 255) {
-    throw new Error(`The first line of the install secret's file ${path} must be its key id, a whole number from 1 to 255.`);
+    throw new Error(`The first line of the ${what} ${path} must be its key id, a whole number from 1 to 255.`);
   }
   if (more.length > 0) {
-    throw new Error(`The install secret's file ${path} must hold two lines: the key id, and the secret.`);
+    throw new Error(`The ${what} ${path} must hold two lines: the key id, and the secret.`);
   }
   if (!SECRET.test(secret)) {
     throw new Error(
-      `The second line of the install secret's file ${path} must be the secret: ` +
+      `The second line of the ${what} ${path} must be the secret: ` +
         `at least ${String(INSTALL_SECRET_MIN_BYTES)} random bytes as ${String(2 * INSTALL_SECRET_MIN_BYTES)} or more hexadecimal digits, an even number of them.`,
     );
   }
-  return new InstallKey(Number(keyId), Buffer.from(secret, "hex"));
+  return { path, keyId: Number(keyId), secret: Buffer.from(secret, "hex") };
+}
+
+/** The old key files that NORTFOX_OLD_SECRET_KEY_FILES lists, with a comma between two: none while it is unset or empty. */
+function oldKeyFilesOf(env: Environment, readFile: (path: string) => string): KeyFile[] {
+  const list = env["NORTFOX_OLD_SECRET_KEY_FILES"];
+  if (list === undefined || list === "") {
+    return [];
+  }
+  const paths = list.split(",").map((path) => path.trim());
+  if (paths.includes("")) {
+    throw new Error(
+      "NORTFOX_OLD_SECRET_KEY_FILES lists an empty file name. List the old key files with a comma between two, such as /run/secrets/old-install-key-1,/run/secrets/old-install-key-2.",
+    );
+  }
+  return paths.map((path) => readKeyFile(path, "old key file", readFile));
+}
+
+/**
+ * The install secret, from the file that NORTFOX_SECRET_KEY_FILE names, with
+ * the old keys of the files that NORTFOX_OLD_SECRET_KEY_FILES lists. The
+ * server and the rekey command read it so. Throws on a file that is missing
+ * or wrong, on an old key file of the install secret's own key id, and on
+ * two old key files of one key id.
+ */
+export function installKeyOf(env: Environment, readFile: (path: string) => string): InstallKey {
+  const keyFile = env["NORTFOX_SECRET_KEY_FILE"];
+  if (keyFile === undefined || keyFile === "") {
+    throw new Error("NORTFOX_SECRET_KEY_FILE is not set. Set it to the file of the install secret, as deploy/README.md says.");
+  }
+  const current = readKeyFile(keyFile, "install secret's file", readFile);
+  const old = oldKeyFilesOf(env, readFile);
+  for (const [index, file] of old.entries()) {
+    if (file.keyId === current.keyId) {
+      throw new Error(
+        `The old key file ${file.path} has key id ${String(file.keyId)}, the install secret's own. An old key file holds a key that the install used before, under a key id of its own.`,
+      );
+    }
+    const twin = old.slice(0, index).find((other) => other.keyId === file.keyId);
+    if (twin !== undefined) {
+      throw new Error(`The old key files ${twin.path} and ${file.path} both have key id ${String(file.keyId)}. Each old key has a key id of its own.`);
+    }
+  }
+  return new InstallKey(
+    current.keyId,
+    current.secret,
+    old.map((file) => new InstallKey(file.keyId, file.secret)),
+  );
 }
 
 /** The server's settings from the environment. Throws on any that is missing or wrong. */
 export function serverConfig(env: Environment, readFile: (path: string) => string = (path) => readFileSync(path, "utf8")): ServerConfig {
   const publicOrigin = publicOriginOf(env);
-  const keyFile = env["NORTFOX_SECRET_KEY_FILE"];
-  if (keyFile === undefined || keyFile === "") {
-    throw new Error("NORTFOX_SECRET_KEY_FILE is not set. Set it to the file of the install secret, as deploy/README.md says.");
-  }
   return {
     publicOrigin,
-    installKey: readInstallKey(keyFile, readFile),
+    installKey: installKeyOf(env, readFile),
     smtp: smtpSettingsOf(env, readFile),
     trustProxy: trustProxyOf(env),
     bankId: bankIdProviderOf(env),

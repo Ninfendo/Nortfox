@@ -6,7 +6,10 @@
 // key's id (1), a fresh nonce (12), the ciphertext and the tag (16). The
 // associated data binds it to its use, to the header and to its row, such as
 // the identity's id and the secret row's id, so a ciphertext copied to
-// another row does not open.
+// another row does not open. After a change of install secret, the
+// install secret carries the old keys' files: a value opens with the key of
+// the key id in its sealed form, and a new value is always sealed under the
+// current key.
 
 import { randomUUID } from "node:crypto";
 import fc from "fast-check";
@@ -91,6 +94,43 @@ describe("a sealed secret", () => {
     const second = seal(KEY, "totp-secret v1", SECRET, [PERSON, ROW]);
     expect(first.subarray(2, 14).equals(second.subarray(2, 14))).toBe(false);
     expect(first.equals(second)).toBe(false);
+  });
+
+  describe("after a change of install secret", () => {
+    const OLD = new InstallKey(2, Buffer.from("the old made-up install secret, for this test only.", "utf8"));
+    const OLDER = new InstallKey(1, Buffer.from("an older made-up install secret, for this test only.", "utf8"));
+    const CURRENT_SECRET = Buffer.from("the current made-up install secret, for this test.", "utf8");
+    const CURRENT = new InstallKey(4, CURRENT_SECRET, [OLD, OLDER]);
+
+    it("opens a value sealed under an old key with that key's file, which the install secret carries by the key id in the sealed form", () => {
+      for (const old of [OLD, OLDER]) {
+        const sealed = seal(old, "totp-secret v1", SECRET, [PERSON, ROW]);
+        expect(sealed[1]).toBe(old.keyId);
+        expect(open(CURRENT, "totp-secret v1", sealed, [PERSON, ROW])).toEqual(SECRET);
+        // Still only for its use and its row.
+        expect(open(CURRENT, "provider-secret v1", sealed, [PERSON, ROW])).toBeUndefined();
+        expect(open(CURRENT, "totp-secret v1", sealed, [PERSON, randomUUID()])).toBeUndefined();
+      }
+    });
+
+    it("opens nothing that an old key sealed without that key's file, nor with a wrong file of its key id", () => {
+      const sealed = seal(OLD, "totp-secret v1", SECRET, [PERSON, ROW]);
+      expect(open(new InstallKey(4, CURRENT_SECRET), "totp-secret v1", sealed, [PERSON, ROW])).toBeUndefined();
+      expect(open(new InstallKey(4, CURRENT_SECRET, [OLDER]), "totp-secret v1", sealed, [PERSON, ROW])).toBeUndefined();
+      const wrongFile = new InstallKey(2, Buffer.from("a wrong file of key id 2, made up for this test.", "utf8"));
+      expect(open(new InstallKey(4, CURRENT_SECRET, [wrongFile]), "totp-secret v1", sealed, [PERSON, ROW])).toBeUndefined();
+      // A key id that no key carries opens nothing.
+      const other = seal(new InstallKey(3, Buffer.alloc(32, 3)), "totp-secret v1", SECRET, [PERSON, ROW]);
+      expect(open(CURRENT, "totp-secret v1", other, [PERSON, ROW])).toBeUndefined();
+    });
+
+    it("always seals a new value under the current key, which the old keys alone do not open", () => {
+      const sealed = seal(CURRENT, "totp-secret v1", SECRET, [PERSON, ROW]);
+      expect([...sealed.subarray(0, 2)]).toEqual([1, 4]);
+      expect(open(new InstallKey(4, CURRENT_SECRET), "totp-secret v1", sealed, [PERSON, ROW])).toEqual(SECRET);
+      expect(open(OLD, "totp-secret v1", sealed, [PERSON, ROW])).toBeUndefined();
+      expect(open(OLDER, "totp-secret v1", sealed, [PERSON, ROW])).toBeUndefined();
+    });
   });
 
   it("never holds the secret: not its bytes, nor its hexadecimal, base32 or base64 form", () => {

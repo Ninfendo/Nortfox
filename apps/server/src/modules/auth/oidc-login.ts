@@ -72,7 +72,7 @@ const NOT_LINKED: RuleRefusal = {
 };
 
 /** The context a sealed value of a request is sealed for: the request's state, by its hash, and what it is. */
-function requestContext(stateHash: Buffer, what: "verifier" | "authorization-request"): string[] {
+export function requestContext(stateHash: Buffer, what: "verifier" | "authorization-request"): string[] {
   return ["oidc-request", stateHash.toString("hex"), what];
 }
 

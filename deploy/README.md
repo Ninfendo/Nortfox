@@ -130,25 +130,62 @@ The compose file gives the server these settings: the database's as `nortfox_app
 | `NORTFOX_DATABASE_PASSWORD_FILE` | The file that holds `nortfox_app`'s password, such as `secrets/app-password`. |
 | `NORTFOX_PUBLIC_ORIGIN` | The origin people open NortFox at, such as `https://nortfox.example`, with no path. It is the one browser origin that `/v1` and `/mcp` allow, and the issuer of the MCP clients' login ([docs/api.md](../docs/api.md)). NortFox's cookies are `Secure`, which a browser keeps only over https, so the origin is https, or http on `localhost`, `127.0.0.1` or `[::1]` while you develop. |
 | `NORTFOX_SECRET_KEY_FILE` | The file of the install secret (below). |
+| `NORTFOX_OLD_SECRET_KEY_FILES` | After a change of install secret, the files of the old keys, with a comma between two, such as `/run/secrets/old-install-key-1` (Changing the install secret, below). Unset, there is none. |
 | `NORTFOX_TRUST_PROXY` | `1` when a proxy that adds `X-Forwarded-For`, such as Caddy, stands in front of the server, and `0` or unset when none does. With `1`, the server reads each request's address from the proxy's hop of that header, the last one, for the limit of each address and for a sign-in's entries ([docs/api.md](../docs/api.md)). Set it only when every request comes through the proxy: a client that reaches the server itself could write the header as it likes. Any other value stops the server at start. |
 | `NORTFOX_BANKID_PROVIDER` | The install's BankID provider. None ships yet, so leave it unset: without one, BankID does not work, each BankID operation answers 422 `bankid-not-configured` ([docs/api.md](../docs/api.md)), and the other sign-ins do. Any value stops the server at start. No value selects the fake provider of the tests, which the server image does not hold. |
 | `NORTFOX_OIDC_PROVIDERS_FILE` | The file of the install's OIDC providers (The OIDC providers, below). Unset, the install has none. |
 | `PORT` | The port the server listens on. By default 4100. |
 
-The server connects to the database at start, for the key check below. `NORTFOX_TRUST_PROXY`, `NORTFOX_BANKID_PROVIDER`, `NORTFOX_OIDC_PROVIDERS_FILE` and `PORT` may be left out, and so may the mail settings (below), as a group.
+The server connects to the database at start, for the key check below. `NORTFOX_OLD_SECRET_KEY_FILES`, `NORTFOX_TRUST_PROXY`, `NORTFOX_BANKID_PROVIDER`, `NORTFOX_OIDC_PROVIDERS_FILE` and `PORT` may be left out, and so may the mail settings (below), as a group.
 
 ### The install secret
 
-The install secret protects what the database keeps but must never hold in clear: it seals each person's TOTP secret, and keys the HMAC of each request's fingerprint and, later, of the codes a person types. Its file has two lines: the key id, a whole number from 1 to 255, and the secret, at least 32 random bytes in hexadecimal. Make it once, before the server's first start:
+The install secret protects what the database keeps but must never hold in clear: it seals each person's TOTP secret and a BankID or OIDC sign-in's secrets, and keys the HMAC of each request's fingerprint, of an identifier's count of failed attempts, and of the codes a person types: a recovery code and the code of a new e-mail address. Its file has two lines: the key id, a whole number from 1 to 255, and the secret, at least 32 random bytes in hexadecimal. Make it once, before the server's first start:
 
 ```sh
 { echo 1; openssl rand -hex 32; } > secrets/install-key
 chmod 0644 secrets/install-key
 ```
 
-**The key check.** The first start stores, in `access.install_keys`, a fixed text sealed under the key, with its key id. Each later start opens it with its own key, and refuses to start when it cannot: "The install secret does not open the check value that this install stored for key id 1 at its first start." A start with another key id refuses too: "The install secret has key id 2, but this install stored the check value of key id 1 at its first start." So a key that was made again by mistake, with the same key id or another, stops the server before it writes anything that the old key cannot read. Start the server with the first key again. The server cannot change its install secret yet.
+**The key check.** The first start stores, in `access.install_keys`, a fixed text sealed under the key, with its key id. Each later start opens it with its own key, and refuses to start when it cannot: "The install secret does not open the check value that this install stored for key id 1." A start with another key id and no old key file refuses too: "The install secret has key id 2, and no key is given for key id 1, whose check value this install stored." So a key that was made again by mistake, with the same key id or another, stops the server before it writes anything that the old key cannot read. Start the server with the first key again.
 
-**Keep a copy of the file off the host**, apart from the database and its backups, for example in a password manager: a backup of the database holds the sealed TOTP secrets, and the key must not be beside them. So never put it in a pgBackRest repository, the off-site one, repo2, included, nor in their bucket or their folder. Without the key, the sealed secrets cannot be opened, the server refuses to start on a restored database, and every person needs a new TOTP device. A restore brings the check value back with the data, so the restored install needs the same key.
+**Changing the install secret.** Change it when you fear that someone has seen it. Make a new key with a new key id, such as 2, and keep the old file as an old key file:
+
+```sh
+cp secrets/install-key secrets/old-install-key-1
+{ echo 2; openssl rand -hex 32; } > secrets/install-key
+```
+
+Give the server the old key file in `deploy/compose.override.yaml`, and set `NORTFOX_OLD_SECRET_KEY_FILES` there:
+
+```yaml
+services:
+  server:
+    environment:
+      NORTFOX_OLD_SECRET_KEY_FILES: /run/secrets/old-install-key-1
+    secrets:
+      - app-password
+      - install-key
+      - old-install-key-1
+
+secrets:
+  old-install-key-1:
+    file: ./secrets/old-install-key-1
+```
+
+Then start the stack again. The start checks that each old key opens its own check value, and only then stores the new key's: a wrong old key file stops it, and it stores nothing ("The old key file of key id 1 does not open the check value that this install stored for key id 1."). A start needs a key for every key id whose check value is stored and not retired, as the install secret or as an old key file. From then on the server seals every new secret, and takes every new code's HMAC, under the new key, and opens what an old key sealed with that key's file. Run only one server: one that still runs with the old key as its install secret seals under the old key.
+
+Then run the rekey command, in the server's container, with the server's settings:
+
+```sh
+docker compose exec server node apps/server/dist/rekey-main.js
+```
+
+Or, while you develop, `pnpm --filter @nortfox/server rekey`. It moves every sealed secret to the new key: the TOTP secrets, the BankID orders' QR start secrets and the OIDC requests' code verifiers. A recovery code and the code of a new e-mail address are kept only as an HMAC, which the command cannot make again without the code, so they keep the old key id, and still work while the old key file is given, until they are used, replaced or have ended. The command prints, for each old key id, how many rows still need it. Once none does, it retires that key id's check value, and says that its file can go: "Key id 1: no row needs it any more, so its check value is retired. Its file can go: take it out of NORTFOX_OLD_SECRET_KEY_FILES." Run it again later while a key id is still needed; a run changes nothing that it changed before. A retired key id is never the install secret again. The command exits with 1 when a sealed value does not open with the keys given.
+
+After a change, each identifier's count of failed sign-ins starts again, under the identity's own cap of 100 an hour, and each count of failed recovery codes starts again. A retry of a write made before the change, with the same idempotency key, is refused as another request (`idempotency-key-reused`).
+
+**Keep a copy of the file off the host**, apart from the database and its backups, for example in a password manager: a backup of the database holds the sealed TOTP secrets, and the key must not be beside them. So never put it in a pgBackRest repository, the off-site one, repo2, included, nor in their bucket or their folder. Without the key, the sealed secrets cannot be opened, the server refuses to start on a restored database, and every person needs a new TOTP device. A restore brings the check value back with the data, so the restored install needs the same key, and the old key files of every key id whose check value was not retired yet at the time it restores to. Keep each old key file as long as a backup needs it.
 
 ### The first identity
 
