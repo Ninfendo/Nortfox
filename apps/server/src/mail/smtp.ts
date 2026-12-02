@@ -20,9 +20,11 @@
 //
 // With none of the three set, the install has no mailer. A setting that is
 // missing or wrong stops the start, with a message that says what to set and
-// never holds the password. A mail goes inside its request, before the
-// request commits: a send that fails throws, so nothing changes, and the
-// server waits at most a few seconds for a mail server that does not answer.
+// never holds the password. Most mails go inside their request, before it
+// commits: a send that fails throws, so nothing changes. A reset link, and
+// the invitation of a resend or a disconnect, go after the answer, and a
+// send that fails there is reported. The server waits at most a few seconds
+// for a mail server that does not answer.
 //
 // A mail program decodes an RFC 2047 encoded-word, =?charset?B?...?=, in a
 // subject. nodemailer encodes a subject that holds a character outside

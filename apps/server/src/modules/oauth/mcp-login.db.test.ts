@@ -48,6 +48,7 @@ import {
   answeredWithoutWaiting,
   cookieHeader,
   expectNoSecretsAtRestFromSignInApps,
+  holdingWrites,
   jsonOf,
   signIn,
   signInApp,
@@ -327,7 +328,7 @@ describe("an MCP client's login", () => {
   // administrator disconnects them and sends the new invitation's mail. It
   // holds no lock of the client meanwhile, so the client's logins in other
   // companies go on: its new requests, and their approvals.
-  it("lets another company's login with a client go on while a member's approval of the client waits for a disconnect that sends its mail", async () => {
+  it("lets another company's login with a client go on while a member's approval of the client waits for a disconnect", async () => {
     const beta = await apiCompany(server, { app, owner }, "Testbolaget Beta AB");
     const leaving = await newMember(server, { app, owner }, beta);
     const alfaSession = await sessionIn(server, company.creator, company.id);
@@ -337,10 +338,11 @@ describe("an MCP client's login", () => {
     const clientId = await registerOverHttp(server);
     const inBeta = await authorizeOverHttp(server, clientId, someVerifier());
     const inAlfa = await authorizeOverHttp(server, clientId, someVerifier());
-    // Beta's owner disconnects the member, and waits for a slow mail server before the commit.
-    const held = server.mail.holdNext();
-    const disconnecting = calls.disconnectUserIdentity(server, beta.session, leaving.id);
-    await held.reached;
+    // Beta's owner disconnects the member, and waits before the commit.
+    const holding = holdingWrites(pool.database, () => true, "commit");
+    const racer = signInApp(holding.database, { clock: server.clock });
+    const disconnecting = calls.disconnectUserIdentity(racer, beta.session, leaving.id);
+    await holding.gate.reached;
     // The member approves the client in Beta meanwhile, and the approval waits for the membership.
     const approving = approveRequest(server, session, inBeta.request, { companyId: beta.id, scopes: ["profile"] }, { login: inBeta.binding });
     let waited: Response | "waited";
@@ -356,7 +358,7 @@ describe("an MCP client's login", () => {
       opened = await answeredWithin(getAuthorize(server, authorizationQuery(clientId, someVerifier())), 5_000);
       approvedInAlfa = await answeredWithin(approveRequest(server, alfaSession, inAlfa.request, { companyId: company.id, scopes: ["profile"] }, { login: inAlfa.binding }), 5_000);
     } finally {
-      held.open();
+      holding.gate.open();
     }
     expect(waited).toBe("waited");
     // It waits where it holds the membership.

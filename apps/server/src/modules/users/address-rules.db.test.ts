@@ -190,11 +190,13 @@ describe("the owner's rules for an e-mail address, by the API", () => {
       const mails = server.mail.messages.length;
       expect(await jsonOf<ProblemBody>(await calls.disconnectUserIdentity(server, company.session, member.id), 422), workEmail).toEqual(NOT_MAILABLE);
       expect(await rowsOf(superuser), workEmail).toEqual(before);
+      await server.app.afterAnswer.idle();
       expect(server.mail.messages, workEmail).toHaveLength(mails);
     }
-    // The way on that the refusal names: a work e-mail in ASCII before the @, set with updateUser. The disconnect then mails it.
+    // The way on that the refusal names: a work e-mail in ASCII before the @, set with updateUser. The disconnect then mails it, after the answer.
     expect((await calls.updateUser(server, company.session, member.id, { workEmail: "karin.arbete@exämple.test" })).status).toBe(200);
     expect((await calls.disconnectUserIdentity(server, company.session, member.id)).status).toBe(200);
+    await server.app.afterAnswer.idle();
     expect(server.mail.to("karin.arbete@exämple.test")).toHaveLength(1);
   });
 
@@ -289,11 +291,13 @@ describe("the owner's rule of ASCII at a disconnect of the first identity, whose
     const mails = server.mail.messages.length;
     expect(await jsonOf<ProblemBody>(await calls.disconnectUserIdentity(server, session, company.membership), 422)).toEqual(NOT_MAILABLE);
     expect(await rowsOf(superuser)).toEqual(before);
+    await server.app.afterAnswer.idle();
     expect(server.mail.messages).toHaveLength(mails);
-    // With a work e-mail in ASCII before the @, the disconnect and a resend mail that address alone.
+    // With a work e-mail in ASCII before the @, the disconnect and a resend mail that address alone, after their answers.
     expect((await calls.updateUser(server, session, company.membership, { workEmail: "asa.lind@exämple.test" })).status).toBe(200);
     expect((await calls.disconnectUserIdentity(server, session, company.membership)).status).toBe(200);
     expect((await calls.resendInvitation(server, session, company.membership)).status).toBe(204);
+    await server.app.afterAnswer.idle();
     expect(server.mail.to("asa.lind@exämple.test")).toHaveLength(2);
     expect(server.mail.to("åsa.lind@exämple.test")).toEqual([]);
   });

@@ -6,8 +6,12 @@
 // nothing changes: no membership, no invitation, no link, no work contact,
 // no behandlingshistorik row and no idempotency key. The setting is the
 // install's, so the answer tells nothing about anyone. A mail that the mail
-// server refuses is the server's failure: the request answers 500 and
-// changes nothing either, and the report holds no address and no token.
+// server refuses is the server's failure: inviteUser answers 500 and changes
+// nothing either, and the report holds no address and no token.
+// resendInvitation and disconnectUserIdentity send their mail after the
+// commit (issue 60): one that the mail server refuses leaves their answer
+// and their change as they are, its link reaches no one, the report holds
+// no address, and a new resendInvitation sends another.
 
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -112,6 +116,33 @@ describe("an install with no mail set up", () => {
     expect(await rows()).toEqual(before);
     expect(withMail.reports).toHaveLength(reported + 1);
     expect(errorReport(withMail.reports.at(-1))).not.toContain("lena.fel@example.com");
+  });
+
+  it("keeps a resend's and a disconnect's answer and change when the mail server refuses their mail after the commit, and reports it without the address", async () => {
+    const invited = await invite(withMail, company.session, "nils.fel@example.com", "Nils Fel");
+    const member = await newMember(withMail, { app, owner }, company);
+    const reported = withMail.reports.length;
+    withMail.mail.failNext("550 5.1.1 <nils.fel@example.com>: no such user");
+    expect((await calls.resendInvitation(withMail, company.session, invited.id)).status).toBe(204);
+    await withMail.app.afterAnswer.idle();
+    expect(withMail.reports).toHaveLength(reported + 1);
+    expect(errorReport(withMail.reports.at(-1))).not.toContain("nils.fel@example.com");
+    // The new invitation stands and stopped the old link, and its own link reached no one. A new resend mails another.
+    expect(withMail.mail.to("nils.fel@example.com")).toHaveLength(1);
+    expect(await jsonOf<ProblemBody>(await calls.getInvitation(withMail, invited.token), 422)).toMatchObject({ code: "invitation-link-invalid" });
+    expect((await calls.resendInvitation(withMail, company.session, invited.id)).status).toBe(204);
+    await withMail.app.afterAnswer.idle();
+    expect((await calls.getInvitation(withMail, withMail.mail.invitationTokenTo("nils.fel@example.com"))).status).toBe(200);
+    // A disconnect: the member is invited again, with the answer that says so, and a resend mails the invitation.
+    withMail.mail.failNext(`550 5.1.1 <${member.person.email}>: no such user`);
+    expect(await jsonOf(await calls.disconnectUserIdentity(withMail, company.session, member.id))).toMatchObject({ id: member.id, status: "invited" });
+    await withMail.app.afterAnswer.idle();
+    expect(withMail.reports).toHaveLength(reported + 2);
+    expect(errorReport(withMail.reports.at(-1))).not.toContain(member.person.email);
+    expect(withMail.mail.to(member.person.email)).toHaveLength(1);
+    expect((await calls.resendInvitation(withMail, company.session, member.id)).status).toBe(204);
+    await withMail.app.afterAnswer.idle();
+    expect((await calls.getInvitation(withMail, withMail.mail.invitationTokenTo(member.person.email))).status).toBe(200);
   });
 
   // NortFox mails a character outside ASCII only in the domain (the owner's rule of 2026-11-09): inviteUser and the

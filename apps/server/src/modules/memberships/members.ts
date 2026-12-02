@@ -179,7 +179,7 @@ export async function holdMember(tx: Queryable, id: string): Promise<HeldMember 
  * which a write takes before it asks the pool for a connection: alone for a
  * disconnect, and with the others for a removal, a deactivation, a demotion
  * and a leave. So a write that waits for the turn, such as one behind a
- * disconnect that sends its mail, holds no connection.
+ * disconnect, holds no connection.
  */
 export const ADMINISTRATORS_TURN = {
   alone: { name: "administrators", alone: true },
@@ -192,10 +192,11 @@ export const ADMINISTRATORS_TURN = {
  * one, and before one leaves; the database checks the same at the commit,
  * after it locked the company's row, which settles a race. It first takes the
  * company's turn of its administrators (access.take_administrators_turn):
- * alone for a disconnect, which sends its mail before its commit, and with
- * the others for every other change. So a disconnect's check reads every
- * competing change settled, and none of them commits while it sends its
- * mail; two changes that send no mail still meet at the database's check.
+ * alone for a disconnect, and with the others for every other change. So a
+ * disconnect's check reads every competing change settled, and none of them
+ * commits while the disconnect runs; two other changes still meet at the
+ * database's check. The disconnect's mail goes after its commit, so no
+ * change waits for it.
  */
 export async function hasOtherAdministrator(tx: Queryable, member: HeldMember, turn: "alone" | "shared" = "shared"): Promise<boolean> {
   await tx.query("SELECT access.take_administrators_turn($1)", [turn === "alone"]);

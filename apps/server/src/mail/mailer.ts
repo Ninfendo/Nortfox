@@ -17,7 +17,7 @@ export interface MailMessage {
   readonly text: string;
 }
 
-/** What sends a mail. A send that fails throws, and the request that sent it changes nothing. */
+/** What sends a mail. A send that fails throws: a request that sent it before its commit changes nothing, and work after the answer reports it. */
 export interface Mailer {
   send(message: MailMessage): Promise<void>;
 }

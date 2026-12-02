@@ -31,6 +31,11 @@ import type { ServerApp } from "../app.ts";
 
 const PER_COMPANY = 30;
 
+/** The queue after the commit of a read handler that the test calls directly: a read queues nothing. */
+function noWorkAfterCommit(): never {
+  throw new Error("A read queues no work for after its commit.");
+}
+
 interface Page {
   readonly items: readonly { readonly id: string; readonly number: number; readonly description: string }[];
   readonly total: number;
@@ -130,7 +135,7 @@ describe("two companies through the API", () => {
     // A transaction set to company B as A's person, as no request makes one, to show that the company alone decides.
     const inB: TransactionSettings = { company: (await testMembership(companyB, contextA.personId)).access([]), actorId: contextA.personId, actorKind: "user", channel: "rest" };
     const company = await pool.database.read(inB, async (tx) =>
-      commit(await getCompanyHandler.run({ context: contextA, tx, now: () => TEST_NOW, services: testServices() }, { params: {}, query: {}, body: undefined })),
+      commit(await getCompanyHandler.run({ context: contextA, tx, now: () => TEST_NOW, services: testServices(), afterCommit: noWorkAfterCommit }, { params: {}, query: {}, body: undefined })),
     );
     expect(company).toMatchObject({ ok: true, output: { id: companyB } });
     const page = await pool.database.read(inB, async (tx) =>

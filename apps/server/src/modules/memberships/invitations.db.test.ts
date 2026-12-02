@@ -4,7 +4,10 @@
 // half for acceptInvitation. "Lägg till användare" needs a name and an
 // e-mail address, makes an invited member and sends the invitation to the
 // fake mail sink. Its link works for 14 days and once, also for two
-// parallel accepts, and "Skicka en ny inbjudan" stops the old link.
+// parallel accepts, and "Skicka en ny inbjudan" stops the old link. A
+// resend sends its mail after its commit, so no other write of the member
+// waits for the mail, and a burst of them keeps no other company's request
+// waiting (issue 60).
 // Accepting creates a new identity, which takes the invitation's address and
 // gets its TOTP enrolment and no session: the person signs in next with the
 // password and a code, which makes the pending TOTP secret active. Or it
@@ -19,7 +22,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appPool, type AppPool, type ProblemBody } from "../../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { addMembership } from "../../../test/memberships.ts";
-import { MAIL_ORIGIN } from "../../../test/mail.ts";
+import { MAIL_ORIGIN, invitationTokenIn } from "../../../test/mail.ts";
 import {
   DAY,
   MINUTE,
@@ -349,6 +352,7 @@ describe("invitations", () => {
       const mails = server.mail.messages.length;
       expect(await jsonOf<ProblemBody>(await calls.resendInvitation(server, company.session, id, first), 422)).toMatchObject(reused);
       expect(await jsonOf<ProblemBody>(await writeAs(server, company.session, "PATCH", "/v1/company", { city: "Lund" }, { key: first }), 422)).toMatchObject(reused);
+      await server.app.afterAnswer.idle();
       expect(server.mail.messages).toHaveLength(mails);
       expect(await invitationsOf(id)).toHaveLength(1);
       // And the other way: a key of the company's keys, then an invitation with it.
@@ -356,6 +360,7 @@ describe("invitations", () => {
       expect((await writeAs(server, company.session, "PATCH", "/v1/company", { city: "Malmö" }, { key: second })).status).toBe(200);
       expect(await jsonOf<ProblemBody>(await calls.inviteUser(server, company.session, { name: "Ivar Nyckel", email: "ivar.nyckel@example.com" }, second), 422)).toMatchObject(reused);
       expect(await jsonOf<ProblemBody>(await calls.disconnectUserIdentity(server, company.session, id, second), 422)).toMatchObject(reused);
+      await server.app.afterAnswer.idle();
       expect(server.mail.to("ivar.nyckel@example.com")).toEqual([]);
       expect(server.mail.messages).toHaveLength(mails);
       const members = await superuser.query("SELECT 1 FROM access.invitations WHERE email = 'ivar.nyckel@example.com'");
@@ -450,6 +455,8 @@ describe("invitations", () => {
       const oldEnd = Date.parse((await jsonOf<{ expiresAt: string }>(await calls.getInvitation(server, old))).expiresAt);
       server.clock.advance(MINUTE);
       expect((await calls.resendInvitation(server, company.session, id)).status).toBe(204);
+      // The mail goes after the answer.
+      await server.app.afterAnswer.idle();
       expect(server.mail.to("ulla.om@example.com")).toHaveLength(2);
       const renewed = server.mail.invitationTokenTo("ulla.om@example.com");
       expect(renewed).not.toBe(old);
@@ -472,6 +479,7 @@ describe("invitations", () => {
       expect(corrected.workEmail).toBe("greta.ratt@example.com");
       server.clock.advance(MINUTE);
       expect((await calls.resendInvitation(server, company.session, id)).status).toBe(204);
+      await server.app.afterAnswer.idle();
       expect(server.mail.to("greta.fel@typo.example.com")).toHaveLength(1);
       const token = server.mail.invitationTokenTo("greta.ratt@example.com");
       expect(await jsonOf<{ name: string; email: string }>(await calls.getInvitation(server, token))).toMatchObject({ name: "Greta Fel", email: "greta.ratt@example.com" });
@@ -482,6 +490,7 @@ describe("invitations", () => {
       // A second resend goes to the corrected address again.
       server.clock.advance(MINUTE);
       expect((await calls.resendInvitation(server, company.session, id)).status).toBe(204);
+      await server.app.afterAnswer.idle();
       expect(server.mail.to("greta.ratt@example.com")).toHaveLength(2);
       const accepted = await jsonOf<Acceptance>(await asNew(server.mail.invitationTokenTo("greta.ratt@example.com"), "Greta Rätt", "gretas-lösenord!"));
       expect(accepted.user.email).toBe("greta.ratt@example.com");
@@ -522,6 +531,47 @@ describe("invitations", () => {
       expect(await jsonOf<ProblemBody>(await accepting, 422)).toEqual(LINK_INVALID);
       expect(await membershipOf(id)).toEqual({ status: "invited", user_id: null });
       expect(await linkOf(token)).toEqual({ used: false, superseded: true });
+    });
+
+    it("holds the member's row only until its commit, so the member's other writes go on while its mail waits, and a burst of them keeps no other company's request waiting", async () => {
+      const other = await apiCompany(server, { app, owner }, "Testbolaget Gamma AB");
+      const { id, token: old } = await invite(server, company.session, "rut.langsam@example.com", "Rut Långsam");
+      server.clock.advance(MINUTE);
+      // The first resend waits for a slow mail server.
+      const held = server.mail.holdNext();
+      const first = calls.resendInvitation(server, company.session, id);
+      await held.reached;
+      const burst: Promise<Response>[] = [];
+      let assigned: Response | "waited";
+      let read: Response | "no answer";
+      try {
+        // A write that locks the member's row meanwhile.
+        assigned = await answeredWithoutWaiting(superuser, calls.assignProgram(server, company.session, id, "read"));
+        // As many resends of the member as the pool has connections.
+        burst.push(...Array.from({ length: POOL_SIZE }, () => calls.resendInvitation(server, company.session, id)));
+        await delay(500);
+        read = await answeredWithin(getAs(server, other.session, "/v1/company"), 5_000);
+      } finally {
+        held.open();
+      }
+      expect(assigned === "waited" ? assigned : assigned.status).toBe(200);
+      expect(read === "no answer" ? read : read.status).toBe(200);
+      expect((await first).status).toBe(204);
+      expect((await Promise.all(burst)).map((answer) => answer.status)).toEqual(Array.from({ length: POOL_SIZE }, () => 204));
+      await server.app.afterAnswer.idle();
+      // Each resend sent its invitation, as before, and only the newest link works.
+      const mails = server.mail.to("rut.langsam@example.com");
+      expect(mails).toHaveLength(POOL_SIZE + 2);
+      const tokens = mails.slice(1).map((mail) => invitationTokenIn(mail));
+      for (const [index, token] of tokens.entries()) {
+        expect(mails[index + 1]).toEqual(
+          invitationMail({ to: "rut.langsam@example.com", name: "Rut Långsam", companyName: "Testbolaget Alfa AB", inviterName: "Alva Berg", link: invitationLink(MAIL_ORIGIN, token) }),
+        );
+      }
+      const links = await Promise.all([old, ...tokens].map((token) => linkOf(token)));
+      expect(links.filter((link) => link?.superseded === false)).toEqual([{ used: false, superseded: false }]);
+      expect(links.filter((link) => link?.superseded === true)).toHaveLength(POOL_SIZE + 1);
+      expect((await invitationsOf(id)).filter((invitation) => !invitation.superseded)).toHaveLength(1);
     });
 
     it("refuses a member who is not invited, and one the company does not have", async () => {
