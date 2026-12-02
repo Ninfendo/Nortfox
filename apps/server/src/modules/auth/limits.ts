@@ -20,7 +20,10 @@
 //   identifier forms).
 // - The verification of a change of login data counts the person's wrong
 //   passwords and codes per identity, with the delays and the cap of the
-//   password step, so a stolen session cannot guess without limit.
+//   password step, so a stolen session cannot guess without limit. A
+//   password counts in the identity's own cap of the password step too, so
+//   the sign-in and the verifications together check no more than 100 of an
+//   identity's passwords an hour (ASVS 4.0.3 2.2.1).
 // - A recovery code counts its failures per identifier form, as the
 //   password step does, with its delays and its cap, the same for a known
 //   and an unknown identifier. An identity that may use a recovery code has
@@ -37,7 +40,8 @@
 // stops the next one: the password step's until its window's end, and the
 // TOTP step's until 15 minutes from the tenth code, also when the window
 // ends first. An attempt that the rules refuse rolls its count back, and one
-// whose check finds no failure gives it back.
+// whose check finds no failure gives it back, and its time as the last
+// failure with it, so the delays count from the failure before it.
 //
 // A wait is given in whole seconds, rounded up, so Retry-After never says a
 // second too few.
@@ -113,7 +117,16 @@ export function passwordLockEnd(counter: AttemptCounter): Date {
  * counter caps its password step this way alone, with no delays.
  */
 export function passwordCapped(counter: AttemptCounter | undefined, at: Date): boolean {
-  return lockWait(counter, at) !== undefined || (counter !== undefined && windowLive(counter, PASSWORD_WINDOW_MS, at) && counter.failures >= PASSWORD_CAP);
+  return passwordCapWait(counter, at) !== undefined;
+}
+
+/** The seconds until a counter of the password's rules at its cap at `at` opens again (passwordCapped), or undefined when it is not at its cap. */
+export function passwordCapWait(counter: AttemptCounter | undefined, at: Date): number | undefined {
+  const locked = lockWait(counter, at);
+  if (locked !== undefined || counter === undefined) {
+    return locked;
+  }
+  return windowLive(counter, PASSWORD_WINDOW_MS, at) && counter.failures >= PASSWORD_CAP ? secondsUntil(passwordLockEnd(counter), at) : undefined;
 }
 
 /**
@@ -209,9 +222,21 @@ export async function countPasswordIdentity(tx: Queryable, subject: string, iden
   return identity === undefined ? undefined : countedOf(identity);
 }
 
-/** Gives back an attempt that was counted before its check, when the check found no failure. */
-export async function giveBackFailure(tx: Queryable, subject: string, kind: AttemptKind): Promise<void> {
-  await tx.query("SELECT access.give_back_failure($1, $2)", [subject, kind]);
+/**
+ * Gives back an attempt that was counted before its check, when the check
+ * found no failure. With its count, `counted`, a right attempt is no last
+ * failure either: while no count came after it, the counter's last failure
+ * is the one before it again, so the delays count from that one, and the
+ * next step of the same change waits for no failure that did not happen.
+ */
+export async function giveBackFailure(tx: Queryable, subject: string, kind: AttemptKind, counted?: Counted): Promise<void> {
+  await tx.query("SELECT access.give_back_failure($1, $2, $3, $4, $5)", [
+    subject,
+    kind,
+    counted?.after.failures ?? null,
+    counted?.after.lastFailureAt ?? null,
+    counted?.before?.lastFailureAt ?? null,
+  ]);
 }
 
 /** Locks the subject's guesses of one kind until `until`. A shorter lock never shortens a longer one. */

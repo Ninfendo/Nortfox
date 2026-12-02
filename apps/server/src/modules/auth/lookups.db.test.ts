@@ -724,6 +724,25 @@ describe("the lookup functions", () => {
       expect(await counter(subject)).toEqual([]);
     });
 
+    it("with the count it gives back, puts the last failure's time back as it was before it, unless a count came after it", async () => {
+      const subject = randomUUID();
+      await count(app, subject, T0);
+      const right = await count(app, subject, later(T0, 5));
+      // A right attempt's count: its time is no last failure, so the counter's last failure is the first's again.
+      await anonymously(app, "SELECT access.give_back_failure($1, 'password', $2, $3, $4)", [subject, right?.["failures"], right?.["last_failure_at"], right?.["before_last_failure_at"]]);
+      expect(await counter(subject)).toEqual([{ failures: 1, window_started_at: T0, last_failure_at: T0, locked_until: null }]);
+      // A failure that came after the right one's count keeps its own time when the right one gives its count back.
+      const second = await count(app, subject, later(T0, 6));
+      await count(app, subject, later(T0, 7));
+      await anonymously(app, "SELECT access.give_back_failure($1, 'password', $2, $3, $4)", [subject, second?.["failures"], second?.["last_failure_at"], second?.["before_last_failure_at"]]);
+      expect(await counter(subject)).toEqual([{ failures: 2, window_started_at: T0, last_failure_at: later(T0, 7), locked_until: null }]);
+      // The first count of a window has no time before it: the counter goes, as with two arguments.
+      const lone = randomUUID();
+      const only = await count(app, lone, T0);
+      await anonymously(app, "SELECT access.give_back_failure($1, 'password', $2, $3, $4)", [lone, only?.["failures"], only?.["last_failure_at"], only?.["before_last_failure_at"]]);
+      expect(await counter(lone)).toEqual([]);
+    });
+
     function formOf(identifier: string): Promise<string | undefined> {
       return first(anonymously<{ form: string }>(app, "SELECT access.identifier_form($1) AS form", [identifier])).then((row) => row?.form);
     }

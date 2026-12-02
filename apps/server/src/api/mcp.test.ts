@@ -1285,7 +1285,8 @@ const VERIFICATION = {
   additionalProperties: false,
   description:
     "The verification of a change of login data: the person's current password, sent with the change, which it works for alone. " +
-    "A wrong one gets 422 verification-failed, and counts against the person: after 5 wrong ones in an hour each next one waits, and 100 stop them until the hour has passed.",
+    "A wrong one gets 422 verification-failed, and counts against the person: after 5 wrong ones in an hour each next one waits, and 100 stop them until the hour has passed. " +
+    "It counts in the identity's cap of 100 failed sign-ins in an hour too, and while that cap holds a verification gets 429.",
 };
 
 /** The person's NortFox ID, as the changes of the person's own login data answer it. */
@@ -1365,7 +1366,12 @@ const PROFILE_TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
-        personalIdentityNumber: { type: "string", pattern: "^[0-9]{8}-[0-9]{4}$", description: "The personnummer, in twelve digits with a hyphen." },
+        personalIdentityNumber: {
+          type: "string",
+          pattern: "^[0-9]{8}-[0-9]{4}$",
+          description:
+            "The personnummer, in twelve digits with a hyphen: a date from 1800 to 2099, or a coordination number's day plus 60, and a valid check digit. A number that cannot be one gets 400 bad-format.",
+        },
         password: { type: "string", minLength: 1, description: "The person's current password, which confirms the change." },
         idempotencyKey: IDEMPOTENCY_KEY,
       },

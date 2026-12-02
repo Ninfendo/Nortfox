@@ -100,6 +100,7 @@ export const confirmPersonalEmailHandler = handlePerson<typeof confirmPersonalEm
         claimEmailChange,
         (change) => Promise.resolve(change !== undefined && codeMatches(call.services.installKey, call.context.personId, change, body.code) ? change.changeId : undefined),
         CODE_FAILED,
+        "code",
       ),
   },
 );

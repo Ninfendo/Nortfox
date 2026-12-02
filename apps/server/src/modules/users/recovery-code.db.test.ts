@@ -495,6 +495,21 @@ describe("the recovery code", () => {
       expect(await counterOf("ingen.annan@example.com")).toEqual([{ failures: 5, identity_id: null }]);
     });
 
+    it("takes a right code as no failure: the second call, right after the first, waits for none", async () => {
+      const own = signInApp(pool.database, { clock: testClock() });
+      const { person, code } = await withCode(own);
+      for (let attempt = 1; attempt <= 5; attempt += 1) {
+        expect(await seen(await signedOut.useRecoveryCode(own, { identifier: person.email, recoveryCode: wrongCode(code), mobile: "070-174 06 36" }))).toEqual(FAILED);
+      }
+      // Past the wait that the fifth failure set.
+      own.clock.advance(2 * MINUTE);
+      expect((await signedOut.useRecoveryCode(own, { identifier: person.email, recoveryCode: code, email: "rut.ny@example.com" })).status).toBe(204);
+      // At once: the last failure is still the fifth, two minutes ago.
+      const emailCode = own.mail.emailCodeTo("rut.ny@example.com");
+      expect((await signedOut.useRecoveryCode(own, { identifier: person.email, recoveryCode: code, emailCode })).status).toBe(204);
+      expect((await identityOf(person.id)).email).toBe("rut.ny@example.com");
+    });
+
     it("counts a wrong e-mail code of the second call too", async () => {
       const own = signInApp(pool.database, { clock: testClock() });
       const { person, code } = await withCode(own);

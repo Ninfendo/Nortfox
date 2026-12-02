@@ -852,7 +852,7 @@ export interface UserRights {
 }
 
 /**
- * The verification of a change of login data: the person's current password, sent with the change, which it works for alone. A wrong one gets 422 verification-failed, and counts against the person: after 5 wrong ones in an hour each next one waits, and 100 stop them until the hour has passed.
+ * The verification of a change of login data: the person's current password, sent with the change, which it works for alone. A wrong one gets 422 verification-failed, and counts against the person: after 5 wrong ones in an hour each next one waits, and 100 stop them until the hour has passed. It counts in the identity's cap of 100 failed sign-ins in an hour too, and while that cap holds a verification gets 429.
  */
 export interface Verification {
   /**
@@ -1639,7 +1639,7 @@ export interface Operations {
   addPersonalIdentityNumber(
     input: {
       /**
-       * The personnummer, in twelve digits with a hyphen.
+       * The personnummer, in twelve digits with a hyphen: a date from 1800 to 2099, or a coordination number's day plus 60, and a valid check digit. A number that cannot be one gets 400 bad-format.
        */
       readonly personalIdentityNumber: string;
       /**

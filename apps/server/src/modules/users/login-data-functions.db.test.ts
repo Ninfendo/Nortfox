@@ -19,6 +19,10 @@
 //   deleted.
 // - access.forget_known_devices(): every known device of the person is
 //   forgotten, as a password reset does.
+// - access.hold_password_login(two_step, password_hash): the login that a
+//   password step checked, held for the rest of its second transaction,
+//   which runs as the person: true while the person is active with that
+//   two-step choice and that password hash.
 
 import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
@@ -172,6 +176,24 @@ describe("the functions of the person's own login data", () => {
     expect(await devicesOf(person)).toBe(0);
     expect(await devicesOf(other)).toBe(1);
     expect(await asThePerson(person, "SELECT access.forget_known_devices() AS forgotten")).toEqual({ forgotten: 0 });
+  });
+
+  it("hold_password_login holds the person's own login only: the two-step choice and the password hash it was checked against, and no one else's", async () => {
+    const person = await addIdentity(owner);
+    const other = await addIdentity(owner);
+    const hash = await addPassword(owner, person);
+    const otherHash = await addPassword(owner, other);
+    const hold = async (as: string | undefined, twoStep: string, passwordHash: string): Promise<unknown> =>
+      as === undefined
+        ? (await anonymously(app, "SELECT access.hold_password_login($1, $2) AS held", [twoStep, passwordHash]))[0]
+        : asThePerson(as, "SELECT access.hold_password_login($1, $2) AS held", [twoStep, passwordHash]);
+    expect(await hold(person, "new_device_90_days", hash)).toEqual({ held: true });
+    expect(await hold(person, "every_login", hash)).toEqual({ held: false });
+    expect(await hold(person, "new_device_90_days", phcString())).toEqual({ held: false });
+    // The login of another person than the transaction's is never held: false, also with that person's own two-step choice and hash.
+    expect(await hold(person, "new_device_90_days", otherHash)).toEqual({ held: false });
+    expect(await hold(other, "new_device_90_days", hash)).toEqual({ held: false });
+    expect(await hold(undefined, "new_device_90_days", hash)).toEqual({ held: false });
   });
 
   it("the app runs each of them, and reads neither table itself", async () => {

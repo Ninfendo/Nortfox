@@ -6,7 +6,7 @@
 
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { PASSWORD_CAP, PASSWORD_WINDOW_MS, TOTP_CAP, TOTP_LOCK_MS, TOTP_WINDOW_MS, lockWait, passwordCapped, passwordLockEnd, passwordWait, totpWait, type AttemptCounter } from "./limits.ts";
+import { PASSWORD_CAP, PASSWORD_WINDOW_MS, TOTP_CAP, TOTP_LOCK_MS, TOTP_WINDOW_MS, lockWait, passwordCapWait, passwordCapped, passwordLockEnd, passwordWait, totpWait, type AttemptCounter } from "./limits.ts";
 
 const T0 = new Date("2090-03-15T10:00:00.000Z");
 
@@ -69,6 +69,15 @@ describe("the password step's wait", () => {
     // A lock holds until its end, also once the window has passed.
     expect(passwordCapped(counter(1, 3700, { started: 3700, lockedUntil: 4000 }), at(3999))).toBe(true);
     expect(passwordCapped(counter(1, 3700, { started: 3700, lockedUntil: 4000 }), at(4000))).toBe(false);
+  });
+
+  it("gives the seconds until a cap opens: the window's end, or a lock's, and none below the cap", () => {
+    expect(passwordCapWait(undefined, T0)).toBeUndefined();
+    expect(passwordCapWait(counter(99, 900, { started: 120 }), at(900))).toBeUndefined();
+    expect(passwordCapWait(counter(100, 900, { started: 120 }), at(900))).toBe(2820);
+    expect(passwordCapWait(counter(100, 900, { started: 120 }), at(3719.5))).toBe(1);
+    expect(passwordCapWait(counter(100, 900, { started: 120 }), at(3720))).toBeUndefined();
+    expect(passwordCapWait(counter(1, 3700, { started: 3700, lockedUntil: 4000 }), at(3900))).toBe(100);
   });
 
   it("never waits less after one more failure, inside a window", () => {

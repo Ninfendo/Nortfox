@@ -6,10 +6,10 @@
 // secret. idempotency.db.test.ts runs the whole flow on PostgreSQL.
 
 import { createHmac } from "node:crypto";
-import { IDEMPOTENCY_KEY_MAX_LENGTH } from "@nortfox/contract";
+import { IDEMPOTENCY_KEY_MAX_LENGTH, REGISTRY, bodySchema, type Operation } from "@nortfox/contract";
 import { describe, expect, it } from "vitest";
 import { FINGERPRINT_KEY } from "../../test/api.ts";
-import { KeysInFlight, canonicalJson, checkKey, readKeyHeader, requestHash, withoutSecrets } from "./idempotency.ts";
+import { KeysInFlight, VERIFIED_SECRETS, canonicalJson, checkKey, fingerprintBody, readKeyHeader, requestHash, withoutSecrets } from "./idempotency.ts";
 
 const MISSING = {
   code: "idempotency-key-missing",
@@ -160,6 +160,35 @@ describe("requestHash", () => {
     expect(byConsent).not.toBe(byToken);
     // No via is the fingerprint as it was before the via came in.
     expect(requestHash(FINGERPRINT_KEY, "createCompany", {}, { name: "Testbolaget Gamma AB" }, undefined, undefined)).toBe(bySession);
+  });
+});
+
+// A repeat with the key of a write that checks a verification gets the
+// first answer with no new check, so its fingerprint holds none of the
+// passwords and codes: the answer to a repeat must tell nothing of them.
+describe("fingerprintBody", () => {
+  it("leaves out the verification, the passwords and the code of a write that checks a verification, and keeps the rest", () => {
+    const body = { name: "Alva Nyberg", twoStep: "every_login", verification: { password: "ett-lösenord" }, password: "a", oldPassword: "b", newPassword: "c", code: "123456" };
+    expect(fingerprintBody(body, true)).toEqual({ name: "Alva Nyberg", twoStep: "every_login" });
+    expect(requestHash(FINGERPRINT_KEY, "updateMe", {}, fingerprintBody({ name: "Alva", verification: { password: "rätt" } }, true))).toBe(
+      requestHash(FINGERPRINT_KEY, "updateMe", {}, fingerprintBody({ name: "Alva", verification: { password: "fel" } }, true)),
+    );
+    expect(fingerprintBody({ verification: { password: "x" } }, true)).toEqual({});
+  });
+
+  it("keeps the body of any other write as it is, and a body that is no object", () => {
+    const body = { password: "a", code: "123456", name: "Testbolaget Alfa AB" };
+    expect(fingerprintBody(body, false)).toBe(body);
+    expect(fingerprintBody(undefined, true)).toBeUndefined();
+    expect(fingerprintBody(["a"], true)).toEqual(["a"]);
+  });
+
+  it("covers every field of the registry's verified writes that holds a password, a verification or a code, and names no field that none of them has", () => {
+    const verified: readonly Operation[] = REGISTRY.filter((operation) => operation["x-nortfox"].verifies !== null);
+    expect(verified.length).toBeGreaterThan(0);
+    const fields = verified.flatMap((operation) => Object.keys(bodySchema(operation)?.shape ?? {}));
+    expect(fields.filter((field) => /password|verification|code/i.test(field) && !VERIFIED_SECRETS.includes(field))).toEqual([]);
+    expect(VERIFIED_SECRETS.filter((field) => !fields.includes(field))).toEqual([]);
   });
 });
 

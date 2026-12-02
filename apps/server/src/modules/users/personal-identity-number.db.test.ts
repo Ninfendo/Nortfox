@@ -107,6 +107,16 @@ describe("adding a personnummer", () => {
     expect(await numberOf(person.id)).toBeNull();
   });
 
+  it("refuses a number whose check digit or date is not valid, which would stay for good: 400 at its field, and nothing is kept", async () => {
+    const { person, session } = await signedIn();
+    // Two digits swapped, a check digit one off, month 13, and 30 February with a check digit that fits.
+    for (const wrong of ["19900101-2358", "19900101-2384", "19901301-2381", "19900230-2389"]) {
+      const answer = await profile.addPersonalIdentityNumber(server, session, { personalIdentityNumber: wrong, password: person.password });
+      expect(await jsonOf(answer, 400), wrong).toMatchObject({ code: "invalid-request", errors: [{ code: "bad-format", pointer: "/personalIdentityNumber" }] });
+    }
+    expect(await numberOf(person.id)).toBeNull();
+  });
+
   it("adds it once: an identity that has one is refused another, and the same one again", async () => {
     const { person, session } = await signedIn();
     expect((await profile.addPersonalIdentityNumber(server, session, { personalIdentityNumber: SECOND_NUMBER, password: person.password })).status).toBe(200);

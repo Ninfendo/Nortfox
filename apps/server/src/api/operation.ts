@@ -152,6 +152,7 @@ import { readCursor, signCursor, type CursorScope } from "./cursor.ts";
 import {
   checkKey,
   companyKeys,
+  fingerprintBody,
   personCompanyKeys,
   personKeys,
   requestHash,
@@ -950,7 +951,10 @@ function replaysWhereUnavailable(operation: Operation): boolean {
  * the handler, checks the output and stores the key with the answer before
  * it commits. A write with a check looks its key up first in a read, and
  * gives a stored answer without the check; otherwise the check runs, and
- * its refusal ends the call before the write's transaction.
+ * its refusal ends the call before the write's transaction. The fingerprint
+ * of a write that checks a verification holds none of its passwords and
+ * codes (fingerprintBody), so a stored answer, given without the check,
+ * tells nothing of them.
  */
 async function runKeyedWrite(write: KeyedWrite, deps: RunnerDeps): Promise<Outcome> {
   const { operation, actorId, input, key, store, other, via, frame, before } = write;
@@ -960,7 +964,9 @@ async function runKeyedWrite(write: KeyedWrite, deps: RunnerDeps): Promise<Outco
   }
   try {
     const params = paramsSchema(operation) === undefined ? undefined : input.params;
-    const hash = requestHash(deps.fingerprintKey, operation.operationId, input.query, input.body, params, via);
+    // A write that checks a verification leaves its passwords and codes out, so the answer to a repeat with its key tells nothing of them.
+    const body = fingerprintBody(input.body, operation["x-nortfox"].verifies !== null);
+    const hash = requestHash(deps.fingerprintKey, operation.operationId, input.query, body, params, via);
     // The write's own table; in a company, the other table too. Where the person no longer reaches the company, the own table alone.
     const storedAnswer = async (tx: Queryable, everywhere = true): Promise<Outcome | undefined> => {
       const stored = (await store.find(tx, actorId, key)) ?? (everywhere && other !== undefined ? await other.find(tx, actorId, key) : undefined);

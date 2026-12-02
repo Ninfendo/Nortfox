@@ -19,7 +19,7 @@
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appPool, appPoolHolding, bearer, postMcp, untilAtGate, type AppPool, type ProblemBody } from "../../../test/api.ts";
-import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
+import { freshDatabase, inTransaction, type TestDatabase } from "../../../test/database.ts";
 import { PERSONAL_IDENTITY_NUMBERS } from "../../../test/identities.ts";
 import { expectNoTokensButIssuedFromSignInApps, mcpLogin, oauthErrorOf, refresh, type StepTokens } from "../../../test/oauth.ts";
 import { makeRecoveryCode, openEmailChange, profile, resetTokenFor, verification } from "../../../test/profile.ts";
@@ -35,6 +35,7 @@ import {
   signIn,
   signInApp,
   testClock,
+  untilSomeoneWaitsForLock,
   writeAs,
   type SignInApp,
   type TestIdentity,
@@ -456,6 +457,26 @@ describe("deleting an identity", () => {
     });
     expect(late.status).toBe(401);
     expect((await identityOf(person.id))?.["status"]).toBe("deleted");
+    expect(await heldOf(person.id)).toEqual(Object.fromEntries(Object.keys(ERASED).map((table) => [table, 0])));
+  });
+
+  it("a logout of the person's other session while the deletion holds the identity: both go through, and the purge takes the ended session and its device", async () => {
+    const person = await aPerson();
+    // A session of the TOTP step, on a device that the person now knows.
+    const other = await freshSession(server, person);
+    let loggingOut: Promise<Response> | undefined;
+    const answer = await deletionWaitingAt(person, /SET status = 'deleted'/, async () => {
+      // The logout ends its session, and then waits for the identity's row, which the deletion holds, to write its Kontoaktivitet.
+      loggingOut = writeAs(server, other, "POST", "/v1/auth/logout", undefined);
+      await untilSomeoneWaitsForLock(app);
+    });
+    expect(answer.status).toBe(204);
+    expect((await loggingOut)?.status).toBe(204);
+    expect((await identityOf(person.id))?.["status"]).toBe("deleted");
+    // The deletion skipped the session that the logout held, and the device it points to; the purge erases both.
+    const left = await heldOf(person.id);
+    expect([left["sessions"], left["known_devices"]]).toEqual([1, 1]);
+    await inTransaction(app, { channel: "rest" }, () => app.query("SELECT access.purge_expired($1)", [server.clock.now()]));
     expect(await heldOf(person.id)).toEqual(Object.fromEntries(Object.keys(ERASED).map((table) => [table, 0])));
   });
 

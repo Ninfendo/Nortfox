@@ -16,7 +16,7 @@ import { buildTestApp, gate, testPasswords, TEST_INSTALL_KEY, TEST_NOW, TEST_PAS
 import type { TestDatabase } from "./database.ts";
 import { addIdentity, addPassword, someEmail } from "./identities.ts";
 import { FakeMailSink, testMail } from "./mail.ts";
-import { RECOVERY_CODE_SHOWN, expectNoSecretsAtRest, expectNoSecretsInAnswers, expectNoTokensButChallenges, keepVerifiersOf, type SecretsInClear } from "./secrets.ts";
+import { RECOVERY_CODE_SHOWN, expectNoSecretsAtRest, expectNoSecretsInAnswers, expectNoSecretsInMails, expectNoTokensButChallenges, keepVerifiersOf, type SecretsInClear } from "./secrets.ts";
 import type { AppOptions, ServerApp } from "../src/app.ts";
 import { credentialResolver } from "../src/auth/resolver.ts";
 import { seal } from "../src/auth/secret-box.ts";
@@ -104,11 +104,17 @@ export function expectNoTokensFromSignInApps(): void {
  * app that the test file made: every one that an app sent, right or wrong,
  * every recovery code that an answer showed, and every code that a mail of
  * the fake mail sink held. Only createRecoveryCode's answer shows its code.
+ * It fails on a TOTP secret that addSignInIdentity made or an answer gave, or
+ * any otpauth URI, outside the one answer that gives it, and in a report.
+ * And it fails on any of these, and on a token or a code that is not the
+ * mail's own, in a mail that each app's fake mail sink kept
+ * (expectNoSecretsInMails).
  */
 export function expectNoSecretsFromSignInApps(): void {
-  const secrets = secretsOfSignInApps();
+  const secrets = { ...secretsOfSignInApps(), totpSecrets: [...madeTotpSecrets, ...givenTotpSecrets()] };
   for (const server of made) {
     expectNoSecretsInAnswers(server.bodies, server.reports, secrets);
+    expectNoSecretsInMails(server.mail.messages, secrets);
   }
 }
 

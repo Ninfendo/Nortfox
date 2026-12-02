@@ -109,6 +109,43 @@ BEGIN ATOMIC
     old.failures, old.window_started_at, old.last_failure_at, old.locked_until;
 END;
 
+-- Gives back a failure that was counted before its check, when the check
+-- found none, as 0006's give_back_failure does: the last one forgets the
+-- counter. It takes the place of 0006's. A right attempt is no failure, so
+-- its time is no last failure either, which the delays of the password's
+-- rules count from: when the count it gives back is still the counter's last
+-- (`counted` failures at `counted_at`, as count_failure gave them), the
+-- counter's last failure becomes the one before it again, `last_before`. A
+-- count that came after it keeps its own time. A call with its two
+-- arguments only takes the failure back.
+DROP FUNCTION access.give_back_failure(text, text);
+CREATE FUNCTION access.give_back_failure(subject text, kind text, counted integer DEFAULT NULL, counted_at timestamptz DEFAULT NULL, last_before timestamptz DEFAULT NULL)
+RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $give$
+DECLARE
+  held_failures integer;
+  held_last timestamptz;
+BEGIN
+  SELECT a.failures, a.last_failure_at INTO held_failures, held_last FROM access.attempt_counters AS a
+  WHERE a.subject = give_back_failure.subject AND a.kind = give_back_failure.kind
+  FOR UPDATE;
+  IF held_failures = 1 THEN
+    DELETE FROM access.attempt_counters AS a WHERE a.subject = give_back_failure.subject AND a.kind = give_back_failure.kind;
+  ELSIF held_failures > 1 THEN
+    UPDATE access.attempt_counters AS a SET
+      failures = a.failures - 1,
+      last_failure_at = CASE
+        WHEN held_failures = give_back_failure.counted AND held_last = give_back_failure.counted_at AND give_back_failure.last_before IS NOT NULL
+        THEN give_back_failure.last_before
+        ELSE a.last_failure_at
+      END
+    WHERE a.subject = give_back_failure.subject AND a.kind = give_back_failure.kind;
+  END IF;
+END
+$give$;
+
 -- The identity's part of a password sign-in's count, in one statement, the
 -- same for a known and an unknown identifier. The server first counts the
 -- failure in the counter of its identifier form, `subject`, naming no
@@ -462,6 +499,7 @@ $use$;
 
 GRANT EXECUTE ON FUNCTION
   access.count_failure(text, text, interval, timestamptz, uuid),
+  access.give_back_failure(text, text, integer, timestamptz, timestamptz),
   access.count_password_identity(text, uuid, interval, timestamptz),
   access.issue_reset_token(bytea, text, timestamptz, timestamptz),
   access.use_reset_token(bytea, timestamptz),
@@ -524,29 +562,32 @@ END
 $set$;
 
 -- Holds the login that a password step read and checked, for the rest of
--- its transaction: the identity `person` FOR SHARE, active, with the two-step
--- choice `two_step` and the password hash `password_hash` still. It gives
--- true then, and false otherwise. The step checks the password with no
--- transaction open, between the read and the session or challenge it then
--- opens; a change of the password or of the two-step choice in between
--- (set_password, updateTwoStep) holds the row FOR NO KEY UPDATE, which the
--- share lock waits for. So such a change comes first, and the step finds the
--- login changed and opens nothing; or it waits for the step, and then ends
--- what the step opened.
-CREATE FUNCTION access.hold_password_login(person uuid, two_step text, password_hash text) RETURNS boolean
+-- its transaction: the transaction's person's identity FOR SHARE, active,
+-- with the two-step choice `two_step` and the password hash `password_hash`
+-- still. It gives true then, and false otherwise, also with no person. The
+-- step checks the password with no transaction open, between the read and
+-- the session or challenge it then opens, which its second transaction opens
+-- as the person; a change of the password or of the two-step choice in
+-- between (set_password, updateTwoStep) holds the row FOR NO KEY UPDATE,
+-- which the share lock waits for. So such a change comes first, and the step
+-- finds the login changed and opens nothing; or it waits for the step, and
+-- then ends what the step opened.
+CREATE FUNCTION access.hold_password_login(two_step text, password_hash text) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $hold$
+DECLARE
+  person uuid := access.current_person_id();
 BEGIN
   PERFORM FROM access.identities AS i
-  WHERE i.id = hold_password_login.person AND i.status = 'active' AND i.two_step = hold_password_login.two_step
+  WHERE i.id = person AND i.status = 'active' AND i.two_step = hold_password_login.two_step
   FOR SHARE;
   IF NOT FOUND THEN
     RETURN false;
   END IF;
   -- A statement after the lock, so it reads the password as the change that came first left it.
   PERFORM FROM access.password_credentials AS p
-  WHERE p.identity_id = hold_password_login.person AND p.password_hash = hold_password_login.password_hash;
+  WHERE p.identity_id = person AND p.password_hash = hold_password_login.password_hash;
   RETURN FOUND;
 END
 $hold$;
@@ -658,7 +699,7 @@ $forget$;
 GRANT EXECUTE ON FUNCTION
   access.verification_password(),
   access.set_password(text, timestamptz),
-  access.hold_password_login(uuid, text, text),
+  access.hold_password_login(text, text),
   access.session_lives(uuid),
   access.enrol_totp_secret(uuid, bytea, timestamptz),
   access.pending_totp_secret(),
@@ -700,11 +741,18 @@ CREATE POLICY deleted_owner ON access.memberships FOR SELECT TO nortfox_owner
 -- of the identity that runs at the same time holds its counter, its
 -- challenge, its secret or its device, and may then wait for the
 -- identity's row, which the deletion holds: if the erasure waited for that
--- step, each would wait for the other in a circle (40P01). Such a step finds
--- the identity deleted, and opens nothing that lets anyone in; what it
--- held, or wrote at the last moment, stays until the purge's next run.
--- Only the identities' trigger, the purge and this migration call it, as
--- the owner.
+-- step, each would wait for the other in a circle (40P01). So does a
+-- logout, which holds its session and then writes Kontoaktivitet. Such a
+-- step finds the identity deleted, and opens nothing that lets anyone in;
+-- what it held, or wrote at the last moment, stays until the purge's next
+-- run. A row that it skips can point to a row that it would erase: a
+-- session to its known device (ON DELETE SET NULL), and an e-mail change
+-- to the recovery code it waits on (ON DELETE CASCADE). Erasing that row
+-- would change the held one, and so wait for it. So the e-mail changes go
+-- before the recovery codes, and a known device or a recovery code that a
+-- row still points to stays, until the purge's next run has erased that
+-- row. Only the identities' trigger, the purge and this migration call it,
+-- as the owner.
 CREATE FUNCTION access.erase_identity_rows(persons uuid[]) RETURNS void
 LANGUAGE plpgsql
 SET search_path = pg_catalog, pg_temp
@@ -737,17 +785,23 @@ BEGIN
     WHERE k.identity_id = ANY (erase_identity_rows.persons) AND x.revoked_at IS NULL
     FOR UPDATE OF x SKIP LOCKED
   );
-  DELETE FROM access.recovery_codes AS r WHERE r.id IN (
-    SELECT x.id FROM access.recovery_codes AS x WHERE x.identity_id = ANY (erase_identity_rows.persons) FOR UPDATE SKIP LOCKED
-  );
   DELETE FROM access.email_changes AS c WHERE c.id IN (
     SELECT x.id FROM access.email_changes AS x WHERE x.identity_id = ANY (erase_identity_rows.persons) FOR UPDATE SKIP LOCKED
+  );
+  DELETE FROM access.recovery_codes AS r WHERE r.id IN (
+    SELECT x.id FROM access.recovery_codes AS x
+    WHERE x.identity_id = ANY (erase_identity_rows.persons)
+      AND NOT EXISTS (SELECT FROM access.email_changes AS c WHERE c.identity_id = x.identity_id AND c.recovery_code_id = x.id)
+    FOR UPDATE OF x SKIP LOCKED
   );
   DELETE FROM access.reset_tokens AS t WHERE t.id IN (
     SELECT x.id FROM access.reset_tokens AS x WHERE x.identity_id = ANY (erase_identity_rows.persons) FOR UPDATE SKIP LOCKED
   );
   DELETE FROM access.known_devices AS d WHERE d.id IN (
-    SELECT x.id FROM access.known_devices AS x WHERE x.identity_id = ANY (erase_identity_rows.persons) FOR UPDATE SKIP LOCKED
+    SELECT x.id FROM access.known_devices AS x
+    WHERE x.identity_id = ANY (erase_identity_rows.persons)
+      AND NOT EXISTS (SELECT FROM access.sessions AS s WHERE s.device_id = x.id)
+    FOR UPDATE OF x SKIP LOCKED
   );
   DELETE FROM access.totp_secrets AS s WHERE s.id IN (
     SELECT x.id FROM access.totp_secrets AS x WHERE x.identity_id = ANY (erase_identity_rows.persons) FOR UPDATE SKIP LOCKED

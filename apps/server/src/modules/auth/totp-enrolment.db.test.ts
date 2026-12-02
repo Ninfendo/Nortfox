@@ -13,9 +13,10 @@
 
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { appPool, appPoolHolding, untilAtGate, type AppPool } from "../../../test/api.ts";
+import { TEST_INSTALL_KEY, appPool, appPoolHolding, untilAtGate, type AppPool } from "../../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { addTotpSecret } from "../../../test/identities.ts";
+import { expectNoSecretsAtRest } from "../../../test/secrets.ts";
 import { codeAt, enrolNewTotp, profile, secretOfUri, verification } from "../../../test/profile.ts";
 import {
   MINUTE,
@@ -35,6 +36,7 @@ import {
   type SignInApp,
   type TestIdentity,
 } from "../../../test/sign-in.ts";
+import { open } from "../../auth/secret-box.ts";
 import { totpCode } from "../../auth/totp.ts";
 
 const CODE_FAILED = {
@@ -93,7 +95,14 @@ describe("a new TOTP secret", () => {
       { id: expect.any(String) as unknown, state: "active" },
       { id: expect.any(String) as unknown, state: "pending" },
     ]);
-    // The scan at the end reads every row of every table for the secret of each otpauth URI that an answer gave.
+    // The pending row keeps the secret sealed with the install key, bound to the person and the row: it opens to the secret, and holds no byte run of it.
+    const pending = await superuser.query<{ id: string; secret: Buffer }>("SELECT id, secret FROM access.totp_secrets WHERE identity_id = $1 AND state = 'pending'", [person.id]);
+    const [row] = pending.rows;
+    expect(row).toBeDefined();
+    expect(open(TEST_INSTALL_KEY, "totp-secret v1", row?.secret ?? Buffer.alloc(0), [person.id, row?.id ?? ""])).toEqual(secret);
+    expect(row?.secret.includes(secret)).toBe(false);
+    // No row of any table holds the secret in clear, in hexadecimal or in base32.
+    await expectNoSecretsAtRest(db, { totpSecrets: [secret] });
   });
 
   it("after enrolTotp and confirmTotp the old secret's codes are refused, and the new secret's work", async () => {

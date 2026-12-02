@@ -139,7 +139,7 @@ describe("the reset mail of a forgotten password", () => {
       "Återställ lösenord:",
       `https://nortfox.example/password-reset/${RESET_TOKEN}`,
       "",
-      "Länken gäller i 20 minuter och fungerar en gång. Det nya lösenordet loggar ut dig överallt.",
+      "Länken gäller i 20 minuter och fungerar en gång. Det nya lösenordet loggar ut dig i alla webbläsare.",
       "",
       "Har du inte bett om ett nytt lösenord kan du bortse från det här meddelandet. Ingenting ändras utan länken.",
     ]);

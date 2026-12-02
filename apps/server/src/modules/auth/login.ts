@@ -84,6 +84,7 @@ import {
   passwordLockEnd,
   passwordWait,
   type AttemptCounter,
+  type Counted,
 } from "./limits.ts";
 import { CHALLENGE_LIFETIME_MS, PASSWORD_FAILED, deviceHashOf, knownDevice, openSession } from "./sign-in.ts";
 
@@ -137,16 +138,17 @@ type Claim =
   | {
       readonly login: Login | undefined;
       readonly subject: string;
-      readonly counted: AttemptCounter;
-      readonly identityCounted: AttemptCounter | undefined;
+      readonly counted: Counted;
+      readonly identityCounted: Counted | undefined;
       readonly capped: boolean;
       readonly application: SignInApplication;
     }
   | { readonly wait: number };
 
-/** The counters an attempt counted in, each by its subject: its form's, and an identity's own. */
-function subjectsOf(claim: { readonly login: Login | undefined; readonly subject: string }): string[] {
-  return claim.login === undefined ? [claim.subject] : [claim.subject, claim.login.identityId];
+/** The counters an attempt counted in, each by its subject with its count: its form's, and an identity's own. */
+function countsOf(claim: { readonly login: Login | undefined; readonly subject: string; readonly counted: Counted; readonly identityCounted: Counted | undefined }): [string, Counted | undefined][] {
+  const form: [string, Counted | undefined] = [claim.subject, claim.counted];
+  return claim.login === undefined ? [form] : [form, [claim.login.identityId, claim.identityCounted]];
 }
 
 /**
@@ -154,13 +156,13 @@ function subjectsOf(claim: { readonly login: Login | undefined; readonly subject
  * undefined. When the wrapper cannot check it, the attempt gives its counts
  * back, and the error goes on.
  */
-async function checkPassword(call: NoneCall, password: string, stored: string | undefined, subjects: readonly string[]): Promise<boolean> {
+async function checkPassword(call: NoneCall, password: string, stored: string | undefined, counts: readonly [string, Counted | undefined][]): Promise<boolean> {
   try {
     return await call.services.passwords.verify(password, stored);
   } catch (error) {
     await call.database.write({ channel: call.channel }, async (tx) => {
-      for (const subject of subjects) {
-        await giveBackFailure(tx, subject, "password");
+      for (const [subject, counted] of counts) {
+        await giveBackFailure(tx, subject, "password", counted);
       }
       return commit(undefined);
     });
@@ -169,9 +171,8 @@ async function checkPassword(call: NoneCall, password: string, stored: string | 
 }
 
 /** The counters that this attempt brought to the cap, which it locks until their window's hour has passed. */
-function reachedCap(claim: { readonly login: Login | undefined; readonly subject: string; readonly counted: AttemptCounter; readonly identityCounted: AttemptCounter | undefined }): [string, AttemptCounter][] {
-  const counters: [string, AttemptCounter | undefined][] = [[claim.subject, claim.counted], ...(claim.login === undefined ? [] : [[claim.login.identityId, claim.identityCounted] as [string, AttemptCounter | undefined]])];
-  return counters.filter((entry): entry is [string, AttemptCounter] => entry[1]?.failures === PASSWORD_CAP);
+function reachedCap(claim: { readonly login: Login | undefined; readonly subject: string; readonly counted: Counted; readonly identityCounted: Counted | undefined }): [string, AttemptCounter][] {
+  return countsOf(claim).flatMap(([subject, counted]): [string, AttemptCounter][] => (counted?.after.failures === PASSWORD_CAP ? [[subject, counted.after]] : []));
 }
 
 export const loginWithPasswordHandler = handleNone(loginWithPassword, async (call, { body }): Promise<Answer<PasswordSignIn>> => {
@@ -194,8 +195,8 @@ export const loginWithPasswordHandler = handleNone(loginWithPassword, async (cal
     return commit({
       login,
       subject,
-      counted: counts.after,
-      identityCounted: identity?.after,
+      counted: counts,
+      identityCounted: identity,
       capped: passwordCapped(identity?.before, at),
       application: await signInApplication(tx, request, at),
     });
@@ -205,7 +206,7 @@ export const loginWithPasswordHandler = handleNone(loginWithPassword, async (cal
   }
   const { login, subject, capped, application } = claim;
   // An identity at its cap is checked as an unknown identifier is: against the dummy hash.
-  const right = await checkPassword(call, body.password, capped ? undefined : login?.passwordHash, subjectsOf(claim));
+  const right = await checkPassword(call, body.password, capped ? undefined : login?.passwordHash, countsOf(claim));
   if (!right || login === undefined) {
     // The failure counted before the check. The one that reached a cap locks it.
     const reached = reachedCap(claim);
@@ -232,14 +233,14 @@ export const loginWithPasswordHandler = handleNone(loginWithPassword, async (cal
   const opened = await database.write(asPerson(login.identityId, channel), async (tx): Promise<Ending<Opened>> => {
     // The login the password was checked against, held: a change of it since the read gets the one answer, and nothing opens.
     // A right password was checked against the identity's own hash, so the hash is there.
-    const held = await tx.query<{ held: boolean }>("SELECT access.hold_password_login($1, $2, $3) AS held", [login.identityId, login.twoStep, login.passwordHash]);
+    const held = await tx.query<{ held: boolean }>("SELECT access.hold_password_login($1, $2) AS held", [login.twoStep, login.passwordHash]);
     // A SELECT of one function call gives one row.
     if (!(held.rows as [{ readonly held: boolean }])[0].held) {
       return rollBack(undefined);
     }
     // The form's count is cleared; of the identity's, this attempt's own is given back, and the other form's failures stay.
     await clearAttempts(tx, subject, "password");
-    await giveBackFailure(tx, login.identityId, "password");
+    await giveBackFailure(tx, login.identityId, "password", claim.identityCounted);
     const device = login.twoStep === "new_device_90_days" && deviceHash !== undefined ? await knownDevice(tx, login.identityId, deviceHash, at) : undefined;
     if (device !== undefined) {
       const session = await openSession(tx, login.identityId, method, "known-device", device, at);

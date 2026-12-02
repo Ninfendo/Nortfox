@@ -31,6 +31,58 @@ export const TWO_STEP_CHOICES = ["new_device_90_days", "every_login"] as const;
 /** A personnummer as the database keeps it: twelve digits with a hyphen. */
 const PERSONAL_IDENTITY_NUMBER = /^[0-9]{8}-[0-9]{4}$/;
 
+/** The centuries of a personnummer in twelve digits: people born from 1800 to 2099. */
+const CENTURIES: readonly string[] = ["18", "19", "20"];
+
+/** The Luhn check (modulus 10) that the last of the digits satisfies. */
+function luhnValid(digits: string): boolean {
+  let sum = 0;
+  for (let index = 0; index < digits.length; index += 1) {
+    let digit = digits.charCodeAt(index) - 48;
+    if ((digits.length - index) % 2 === 0) {
+      digit *= 2;
+      sum += digit > 9 ? digit - 9 : digit;
+    } else {
+      sum += digit;
+    }
+  }
+  return sum % 10 === 0;
+}
+
+/**
+ * Whether a text of twelve digits with a hyphen can be a personnummer
+ * (folkbokföringslagen 18 §): its first eight digits are a date from 1800
+ * to 2099, a coordination number's day less 60 among them, and its last
+ * digit is the check digit of the ten digits before it, without the
+ * century. A text of another form is the form's to refuse.
+ */
+function canBePersonalIdentityNumber(text: string): boolean {
+  if (!PERSONAL_IDENTITY_NUMBER.test(text)) {
+    return true;
+  }
+  const year = Number(text.slice(0, 4));
+  const month = Number(text.slice(4, 6));
+  const coded = Number(text.slice(6, 8));
+  const day = coded > 60 ? coded - 60 : coded;
+  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  const days = month === 2 ? (leap ? 29 : 28) : [4, 6, 9, 11].includes(month) ? 30 : 31;
+  return CENTURIES.includes(text.slice(0, 2)) && month >= 1 && month <= 12 && day >= 1 && day <= days && luhnValid(`${text.slice(2, 8)}${text.slice(9)}`);
+}
+
+/** A personnummer that the person adds: its form, and a date and a check digit that can be a personnummer's, since it is never changed. */
+function newPersonalIdentityNumber(): z.ZodString {
+  return z
+    .string()
+    .regex(PERSONAL_IDENTITY_NUMBER)
+    .check(
+      z.refine(canBePersonalIdentityNumber, {
+        message:
+          "does not have the format of a personnummer: its date, or a coordination number's day less 60, is no date from 1800 to 2099, or its last digit is not the check digit.",
+        params: { code: "bad-format", data: { format: "personnummer" } },
+      }),
+    );
+}
+
 /** The six digits of a code that the person types: a TOTP code, or the code of a new personal e-mail address. */
 export const SIX_DIGITS = /^[0-9]{6}$/;
 
@@ -138,7 +190,8 @@ export const Verification = z
     id: "Verification",
     description:
       "The verification of a change of login data: the person's current password, sent with the change, which it works for alone. " +
-      "A wrong one gets 422 verification-failed, and counts against the person: after 5 wrong ones in an hour each next one waits, and 100 stop them until the hour has passed.",
+      "A wrong one gets 422 verification-failed, and counts against the person: after 5 wrong ones in an hour each next one waits, and 100 stop them until the hour has passed. " +
+      "It counts in the identity's cap of 100 failed sign-ins in an hour too, and while that cap holds a verification gets 429.",
   });
 
 export type Verification = z.infer<typeof Verification>;
@@ -243,7 +296,10 @@ export const addPersonalIdentityNumber = defineOperation({
     "A wrong password gets 422 verification-failed. " +
     SESSION_ONLY,
   body: z.strictObject({
-    personalIdentityNumber: z.string().regex(PERSONAL_IDENTITY_NUMBER).meta({ description: "The personnummer, in twelve digits with a hyphen." }),
+    personalIdentityNumber: newPersonalIdentityNumber().meta({
+      description:
+        "The personnummer, in twelve digits with a hyphen: a date from 1800 to 2099, or a coordination number's day plus 60, and a valid check digit. A number that cannot be one gets 400 bad-format.",
+    }),
     password: z.string().min(1).meta({ description: "The person's current password, which confirms the change." }),
   }),
   output: Profile,

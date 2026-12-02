@@ -94,6 +94,7 @@ export const confirmTotpHandler = handlePerson<typeof confirmTotp, RightCode>(
           return Promise.resolve(step === undefined ? undefined : { secretId: pending.secret_id, step });
         },
         CODE_FAILED,
+        "code",
       ),
   },
 );

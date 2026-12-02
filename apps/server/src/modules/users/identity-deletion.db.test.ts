@@ -438,6 +438,67 @@ describe("deleting an identity", () => {
       expect(await held()).toEqual({ counters: 0, sessions: 0, events: 0 });
     });
 
+    // A row that the deletion skips can point to a row that it erases: a
+    // session to its known device (ON DELETE SET NULL), and an e-mail change
+    // to the recovery code it waits on (ON DELETE CASCADE). Erasing the row
+    // pointed to would change the held row, and wait for it. A logout holds
+    // its session and then waits for the identity's row, which the deletion
+    // holds, so that wait would close a circle (40P01). The deletion leaves
+    // such a row, and what it points to, to the purge.
+    for (const held of ["a session, and its known device", "an e-mail change, and its recovery code"] as const) {
+      it(`never waits for ${held}, which another transaction holds: leaves both to the purge`, async () => {
+        const person = await addIdentity(owner, { name: "Ylva Dahl" });
+        const [device] = await anonymously<{ id: string }>(app, "SELECT access.remember_device($1, $2, $3) AS id", [person, tokenHash(), T0]);
+        const [session] = await anonymously<{ id: string }>(app, "SELECT access.open_session($1, $2, 'password-email', 'totp', $3, $4) AS id", [
+          tokenHash(),
+          person,
+          device?.id,
+          T0,
+        ]);
+        const code = await owner.query<{ id: string }>("INSERT INTO access.recovery_codes (identity_id, code_hmac, key_id, created_at) VALUES ($1, $2, 1, $3) RETURNING id", [
+          person,
+          someHmac(),
+          T0,
+        ]);
+        const change = await asPerson(app, person, () =>
+          app.query<{ id: string }>("SELECT access.open_email_change($1, $2, 1, $3, $4, $5) AS id", [someEmail(), someHmac(), code.rows[0]?.id, T0, later(T0, 20)]),
+        );
+        const rows = async (): Promise<Record<string, number>> =>
+          (
+            await owner.query<Record<string, number>>(
+              `SELECT (SELECT count(*)::int FROM access.sessions WHERE identity_id = $1) AS sessions,
+                 (SELECT count(*)::int FROM access.known_devices WHERE identity_id = $1) AS devices,
+                 (SELECT count(*)::int FROM access.email_changes WHERE identity_id = $1) AS changes,
+                 (SELECT count(*)::int FROM access.recovery_codes WHERE identity_id = $1) AS codes`,
+              [person],
+            )
+          ).rows[0] ?? {};
+        const holder = await db.admin();
+        try {
+          await holder.query("BEGIN");
+          if (held === "a session, and its known device") {
+            await holder.query("SELECT 1 FROM access.sessions WHERE id = $1 FOR UPDATE", [session?.id]);
+          } else {
+            await holder.query("SELECT 1 FROM access.email_changes WHERE id = $1 FOR UPDATE", [change.rows[0]?.id]);
+          }
+          // The deletion would fail on its lock timeout if it waited for the held row.
+          await inTransaction(app, { actor: person, kind: "user", channel: "rest" }, async () => {
+            await app.query("SET LOCAL lock_timeout = '2s'");
+            await app.query(DELETE_IDENTITY, [person]);
+          });
+        } finally {
+          await holder.query("COMMIT");
+          await holder.end();
+        }
+        expect(await identityOf(person)).toMatchObject({ status: "deleted" });
+        expect(await rows()).toEqual(
+          held === "a session, and its known device" ? { sessions: 1, devices: 1, changes: 0, codes: 0 } : { sessions: 0, devices: 0, changes: 1, codes: 1 },
+        );
+        await inTransaction(app, { channel: "rest" }, () => app.query("SELECT access.purge_expired($1)", [T0]));
+        expect(await rows()).toEqual({ sessions: 0, devices: 0, changes: 0, codes: 0 });
+      });
+    }
+
     it("waits for a work contact that another transaction holds, and then erases it: the purge never would", async () => {
       const person = await addIdentity(owner, { name: "Vera Strand" });
       const membership = await addMembership(app, owner, alfa, { user: person });

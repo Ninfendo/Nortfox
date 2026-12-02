@@ -33,6 +33,7 @@ import {
   expectNoSecretsAtRestFromSignInApps,
   getAs,
   jsonOf,
+  passwordStep,
   signIn,
   signInApp,
   testClock,
@@ -59,6 +60,22 @@ interface Seen {
   readonly status: number;
   readonly retryAfter: string | null;
   readonly code: string;
+}
+
+/** The passwords at the tests' small cost, which counts the checks against a person's own hash: not those against the dummy hash, which check no password. */
+class RealChecks extends PasswordHasher {
+  checked = 0;
+
+  constructor() {
+    super({ cost: { memory: 64, passes: 1, parallelism: 1 } });
+  }
+
+  override async verify(password: string, stored: string | undefined): Promise<boolean> {
+    if (stored !== undefined) {
+      this.checked += 1;
+    }
+    return super.verify(password, stored);
+  }
 }
 
 describe("a change of login data", () => {
@@ -120,6 +137,16 @@ describe("a change of login data", () => {
 
   async function seen(response: Response): Promise<Seen> {
     return { status: response.status, retryAfter: response.headers.get("retry-after"), code: (await problemIn(response)).code };
+  }
+
+  /** A server of its own, with a clock of its own and a count of the passwords it checked. */
+  function serverWithCount(): { server: SignInApp; checked: Argon2Parameters[] } {
+    const checked: Argon2Parameters[] = [];
+    const counting: Argon2id = (parameters) => {
+      checked.push(parameters);
+      return nodeArgon2id(parameters);
+    };
+    return { server: signInApp(pool.database, { clock: testClock(), passwords: new PasswordHasher({ cost: { memory: 64, passes: 1, parallelism: 1 }, argon2id: counting }) }), checked };
   }
 
   it("covers the nine operations that change login data in part 6, deleteMe among them, each only in a browser session", () => {
@@ -265,16 +292,6 @@ describe("a change of login data", () => {
   });
 
   describe("the verification counter", () => {
-    /** A server of its own, with a clock of its own and a count of the passwords it checked. */
-    function serverWithCount(): { server: SignInApp; checked: Argon2Parameters[] } {
-      const checked: Argon2Parameters[] = [];
-      const counting: Argon2id = (parameters) => {
-        checked.push(parameters);
-        return nodeArgon2id(parameters);
-      };
-      return { server: signInApp(pool.database, { clock: testClock(), passwords: new PasswordHasher({ cost: { memory: 64, passes: 1, parallelism: 1 }, argon2id: counting }) }), checked };
-    }
-
     const FAILED: Seen = { status: 422, retryAfter: null, code: "verification-failed" };
     const wait = (seconds: number): Seen => ({ status: 429, retryAfter: String(seconds), code: "too-many-attempts" });
 
@@ -300,6 +317,78 @@ describe("a change of login data", () => {
       expect(counted.rows).toEqual([{ failures: 6 }]);
     });
 
+    it("takes a right password as no failure: the next step of the same change, right after it, waits for none", async () => {
+      const own = serverWithCount();
+      const { person, session } = await signedIn(own.server);
+      for (let failure = 1; failure <= 5; failure += 1) {
+        expect(await seen(await profile.updateTwoStep(own.server, session, { twoStep: "every_login", ...verification("fel-lösenord-varje-gång") }))).toEqual(FAILED);
+      }
+      // Past the wait that the fifth failure set.
+      own.server.clock.advance(2 * MINUTE);
+      const secret = await enrolNewTotp(own.server, session, person.password);
+      // At once: the last failure is still the fifth, two minutes ago.
+      expect((await profile.confirmTotp(own.server, session, codeAt(own.server, secret))).status).toBe(204);
+      const counted = await superuser.query<{ failures: number; last_failure_at: Date }>(
+        "SELECT failures, last_failure_at FROM access.attempt_counters WHERE subject = $1 AND kind = 'verification'",
+        [person.id],
+      );
+      expect(counted.rows).toEqual([{ failures: 5, last_failure_at: new Date(own.server.clock.now().getTime() - 2 * MINUTE) }]);
+    });
+
+    it("counts a wrong password in the identity's cap of 100 an hour too, which the sign-in shares: no more than 100 of one identity's passwords are checked in an hour", async () => {
+      const real = new RealChecks();
+      const own = signInApp(pool.database, { clock: testClock(), passwords: real });
+      const { person, session } = await signedIn(own);
+      const start = own.clock.now().getTime();
+      const checkedBefore = real.checked;
+      let verifications: Seen[] = [];
+      // Each path sends a wrong password whenever its own delays let it, for 59 minutes: the sign-in by e-mail, and a verification.
+      for (let round = 0; round < 1000 && own.clock.now().getTime() - start < 59 * MINUTE; round += 1) {
+        const bySignIn = await passwordStep(own, person.email, "fel-lösenord-vid-inloggning");
+        const byVerification = await profile.updateMe(own, session, { name: "Alva Gissad", ...verification("fel-lösenord-vid-ändring") });
+        verifications = [...verifications.slice(-1), await seen(byVerification.clone())];
+        const waits = [bySignIn, byVerification].flatMap((answer) => (answer.status === 429 ? [Number(answer.headers.get("retry-after"))] : []));
+        own.clock.advance(waits.length === 2 ? Math.min(...waits) * SECOND : 0);
+      }
+      expect(real.checked - checkedBefore).toBe(100);
+      // The cap holds for a verification by a right password too, with no check, until the hour from the first failure has passed.
+      const right = await profile.updateMe(own, session, { name: "Alva Rätt", ...verification(person.password) });
+      expect(right.status).toBe(429);
+      expect(Number(right.headers.get("retry-after"))).toBeLessThanOrEqual(60);
+      expect(real.checked - checkedBefore).toBe(100);
+      expect(verifications.at(-1)?.status).toBe(429);
+    });
+
+    it("refuses a verification while the identity is at its cap, with no check, and counts its own failures there, which then refuse the sign-in silently", async () => {
+      const real = new RealChecks();
+      const own = signInApp(pool.database, { clock: testClock(), passwords: real });
+      const { person, session } = await signedIn(own);
+      const at = own.clock.now();
+      // 99 failed sign-ins of the identity, by both forms, in the last 20 minutes.
+      await owner.query("INSERT INTO access.attempt_counters (subject, kind, window_started_at, failures, last_failure_at) VALUES ($1, 'password', $2, 99, $3)", [
+        person.id,
+        new Date(at.getTime() - 20 * MINUTE),
+        new Date(at.getTime() - 2 * MINUTE),
+      ]);
+      // A right password gives its count back: the identity stays at 99.
+      expect((await profile.updateMe(own, session, { name: "Alva Rätt", ...verification(person.password) })).status).toBe(200);
+      const checked = real.checked;
+      // The hundredth failure is a wrong verification: it is checked, and locks the identity's password until the hour has passed.
+      expect(await seen(await profile.updateMe(own, session, { name: "Alva Fel", ...verification("det-hundrade-felet") }))).toEqual(FAILED);
+      expect(real.checked).toBe(checked + 1);
+      own.clock.advance(MINUTE);
+      expect(await seen(await profile.updateMe(own, session, { name: "Alva Rätt", ...verification(person.password) }))).toEqual(wait(39 * 60));
+      expect(await jsonOf(await passwordStep(own, person.email, person.password), 422)).toMatchObject({ code: "sign-in-failed" });
+      expect(real.checked).toBe(checked + 1);
+      const events = await superuser.query<{ kind: string; details: Record<string, unknown> }>(
+        "SELECT kind, details FROM access.account_events WHERE identity_id = $1 AND kind IN ('sign-in-locked', 'verification-locked')",
+        [person.id],
+      );
+      expect(events.rows).toEqual([{ kind: "sign-in-locked", details: { step: "password", until: new Date(at.getTime() + 40 * MINUTE).toISOString() } }]);
+      own.clock.advance(39 * MINUTE);
+      expect((await profile.updateMe(own, session, { name: "Alva Rätt", ...verification(person.password) })).status).toBe(200);
+    });
+
     it("stops every verification at 100 failures until the hour has passed, and records the lock in Kontoaktivitet once", async () => {
       const own = serverWithCount();
       const { person, session } = await signedIn(own.server);
@@ -322,6 +411,85 @@ describe("a change of login data", () => {
         [person.id],
       );
       expect(events.rows).toEqual([{ kind: "verification-locked", details: { until: new Date(at.getTime() + 40 * MINUTE).toISOString() } }]);
+    });
+  });
+
+  // A repeat with the key of a write that a verification passed gives the
+  // first answer, with no new check (docs/api.md, idempotency keys). The
+  // request's fingerprint leaves out the passwords and the codes, so the
+  // answer to a repeat never depends on them: it cannot test a guess of the
+  // password, which would count nowhere, also past the counter's lock.
+  describe("a repeat with the key of a verified write", () => {
+    it("gets the first answer whatever password it holds, from another session too and while the counter is locked, and checks and counts none", async () => {
+      const own = serverWithCount();
+      const { person, session } = await signedIn(own.server);
+      own.server.clock.advance(MINUTE);
+      const other = (await signIn(own.server, person)).session;
+      const body = (password: string): Readonly<Record<string, unknown>> => ({ name: "Alva Nyberg", ...verification(password) });
+      const first = await profile.updateMe(own.server, session, body(person.password), "byt-mitt-namn");
+      const answer = await first.clone().text();
+      expect(first.status).toBe(200);
+      const repeat = async (from: string, password: string): Promise<string> => {
+        const again = await profile.updateMe(own.server, from, body(password), "byt-mitt-namn");
+        return `${String(again.status)} ${await again.text()}`;
+      };
+      const checked = own.checked.length;
+      const counters = async (): Promise<{ kind: string; failures: number }[]> =>
+        (await superuser.query<{ kind: string; failures: number }>("SELECT kind, failures FROM access.attempt_counters WHERE subject = $1 ORDER BY kind", [person.id])).rows;
+      // The right password gave its count back: no counter is left.
+      expect(await counters()).toEqual([]);
+      const guesses = ["fel-lösenord-ett", "fel-lösenord-två", "fel-lösenord-tre", person.password];
+      for (const from of [session, other]) {
+        for (const password of guesses) {
+          expect(await repeat(from, password), password).toBe(`200 ${answer}`);
+        }
+      }
+      expect(await counters()).toEqual([]);
+      // Locked: the repeat still gets the first answer, with any password.
+      const at = own.server.clock.now();
+      await owner.query("INSERT INTO access.attempt_counters (subject, kind, window_started_at, failures, last_failure_at, locked_until) VALUES ($1, 'verification', $2, 100, $2, $3)", [
+        person.id,
+        at,
+        new Date(at.getTime() + 30 * MINUTE),
+      ]);
+      for (const password of guesses) {
+        expect(await repeat(other, password), password).toBe(`200 ${answer}`);
+      }
+      expect(own.checked.length).toBe(checked);
+      expect(await counters()).toEqual([{ kind: "verification", failures: 100 }]);
+      await owner.query("DELETE FROM access.attempt_counters WHERE subject = $1", [person.id]);
+      // Another change with the key is another request, whatever its password: 422, and no password is checked.
+      for (const password of guesses) {
+        const another = await profile.updateMe(own.server, other, { name: "Alva Annan", ...verification(password) }, "byt-mitt-namn");
+        expect(await jsonOf(another, 422), password).toMatchObject({ code: "idempotency-key-reused" });
+      }
+      expect(own.checked.length).toBe(checked);
+    });
+
+    it("gets the first answer of an answer shown once, and of changePassword, whatever passwords it holds", async () => {
+      const own = serverWithCount();
+      const { person, session } = await signedIn(own.server);
+      expect((await profile.createRecoveryCode(own.server, session, verification(person.password), "ny-kod")).status).toBe(201);
+      for (const password of ["fel-lösenord-här", person.password]) {
+        expect(await jsonOf(await profile.createRecoveryCode(own.server, session, verification(password), "ny-kod"), 409), password).toMatchObject({
+          code: "answer-shown-once",
+          answer: {},
+        });
+      }
+      const changed = "det-nya-lösenordet-som-gäller";
+      expect((await profile.changePassword(own.server, session, { oldPassword: person.password, newPassword: changed }, "byt-losenord")).status).toBe(204);
+      const checked = own.checked.length;
+      for (const [oldPassword, newPassword] of [
+        [person.password, changed],
+        ["fel-lösenord-här", changed],
+        [person.password, "en-gissning-av-det-nya"],
+        [changed, "ännu-en-gissning"],
+      ] as const) {
+        expect((await profile.changePassword(own.server, session, { oldPassword, newPassword }, "byt-losenord")).status, `${oldPassword} ${newPassword}`).toBe(204);
+      }
+      expect(own.checked.length).toBe(checked);
+      // The first change is the one that holds.
+      expect((await profile.updateMe(own.server, session, { name: "Alva Ändrad", ...verification(changed) })).status).toBe(200);
     });
   });
 

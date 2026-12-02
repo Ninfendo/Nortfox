@@ -54,7 +54,7 @@ import { commit, rollBack, type Ending } from "../../db/database.ts";
 import { MAIL_NOT_CONFIGURED_FOR_CODE } from "../../mail/mailer.ts";
 import { addAccountEvent, asPerson, changeDetails } from "../auth/account-events.ts";
 import { formSubject, readIdentifier } from "../auth/identifier.ts";
-import { PASSWORD_CAP, PASSWORD_WINDOW_MS, countFailure, giveBackFailure, lockAttempts, passwordLockEnd, passwordWait, type AttemptCounter } from "../auth/limits.ts";
+import { PASSWORD_CAP, PASSWORD_WINDOW_MS, countFailure, giveBackFailure, lockAttempts, passwordLockEnd, passwordWait, type Counted } from "../auth/limits.ts";
 import { findLogin } from "../auth/login.ts";
 import { claimEmailChange, codeMatches, openEmailChange } from "./email-change.ts";
 import { readMe } from "./identity.ts";
@@ -122,11 +122,11 @@ interface StoredCode {
   readonly code_hmac: Buffer;
 }
 
-/** An attempt, counted and free to run: the identity its identifier names, if any, its form's counter after the count, and the identity's live code, if any. */
+/** An attempt, counted and free to run: the identity its identifier names, if any, its count in its form's counter, and the identity's live code, if any. */
 interface Attempt {
   readonly person: string | undefined;
   readonly subject: string;
-  readonly counted: AttemptCounter;
+  readonly counted: Counted;
   readonly stored: StoredCode | undefined;
 }
 
@@ -149,8 +149,8 @@ function codeIsRight(installKey: InstallKey, attempt: Attempt, code: string): bo
  */
 async function failed(call: NoneCall, attempt: Attempt, byEmail: boolean): Promise<Answer<never>> {
   const { database, channel, later } = call;
-  if (attempt.counted.failures === PASSWORD_CAP) {
-    const until = passwordLockEnd(attempt.counted);
+  if (attempt.counted.after.failures === PASSWORD_CAP) {
+    const until = passwordLockEnd(attempt.counted.after);
     await database.write({ channel }, async (tx) => {
       await lockAttempts(tx, attempt.subject, "recovery", until);
       return commit(undefined);
@@ -180,14 +180,14 @@ export const useRecoveryCodeHandler = handleNone(useRecoveryCode, async (call, {
     const { login, form } = await findLogin(tx, identifier.value);
     const person = login?.identityId;
     const subject = formSubject(services.installKey, form);
-    const { before, after } = await countFailure(tx, subject, "recovery", PASSWORD_WINDOW_MS, at, person);
-    const wait = passwordWait(before, at);
+    const counted = await countFailure(tx, subject, "recovery", PASSWORD_WINDOW_MS, at, person);
+    const wait = passwordWait(counted.before, at);
     if (wait !== undefined) {
       return rollBack({ wait });
     }
     // The same statement for a known and an unknown identifier: an unknown one has no code.
     const found = await tx.query<StoredCode>("SELECT code_id, code_hmac FROM access.recovery_code_for($1)", [person ?? null]);
-    return commit({ person, subject, counted: after, stored: found.rows[0] });
+    return commit({ person, subject, counted, stored: found.rows[0] });
   });
   if ("wait" in claim) {
     return tooManyAttempts(claim.wait);
@@ -207,7 +207,7 @@ export const useRecoveryCodeHandler = handleNone(useRecoveryCode, async (call, {
         return rollBack(false);
       }
       await tx.query("UPDATE access.identities SET mobile = $2 WHERE id = $1", [person, mobile]);
-      await giveBackFailure(tx, claim.subject, "recovery");
+      await giveBackFailure(tx, claim.subject, "recovery", claim.counted);
       await addAccountEvent(tx, person, { kind: "mobile-changed", details });
       await addAccountEvent(tx, person, { kind: "recovery-code-used", details });
       return commit(true);
@@ -221,7 +221,7 @@ export const useRecoveryCodeHandler = handleNone(useRecoveryCode, async (call, {
       if (!(await openEmailChange(tx, mail, services.installKey, { person, name: user.name, email }, at, stored.code_id))) {
         return rollBack(false);
       }
-      await giveBackFailure(tx, claim.subject, "recovery");
+      await giveBackFailure(tx, claim.subject, "recovery", claim.counted);
       return commit(true);
     });
     return opened ? ok({}) : refused(RECOVERY_FAILED);
@@ -240,7 +240,7 @@ export const useRecoveryCodeHandler = handleNone(useRecoveryCode, async (call, {
       return rollBack(false);
     }
     await tx.query("UPDATE access.identities SET email = $2 WHERE id = $1", [person, address]);
-    await giveBackFailure(tx, claim.subject, "recovery");
+    await giveBackFailure(tx, claim.subject, "recovery", claim.counted);
     await addAccountEvent(tx, person, { kind: "email-changed", details });
     await addAccountEvent(tx, person, { kind: "recovery-code-used", details });
     return commit(true);

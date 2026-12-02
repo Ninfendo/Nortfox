@@ -14,17 +14,26 @@
 //    counts the attempt in the identity's verification counter before it is
 //    checked, under the counter's row lock, with the delays and the cap of
 //    the password step (limits.ts): an attempt that comes too soon rolls its
-//    count back and gets 429 too-many-attempts. The same transaction reads
-//    what the attempt is checked against, and commits.
+//    count back and gets 429 too-many-attempts. A password counts in the
+//    identity's own cap of the password step too, which the sign-in counts
+//    its failures by both identifier forms in: while that is at its 100 an
+//    hour, the attempt rolls both counts back and gets 429 until the hour
+//    has passed. So the sign-in and the verifications together check no more
+//    than 100 of an identity's passwords an hour (ASVS 4.0.3 2.2.1). The same
+//    transaction reads what the attempt is checked against, and commits.
 // 2. The check runs with no transaction open: Argon2id for a password,
 //    against the dummy hash when the person has none, so no connection waits
 //    for it; an HMAC or a TOTP code for a code.
 // 3. A wrong one has counted already, and gets 422 verification-failed at
 //    its field. The one that brings the counter to 100 locks the
 //    verification until the window's hour has passed, and Kontoaktivitet
-//    records the lock once. A right one gives back its own count, and clears
-//    none of the failures before it: so a right password never opens more
-//    guesses of a code.
+//    records the lock once; a password that brings the identity's cap to 100
+//    locks the sign-in's password step the same way, and Kontoaktivitet
+//    records that lock as the sign-in does. A right one gives back its own
+//    counts, and with them its time as the last failure, and clears none of
+//    the failures before it: so a right password never opens more guesses of
+//    a code, and the next step of the same change, such as confirmTotp after
+//    enrolTotp, waits for no failure that did not happen.
 //
 // So a stolen session cannot guess the person's password, nor the six digits
 // of a code across new changes, without limit. A password that the wrapper
@@ -43,7 +52,7 @@ import { sessionOf, type RequestContext } from "../../api/context.ts";
 import { credentialEnded, ok, refused, tooManyAttempts, type Answer, type CheckCall, type PersonCall, type RuleRefusal } from "../../api/operation.ts";
 import { commit, rollBack, type Ending, type Queryable } from "../../db/database.ts";
 import { addAccountEvent, asPerson } from "../auth/account-events.ts";
-import { PASSWORD_CAP, PASSWORD_WINDOW_MS, countFailure, giveBackFailure, lockAttempts, passwordLockEnd, passwordWait, type AttemptCounter } from "../auth/limits.ts";
+import { PASSWORD_CAP, PASSWORD_WINDOW_MS, countFailure, giveBackFailure, lockAttempts, passwordCapWait, passwordLockEnd, passwordWait, type Counted } from "../auth/limits.ts";
 
 /** The refusal of a change of login data that came with no verification. */
 export const VERIFICATION_REQUIRED: RuleRefusal = {
@@ -67,36 +76,46 @@ export interface PasswordChecked {
 }
 
 /**
- * What an attempt's first transaction gives: the counter after its count,
- * and what the attempt is checked against; the seconds it must wait; or that
- * the identity is active no more.
+ * What an attempt's first transaction gives: its count in the verification
+ * counter, its count in the identity's own cap of the password step for a
+ * password, and what the attempt is checked against; the seconds it must
+ * wait; or that the identity is active no more.
  */
-type Counted<Against> = { readonly counted: AttemptCounter; readonly against: Against } | { readonly wait: number } | "ended";
+type Claimed<Against> = { readonly counted: Counted; readonly capped: Counted | undefined; readonly against: Against } | { readonly wait: number } | "ended";
 
 /**
  * Checks one verification of the person's, in the order above. `read`
  * gives, in the counting transaction, what the attempt is checked against;
  * `matches` checks it, with no transaction open; `refusal` is the answer to
- * a wrong one. It gives what `matches` gave of a right one.
+ * a wrong one. `kind` is what it checks: a password counts in the
+ * identity's own cap of the password step too, and a code does not. It
+ * gives what `matches` gave of a right one.
  */
 export async function verified<Against, Right>(
   call: CheckCall,
   read: (tx: Queryable, at: Date) => Promise<Against>,
   matches: (against: Against, at: Date) => Promise<Right | undefined>,
   refusal: RuleRefusal,
+  kind: "password" | "code",
 ): Promise<Answer<Right>> {
   const { database, context } = call;
   const person = context.personId;
   const settings = asPerson(person, context.channel);
   const at = call.now();
-  const first = await database.write(settings, async (tx): Promise<Ending<Counted<Against>>> => {
+  const first = await database.write(settings, async (tx): Promise<Ending<Claimed<Against>>> => {
     const live = await tx.query("SELECT 1 FROM access.identities WHERE id = $1 AND status = 'active' FOR KEY SHARE", [person]);
     if (live.rows.length === 0) {
       return rollBack("ended");
     }
-    const { before, after } = await countFailure(tx, person, "verification", PASSWORD_WINDOW_MS, at);
-    const wait = passwordWait(before, at);
-    return wait === undefined ? commit({ counted: after, against: await read(tx, at) }) : rollBack({ wait });
+    const counted = await countFailure(tx, person, "verification", PASSWORD_WINDOW_MS, at);
+    const wait = passwordWait(counted.before, at);
+    if (wait !== undefined) {
+      return rollBack({ wait });
+    }
+    // The identity's own counter, whose subject is its id: the one the sign-in counts its cap in (access.count_password_identity).
+    const capped = kind === "password" ? await countFailure(tx, person, "password", PASSWORD_WINDOW_MS, at) : undefined;
+    const cap = passwordCapWait(capped?.before, at);
+    return cap === undefined ? commit({ counted, capped, against: await read(tx, at) }) : rollBack({ wait: cap });
   });
   if (first === "ended") {
     return credentialEnded();
@@ -104,9 +123,13 @@ export async function verified<Against, Right>(
   if ("wait" in first) {
     return tooManyAttempts(first.wait);
   }
+  const { counted, capped } = first;
   const giveBack = (): Promise<void> =>
     database.write(settings, async (tx) => {
-      await giveBackFailure(tx, person, "verification");
+      await giveBackFailure(tx, person, "verification", counted);
+      if (capped !== undefined) {
+        await giveBackFailure(tx, person, "password", capped);
+      }
       return commit(undefined);
     });
   let right: Right | undefined;
@@ -120,12 +143,20 @@ export async function verified<Against, Right>(
     await giveBack();
     return ok(right);
   }
-  const { counted } = first;
-  if (counted.failures === PASSWORD_CAP) {
-    const until = passwordLockEnd(counted);
+  if (counted.after.failures === PASSWORD_CAP) {
+    const until = passwordLockEnd(counted.after);
     await database.write(settings, async (tx) => {
       await lockAttempts(tx, person, "verification", until);
       await addAccountEvent(tx, person, { kind: "verification-locked", details: { until: until.toISOString() } });
+      return commit(undefined);
+    });
+  }
+  if (capped?.after.failures === PASSWORD_CAP) {
+    // The identity's cap, which this password reached, locks the sign-in's password step as the sign-in's own hundredth failure does.
+    const until = passwordLockEnd(capped.after);
+    await database.write(settings, async (tx) => {
+      await lockAttempts(tx, person, "password", until);
+      await addAccountEvent(tx, person, { kind: "sign-in-locked", details: { step: "password", until: until.toISOString() } });
       return commit(undefined);
     });
   }
@@ -227,5 +258,6 @@ export function checkPassword(call: CheckCall, password: string, pointer: string
       return right && stored !== undefined ? { hash: stored, pointer } : undefined;
     },
     passwordFailed(pointer),
+    "password",
   );
 }

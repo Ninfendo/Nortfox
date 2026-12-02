@@ -147,7 +147,7 @@ export function resetMail(mail: ResetMail): MailMessage {
       `${RESET_PASSWORD}:`,
       mail.link,
       "",
-      `Länken gäller i ${String(RESET_LINK_MINUTES)} minuter och fungerar en gång. Det nya lösenordet loggar ut dig överallt.`,
+      `Länken gäller i ${String(RESET_LINK_MINUTES)} minuter och fungerar en gång. Det nya lösenordet loggar ut dig i alla webbläsare.`,
       "",
       "Har du inte bett om ett nytt lösenord kan du bortse från det här meddelandet. Ingenting ändras utan länken.",
     ].join("\n"),
