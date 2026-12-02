@@ -4,6 +4,7 @@ import { FONT_FILES, pinProblems } from "./font-files.ts";
 import { honouredFolderOf, judgeMarkers } from "./markers.ts";
 import { pathHasName, pathReadings, scanField, scanFile, type Finding, type PathText } from "./scan.ts";
 import type { Source } from "./sources.ts";
+import type { ProtectedNames } from "./words.ts";
 
 /**
  * One key per path as git stores it. Two paths may read the same as UTF-8,
@@ -15,8 +16,12 @@ const keyOf = (path: PathText): string => pathReadings(path).join("\0");
  * Checks everything a source gathered. A source that holds every tracked
  * file also has the pinned list checked against it, so the list never goes
  * stale.
+ *
+ * Only a file in an honoured folder, a folder on the marker allowlist that
+ * holds its marker, may hold the names that the list marks (scanFile). The
+ * markers, the text fields and every other file are checked with every name.
  */
-export function check(source: Source, words: readonly string[]): Finding[] {
+export function check(source: Source, { words, exempt }: ProtectedNames): Finding[] {
   const aliases = new Map(source.files.map((file) => [keyOf(file), file.alias]));
   const verdict = judgeMarkers(source.markers, source.allowlist, (marker) =>
     pathHasName(marker, words) ? (aliases.get(keyOf(marker)) ?? "a marker file") : marker.path,
@@ -24,7 +29,12 @@ export function check(source: Source, words: readonly string[]): Finding[] {
   const findings: Finding[] = [...verdict.findings];
   for (const file of source.files) {
     findings.push(
-      ...scanFile({ ...file, honouredFolder: honouredFolderOf(file.path, verdict.honoured) }, words, source.fontPins),
+      ...scanFile(
+        { ...file, honouredFolder: honouredFolderOf(file.path, verdict.honoured) },
+        words,
+        source.fontPins,
+        exempt,
+      ),
     );
   }
   if (source.wholeTree) {

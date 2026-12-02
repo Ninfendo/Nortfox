@@ -11,6 +11,12 @@ import { pathToFileURL } from "node:url";
 /** Made-up words for the tests. The real list never appears in a test. */
 export const FAKE_WORDS = ["zarquon", "blirvex"] as const;
 export const FAKE_LIST = FAKE_WORDS.join("\n");
+/**
+ * The same list with its first word marked, as the owner marks the one name
+ * that a marker in an honoured folder exempts: zarquon is exempt there, and
+ * blirvex never is.
+ */
+export const MARKED_LIST = `+${FAKE_WORDS[0]}\n${FAKE_WORDS[1]}`;
 
 export interface TestRepo {
   readonly dir: string;

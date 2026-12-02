@@ -3,7 +3,11 @@
 // The marker file. A folder that holds a `.protected-name-ok` marker may name
 // one other system, but only when the folder is on the marker allowlist, which
 // the check reads from the base branch (docs/decisions/0011-names-policy.md).
-// A marker anywhere else is itself a finding, and silences nothing.
+// There a marker exempts only the names that the list of protected names
+// marks, the established system's, and only in the folder's files and in
+// their paths below the folder. Every other name on the list stays refused
+// there too, and a list with no marked name exempts nothing (words.ts,
+// scan.ts). A marker anywhere else is itself a finding, and silences nothing.
 
 import type { Finding } from "./scan.ts";
 
@@ -29,7 +33,7 @@ export function isMarker(path: string): boolean {
 }
 
 export interface MarkerVerdict {
-  /** Allowlisted folders that hold a marker: their files may name the system. */
+  /** Allowlisted folders that hold a marker: their files may hold the marked names. */
   readonly honoured: readonly string[];
   /** Markers outside the allowlist. */
   readonly findings: readonly Finding[];

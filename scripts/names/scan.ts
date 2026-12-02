@@ -571,15 +571,12 @@ export interface FileToCheck extends PathText {
 }
 
 /**
- * The readings of the path to check: the whole path, or in an honoured
- * folder only the folder, which is the same number of parts in every
- * reading, because a "/" is the same byte in each of them.
+ * The readings of an honoured folder's own path, in a file's path: the same
+ * number of parts in every reading, because a "/" is the same byte in each of
+ * them.
  */
-function pathToCheck(file: FileToCheck): PathText {
-  if (file.honouredFolder === undefined) {
-    return file;
-  }
-  const parts = file.honouredFolder.split("/").length;
+function folderPath(file: PathText, folder: string): PathText {
+  const parts = folder.split("/").length;
   const [path = "", ...others] = pathReadings(file).map((reading) => reading.split("/").slice(0, parts).join("/"));
   return { path, pathAlsoReadAs: others };
 }
@@ -616,16 +613,30 @@ function scanFont(path: string, label: string, bytes: Uint8Array, words: readonl
  * Checks a file's path and its contents. When any reading of the path holds
  * a name, the report names the file by its alias, so the log never shows the
  * path. A font file is read only when `pins` holds it.
+ *
+ * In an honoured folder, the names in `exempt`, the marked ones, may stand in
+ * the file's contents and in its path below the folder. The folder's own path
+ * is checked with every name. The whole path, folded as one line, so that a
+ * name that runs on across a "/" is caught, and the contents are checked with
+ * every name but the marked ones. The binary, LFS, unreadable and font checks
+ * are the same as anywhere else. The file is named by its alias when its path
+ * holds any name, a marked one too. Outside an honoured folder, `exempt`
+ * counts for nothing.
  */
-export function scanFile(file: FileToCheck, words: readonly string[], pins: FontPins = NO_PINS): Finding[] {
-  const named = pathHasName(pathToCheck(file), words);
+export function scanFile(
+  file: FileToCheck,
+  words: readonly string[],
+  pins: FontPins = NO_PINS,
+  exempt: readonly string[] = [],
+): Finding[] {
+  const folder = file.honouredFolder;
+  const checked = folder === undefined ? words : words.filter((word) => !exempt.includes(word));
+  const folderNamed = folder !== undefined && pathHasName(folderPath(file, folder), words);
+  const named = folderNamed || pathHasName(file, words);
   const label = named ? file.alias : file.path;
   const findings: Finding[] = [];
-  if (named) {
+  if (folder === undefined ? named : folderNamed || pathHasName(file, checked)) {
     findings.push({ place: `${label} (its path)`, reason: "name" });
-  }
-  if (file.honouredFolder !== undefined) {
-    return findings;
   }
   if (file.unreadable === true) {
     findings.push({ place: label, reason: "unreadable" });
@@ -639,7 +650,7 @@ export function scanFile(file: FileToCheck, words: readonly string[], pins: Font
     return findings;
   }
   if (READABLE_BINARY_EXTENSIONS.has(extensionOf(file.path))) {
-    return [...findings, ...scanFont(file.path, label, file.bytes, words, pins)];
+    return [...findings, ...scanFont(file.path, label, file.bytes, checked, pins)];
   }
   if (isBinary(file.bytes, file.path)) {
     findings.push({ place: label, reason: "binary" });
@@ -648,7 +659,7 @@ export function scanFile(file: FileToCheck, words: readonly string[], pins: Font
   const seen = new Set<string>();
   const options = { lockfile: file.path === LOCKFILE };
   for (const text of fileTexts(file.bytes)) {
-    for (const finding of scanText(text, words, (line) => `${label}:${String(Math.max(line, 1))}`, options)) {
+    for (const finding of scanText(text, checked, (line) => `${label}:${String(Math.max(line, 1))}`, options)) {
       if (!seen.has(finding.place)) {
         seen.add(finding.place);
         findings.push(finding);
