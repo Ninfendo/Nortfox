@@ -102,6 +102,10 @@ const COMPANY_POLICIES: readonly Policy[] = [
 // membership function makes (db/migrations/0007_companies_memberships.sql):
 // the person's live memberships, and the companies that hold one.
 const PERSON_MEMBERSHIPS = "(live_user_id = access.current_person_id())";
+// The owner's read of a deleted identity's memberships, in every company,
+// which only the identities' trigger and its erasure make
+// (db/migrations/0012_profile.sql).
+const DELETED_MEMBERSHIPS = "(EXISTS ( SELECT\n   FROM access.identities i\n  WHERE ((i.id = memberships.user_id) AND (i.status = 'deleted'::text))))";
 const PERSON_COMPANIES =
   "(EXISTS ( SELECT\n   FROM access.memberships m\n  WHERE ((m.company_id = companies.company_id) AND (m.live_user_id = access.current_person_id()))))";
 
@@ -150,8 +154,13 @@ export const GUARD_EXCEPTIONS: ReadonlyMap<string, GuardException> = new Map<str
     "access.memberships",
     {
       kind: "own policies",
-      why: "The company policies, and the owner reads the live memberships of the transaction's person in every company, which only the one membership function does. The app reads only its company's.",
-      policies: [...COMPANY_POLICIES, { role: OWNER, command: "SELECT", using: PERSON_MEMBERSHIPS, check: null }],
+      why: "The company policies, and the owner reads the live memberships of the transaction's person in every company, which only the one membership function does, and the memberships of a deleted identity in every company, which only the identities' trigger reads when an identity becomes deleted. The app reads only its company's.",
+      policies: [
+        ...COMPANY_POLICIES,
+        { role: OWNER, command: "SELECT", using: PERSON_MEMBERSHIPS, check: null },
+        { role: OWNER, command: "SELECT", using: DELETED_MEMBERSHIPS, check: null },
+      ],
+      earlier: { until: "access.email_changes", policies: [...COMPANY_POLICIES, { role: OWNER, command: "SELECT", using: PERSON_MEMBERSHIPS, check: null }] },
     },
   ],
   [
@@ -282,6 +291,15 @@ export const INSTALL_TABLES: ReadonlyMap<string, InstallTable> = new Map<string,
   ["access.oauth_codes", { class: "secret", why: "It holds the hashes of the OAuth codes. Only the lookup functions read it." }],
   ["access.oauth_access_tokens", { class: "secret", why: "It holds the hashes of the MCP access tokens. Only the lookup functions read it." }],
   ["access.oauth_refresh_tokens", { class: "secret", why: "It holds the hashes of the MCP refresh tokens. Only the lookup functions read it." }],
+  ["access.reset_tokens", { class: "secret", why: "It holds the hashes of the password reset links. Only the lookup functions read it." }],
+  [
+    "access.recovery_codes",
+    { class: "secret", why: "It holds the HMAC of each identity's recovery code, with the key's id. Only the lookup functions read it." },
+  ],
+  [
+    "access.email_changes",
+    { class: "secret", why: "It holds each identity's pending new e-mail address, with the HMAC of the code sent to it. Only the lookup functions read it." },
+  ],
 ]);
 
 /** The owner's one policy on every install-wide table: every row, which the lookup functions read and write through. */

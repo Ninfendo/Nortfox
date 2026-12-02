@@ -4,6 +4,9 @@ import { createOperations, type Operations } from "./generated.ts";
 import { createSend, type ClientOptions } from "./runtime.ts";
 
 export type {
+  AccountActivity,
+  AccountEvent,
+  AccountEventDetails,
   ApiToken,
   AuthorizationRedirect,
   AuthorizationRequest,
@@ -11,6 +14,7 @@ export type {
   CompanyChoice,
   CompanySummary,
   Consent,
+  EmailChange,
   FieldProblem,
   Health,
   Invitation,
@@ -25,16 +29,19 @@ export type {
   PermissionCatalogue,
   PermissionGroup,
   Problem,
+  Profile,
   ProgramAdmin,
   ProgramDefinition,
   ProgramGrant,
   RecentCompanies,
+  RecoveryCode,
   RoleDefinition,
   Session,
   SetupResult,
   TotpEnrolment,
   User,
   UserRights,
+  Verification,
   Operations
 } from "./generated.ts";
 export type { PermissionGroupKey, PermissionKey, Program, RightKey, Role, Scope, SysAdmin } from "./generated.ts";

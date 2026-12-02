@@ -14,11 +14,11 @@ import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appPool, type AppPool } from "../../../test/api.ts";
 import { failureOf, freshDatabase, type TestDatabase } from "../../../test/database.ts";
-import { addIdentity, deleteIdentity, tokenHash } from "../../../test/identities.ts";
+import { addIdentity, forceDeleted, tokenHash } from "../../../test/identities.ts";
 import { addCompanyWithOwner } from "../../../test/ledger.ts";
 import { aCompany, addMembership, asMember, changeMembership, membershipIn, type Company } from "../../../test/memberships.ts";
 import { commit, type PersonSettings, type Queryable } from "../../db/database.ts";
-import { ResolvedMembership, activeMemberships, invitationEntry, resolveActive, type InvitationEntry } from "./resolve.ts";
+import { LiveMembership, ResolvedMembership, activeMemberships, invitationEntry, liveForDeletion, resolveActive, type InvitationEntry } from "./resolve.ts";
 
 /** What the transaction holds of the company and the actor, "" when unset. */
 async function settingsOf(tx: Queryable): Promise<{ company: string; actor: string; kind: string }> {
@@ -45,6 +45,14 @@ function present(membership: ResolvedMembership | undefined): ResolvedMembership
     throw new Error("The one membership function gave no membership.");
   }
   return membership;
+}
+
+/** A live membership, which a test expects the function to give. */
+function presentLive(live: LiveMembership | undefined): LiveMembership {
+  if (live === undefined) {
+    throw new Error("The one membership function gave no live membership.");
+  }
+  return live;
 }
 
 /** The entry of a live invitation link, which a test expects the database to give. */
@@ -144,10 +152,11 @@ describe("the one membership function in the server", () => {
       expect(await pool.database.read(asThePerson(person, "system"), async (tx) => commit(await resolveActive(tx, alfa.id)))).toBeUndefined();
     });
 
+    // The database never deletes an identity that holds an active membership; the superuser makes that state, to show the second lock.
     it("gives nothing for an identity that is not active", async () => {
       const company = await aCompany(app, "Testbolaget Epsilon AB");
       expect((await pool.database.read(asThePerson(company.owner), async (tx) => commit(await resolveActive(tx, company.id))))?.companyId).toBe(company.id);
-      await deleteIdentity(app, company.owner);
+      await forceDeleted(db, company.owner);
       expect(await pool.database.read(asThePerson(company.owner), async (tx) => commit(await resolveActive(tx, company.id)))).toBeUndefined();
     });
   });
@@ -166,6 +175,59 @@ describe("the one membership function in the server", () => {
       const nobody = await addIdentity(owner, { name: "Sixten Ros" });
       expect(await pool.database.read(asThePerson(nobody), async (tx) => commit(await activeMemberships(tx)))).toEqual([]);
       expect(await pool.database.lookup("rest", async (tx) => commit(await activeMemberships(tx)))).toEqual([]);
+    });
+  });
+
+  describe("liveForDeletion", () => {
+    it("gives the person's active and inactive memberships, by the company's name, in every company or in one, and no other", async () => {
+      // A removed membership and one left stay out, and so do another person's.
+      const delta = await aCompany(app, "Testbolaget Delta AB");
+      const inDelta = await addMembership(app, owner, delta, { user: person });
+      await changeMembership(app, delta, inDelta, "status = 'removed'");
+      const found = await pool.database.read(asThePerson(), async (tx) => commit(await liveForDeletion(tx)));
+      expect(found.every((live) => live instanceof LiveMembership)).toBe(true);
+      expect(found.map((live) => [live.company.name, live.status, live.adminLevel, live.personId])).toEqual([
+        ["Testbolaget Alfa AB", "active", "owner", person],
+        ["Testbolaget Beta AB", "active", null, person],
+        ["Testbolaget Gamma AB", "inactive", "admin", person],
+      ]);
+      const inGamma = await pool.database.read(asThePerson(), async (tx) => commit(await liveForDeletion(tx, gamma.id)));
+      expect(inGamma.map((live) => [live.companyId, live.status])).toEqual([[gamma.id, "inactive"]]);
+      expect(await pool.database.read(asThePerson(), async (tx) => commit(await liveForDeletion(tx, delta.id)))).toEqual([]);
+      expect(await pool.database.read(asThePerson(), async (tx) => commit(await liveForDeletion(tx, randomUUID())))).toEqual([]);
+      expect(await pool.database.lookup("rest", async (tx) => commit(await liveForDeletion(tx)))).toEqual([]);
+    });
+
+    it("lets a person's transaction enter the company once with one that the function gave in it, for its person; and nothing else takes one", async () => {
+      const entered = await pool.database.person("write", asThePerson(), async (tx) => {
+        const [live] = await liveForDeletion(tx, gamma.id);
+        if (live === undefined) {
+          throw new Error("The person is an inactive member of Gamma.");
+        }
+        await tx.enter(live);
+        const again = await failureOf(tx.enter(live));
+        return commit({ again, settings: await settingsOf(tx), seen: await companiesSeen(tx) });
+      });
+      const setAlready = new Error("The transaction works in a company already. It sets its company once.");
+      expect(entered).toEqual({ again: setAlready, settings: { company: gamma.id, actor: person, kind: "user" }, seen: { companies: [gamma.id], memberships: [gamma.id] } });
+      const outside = await pool.database.read(asThePerson(), async (tx) => commit(await liveForDeletion(tx, gamma.id)));
+      const notHere = new Error("tx.enter takes only a membership that the one membership function gave in this transaction (modules/memberships/resolve.ts).");
+      const refused = await pool.database.person("write", asThePerson(), async (tx) => {
+        const earlier = await failureOf(tx.enter(presentLive(outside[0])));
+        await tx.query("SELECT pg_catalog.set_config('nortfox.actor_id', $1, true)", [gamma.owner]);
+        const [theirs] = await liveForDeletion(tx, gamma.id);
+        const another = await failureOf(tx.enter(presentLive(theirs)));
+        return commit({ earlier, another, settings: await settingsOf(tx) });
+      });
+      expect(refused).toEqual({ earlier: notHere, another: new Error("tx.enter takes a membership of the person the transaction acts as."), settings: { company: "", actor: gamma.owner, kind: "user" } });
+      // A lookup enters only from a membership that resolveActive gave: a live one is refused.
+      const lookup = await pool.database.lookup("rest", async (tx) => {
+        await tx.actAs(person, "user");
+        const [live] = await liveForDeletion(tx, beta.id);
+        const error = await failureOf(tx.enter(live as unknown as ResolvedMembership));
+        return commit({ error, settings: await settingsOf(tx) });
+      });
+      expect(lookup).toEqual({ error: notHere, settings: { company: "", actor: person, kind: "user" } });
     });
   });
 

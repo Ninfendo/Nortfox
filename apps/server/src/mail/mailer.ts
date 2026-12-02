@@ -36,3 +36,9 @@ export const MAIL_NOT_CONFIGURED: RuleRefusal = {
   code: "mail-not-configured",
   detail: "The install has no mail set up, so no invitation can be sent. Its operator sets the mail settings (deploy/README.md).",
 };
+
+/** The refusal of a new personal e-mail address on an install with no mail set up: no mail can carry its code. */
+export const MAIL_NOT_CONFIGURED_FOR_CODE: RuleRefusal = {
+  code: "mail-not-configured",
+  detail: "The install has no mail set up, so no code can be sent to a new e-mail address. Its operator sets the mail settings (deploy/README.md).",
+};

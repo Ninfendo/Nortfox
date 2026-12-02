@@ -35,7 +35,7 @@
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { freshDatabase, inTransaction, type Settings, type TestDatabase } from "../../../test/database.ts";
-import { addIdentity, deleteIdentity } from "../../../test/identities.ts";
+import { addIdentity, forceDeleted } from "../../../test/identities.ts";
 import { addCompanyWithOwner } from "../../../test/ledger.ts";
 import { aCompany, addMembership, changeMembership, type Company } from "../../../test/memberships.ts";
 
@@ -517,10 +517,17 @@ describe("the one membership function", () => {
     expect((await activeMemberships(as(person, "user", gamma.id))).map((row) => row.company_id)).toEqual([alfa.id, beta.id]);
   });
 
-  it("gives nothing for an identity that is not active", async () => {
+  // The database never deletes an identity that holds an active or an
+  // inactive membership (identity-deletion.db.test.ts). The function checks
+  // the identity's status all the same, as a second lock: the superuser makes
+  // the state that the database refuses, with its triggers off.
+  it("gives nothing for an identity that is not active, also one that still held its memberships", async () => {
     const company = await aCompany(app, "Testbolaget Eta AB");
+    const inactive = await addMembership(app, owner, beta, { user: company.owner });
+    await changeMembership(app, beta, inactive, "status = 'inactive'");
     expect((await activeMemberships(as(company.owner))).map((row) => row.company_id)).toEqual([company.id]);
-    await deleteIdentity(app, company.owner);
+    expect((await activeMemberships(as(company.owner), "include_inactive => true")).map((row) => row.company_id)).toEqual([beta.id, company.id]);
+    await forceDeleted(db, company.owner);
     expect(await activeMemberships(as(company.owner))).toEqual([]);
     expect(await activeMemberships(as(company.owner), "include_inactive => true")).toEqual([]);
   });

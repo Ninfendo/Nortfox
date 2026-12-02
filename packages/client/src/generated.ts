@@ -6,6 +6,101 @@
 import type { CallOptions, Send, WriteOptions } from "./runtime.ts";
 
 /**
+ * Kontoaktivitet: the signed-in person's own events across companies, the 100 latest.
+ */
+export interface AccountActivity {
+  /**
+   * The person's 100 latest events, the newest first.
+   */
+  readonly events: readonly AccountEvent[];
+}
+
+/**
+ * One event of the person's Kontoaktivitet.
+ */
+export interface AccountEvent {
+  /**
+   * What happened, as a stable code: docs/api.md, Kontoaktivitet, names each kind and its details.
+   */
+  readonly kind: "sign-in" | "sign-in-locked" | "verification-locked" | "recovery-locked" | "logout" | "password-changed" | "email-changed" | "mobile-changed" | "personal-identity-number-added" | "totp-changed" | "two-step-changed" | "recovery-code-made" | "recovery-code-used" | "password-reset" | "api-token-created" | "api-token-revoked" | "consent-given" | "consent-revoked" | "mcp-token-revoked" | "refresh-token-reused" | "company-created" | "company-left";
+  /**
+   * When it happened, by the database's clock.
+   */
+  readonly at: string;
+  readonly details: AccountEventDetails;
+}
+
+/**
+ * The facts of an event of Kontoaktivitet: each kind has those that tell of it.
+ */
+export interface AccountEventDetails {
+  /**
+   * A sign-in's method, such as password-email or password-personnummer.
+   */
+  readonly method?: string;
+  /**
+   * A sign-in's second step, when it got that far: totp or known-device.
+   */
+  readonly secondStep?: string;
+  /**
+   * The application: web for the web app, or mcp-client for an MCP client, whose clientId and clientName stand beside it.
+   */
+  readonly application?: "web" | "mcp-client";
+  /**
+   * An MCP client's public id.
+   */
+  readonly clientId?: string;
+  /**
+   * The name an MCP client gave itself when it registered.
+   */
+  readonly clientName?: string;
+  /**
+   * The address the request came from, when the server knows it.
+   */
+  readonly ipAddress?: string;
+  /**
+   * Whether a sign-in succeeded or failed.
+   */
+  readonly outcome?: "succeeded" | "failed";
+  /**
+   * The sign-in step that a lock stopped.
+   */
+  readonly step?: "password" | "totp";
+  /**
+   * When a lock ends.
+   */
+  readonly until?: string;
+  /**
+   * How often a password sign-in asks for a TOTP code: new_device_90_days on each new device and every 90 days on a known one, or every_login.
+   */
+  readonly twoStep?: "new_device_90_days" | "every_login";
+  /**
+   * The company: one made or left, or the one a token or a consent works in.
+   */
+  readonly companyId?: string;
+  /**
+   * The name of the company made or left, or of the API token.
+   */
+  readonly name?: string;
+  /**
+   * The API token's id.
+   */
+  readonly tokenId?: string;
+  /**
+   * The consent's id.
+   */
+  readonly consentId?: string;
+  /**
+   * The scopes of the API token or the consent.
+   */
+  readonly scopes?: readonly string[];
+  /**
+   * The kind of MCP token that its client revoked.
+   */
+  readonly token?: "access" | "refresh";
+}
+
+/**
  * An API token of the company, without the token itself, which only the answer of createApiToken gives.
  */
 export interface ApiToken {
@@ -176,6 +271,20 @@ export interface Consent {
    * When the person approved them.
    */
   readonly approvedAt: string;
+}
+
+/**
+ * A new personal e-mail address that waits for its code: it takes the place of the person's address only once confirmPersonalEmail takes the code.
+ */
+export interface EmailChange {
+  /**
+   * The new personal e-mail address, which the code was sent to.
+   */
+  readonly email: string;
+  /**
+   * When the code stops working: 20 minutes after it was sent.
+   */
+  readonly expiresAt: string;
 }
 
 /**
@@ -548,6 +657,26 @@ export interface Problem {
 }
 
 /**
+ * The signed-in person's NortFox ID: their own login data, and a new personal e-mail address that waits for its code, while one does.
+ */
+export interface Profile {
+  readonly user: User;
+  /**
+   * The person's personnummer, in twelve digits with a hyphen. Absent until one is added.
+   */
+  readonly personalIdentityNumber?: string;
+  /**
+   * The person's mobile number. Absent when none is set.
+   */
+  readonly mobile?: string;
+  /**
+   * How often a password sign-in asks for a TOTP code: new_device_90_days on each new device and every 90 days on a known one, or every_login.
+   */
+  readonly twoStep: "new_device_90_days" | "every_login";
+  readonly emailChange?: EmailChange;
+}
+
+/**
  * A program: bookkeeping (Bokföring), approval-read (Bokföring - Attest & Läs), read (Läs) or auditor (Revisor).
  */
 export type Program = "bookkeeping" | "approval-read" | "read" | "auditor";
@@ -615,6 +744,16 @@ export interface RecentCompanies {
    * The companies, the latest chosen first.
    */
   readonly companies: readonly CompanyChoice[];
+}
+
+/**
+ * A new recovery code, Återställning: with it the person changes the e-mail address or the mobile number while signed out.
+ */
+export interface RecoveryCode {
+  /**
+   * The recovery code: 128 random bits, as 26 characters of base32 in groups of four. No answer gives it again, so keep it where you can find it.
+   */
+  readonly code: string;
 }
 
 /**
@@ -710,6 +849,16 @@ export interface UserRights {
    * The member's grants as they are now, in the catalogue's order.
    */
   readonly programs: readonly ProgramGrant[];
+}
+
+/**
+ * The verification of a change of login data: the person's current password, sent with the change, which it works for alone. A wrong one gets 422 verification-failed, and counts against the person: after 5 wrong ones in an hour each next one waits, and 100 stop them until the hour has passed. It counts in the identity's cap of 100 failed sign-ins in an hour too, and while that cap holds a verification gets 429.
+ */
+export interface Verification {
+  /**
+   * The person's current password.
+   */
+  readonly password: string;
 }
 
 export interface Operations {
@@ -846,6 +995,89 @@ export interface Operations {
     },
     options?: CallOptions,
   ): Promise<PasswordSignIn>;
+
+  /**
+   * Ask for a password reset link
+   *
+   * Glömt ditt lösenord?: sends a link that sets a new password to the person's e-mail address. It answers 202 at once, the same for an address that no identity has, and does its work after the answer, so neither the answer nor its time tells whether an identity has the address. The link works once, for 20 minutes, with resetPassword. With no mail set up for the install, no link goes out.
+   *
+   * `POST /v1/auth/password/forgot`
+   *
+   * Needs no actor: anyone may call it, before signing in.
+   *
+   * Serves the browser's session: its MCP tool refuses every call.
+   */
+  requestPasswordReset(
+    input: {
+      /**
+       * The person's e-mail address, in any letter case.
+       */
+      readonly email: string;
+    },
+    options?: CallOptions,
+  ): Promise<void>;
+
+  /**
+   * Choose a new password with a reset link
+   *
+   * Sets a new password of 12 to 1024 characters with the token of the link that requestPasswordReset sent. The link works once, for 20 minutes: one that is unknown, used or past its end gets 422 reset-link-invalid. The new password ends every session of the person, and forgets every known device, so the next sign-in on each device asks for a TOTP code.
+   *
+   * `POST /v1/auth/password/reset`
+   *
+   * Needs no actor: anyone may call it, before signing in.
+   *
+   * Serves the browser's session: its MCP tool refuses every call.
+   */
+  resetPassword(
+    input: {
+      /**
+       * The token of the password reset link, which the mail holds.
+       */
+      readonly token: string;
+      /**
+       * The new password: 12 to 1024 characters.
+       */
+      readonly newPassword: string;
+    },
+    options?: CallOptions,
+  ): Promise<void>;
+
+  /**
+   * Use your recovery code
+   *
+   * Återställning: a signed-out person without a personnummer changes the mobile number or the personal e-mail address with the e-mail address and the recovery code that createRecoveryCode gave. Each call takes one change. mobile sets the mobile number at once, and uses the recovery code up. email sends a code of six digits to the new address, which works for 20 minutes, and changes nothing yet: a second call with the same e-mail address and recovery code, and that code in emailCode, makes the new address the person's, and only then is the recovery code used up. An unknown e-mail address, an identity with a personnummer, and a wrong or used recovery code get one answer, 422 recovery-failed. After 5 failures by an address in an hour each next attempt waits, and 100 stop it until the hour has passed. A wrong e-mail code gets 422 verification-failed at /emailCode, and an address that another identity has 422 email-taken. With no mail set up for the install, email gets 422 mail-not-configured.
+   *
+   * `POST /v1/auth/recovery`
+   *
+   * Needs no actor: anyone may call it, before signing in.
+   *
+   * Serves the browser's session: its MCP tool refuses every call.
+   */
+  useRecoveryCode(
+    input: {
+      /**
+       * The person's e-mail address, in any letter case.
+       */
+      readonly identifier: string;
+      /**
+       * The recovery code: its 26 characters, in any letter case, with or without the hyphens.
+       */
+      readonly recoveryCode: string;
+      /**
+       * A new mobile number. It holds at once, and uses the recovery code up.
+       */
+      readonly mobile?: string;
+      /**
+       * A new personal e-mail address, which waits for the code that is sent to it. NortFox sends mail to it, so its local part, before the @, is in ASCII, and no character of it has a case fold other than its lower case, such as ß, ς or ſ.
+       */
+      readonly email?: string;
+      /**
+       * The six digits that were sent to the new address, in the second call. Only then does the address hold, and the recovery code is used up.
+       */
+      readonly emailCode?: string;
+    },
+    options?: CallOptions,
+  ): Promise<void>;
 
   /**
    * Give the TOTP code
@@ -1175,6 +1407,87 @@ export interface Operations {
   getMe(options?: CallOptions): Promise<Me>;
 
   /**
+   * Delete your NortFox ID
+   *
+   * Deletes the signed-in person's NortFox ID, after a confirmation, confirmation true, and with a verification: without the confirmation the call gets 400, and nothing changes. While the person is the last active system administrator of a company, it gets 422 last-system-administrator, and nothing changes. Otherwise the person leaves each company where they are an active or an inactive member, which revokes their API tokens and consents there, and then the identity is deleted: every session ends, every token is refused, and the login and profile data that no entry needs are erased. The person's id and name stay, so the person stays the actor on every entry they made. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.
+   *
+   * `DELETE /v1/me`
+   *
+   * Needs a signed-in person, and works in no company.
+   *
+   * Credential: the cookie `__Host-nortfox-session`.
+   *
+   * Needs a browser session: a token is refused it with 403 `session-required`.
+   *
+   * Checks the person's password first, counted: too many attempts get 429 `too-many-attempts`, and a server that checks as many passwords as it can 503 `server-busy`, each with `Retry-After`.
+   */
+  deleteMe(
+    input: {
+      /**
+       * true: the person confirms that the NortFox ID is to be deleted. Without it the call gets 400, and nothing changes.
+       */
+      readonly confirmation: true;
+      readonly verification: Verification;
+    },
+    options: WriteOptions,
+  ): Promise<void>;
+
+  /**
+   * Change your NortFox ID
+   *
+   * Changes the signed-in person's own name, personal e-mail address, mobile number and language (Språk). A field left out stays as it is, and null takes the mobile number away. Every field but the language needs a verification, the person's password, in verification: without one the change gets 422 verification-required, and nothing changes. The language alone needs none, and holds at once. A new personal e-mail address takes effect only with the code that is sent to it, which confirmPersonalEmail takes within 20 minutes; until then the answer gives it in emailChange. Whether another identity has the address is told only then. With no mail set up for the install, a call with email gets 422 mail-not-configured, also with the person's own address, and nothing changes. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.
+   *
+   * `PATCH /v1/me`
+   *
+   * Needs a signed-in person, and works in no company.
+   *
+   * Credential: the cookie `__Host-nortfox-session`.
+   *
+   * Needs a browser session: a token is refused it with 403 `session-required`.
+   *
+   * Checks the person's password first, counted: too many attempts get 429 `too-many-attempts`, and a server that checks as many passwords as it can 503 `server-busy`, each with `Retry-After`.
+   *
+   * The answer holds personal data: `/user/name`, `/user/email`, `/personalIdentityNumber`, `/mobile`, `/emailChange/email`.
+   */
+  updateMe(
+    input: {
+      /**
+       * The person's name, on one line.
+       */
+      readonly name?: string;
+      /**
+       * A new personal e-mail address, which waits for the code that is sent to it. NortFox sends mail to it, so its local part, before the @, is in ASCII, and no character of it has a case fold other than its lower case, such as ß, ς or ſ.
+       */
+      readonly email?: string;
+      /**
+       * The person's mobile number, or null for none.
+       */
+      readonly mobile?: string | null;
+      /**
+       * Språk: sv (Svenska) or en (English). It applies in every company, and needs no verification.
+       */
+      readonly language?: "sv" | "en";
+      readonly verification?: Verification;
+    },
+    options: WriteOptions,
+  ): Promise<Profile>;
+
+  /**
+   * Read your Kontoaktivitet
+   *
+   * Gives the signed-in person's Kontoaktivitet: their own events across companies, the 100 latest, the newest first, such as each sign-in and failed sign-in, each change of their login data, each API token made or revoked, each consent given or revoked, and each company made or left. It gives only the person's own events. It tells of the person's other companies, so it needs a browser session: a token is refused it with 403 session-required.
+   *
+   * `GET /v1/me/activity`
+   *
+   * Needs a signed-in person, and works in no company.
+   *
+   * Credential: the cookie `__Host-nortfox-session`.
+   *
+   * Needs a browser session: a token is refused it with 403 `session-required`.
+   */
+  listMyActivity(options?: CallOptions): Promise<AccountActivity>;
+
+  /**
    * List your recent companies
    *
    * Gives the three companies the signed-in person chose last, the latest first, of those where the person is still an active member. It tells of the person's other companies, so it needs a browser session: a token is refused it with 403 session-required.
@@ -1246,6 +1559,192 @@ export interface Operations {
        * The company's id.
        */
       readonly companyId: string;
+    },
+    options: WriteOptions,
+  ): Promise<void>;
+
+  /**
+   * Confirm your new e-mail address
+   *
+   * Makes the new personal e-mail address that updateMe sent a code to the signed-in person's, with that code: six digits, which work for 20 minutes and once. A wrong code, a used one and one past its 20 minutes get 422 verification-failed; a change takes five codes, and each wrong one counts against the person as a wrong verification does. Only after the right code does it check that no other identity has the address, in any letter case: one that another has gets 422 email-taken. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.
+   *
+   * `POST /v1/me/email/confirm`
+   *
+   * Needs a signed-in person, and works in no company.
+   *
+   * Credential: the cookie `__Host-nortfox-session`.
+   *
+   * Needs a browser session: a token is refused it with 403 `session-required`.
+   *
+   * Checks a code of the person's first, counted: too many attempts get 429 `too-many-attempts` with `Retry-After`.
+   *
+   * The answer holds personal data: `/user/name`, `/user/email`, `/personalIdentityNumber`, `/mobile`, `/emailChange/email`.
+   */
+  confirmPersonalEmail(
+    input: {
+      /**
+       * The six digits that were sent to the new address.
+       */
+      readonly code: string;
+    },
+    options: WriteOptions,
+  ): Promise<Profile>;
+
+  /**
+   * Change your password
+   *
+   * Changes the signed-in person's password. The old password is the verification: a wrong one gets 422 verification-failed. The new one has 12 to 1024 characters. The change ends every other session of the person, and keeps the one that made it. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.
+   *
+   * `POST /v1/me/password`
+   *
+   * Needs a signed-in person, and works in no company.
+   *
+   * Credential: the cookie `__Host-nortfox-session`.
+   *
+   * Needs a browser session: a token is refused it with 403 `session-required`.
+   *
+   * Checks the person's password first, counted: too many attempts get 429 `too-many-attempts`, and a server that checks as many passwords as it can 503 `server-busy`, each with `Retry-After`.
+   */
+  changePassword(
+    input: {
+      /**
+       * The person's current password.
+       */
+      readonly oldPassword: string;
+      /**
+       * The new password: 12 to 1024 characters.
+       */
+      readonly newPassword: string;
+    },
+    options: WriteOptions,
+  ): Promise<void>;
+
+  /**
+   * Add your personnummer
+   *
+   * Adds the signed-in person's personnummer, which a BankID sign-in needs, confirmed with the person's password. A personnummer is added once and never changed: an identity that has one gets 422 personal-identity-number-set, and a personnummer that another identity has gets 422 personal-identity-number-taken. A wrong password gets 422 verification-failed. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.
+   *
+   * `POST /v1/me/personal-identity-number`
+   *
+   * Needs a signed-in person, and works in no company.
+   *
+   * Credential: the cookie `__Host-nortfox-session`.
+   *
+   * Needs a browser session: a token is refused it with 403 `session-required`.
+   *
+   * Checks the person's password first, counted: too many attempts get 429 `too-many-attempts`, and a server that checks as many passwords as it can 503 `server-busy`, each with `Retry-After`.
+   *
+   * The answer holds personal data: `/user/name`, `/user/email`, `/personalIdentityNumber`, `/mobile`, `/emailChange/email`.
+   */
+  addPersonalIdentityNumber(
+    input: {
+      /**
+       * The personnummer, in twelve digits with a hyphen: a date from 1800 to 2099, or a coordination number's day plus 60, and a valid check digit. A number that cannot be one gets 400 bad-format.
+       */
+      readonly personalIdentityNumber: string;
+      /**
+       * The person's current password, which confirms the change.
+       */
+      readonly password: string;
+    },
+    options: WriteOptions,
+  ): Promise<Profile>;
+
+  /**
+   * Make a recovery code
+   *
+   * Återställning: makes a recovery code for the signed-in person, and gives it once: no answer gives it again, and a repeat of the request gets 409 answer-shown-once. With it the person changes the e-mail address or the mobile number while signed out, with useRecoveryCode. It needs a verification. Only an identity without a personnummer makes one: an identity that has one gets 422 personal-identity-number-set. A new code takes the place of the old one, which works no more. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.
+   *
+   * `POST /v1/me/recovery-code`
+   *
+   * Needs a signed-in person, and works in no company.
+   *
+   * Credential: the cookie `__Host-nortfox-session`.
+   *
+   * Needs a browser session: a token is refused it with 403 `session-required`.
+   *
+   * Checks the person's password first, counted: too many attempts get 429 `too-many-attempts`, and a server that checks as many passwords as it can 503 `server-busy`, each with `Retry-After`.
+   *
+   * The answer holds a secret, which no other answer gives: `/code`. A repeat with its idempotency key gets 409 `answer-shown-once`, without the secret.
+   */
+  createRecoveryCode(
+    input: {
+      readonly verification: Verification;
+    },
+    options: WriteOptions,
+  ): Promise<RecoveryCode>;
+
+  /**
+   * Make a new TOTP secret
+   *
+   * Makes a new TOTP secret for the signed-in person, and gives it as an otpauth URI, once: no answer gives it again, and a repeat of the request gets 409 answer-shown-once. It needs a verification. The new secret waits for confirmTotp, and the old one stays the person's until then. A new enrolment takes the place of one that waits. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.
+   *
+   * `POST /v1/me/totp`
+   *
+   * Needs a signed-in person, and works in no company.
+   *
+   * Credential: the cookie `__Host-nortfox-session`.
+   *
+   * Needs a browser session: a token is refused it with 403 `session-required`.
+   *
+   * Checks the person's password first, counted: too many attempts get 429 `too-many-attempts`, and a server that checks as many passwords as it can 503 `server-busy`, each with `Retry-After`.
+   *
+   * The answer holds a secret, which no other answer gives: `/otpauthUri`. A repeat with its idempotency key gets 409 `answer-shown-once`, without the secret.
+   */
+  enrolTotp(
+    input: {
+      readonly verification: Verification;
+    },
+    options: WriteOptions,
+  ): Promise<TotpEnrolment>;
+
+  /**
+   * Confirm your new TOTP secret
+   *
+   * Makes the TOTP secret that enrolTotp made the signed-in person's, with a code of it: from then on the old secret's codes are refused. A code works once. A wrong code, or one when no secret waits, gets 422 verification-failed, and counts against the person as a wrong verification does. The change ends every other session of the person, and keeps the one that made it. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.
+   *
+   * `POST /v1/me/totp/confirm`
+   *
+   * Needs a signed-in person, and works in no company.
+   *
+   * Credential: the cookie `__Host-nortfox-session`.
+   *
+   * Needs a browser session: a token is refused it with 403 `session-required`.
+   *
+   * Checks a code of the person's first, counted: too many attempts get 429 `too-many-attempts` with `Retry-After`.
+   */
+  confirmTotp(
+    input: {
+      /**
+       * The six digits of the authenticator app, of the new secret.
+       */
+      readonly code: string;
+    },
+    options: WriteOptions,
+  ): Promise<void>;
+
+  /**
+   * Change your two-step choice
+   *
+   * Changes how often a password sign-in of the signed-in person asks for a TOTP code: new_device_90_days, on each new device and every 90 days on a known one, or every_login. It needs a verification. The change ends every other session of the person, and keeps the one that made it. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.
+   *
+   * `PUT /v1/me/two-step`
+   *
+   * Needs a signed-in person, and works in no company.
+   *
+   * Credential: the cookie `__Host-nortfox-session`.
+   *
+   * Needs a browser session: a token is refused it with 403 `session-required`.
+   *
+   * Checks the person's password first, counted: too many attempts get 429 `too-many-attempts`, and a server that checks as many passwords as it can 503 `server-busy`, each with `Retry-After`.
+   */
+  updateTwoStep(
+    input: {
+      /**
+       * How often a password sign-in asks for a TOTP code: new_device_90_days on each new device and every 90 days on a known one, or every_login.
+       */
+      readonly twoStep: "new_device_90_days" | "every_login";
+      readonly verification: Verification;
     },
     options: WriteOptions,
   ): Promise<void>;
@@ -1792,6 +2291,9 @@ export function createOperations(send: Send): Operations {
     revokeApiToken: async (input, options) => { await send({ method: "DELETE", path: "/v1/api-tokens/{tokenId}", params: ["tokenId"], key: true, answer: "none" }, input, options); },
     logout: async (options) => { await send({ method: "POST", path: "/v1/auth/logout", key: true, answer: "none" }, undefined, options); },
     loginWithPassword: async (input, options) => (await send({ method: "POST", path: "/v1/auth/password", body: true }, input, options)) as PasswordSignIn,
+    requestPasswordReset: async (input, options) => { await send({ method: "POST", path: "/v1/auth/password/forgot", body: true, answer: "none" }, input, options); },
+    resetPassword: async (input, options) => { await send({ method: "POST", path: "/v1/auth/password/reset", body: true, answer: "none" }, input, options); },
+    useRecoveryCode: async (input, options) => { await send({ method: "POST", path: "/v1/auth/recovery", body: true, answer: "none" }, input, options); },
     verifyTotp: async (input, options) => { await send({ method: "POST", path: "/v1/auth/totp", body: true, answer: "none" }, input, options); },
     listCompanies: async (input, options) => (await send({ method: "GET", path: "/v1/companies", query: ["query", "limit", "cursor"] }, input, options)) as {
   /**
@@ -1829,9 +2331,19 @@ export function createOperations(send: Send): Operations {
     getInvitation: async (input, options) => (await send({ method: "GET", path: "/v1/invitations/{token}", params: ["token"] }, input, options)) as Invitation,
     acceptInvitation: async (input, options) => (await send({ method: "POST", path: "/v1/invitations/{token}/accept", params: ["token"], body: true }, input, options)) as InvitationAcceptance,
     getMe: async (options) => (await send({ method: "GET", path: "/v1/me" }, undefined, options)) as Me,
+    deleteMe: async (input, options) => { await send({ method: "DELETE", path: "/v1/me", body: true, key: true, answer: "none" }, input, options); },
+    updateMe: async (input, options) => (await send({ method: "PATCH", path: "/v1/me", body: true, key: true }, input, options)) as Profile,
+    listMyActivity: async (options) => (await send({ method: "GET", path: "/v1/me/activity" }, undefined, options)) as AccountActivity,
     listRecentCompanies: async (options) => (await send({ method: "GET", path: "/v1/me/companies/recent" }, undefined, options)) as RecentCompanies,
     updateMyMembership: async (input, options) => (await send({ method: "PATCH", path: "/v1/me/companies/{companyId}", params: ["companyId"], body: true, key: true }, input, options)) as Membership,
     leaveCompany: async (input, options) => { await send({ method: "POST", path: "/v1/me/companies/{companyId}/leave", params: ["companyId"], key: true, answer: "none" }, input, options); },
+    confirmPersonalEmail: async (input, options) => (await send({ method: "POST", path: "/v1/me/email/confirm", body: true, key: true }, input, options)) as Profile,
+    changePassword: async (input, options) => { await send({ method: "POST", path: "/v1/me/password", body: true, key: true, answer: "none" }, input, options); },
+    addPersonalIdentityNumber: async (input, options) => (await send({ method: "POST", path: "/v1/me/personal-identity-number", body: true, key: true }, input, options)) as Profile,
+    createRecoveryCode: async (input, options) => (await send({ method: "POST", path: "/v1/me/recovery-code", body: true, key: true }, input, options)) as RecoveryCode,
+    enrolTotp: async (input, options) => (await send({ method: "POST", path: "/v1/me/totp", body: true, key: true }, input, options)) as TotpEnrolment,
+    confirmTotp: async (input, options) => { await send({ method: "POST", path: "/v1/me/totp/confirm", body: true, key: true, answer: "none" }, input, options); },
+    updateTwoStep: async (input, options) => { await send({ method: "PUT", path: "/v1/me/two-step", body: true, key: true, answer: "none" }, input, options); },
     getAuthorizationRequest: async (input, options) => (await send({ method: "GET", path: "/v1/oauth/requests/{requestId}", params: ["requestId"] }, input, options)) as AuthorizationRequest,
     approveAuthorizationRequest: async (input, options) => (await send({ method: "POST", path: "/v1/oauth/requests/{requestId}/approve", params: ["requestId"], body: true, key: true }, input, options)) as AuthorizationRedirect,
     denyAuthorizationRequest: async (input, options) => (await send({ method: "POST", path: "/v1/oauth/requests/{requestId}/deny", params: ["requestId"], key: true }, input, options)) as AuthorizationRedirect,

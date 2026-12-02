@@ -14,7 +14,9 @@
 // It gives ResolvedMembership objects, which only this module can make:
 // their constructor takes a token that never leaves the module. So is an
 // InvitationEntry, the one other way into a company: a live invitation
-// link, which the person who accepts it holds (acceptInvitation). A
+// link, which the person who accepts it holds (acceptInvitation). And so is
+// a LiveMembership, an active or an inactive membership, which only the
+// deletion of the person's identity asks for, to leave the company. A
 // principal's company access (CompanyAccess) is made only from one, and
 // authorize refuses a company access that this module did not make. A
 // lookup enters a company only with a membership that the function gave in
@@ -146,6 +148,66 @@ export class ResolvedMembership {
   resolvedIn(transaction: Queryable): boolean {
     return this.#transaction === transaction;
   }
+}
+
+/**
+ * A person's live membership in a company, active or inactive, as the one
+ * membership function gave it in one transaction, when asked for the
+ * inactive ones too: the membership, its company, its status and admin
+ * level, and the person. Only the deletion of the person's identity asks for
+ * these (modules/users/delete-me.ts, plan 2.22), to leave each company where
+ * the person is still a member, also one where they are inactive. A person's
+ * transaction may enter the company with one, to leave it; nothing else
+ * takes one: it gives no company access, so no principal and no
+ * authorization is ever made from it, and a lookup's enter refuses it.
+ */
+export class LiveMembership {
+  /** The person the function read from the transaction's actor. */
+  readonly personId: string;
+  readonly membershipId: string;
+  readonly companyId: string;
+  readonly status: "active" | "inactive";
+  readonly adminLevel: AdminLevel | null;
+  readonly company: MembershipCompany;
+  /** The transaction the function answered in. */
+  readonly #transaction: Queryable;
+
+  constructor(token: symbol, row: MembershipRow, transaction: Queryable) {
+    if (token !== MEMBERSHIP_TOKEN) {
+      throw new Error("Only modules/memberships/resolve.ts makes a LiveMembership, from the one membership function's answer.");
+    }
+    if (row.status !== "active" && row.status !== "inactive") {
+      throw new Error(`The one membership function gave a membership that is ${row.status}, neither active nor inactive.`);
+    }
+    if (row.person_id === null) {
+      throw new Error("The one membership function gave a membership with no person.");
+    }
+    this.personId = row.person_id;
+    this.membershipId = row.membership_id;
+    this.companyId = row.company_id;
+    this.status = row.status;
+    this.adminLevel = adminLevelOf(row);
+    this.company = Object.freeze({ name: row.company_name, organizationNumber: row.organization_number, databaseNumber: row.database_number });
+    this.#transaction = transaction;
+    Object.freeze(this);
+  }
+
+  /** Whether the function gave this membership in `transaction`. */
+  resolvedIn(transaction: Queryable): boolean {
+    return this.#transaction === transaction;
+  }
+}
+
+/**
+ * The transaction's person's live memberships, active and inactive: in
+ * `companyId` alone, or in every company, by the company's name, as the one
+ * function orders them. Only the deletion of the person's identity calls it
+ * (modules/users/delete-me.ts; scripts/guards/membership.ts holds that).
+ */
+export async function liveForDeletion(tx: Queryable, companyId?: string): Promise<readonly LiveMembership[]> {
+  const found =
+    companyId === undefined ? await tx.query<MembershipRow>(membershipQuery("NULL, true")) : await tx.query<MembershipRow>(membershipQuery("$1::uuid, true"), [companyId]);
+  return found.rows.map((row) => new LiveMembership(MEMBERSHIP_TOKEN, row, tx));
 }
 
 /** A row of access.invitation_by_token, with the person the transaction acts as. */

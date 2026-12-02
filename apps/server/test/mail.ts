@@ -7,7 +7,7 @@
 // addresses are made up.
 
 import type { InstallMail, MailMessage, Mailer } from "../src/mail/mailer.ts";
-import { INVITATION_PAGE } from "../src/mail/texts.ts";
+import { INVITATION_PAGE, RESET_PAGE } from "../src/mail/texts.ts";
 import { gate, type Gate } from "./api.ts";
 
 /** The origin the links of the test mails start with: the sign-in tests' own. */
@@ -15,6 +15,9 @@ export const MAIL_ORIGIN = "https://nortfox.example";
 
 /** A link to an invitation's page in a mail's text, with its token. */
 const INVITATION_LINK = new RegExp(`${MAIL_ORIGIN.replaceAll(".", "\\.")}${INVITATION_PAGE}(nfi_[A-Za-z0-9_-]{43})`, "g");
+
+/** A password reset link in a mail's text, with its token. */
+const RESET_LINK = new RegExp(`${MAIL_ORIGIN.replaceAll(".", "\\.")}${RESET_PAGE}(nfp_[A-Za-z0-9_-]{43})`, "g");
 
 export class FakeMailSink implements Mailer {
   /** Every mail sent, in order. */
@@ -66,6 +69,26 @@ export class FakeMailSink implements Mailer {
   invitationTokenTo(to: string): string {
     return invitationTokenIn(this.lastTo(to));
   }
+
+  /** The code in the last mail to `to`: the code mail of a new personal e-mail address. */
+  emailCodeTo(to: string): string {
+    return emailCodeIn(this.lastTo(to));
+  }
+
+  /** The token of the reset link in the last mail to `to`. */
+  resetTokenTo(to: string): string {
+    return resetTokenIn(this.lastTo(to));
+  }
+}
+
+/** The one code of a mail: a line of six digits and nothing else. */
+export function emailCodeIn(message: MailMessage): string {
+  const found = message.text.split("\n").filter((line) => /^[0-9]{6}$/.test(line));
+  const [code, ...more] = found;
+  if (code === undefined || more.length > 0) {
+    throw new Error(`The mail holds ${String(found.length)} codes, not one.`);
+  }
+  return code;
 }
 
 /** The token of the one invitation link in a mail. */
@@ -74,6 +97,16 @@ export function invitationTokenIn(message: MailMessage): string {
   const [match, ...more] = found;
   if (match?.[1] === undefined || more.length > 0) {
     throw new Error(`The mail holds ${String(found.length)} invitation links, not one.`);
+  }
+  return match[1];
+}
+
+/** The token of the one password reset link in a mail. */
+export function resetTokenIn(message: MailMessage): string {
+  const found = [...message.text.matchAll(RESET_LINK)];
+  const [match, ...more] = found;
+  if (match?.[1] === undefined || more.length > 0) {
+    throw new Error(`The mail holds ${String(found.length)} reset links, not one.`);
   }
   return match[1];
 }

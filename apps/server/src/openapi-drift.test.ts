@@ -93,6 +93,7 @@ describe("the shapes of slice 2c in the API description", () => {
       company: "none",
       personalOutput: [],
       secretOutput: [],
+      verifies: null,
     });
     expect(signIn?.parameters).toBeUndefined();
     expect(pathOf("/v1/test-person", "get")?.["x-nortfox"]).toMatchObject({ permission: "signed-in", scope: "profile", session: null, company: "none" });
@@ -165,6 +166,19 @@ describe("the credentials in the API description", () => {
       denyAuthorizationRequest: [{ sessionCookie: [] }],
       listConsents: [{ sessionCookie: [] }, { bearer: [] }],
       revokeConsent: [{ sessionCookie: [] }, { bearer: [] }],
+      updateMe: [{ sessionCookie: [] }],
+      confirmPersonalEmail: [{ sessionCookie: [] }],
+      addPersonalIdentityNumber: [{ sessionCookie: [] }],
+      changePassword: [{ sessionCookie: [] }],
+      enrolTotp: [{ sessionCookie: [] }],
+      confirmTotp: [{ sessionCookie: [] }],
+      updateTwoStep: [{ sessionCookie: [] }],
+      createRecoveryCode: [{ sessionCookie: [] }],
+      useRecoveryCode: undefined,
+      requestPasswordReset: undefined,
+      resetPassword: undefined,
+      listMyActivity: [{ sessionCookie: [] }],
+      deleteMe: [{ sessionCookie: [] }],
     });
   });
 

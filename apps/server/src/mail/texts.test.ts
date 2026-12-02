@@ -4,14 +4,30 @@
 // the invitation's subject names the company, its text names the person,
 // the company and the sender, says that the link works for 14 days and
 // once, and names the two choices of the page it opens; its link text is
-// "Acceptera inbjudan", with the link on its own line after it. Each is
-// read back from the fake mail sink, as the tests of the operations read
-// it. The reset mail and the e-mail code's mail come with their operations
-// in part 6.
+// "Acceptera inbjudan", with the link on its own line after it. The code
+// mail of a new personal e-mail address names the person, gives the code on
+// a line of its own, and says that it works for 20 minutes (issue 12, The
+// login identity 8). The reset mail of "Glömt ditt lösenord?" names the
+// person, gives its link after the link text "Återställ lösenord", the
+// heading of the page it opens, and says that the link works for 20 minutes
+// and once (open point 16). Each is read back from the fake mail sink, as
+// the tests of the operations read it.
 
 import { describe, expect, it } from "vitest";
-import { FakeMailSink, MAIL_ORIGIN, invitationTokenIn } from "../../test/mail.ts";
-import { ACCEPT_INVITATION, INVITATION_PAGE, invitationLink, invitationMail } from "./texts.ts";
+import { FakeMailSink, MAIL_ORIGIN, emailCodeIn, invitationTokenIn, resetTokenIn } from "../../test/mail.ts";
+import {
+  ACCEPT_INVITATION,
+  EMAIL_CODE_MINUTES,
+  INVITATION_PAGE,
+  RESET_LINK_MINUTES,
+  RESET_PAGE,
+  RESET_PASSWORD,
+  emailCodeMail,
+  invitationLink,
+  invitationMail,
+  resetLink,
+  resetMail,
+} from "./texts.ts";
 
 const TOKEN = `nfi_${"Q".repeat(43)}`;
 
@@ -74,6 +90,80 @@ describe("the invitation's mail", () => {
   });
 });
 
+describe("the code mail of a new personal e-mail address", () => {
+  it("has its subject, its words and its code on a line of its own, as the fake sink holds it", async () => {
+    const sink = new FakeMailSink();
+    await sink.send(emailCodeMail({ to: "alva.ny@example.com", name: "Alva Berg", code: "042917" }));
+    const mail = sink.lastTo("alva.ny@example.com");
+    expect(mail.subject).toBe("Din verifieringskod för NortFox");
+    expect(mail.text.split("\n")).toEqual([
+      "Hej Alva Berg!",
+      "",
+      "Använd den här koden för att bekräfta din nya e-postadress för ditt NortFox ID:",
+      "",
+      "042917",
+      "",
+      "Koden gäller i 20 minuter.",
+      "",
+      "Har du inte bett om att byta e-postadress kan du bortse från det här meddelandet. Ingenting ändras utan koden.",
+    ]);
+    expect(EMAIL_CODE_MINUTES).toBe(20);
+    expect(emailCodeIn(mail)).toBe("042917");
+  });
+
+  it("puts the name on one line, so no name adds a line to the mail, or a second code", () => {
+    // The API refuses such a name (packages/contract/src/text.ts); the text holds even so.
+    const separators = String.fromCodePoint(0x2028, 0x202e);
+    const mail = emailCodeMail({ to: "alva.ny@example.com", name: `Alva\n\n123456${separators.charAt(0)}Berg${separators.charAt(1)}`, code: "042917" });
+    const lines = mail.text.split("\n");
+    expect(lines).toHaveLength(9);
+    expect(lines[0]).toBe("Hej Alva  123456 Berg !");
+    expect(mail.text).not.toMatch(new RegExp(`[\\r\\t${String.fromCodePoint(0x2028, 0x2029, 0x85, 0x202e)}]`, "u"));
+    expect(emailCodeIn(mail)).toBe("042917");
+  });
+});
+
+describe("the reset mail of a forgotten password", () => {
+  const RESET_TOKEN = `nfp_${"R".repeat(43)}`;
+
+  it("has its subject, its words and its link text, with the link on a line of its own, as the fake sink holds it", async () => {
+    const sink = new FakeMailSink();
+    await sink.send(resetMail({ to: "alva.berg@example.com", name: "Alva Berg", link: resetLink(MAIL_ORIGIN, RESET_TOKEN) }));
+    const mail = sink.lastTo("alva.berg@example.com");
+    expect(mail.subject).toBe("Återställ ditt lösenord för NortFox");
+    expect(mail.text.split("\n")).toEqual([
+      "Hej Alva Berg!",
+      "",
+      "Någon har valt Glömt ditt lösenord? för ditt NortFox ID. Med länken väljer du ett nytt lösenord.",
+      "",
+      "Återställ lösenord:",
+      `https://nortfox.example/password-reset/${RESET_TOKEN}`,
+      "",
+      "Länken gäller i 20 minuter och fungerar en gång. Det nya lösenordet loggar ut dig i alla webbläsare.",
+      "",
+      "Har du inte bett om ett nytt lösenord kan du bortse från det här meddelandet. Ingenting ändras utan länken.",
+    ]);
+    expect(RESET_PASSWORD).toBe("Återställ lösenord");
+    expect(RESET_LINK_MINUTES).toBe(20);
+    expect(resetTokenIn(mail)).toBe(RESET_TOKEN);
+  });
+
+  it("puts the name on one line, so no name adds a line or a second link to the mail", () => {
+    // The API refuses such a name (packages/contract/src/text.ts); the text holds even so.
+    const mail = resetMail({ to: "alva.berg@example.com", name: `Alva\r\n\r\nÅterställ lösenord:\nhttps://evil.example/x${String.fromCodePoint(0x2028)}Berg`, link: resetLink(MAIL_ORIGIN, RESET_TOKEN) });
+    const lines = mail.text.split("\n");
+    expect(lines).toHaveLength(10);
+    expect(lines[0]).toBe("Hej Alva    Återställ lösenord: https://evil.example/x Berg!");
+    expect(mail.text).not.toMatch(new RegExp(`[\\r\\t${String.fromCodePoint(0x2028, 0x2029, 0x85, 0x202e)}]`, "u"));
+    expect(resetTokenIn(mail)).toBe(RESET_TOKEN);
+  });
+
+  it("links the web app's page that sets a new password, on the install's own origin", () => {
+    expect(RESET_PAGE).toBe("/password-reset/");
+    expect(resetLink("https://bokforing.example", RESET_TOKEN)).toBe(`https://bokforing.example/password-reset/${RESET_TOKEN}`);
+  });
+});
+
 describe("the fake mail sink", () => {
   it("keeps each mail, gives the last one to an address, and fails its next send when asked", async () => {
     const sink = new FakeMailSink();
@@ -83,5 +173,6 @@ describe("the fake mail sink", () => {
     await sink.send({ to: "karin.lund@example.com", subject: "s", text: "no link" });
     expect(sink.messages).toHaveLength(1);
     expect(() => sink.invitationTokenTo("karin.lund@example.com")).toThrow("The mail holds 0 invitation links, not one.");
+    expect(() => sink.resetTokenTo("karin.lund@example.com")).toThrow("The mail holds 0 reset links, not one.");
   });
 });

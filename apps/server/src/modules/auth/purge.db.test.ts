@@ -14,14 +14,18 @@
 // too (a used refresh token stays until its own end, so its reuse is found
 // while it lasts, also in a family that keeps rotating), and a client that
 // has no consent, 24 hours after its registration when it has opened no
-// request, and 30 days after its last request otherwise. It deletes no
-// identity and no consent. The tests move the server's clock forwards only.
+// request, and 30 days after its last request otherwise. Of the profile
+// (migration 0012), it deletes the password reset links and the e-mail
+// changes at their end, used ones too, and a recovery code once it is used;
+// and it erases what a deleted identity still holds, as the deletion erases
+// it. It deletes no identity and no consent. The tests move the server's clock
+// forwards only.
 
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { INSUFFICIENT_PRIVILEGE, backendPid, begin, expectError, freshDatabase, inTransaction, untilWaitingForLock, type TestDatabase } from "../../../test/database.ts";
-import { addIdentity, anonymously, asPerson, later, tokenHash } from "../../../test/identities.ts";
+import { addIdentity, anonymously, asPerson, later, someEmail, tokenHash } from "../../../test/identities.ts";
 import { aCompany } from "../../../test/memberships.ts";
 import {
   INSERT_CONSENT,
@@ -207,6 +211,106 @@ describe("the purge of expired login rows", () => {
   it("is the app's to run, and a reader's not", async () => {
     const reader = await db.connect("readerA");
     await expectError(reader.query("SELECT access.purge_expired($1)", [T0]), INSUFFICIENT_PRIVILEGE);
+  });
+
+  // The rows of the profile (migration 0012): a password reset link and a
+  // pending e-mail change go at their end, used ones too; a recovery code
+  // has no end, and goes once it is used, with the change that waited on it.
+  describe("the rows of the profile", () => {
+    const hmac = (): Buffer => randomBytes(32);
+
+    it("deletes a password reset link and an e-mail change at their end, used ones too, and keeps them until then", async () => {
+      const person = await addIdentity(owner);
+      const other = await addIdentity(owner);
+      const link = (end: Date, used: Date | null = null): Promise<string> =>
+        insert("INSERT INTO access.reset_tokens (token_hash, identity_id, created_at, expires_at, used_at) VALUES ($1, $2, $3, $4, $5)", [tokenHash(), person, T0, end, used]);
+      const change = (who: string, end: Date, used: Date | null = null): Promise<string> =>
+        insert("INSERT INTO access.email_changes (identity_id, email, code_hmac, key_id, created_at, expires_at, used_at) VALUES ($1, $2, $3, 1, $4, $5, $6)", [
+          who,
+          someEmail(),
+          hmac(),
+          T0,
+          end,
+          used,
+        ]);
+      const soon = await link(later(T0, 20));
+      const usedLink = await link(later(T0, 20), later(T0, 1));
+      const longLink = await link(later(T0, 40));
+      const soonChange = await change(person, later(T0, 20), later(T0, 1));
+      const longChange = await change(other, later(T0, 40));
+      await purge(later(T0, 19));
+      expect(await left("access.reset_tokens")).toEqual([soon, usedLink, longLink].sort());
+      expect(await left("access.email_changes")).toEqual([soonChange, longChange].sort());
+      await purge(later(T0, 20));
+      expect(await left("access.reset_tokens")).toEqual([longLink]);
+      expect(await left("access.email_changes")).toEqual([longChange]);
+      await purge(later(T0, 40));
+      expect(await left("access.reset_tokens")).toEqual([]);
+      expect(await left("access.email_changes")).toEqual([]);
+    });
+
+    it("deletes a recovery code once it is used, with the change that waited on it, and keeps an unused one for good", async () => {
+      const [unused, used] = [await addIdentity(owner), await addIdentity(owner)];
+      const code = (who: string, at: Date | null): Promise<string> =>
+        insert("INSERT INTO access.recovery_codes (identity_id, code_hmac, key_id, created_at, used_at) VALUES ($1, $2, 1, $3, $4)", [who, hmac(), T0, at]);
+      const kept = await code(unused, null);
+      const gone = await code(used, null);
+      const waiting = await insert(
+        "INSERT INTO access.email_changes (identity_id, email, code_hmac, key_id, recovery_code_id, created_at, expires_at, used_at) VALUES ($1, $2, $3, 1, $4, $5, $6, $5)",
+        [used, someEmail(), hmac(), gone, later(T0, 1), later(T0, 21)],
+      );
+      await owner.query("UPDATE access.recovery_codes SET used_at = $2 WHERE id = $1", [gone, later(T0, 1)]);
+      await purge(later(T0, 2));
+      expect(await left("access.recovery_codes")).toEqual([kept]);
+      expect(await left("access.email_changes")).not.toContain(waiting);
+      await purge(later(T0, 3650 * DAY));
+      expect(await left("access.recovery_codes")).toEqual([kept]);
+    });
+
+    // The deletion of an identity erases its login and profile rows, but
+    // for one that another transaction holds then, and a request in flight
+    // can still write one just after it. The purge erases those. An event of
+    // Kontoaktivitet reaches a deleted identity only from an insert that
+    // began while the deletion ran, which then waits for the deletion's lock
+    // on the identity and commits after it: the database adds none after.
+    it("erases what a deleted identity still holds, as its deletion does, and leaves an active identity's rows", async () => {
+      const [gone, active] = [await addIdentity(owner), await addIdentity(owner)];
+      const deleter = await db.connect("owner");
+      const inFlight = await db.connect("owner");
+      const waiting = await backendPid(inFlight);
+      await deleter.query("BEGIN");
+      await deleter.query("UPDATE access.identities SET status = 'deleted', email = NULL, personal_identity_number = NULL, mobile = NULL WHERE id = $1", [gone]);
+      const event = inFlight.query("INSERT INTO access.account_events (identity_id, kind) VALUES ($1, 'sign-in')", [gone]);
+      await untilWaitingForLock(owner, waiting);
+      await deleter.query("COMMIT");
+      await event;
+      await Promise.all([deleter.end(), inFlight.end()]);
+      // What a request in flight wrote just after the deletion, for each identity.
+      for (const person of [gone, active]) {
+        await owner.query("INSERT INTO access.sessions (token_hash, identity_id, method, second_step, started_at, last_seen_at) VALUES ($1, $2, 'password-email', 'totp', $3, $3)", [
+          tokenHash(),
+          person,
+          T0,
+        ]);
+        await owner.query("INSERT INTO access.known_devices (identity_id, device_hash, last_totp_at, created_at) VALUES ($1, $2, $3, $3)", [person, tokenHash(), T0]);
+        await owner.query("INSERT INTO access.attempt_counters (subject, kind, window_started_at, failures, last_failure_at) VALUES ($1, 'totp', $2, 1, $2)", [person, T0]);
+      }
+      await owner.query("INSERT INTO access.account_events (identity_id, kind) VALUES ($1, 'sign-in')", [active]);
+      const of = async (person: string): Promise<number[]> =>
+        (
+          await owner.query<{ count: number }>(
+            `SELECT count(*)::int AS count FROM access.sessions WHERE identity_id = $1::uuid
+             UNION ALL SELECT count(*)::int FROM access.known_devices WHERE identity_id = $1::uuid
+             UNION ALL SELECT count(*)::int FROM access.attempt_counters WHERE subject = $1::text
+             UNION ALL SELECT count(*)::int FROM access.account_events WHERE identity_id = $1::uuid`,
+            [person],
+          )
+        ).rows.map((row) => row.count);
+      expect(await of(gone)).toEqual([1, 1, 1, 1]);
+      await purge(T0);
+      expect(await of(gone)).toEqual([0, 0, 0, 0]);
+      expect(await of(active)).toEqual([1, 1, 1, 1]);
+    });
   });
 
   describe("the rows of the MCP login", () => {

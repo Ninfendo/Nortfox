@@ -5,14 +5,16 @@
 // problem code with its status, each field problem code, each scope with the
 // operations that name it, the operations that serve or need a browser
 // session, and the permissions that a member and an administrator hold by
-// being one. This test reads those tables and holds them to the contract, so
-// a new operation, code, scope or permission changes docs/api.md in the same
-// change, and a stale row fails. The ledger's rules are not listed one by one
+// being one, and the kinds of Kontoaktivitet with the facts each gives. This
+// test reads those tables and holds them to the contract, so a new
+// operation, code, scope, permission, kind of event or fact changes
+// docs/api.md in the same change, and a stale row fails. The ledger's rules are not listed one by one
 // there: one row stands for them, and db/README.md lists every reason.
 
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { MEMBER_PERMISSIONS, PROGRAM_ADMINISTRATOR_PERMISSIONS, SYSTEM_ADMINISTRATOR_PERMISSIONS } from "./access/permissions.ts";
+import { ACCOUNT_ACTIVITY_LENGTH, ACCOUNT_EVENT_KINDS, AccountEventDetails } from "./operations/me.ts";
 import { FIELD_PROBLEM_CODES, LEDGER_RULES, PROBLEM_CODES } from "./problem.ts";
 import { REGISTRY } from "./registry.ts";
 import { SCOPES } from "./scopes.ts";
@@ -169,6 +171,35 @@ describe("docs/api.md's operations of a browser session", () => {
     const rows = table("### Scopes", ["Session", "Operations", "A token's call"]);
     const codes = rows.map((cells) => names(cells[2]).filter((name) => Object.hasOwn(PROBLEM_CODES, name)));
     expect(codes).toEqual([["session-required", "browser-only"], ["browser-only"], ["session-required"]]);
+  });
+});
+
+describe("docs/api.md's Kontoaktivitet", () => {
+  /** The facts of an event, in the order of AccountEventDetails. */
+  const FACTS: readonly string[] = Object.keys(AccountEventDetails.shape);
+
+  it("lists every kind of event once, in the order of ACCOUNT_EVENT_KINDS", () => {
+    const rows = table("## Kontoaktivitet", ["Kind", "When", "Details"]);
+    expect(rows.map((cells) => onlyName(cells[0]))).toEqual([...ACCOUNT_EVENT_KINDS]);
+  });
+
+  it("names as a kind's details only facts of AccountEventDetails, and each fact for a kind", () => {
+    const rows = table("## Kontoaktivitet", ["Kind", "When", "Details"]);
+    for (const cells of rows) {
+      for (const name of names(cells[2])) {
+        expect(FACTS, `docs/api.md's Kontoaktivitet gives ${String(cells[0])} the detail ${name}, which AccountEventDetails does not hold.`).toContain(name);
+      }
+    }
+    expect(new Set(rows.flatMap((cells) => names(cells[2])))).toEqual(new Set(FACTS));
+  });
+
+  it("says what each fact of AccountEventDetails holds, once each, in its order", () => {
+    const rows = table("## Kontoaktivitet", ["Detail", "What it holds"]);
+    expect(rows.map((cells) => onlyName(cells[0]))).toEqual(FACTS);
+  });
+
+  it("gives as many events as listMyActivity gives", () => {
+    expect(section("## Kontoaktivitet").join("\n")).toContain(`the ${String(ACCOUNT_ACTIVITY_LENGTH)} latest, the newest first`);
   });
 });
 

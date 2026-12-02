@@ -66,6 +66,13 @@ const SCHEMAS: Readonly<Record<string, readonly string[]>> = {
   Consent: ["id", "client", "scopes", "userId", "approvedAt"],
   AuthorizationRequest: ["clientName", "redirectHost", "scopes", "companies"],
   AuthorizationRedirect: ["redirectTo"],
+  // Slice 2c, part 6: the person's own login data.
+  Profile: ["user", "personalIdentityNumber", "mobile", "twoStep", "emailChange"],
+  EmailChange: ["email", "expiresAt"],
+  Verification: ["password"],
+  RecoveryCode: ["code"],
+  AccountActivity: ["events"],
+  AccountEvent: ["kind", "at", "details"],
 };
 
 /**
@@ -101,6 +108,31 @@ const VALUES: Readonly<Record<string, readonly (string | number)[]>> = {
     "archive",
     "deletevoucher",
   ],
+  // Slice 2c, part 6.
+  "AccountEvent.kind": [
+    "sign-in",
+    "sign-in-locked",
+    "verification-locked",
+    "recovery-locked",
+    "logout",
+    "password-changed",
+    "email-changed",
+    "mobile-changed",
+    "personal-identity-number-added",
+    "totp-changed",
+    "two-step-changed",
+    "recovery-code-made",
+    "recovery-code-used",
+    "password-reset",
+    "api-token-created",
+    "api-token-revoked",
+    "consent-given",
+    "consent-revoked",
+    "mcp-token-revoked",
+    "refresh-token-reused",
+    "company-created",
+    "company-left",
+  ],
 };
 
 /** The fields that hold a schema that a term names, as Schema.field, each with that schema. */
@@ -122,6 +154,9 @@ const REFERENCES: Readonly<Record<string, string>> = {
   "RoleDefinition.program": "Program",
   // Slice 2c, part 5.
   "Consent.client": "OAuthClient",
+  // Slice 2c, part 6.
+  "Profile.user": "User",
+  "Profile.emailChange": "EmailChange",
 };
 
 /** The fields that hold a list of a schema that a term names, as Schema.field, each with the schema of its items. */
@@ -133,6 +168,8 @@ const LISTS: Readonly<Record<string, string>> = {
   "Consent.scopes": "Scope",
   "AuthorizationRequest.scopes": "Scope",
   "AuthorizationRequest.companies": "CompanySummary",
+  // Slice 2c, part 6.
+  "AccountActivity.events": "AccountEvent",
 };
 
 /**
@@ -168,7 +205,10 @@ const TERMS: readonly (readonly [string, readonly string[]])[] = [
       "Member.name",
     ],
   ],
-  ["NortFox ID / login identity", ["User", "Me"]],
+  ["NortFox ID / login identity", ["User", "Me", "Profile", "Profile.emailChange", "EmailChange", "EmailChange.email", "EmailChange.expiresAt"]],
+  ["(no screen word) / verification", ["Verification", "Verification.password"]],
+  ["Återställningskod / recovery code", ["RecoveryCode", "RecoveryCode.code"]],
+  ["Kontoaktivitet / account activity", ["AccountActivity", "AccountActivity.events", "AccountEvent", "AccountEvent.kind", "AccountEvent.at", "AccountEvent.details"]],
   ["(no screen word) / session", ["Session", "Session.user", "Session.company"]],
   ["Personnummer / personal identity number", ["Me.personalIdentityNumber"]],
   ["Systemadministratör / system administrator", ["SysAdmin", "Membership.adminLevel", "CompanyChoice.adminLevel"]],

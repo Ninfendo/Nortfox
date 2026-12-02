@@ -81,7 +81,7 @@ export type {
   Shape,
   SuccessStatus,
 } from "./operation.ts";
-export { PasswordSignIn, SetupResult, TotpEnrolment, completeSetup, loginWithPassword, logout, verifyTotp } from "./operations/auth.ts";
+export { PasswordSignIn, SetupResult, completeSetup, loginWithPassword, logout, requestPasswordReset, resetPassword, useRecoveryCode, verifyTotp } from "./operations/auth.ts";
 export { Invitation, InvitationAcceptance, acceptInvitation, getInvitation } from "./operations/invitations.ts";
 export {
   Company,
@@ -107,7 +107,34 @@ export {
   updateCompany,
   updateMyMembership,
 } from "./operations/companies.ts";
-export { LANGUAGES, Me, TWO_STEP_CHOICES, User, getMe } from "./operations/me.ts";
+export {
+  ACCOUNT_ACTIVITY_LENGTH,
+  ACCOUNT_EVENT_KINDS,
+  AccountActivity,
+  AccountEvent,
+  AccountEventDetails,
+  EmailChange,
+  LANGUAGES,
+  Me,
+  Profile,
+  RecoveryCode,
+  TWO_STEP_CHOICES,
+  TotpEnrolment,
+  User,
+  Verification,
+  addPersonalIdentityNumber,
+  changePassword,
+  confirmPersonalEmail,
+  confirmTotp,
+  createRecoveryCode,
+  deleteMe,
+  enrolTotp,
+  getMe,
+  listMyActivity,
+  updateMe,
+  updateTwoStep,
+} from "./operations/me.ts";
+export type { AccountEventKind } from "./operations/me.ts";
 export {
   PermissionCatalogue,
   PermissionEntry,

@@ -6,7 +6,7 @@
 
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { PASSWORD_CAP, PASSWORD_WINDOW_MS, TOTP_CAP, TOTP_LOCK_MS, TOTP_WINDOW_MS, lockWait, passwordLockEnd, passwordWait, totpWait, type AttemptCounter } from "./limits.ts";
+import { PASSWORD_CAP, PASSWORD_WINDOW_MS, TOTP_CAP, TOTP_LOCK_MS, TOTP_WINDOW_MS, lockWait, passwordCapWait, passwordCapped, passwordLockEnd, passwordWait, totpWait, type AttemptCounter } from "./limits.ts";
 
 const T0 = new Date("2090-03-15T10:00:00.000Z");
 
@@ -56,6 +56,28 @@ describe("the password step's wait", () => {
     expect(passwordWait(counter(100, 900, { started: 120 }), at(1000))).toBe(120 + 3600 - 1000);
     expect(passwordWait(counter(99, 900, { started: 120 }), at(1000))).toBeUndefined();
     expect(passwordWait(counter(100, 900, { started: 120 }), at(3720))).toBeUndefined();
+  });
+
+  it("caps an identity's own count at 100 failures of a live window, or while it is locked, and delays nothing before", () => {
+    expect(passwordCapped(undefined, T0)).toBe(false);
+    // An identity's own count has no delays: 99 failures, the last just now, are no cap.
+    expect(passwordCapped(counter(99, 900, { started: 120 }), at(900))).toBe(false);
+    expect(passwordCapped(counter(100, 900, { started: 120 }), at(900))).toBe(true);
+    expect(passwordCapped(counter(130, 900, { started: 120 }), at(3719))).toBe(true);
+    // The window's hour has passed.
+    expect(passwordCapped(counter(100, 900, { started: 120 }), at(3720))).toBe(false);
+    // A lock holds until its end, also once the window has passed.
+    expect(passwordCapped(counter(1, 3700, { started: 3700, lockedUntil: 4000 }), at(3999))).toBe(true);
+    expect(passwordCapped(counter(1, 3700, { started: 3700, lockedUntil: 4000 }), at(4000))).toBe(false);
+  });
+
+  it("gives the seconds until a cap opens: the window's end, or a lock's, and none below the cap", () => {
+    expect(passwordCapWait(undefined, T0)).toBeUndefined();
+    expect(passwordCapWait(counter(99, 900, { started: 120 }), at(900))).toBeUndefined();
+    expect(passwordCapWait(counter(100, 900, { started: 120 }), at(900))).toBe(2820);
+    expect(passwordCapWait(counter(100, 900, { started: 120 }), at(3719.5))).toBe(1);
+    expect(passwordCapWait(counter(100, 900, { started: 120 }), at(3720))).toBeUndefined();
+    expect(passwordCapWait(counter(1, 3700, { started: 3700, lockedUntil: 4000 }), at(3900))).toBe(100);
   });
 
   it("never waits less after one more failure, inside a window", () => {

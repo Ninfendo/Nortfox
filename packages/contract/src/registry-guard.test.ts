@@ -195,6 +195,24 @@ const chooseThing = defineOperation({
   writes: true,
 });
 
+/** A signed-in write that checks the person's password before it runs. */
+const changeThingPassword = defineOperation({
+  id: "changeThingPassword",
+  method: "post",
+  path: "/v1/thing-passwords",
+  tags: ["person"],
+  summary: "Change the password",
+  description: "Changes the person's password, with the old one as its verification.",
+  body: z.strictObject({ oldPassword: z.string(), newPassword: z.string() }),
+  output: NoBody,
+  status: 204,
+  permission: "signed-in",
+  session: "only",
+  verifies: "password",
+  tool: "Changes the password.",
+  writes: true,
+});
+
 const changeMember = defineOperation({
   id: "changeMember",
   method: "patch",
@@ -365,7 +383,7 @@ describe("registryProblems", () => {
   it("fails an entry that declares nothing", () => {
     const bare = without(readThing, "x-nortfox");
     const nothing =
-      "getThing declares no x-nortfox: its permission, scope, MCP tool text, assistant flag, writes flag, list flag, session mark, company source, personal output and secret output.";
+      "getThing declares no x-nortfox: its permission, scope, MCP tool text, assistant flag, writes flag, list flag, session mark, company source, personal output, secret output and what it verifies.";
     expect(problemsOf(bare)).toEqual([nothing]);
     expect(problemsOf(changed(readThing, { "x-nortfox": "company:read" }))).toEqual([nothing]);
   });
@@ -612,6 +630,41 @@ describe("registryProblems", () => {
         secretOutput: ["/code"],
       });
       expect(problemsOf(flow)).toEqual([]);
+    });
+  });
+
+  describe("what an operation verifies", () => {
+    it("passes a signed-in write that takes a password and says it verifies one", () => {
+      expect(problemsOf(changeThingPassword)).toEqual([]);
+    });
+
+    it.each([
+      ["verification", z.strictObject({ password: z.string() })],
+      ["password", z.string()],
+      ["oldPassword", z.string()],
+      ["code", z.string()],
+    ] as const)("fails an operation that needs an actor and takes %j in its body without saying what it verifies", (name, schema) => {
+      const unmarked = withMeta(withRequest(changeThingPassword, { body: jsonBody(z.strictObject({ [name]: schema })) }), { verifies: null });
+      expect(problemsOf(unmarked)).toEqual([
+        `changeThingPassword needs an actor and takes ${JSON.stringify([name])} in its body, so it says what it verifies: "password" or "code".`,
+      ]);
+    });
+
+    it("takes a password in the body of an operation that runs before sign-in, which says nothing of it", () => {
+      expect(problemsOf(withRequest(signIn, { body: jsonBody(z.strictObject({ email: z.string(), password: z.string() })) }))).toEqual([]);
+    });
+
+    it.each(["sms", "Password", "", undefined, true])("fails the mark %j", (verifies) => {
+      expect(problemsOf(withMeta(changeThingPassword, { verifies }))).toEqual([
+        `changeThingPassword verifies ${verifies === undefined ? "undefined" : JSON.stringify(verifies)}. It is "password", "code" or null.`,
+      ]);
+    });
+
+    it("fails the mark on an operation that is not signed-in", () => {
+      expect(problemsOf(withMeta(bookThing, { verifies: "code" }), withMeta(signIn, { verifies: "password" }))).toEqual([
+        'bookThing verifies "code", which only a signed-in operation does: its permission is "signed-in", not "test:write".',
+        'signIn verifies "password", which only a signed-in operation does: its permission is "signed-in", not "none".',
+      ]);
     });
   });
 

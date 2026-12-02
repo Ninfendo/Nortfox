@@ -52,6 +52,16 @@
 //   (withoutSecrets), so no table and no behandlingshistorik holds the
 //   secret. A repeat of the same request gets 409 answer-shown-once with
 //   that answer, such as the id of what the first call made (operation.ts).
+// - A write that checks a verification of the person's (the x-nortfox mark
+//   verifies) leaves out of its fingerprint the fields that hold a password
+//   or a code (VERIFIED_SECRETS): its verification, a password, changePassword's
+//   old and new one, and a code. A repeat with the key gets the first answer
+//   with no new check, so its answer must not depend on them: otherwise a
+//   repeat with a guess of the password would tell a right guess (the first
+//   answer) from a wrong one (422), with no check, no count and past the
+//   counter's lock. So a repeat with the key gets the first answer whatever
+//   passwords and codes it holds, and another request with the key gets 422
+//   whatever they are.
 // - A write that runs before sign-in takes no key: there is no actor to keep
 //   it for.
 
@@ -158,6 +168,26 @@ export interface KeyVia {
  */
 export function requestHash(key: Uint8Array, operationId: string, query: unknown, body: unknown, params?: unknown, via?: KeyVia): string {
   return createHmac("sha256", key).update(canonicalJson({ operation: operationId, params, query, body, via })).digest("hex");
+}
+
+/**
+ * The fields of the body of a write that checks a verification (x-nortfox
+ * verifies) that hold a password or a code of the person's: the
+ * verification, addPersonalIdentityNumber's password, changePassword's old
+ * and new password, and the code that confirms a change.
+ */
+export const VERIFIED_SECRETS: readonly string[] = ["verification", "password", "oldPassword", "newPassword", "code"];
+
+/**
+ * The body as the fingerprint of a write holds it: a write that checks a
+ * verification leaves out VERIFIED_SECRETS, so the answer to a repeat with
+ * its key tells nothing of them; any other keeps its body as it is.
+ */
+export function fingerprintBody(body: unknown, verifies: boolean): unknown {
+  if (!verifies || typeof body !== "object" || body === null || Array.isArray(body)) {
+    return body;
+  }
+  return Object.fromEntries(Object.entries(body).filter(([name]) => !VERIFIED_SECRETS.includes(name)));
 }
 
 /** The segments of a JSON Pointer (RFC 6901), unescaped: "" is the whole value, "/a~1b/*" is "a/b" and "*". */

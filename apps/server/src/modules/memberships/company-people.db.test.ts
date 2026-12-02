@@ -73,7 +73,11 @@ describe("the people of a company", () => {
       actor: idOf("Jonna Ek"),
       kind: "user",
     });
-    await addMembership(app, owner, alfa, { user: await person("Karl Berg") });
+    // An identity is deleted only once it holds no active or inactive membership: Karl leaves first.
+    await changeMembership(app, alfa, await addMembership(app, owner, alfa, { user: await person("Karl Berg") }), "status = 'left'", [], {
+      actor: idOf("Karl Berg"),
+      kind: "user",
+    });
     await deleteIdentity(app, idOf("Karl Berg"));
     people.set("Karl Berg", { id: idOf("Karl Berg"), name: "Karl Berg", email: null });
     await addMembership(app, owner, alfa, { status: "invited" });

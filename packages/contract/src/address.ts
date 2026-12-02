@@ -45,10 +45,11 @@
 // has a local part in ASCII (INVITED_PATTERN): a relay that does not offer
 // SMTPUTF8 must not take another (RFC 6531), and nodemailer sends it anyway.
 // Its domain may be internationalised: nodemailer sends it as its A-label.
-// completeSetup's address may have another local part: no mail goes to the
-// person's own address in this part. createCompany copies it into the
-// owner's work e-mail as it is, so a disconnect checks the work e-mail with
-// localPartInAscii before it mails it. The company's own address
+// completeSetup's address may have another local part, as the owner decided.
+// So a reset of the password checks the identity's address with
+// localPartInAscii before it mails it, and sends no link to another.
+// createCompany copies it into the owner's work e-mail as it is, so a
+// disconnect checks the work e-mail with localPartInAscii before it mails it. The company's own address
 // (emailAddress) keeps neither rule: it is no identity's, and NortFox sends
 // it no mail.
 //
@@ -291,10 +292,10 @@ export function emailAddress(): z.ZodEmail {
  * An address that can become an identity's: completeSetup's. An e-mail
  * address (emailAddress) whose every character folds as its lower case does
  * (foldsAsLowerCase), the owner's rule of 2026-11-09. Its local part may hold
- * characters outside ASCII: no mail goes to the person's own address in this
- * part. createCompany copies it into the owner's work e-mail, and a
- * disconnect refuses that copy when its local part is outside ASCII
- * (localPartInAscii).
+ * characters outside ASCII, as the owner decided: a reset of the password
+ * mails no such address (localPartInAscii). createCompany copies it into the
+ * owner's work e-mail, and a disconnect refuses that copy when its local part
+ * is outside ASCII.
  */
 export function identityAddress(): z.ZodEmail {
   return addressOf(MAILBOX_PATTERN, [STORED_AS_MAILBOX, MAILED_AS_WRITTEN, FOLDS_AS_LOWER_CASE]);

@@ -34,7 +34,7 @@ import {
   type Settings,
   type TestDatabase,
 } from "../../../test/database.ts";
-import { addIdentity, anonymously, deleteIdentity, later, tokenHash } from "../../../test/identities.ts";
+import { addIdentity, anonymously, deleteIdentity, forceDeleted, later, tokenHash } from "../../../test/identities.ts";
 import { someIntegration, type Actor } from "../../../test/ledger.ts";
 import { aCompany, addMembership, asMember, type Company } from "../../../test/memberships.ts";
 import {
@@ -1243,13 +1243,21 @@ describe("the tables of the MCP login", () => {
       const ofConsent = await logIn(app, alvaAlfa);
       await asMember(app, alfa.id, alva, "UPDATE access.consents SET revoked_at = pg_catalog.clock_timestamp() WHERE id = $1", [ofConsent.approval.consent.id]);
       expect(await tokenOf(ofConsent.tokens.accessHash)).toEqual([]);
-      // A person who is then deleted.
+      // A person who is then deleted: the deletion revokes the person's MCP tokens (identity-deletion.db.test.ts), so the lookup finds
+      // none. A live token that a deleted person kept, a state that the database refuses to make, gives the status as it is, and the
+      // resolver refuses it.
       const person = await addIdentity(owner, { name: "Stina Ek" });
       const membership = await addMembership(app, owner, alfa, { user: person });
       const theirs = await logIn(app, { company: alfa.id, membership, who: { actor: person, kind: "user" } });
       expect((await tokenOf(theirs.tokens.accessHash))[0]?.status).toBe("active");
+      await asMember(app, alfa.id, { actor: person, kind: "user" }, "UPDATE access.memberships SET status = 'left' WHERE id = $1", [membership]);
       await deleteIdentity(app, person);
-      expect((await tokenOf(theirs.tokens.accessHash))[0]?.status).toBe("deleted");
+      expect(await tokenOf(theirs.tokens.accessHash)).toEqual([]);
+      const kept = await addIdentity(owner, { name: "Tilda Ek" });
+      const keptMembership = await addMembership(app, owner, alfa, { user: kept });
+      const keptLogin = await logIn(app, { company: alfa.id, membership: keptMembership, who: { actor: kept, kind: "user" } });
+      await forceDeleted(db, kept);
+      expect((await tokenOf(keptLogin.tokens.accessHash))[0]?.status).toBe("deleted");
     });
 
     it("takes a token's hash of 32 bytes, once in its table, and its scopes in their form, and keeps its revoke once it is set", async () => {

@@ -1270,6 +1270,254 @@
         ],
         "additionalProperties": false,
         "description": "An MCP client: a program that logs in to /mcp through NortFox's OAuth 2.1 server."
+      },
+      "Profile": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "$ref": "#/components/schemas/User"
+          },
+          "personalIdentityNumber": {
+            "type": "string",
+            "pattern": "^[0-9]{8}-[0-9]{4}$",
+            "description": "The person's personnummer, in twelve digits with a hyphen. Absent until one is added."
+          },
+          "mobile": {
+            "type": "string",
+            "description": "The person's mobile number. Absent when none is set."
+          },
+          "twoStep": {
+            "type": "string",
+            "enum": [
+              "new_device_90_days",
+              "every_login"
+            ],
+            "description": "How often a password sign-in asks for a TOTP code: new_device_90_days on each new device and every 90 days on a known one, or every_login."
+          },
+          "emailChange": {
+            "$ref": "#/components/schemas/EmailChange"
+          }
+        },
+        "required": [
+          "user",
+          "twoStep"
+        ],
+        "additionalProperties": false,
+        "description": "The signed-in person's NortFox ID: their own login data, and a new personal e-mail address that waits for its code, while one does."
+      },
+      "EmailChange": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "The new personal e-mail address, which the code was sent to."
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the code stops working: 20 minutes after it was sent."
+          }
+        },
+        "required": [
+          "email",
+          "expiresAt"
+        ],
+        "additionalProperties": false,
+        "description": "A new personal e-mail address that waits for its code: it takes the place of the person's address only once confirmPersonalEmail takes the code."
+      },
+      "Verification": {
+        "type": "object",
+        "properties": {
+          "password": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The person's current password."
+          }
+        },
+        "required": [
+          "password"
+        ],
+        "additionalProperties": false,
+        "description": "The verification of a change of login data: the person's current password, sent with the change, which it works for alone. A wrong one gets 422 verification-failed, and counts against the person: after 5 wrong ones in an hour each next one waits, and 100 stop them until the hour has passed. It counts in the identity's cap of 100 failed sign-ins in an hour too, and while that cap holds a verification gets 429."
+      },
+      "RecoveryCode": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "pattern": "^[A-Z2-7]{4}(-[A-Z2-7]{4}){5}-[A-Z2-7]{2}$",
+            "description": "The recovery code: 128 random bits, as 26 characters of base32 in groups of four. No answer gives it again, so keep it where you can find it."
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "additionalProperties": false,
+        "description": "A new recovery code, Återställning: with it the person changes the e-mail address or the mobile number while signed out."
+      },
+      "AccountActivity": {
+        "type": "object",
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccountEvent"
+            },
+            "maxItems": 100,
+            "description": "The person's 100 latest events, the newest first."
+          }
+        },
+        "required": [
+          "events"
+        ],
+        "additionalProperties": false,
+        "description": "Kontoaktivitet: the signed-in person's own events across companies, the 100 latest."
+      },
+      "AccountEvent": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "sign-in",
+              "sign-in-locked",
+              "verification-locked",
+              "recovery-locked",
+              "logout",
+              "password-changed",
+              "email-changed",
+              "mobile-changed",
+              "personal-identity-number-added",
+              "totp-changed",
+              "two-step-changed",
+              "recovery-code-made",
+              "recovery-code-used",
+              "password-reset",
+              "api-token-created",
+              "api-token-revoked",
+              "consent-given",
+              "consent-revoked",
+              "mcp-token-revoked",
+              "refresh-token-reused",
+              "company-created",
+              "company-left"
+            ],
+            "description": "What happened, as a stable code: docs/api.md, Kontoaktivitet, names each kind and its details."
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it happened, by the database's clock."
+          },
+          "details": {
+            "$ref": "#/components/schemas/AccountEventDetails"
+          }
+        },
+        "required": [
+          "kind",
+          "at",
+          "details"
+        ],
+        "additionalProperties": false,
+        "description": "One event of the person's Kontoaktivitet."
+      },
+      "AccountEventDetails": {
+        "type": "object",
+        "properties": {
+          "method": {
+            "type": "string",
+            "description": "A sign-in's method, such as password-email or password-personnummer."
+          },
+          "secondStep": {
+            "type": "string",
+            "description": "A sign-in's second step, when it got that far: totp or known-device."
+          },
+          "application": {
+            "type": "string",
+            "enum": [
+              "web",
+              "mcp-client"
+            ],
+            "description": "The application: web for the web app, or mcp-client for an MCP client, whose clientId and clientName stand beside it."
+          },
+          "clientId": {
+            "type": "string",
+            "description": "An MCP client's public id."
+          },
+          "clientName": {
+            "type": "string",
+            "description": "The name an MCP client gave itself when it registered."
+          },
+          "ipAddress": {
+            "type": "string",
+            "description": "The address the request came from, when the server knows it."
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "succeeded",
+              "failed"
+            ],
+            "description": "Whether a sign-in succeeded or failed."
+          },
+          "step": {
+            "type": "string",
+            "enum": [
+              "password",
+              "totp"
+            ],
+            "description": "The sign-in step that a lock stopped."
+          },
+          "until": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When a lock ends."
+          },
+          "twoStep": {
+            "type": "string",
+            "enum": [
+              "new_device_90_days",
+              "every_login"
+            ],
+            "description": "How often a password sign-in asks for a TOTP code: new_device_90_days on each new device and every 90 days on a known one, or every_login."
+          },
+          "companyId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The company: one made or left, or the one a token or a consent works in."
+          },
+          "name": {
+            "type": "string",
+            "description": "The name of the company made or left, or of the API token."
+          },
+          "tokenId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The API token's id."
+          },
+          "consentId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The consent's id."
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The scopes of the API token or the consent."
+          },
+          "token": {
+            "type": "string",
+            "enum": [
+              "access",
+              "refresh"
+            ],
+            "description": "The kind of MCP token that its client revoked."
+          }
+        },
+        "additionalProperties": false,
+        "description": "The facts of an event of Kontoaktivitet: each kind has those that tell of it."
       }
     },
     "parameters": {}
@@ -1293,7 +1541,8 @@
           "session": null,
           "company": "none",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "responses": {
           "200": {
@@ -1347,7 +1596,8 @@
           "session": null,
           "company": "credential",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -1443,7 +1693,8 @@
           "session": null,
           "company": "credential",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -1707,7 +1958,8 @@
           ],
           "secretOutput": [
             "/totpEnrolment/otpauthUri"
-          ]
+          ],
+          "verifies": null
         },
         "parameters": [
           {
@@ -1887,7 +2139,8 @@
           "personalOutput": [],
           "secretOutput": [
             "/challenge"
-          ]
+          ],
+          "verifies": null
         },
         "requestBody": {
           "required": true,
@@ -2045,7 +2298,8 @@
           "session": "flow",
           "company": "none",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "requestBody": {
           "required": true,
@@ -2195,7 +2449,8 @@
           "session": "flow",
           "company": "none",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -2319,7 +2574,8 @@
             "/user/name",
             "/user/email"
           ],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -2421,7 +2677,8 @@
             "/membership/workEmail",
             "/membership/workPhone"
           ],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -2499,6 +2756,444 @@
             }
           }
         }
+      },
+      "patch": {
+        "operationId": "updateMe",
+        "tags": [
+          "me"
+        ],
+        "summary": "Change your NortFox ID",
+        "description": "Changes the signed-in person's own name, personal e-mail address, mobile number and language (Språk). A field left out stays as it is, and null takes the mobile number away. Every field but the language needs a verification, the person's password, in verification: without one the change gets 422 verification-required, and nothing changes. The language alone needs none, and holds at once. A new personal e-mail address takes effect only with the code that is sent to it, which confirmPersonalEmail takes within 20 minutes; until then the answer gives it in emailChange. Whether another identity has the address is told only then. With no mail set up for the install, a call with email gets 422 mail-not-configured, also with the person's own address, and nothing changes. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.",
+        "x-nortfox": {
+          "permission": "signed-in",
+          "scope": null,
+          "tool": "Changes your own name, personal e-mail address, mobile number and language. It needs a browser session, so this tool refuses a call that comes with a token.",
+          "assistant": false,
+          "writes": true,
+          "list": false,
+          "session": "only",
+          "company": "none",
+          "personalOutput": [
+            "/user/name",
+            "/user/email",
+            "/personalIdentityNumber",
+            "/mobile",
+            "/emailChange/email"
+          ],
+          "secretOutput": [],
+          "verifies": "password"
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(\"[\\x21\\x23-\\x5b\\x5d-\\x7e]{1,255}\"|[\\x21\\x23-\\x5b\\x5d-\\x7e]{1,255})$",
+              "description": "A key you choose for this write, 1 to 255 characters of visible ASCII without \" and \\. Send the same key with the same input again, and you get the first answer back instead of a second write. The draft's quoted form, \"key\", is taken too."
+            },
+            "required": true,
+            "description": "A key you choose for this write, 1 to 255 characters of visible ASCII without \" and \\. Send the same key with the same input again, and you get the first answer back instead of a second write. The draft's quoted form, \"key\", is taken too.",
+            "name": "Idempotency-Key",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "The person's name, on one line."
+                  },
+                  "email": {
+                    "type": "string",
+                    "maxLength": 254,
+                    "format": "idn-email",
+                    "pattern": "^([A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+[.])*[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]*[A-Za-z0-9!#$%&'*+=?^_`{|}~-]@([A-Za-z0-9]|[^\\x00-\\xA0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff\u061c\u200e-\u200f\u202a-\u202e\u2066-\u2069。\\xAD\u115f-\u1160\u200b\u2060-\u2064\u3164\uff00-\uffef])(([A-Za-z0-9-]|[^\\x00-\\xA0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff\u061c\u200e-\u200f\u202a-\u202e\u2066-\u2069。\\xAD\u115f-\u1160\u200b\u2060-\u2064\u3164\uff00-\uffef])*([A-Za-z0-9]|[^\\x00-\\xA0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff\u061c\u200e-\u200f\u202a-\u202e\u2066-\u2069。\\xAD\u115f-\u1160\u200b\u2060-\u2064\u3164\uff00-\uffef]))?([.]([A-Za-z0-9]|[^\\x00-\\xA0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff\u061c\u200e-\u200f\u202a-\u202e\u2066-\u2069。\\xAD\u115f-\u1160\u200b\u2060-\u2064\u3164\uff00-\uffef])(([A-Za-z0-9-]|[^\\x00-\\xA0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff\u061c\u200e-\u200f\u202a-\u202e\u2066-\u2069。\\xAD\u115f-\u1160\u200b\u2060-\u2064\u3164\uff00-\uffef])*([A-Za-z0-9]|[^\\x00-\\xA0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff\u061c\u200e-\u200f\u202a-\u202e\u2066-\u2069。\\xAD\u115f-\u1160\u200b\u2060-\u2064\u3164\uff00-\uffef]))?)*$",
+                    "description": "A new personal e-mail address, which waits for the code that is sent to it. NortFox sends mail to it, so its local part, before the @, is in ASCII, and no character of it has a case fold other than its lower case, such as ß, ς or ſ."
+                  },
+                  "mobile": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 50,
+                    "description": "The person's mobile number, or null for none."
+                  },
+                  "language": {
+                    "type": "string",
+                    "enum": [
+                      "sv",
+                      "en"
+                    ],
+                    "description": "Språk: sv (Svenska) or en (English). It applies in every company, and needs no verification."
+                  },
+                  "verification": {
+                    "$ref": "#/components/schemas/Verification"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The signed-in person's NortFox ID: their own login data, and a new personal e-mail address that waits for its code, while one does.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Profile"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request does not fit the operation. Each field problem names its field.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No actor: the request carries no credential that names one.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge, as RFC 9110 asks of every 401: Cookie realm=\"NortFox\", cookie-name=\"__Host-nortfox-session\".",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request may not call the operation: the credential is a token, and the operation needs a browser session (session-required); or it carries the session cookie without the install's own Origin, as a page of another site sends it (origin-not-allowed).",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "To a token, which the operation refuses with session-required: Bearer realm=\"NortFox\", error=\"insufficient_scope\" (RFC 6750, 3.1). A session's 403 carries none.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A request with the same idempotency key is still running.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than 1 MiB.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body is not application/json.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A rule refused the request, or a write's idempotency key belongs to another request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed. The answer holds no detail of the error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server checks as many passwords as it can at once: send the request again after the seconds that Retry-After gives.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteMe",
+        "tags": [
+          "me"
+        ],
+        "summary": "Delete your NortFox ID",
+        "description": "Deletes the signed-in person's NortFox ID, after a confirmation, confirmation true, and with a verification: without the confirmation the call gets 400, and nothing changes. While the person is the last active system administrator of a company, it gets 422 last-system-administrator, and nothing changes. Otherwise the person leaves each company where they are an active or an inactive member, which revokes their API tokens and consents there, and then the identity is deleted: every session ends, every token is refused, and the login and profile data that no entry needs are erased. The person's id and name stay, so the person stays the actor on every entry they made. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.",
+        "x-nortfox": {
+          "permission": "signed-in",
+          "scope": null,
+          "tool": "Deletes your NortFox ID. It needs a browser session, so this tool refuses a call that comes with a token.",
+          "assistant": false,
+          "writes": true,
+          "list": false,
+          "session": "only",
+          "company": "none",
+          "personalOutput": [],
+          "secretOutput": [],
+          "verifies": "password"
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(\"[\\x21\\x23-\\x5b\\x5d-\\x7e]{1,255}\"|[\\x21\\x23-\\x5b\\x5d-\\x7e]{1,255})$",
+              "description": "A key you choose for this write, 1 to 255 characters of visible ASCII without \" and \\. Send the same key with the same input again, and you get the first answer back instead of a second write. The draft's quoted form, \"key\", is taken too."
+            },
+            "required": true,
+            "description": "A key you choose for this write, 1 to 255 characters of visible ASCII without \" and \\. Send the same key with the same input again, and you get the first answer back instead of a second write. The draft's quoted form, \"key\", is taken too.",
+            "name": "Idempotency-Key",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "confirmation": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ],
+                    "description": "true: the person confirms that the NortFox ID is to be deleted. Without it the call gets 400, and nothing changes."
+                  },
+                  "verification": {
+                    "$ref": "#/components/schemas/Verification"
+                  }
+                },
+                "required": [
+                  "confirmation",
+                  "verification"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Done. The answer has no body."
+          },
+          "400": {
+            "description": "The request does not fit the operation. Each field problem names its field.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No actor: the request carries no credential that names one.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge, as RFC 9110 asks of every 401: Cookie realm=\"NortFox\", cookie-name=\"__Host-nortfox-session\".",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request may not call the operation: the credential is a token, and the operation needs a browser session (session-required); or it carries the session cookie without the install's own Origin, as a page of another site sends it (origin-not-allowed).",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "To a token, which the operation refuses with session-required: Bearer realm=\"NortFox\", error=\"insufficient_scope\" (RFC 6750, 3.1). A session's 403 carries none.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A request with the same idempotency key is still running.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than 1 MiB.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body is not application/json.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A rule refused the request, or a write's idempotency key belongs to another request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed. The answer holds no detail of the error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server checks as many passwords as it can at once: send the request again after the seconds that Retry-After gives.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/companies": {
@@ -2519,7 +3214,8 @@
           "session": null,
           "company": "new",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -2696,7 +3392,8 @@
           "session": null,
           "company": "none",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -2853,7 +3550,8 @@
           "session": "only",
           "company": "none",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -2953,7 +3651,8 @@
             "/user/name",
             "/user/email"
           ],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -3127,7 +3826,8 @@
             "/workEmail",
             "/workPhone"
           ],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -3329,7 +4029,8 @@
           "session": null,
           "company": "none",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -3431,7 +4132,8 @@
             "/items/*/workEmail",
             "/items/*/workPhone"
           ],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -3578,7 +4280,8 @@
             "/workEmail",
             "/workPhone"
           ],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -3763,7 +4466,8 @@
             "/workEmail",
             "/workPhone"
           ],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -3886,7 +4590,8 @@
             "/workEmail",
             "/workPhone"
           ],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -4109,7 +4814,8 @@
           "session": null,
           "company": "credential",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -4244,7 +4950,8 @@
           "session": null,
           "company": "credential",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -4448,7 +5155,8 @@
           "session": null,
           "company": "credential",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -4599,7 +5307,8 @@
           "session": null,
           "company": "credential",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -4806,7 +5515,8 @@
           "session": null,
           "company": "credential",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -4992,7 +5702,8 @@
           "session": null,
           "company": "credential",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -5131,7 +5842,8 @@
             "/workEmail",
             "/workPhone"
           ],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -5277,7 +5989,8 @@
             "/email",
             "/inviterName"
           ],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "parameters": [
           {
@@ -5407,7 +6120,8 @@
           ],
           "secretOutput": [
             "/totpEnrolment/otpauthUri"
-          ]
+          ],
+          "verifies": null
         },
         "parameters": [
           {
@@ -5586,7 +6300,8 @@
             "input": "companyId"
           },
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -5723,7 +6438,8 @@
           "personalOutput": [],
           "secretOutput": [
             "/token"
-          ]
+          ],
+          "verifies": null
         },
         "security": [
           {
@@ -5901,7 +6617,8 @@
           "session": null,
           "company": "credential",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -6046,7 +6763,8 @@
           "session": null,
           "company": "credential",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -6181,7 +6899,8 @@
           "session": "flow",
           "company": "none",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -6303,7 +7022,8 @@
           "personalOutput": [],
           "secretOutput": [
             "/redirectTo"
-          ]
+          ],
+          "verifies": null
         },
         "security": [
           {
@@ -6495,7 +7215,8 @@
           "personalOutput": [],
           "secretOutput": [
             "/redirectTo"
-          ]
+          ],
+          "verifies": null
         },
         "security": [
           {
@@ -6634,7 +7355,8 @@
           "session": null,
           "company": "credential",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -6779,7 +7501,8 @@
           "session": null,
           "company": "credential",
           "personalOutput": [],
-          "secretOutput": []
+          "secretOutput": [],
+          "verifies": null
         },
         "security": [
           {
@@ -6875,6 +7598,1984 @@
           },
           "422": {
             "description": "A rule refused the request, or a write's idempotency key belongs to another request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed. The answer holds no detail of the error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/email/confirm": {
+      "post": {
+        "operationId": "confirmPersonalEmail",
+        "tags": [
+          "me"
+        ],
+        "summary": "Confirm your new e-mail address",
+        "description": "Makes the new personal e-mail address that updateMe sent a code to the signed-in person's, with that code: six digits, which work for 20 minutes and once. A wrong code, a used one and one past its 20 minutes get 422 verification-failed; a change takes five codes, and each wrong one counts against the person as a wrong verification does. Only after the right code does it check that no other identity has the address, in any letter case: one that another has gets 422 email-taken. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.",
+        "x-nortfox": {
+          "permission": "signed-in",
+          "scope": null,
+          "tool": "Confirms your new personal e-mail address with the code that was sent to it. It needs a browser session, so this tool refuses a call that comes with a token.",
+          "assistant": false,
+          "writes": true,
+          "list": false,
+          "session": "only",
+          "company": "none",
+          "personalOutput": [
+            "/user/name",
+            "/user/email",
+            "/personalIdentityNumber",
+            "/mobile",
+            "/emailChange/email"
+          ],
+          "secretOutput": [],
+          "verifies": "code"
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(\"[\\x21\\x23-\\x5b\\x5d-\\x7e]{1,255}\"|[\\x21\\x23-\\x5b\\x5d-\\x7e]{1,255})$",
+              "description": "A key you choose for this write, 1 to 255 characters of visible ASCII without \" and \\. Send the same key with the same input again, and you get the first answer back instead of a second write. The draft's quoted form, \"key\", is taken too."
+            },
+            "required": true,
+            "description": "A key you choose for this write, 1 to 255 characters of visible ASCII without \" and \\. Send the same key with the same input again, and you get the first answer back instead of a second write. The draft's quoted form, \"key\", is taken too.",
+            "name": "Idempotency-Key",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "pattern": "^[0-9]{6}$",
+                    "description": "The six digits that were sent to the new address."
+                  }
+                },
+                "required": [
+                  "code"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The signed-in person's NortFox ID: their own login data, and a new personal e-mail address that waits for its code, while one does.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Profile"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request does not fit the operation. Each field problem names its field.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No actor: the request carries no credential that names one.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge, as RFC 9110 asks of every 401: Cookie realm=\"NortFox\", cookie-name=\"__Host-nortfox-session\".",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request may not call the operation: the credential is a token, and the operation needs a browser session (session-required); or it carries the session cookie without the install's own Origin, as a page of another site sends it (origin-not-allowed).",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "To a token, which the operation refuses with session-required: Bearer realm=\"NortFox\", error=\"insufficient_scope\" (RFC 6750, 3.1). A session's 403 carries none.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A request with the same idempotency key is still running.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than 1 MiB.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body is not application/json.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A rule refused the request, or a write's idempotency key belongs to another request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed. The answer holds no detail of the error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/personal-identity-number": {
+      "post": {
+        "operationId": "addPersonalIdentityNumber",
+        "tags": [
+          "me"
+        ],
+        "summary": "Add your personnummer",
+        "description": "Adds the signed-in person's personnummer, which a BankID sign-in needs, confirmed with the person's password. A personnummer is added once and never changed: an identity that has one gets 422 personal-identity-number-set, and a personnummer that another identity has gets 422 personal-identity-number-taken. A wrong password gets 422 verification-failed. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.",
+        "x-nortfox": {
+          "permission": "signed-in",
+          "scope": null,
+          "tool": "Adds your personnummer, once, confirmed with your password. It needs a browser session, so this tool refuses a call that comes with a token.",
+          "assistant": false,
+          "writes": true,
+          "list": false,
+          "session": "only",
+          "company": "none",
+          "personalOutput": [
+            "/user/name",
+            "/user/email",
+            "/personalIdentityNumber",
+            "/mobile",
+            "/emailChange/email"
+          ],
+          "secretOutput": [],
+          "verifies": "password"
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(\"[\\x21\\x23-\\x5b\\x5d-\\x7e]{1,255}\"|[\\x21\\x23-\\x5b\\x5d-\\x7e]{1,255})$",
+              "description": "A key you choose for this write, 1 to 255 characters of visible ASCII without \" and \\. Send the same key with the same input again, and you get the first answer back instead of a second write. The draft's quoted form, \"key\", is taken too."
+            },
+            "required": true,
+            "description": "A key you choose for this write, 1 to 255 characters of visible ASCII without \" and \\. Send the same key with the same input again, and you get the first answer back instead of a second write. The draft's quoted form, \"key\", is taken too.",
+            "name": "Idempotency-Key",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "personalIdentityNumber": {
+                    "type": "string",
+                    "pattern": "^[0-9]{8}-[0-9]{4}$",
+                    "description": "The personnummer, in twelve digits with a hyphen: a date from 1800 to 2099, or a coordination number's day plus 60, and a valid check digit. A number that cannot be one gets 400 bad-format."
+                  },
+                  "password": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The person's current password, which confirms the change."
+                  }
+                },
+                "required": [
+                  "personalIdentityNumber",
+                  "password"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The signed-in person's NortFox ID: their own login data, and a new personal e-mail address that waits for its code, while one does.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Profile"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request does not fit the operation. Each field problem names its field.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No actor: the request carries no credential that names one.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge, as RFC 9110 asks of every 401: Cookie realm=\"NortFox\", cookie-name=\"__Host-nortfox-session\".",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request may not call the operation: the credential is a token, and the operation needs a browser session (session-required); or it carries the session cookie without the install's own Origin, as a page of another site sends it (origin-not-allowed).",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "To a token, which the operation refuses with session-required: Bearer realm=\"NortFox\", error=\"insufficient_scope\" (RFC 6750, 3.1). A session's 403 carries none.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A request with the same idempotency key is still running.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than 1 MiB.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body is not application/json.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A rule refused the request, or a write's idempotency key belongs to another request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed. The answer holds no detail of the error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server checks as many passwords as it can at once: send the request again after the seconds that Retry-After gives.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/password": {
+      "post": {
+        "operationId": "changePassword",
+        "tags": [
+          "me"
+        ],
+        "summary": "Change your password",
+        "description": "Changes the signed-in person's password. The old password is the verification: a wrong one gets 422 verification-failed. The new one has 12 to 1024 characters. The change ends every other session of the person, and keeps the one that made it. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.",
+        "x-nortfox": {
+          "permission": "signed-in",
+          "scope": null,
+          "tool": "Changes your password. It needs a browser session, so this tool refuses a call that comes with a token.",
+          "assistant": false,
+          "writes": true,
+          "list": false,
+          "session": "only",
+          "company": "none",
+          "personalOutput": [],
+          "secretOutput": [],
+          "verifies": "password"
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(\"[\\x21\\x23-\\x5b\\x5d-\\x7e]{1,255}\"|[\\x21\\x23-\\x5b\\x5d-\\x7e]{1,255})$",
+              "description": "A key you choose for this write, 1 to 255 characters of visible ASCII without \" and \\. Send the same key with the same input again, and you get the first answer back instead of a second write. The draft's quoted form, \"key\", is taken too."
+            },
+            "required": true,
+            "description": "A key you choose for this write, 1 to 255 characters of visible ASCII without \" and \\. Send the same key with the same input again, and you get the first answer back instead of a second write. The draft's quoted form, \"key\", is taken too.",
+            "name": "Idempotency-Key",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "oldPassword": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The person's current password."
+                  },
+                  "newPassword": {
+                    "type": "string",
+                    "description": "The new password: 12 to 1024 characters."
+                  }
+                },
+                "required": [
+                  "oldPassword",
+                  "newPassword"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Done. The answer has no body."
+          },
+          "400": {
+            "description": "The request does not fit the operation. Each field problem names its field.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No actor: the request carries no credential that names one.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge, as RFC 9110 asks of every 401: Cookie realm=\"NortFox\", cookie-name=\"__Host-nortfox-session\".",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request may not call the operation: the credential is a token, and the operation needs a browser session (session-required); or it carries the session cookie without the install's own Origin, as a page of another site sends it (origin-not-allowed).",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "To a token, which the operation refuses with session-required: Bearer realm=\"NortFox\", error=\"insufficient_scope\" (RFC 6750, 3.1). A session's 403 carries none.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A request with the same idempotency key is still running.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than 1 MiB.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body is not application/json.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A rule refused the request, or a write's idempotency key belongs to another request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed. The answer holds no detail of the error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server checks as many passwords as it can at once: send the request again after the seconds that Retry-After gives.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/totp": {
+      "post": {
+        "operationId": "enrolTotp",
+        "tags": [
+          "me"
+        ],
+        "summary": "Make a new TOTP secret",
+        "description": "Makes a new TOTP secret for the signed-in person, and gives it as an otpauth URI, once: no answer gives it again, and a repeat of the request gets 409 answer-shown-once. It needs a verification. The new secret waits for confirmTotp, and the old one stays the person's until then. A new enrolment takes the place of one that waits. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.",
+        "x-nortfox": {
+          "permission": "signed-in",
+          "scope": null,
+          "tool": "Makes a new TOTP secret for you. It needs a browser session, so this tool refuses a call that comes with a token.",
+          "assistant": false,
+          "writes": true,
+          "list": false,
+          "session": "only",
+          "company": "none",
+          "personalOutput": [],
+          "secretOutput": [
+            "/otpauthUri"
+          ],
+          "verifies": "password"
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(\"[\\x21\\x23-\\x5b\\x5d-\\x7e]{1,255}\"|[\\x21\\x23-\\x5b\\x5d-\\x7e]{1,255})$",
+              "description": "A key you choose for this write, 1 to 255 characters of visible ASCII without \" and \\. Send the same key with the same input again, and you get 409 answer-shown-once instead of a second write, with the first answer less its secret, which is shown only once. The draft's quoted form, \"key\", is taken too."
+            },
+            "required": true,
+            "description": "A key you choose for this write, 1 to 255 characters of visible ASCII without \" and \\. Send the same key with the same input again, and you get 409 answer-shown-once instead of a second write, with the first answer less its secret, which is shown only once. The draft's quoted form, \"key\", is taken too.",
+            "name": "Idempotency-Key",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "verification": {
+                    "$ref": "#/components/schemas/Verification"
+                  }
+                },
+                "required": [
+                  "verification"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "A new TOTP secret, which the person adds to an authenticator app.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TotpEnrolment"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request does not fit the operation. Each field problem names its field.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No actor: the request carries no credential that names one.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge, as RFC 9110 asks of every 401: Cookie realm=\"NortFox\", cookie-name=\"__Host-nortfox-session\".",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request may not call the operation: the credential is a token, and the operation needs a browser session (session-required); or it carries the session cookie without the install's own Origin, as a page of another site sends it (origin-not-allowed).",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "To a token, which the operation refuses with session-required: Bearer realm=\"NortFox\", error=\"insufficient_scope\" (RFC 6750, 3.1). A session's 403 carries none.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A request with the same idempotency key is still running; or the same request came again with its key, and its first answer held a secret, which is shown only once (answer-shown-once).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than 1 MiB.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body is not application/json.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A rule refused the request, or a write's idempotency key belongs to another request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed. The answer holds no detail of the error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server checks as many passwords as it can at once: send the request again after the seconds that Retry-After gives.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/totp/confirm": {
+      "post": {
+        "operationId": "confirmTotp",
+        "tags": [
+          "me"
+        ],
+        "summary": "Confirm your new TOTP secret",
+        "description": "Makes the TOTP secret that enrolTotp made the signed-in person's, with a code of it: from then on the old secret's codes are refused. A code works once. A wrong code, or one when no secret waits, gets 422 verification-failed, and counts against the person as a wrong verification does. The change ends every other session of the person, and keeps the one that made it. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.",
+        "x-nortfox": {
+          "permission": "signed-in",
+          "scope": null,
+          "tool": "Confirms your new TOTP secret with a code of it. It needs a browser session, so this tool refuses a call that comes with a token.",
+          "assistant": false,
+          "writes": true,
+          "list": false,
+          "session": "only",
+          "company": "none",
+          "personalOutput": [],
+          "secretOutput": [],
+          "verifies": "code"
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(\"[\\x21\\x23-\\x5b\\x5d-\\x7e]{1,255}\"|[\\x21\\x23-\\x5b\\x5d-\\x7e]{1,255})$",
+              "description": "A key you choose for this write, 1 to 255 characters of visible ASCII without \" and \\. Send the same key with the same input again, and you get the first answer back instead of a second write. The draft's quoted form, \"key\", is taken too."
+            },
+            "required": true,
+            "description": "A key you choose for this write, 1 to 255 characters of visible ASCII without \" and \\. Send the same key with the same input again, and you get the first answer back instead of a second write. The draft's quoted form, \"key\", is taken too.",
+            "name": "Idempotency-Key",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "pattern": "^[0-9]{6}$",
+                    "description": "The six digits of the authenticator app, of the new secret."
+                  }
+                },
+                "required": [
+                  "code"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Done. The answer has no body."
+          },
+          "400": {
+            "description": "The request does not fit the operation. Each field problem names its field.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No actor: the request carries no credential that names one.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge, as RFC 9110 asks of every 401: Cookie realm=\"NortFox\", cookie-name=\"__Host-nortfox-session\".",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request may not call the operation: the credential is a token, and the operation needs a browser session (session-required); or it carries the session cookie without the install's own Origin, as a page of another site sends it (origin-not-allowed).",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "To a token, which the operation refuses with session-required: Bearer realm=\"NortFox\", error=\"insufficient_scope\" (RFC 6750, 3.1). A session's 403 carries none.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A request with the same idempotency key is still running.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than 1 MiB.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body is not application/json.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A rule refused the request, or a write's idempotency key belongs to another request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed. The answer holds no detail of the error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/two-step": {
+      "put": {
+        "operationId": "updateTwoStep",
+        "tags": [
+          "me"
+        ],
+        "summary": "Change your two-step choice",
+        "description": "Changes how often a password sign-in of the signed-in person asks for a TOTP code: new_device_90_days, on each new device and every 90 days on a known one, or every_login. It needs a verification. The change ends every other session of the person, and keeps the one that made it. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.",
+        "x-nortfox": {
+          "permission": "signed-in",
+          "scope": null,
+          "tool": "Changes how often a password sign-in asks you for a TOTP code. It needs a browser session, so this tool refuses a call that comes with a token.",
+          "assistant": false,
+          "writes": true,
+          "list": false,
+          "session": "only",
+          "company": "none",
+          "personalOutput": [],
+          "secretOutput": [],
+          "verifies": "password"
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(\"[\\x21\\x23-\\x5b\\x5d-\\x7e]{1,255}\"|[\\x21\\x23-\\x5b\\x5d-\\x7e]{1,255})$",
+              "description": "A key you choose for this write, 1 to 255 characters of visible ASCII without \" and \\. Send the same key with the same input again, and you get the first answer back instead of a second write. The draft's quoted form, \"key\", is taken too."
+            },
+            "required": true,
+            "description": "A key you choose for this write, 1 to 255 characters of visible ASCII without \" and \\. Send the same key with the same input again, and you get the first answer back instead of a second write. The draft's quoted form, \"key\", is taken too.",
+            "name": "Idempotency-Key",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "twoStep": {
+                    "type": "string",
+                    "enum": [
+                      "new_device_90_days",
+                      "every_login"
+                    ],
+                    "description": "How often a password sign-in asks for a TOTP code: new_device_90_days on each new device and every 90 days on a known one, or every_login."
+                  },
+                  "verification": {
+                    "$ref": "#/components/schemas/Verification"
+                  }
+                },
+                "required": [
+                  "twoStep",
+                  "verification"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Done. The answer has no body."
+          },
+          "400": {
+            "description": "The request does not fit the operation. Each field problem names its field.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No actor: the request carries no credential that names one.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge, as RFC 9110 asks of every 401: Cookie realm=\"NortFox\", cookie-name=\"__Host-nortfox-session\".",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request may not call the operation: the credential is a token, and the operation needs a browser session (session-required); or it carries the session cookie without the install's own Origin, as a page of another site sends it (origin-not-allowed).",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "To a token, which the operation refuses with session-required: Bearer realm=\"NortFox\", error=\"insufficient_scope\" (RFC 6750, 3.1). A session's 403 carries none.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A request with the same idempotency key is still running.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than 1 MiB.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body is not application/json.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A rule refused the request, or a write's idempotency key belongs to another request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed. The answer holds no detail of the error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server checks as many passwords as it can at once: send the request again after the seconds that Retry-After gives.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/recovery-code": {
+      "post": {
+        "operationId": "createRecoveryCode",
+        "tags": [
+          "me"
+        ],
+        "summary": "Make a recovery code",
+        "description": "Återställning: makes a recovery code for the signed-in person, and gives it once: no answer gives it again, and a repeat of the request gets 409 answer-shown-once. With it the person changes the e-mail address or the mobile number while signed out, with useRecoveryCode. It needs a verification. Only an identity without a personnummer makes one: an identity that has one gets 422 personal-identity-number-set. A new code takes the place of the old one, which works no more. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.",
+        "x-nortfox": {
+          "permission": "signed-in",
+          "scope": null,
+          "tool": "Makes a recovery code for you. It needs a browser session, so this tool refuses a call that comes with a token.",
+          "assistant": false,
+          "writes": true,
+          "list": false,
+          "session": "only",
+          "company": "none",
+          "personalOutput": [],
+          "secretOutput": [
+            "/code"
+          ],
+          "verifies": "password"
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(\"[\\x21\\x23-\\x5b\\x5d-\\x7e]{1,255}\"|[\\x21\\x23-\\x5b\\x5d-\\x7e]{1,255})$",
+              "description": "A key you choose for this write, 1 to 255 characters of visible ASCII without \" and \\. Send the same key with the same input again, and you get 409 answer-shown-once instead of a second write, with the first answer less its secret, which is shown only once. The draft's quoted form, \"key\", is taken too."
+            },
+            "required": true,
+            "description": "A key you choose for this write, 1 to 255 characters of visible ASCII without \" and \\. Send the same key with the same input again, and you get 409 answer-shown-once instead of a second write, with the first answer less its secret, which is shown only once. The draft's quoted form, \"key\", is taken too.",
+            "name": "Idempotency-Key",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "verification": {
+                    "$ref": "#/components/schemas/Verification"
+                  }
+                },
+                "required": [
+                  "verification"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "A new recovery code, Återställning: with it the person changes the e-mail address or the mobile number while signed out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryCode"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request does not fit the operation. Each field problem names its field.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No actor: the request carries no credential that names one.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge, as RFC 9110 asks of every 401: Cookie realm=\"NortFox\", cookie-name=\"__Host-nortfox-session\".",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request may not call the operation: the credential is a token, and the operation needs a browser session (session-required); or it carries the session cookie without the install's own Origin, as a page of another site sends it (origin-not-allowed).",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "To a token, which the operation refuses with session-required: Bearer realm=\"NortFox\", error=\"insufficient_scope\" (RFC 6750, 3.1). A session's 403 carries none.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A request with the same idempotency key is still running; or the same request came again with its key, and its first answer held a secret, which is shown only once (answer-shown-once).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than 1 MiB.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body is not application/json.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A rule refused the request, or a write's idempotency key belongs to another request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed. The answer holds no detail of the error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server checks as many passwords as it can at once: send the request again after the seconds that Retry-After gives.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/recovery": {
+      "post": {
+        "operationId": "useRecoveryCode",
+        "tags": [
+          "auth"
+        ],
+        "summary": "Use your recovery code",
+        "description": "Återställning: a signed-out person without a personnummer changes the mobile number or the personal e-mail address with the e-mail address and the recovery code that createRecoveryCode gave. Each call takes one change. mobile sets the mobile number at once, and uses the recovery code up. email sends a code of six digits to the new address, which works for 20 minutes, and changes nothing yet: a second call with the same e-mail address and recovery code, and that code in emailCode, makes the new address the person's, and only then is the recovery code used up. An unknown e-mail address, an identity with a personnummer, and a wrong or used recovery code get one answer, 422 recovery-failed. After 5 failures by an address in an hour each next attempt waits, and 100 stop it until the hour has passed. A wrong e-mail code gets 422 verification-failed at /emailCode, and an address that another identity has 422 email-taken. With no mail set up for the install, email gets 422 mail-not-configured.",
+        "x-nortfox": {
+          "permission": "none",
+          "scope": null,
+          "tool": "Changes a signed-out person's e-mail address or mobile number with their recovery code. It serves the browser's sign-in, so this tool refuses every call.",
+          "assistant": false,
+          "writes": true,
+          "list": false,
+          "session": "flow",
+          "company": "none",
+          "personalOutput": [],
+          "secretOutput": [],
+          "verifies": null
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "identifier": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 254,
+                    "description": "The person's e-mail address, in any letter case."
+                  },
+                  "recoveryCode": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z2-7]{4}(-?[A-Za-z2-7]{4}){5}-?[A-Za-z2-7]{2}$",
+                    "description": "The recovery code: its 26 characters, in any letter case, with or without the hyphens."
+                  },
+                  "mobile": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 50,
+                    "description": "A new mobile number. It holds at once, and uses the recovery code up."
+                  },
+                  "email": {
+                    "type": "string",
+                    "maxLength": 254,
+                    "format": "idn-email",
+                    "pattern": "^([A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+[.])*[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]*[A-Za-z0-9!#$%&'*+=?^_`{|}~-]@([A-Za-z0-9]|[^\\x00-\\xA0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff\u061c\u200e-\u200f\u202a-\u202e\u2066-\u2069。\\xAD\u115f-\u1160\u200b\u2060-\u2064\u3164\uff00-\uffef])(([A-Za-z0-9-]|[^\\x00-\\xA0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff\u061c\u200e-\u200f\u202a-\u202e\u2066-\u2069。\\xAD\u115f-\u1160\u200b\u2060-\u2064\u3164\uff00-\uffef])*([A-Za-z0-9]|[^\\x00-\\xA0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff\u061c\u200e-\u200f\u202a-\u202e\u2066-\u2069。\\xAD\u115f-\u1160\u200b\u2060-\u2064\u3164\uff00-\uffef]))?([.]([A-Za-z0-9]|[^\\x00-\\xA0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff\u061c\u200e-\u200f\u202a-\u202e\u2066-\u2069。\\xAD\u115f-\u1160\u200b\u2060-\u2064\u3164\uff00-\uffef])(([A-Za-z0-9-]|[^\\x00-\\xA0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff\u061c\u200e-\u200f\u202a-\u202e\u2066-\u2069。\\xAD\u115f-\u1160\u200b\u2060-\u2064\u3164\uff00-\uffef])*([A-Za-z0-9]|[^\\x00-\\xA0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff\u061c\u200e-\u200f\u202a-\u202e\u2066-\u2069。\\xAD\u115f-\u1160\u200b\u2060-\u2064\u3164\uff00-\uffef]))?)*$",
+                    "description": "A new personal e-mail address, which waits for the code that is sent to it. NortFox sends mail to it, so its local part, before the @, is in ASCII, and no character of it has a case fold other than its lower case, such as ß, ς or ſ."
+                  },
+                  "emailCode": {
+                    "type": "string",
+                    "pattern": "^[0-9]{6}$",
+                    "description": "The six digits that were sent to the new address, in the second call. Only then does the address hold, and the recovery code is used up."
+                  }
+                },
+                "required": [
+                  "identifier",
+                  "recoveryCode"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Done. The answer has no body."
+          },
+          "400": {
+            "description": "The request does not fit the operation. Each field problem names its field.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request may not call the operation: it carries the session cookie without the install's own Origin, as a page of another site sends it (origin-not-allowed); or its Origin is another site's, not the install's own (origin-not-allowed).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than 1 MiB.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body is not application/json.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A rule refused the request, or a write's idempotency key belongs to another request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed. The answer holds no detail of the error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server checks as many passwords as it can at once: send the request again after the seconds that Retry-After gives.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/password/forgot": {
+      "post": {
+        "operationId": "requestPasswordReset",
+        "tags": [
+          "auth"
+        ],
+        "summary": "Ask for a password reset link",
+        "description": "Glömt ditt lösenord?: sends a link that sets a new password to the person's e-mail address. It answers 202 at once, the same for an address that no identity has, and does its work after the answer, so neither the answer nor its time tells whether an identity has the address. The link works once, for 20 minutes, with resetPassword. With no mail set up for the install, no link goes out.",
+        "x-nortfox": {
+          "permission": "none",
+          "scope": null,
+          "tool": "Sends a password reset link to a person's e-mail address. It serves the browser's sign-in, so this tool refuses every call.",
+          "assistant": false,
+          "writes": true,
+          "list": false,
+          "session": "flow",
+          "company": "none",
+          "personalOutput": [],
+          "secretOutput": [],
+          "verifies": null
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "maxLength": 254,
+                    "format": "idn-email",
+                    "pattern": "^(([A-Za-z0-9!#$%&'*+/=?^_`{|}~-]|[^\\x00-\\xA0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff\u061c\u200e-\u200f\u202a-\u202e\u2066-\u2069])+[.])*([A-Za-z0-9!#$%&'*+/=?^_`{|}~-]|[^\\x00-\\xA0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff\u061c\u200e-\u200f\u202a-\u202e\u2066-\u2069])*([A-Za-z0-9!#$%&'*+=?^_`{|}~-]|[^\\x00-\\xA0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff\u061c\u200e-\u200f\u202a-\u202e\u2066-\u2069])@([A-Za-z0-9]|[^\\x00-\\xA0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff\u061c\u200e-\u200f\u202a-\u202e\u2066-\u2069。\\xAD\u115f-\u1160\u200b\u2060-\u2064\u3164\uff00-\uffef])(([A-Za-z0-9-]|[^\\x00-\\xA0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff\u061c\u200e-\u200f\u202a-\u202e\u2066-\u2069。\\xAD\u115f-\u1160\u200b\u2060-\u2064\u3164\uff00-\uffef])*([A-Za-z0-9]|[^\\x00-\\xA0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff\u061c\u200e-\u200f\u202a-\u202e\u2066-\u2069。\\xAD\u115f-\u1160\u200b\u2060-\u2064\u3164\uff00-\uffef]))?([.]([A-Za-z0-9]|[^\\x00-\\xA0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff\u061c\u200e-\u200f\u202a-\u202e\u2066-\u2069。\\xAD\u115f-\u1160\u200b\u2060-\u2064\u3164\uff00-\uffef])(([A-Za-z0-9-]|[^\\x00-\\xA0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff\u061c\u200e-\u200f\u202a-\u202e\u2066-\u2069。\\xAD\u115f-\u1160\u200b\u2060-\u2064\u3164\uff00-\uffef])*([A-Za-z0-9]|[^\\x00-\\xA0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000\ufeff\u061c\u200e-\u200f\u202a-\u202e\u2066-\u2069。\\xAD\u115f-\u1160\u200b\u2060-\u2064\u3164\uff00-\uffef]))?)*$",
+                    "description": "The person's e-mail address, in any letter case."
+                  }
+                },
+                "required": [
+                  "email"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted. The work goes on after the answer, which has no body."
+          },
+          "400": {
+            "description": "The request does not fit the operation. Each field problem names its field.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request may not call the operation: it carries the session cookie without the install's own Origin, as a page of another site sends it (origin-not-allowed); or its Origin is another site's, not the install's own (origin-not-allowed).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than 1 MiB.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body is not application/json.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A rule refused the request, or a write's idempotency key belongs to another request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed. The answer holds no detail of the error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server checks as many passwords as it can at once: send the request again after the seconds that Retry-After gives.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/password/reset": {
+      "post": {
+        "operationId": "resetPassword",
+        "tags": [
+          "auth"
+        ],
+        "summary": "Choose a new password with a reset link",
+        "description": "Sets a new password of 12 to 1024 characters with the token of the link that requestPasswordReset sent. The link works once, for 20 minutes: one that is unknown, used or past its end gets 422 reset-link-invalid. The new password ends every session of the person, and forgets every known device, so the next sign-in on each device asks for a TOTP code.",
+        "x-nortfox": {
+          "permission": "none",
+          "scope": null,
+          "tool": "Sets a new password with a password reset link. It serves the browser's sign-in, so this tool refuses every call.",
+          "assistant": false,
+          "writes": true,
+          "list": false,
+          "session": "flow",
+          "company": "none",
+          "personalOutput": [],
+          "secretOutput": [],
+          "verifies": null
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string",
+                    "pattern": "^nfp_[A-Za-z0-9_-]{43}$",
+                    "description": "The token of the password reset link, which the mail holds."
+                  },
+                  "newPassword": {
+                    "type": "string",
+                    "description": "The new password: 12 to 1024 characters."
+                  }
+                },
+                "required": [
+                  "token",
+                  "newPassword"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Done. The answer has no body."
+          },
+          "400": {
+            "description": "The request does not fit the operation. Each field problem names its field.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request may not call the operation: it carries the session cookie without the install's own Origin, as a page of another site sends it (origin-not-allowed); or its Origin is another site's, not the install's own (origin-not-allowed).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than 1 MiB.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body is not application/json.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A rule refused the request, or a write's idempotency key belongs to another request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed. The answer holds no detail of the error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server checks as many passwords as it can at once: send the request again after the seconds that Retry-After gives.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/activity": {
+      "get": {
+        "operationId": "listMyActivity",
+        "tags": [
+          "me"
+        ],
+        "summary": "Read your Kontoaktivitet",
+        "description": "Gives the signed-in person's Kontoaktivitet: their own events across companies, the 100 latest, the newest first, such as each sign-in and failed sign-in, each change of their login data, each API token made or revoked, each consent given or revoked, and each company made or left. It gives only the person's own events. It tells of the person's other companies, so it needs a browser session: a token is refused it with 403 session-required.",
+        "x-nortfox": {
+          "permission": "signed-in",
+          "scope": null,
+          "tool": "Gives your Kontoaktivitet, your 100 latest events. It needs a browser session, so this tool refuses a call that comes with a token.",
+          "assistant": false,
+          "writes": false,
+          "list": false,
+          "session": "only",
+          "company": "none",
+          "personalOutput": [],
+          "secretOutput": [],
+          "verifies": null
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Kontoaktivitet: the signed-in person's own events across companies, the 100 latest.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountActivity"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request does not fit the operation. Each field problem names its field.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No actor: the request carries no credential that names one.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge, as RFC 9110 asks of every 401: Cookie realm=\"NortFox\", cookie-name=\"__Host-nortfox-session\".",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request may not call the operation: the credential is a token, and the operation needs a browser session (session-required).",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "To a token, which the operation refuses with session-required: Bearer realm=\"NortFox\", error=\"insufficient_scope\" (RFC 6750, 3.1). A session's 403 carries none.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {

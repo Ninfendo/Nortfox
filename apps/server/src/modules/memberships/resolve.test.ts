@@ -11,7 +11,7 @@ import type { QueryResult, QueryResultRow } from "pg";
 import { describe, expect, it } from "vitest";
 import type { Program } from "@nortfox/contract";
 import type { Queryable } from "../../db/database.ts";
-import { CompanyAccess, InvitationEntry, ResolvedMembership, activeMemberships, invitationEntry, resolveActive, type MembershipRow } from "./resolve.ts";
+import { CompanyAccess, InvitationEntry, LiveMembership, ResolvedMembership, activeMemberships, invitationEntry, liveForDeletion, resolveActive, type MembershipRow } from "./resolve.ts";
 
 const COMPANY = "0b7c9d2e-4f61-4a8b-9c3d-2e1f0a9b8c7d";
 const PERSON = "6c5b4a39-2817-4f6e-8d5c-4b3a29180f7e";
@@ -207,6 +207,50 @@ describe("an invitation's entry", () => {
     );
     await expect(invitationEntry(links([{ ...LINK, person_id: null }]), Buffer.alloc(32), new Date("2090-03-15T10:00:00.000Z"))).rejects.toThrow(
       "An invitation link is accepted by a person, and the transaction acts as none.",
+    );
+  });
+});
+
+describe("a live membership, for the deletion of an identity", () => {
+  it("asks the one function for the active and the inactive memberships of every company, or of one, and makes one of each row", async () => {
+    const inactive = { ...ROW, status: "inactive", admin_level: "admin", membership_id: "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d" };
+    const tx = answering([ROW, inactive]);
+    const found = await liveForDeletion(tx);
+    const one = await liveForDeletion(tx, COMPANY);
+    expect(tx.asked.map((asked) => [asked.text.slice(asked.text.indexOf("FROM")), asked.values])).toEqual([
+      ["FROM access.active_membership(NULL, true) AS m", undefined],
+      ["FROM access.active_membership($1::uuid, true) AS m", [COMPANY]],
+    ]);
+    expect(found.map((live) => [live instanceof LiveMembership, live.membershipId, live.status, live.adminLevel, live.resolvedIn(tx)])).toEqual([
+      [true, ROW.membership_id, "active", null, true],
+      [true, inactive.membership_id, "inactive", "admin", true],
+    ]);
+    expect(fieldsOf(one[0])).toEqual({
+      personId: PERSON,
+      membershipId: ROW.membership_id,
+      companyId: COMPANY,
+      status: "active",
+      adminLevel: null,
+      company: { name: "Testbolaget Alfa AB", organizationNumber: "556000-0167", databaseNumber: 12 },
+    });
+    expect(one[0]?.resolvedIn(answering([ROW]))).toBe(false);
+    expect(Object.isFrozen(one[0])).toBe(true);
+    expect(Object.isFrozen(one[0]?.company)).toBe(true);
+    // It gives no company access: nothing makes a principal of it.
+    expect("access" in (one[0] ?? {})).toBe(false);
+  });
+
+  it.each([
+    ["an invited membership", { ...ROW, status: "invited" }, "The one membership function gave a membership that is invited, neither active nor inactive."],
+    ["an unknown admin level", { ...ROW, admin_level: "boss" }, "The one membership function gave the unknown admin level boss."],
+    ["no person", { ...ROW, person_id: null }, "The one membership function gave a membership with no person."],
+  ])("throws on %s, which breaks the function's promise", async (_case, row, message) => {
+    await expect(liveForDeletion(answering([row]))).rejects.toThrow(new Error(message));
+  });
+
+  it("is refused to every caller but resolve.ts", () => {
+    expect(() => new LiveMembership(Symbol("made by resolve.ts"), ROW, answering([]))).toThrow(
+      new Error("Only modules/memberships/resolve.ts makes a LiveMembership, from the one membership function's answer."),
     );
   });
 });

@@ -83,6 +83,7 @@ describe("GET /openapi.json", () => {
       company: "none",
       personalOutput: [],
       secretOutput: [],
+      verifies: null,
     });
     expect(Object.keys(health?.responses ?? {})).toEqual(["200", "400", "500"]);
     expect(health?.responses?.["400"]?.content).toEqual({
@@ -100,6 +101,7 @@ describe("GET /openapi.json", () => {
       company: "credential",
       personalOutput: [],
       secretOutput: [],
+      verifies: null,
     });
     expect(Object.keys(company?.responses ?? {})).toEqual(["200", "400", "401", "403", "500"]);
     expect(company?.responses?.["401"]?.headers).toEqual({
@@ -110,6 +112,9 @@ describe("GET /openapi.json", () => {
       },
     });
     expect(Object.keys(document.components.schemas).sort()).toEqual([
+      "AccountActivity",
+      "AccountEvent",
+      "AccountEventDetails",
       "ApiToken",
       "AuthorizationRedirect",
       "AuthorizationRequest",
@@ -117,6 +122,7 @@ describe("GET /openapi.json", () => {
       "CompanyChoice",
       "CompanySummary",
       "Consent",
+      "EmailChange",
       "FieldProblem",
       "Health",
       "Invitation",
@@ -133,11 +139,13 @@ describe("GET /openapi.json", () => {
       "PermissionGroupKey",
       "PermissionKey",
       "Problem",
+      "Profile",
       "Program",
       "ProgramAdmin",
       "ProgramDefinition",
       "ProgramGrant",
       "RecentCompanies",
+      "RecoveryCode",
       "RightKey",
       "Role",
       "RoleDefinition",
@@ -148,6 +156,7 @@ describe("GET /openapi.json", () => {
       "TotpEnrolment",
       "User",
       "UserRights",
+      "Verification",
     ]);
   });
 

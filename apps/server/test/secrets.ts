@@ -11,6 +11,18 @@
 //   answer that issues each (test/oauth.ts), in that answer only; a
 //   session's token never is, since it comes only in a cookie. It also fails
 //   on any PKCE verifier that the test file kept (below), in any answer.
+//   Beside it, expectNoSecretsInAnswers fails on any password, recovery code
+//   or code of six digits that the test sent, was shown or was mailed, in an
+//   answer that does not need it or in what the reporter received: only
+//   createRecoveryCode's answer shows a recovery code, once, and no answer
+//   ever shows a password or a code (test/sign-in.ts gathers them). It fails
+//   on a TOTP secret of the test, in base32 or in hexadecimal, or any
+//   otpauth URI, outside the otpauthUri of the one answer that gives it, and
+//   in what the reporter received.
+// - expectNoSecretsInMails reads every mail that the fake mail sink kept. A
+//   mail carries one secret, a link's token or a code on a line of its own,
+//   and holds no other: no password, recovery code or TOTP secret, no token
+//   or code but its own, and no link or code of another mail.
 // - expectNoSecretsAtRest reads, as the cluster's superuser, every column of
 //   every table in ledger, audit and access, as text. It fails on any token,
 //   and on any password, TOTP secret, code or PKCE verifier that the test
@@ -32,6 +44,7 @@
 
 import { expect } from "vitest";
 import { base32Encode } from "../src/auth/totp.ts";
+import type { MailMessage } from "../src/mail/mailer.ts";
 import type { TestDatabase } from "./database.ts";
 
 /** A token of any kind, anywhere in a text. */
@@ -147,6 +160,130 @@ export function expectNoTokensButChallenges(bodies: readonly string[], reports: 
   expectNoVerifiers(bodies);
   expectNoTokens(bodies.filter((body) => !isChallengeAnswer(body) && !issuing(body)));
   expectNoTokens(reports);
+}
+
+/** A recovery code as createRecoveryCode's answer shows it: 26 characters of base32 in groups of four. */
+export const RECOVERY_CODE_SHOWN = /[A-Z2-7]{4}(-[A-Z2-7]{4}){5}-[A-Z2-7]{2}/g;
+
+/** Whether a body is createRecoveryCode's answer: its one field, the code it shows once, and nothing else. */
+export function isRecoveryCodeAnswer(body: string): boolean {
+  const parsed = parsedBody(body);
+  return (
+    typeof parsed === "object" &&
+    parsed !== null &&
+    Object.keys(parsed).join() === "code" &&
+    new RegExp(`^${RECOVERY_CODE_SHOWN.source}$`).test(String((parsed as { code?: unknown }).code))
+  );
+}
+
+/** Whether a text, such as a report's message and stack, holds a password anywhere, in any letter case, or a code as six digits with no digit beside them. */
+function textHoldsSecret(text: string, secrets: SecretsInClear): boolean {
+  const folded = text.toLowerCase();
+  const passwords = (secrets.passwords ?? []).filter((password) => password !== "");
+  const codes = (secrets.codes ?? []).filter((code) => code !== "");
+  const holdsCode = (code: string): boolean => (/^[0-9]+$/.test(code) ? new RegExp(`(?<![0-9])${code}(?![0-9])`).test(text) : text.includes(code));
+  return passwords.some((password) => folded.includes(password.toLowerCase())) || codes.some(holdsCode);
+}
+
+/** Each TOTP secret as a text may hold it: in base32, as an otpauth URI does, and in hexadecimal. */
+function totpTexts(secrets: SecretsInClear): string[] {
+  return (secrets.totpSecrets ?? []).flatMap((secret) => [base32Encode(secret), Buffer.from(secret).toString("hex")]);
+}
+
+/** Whether a text holds an otpauth URI, or a TOTP secret of `texts`, in any letter case. */
+function holdsTotp(text: string, texts: readonly string[]): boolean {
+  const folded = text.toLowerCase();
+  return folded.includes("otpauth:") || texts.some((secret) => folded.includes(secret.toLowerCase()));
+}
+
+/** The values of every field named otpauthUri in a value, at any depth: the URIs an answer gives. */
+function otpauthUrisOf(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.flatMap(otpauthUrisOf);
+  }
+  if (!isObject(value)) {
+    return [];
+  }
+  return Object.entries(value).flatMap(([name, item]) => (name === "otpauthUri" && typeof item === "string" ? [item] : otpauthUrisOf(item)));
+}
+
+/** A value without the fields named otpauthUri, at any depth. */
+function withoutOtpauthUris(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(withoutOtpauthUris);
+  }
+  if (!isObject(value)) {
+    return value;
+  }
+  return Object.fromEntries(Object.entries(value).flatMap(([name, item]) => (name === "otpauthUri" && typeof item === "string" ? [] : [[name, withoutOtpauthUris(item)]])));
+}
+
+/**
+ * Fails on a password, a recovery code or a code of the test, `secrets`,
+ * in an answer that does not need it or in what the reporter received: in an
+ * answer anywhere, a code as a whole JSON string; in a report anywhere, a
+ * code as its six digits. Only createRecoveryCode's answer shows a recovery
+ * code, once (isRecoveryCodeAnswer), and no answer ever shows a password or a
+ * code. A TOTP secret of the test, or any otpauth URI, is let through only
+ * in the otpauthUri field of an answer, and each URI in one answer only: the
+ * one that gives it. Anywhere else in an answer, and anywhere in a report,
+ * it fails.
+ */
+export function expectNoSecretsInAnswers(bodies: readonly string[], reports: readonly unknown[], secrets: SecretsInClear): void {
+  const sought: SecretsInClear = { passwords: secrets.passwords ?? [], codes: (secrets.codes ?? []).filter((code) => code !== "") };
+  const inAnswers = bodies.filter((body) => !isRecoveryCodeAnswer(body) && holdsSecret(body, sought));
+  expect(inAnswers.length, "A password or a code reached an answer.").toBe(0);
+  const inReports = reports.map(textOf).filter((text) => textHoldsSecret(text, secrets));
+  expect(inReports.length, "A password or a code reached a report.").toBe(0);
+  const totp = totpTexts(secrets);
+  const given = bodies.flatMap((body) => otpauthUrisOf(parsedBody(body)));
+  const outside = bodies.filter((body) => {
+    const parsed = parsedBody(body);
+    return holdsTotp(parsed === undefined ? body : JSON.stringify(withoutOtpauthUris(parsed)), totp);
+  });
+  expect(outside.length + given.length - new Set(given).size, "A TOTP secret reached an answer.").toBe(0);
+  const totpInReports = reports.map(textOf).filter((text) => holdsTotp(text, totp));
+  expect(totpInReports.length, "A TOTP secret reached a report.").toBe(0);
+}
+
+/** A line of a mail that is a link, and its token: the one secret of a mail that carries a link. */
+const LINK_LINE = /^https:\/\/\S+\/(nf[a-z]_[A-Za-z0-9_-]{43})$/;
+
+/** A line of a mail that is a code of six digits: the one secret of a mail that carries a code. */
+const CODE_LINE = /^[0-9]{6}$/;
+
+/**
+ * Fails on a secret in a mail that does not carry it. A mail carries at most
+ * one secret: a link's token, on the link's own line, or a code, on a line
+ * of its own; and each in one mail only. Its subject and the rest of its
+ * text hold no token and no code of six digits that the test used or that a
+ * mail carries, and no mail holds a password, a recovery code, a TOTP secret
+ * or an otpauth URI. The expectation tells how many mails, never the
+ * secrets.
+ */
+export function expectNoSecretsInMails(messages: readonly MailMessage[], secrets: SecretsInClear): void {
+  const carried = messages.map((message) => {
+    const lines = message.text.split("\n");
+    return {
+      tokens: lines.flatMap((line) => LINK_LINE.exec(line)?.[1] ?? []),
+      codes: lines.filter((line) => CODE_LINE.test(line)),
+      rest: [message.subject, ...lines.filter((line) => !LINK_LINE.test(line) && !CODE_LINE.test(line))].join("\n"),
+      text: `${message.subject}\n${message.text}`,
+    };
+  });
+  const allCarried = carried.flatMap((mail) => [...mail.tokens, ...mail.codes]);
+  const codes = [...(secrets.codes ?? []), ...carried.flatMap((mail) => mail.codes)].filter((code) => /^[0-9]+$/.test(code));
+  const totp = totpTexts(secrets);
+  const passwords = (secrets.passwords ?? []).filter((password) => password !== "").map((password) => password.toLowerCase());
+  const leaks = carried.filter(
+    (mail) =>
+      mail.tokens.length + mail.codes.length > 1 ||
+      tokensIn(mail.rest).length > 0 ||
+      codes.some((code) => new RegExp(`(?<![0-9])${code}(?![0-9])`).test(mail.rest)) ||
+      passwords.some((password) => mail.text.toLowerCase().includes(password)) ||
+      holdsTotp(mail.text, totp),
+  );
+  expect(leaks.length + allCarried.length - new Set(allCarried).size, "A secret reached a mail that does not carry it.").toBe(0);
 }
 
 /** What a test used in clear, which the database must never hold so. */

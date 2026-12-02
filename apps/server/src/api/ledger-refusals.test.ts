@@ -48,8 +48,8 @@ describe("the ledger's refusals", () => {
     }
   });
 
-  it("are rules for NF001 to NF024, period_outside_fiscal_year and fiscal_year_strands_rows", () => {
-    expect(RULES.map(codeOf)).toEqual([...Array.from({ length: 24 }, (_unused, index) => `NF${String(index + 1).padStart(3, "0")}`), "NF056", "NF057"]);
+  it("are rules for NF001 to NF025, period_outside_fiscal_year and fiscal_year_strands_rows", () => {
+    expect(RULES.map(codeOf)).toEqual([...Array.from({ length: 25 }, (_unused, index) => `NF${String(index + 1).padStart(3, "0")}`), "NF056", "NF057"]);
   });
 
   it.each(RULES)("answer %s with its code in kebab-case, which PROBLEM_CODES lists at 422, and a sentence", (reason) => {
@@ -65,7 +65,7 @@ describe("the ledger's refusals", () => {
   it("are every ledger code that PROBLEM_CODES lists, and no other", () => {
     const listed = Object.entries(PROBLEM_CODES)
       // The surface's own 422, the sign-in's refusals, the company choice's, the user administration's, the invitations', the unique keys', the API tokens',
-      // the MCP login's step's and the consents' are no rule of the ledger.
+      // the MCP login's step's, the consents', the person's own login data's, a reset link's and a recovery code's are no rule of the ledger.
       .filter(
         ([code, status]) =>
           status === 422 &&
@@ -94,6 +94,11 @@ describe("the ledger's refusals", () => {
             "scope-not-requested",
             "consent-not-found",
             "personal-identity-number-taken",
+            "verification-required",
+            "verification-failed",
+            "personal-identity-number-set",
+            "reset-link-invalid",
+            "recovery-failed",
           ].includes(code),
       )
       .map(([code]) => code)

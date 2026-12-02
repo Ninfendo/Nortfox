@@ -23,11 +23,17 @@
 // gives the consent's membership as the person's active one in its company,
 // entered from it, as issue 12 (Behandlingshistorik 4) says. A deactivated
 // member's revocation still revokes: the token stays refused once the member
-// is active again.
+// is active again. Whatever the membership's state, the same transaction
+// writes the revocation in the person's own Kontoaktivitet, mcp-token-revoked
+// (issue 12, The login identity 11): the company, the consent, the client the
+// typed way (applicationDetails), the kind of token, and the client's
+// address when the server knows it.
 
+import type { RequestFacts } from "../../api/operation.ts";
 import { tokenHash, tokenKind } from "../../auth/tokens.ts";
 import { commit, type Database } from "../../db/database.ts";
-import { addEntry } from "../audit/entries.ts";
+import { addEntry, applicationDetails } from "../audit/entries.ts";
+import { addAccountEvent } from "../auth/account-events.ts";
 import { resolveActive } from "../memberships/resolve.ts";
 import { EMPTY, isClientId, oauthError, type OAuthAnswer, type Params } from "./protocol.ts";
 
@@ -64,7 +70,7 @@ interface Revoked {
  * entry: in one transaction as the consent's person, an integration through
  * the client. A token that names no consent of the client changes nothing.
  */
-async function revokeWithEntry(database: Database, hash: Buffer, clientId: string, at: Date): Promise<void> {
+async function revokeWithEntry(database: Database, hash: Buffer, clientId: string, at: Date, request: RequestFacts): Promise<void> {
   const holder = await database.read({ channel: "rest" }, async (tx) => {
     const found = await tx.query<TokenConsent>("SELECT identity_id, oauth_client_id FROM access.oauth_token_consent($1, $2)", [hash, clientId]);
     return commit(found.rows[0]);
@@ -82,6 +88,17 @@ async function revokeWithEntry(database: Database, hash: Buffer, clientId: strin
     if (revoked === undefined || revoked.revoked === 0) {
       return commit(undefined);
     }
+    const client = applicationDetails({ kind: "mcp-client", clientId, clientName: revoked.client_name });
+    await addAccountEvent(tx, holder.identity_id, {
+      kind: "mcp-token-revoked",
+      details: {
+        companyId: revoked.consent_company_id,
+        consentId: revoked.consent_id,
+        ...client,
+        token: revoked.kind,
+        ...(request.ipAddress === undefined ? {} : { ipAddress: request.ipAddress }),
+      },
+    });
     // The function reads the person from the transaction's actor: it gives only the consent's person's membership.
     const membership = await resolveActive(tx, revoked.consent_company_id);
     if (membership?.membershipId !== revoked.membership_id) {
@@ -99,8 +116,8 @@ async function revokeWithEntry(database: Database, hash: Buffer, clientId: strin
   });
 }
 
-/** Takes a client's revocation, and revokes the token when it is the client's. */
-export async function revoke(deps: RevokeDeps, params: Params): Promise<OAuthAnswer> {
+/** Takes a client's revocation, and revokes the token when it is the client's. `request` gives the client's address, when the server knows it. */
+export async function revoke(deps: RevokeDeps, params: Params, request: RequestFacts): Promise<OAuthAnswer> {
   const repeated = params.repeated(PARAMETERS);
   if (repeated !== undefined) {
     return oauthError("invalid_request", `${repeated} is given more than once.`);
@@ -114,7 +131,7 @@ export async function revoke(deps: RevokeDeps, params: Params): Promise<OAuthAns
     return oauthError("invalid_request", "client_id is required: NortFox's MCP clients are public, and name themselves with it.");
   }
   if (REVOCABLE.has(tokenKind(token) ?? "") && isClientId(clientId)) {
-    await revokeWithEntry(deps.database, tokenHash(token), clientId, deps.now());
+    await revokeWithEntry(deps.database, tokenHash(token), clientId, deps.now(), request);
   }
   return EMPTY;
 }

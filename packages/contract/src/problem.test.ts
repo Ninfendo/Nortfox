@@ -54,6 +54,9 @@ const INVITATION_REFUSALS = [
 /** The refusals of the API tokens, of the person's step of the MCP login, and of the consents, each at 422. */
 const TOKEN_REFUSALS = ["api-token-not-found", "authorization-request-invalid", "scope-not-requested", "consent-not-found"] as const;
 
+/** The refusals of a change of the person's own login data, of a password reset link and of a recovery code. */
+const PROFILE_REFUSALS = ["verification-required", "verification-failed", "personal-identity-number-set", "reset-link-invalid", "recovery-failed"] as const;
+
 describe("jsonPointer", () => {
   it.each([
     [[], ""],
@@ -348,11 +351,12 @@ describe("the problem codes", () => {
       "last-system-administrator",
       "view-permission-missing",
       "not-in-program",
+      "identity-has-memberships",
       "period-outside-fiscal-year",
       "fiscal-year-strands-rows",
     ];
     expect(Object.entries(PROBLEM_CODES).filter(([, status]) => status === 422).map(([code]) => code).sort()).toEqual(
-      [...rules, "idempotency-key-reused", "sign-in-failed", "setup-link-invalid", "company-not-available", ...USER_REFUSALS, ...INVITATION_REFUSALS, ...TOKEN_REFUSALS].sort(),
+      [...rules, "idempotency-key-reused", "sign-in-failed", "setup-link-invalid", "company-not-available", ...USER_REFUSALS, ...INVITATION_REFUSALS, ...TOKEN_REFUSALS, ...PROFILE_REFUSALS].sort(),
     );
   });
 
@@ -362,6 +366,16 @@ describe("the problem codes", () => {
 
   it("list the refusals of the invitations and of the unique keys, each at 422", () => {
     expect(Object.fromEntries(INVITATION_REFUSALS.map((code) => [code, PROBLEM_CODES[code]]))).toEqual(Object.fromEntries(INVITATION_REFUSALS.map((code) => [code, 422])));
+  });
+
+  it("list the refusals of a change of the person's own login data, of a password reset link and of a recovery code, each at 422", () => {
+    expect(Object.fromEntries(PROFILE_REFUSALS.map((code) => [code, PROBLEM_CODES[code]]))).toEqual({
+      "verification-required": 422,
+      "verification-failed": 422,
+      "personal-identity-number-set": 422,
+      "reset-link-invalid": 422,
+      "recovery-failed": 422,
+    });
   });
 
   it("list the refusals of the API tokens, the MCP login's step and the consents, each at 422", () => {

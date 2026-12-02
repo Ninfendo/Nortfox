@@ -16,9 +16,9 @@ import { personal } from "../fields.ts";
 import { defineOperation } from "../operation.ts";
 import { newPassword } from "../password.ts";
 import { noNul, singleLine, wellFormed } from "../text.ts";
-import { TotpEnrolment, token } from "./auth.ts";
+import { token } from "./auth.ts";
 import { Membership } from "./companies.ts";
-import { User } from "./me.ts";
+import { TotpEnrolment, User } from "./me.ts";
 
 export const Invitation = z
   .strictObject({

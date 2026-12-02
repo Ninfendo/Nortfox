@@ -12,16 +12,16 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Client } from "pg";
 import { expect } from "vitest";
-import { buildTestApp, gate, testPasswords, TEST_INSTALL_KEY, TEST_NOW, type Gate, type ProblemBody } from "./api.ts";
+import { buildTestApp, gate, testPasswords, TEST_INSTALL_KEY, TEST_NOW, TEST_PASSWORD_COST, type Gate, type ProblemBody } from "./api.ts";
 import type { TestDatabase } from "./database.ts";
 import { addIdentity, addPassword, someEmail } from "./identities.ts";
 import { FakeMailSink, testMail } from "./mail.ts";
-import { expectNoSecretsAtRest, expectNoTokensButChallenges, keepVerifiersOf, type SecretsInClear } from "./secrets.ts";
+import { RECOVERY_CODE_SHOWN, expectNoSecretsAtRest, expectNoSecretsInAnswers, expectNoSecretsInMails, expectNoTokensButChallenges, keepVerifiersOf, type SecretsInClear } from "./secrets.ts";
 import type { AppOptions, ServerApp } from "../src/app.ts";
 import { credentialResolver } from "../src/auth/resolver.ts";
 import { seal } from "../src/auth/secret-box.ts";
 import { base32Decode, newTotpSecret, totpCode } from "../src/auth/totp.ts";
-import type { PasswordHasher } from "../src/auth/password.ts";
+import { PasswordHasher, nodeArgon2id, type Argon2id } from "../src/auth/password.ts";
 import type { Database, Ending, TransactionSettings } from "../src/db/database.ts";
 
 /** The install's own origin in the sign-in tests: the one a browser sends. */
@@ -84,12 +84,54 @@ export function signInApps(): readonly SignInApp[] {
   return made;
 }
 
-/** Fails on a token in an answer or a report of any sign-in app that the test file made, but a login challenge where loginWithPassword gives it. */
+/**
+ * Fails on a token in an answer or a report of any sign-in app that the test
+ * file made, but a login challenge where loginWithPassword gives it; and on
+ * a password, a recovery code or a code of the test file in an answer that
+ * does not need it or in a report (expectNoSecretsFromSignInApps).
+ */
 export function expectNoTokensFromSignInApps(): void {
   expect(made.length, "The test file made no sign-in app.").toBeGreaterThan(0);
   for (const server of made) {
     expectNoTokensButChallenges(server.bodies, server.reports);
   }
+  expectNoSecretsFromSignInApps();
+}
+
+/**
+ * Fails on a password, a recovery code or a code of six digits in an answer
+ * that does not need it, or in what the reporter received, of any sign-in
+ * app that the test file made: every one that an app sent, right or wrong,
+ * every recovery code that an answer showed, and every code that a mail of
+ * the fake mail sink held. Only createRecoveryCode's answer shows its code.
+ * It fails on a TOTP secret that addSignInIdentity made or an answer gave, or
+ * any otpauth URI, outside the one answer that gives it, and in a report.
+ * And it fails on any of these, and on a token or a code that is not the
+ * mail's own, in a mail that each app's fake mail sink kept
+ * (expectNoSecretsInMails).
+ */
+export function expectNoSecretsFromSignInApps(): void {
+  const secrets = { ...secretsOfSignInApps(), totpSecrets: [...madeTotpSecrets, ...givenTotpSecrets()] };
+  for (const server of made) {
+    expectNoSecretsInAnswers(server.bodies, server.reports, secrets);
+    expectNoSecretsInMails(server.mail.messages, secrets);
+  }
+}
+
+/** Every recovery code that an answer of a sign-in app of the test file showed, as it was shown and without its hyphens. */
+function shownRecoveryCodes(): string[] {
+  return made.flatMap((server) => server.bodies.flatMap((body) => [...body.matchAll(RECOVERY_CODE_SHOWN)].flatMap((match) => [match[0], match[0].replaceAll("-", "")])));
+}
+
+/** Every code of six digits that a mail to the fake mail sink of a sign-in app of the test file held: a new personal e-mail address's code. */
+function mailedCodes(): string[] {
+  return made.flatMap((server) => server.mail.messages.flatMap((message) => message.text.split("\n").filter((line) => /^[0-9]{6}$/.test(line))));
+}
+
+/** The passwords and codes of the test file that no answer but their own and no report may hold: sent, shown and mailed. */
+function secretsOfSignInApps(): { readonly passwords: string[]; readonly codes: string[] } {
+  const sent = sentSecrets();
+  return { passwords: [...sent.passwords, ...shownRecoveryCodes()], codes: [...sent.codes, ...mailedCodes()] };
 }
 
 /** Every TOTP secret that addSignInIdentity made in the test file, for the secret scan at its end. */
@@ -110,11 +152,12 @@ function givenTotpSecrets(): Buffer[] {
 /**
  * Fails on a token, or on a secret in clear, in the database: the secrets
  * the test names, every password and code, right or wrong, that a sign-in
- * app of the test file sent, every TOTP secret that addSignInIdentity made,
- * and every one that an answer gave in its otpauth URI.
+ * app of the test file sent, every recovery code that an answer showed and
+ * every code that a mail held, every TOTP secret that addSignInIdentity
+ * made, and every one that an answer gave in its otpauth URI.
  */
 export async function expectNoSecretsAtRestFromSignInApps(db: TestDatabase, secrets: SecretsInClear = {}): Promise<void> {
-  const sent = sentSecrets();
+  const sent = secretsOfSignInApps();
   await expectNoSecretsAtRest(db, {
     ...secrets,
     passwords: [...(secrets.passwords ?? []), ...sent.passwords],
@@ -123,15 +166,27 @@ export async function expectNoSecretsAtRestFromSignInApps(db: TestDatabase, secr
   });
 }
 
-/** Keeps each password and code of a JSON value, at any depth, such as a new identity's password. */
+/** The names of the fields that hold a password: a new identity's, a verification's, and changePassword's and resetPassword's old and new one. */
+const PASSWORD_FIELDS: ReadonlySet<string> = new Set(["password", "oldPassword", "newPassword"]);
+
+/** The names of the fields that hold a code of six digits: a TOTP code, and the code of a new personal e-mail address. */
+const CODE_FIELDS: ReadonlySet<string> = new Set(["code", "emailCode"]);
+
+/**
+ * Keeps each password and code of a JSON value, at any depth, such as a new
+ * identity's password. A recovery code counts as a password, anywhere in a
+ * row and in any letter case, as it was sent and without its hyphens.
+ */
 function keepSecretsOf(value: unknown, sent: SignInApp["sent"]): void {
   if (typeof value !== "object" || value === null) {
     return;
   }
   for (const [name, item] of Object.entries(value)) {
-    if (name === "password" && typeof item === "string") {
+    if (PASSWORD_FIELDS.has(name) && typeof item === "string") {
       sent.passwords.push(item);
-    } else if (name === "code" && typeof item === "string") {
+    } else if (name === "recoveryCode" && typeof item === "string") {
+      sent.passwords.push(item, item.replaceAll("-", ""));
+    } else if (CODE_FIELDS.has(name) && typeof item === "string") {
       sent.codes.push(item);
     } else {
       keepSecretsOf(item, sent);
@@ -260,6 +315,26 @@ export function codeOf(identity: TestIdentity, at: Date): string {
 export function wrongCodeOf(identity: TestIdentity, at: Date): string {
   const right = codeOf(identity, at);
   return `${right.slice(0, 5)}${String((Number(right.slice(5)) + 1) % 10)}`;
+}
+
+/**
+ * A password wrapper at the tests' cost whose first Argon2id run, of a
+ * check or of a hash, runs `meanwhile` once it has hashed and before it gives
+ * its result. So a test runs another request to its end while a request
+ * checks a password, with no transaction of its open, as a slow check gives
+ * the time to. Every later run is as it is.
+ */
+export function passwordsWith(meanwhile: () => Promise<void>): PasswordHasher {
+  let armed = true;
+  const racing: Argon2id = async (parameters) => {
+    const hash = await nodeArgon2id(parameters);
+    if (armed) {
+      armed = false;
+      await meanwhile();
+    }
+    return hash;
+  };
+  return new PasswordHasher({ cost: TEST_PASSWORD_COST, argon2id: racing });
 }
 
 /** The cookies a browser holds, by name. */
@@ -460,6 +535,20 @@ export async function answeredWithoutWaiting<T>(observer: Client, call: Promise<
 export async function answeredWithin<T>(call: Promise<T>, ms: number): Promise<T | "no answer"> {
   void call.catch(() => undefined);
   return Promise.race([call, delay(ms).then(() => "no answer" as const)]);
+}
+
+/** Whether `check` holds within `ms`, asked again every 10 ms: for work that runs beside the test, such as the work after an answer. */
+export async function eventually(check: () => Promise<boolean> | boolean, ms = 5000): Promise<boolean> {
+  const end = Date.now() + ms;
+  for (;;) {
+    if (await check()) {
+      return true;
+    }
+    if (Date.now() >= end) {
+      return false;
+    }
+    await delay(10);
+  }
 }
 
 /** Reads `path` with the browser's session cookie, as the web app does. */

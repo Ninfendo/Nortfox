@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// T10's halves for slice 2c's first five parts, generated from the
+// T10's halves for slice 2c's first six parts, generated from the
 // registry: through /mcp, every operation that serves the browser's session
-// (session "flow"), selectCompany, getInvitation, acceptInvitation and the
-// three of the MCP login's authorization step among them, keeps its tool,
+// (session "flow"), selectCompany, getInvitation, acceptInvitation, the
+// three of the MCP login's authorization step, and a signed-out person's
+// recovery and password reset among them, keeps its tool,
 // which refuses every call with 403 browser-only before it reads an argument
 // (open point 18). So an MCP client can never approve its own consent. Each
 // tool is called by an MCP client with a real MCP token, with arguments that
@@ -29,6 +30,7 @@ import { OPERATION_ARGUMENTS, restRequestOf, type ArgumentsFixture } from "../..
 import { invitationTokenIn } from "../../test/mail.ts";
 import { someEmail } from "../../test/identities.ts";
 import { authorizeOverHttp, expectNoTokensButIssued, mcpLogin, registerOverHttp, someVerifier } from "../../test/oauth.ts";
+import { makeRecoveryCode, resetTokenFor } from "../../test/profile.ts";
 import { apiCompany } from "../../test/users.ts";
 import { expectNoTokens } from "../../test/secrets.ts";
 import {
@@ -80,7 +82,12 @@ async function signInRows(owner: Client): Promise<string> {
        (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.invitation_links AS t),
        (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.oauth_requests AS t),
        (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.consents AS t),
-       (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.oauth_codes AS t)
+       (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.oauth_codes AS t),
+       (SELECT pg_catalog.jsonb_agg(t ORDER BY t.identity_id) FROM access.password_credentials AS t),
+       (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.known_devices AS t),
+       (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.reset_tokens AS t),
+       (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.recovery_codes AS t),
+       (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.email_changes AS t)
      )::text AS rows`,
   );
   return found.rows[0]?.rows ?? "";
@@ -204,6 +211,14 @@ describe("the session operations on /mcp", () => {
       return opened.request;
     },
     consentOf: () => Promise.reject(new Error("No operation that serves the browser's session takes a consent.")),
+    emailCodeOf: () => Promise.reject(new Error("No operation that serves the browser's session takes the code of a new e-mail address.")),
+    totpCodeOf: () => Promise.reject(new Error("No operation that serves the browser's session takes a code of a new TOTP secret.")),
+    resetToken: async () => resetTokenFor(server, (await fixture.person()).email),
+    recoveryCode: async () => {
+      const person = await fixture.person();
+      const { session } = await signIn(server, person);
+      return { identifier: person.email, recoveryCode: await makeRecoveryCode(server, session, person.password) };
+    },
   };
 
   it("covers every session operation, and every operation of the registry has its arguments", () => {
@@ -219,6 +234,9 @@ describe("the session operations on /mcp", () => {
       "getAuthorizationRequest",
       "approveAuthorizationRequest",
       "denyAuthorizationRequest",
+      "useRecoveryCode",
+      "requestPasswordReset",
+      "resetPassword",
     ]);
     expect(Object.keys(OPERATION_ARGUMENTS).sort()).toEqual(REGISTRY.map((operation) => operation.operationId).sort());
   });
@@ -264,6 +282,8 @@ describe("the session operations on /mcp", () => {
   );
 
   it("gives no tool result that holds a token, and leaves no secret in clear", async () => {
+    // A password reset link's work runs after its answer.
+    await server.app.afterAnswer.idle();
     expect(results).toHaveLength(2 * SESSION_OPERATIONS.length);
     expectNoTokens(results);
     expectNoTokensButIssued(server);

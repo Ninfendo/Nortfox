@@ -20,7 +20,7 @@ import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MCP_ERAS, TEST_PUBLIC_ORIGIN, appPool, appPoolHolding, bearer, callTool, mcpClient, postMcp, untilAtGate, type AppPool, type ProblemBody } from "../../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
-import { PERSONAL_IDENTITY_NUMBERS, deleteIdentity } from "../../../test/identities.ts";
+import { PERSONAL_IDENTITY_NUMBERS, forceDeleted } from "../../../test/identities.ts";
 import { authorizeOverHttp, expectNoTokensButIssuedFromSignInApps, mcpLogin, registerOverHttp, someVerifier } from "../../../test/oauth.ts";
 import { OPERATION_ARGUMENTS, type ArgumentsFixture } from "../../../test/operation-arguments.ts";
 import {
@@ -37,6 +37,7 @@ import {
   writeAs,
   type SignInApp,
 } from "../../../test/sign-in.ts";
+import { codeAt, enrolNewTotp, openEmailChange } from "../../../test/profile.ts";
 import { apiTokenBody, asToken, callWithToken, makeApiToken } from "../../../test/tokens.ts";
 import { apiCompany, calls, invite, joinWith, newMember, sessionIn, type ApiCompany } from "../../../test/users.ts";
 import { newToken, tokenHash } from "../../auth/tokens.ts";
@@ -227,6 +228,10 @@ describe("an API token", () => {
       tokenOf: () => Promise.reject(new Error("No such operation takes a token.")),
       authorizationRequest: async () => (await authorizeOverHttp(server, await registerOverHttp(server), someVerifier())).request,
       consentOf: () => Promise.reject(new Error("No such operation takes a consent.")),
+      emailCodeOf: (person) => openEmailChange(server, alfa.session, person.password, "alva.ny.adress@example.com"),
+      totpCodeOf: async (person) => codeAt(server, await enrolNewTotp(server, alfa.session, person.password)),
+      resetToken: () => Promise.reject(new Error("No such operation takes a password reset link.")),
+      recoveryCode: () => Promise.reject(new Error("No such operation takes a recovery code.")),
     };
 
     it("covers every operation that serves or needs a browser session", () => {
@@ -239,6 +244,16 @@ describe("an API token", () => {
         "getAuthorizationRequest",
         "approveAuthorizationRequest",
         "denyAuthorizationRequest",
+        "updateMe",
+        "confirmPersonalEmail",
+        "addPersonalIdentityNumber",
+        "changePassword",
+        "enrolTotp",
+        "confirmTotp",
+        "updateTwoStep",
+        "createRecoveryCode",
+        "listMyActivity",
+        "deleteMe",
       ]);
     });
 
@@ -309,7 +324,8 @@ describe("an API token", () => {
     const member = await newMember(server, { app, owner }, alfa);
     const { token } = await makeApiToken(server, await sessionIn(server, member.person, alfa.id));
     expect((await asToken(server, token, "GET", "/v1/company")).status).toBe(200);
-    await deleteIdentity(app, member.person.id);
+    // The database deletes an identity only once it holds no live membership; the superuser makes that state, to show the resolver's own check.
+    await forceDeleted(db, member.person.id);
     expect(await jsonOf<ProblemBody>(await asToken(server, token, "GET", "/v1/company"), 401)).toMatchObject({ code: "authentication-required" });
   });
 

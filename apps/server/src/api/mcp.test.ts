@@ -1270,6 +1270,369 @@ const SIGN_IN_TOOLS = [
   },
 ];
 
+/** How often a password sign-in asks for a TOTP code. */
+const TWO_STEP = {
+  type: "string",
+  enum: ["new_device_90_days", "every_login"],
+  description: "How often a password sign-in asks for a TOTP code: new_device_90_days on each new device and every 90 days on a known one, or every_login.",
+};
+
+/** The verification of a change of login data: the person's password. */
+const VERIFICATION = {
+  type: "object",
+  properties: { password: { type: "string", minLength: 1, description: "The person's current password." } },
+  required: ["password"],
+  additionalProperties: false,
+  description:
+    "The verification of a change of login data: the person's current password, sent with the change, which it works for alone. " +
+    "A wrong one gets 422 verification-failed, and counts against the person: after 5 wrong ones in an hour each next one waits, and 100 stop them until the hour has passed. " +
+    "It counts in the identity's cap of 100 failed sign-ins in an hour too, and while that cap holds a verification gets 429.",
+};
+
+/** The person's NortFox ID, as the changes of the person's own login data answer it. */
+const PROFILE = {
+  type: "object",
+  properties: {
+    user: USER,
+    personalIdentityNumber: { type: "string", pattern: "^[0-9]{8}-[0-9]{4}$", description: "The person's personnummer, in twelve digits with a hyphen. Absent until one is added." },
+    mobile: { type: "string", description: "The person's mobile number. Absent when none is set." },
+    twoStep: TWO_STEP,
+    emailChange: {
+      type: "object",
+      properties: {
+        email: { type: "string", description: "The new personal e-mail address, which the code was sent to." },
+        expiresAt: { ...DATE_TIME, description: "When the code stops working: 20 minutes after it was sent." },
+      },
+      required: ["email", "expiresAt"],
+      additionalProperties: false,
+      description: "A new personal e-mail address that waits for its code: it takes the place of the person's address only once confirmPersonalEmail takes the code.",
+    },
+  },
+  required: ["user", "twoStep"],
+  additionalProperties: false,
+  description: "The signed-in person's NortFox ID: their own login data, and a new personal e-mail address that waits for its code, while one does.",
+};
+
+/** What each tool of the person's own login data says of a call that comes with a token: every MCP call does. */
+const BROWSER_SESSION = "It needs a browser session, so this tool refuses a call that comes with a token.";
+
+/** The six digits of a code that the person types. */
+const SIX_DIGITS = (description: string) => ({ type: "string", pattern: "^[0-9]{6}$", description });
+
+/** The tools of the changes of the person's own login data, as tools/list gives them: each refuses every call, which comes with a token. */
+const PROFILE_TOOLS = [
+  {
+    name: "updateMe",
+    title: "Change your NortFox ID",
+    description: `Changes your own name, personal e-mail address, mobile number and language. ${BROWSER_SESSION}`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { description: "The person's name, on one line.", type: "string", minLength: 1, maxLength: 200 },
+        email: {
+          ...INVITED_EMAIL,
+          description:
+            "A new personal e-mail address, which waits for the code that is sent to it. NortFox sends mail to it, so its local part, before the @, is in ASCII, " +
+            "and no character of it has a case fold other than its lower case, such as ß, ς or ſ.",
+        },
+        mobile: { description: "The person's mobile number, or null for none.", anyOf: [{ type: "string", minLength: 1, maxLength: 50 }, { type: "null" }] },
+        language: { description: "Språk: sv (Svenska) or en (English). It applies in every company, and needs no verification.", type: "string", enum: ["sv", "en"] },
+        verification: VERIFICATION,
+        idempotencyKey: IDEMPOTENCY_KEY,
+      },
+      required: ["idempotencyKey"],
+      additionalProperties: false,
+    },
+    outputSchema: PROFILE,
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: "confirmPersonalEmail",
+    title: "Confirm your new e-mail address",
+    description: `Confirms your new personal e-mail address with the code that was sent to it. ${BROWSER_SESSION}`,
+    inputSchema: {
+      type: "object",
+      properties: { code: SIX_DIGITS("The six digits that were sent to the new address."), idempotencyKey: IDEMPOTENCY_KEY },
+      required: ["code", "idempotencyKey"],
+      additionalProperties: false,
+    },
+    outputSchema: PROFILE,
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: "addPersonalIdentityNumber",
+    title: "Add your personnummer",
+    description: `Adds your personnummer, once, confirmed with your password. ${BROWSER_SESSION}`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        personalIdentityNumber: {
+          type: "string",
+          pattern: "^[0-9]{8}-[0-9]{4}$",
+          description:
+            "The personnummer, in twelve digits with a hyphen: a date from 1800 to 2099, or a coordination number's day plus 60, and a valid check digit. A number that cannot be one gets 400 bad-format.",
+        },
+        password: { type: "string", minLength: 1, description: "The person's current password, which confirms the change." },
+        idempotencyKey: IDEMPOTENCY_KEY,
+      },
+      required: ["personalIdentityNumber", "password", "idempotencyKey"],
+      additionalProperties: false,
+    },
+    outputSchema: PROFILE,
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: "changePassword",
+    title: "Change your password",
+    description: `Changes your password. ${BROWSER_SESSION}`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        oldPassword: { type: "string", minLength: 1, description: "The person's current password." },
+        newPassword: { type: "string", description: "The new password: 12 to 1024 characters." },
+        idempotencyKey: IDEMPOTENCY_KEY,
+      },
+      required: ["oldPassword", "newPassword", "idempotencyKey"],
+      additionalProperties: false,
+    },
+    outputSchema: NO_OUTPUT,
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: "enrolTotp",
+    title: "Make a new TOTP secret",
+    description: `Makes a new TOTP secret for you. ${BROWSER_SESSION}`,
+    inputSchema: { type: "object", properties: { verification: VERIFICATION, idempotencyKey: SECRET_IDEMPOTENCY_KEY }, required: ["verification", "idempotencyKey"], additionalProperties: false },
+    outputSchema: {
+      type: "object",
+      properties: {
+        otpauthUri: {
+          type: "string",
+          description: "The TOTP secret as an otpauth URI, for an authenticator app: show it as a QR code. The first right code of it confirms it.",
+        },
+      },
+      required: ["otpauthUri"],
+      additionalProperties: false,
+      description: "A new TOTP secret, which the person adds to an authenticator app.",
+    },
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: "confirmTotp",
+    title: "Confirm your new TOTP secret",
+    description: `Confirms your new TOTP secret with a code of it. ${BROWSER_SESSION}`,
+    inputSchema: {
+      type: "object",
+      properties: { code: SIX_DIGITS("The six digits of the authenticator app, of the new secret."), idempotencyKey: IDEMPOTENCY_KEY },
+      required: ["code", "idempotencyKey"],
+      additionalProperties: false,
+    },
+    outputSchema: NO_OUTPUT,
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: "updateTwoStep",
+    title: "Change your two-step choice",
+    description: `Changes how often a password sign-in asks you for a TOTP code. ${BROWSER_SESSION}`,
+    inputSchema: {
+      type: "object",
+      properties: { twoStep: TWO_STEP, verification: VERIFICATION, idempotencyKey: IDEMPOTENCY_KEY },
+      required: ["twoStep", "verification", "idempotencyKey"],
+      additionalProperties: false,
+    },
+    outputSchema: NO_OUTPUT,
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: "createRecoveryCode",
+    title: "Make a recovery code",
+    description: `Makes a recovery code for you. ${BROWSER_SESSION}`,
+    inputSchema: { type: "object", properties: { verification: VERIFICATION, idempotencyKey: SECRET_IDEMPOTENCY_KEY }, required: ["verification", "idempotencyKey"], additionalProperties: false },
+    outputSchema: {
+      type: "object",
+      properties: {
+        code: {
+          type: "string",
+          pattern: "^[A-Z2-7]{4}(-[A-Z2-7]{4}){5}-[A-Z2-7]{2}$",
+          description: "The recovery code: 128 random bits, as 26 characters of base32 in groups of four. No answer gives it again, so keep it where you can find it.",
+        },
+      },
+      required: ["code"],
+      additionalProperties: false,
+      description: "A new recovery code, Återställning: with it the person changes the e-mail address or the mobile number while signed out.",
+    },
+    annotations: { readOnlyHint: false },
+  },
+];
+
+/** The tools of a signed-out person's recovery and password reset, as tools/list gives them: each serves the browser's sign-in, and refuses every call. */
+const SIGNED_OUT_TOOLS = [
+  {
+    name: "useRecoveryCode",
+    title: "Use your recovery code",
+    description: "Changes a signed-out person's e-mail address or mobile number with their recovery code. It serves the browser's sign-in, so this tool refuses every call.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        identifier: { type: "string", minLength: 1, maxLength: 254, description: "The person's e-mail address, in any letter case." },
+        recoveryCode: {
+          type: "string",
+          pattern: "^[A-Za-z2-7]{4}(-?[A-Za-z2-7]{4}){5}-?[A-Za-z2-7]{2}$",
+          description: "The recovery code: its 26 characters, in any letter case, with or without the hyphens.",
+        },
+        mobile: { type: "string", minLength: 1, maxLength: 50, description: "A new mobile number. It holds at once, and uses the recovery code up." },
+        email: {
+          ...INVITED_EMAIL,
+          description:
+            "A new personal e-mail address, which waits for the code that is sent to it. NortFox sends mail to it, so its local part, before the @, is in ASCII, " +
+            "and no character of it has a case fold other than its lower case, such as ß, ς or ſ.",
+        },
+        emailCode: SIX_DIGITS("The six digits that were sent to the new address, in the second call. Only then does the address hold, and the recovery code is used up."),
+      },
+      required: ["identifier", "recoveryCode"],
+      additionalProperties: false,
+    },
+    outputSchema: NO_OUTPUT,
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: "requestPasswordReset",
+    title: "Ask for a password reset link",
+    description: "Sends a password reset link to a person's e-mail address. It serves the browser's sign-in, so this tool refuses every call.",
+    inputSchema: {
+      type: "object",
+      properties: { email: { ...EMAIL, description: "The person's e-mail address, in any letter case." } },
+      required: ["email"],
+      additionalProperties: false,
+    },
+    outputSchema: NO_OUTPUT,
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: "resetPassword",
+    title: "Choose a new password with a reset link",
+    description: "Sets a new password with a password reset link. It serves the browser's sign-in, so this tool refuses every call.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        token: { type: "string", pattern: "^nfp_[A-Za-z0-9_-]{43}$", description: "The token of the password reset link, which the mail holds." },
+        newPassword: { type: "string", description: "The new password: 12 to 1024 characters." },
+      },
+      required: ["token", "newPassword"],
+      additionalProperties: false,
+    },
+    outputSchema: NO_OUTPUT,
+    annotations: { readOnlyHint: false },
+  },
+];
+
+/** A fact of an event of Kontoaktivitet, with its description. */
+const FACT = (schema: Readonly<Record<string, unknown>>, description: string) => ({ description, ...schema });
+
+/** An event of Kontoaktivitet, as listMyActivity gives it. */
+const ACCOUNT_EVENT = {
+  type: "object",
+  properties: {
+    kind: {
+      type: "string",
+      enum: [
+        "sign-in",
+        "sign-in-locked",
+        "verification-locked",
+        "recovery-locked",
+        "logout",
+        "password-changed",
+        "email-changed",
+        "mobile-changed",
+        "personal-identity-number-added",
+        "totp-changed",
+        "two-step-changed",
+        "recovery-code-made",
+        "recovery-code-used",
+        "password-reset",
+        "api-token-created",
+        "api-token-revoked",
+        "consent-given",
+        "consent-revoked",
+        "mcp-token-revoked",
+        "refresh-token-reused",
+        "company-created",
+        "company-left",
+      ],
+      description: "What happened, as a stable code: docs/api.md, Kontoaktivitet, names each kind and its details.",
+    },
+    at: { ...DATE_TIME, description: "When it happened, by the database's clock." },
+    details: {
+      type: "object",
+      properties: {
+        method: FACT({ type: "string" }, "A sign-in's method, such as password-email or password-personnummer."),
+        secondStep: FACT({ type: "string" }, "A sign-in's second step, when it got that far: totp or known-device."),
+        application: FACT(
+          { type: "string", enum: ["web", "mcp-client"] },
+          "The application: web for the web app, or mcp-client for an MCP client, whose clientId and clientName stand beside it.",
+        ),
+        clientId: FACT({ type: "string" }, "An MCP client's public id."),
+        clientName: FACT({ type: "string" }, "The name an MCP client gave itself when it registered."),
+        ipAddress: FACT({ type: "string" }, "The address the request came from, when the server knows it."),
+        outcome: FACT({ type: "string", enum: ["succeeded", "failed"] }, "Whether a sign-in succeeded or failed."),
+        step: FACT({ type: "string", enum: ["password", "totp"] }, "The sign-in step that a lock stopped."),
+        until: FACT(DATE_TIME, "When a lock ends."),
+        twoStep: TWO_STEP,
+        companyId: FACT(UUID, "The company: one made or left, or the one a token or a consent works in."),
+        name: FACT({ type: "string" }, "The name of the company made or left, or of the API token."),
+        tokenId: FACT(UUID, "The API token's id."),
+        consentId: FACT(UUID, "The consent's id."),
+        scopes: FACT({ type: "array", items: { type: "string" } }, "The scopes of the API token or the consent."),
+        token: FACT({ type: "string", enum: ["access", "refresh"] }, "The kind of MCP token that its client revoked."),
+      },
+      additionalProperties: false,
+      description: "The facts of an event of Kontoaktivitet: each kind has those that tell of it.",
+    },
+  },
+  required: ["kind", "at", "details"],
+  additionalProperties: false,
+  description: "One event of the person's Kontoaktivitet.",
+};
+
+/** The tools of Kontoaktivitet and of the deletion of the identity, as tools/list gives them: each needs a browser session. */
+const ACTIVITY_TOOLS = [
+  {
+    name: "listMyActivity",
+    title: "Read your Kontoaktivitet",
+    description: `Gives your Kontoaktivitet, your 100 latest events. ${BROWSER_SESSION}`,
+    inputSchema: NO_INPUT,
+    outputSchema: {
+      type: "object",
+      properties: { events: { maxItems: 100, type: "array", items: ACCOUNT_EVENT, description: "The person's 100 latest events, the newest first." } },
+      required: ["events"],
+      additionalProperties: false,
+      description: "Kontoaktivitet: the signed-in person's own events across companies, the 100 latest.",
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "deleteMe",
+    title: "Delete your NortFox ID",
+    description: `Deletes your NortFox ID. ${BROWSER_SESSION}`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        confirmation: {
+          type: "boolean",
+          const: true,
+          description: "true: the person confirms that the NortFox ID is to be deleted. Without it the call gets 400, and nothing changes.",
+        },
+        verification: VERIFICATION,
+        idempotencyKey: IDEMPOTENCY_KEY,
+      },
+      required: ["confirmation", "verification", "idempotencyKey"],
+      additionalProperties: false,
+    },
+    outputSchema: NO_OUTPUT,
+    annotations: { readOnlyHint: false },
+  },
+];
+
 /** The tools of the test app, as tools/list gives them: the registry's, then the test-only write and list. */
 const TOOLS = [
   {
@@ -1306,6 +1669,9 @@ const TOOLS = [
   ...TOKEN_TOOLS,
   ...AUTHORIZATION_STEP_TOOLS,
   ...CONSENT_TOOLS,
+  ...PROFILE_TOOLS,
+  ...SIGNED_OUT_TOOLS,
+  ...ACTIVITY_TOOLS,
   {
     name: "testBookVoucher",
     title: "Book a voucher",
@@ -1767,7 +2133,7 @@ describe("/mcp on the real server", () => {
         era === "2025" ? {} : { versionNegotiation: { mode: { pin: "2026-07-28" } } },
       );
       await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${String(server.port)}/mcp`), { requestInit: { headers: bearer("reader") } }));
-      expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(["getHealth", "getCompany", ...[...SIGN_IN_TOOLS, ...COMPANY_TOOLS, ...USER_TOOLS, ...INVITATION_TOOLS, ...TOKEN_TOOLS, ...AUTHORIZATION_STEP_TOOLS, ...CONSENT_TOOLS].map((tool) => tool.name)]);
+      expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(["getHealth", "getCompany", ...[...SIGN_IN_TOOLS, ...COMPANY_TOOLS, ...USER_TOOLS, ...INVITATION_TOOLS, ...TOKEN_TOOLS, ...AUTHORIZATION_STEP_TOOLS, ...CONSENT_TOOLS, ...PROFILE_TOOLS, ...SIGNED_OUT_TOOLS, ...ACTIVITY_TOOLS].map((tool) => tool.name)]);
       expect(await callTool(client, "getHealth")).toEqual({ isError: false, structured: { status: "ok", version: TEST_VERSION } });
       await client.close();
     } finally {

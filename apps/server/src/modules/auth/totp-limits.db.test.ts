@@ -354,7 +354,8 @@ describe("the limits of the TOTP step", () => {
     const challenge = await challengeFor(before);
     await deleteIdentity(app, before.id);
     expect(await problemIn(await totpStep(server, challenge, codeOf(before, server.clock.now())))).toEqual(signInFailed(CODE_FAILED));
-    expect(await wrongAttempts(challenge)).toBe(0);
+    // The deletion erased the challenge with the identity's other login rows.
+    expect(await wrongAttempts(challenge)).toBeUndefined();
 
     const during = await addPerson();
     const live = await challengeFor(during);
@@ -362,7 +363,16 @@ describe("the limits of the TOTP step", () => {
     const racing = signInApp(holding.database, { clock: server.clock });
     const answer = totpStep(racing, live, codeOf(during, server.clock.now()));
     await holding.gate.reached;
-    await deleteIdentity(app, during.id);
+    // The deletion erases the identity's challenge and secret, but for rows that another transaction holds at that moment, which the
+    // purge erases later (identity-deletion.db.test.ts). So the step may still use them, and then opens no session.
+    await owner.query("BEGIN");
+    try {
+      await owner.query("SELECT 1 FROM access.login_challenges WHERE identity_id = $1 FOR UPDATE", [during.id]);
+      await owner.query("SELECT 1 FROM access.totp_secrets WHERE identity_id = $1 FOR UPDATE", [during.id]);
+      await deleteIdentity(app, during.id);
+    } finally {
+      await owner.query("COMMIT");
+    }
     holding.gate.open();
     const refused = await answer;
     expect(await problemIn(refused)).toEqual(signInFailed(CODE_FAILED));

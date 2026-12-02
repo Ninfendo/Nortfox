@@ -4,15 +4,22 @@
 // answers and reports must fail on a token that leaks, also a login
 // challenge outside the one answer that gives it, and an MCP login's code
 // or token outside the one answer that issues it, and a PKCE verifier that
-// the test made or sent in any answer. The scan of the database must find a
+// the test made or sent in any answer; and on a password, a recovery code or
+// a code of the test in an answer that does not need it or in a report; and
+// on a TOTP secret or an otpauth URI outside the one answer that gives it.
+// The scan of mails must fail on any secret in a mail but the one link or
+// code it carries. The scan of the database must find a
 // password, a code, a TOTP secret or a PKCE verifier in clear in a row, and
 // take no digits of a time, an id or a transaction id for a code.
 
 import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { challengeOf, expectNoTokensButIssued, someVerifier } from "../../test/oauth.ts";
-import { expectNoTokens, expectNoTokensButChallenges, holdsSecret, keepVerifiersOf, keptVerifiers } from "../../test/secrets.ts";
-import { base32Encode, newTotpSecret } from "./totp.ts";
+import { MAIL_ORIGIN } from "../../test/mail.ts";
+import { expectNoSecretsInAnswers, expectNoSecretsInMails, expectNoTokens, expectNoTokensButChallenges, holdsSecret, keepVerifiersOf, keptVerifiers } from "../../test/secrets.ts";
+import type { MailMessage } from "../mail/mailer.ts";
+import { emailCodeMail, invitationLink, invitationMail, resetLink, resetMail } from "../mail/texts.ts";
+import { base32Encode, newTotpSecret, otpauthUri } from "./totp.ts";
 import { newToken } from "./tokens.ts";
 
 describe("the scan of a database row", () => {
@@ -147,6 +154,138 @@ describe("the scan of answers and reports", () => {
     expect(() => {
       expectNoTokensButChallenges([JSON.stringify({ outcome: "totp-required", challenge: newToken("session") })], []);
     }).toThrow("A token reached an answer, a tool result or a report.");
+  });
+});
+
+describe("the scan of answers and reports for passwords and codes", () => {
+  const password = "ett-lösenord-i-klartext";
+  const recoveryCode = "ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ";
+  const code = "482913";
+  const secrets = { passwords: [password, recoveryCode, recoveryCode.replaceAll("-", "")], codes: [code] };
+
+  it("lets a recovery code through only in createRecoveryCode's answer, and passes answers and reports that hold none", () => {
+    expect(() => {
+      expectNoSecretsInAnswers(
+        [JSON.stringify({ code: recoveryCode }), "", JSON.stringify({ user: { name: "Lina Ek" }, at: "2090-03-15T10:48:29.130Z", id: "0d1a5c3e-1234-4567-8901-482913123456" })],
+        [new Error("A fault at line 4829130.")],
+        secrets,
+      );
+    }).not.toThrow();
+  });
+
+  it("fails on a password, a recovery code or a code in an answer that does not need it", () => {
+    for (const body of [
+      JSON.stringify({ detail: `The password ${password.toUpperCase()} is wrong.` }),
+      JSON.stringify({ code: recoveryCode, extra: true }),
+      JSON.stringify({ name: recoveryCode.replaceAll("-", "").toLowerCase() }),
+      JSON.stringify({ emailCode: code }),
+    ]) {
+      expect(() => {
+        expectNoSecretsInAnswers([body], [], secrets);
+      }).toThrow("A password or a code reached an answer.");
+    }
+  });
+
+  it("fails on a password, a recovery code or a code in a report, as a code's six digits too", () => {
+    for (const report of [new Error(`A sign-in failed with ${password}.`), new Error(`A recovery failed with the code ${recoveryCode}.`), new Error(`The code was ${code}.`), `code=${code};`]) {
+      expect(() => {
+        expectNoSecretsInAnswers([], [report], secrets);
+      }).toThrow("A password or a code reached a report.");
+    }
+  });
+});
+
+// A TOTP secret is given once, as the otpauth URI of the one answer that
+// makes it: enrolTotp's, and the enrolment in completeSetup's and
+// acceptInvitation's. In any other answer or problem, a second answer with
+// the same URI, or anything the reporter received, the secret or an otpauth
+// URI is a leak, in base32 or in hexadecimal.
+describe("the scan of answers and reports for TOTP secrets", () => {
+  const secret = newTotpSecret();
+  const uri = otpauthUri(secret, "alva.berg@example.com");
+  const secrets = { totpSecrets: [secret] };
+
+  it("lets a secret through only in the otpauth URI of the one answer that gives it", () => {
+    expect(() => {
+      expectNoSecretsInAnswers([JSON.stringify({ otpauthUri: uri }), JSON.stringify({ outcome: "signed-in" })], [new Error("A fault.")], secrets);
+    }).not.toThrow();
+    expect(() => {
+      expectNoSecretsInAnswers([JSON.stringify({ user: { name: "Alva Berg" }, totpEnrolment: { otpauthUri: uri } })], [], secrets);
+    }).not.toThrow();
+  });
+
+  it("fails on the secret or an otpauth URI in another answer, in a second answer that gives it again, and in a problem", () => {
+    for (const bodies of [
+      [JSON.stringify({ otpauthUri: uri }), JSON.stringify({ otpauthUri: uri })],
+      [JSON.stringify({ otpauthUri: uri, echo: uri })],
+      [JSON.stringify({ code: "verification-failed", detail: `The secret ${base32Encode(secret)} is wrong.` })],
+      [JSON.stringify({ kept: secret.toString("hex").toUpperCase() })],
+      [JSON.stringify({ link: uri })],
+    ]) {
+      expect(() => {
+        expectNoSecretsInAnswers(bodies, [], secrets);
+      }).toThrow("A TOTP secret reached an answer.");
+    }
+  });
+
+  it("fails on the secret or any otpauth URI in a report", () => {
+    for (const report of [new Error(`enrolled ${uri}`), `secret=${base32Encode(secret).toLowerCase()}`, new Error(`The key ${secret.toString("hex")} did not open.`), "otpauth://totp/x"]) {
+      expect(() => {
+        expectNoSecretsInAnswers([], [report], secrets);
+      }).toThrow("A TOTP secret reached a report.");
+    }
+  });
+});
+
+// A mail holds the one secret it carries: a link's token, or a code on a
+// line of its own. A password, a recovery code, a TOTP secret, another
+// mail's token or code, or a second token or code in the same mail, is a
+// leak. The fake mail sink keeps every mail, so the scan reads them all.
+describe("the scan of mails", () => {
+  const password = "ett-lösenord-i-klartext";
+  const recoveryCode = "ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ";
+  const code = "482913";
+  const totp = newTotpSecret();
+  const secrets = { passwords: [password, recoveryCode, recoveryCode.replaceAll("-", "")], codes: [code], totpSecrets: [totp] };
+  const reset = newToken("reset");
+  const invitation = newToken("invitation");
+  const mails = (): MailMessage[] => [
+    resetMail({ to: "alva.berg@example.com", name: "Alva Berg", link: resetLink(MAIL_ORIGIN, reset) }),
+    invitationMail({ to: "bo.ek@example.com", name: "Bo Ek", companyName: "Testbolaget Alfa AB", inviterName: "Alva Berg", link: invitationLink(MAIL_ORIGIN, invitation) }),
+    emailCodeMail({ to: "alva.ny@example.com", name: "Alva Berg", code }),
+  ];
+
+  it("lets each mail hold its own link or code", () => {
+    expect(() => {
+      expectNoSecretsInMails(mails(), secrets);
+    }).not.toThrow();
+  });
+
+  it("fails on a password, a recovery code or a TOTP secret in a mail", () => {
+    for (const name of [`Alva ${password}`, `Alva ${recoveryCode}`, `Alva ${recoveryCode.replaceAll("-", "").toLowerCase()}`, `Alva ${base32Encode(totp)}`, "otpauth://totp/x"]) {
+      expect(() => {
+        expectNoSecretsInMails([emailCodeMail({ to: "alva.ny@example.com", name, code })], secrets);
+      }).toThrow("A secret reached a mail that does not carry it.");
+    }
+  });
+
+  it("fails on a token or a code that is not the mail's own: in the text, a second link, the same link in two mails, a code beside a link", () => {
+    const own = mails();
+    const [resetOne, invitationOne, codeOne] = own as [MailMessage, MailMessage, MailMessage];
+    for (const sent of [
+      [{ ...resetOne, text: `${resetOne.text}\nAnd ${invitation}.` }],
+      [{ ...resetOne, text: `${resetOne.text}\n${invitationLink(MAIL_ORIGIN, invitation)}` }],
+      [resetOne, { ...invitationOne, text: `${invitationOne.text}\n${resetLink(MAIL_ORIGIN, reset)}` }],
+      [{ ...resetOne, subject: `Återställ ${reset}` }],
+      [{ ...resetOne, text: `${resetOne.text}\n${code}` }],
+      [codeOne, { ...invitationOne, text: `${invitationOne.text}\nKod ${code}.` }],
+      [{ ...codeOne, text: `${codeOne.text}\nKoden igen: ${code}` }],
+      [{ ...codeOne, text: `${codeOne.text}\n123456` }],
+    ]) {
+      expect(() => {
+        expectNoSecretsInMails(sent, secrets);
+      }).toThrow("A secret reached a mail that does not carry it.");
+    }
   });
 });
 

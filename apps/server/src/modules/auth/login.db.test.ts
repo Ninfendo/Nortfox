@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // I3: a password login works with the e-mail address, in any letter case,
-// and with the personnummer, which the test sets as the owner, since the
-// operation that adds one comes in a later part. I2's half here: a stored
+// and with the personnummer, which the test sets as the owner for its setup;
+// addPersonalIdentityNumber has its own tests. I2's half here: a stored
 // password is an Argon2id hash with the pinned parameters. Every failure of
 // the password step gets the one answer, 422 sign-in-failed: an unknown
 // identifier, a deleted identity, an identity without a password, and a
@@ -13,7 +13,7 @@
 import type { Argon2Parameters } from "node:crypto";
 import type { Client, QueryResultRow } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { appPool, gate, problemIn, type AppPool } from "../../../test/api.ts";
+import { appPool, appPoolRewriting, gate, problemIn, type AppPool } from "../../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { PERSONAL_IDENTITY_NUMBERS, addIdentity, deleteIdentity } from "../../../test/identities.ts";
 import {
@@ -36,7 +36,7 @@ import {
 } from "../../../test/sign-in.ts";
 import { PasswordHasher, nodeArgon2id, type Argon2id } from "../../auth/password.ts";
 import { base32Decode } from "../../auth/totp.ts";
-import type { Database, TransactionSettings } from "../../db/database.ts";
+import type { Database, Queryable, TransactionSettings } from "../../db/database.ts";
 import { createSetupLink } from "../../setup.ts";
 
 /** The first person of the install, made through completeSetup at the production cost. */
@@ -191,30 +191,47 @@ describe("the password sign-in", () => {
 
   it("sends the same statements before the answer for a known identity, an unknown address and an unknown personnummer", async () => {
     const person = await addPerson({ personalIdentityNumber: PERSONAL_IDENTITY_NUMBERS[0] });
-    // Every statement of the sign-in's own transactions: the person's entries come after the answer, as the person.
+    // Every statement of the sign-in's own transactions: the person's entries come after the answer, as the person. And the rows
+    // that each such transaction wrote, by table, as PostgreSQL counts them before its end, also when it then rolls back: the
+    // backend's counts that it has not reported yet, after the work less before it.
     const statements: string[] = [];
+    const writes: string[] = [];
+    const counts = async (tx: Queryable): Promise<Map<string, number>> => {
+      const found = await tx.query<{ table: string; rows: string }>(
+        "SELECT schemaname || '.' || relname AS table, n_tup_ins + n_tup_upd + n_tup_del AS rows FROM pg_catalog.pg_stat_xact_user_tables",
+      );
+      return new Map(found.rows.map((row) => [row.table, Number(row.rows)]));
+    };
     const recording: Database = {
       ...pool.database,
       write: (settings, work) =>
-        pool.database.write(settings, (tx) =>
-          work(
-            settings.actorId !== undefined
-              ? tx
-              : {
-                  query: <Row extends QueryResultRow>(text: string, values?: readonly unknown[]) => {
-                    statements.push(text);
-                    return tx.query<Row>(text, values);
-                  },
-                },
-          ),
-        ),
+        pool.database.write(settings, async (tx) => {
+          if (settings.actorId !== undefined) {
+            return work(tx);
+          }
+          const before = await counts(tx);
+          const ending = await work({
+            query: <Row extends QueryResultRow>(text: string, values?: readonly unknown[]) => {
+              statements.push(text);
+              return tx.query<Row>(text, values);
+            },
+          });
+          for (const [table, rows] of await counts(tx)) {
+            const written = rows - (before.get(table) ?? 0);
+            if (written > 0) {
+              writes.push(`${table}: ${String(written)}`);
+            }
+          }
+          return ending;
+        }),
     };
     const recorded = signInApp(recording);
     const identifiers = [person.email, "ingen.har.den@example.com", PERSONAL_IDENTITY_NUMBERS[2], person.personalIdentityNumber ?? ""];
-    const sent = async (identifier: string): Promise<{ status: number; statements: string[] }> => {
+    const sent = async (identifier: string): Promise<{ status: number; statements: string[]; writes: string[] }> => {
       statements.length = 0;
+      writes.length = 0;
       const response = await passwordStep(recorded, identifier, "fel-lösenord-varje-gång");
-      return { status: response.status, statements: [...statements] };
+      return { status: response.status, statements: [...statements], writes: [...writes] };
     };
     // A wrong password, and, after five failures, an attempt that must wait.
     for (const wanted of [422, 429]) {
@@ -230,6 +247,15 @@ describe("the password sign-in", () => {
       expect(known?.length).toBeGreaterThan(0);
       for (const other of others) {
         expect(other).toEqual(known);
+      }
+      // An attempt that must wait checks no password, and can come again and again: it writes the same rows for every
+      // identifier before its count rolls back, so no work of a known identity's own comes before the wait.
+      if (wanted === 429) {
+        const [knownWrites, ...otherWrites] = answers.map((answer) => answer.writes);
+        expect(knownWrites).toEqual(["access.attempt_counters: 1"]);
+        for (const other of otherWrites) {
+          expect(other).toEqual(knownWrites);
+        }
       }
     }
     await recorded.app.afterAnswer.idle();
@@ -264,13 +290,21 @@ describe("the password sign-in", () => {
     expect(after.rows).toEqual([{ kind: "sign-in", details: { method: "password-email", application: "web", outcome: "failed" } }]);
   });
 
+  // The deletion erases the identity's devices, but for one that another transaction holds at that moment, which the purge erases
+  // later (identity-deletion.db.test.ts). So the step with a known device may still find its device, and then opens no session.
   it("gives no challenge and no session to an identity deleted while its password is checked", async () => {
     for (const twoStep of ["every_login", "new_device_90_days"] as const) {
       const person = await addPerson({ twoStep });
       const device = twoStep === "new_device_90_days" ? (await signIn(server, person)).device : undefined;
       const deleting: Argon2id = async (parameters) => {
         const hash = await nodeArgon2id(parameters);
-        await deleteIdentity(app, person.id);
+        await owner.query("BEGIN");
+        try {
+          await owner.query("SELECT 1 FROM access.known_devices WHERE identity_id = $1 FOR UPDATE", [person.id]);
+          await deleteIdentity(app, person.id);
+        } finally {
+          await owner.query("COMMIT");
+        }
         return hash;
       };
       const racing = signInApp(pool.database, { passwords: new PasswordHasher({ cost: { memory: 64, passes: 1, parallelism: 1 }, argon2id: deleting }) });
@@ -278,6 +312,30 @@ describe("the password sign-in", () => {
       expect(response.status).toBe(422);
       expect(await problemIn(response)).toEqual(signInFailed(PASSWORD_FAILED));
       expect(setCookiesOf(response)).toEqual({});
+      const devices = await owner.query("SELECT 1 FROM access.known_devices WHERE identity_id = $1", [person.id]);
+      expect(devices.rowCount).toBe(device === undefined ? 0 : 1);
+    }
+  });
+
+  // The step holds the identity active before it opens anything, so neither function gives nothing by itself: a pool that rewrites the
+  // call makes it, to show that the step then opens nothing and gives the one answer.
+  it("gives the one answer when the database opens no session or challenge, though the login was held", async () => {
+    for (const [twoStep, call] of [
+      ["new_device_90_days", "access.open_session("],
+      ["every_login", "access.open_challenge("],
+    ] as const) {
+      const person = await addPerson({ twoStep });
+      const device = (await signIn(server, person)).device;
+      const failing = appPoolRewriting(db, 2, (text) => (text.includes(call) ? "SELECT NULL::uuid AS id" : text));
+      try {
+        const own = signInApp(failing.database, { clock: server.clock });
+        const response = await passwordStep(own, person.email, person.password, { cookies: { device } });
+        expect(response.status, call).toBe(422);
+        expect(await problemIn(response)).toEqual(signInFailed(PASSWORD_FAILED));
+        expect(setCookiesOf(response)).toEqual({});
+      } finally {
+        await failing.pool.end();
+      }
     }
   });
 

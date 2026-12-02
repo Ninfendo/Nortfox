@@ -134,6 +134,8 @@ describe("the API tokens' table", () => {
       const { hash } = await addApiToken(app, alfa.id, membership, { actor: person, kind: "user" });
       const STATUS = "SELECT status FROM access.api_token_by_token($1)";
       expect(await anonymously(app, STATUS, [hash])).toEqual([{ status: "active" }]);
+      // An identity is deleted only once it holds no live membership, and its tokens stay, as rights history.
+      await inCompany(alfa.id, { actor: person, kind: "user" }, "UPDATE access.memberships SET status = 'left' WHERE id = $1", [membership]);
       await deleteIdentity(app, person);
       expect(await anonymously(app, STATUS, [hash])).toEqual([{ status: "deleted" }]);
     });

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Kontoaktivitet (access.account_events): the person's own events across
-// companies, the 100 latest of which the person can read (a later part). The
-// purge keeps the failed sign-ins of the last hour past those 100, since a
-// failed sign-in's entry in the behandlingshistorik counts them. A
-// person table: the app adds an event only in a transaction whose actor is
-// that person. A failed sign-in's actor is the identity whose identifier was
-// tried (choice 7), so its entry is found under that person.
+// companies, the 100 latest of which the person reads with listMyActivity
+// (modules/users/activity.ts). The purge keeps the failed sign-ins of the
+// last hour past those 100, since a failed sign-in's entry in the
+// behandlingshistorik counts them. A person table: the app adds an event
+// only in a transaction whose actor is that person. A failed sign-in's actor
+// is the identity whose identifier was tried (choice 7), so its entry is
+// found under that person.
 //
 // The kinds the server writes, each with its details in camelCase:
 //
@@ -18,12 +19,45 @@
 //   the server knows it, and outcome (succeeded or failed). A wrong password
 //   and a wrong TOTP code are each a failed sign-in.
 // - sign-in-locked: step (password or totp) and until, when the step opens
-//   again. The first lock of a window writes it once.
+//   again. The first lock of a window writes it once: of an identifier form,
+//   or of the identity's own cap across its two forms.
+// - verification-locked: until, when the verification of a change of login
+//   data opens again, after 100 wrong passwords or codes in an hour.
+// - recovery-locked: until, when the recovery code of the identity's e-mail
+//   address opens again, after 100 failures in an hour. It is written after
+//   the answer, as a failed sign-in is.
+// - recovery-code-made and recovery-code-used, each with ipAddress when the
+//   server knows it: a recovery code is used with the change it made, the
+//   mobile number or the e-mail address, beside it.
+// - password-reset, with ipAddress when the server knows it: a reset link
+//   set a new password.
+// - password-changed, email-changed, mobile-changed, totp-changed and
+//   two-step-changed (with twoStep, the new choice), and
+//   personal-identity-number-added: the person changed their login data,
+//   each with ipAddress when the server knows it.
 // - logout.
-// - company-created: companyId and name, when the person makes a company.
+// - company-created and company-left: companyId and name, when the person
+//   makes a company, and when they leave one, with leaveCompany or with the
+//   deletion of their identity.
 // - refresh-token-reused: the MCP client's clientId and clientName, and
 //   ipAddress when the server knows it. A refresh token came back after its
 //   use, and its grant family was revoked (modules/oauth/token.ts).
+// - mcp-token-revoked: the MCP client revoked one of its tokens at
+//   /v1/oauth/revoke (modules/oauth/revoke.ts): companyId and consentId, the
+//   client the typed way (applicationDetails: application mcp-client, with
+//   its clientId and clientName), token (access or refresh), and ipAddress
+//   when the server knows it; whatever the state of the person's membership.
+// - api-token-created and api-token-revoked (companyId, tokenId, name and
+//   scopes), and consent-given and consent-revoked (companyId, consentId,
+//   scopes, and the client the typed way): the database writes these
+//   itself, with the token's and the consent's entries in the company, for
+//   the token's or the consent's person, whoever made or revoked it: the
+//   person, a system administrator, a removal, or a new consent that
+//   replaces it (db/README.md, the API tokens and the MCP login).
+//
+// The database adds no event to the Kontoaktivitet of a deleted identity,
+// such as a client's reuse of a refresh token, or a failed sign-in's entry
+// after the answer, that comes after the deletion: the insert adds no row.
 //
 // The entries of a failure are written after the answer (after-answer.ts),
 // so the time of the answer tells nothing of whether the identifier named an
@@ -32,13 +66,17 @@
 // crash between the answer and the entries loses them: they record a
 // failure, not a change.
 
+import type { AccountEventKind } from "@nortfox/contract";
 import type { Later, RequestFacts } from "../../api/operation.ts";
 import type { SignInMethod } from "../../api/context.ts";
 import { tokenHash } from "../../auth/tokens.ts";
 import { commit, type Channel, type Database, type Queryable } from "../../db/database.ts";
 import { WEB, addFailedSignInEntries, applicationDetails, type SignInApplication } from "../audit/entries.ts";
 
-export type AccountEventKind = "sign-in" | "sign-in-locked" | "logout" | "company-created" | "refresh-token-reused";
+/** The details of a change of the person's login data: the address it came from, when the server knows it, and the change's own facts. */
+export function changeDetails(request: RequestFacts, facts: AccountEventDetails = {}): AccountEventDetails {
+  return { ...facts, ...(request.ipAddress === undefined ? {} : { ipAddress: request.ipAddress }) };
+}
 
 export type AccountEventDetails = Readonly<Record<string, string>>;
 
@@ -98,17 +136,31 @@ export function asPerson(identityId: string, channel: Channel): { readonly actor
  * Writes a failed sign-in after the answer: to the person's Kontoaktivitet,
  * with the lock when the failure locked the step, in a transaction of its own
  * as that person; then to the behandlingshistorik of each company where the
- * person is an active member (modules/audit/entries.ts).
+ * person is an active member (modules/audit/entries.ts). An attempt that the
+ * identity's cap refused is no failed sign-in (`failed` undefined): it
+ * writes only the lock of its identifier form.
  */
-export function addFailedSignIn(later: Later, database: Database, channel: Channel, identityId: string, failed: AccountEventDetails, lock: AccountEvent | undefined, at: Date): void {
+export function addFailedSignIn(
+  later: Later,
+  database: Database,
+  channel: Channel,
+  identityId: string,
+  failed: AccountEventDetails | undefined,
+  lock: AccountEvent | undefined,
+  at: Date,
+): void {
   later(async () => {
     await database.write(asPerson(identityId, channel), async (tx) => {
-      await addAccountEvent(tx, identityId, { kind: "sign-in", details: failed });
+      if (failed !== undefined) {
+        await addAccountEvent(tx, identityId, { kind: "sign-in", details: failed });
+      }
       if (lock !== undefined) {
         await addAccountEvent(tx, identityId, lock);
       }
       return commit(undefined);
     });
-    await addFailedSignInEntries(database, channel, identityId, failed, at);
+    if (failed !== undefined) {
+      await addFailedSignInEntries(database, channel, identityId, failed, at);
+    }
   });
 }

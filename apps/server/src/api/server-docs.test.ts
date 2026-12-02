@@ -3,13 +3,20 @@
 // docs/api.md states facts of the server that the registry does not hold, so
 // packages/contract's api-docs.test.ts cannot check them: the paths of the
 // MCP login's documents and endpoints, its lifetimes, the limit of each
-// address, and the challenge of /mcp. This test reads those places of the
-// text and holds them to the code, so a change of either changes both.
+// address, the challenge of /mcp, the limits on guessing, and the lifetimes
+// and forms of the person's reset link, e-mail code and recovery code. This
+// test reads those places of the text and holds them to the code, so a
+// change of either changes both.
 
 import { readFileSync } from "node:fs";
+import { Verification } from "@nortfox/contract";
 import { describe, expect, it } from "vitest";
+import { TOKEN_LETTERS } from "../auth/tokens.ts";
+import { EMAIL_CODE_MINUTES, RESET_LINK_MINUTES, RESET_PAGE, RESET_PASSWORD } from "../mail/texts.ts";
+import { PASSWORD_CAP, PASSWORD_FREE_FAILURES, PASSWORD_MAX_DELAY_SECONDS, PASSWORD_WINDOW_MS, TOTP_CAP, TOTP_LOCK_MS, TOTP_WINDOW_MS } from "../modules/auth/limits.ts";
 import { WELL_KNOWN } from "../modules/oauth/metadata.ts";
 import { LIFETIMES } from "../modules/oauth/protocol.ts";
+import { RECOVERY_CODE_BYTES, newRecoveryCode } from "../modules/users/recovery.ts";
 import { mcpChallenge } from "./mcp.ts";
 import { REQUEST_LIMIT } from "./rate-limit.ts";
 import { PINNED_V1_ROUTES } from "./route-guard.ts";
@@ -74,6 +81,86 @@ describe("docs/api.md's limit of each address", () => {
     expect(lineStarting(section("## Signing in"), "- Each address gets")).toContain(
       `- Each address gets ${String(REQUEST_LIMIT.capacity)} requests at once, and ${refill} each second,`,
     );
+  });
+});
+
+/** A span of time as docs/api.md writes it: an hour, or whole minutes. */
+function span(ms: number): string {
+  const minutes = ms / 60_000;
+  return minutes === 60 ? "an hour" : `${String(minutes)} minutes`;
+}
+
+/** A small count as docs/api.md writes it at the start of a sentence. */
+function countWord(count: number): string {
+  const words = ["None", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
+  return words[count] ?? String(count);
+}
+
+/** The password step's delays as docs/api.md writes them. */
+const DELAYS = `2^(n-${String(PASSWORD_FREE_FAILURES)}) seconds, at most ${String(PASSWORD_MAX_DELAY_SECONDS)}`;
+
+describe("docs/api.md's limits on guessing", () => {
+  const limits = section("## Signing in");
+
+  it("gives the password step's window, delays and cap for each identifier form", () => {
+    const line = lineStarting(limits, "- The failures of the password step count per identifier,");
+    expect(line).toContain(`, for ${span(PASSWORD_WINDOW_MS)} from the first:`);
+    expect(line).toContain(`waits ${DELAYS},`);
+    expect(line).toContain(`At ${String(PASSWORD_CAP)} failures the identifier is locked`);
+  });
+
+  it("gives the cap of an identity across its two identifier forms", () => {
+    expect(lineStarting(limits, "- Beside them, an identity's failures")).toContain(`for ${span(PASSWORD_WINDOW_MS)} from the first, in a cap of ${String(PASSWORD_CAP)}.`);
+  });
+
+  it("gives the TOTP step's cap, window and lock", () => {
+    expect(lineStarting(limits, "- A challenge takes five codes")).toContain(
+      `${countWord(TOTP_CAP)} wrong codes of one identity in ${span(TOTP_WINDOW_MS)} lock its TOTP step for ${span(TOTP_LOCK_MS)} from the tenth`,
+    );
+  });
+
+  it("gives the verification's delays and cap, in the list and with the person's own login data", () => {
+    expect(lineStarting(limits, "- The verifications of a change of login data count")).toContain(
+      `waits ${DELAYS}, and at ${String(PASSWORD_CAP)} failures in ${span(PASSWORD_WINDOW_MS)} every verification is locked`,
+    );
+    expect(lineStarting(section("## The person's own login data"), "**The verification.**")).toContain(
+      `after ${String(PASSWORD_FREE_FAILURES)} wrong ones in ${span(PASSWORD_WINDOW_MS)} each next one waits, and ${String(PASSWORD_CAP)} stop every verification until the hour has passed`,
+    );
+  });
+
+  it("gives the verification's numbers in the contract's description too", () => {
+    expect(Verification.meta()?.description).toContain(
+      `after ${String(PASSWORD_FREE_FAILURES)} wrong ones in ${span(PASSWORD_WINDOW_MS)} each next one waits, and ${String(PASSWORD_CAP)} stop them until the hour has passed`,
+    );
+  });
+
+  it("gives the recovery code's cap", () => {
+    expect(lineStarting(limits, "- A recovery code's use counts")).toContain(`the cap of ${String(PASSWORD_CAP)} in ${span(PASSWORD_WINDOW_MS)}`);
+  });
+});
+
+describe("docs/api.md's reset link, e-mail code and recovery code", () => {
+  it("gives the reset link's token, lifetime, page and button", () => {
+    const line = lineStarting(section("## Signing in"), "**A forgotten password**");
+    expect(line).toContain(`The link's token (\`nf${TOKEN_LETTERS.reset}_\`) works once, for ${String(RESET_LINK_MINUTES)} minutes;`);
+    expect(line).toContain(`past its ${String(RESET_LINK_MINUTES)} minutes`);
+    expect(line).toContain(`the web app's page \`${RESET_PAGE}<token>\`, "${RESET_PASSWORD}"`);
+  });
+
+  it("gives the lifetime of a new personal e-mail address's code", () => {
+    const line = lineStarting(section("## The person's own login data"), "**A new personal e-mail address**");
+    expect(line).toContain(`${String(EMAIL_CODE_MINUTES)} minutes after it was sent`);
+    expect(line).toContain(`one past its ${String(EMAIL_CODE_MINUTES)} minutes`);
+  });
+
+  it("gives the recovery code's bits and form, and the lifetime of the code that a new address waits for", () => {
+    const line = lineStarting(section("## The person's own login data"), "**The recovery code**");
+    const shown = newRecoveryCode();
+    const characters = shown.replaceAll("-", "").length;
+    expect(line).toContain(
+      `${String(RECOVERY_CODE_BYTES * 8)} random bits, as ${String(characters)} characters of base32 in groups of four, \`${shown.replaceAll(/[A-Z2-7]/g, "X")}\``,
+    );
+    expect(line).toContain(`sends a code of six digits to the new address, for ${String(EMAIL_CODE_MINUTES)} minutes,`);
   });
 });
 

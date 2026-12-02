@@ -49,8 +49,11 @@ export const TEST_PUBLIC_ORIGIN = "https://nortfox.example";
 /** A fixed key for the cursors of the test app. */
 export const CURSOR_KEY = new Uint8Array(32).fill(7);
 
-/** The test app's install secret: key id 9, and made-up bytes that no install holds. */
-export const TEST_INSTALL_KEY = new InstallKey(9, Buffer.from("the made-up install secret of the test app, which no install holds", "utf8"));
+/** The made-up bytes of the test app's install secret, which no install holds. */
+export const TEST_INSTALL_SECRET = Buffer.from("the made-up install secret of the test app, which no install holds", "utf8");
+
+/** The test app's install secret: key id 9, and its made-up bytes. */
+export const TEST_INSTALL_KEY = new InstallKey(9, TEST_INSTALL_SECRET);
 
 /** The key of the test app's request fingerprints, from its install secret. */
 export const FINGERPRINT_KEY = TEST_INSTALL_KEY.key("idempotency-fingerprint v1");
