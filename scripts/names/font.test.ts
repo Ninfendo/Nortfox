@@ -77,6 +77,20 @@ describe("a pinned font", () => {
     expect(check(sfnt([extra]))).toEqual([at("table 1")]);
   });
 
+  it("reads a record of the ISO platform as UTF-16BE in its encoding 1, else as Latin-1", () => {
+    const iso = (encoding: number, bytes: Uint8Array): NameRecord => ({ platform: 2, encoding, language: 0, nameId: 1, bytes });
+    expect(check(sfnt([names(iso(1, utf16be("Zarquon")))]))).toEqual([at("name record 1")]);
+    expect(check(sfnt([names(iso(0, Buffer.from("Zarquon", "latin1")))]))).toEqual([at("name record 1")]);
+  });
+
+  it("reads tables that share bytes", () => {
+    // A third table that points into the first, which starts after the header and three records.
+    const tables = [...CLEAN, { tag: "zzzz", data: noise(8) }];
+    const shared = sfnt(tables, { record: (index, offset, length) => (index === 2 ? [12 + 16 * 3, 4] : [offset, length]) });
+    expect(check(shared)).toEqual([]);
+    expect(check(sfnt(tables, { record: (index, offset, length) => (index === 2 ? [12 + 16 * 3, 0] : [offset, length]) }))).toEqual([]);
+  });
+
   it("reads a record of an unknown platform both as UTF-16BE and as Latin-1", () => {
     const record = (bytes: Uint8Array): NameRecord => ({ platform: 7, encoding: 0, language: 0, nameId: 1, bytes });
     expect(check(sfnt([names(record(utf16be("Zarquon")))]))).toEqual([at("name record 1")]);
@@ -174,6 +188,7 @@ describe("a pinned font that the check cannot read", () => {
     unreadable(sfnt(CLEAN, { record: (index, offset, length) => [offset, index === 1 ? length + 400 : length] }), why);
     unreadable(sfnt(CLEAN, { record: (index, offset, length) => [index === 0 ? 0xfffffff0 : offset, length] }), why);
     unreadable(sfnt(CLEAN).subarray(0, 20), why);
+    unreadable(Buffer.from("OTTO\x00\x01", "latin1"), why, "fonts/T.otf");
   });
 
   it("refuses two tables with the same tag", () => {
@@ -188,6 +203,9 @@ describe("a pinned font that the check cannot read", () => {
     unreadable(table(new Uint8Array([0, 0, 0])), outside);
     unreadable(table(Uint8Array.from([0, 0, 0, 40, 0, 6])), outside);
     unreadable(table(Uint8Array.from([0, 1, 0, 0, 0, 6])), outside);
+    // Format 1: more language tags than the table holds, and a tag whose string lies past its end.
+    unreadable(table(Uint8Array.from([0, 1, 0, 0, 0, 8, 0, 5])), outside);
+    unreadable(table(Uint8Array.from([0, 1, 0, 0, 0, 12, 0, 1, 0, 40, 0, 0])), outside);
     unreadable(table(Uint8Array.from([0, 2, 0, 0, 0, 6])), "a name table of a format the check does not know");
   });
 
@@ -230,6 +248,21 @@ describe("a pinned font that the check cannot read", () => {
     const long = Buffer.from(woff2(CLEAN));
     long.writeUInt16BE(400, 12);
     unreadable(long, "a WOFF2 table directory that does not read", WOFF2);
+  });
+
+  it.each([
+    ["no entry at all", []],
+    ["a tag cut short", [0x3f, 0x7a, 0x7a]],
+    ["a length of more than five bytes", [0x00, 0x81, 0x81, 0x81, 0x81, 0x81]],
+    ["a length of more than 32 bits", [0x00, 0x90, 0x80, 0x80, 0x80, 0x00]],
+  ])("refuses a WOFF2 table directory with %s", (_case, entry) => {
+    // A header that says one table, and the file's own length, then the entry.
+    const header = Buffer.alloc(48);
+    header.write("wOF2", 0, "latin1");
+    header.writeUInt32BE(0x00010000, 4);
+    header.writeUInt32BE(48 + entry.length, 8);
+    header.writeUInt16BE(1, 12);
+    unreadable(Buffer.concat([header, Buffer.from(entry)]), "a WOFF2 table directory that does not read", WOFF2);
   });
 
   it("refuses WOFF2 metadata that does not decode", () => {
