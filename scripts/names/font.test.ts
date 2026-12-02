@@ -151,10 +151,17 @@ describe("a pinned font that the check cannot read", () => {
   const unreadable = (bytes: Uint8Array, why: string, path = TTF): void => {
     expect(check(bytes, path)).toEqual([{ place: `${path} (${why})`, reason: "font" }]);
   };
-  const refused = (tag: string): string => `a table that can hold pictures or compressed data, ${tag}`;
+  const refused = (tag: string): string => `a table of colour or bitmap glyphs, ${tag}`;
+  /** The tables that the plan refuses, written out here so that a tag dropped from the code fails its own case. */
+  const REFUSED = ["SVG ", "sbix", "CBDT", "CBLC", "EBDT", "EBLC"];
 
-  it.each([...REFUSED_TABLES])("refuses a font with a %j table", (tag) => {
+  it.each(REFUSED)("refuses a font with a %j table, as a TrueType file and inside a WOFF2", (tag) => {
     unreadable(withTable({ tag, data: noise(12) }), refused(tag.trim()));
+    unreadable(woff2([...CLEAN, { tag, data: noise(12) }]), refused(tag.trim()), WOFF2);
+  });
+
+  it("refuses those six tables, and no other by its tag", () => {
+    expect(new Set(REFUSED_TABLES)).toEqual(new Set(REFUSED));
   });
 
   it("refuses an SVG table, so a word in a gzipped SVG document cannot pass", () => {

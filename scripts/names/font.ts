@@ -13,12 +13,17 @@
 //   they read the printable runs of bytes elsewhere (scan.ts).
 //
 // It refuses a file it cannot read whole: a font collection, a table that
-// points outside the file, a broken WOFF2, and a font with a table that can
-// hold pictures or compressed data (SVG documents, which may be gzipped, and
-// PNG or other bitmap glyphs), where a name could hide from both readings.
-// Glyph outlines are read as bytes, as any table is: a name drawn as a glyph
-// is not text, and the pin by SHA-256 of a reviewed upstream file is what
-// stands behind that.
+// points outside the file, a broken WOFF2, and a font with one of the six
+// tables of colour or bitmap glyphs, SVG, sbix, CBDT, CBLC, EBDT and EBLC
+// (REFUSED_TABLES), whose SVG documents may be gzipped and whose PNG, JPEG or
+// TIFF glyphs are compressed, so a name could hide there from both readings.
+//
+// It refuses no other table by its tag. Every other table, a private one too,
+// and a WOFF2's private data, is read only for its runs of text, so data
+// compressed inside one, such as a Graphite Glat table may hold, would pass
+// unread. So would a name drawn as a glyph, since glyph outlines are read as
+// bytes, as any table is. The pin by SHA-256 of a reviewed upstream file is
+// what stands behind both.
 
 import { brotliDecompressSync } from "node:zlib";
 
@@ -32,7 +37,10 @@ export type FontReading =
   | { readonly readable: true; readonly strings: readonly FontText[]; readonly runs: readonly FontText[] }
   | { readonly readable: false; readonly why: string };
 
-/** Tables that can hold pictures or compressed data: SVG documents, and PNG, JPEG, TIFF or bitmap glyphs. */
+/**
+ * The tables of colour or bitmap glyphs, which the reader refuses: SVG
+ * documents, PNG, JPEG, TIFF and bitmap glyphs, and the tables that place them.
+ */
 export const REFUSED_TABLES: ReadonlySet<string> = new Set(["SVG ", "sbix", "CBDT", "CBLC", "EBDT", "EBLC"]);
 
 const COLLECTION = "a font collection";
@@ -46,7 +54,7 @@ const DIRECTORY = "a WOFF2 table directory that does not read";
 const BROTLI = "a WOFF2 stream that does not decode";
 const SIZES = "WOFF2 tables that do not add up to its stream";
 const METADATA = "WOFF2 metadata that does not decode";
-const refused = (tag: string): string => `a table that can hold pictures or compressed data, ${tag.trim()}`;
+const refused = (tag: string): string => `a table of colour or bitmap glyphs, ${tag.trim()}`;
 
 /** The most that a WOFF2's tables, or its metadata, may decode to. Each pinned file decodes to under 2 MB. */
 const MAX_DECODED = 64 * 1024 * 1024;
