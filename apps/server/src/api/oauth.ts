@@ -14,17 +14,18 @@
 //    in a browser can use them. No route reads a cookie but the
 //    authorization step's own operations, which are registry operations.
 // 2. the limit of the request's address (rate-limit.ts).
-// 3. for a POST, the body limit of /v1: 1 MiB.
+// 3. for a POST, the body limit of /v1: 1 MiB (limitBody).
 // 4. the endpoint: the authorization endpoint reads the query; the token and
 //    revocation endpoints a form, application/x-www-form-urlencoded in
 //    UTF-8 (otherwise invalid_request); the registration endpoint JSON
-//    (otherwise invalid_client_metadata).
+//    (otherwise invalid_client_metadata). A body that ends early, as when
+//    its client closes the connection before the body's end, is neither: it
+//    is the client's failure, not the server's, so nothing is reported.
 //
 // Each path answers a CORS preflight with 204, and any other method with
 // 405 and Allow.
 
 import type { Hono, MiddlewareHandler } from "hono";
-import { bodyLimit } from "hono/body-limit";
 import { setCookieHeader } from "../auth/cookies.ts";
 import type { Database } from "../db/database.ts";
 import { authorize } from "../modules/oauth/authorize.ts";
@@ -33,9 +34,9 @@ import { Params, oauthError, type OAuthAnswer } from "../modules/oauth/protocol.
 import { notClientMetadata, registerClient } from "../modules/oauth/register.ts";
 import { revoke } from "../modules/oauth/revoke.ts";
 import { token } from "../modules/oauth/token.ts";
-import { methodNotAllowed, payloadTooLarge, problemResponse } from "./problem.ts";
+import { methodNotAllowed, problemResponse } from "./problem.ts";
 import { clientAddress, limitRequests, type AddressLimit } from "./rate-limit.ts";
-import { BODY_LIMIT, readBody, type V1Env } from "./v1.ts";
+import { limitBody, readBody, type V1Env } from "./v1.ts";
 
 /** What the OAuth routes need. */
 export interface OAuthDeps {
@@ -55,14 +56,13 @@ const FORM_MEDIA_TYPE = /^application\/x-www-form-urlencoded[ \t]*(;|$)/i;
 
 const UTF8 = new TextDecoder("utf-8", { fatal: true });
 
-/** A request's form, or undefined when its body is not one in UTF-8. */
+/** A request's form, or undefined when its body is not one in UTF-8, as one whose read fails, such as one that ends early. */
 async function readForm(request: Request): Promise<Params | undefined> {
   if (!FORM_MEDIA_TYPE.test(request.headers.get("content-type") ?? "")) {
     return undefined;
   }
-  const bytes = await request.arrayBuffer();
   try {
-    return new Params(new URLSearchParams(UTF8.decode(bytes)));
+    return new Params(new URLSearchParams(UTF8.decode(await request.arrayBuffer())));
   } catch {
     return undefined;
   }
@@ -105,9 +105,6 @@ function preflight(method: string): () => Response {
 function otherMethod(allow: readonly string[]): () => Response {
   return () => problemResponse(methodNotAllowed(allow));
 }
-
-/** The step of a POST's chain that refuses a body over 1 MiB. */
-const limitBody = bodyLimit({ maxSize: BODY_LIMIT, onError: () => problemResponse(payloadTooLarge()) });
 
 /** Mounts the metadata documents and the OAuth endpoints. */
 export function mountOAuth(app: Hono<V1Env>, deps: OAuthDeps): void {

@@ -21,7 +21,7 @@
 // 3. the body limit, for an operation that takes a body: a body over 1 MiB
 //    gets 413. A Content-Length over the limit is refused before a byte is
 //    read; a body without one is counted as it comes, and refused once it
-//    passes the limit.
+//    passes the limit (limitBody).
 // 4. serve: the body reader, the path parameters, the query reader and the
 //    idempotency key, then the runner, then the writer.
 //
@@ -38,8 +38,11 @@
 // the answer is built (after-answer.ts).
 //
 // The body reader takes application/json only, with any parameters (415
-// otherwise), and JSON in UTF-8 (400 malformed-json otherwise). It gives the
-// runner the parsed value, so a body that is not an object is a field
+// otherwise), and JSON in UTF-8 (400 malformed-json otherwise). A body that
+// ends early, as when its client closes the connection before the body's
+// end, is not JSON either: that is the client's failure, not the server's,
+// so nothing is reported, and the client that left reads no answer. It gives
+// the runner the parsed value, so a body that is not an object is a field
 // problem at the root pointer. Slice 2e's compatible surface brings a reader
 // of its own, which takes each amount from its own text.
 //
@@ -175,14 +178,13 @@ export function parseJsonBytes(bytes: ArrayBuffer | Uint8Array): unknown {
   return JSON.parse(UTF8.decode(bytes)) as unknown;
 }
 
-/** Reads a request's body as JSON: application/json in UTF-8, and nothing else. */
+/** Reads a request's body as JSON: application/json in UTF-8, and nothing else. A body whose read fails, as one that ends early, is not JSON. */
 export async function readBody(request: Request): Promise<BodyRead> {
   if (!JSON_MEDIA_TYPE.test(request.headers.get("content-type") ?? "")) {
     return { ok: false, answer: unsupportedMediaType() };
   }
-  const bytes = await request.arrayBuffer();
   try {
-    return { ok: true, value: parseJsonBytes(bytes) };
+    return { ok: true, value: parseJsonBytes(await request.arrayBuffer()) };
   } catch {
     return { ok: false, answer: malformedJson() };
   }
@@ -330,8 +332,37 @@ function serve(handler: Handler, fields: QueryFields, deps: V1Deps): RouteHandle
 /** The methods in the order Allow names them. Hono answers HEAD from a GET route. */
 const METHOD_ORDER = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"];
 
-/** The chain's step between authorize and serve for an operation that takes a body: 413 for a body over the limit. */
-const limitBody = bodyLimit({ maxSize: BODY_LIMIT, onError: () => problemResponse(payloadTooLarge()) });
+/** Hono's body limit: 413 for a body over the limit. */
+const limitBodySize = bodyLimit({ maxSize: BODY_LIMIT, onError: () => problemResponse(payloadTooLarge()) });
+
+/**
+ * The chain's step before a route reads a body, between authorize and serve
+ * for an operation that takes one, and on the OAuth endpoints that take one
+ * (oauth.ts): 413 for a body over the limit. It reads a body without a
+ * Content-Length whole, as it comes. When that read fails, as when the
+ * client closes its connection before the body's end, the next step gets a
+ * body whose read fails the same way, and its reader refuses it as a body
+ * that is not what it takes: the client's failure, not the server's, so
+ * nothing is reported. Hono answers a failure of a later step at that step,
+ * so the one failure that reaches this step is its own read's.
+ */
+export const limitBody: MiddlewareHandler<V1Env> = async (c, next) => {
+  try {
+    return await limitBodySize(c, next);
+  } catch (error) {
+    c.req.raw = new Request(c.req.raw, { body: failingBody(error), duplex: "half" });
+    return next();
+  }
+};
+
+/** A body whose read fails with `error`. */
+function failingBody(error: unknown): ReadableStream<Uint8Array> {
+  return new ReadableStream({
+    start(controller) {
+      controller.error(error);
+    },
+  });
+}
 
 /**
  * A path's place among the paths: each segment a 0 when it is fixed and a 1

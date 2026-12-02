@@ -25,7 +25,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { Client, QueryResult, QueryResultRow } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { appPool, gate, type AppPool, type Gate, type ProblemBody } from "../../../test/api.ts";
+import { appPool, appPoolHolding, gate, untilAtGate, type AppPool, type Gate, type ProblemBody } from "../../../test/api.ts";
 import { CHECK_VIOLATION, begin, expectError, freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { aCompany, addMembership, asMember, type Company } from "../../../test/memberships.ts";
 import {
@@ -104,10 +104,10 @@ describe("idle logout", () => {
     await db.close();
   });
 
-  /** A member of the company with `idle` minutes, signed in, whose session works in the company. */
-  async function memberInCompany(idle: number): Promise<{ person: TestIdentity; session: string; membership: string }> {
+  /** A member of the company with `idle` minutes, and `adminLevel` when given, signed in, whose session works in the company. */
+  async function memberInCompany(idle: number, adminLevel?: "admin"): Promise<{ person: TestIdentity; session: string; membership: string }> {
     const person = await addSignInIdentity(owner);
-    const membership = await addMembership(app, owner, company, { user: person.id, idle });
+    const membership = await addMembership(app, owner, company, { user: person.id, idle, ...(adminLevel === undefined ? {} : { adminLevel }) });
     const { session } = await signIn(server, person);
     expect((await chooseCompany(server, session, company.id)).status).toBe(200);
     return { person, session, membership };
@@ -484,6 +484,38 @@ describe("idle logout", () => {
     expect((await getAs(server, session, "/v1/company")).status).toBe(200);
     expect(await endOf(session)).toEqual({ ended_at: null, end_reason: null });
   });
+
+  it.each([
+    { operation: "updateMyMembership", path: (): string => `/v1/me/companies/${company.id}` },
+    { operation: "updateUser", path: (membership: string): string => `/v1/users/${membership}` },
+  ])(
+    "keeps a raise by $operation of the session's own idle time when another request of it notes the session under the old one after the raise's time, before the raise's own note",
+    async ({ path }) => {
+      const { session, membership } = await memberInCompany(15, "admin");
+      server.clock.advance(2 * MINUTE);
+      // A request of the session notes it now, so the raise's own lookup notes nothing.
+      expect((await getAs(server, session, "/v1/company")).status).toBe(200);
+      // The session's own request raises the idle time to 480 minutes, reads its time, and waits before it notes the session.
+      const held = appPoolHolding(db, 2, /access\.touch_session/);
+      try {
+        const raising = writeAs(signInApp(held.database, { clock: server.clock }), session, "PATCH", path(membership), { idleTimeout: 480 });
+        await untilAtGate(held.gate, raising);
+        // Two minutes on, a poll of the session reads the old 15 minutes, notes the session under them, and commits.
+        server.clock.advance(2 * MINUTE);
+        expect((await getAs(server, session, "/v1/company")).status).toBe(200);
+        expect(await idleOf(session)).toBe(15);
+        held.gate.open();
+        expect(await jsonOf<{ idleTimeout: number }>(await raising)).toMatchObject({ idleTimeout: 480 });
+      } finally {
+        await held.pool.end();
+      }
+      expect(await idleOf(session)).toBe(480);
+      // 20 minutes without a request: inside the 480.
+      server.clock.advance(20 * MINUTE);
+      expect((await getAs(server, session, "/v1/company")).status).toBe(200);
+      expect(await endOf(session)).toEqual({ ended_at: null, end_reason: null });
+    },
+  );
 
   describe("a session that chooses another company while another request of it runs", () => {
     /** A member of the company and of Beta, with their idle times, signed in, whose session works in `start`. */

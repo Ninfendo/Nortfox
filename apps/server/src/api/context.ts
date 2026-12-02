@@ -43,6 +43,8 @@ export type SecondStep = "totp" | "known-device";
 export interface SessionCredential {
   readonly kind: "session";
   readonly sessionId: string;
+  /** The hash of the session's token, by which the server finds and locks its row: never the token itself. */
+  readonly tokenHash: Buffer;
   readonly method: SignInMethod;
   /** The second step of its sign-in, for a sign-in with a password. */
   readonly secondStep?: SecondStep;

@@ -5,7 +5,7 @@
 
 The API and MCP spine: every operation comes from one registry, and works by REST under `/v1`, through the generated client and as an MCP tool at `/mcp`. `docs/api.md` gives the rules.
 
-- `getCompany` reads the company the request works in: its id, name, organisation number and database number. It needs the permission `company:read`. Login comes later, so until then the server knows no actor and answers 401 to every operation that reads or writes data. `GET /v1/health` and `/openapi.json` stay open.
+- `getCompany` reads the company the request works in: its id, name, organisation number and database number. It needs the permission `company:read`. An operation that needs an actor answers 401 to a request with none. `GET /v1/health` and `/openapi.json` stay open.
 - Every error on `/v1` is problem details (RFC 9457), with a stable `code` and a JSON Pointer to each field that is wrong. An unknown query parameter or body field is refused, and so is a JSON number for an amount: money travels as a decimal string with its currency code.
 - A write takes an `Idempotency-Key`. The same key and request give the first answer again, and nothing is written twice.
 - A list pages with `limit` and an opaque `cursor`, and gives the total.
