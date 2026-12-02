@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { describe, expect, it } from "vitest";
+import { nameTable, pinLine, sfnt, windowsName, woff2 } from "../testing/fonts.ts";
 import { FAKE_WORDS } from "../testing/repo.ts";
+import { report } from "./check.ts";
+import { parseFontPins } from "./font-files.ts";
 import { fold } from "./fold.ts";
 import {
   fileTexts,
@@ -479,5 +482,64 @@ describe("gitForWindowsName", () => {
     ["U+FFFD itself", [0xef, 0xbf, 0xbd, 0x41], "�A"],
   ])("reads %s", (_what, bytes, name) => {
     expect(gitForWindowsName(Uint8Array.from(bytes))).toBe(name);
+  });
+});
+
+describe("a font file", () => {
+  const font = sfnt([{ tag: "name", data: nameTable([windowsName(1, "Testsans")]) }]);
+  const other = sfnt([{ tag: "name", data: nameTable([windowsName(1, "Othersans")]) }]);
+  const pins = parseFontPins([pinLine("fonts/a.ttf", font), pinLine("fonts/b.otf", font, "awaited"), pinLine("fonts/c.woff2", woff2([]))].join("\n")).pins;
+  const fontFile = (path: string, bytes: Uint8Array): FileToCheck => ({ path, alias: "changed file 2", bytes, honouredFolder: undefined });
+
+  it("is read only when its path, size and SHA-256 are on the pinned list, in either state", () => {
+    expect(scanFile(fontFile("fonts/a.ttf", font), words, pins)).toEqual([]);
+    expect(scanFile(fontFile("fonts/b.otf", font), words, pins)).toEqual([]);
+    expect(scanFile(fontFile("fonts/c.woff2", woff2([])), words, pins)).toEqual([]);
+  });
+
+  it("is refused when the list does not hold it: no list, another path, another hash", () => {
+    expect(scanFile(fontFile("fonts/a.ttf", font), words)).toEqual([{ place: "fonts/a.ttf", reason: "unpinned" }]);
+    expect(scanFile(fontFile("fonts/A.ttf", font), words, pins)).toEqual([{ place: "fonts/A.ttf", reason: "unpinned" }]);
+    expect(scanFile(fontFile("fonts/a.ttf", other), words, pins)).toEqual([{ place: "fonts/a.ttf", reason: "unpinned" }]);
+    expect(scanFile(fontFile("fonts/zarquon.woff2", woff2([])), words, pins)).toEqual([
+      { place: "changed file 2 (its path)", reason: "name" },
+      { place: "changed file 2", reason: "unpinned" },
+    ]);
+  });
+
+  it("is refused by its extension even when its bytes are text", () => {
+    expect(scanFile(fontFile("fonts/d.ttf", Buffer.from("plain text")), words, pins)).toEqual([{ place: "fonts/d.ttf", reason: "unpinned" }]);
+  });
+
+  it("stays refused as a woff, eot or ttc file, whatever its bytes", () => {
+    for (const path of ["fonts/a.woff", "fonts/a.eot", "fonts/a.ttc", "fonts/a.otc"]) {
+      expect(scanFile(fontFile(path, font), words, pins)).toEqual([{ place: path, reason: "binary" }]);
+      expect(scanFile(fontFile(path, Buffer.from("plain text")), words, pins)).toEqual([{ place: path, reason: "binary" }]);
+    }
+  });
+
+  it("is a binary file by its first bytes under any other name", () => {
+    expect(isBinary(Buffer.from("ttcf, a font collection", "latin1"), "fonts/a")).toBe(true);
+    expect(scanFile(fontFile("fonts/a.dat", font), words, pins)).toEqual([{ place: "fonts/a.dat", reason: "binary" }]);
+  });
+
+  it("is reported with what to do", () => {
+    expect(
+      report(
+        [
+          { place: "fonts/a.ttf", reason: "unpinned" },
+          { place: "fonts/b.ttf (a font collection)", reason: "font" },
+          { place: "scripts/names/font-files.txt:4", reason: "gone" },
+          { place: "scripts/names/font-files.txt:5", reason: "arrived" },
+        ],
+        { files: 2, fields: 0 },
+      ),
+    ).toEqual([
+      "names: fonts/a.ttf is a font file that scripts/names/font-files.txt does not pin by its path, size and SHA-256. The list is read from main, so a new font file needs a PR to the list first.",
+      "names: fonts/b.ttf (a font collection) is a font file the names check cannot read.",
+      "names: scripts/names/font-files.txt:4 pins a font file as present that is not in the repository.",
+      "names: scripts/names/font-files.txt:5 marks a font file as awaited that is in the repository. Mark it present.",
+      "names: checked 2 files and 0 texts; 4 to fix. The check never shows what it found. Reword the text at each place.",
+    ]);
   });
 });
