@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { startFakeGitHub, type FakeAnswer, type FakeGitHub, type Routes } from "../testing/fake-github.ts";
+import { nameTable, pinLine, sfnt, windowsName } from "../testing/fonts.ts";
 import { createTestRepo, FAKE_LIST, FAKE_WORDS, type TestRepo } from "../testing/repo.ts";
 import { DEPENDABOT, DEPENDABOT_RUN, main, WAITING, type Io } from "./cli.ts";
 
@@ -234,6 +235,76 @@ describe("the marker", () => {
     const result = await run(["--all"], { cwd: r.dir });
     expect(result.code).toBe(1);
     expect(result.err[0]).toContain("outside the marker allowlist");
+  });
+});
+
+describe("the pinned font files", () => {
+  const LIST = "scripts/names/font-files.txt";
+  const font = sfnt([{ tag: "name", data: nameTable([windowsName(1, "Testsans")]) }]);
+  const named = sfnt([{ tag: "name", data: nameTable([windowsName(0, "(c) the Zarquon project")]) }]);
+
+  it("reads a font file that the list pins, and refuses one it does not", async () => {
+    const r = repo();
+    r.write(LIST, `# The pinned font files\n${pinLine("fonts/a.ttf", font)}\n${pinLine("fonts/b.ttf", named)}\n`);
+    r.write("fonts/a.ttf", font);
+    r.write("fonts/b.ttf", named);
+    r.write("fonts/c.ttf", font);
+    r.commitAll("Add the fonts");
+    const result = await run(["--all"], { cwd: r.dir });
+    expect(result.err).toEqual([
+      "names: fonts/b.ttf (name record 1) holds a protected name.",
+      "names: fonts/c.ttf is a font file that scripts/names/font-files.txt does not pin by its path, size and SHA-256. The list is read from main, so a new font file needs a PR to the list first.",
+      "names: checked 4 files and 3 texts; 2 to fix. The check never shows what it found. Reword the text at each place.",
+    ]);
+    expectNoWord(result.err);
+  });
+
+  it("passes an awaited entry whose file is not there yet, and a present one whose file is", async () => {
+    const r = repo();
+    r.write(LIST, `${pinLine("fonts/a.ttf", font)}\n${pinLine("fonts/later.ttf", font, "awaited")}\n`);
+    r.write("fonts/a.ttf", font);
+    r.commitAll("Add a font");
+    expect(await run(["--all"], { cwd: r.dir })).toMatchObject({ code: 0, err: [] });
+  });
+
+  it("fails on a present entry whose file is gone, and on an awaited entry whose file has come, so the list never goes stale", async () => {
+    const r = repo();
+    r.write(LIST, `${pinLine("fonts/gone.ttf", font)}\n${pinLine("fonts/came.ttf", font, "awaited")}\n`);
+    r.write("fonts/came.ttf", font);
+    r.commitAll("Change the fonts");
+    const result = await run(["--all"], { cwd: r.dir });
+    expect(result.err).toEqual([
+      "names: scripts/names/font-files.txt:1 pins a font file as present that is not in the repository.",
+      "names: scripts/names/font-files.txt:2 marks a font file as awaited that is in the repository. Mark it present.",
+      "names: checked 2 files and 3 texts; 2 to fix. The check never shows what it found. Reword the text at each place.",
+    ]);
+  });
+
+  it("checks only the staged files against the list, and not whether the list is stale", async () => {
+    const r = repo();
+    r.write(LIST, `${pinLine("fonts/gone.ttf", font)}\n`);
+    r.write("README.md", "Fonts.\n");
+    r.commitAll("Start");
+    r.write("fonts/c.ttf", font);
+    r.git("add", "fonts/c.ttf");
+    const result = await run(["--staged"], { cwd: r.dir });
+    expect(result.err[0]).toBe(
+      "names: fonts/c.ttf is a font file that scripts/names/font-files.txt does not pin by its path, size and SHA-256. The list is read from main, so a new font file needs a PR to the list first.",
+    );
+    expect(result.err).toHaveLength(2);
+  });
+
+  it("fails on a list with problems, and names only the lines", async () => {
+    const r = repo();
+    r.write(LIST, `${pinLine("fonts/a.ttf", font)}
+broken line
+`);
+    r.commitAll("Start");
+    const result = await run(["--all"], { cwd: r.dir });
+    expect(result.code).toBe(1);
+    expect(result.err).toEqual([
+      'names: could not read what to check: scripts/names/font-files.txt:2 is not "<state> <path> <bytes> <sha256> <upstream commit> <source address>".',
+    ]);
   });
 });
 
@@ -812,6 +883,31 @@ describe("--pr", () => {
         "names: checked 2 files and 9 texts; 4 to fix. For a PR from outside the owner's account the check does not say where. The owner finds the places with the list.",
       ],
     });
+  });
+
+  it("reads a font file only when the list of main's checkout pins it, never the list of the PR", async () => {
+    const font = sfnt([{ tag: "name", data: nameTable([windowsName(1, "Testsans")]) }]);
+    const other = sfnt([{ tag: "name", data: nameTable([windowsName(1, "Othersans")]) }]);
+    const pr = pullRequest(
+      (origin) => {
+        origin.write("fonts/a.ttf", font);
+        origin.write("fonts/b.ttf", other);
+        // The PR pins its own font and marks the first one present. Neither counts here.
+        origin.write("scripts/names/font-files.txt", `${pinLine("fonts/a.ttf", font)}\n${pinLine("fonts/b.ttf", other)}\n`);
+        origin.commitAll("Add the fonts");
+      },
+      {
+        base: (origin) => {
+          origin.write("scripts/names/font-files.txt", `${pinLine("fonts/a.ttf", font, "awaited")}\n`);
+        },
+      },
+    );
+    const server = await fakeApi([{ body: prData(pr.head, { title: "Add the fonts", body: null }) }]);
+    const result = await run(["--pr"], { cwd: pr.checkout.dir, env: prEnv(server, pr.head) });
+    expect(result.err).toEqual([
+      "names: fonts/b.ttf is a font file that scripts/names/font-files.txt does not pin by its path, size and SHA-256. The list is read from main, so a new font file needs a PR to the list first.",
+      "names: checked 3 files and 9 texts; 1 to fix. The check never shows what it found. Reword the text at each place.",
+    ]);
   });
 
   it("fails, and passes nothing, in a checkout without the history of the default branch", async () => {

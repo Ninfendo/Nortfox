@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { FONT_FILES, pinProblems } from "./font-files.ts";
 import { honouredFolderOf, judgeMarkers } from "./markers.ts";
 import { pathHasName, pathReadings, scanField, scanFile, type Finding, type PathText } from "./scan.ts";
 import type { Source } from "./sources.ts";
@@ -10,7 +11,11 @@ import type { Source } from "./sources.ts";
  */
 const keyOf = (path: PathText): string => pathReadings(path).join("\0");
 
-/** Checks everything a source gathered. */
+/**
+ * Checks everything a source gathered. A source that holds every tracked
+ * file also has the pinned list checked against it, so the list never goes
+ * stale.
+ */
 export function check(source: Source, words: readonly string[]): Finding[] {
   const aliases = new Map(source.files.map((file) => [keyOf(file), file.alias]));
   const verdict = judgeMarkers(source.markers, source.allowlist, (marker) =>
@@ -19,8 +24,13 @@ export function check(source: Source, words: readonly string[]): Finding[] {
   const findings: Finding[] = [...verdict.findings];
   for (const file of source.files) {
     findings.push(
-      ...scanFile({ ...file, honouredFolder: honouredFolderOf(file.path, verdict.honoured) }, words),
+      ...scanFile({ ...file, honouredFolder: honouredFolderOf(file.path, verdict.honoured) }, words, source.fontPins),
     );
+  }
+  if (source.wholeTree) {
+    for (const { line, problem } of pinProblems(source.fontPins, source.files)) {
+      findings.push({ place: `${FONT_FILES}:${String(line)}`, reason: problem });
+    }
   }
   for (const { field, text, alsoReadAs = [] } of source.fields) {
     // Each place once, however many readings of the field find something there.
@@ -43,6 +53,10 @@ const REASONS: Readonly<Record<Finding["reason"], string>> = {
   binary: "is a binary file of a type the names check cannot read yet",
   lfs: "uses Git LFS, whose files the names check cannot read",
   unreadable: "has contents the names check cannot get, such as a submodule",
+  unpinned: `is a font file that ${FONT_FILES} does not pin by its path, size and SHA-256. The list is read from main, so a new font file needs a PR to the list first`,
+  font: "is a font file the names check cannot read",
+  gone: "pins a font file as present that is not in the repository",
+  arrived: "marks a font file as awaited that is in the repository. Mark it present",
 };
 
 /**

@@ -1,0 +1,55 @@
+# The font files that the names check and the fixture guard read
+# (docs/plan.md, section 6). A ttf, otf or woff2 file is read only when its
+# path, size and SHA-256 are on this list; every other one is refused, and
+# woff, eot and ttc files are refused whatever this list says. The checks read
+# a listed file's name table and the printable and UTF-16 runs of every table
+# (scripts/names/font.ts).
+#
+# On a pull request, the names check reads this list from main, never from the
+# PR. So a font file comes in two PRs: first one that adds only its line here,
+# marked awaited, then, once that one is merged, one that adds the file and
+# marks its line present. The fixture guard reads the list of the checkout it
+# runs in, and fails on a present line whose file is not in the repository and
+# on an awaited line whose file is, so the list never goes stale.
+#
+# One entry per line:
+#   <state> <path> <bytes> <sha256> <upstream commit> <source address>
+# state: present (the file is in the repository) or awaited (a later PR adds it)
+# path: where the file sits in this repository
+# bytes, sha256: the file's size and SHA-256, which the checks compare
+# upstream commit, source address: where the file comes from, byte for byte
+#
+# The six fonts with a reserved font name in their licence come from each
+# project's own repository, byte for byte, as issue #13 asks of such a font
+# (its fonts line, and its done-when line on the fonts' files): the project's
+# WOFF2 file where it publishes one, else its TTF or OTF, as the owner chose
+# on 2026-12-01. Slice 2d's part 3a adds the files, each folder with the
+# project's OFL.txt and a SOURCE.md.
+
+# Raleway 4.020: the project publishes static OTF files only. The four weights
+# from Regular to Bold, upright.
+awaited packages/ui/fonts/raleway/Raleway-v4020-Regular.otf 126700 58215461313848b3967b87662c2beabea249445eb64fcd967e88840f6eaf12bb 6c67ab1f7aa65c442bd2745bb9d4ef1cd7bc01fa https://raw.githubusercontent.com/impallari/Raleway/6c67ab1f7aa65c442bd2745bb9d4ef1cd7bc01fa/fonts/v4020/Raleway-v4020-Regular.otf
+awaited packages/ui/fonts/raleway/Raleway-v4020-Medium.otf 124784 0e012b14bf0aefa335cd9bf740bfdac79cbf008d611b4bbe795cd439e2d67216 6c67ab1f7aa65c442bd2745bb9d4ef1cd7bc01fa https://raw.githubusercontent.com/impallari/Raleway/6c67ab1f7aa65c442bd2745bb9d4ef1cd7bc01fa/fonts/v4020/Raleway-v4020-Medium.otf
+awaited packages/ui/fonts/raleway/Raleway-v4020-SemiBold.otf 133900 e9cda10da4e8310dba5ffe24897e2caf4a72f7a1c9106dc1aac420df24c2910a 6c67ab1f7aa65c442bd2745bb9d4ef1cd7bc01fa https://raw.githubusercontent.com/impallari/Raleway/6c67ab1f7aa65c442bd2745bb9d4ef1cd7bc01fa/fonts/v4020/Raleway-v4020-SemiBold.otf
+awaited packages/ui/fonts/raleway/Raleway-v4020-Bold.otf 135368 aba4cae9651ae6c66fdd4c5ff56d6c7ea4857950265bf680c03e6ce739b5c2f4 6c67ab1f7aa65c442bd2745bb9d4ef1cd7bc01fa https://raw.githubusercontent.com/impallari/Raleway/6c67ab1f7aa65c442bd2745bb9d4ef1cd7bc01fa/fonts/v4020/Raleway-v4020-Bold.otf
+
+# Lora 3.021, the commit of its release tag v3.021: the variable WOFF2, upright.
+awaited packages/ui/fonts/lora/Lora-wght.woff2 84272 e4359fb64060d178a1a2d14e56e6dcba97a79361328e0492b67891e7a454e1e3 0caf2e6389163dd49e5f973d7ed8bf42e60d83a2 https://raw.githubusercontent.com/cyrealtype/Lora-Cyrillic/0caf2e6389163dd49e5f973d7ed8bf42e60d83a2/fonts/webfonts/Lora%5Bwght%5D.woff2
+
+# Merriweather 2.200: the variable WOFF2, upright. The project tags no release
+# of it, so the commit is the head of its default branch, which holds the
+# file as it was last built.
+awaited packages/ui/fonts/merriweather/Merriweather-opsz-wdth-wght.woff2 511044 db6665d01e5ebd93fa3c6eff4ef3c71ed70f29cbd4b5df6136d5bddb3298187e 4481226b336843648b5b2ee64f75737f262ded15 https://raw.githubusercontent.com/SorkinType/Merriweather/4481226b336843648b5b2ee64f75737f262ded15/fonts/webfonts/Merriweather%5Bopsz,wdth,wght%5D.woff2
+
+# Playfair 2.202, as the commit of its latest release tag, 2.203, holds it:
+# the variable WOFF2, upright. The project's repository was named
+# Playfair-Display before.
+awaited packages/ui/fonts/playfair-display/PlayfairRomanVF.woff2 652036 3641862de5d3b79b0313f1a7623875695c57829ad7587b478dbb803b5bc9121c 80a334101928546b04fa9e709ad4b2f11f8a9e10 https://raw.githubusercontent.com/clauseggers/Playfair/80a334101928546b04fa9e709ad4b2f11f8a9e10/fonts/VF-WOFF2/PlayfairRomanVF.woff2
+
+# IBM Plex Sans Var 3.000, the commit of the release tag of its package,
+# @ibm/plex-sans-variable@1.0.0: the variable WOFF2, upright.
+awaited packages/ui/fonts/ibm-plex-sans/IBMPlexSansVar-Roman.woff2 234172 2bca9a6879201c0ced8c83adb1160a19052594b172fbfe1c6337d6ab9cdf9039 2e90fe366fdc27c12682db13e5aa20ded3d90908 https://raw.githubusercontent.com/IBM/plex/2e90fe366fdc27c12682db13e5aa20ded3d90908/packages/plex-sans-variable/fonts/complete/woff2/IBM%20Plex%20Sans%20Var-Roman.woff2
+
+# Source Sans 3.052, the commit of its release tag 3.052R: the variable WOFF2
+# with TrueType outlines, upright.
+awaited packages/ui/fonts/source-sans-3/SourceSans3VF-Upright.ttf.woff2 170188 5f16566f7a40d39b339ad26be151fa5a1ab1f0c2574c7a2e619765584a1acbd8 ed1808970eb3c7301c9a523bee26473ba0bb62fa https://raw.githubusercontent.com/adobe-fonts/source-sans/ed1808970eb3c7301c9a523bee26473ba0bb62fa/WOFF2/VF/SourceSans3VF-Upright.ttf.woff2

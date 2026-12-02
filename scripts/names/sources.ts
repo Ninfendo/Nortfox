@@ -18,6 +18,7 @@ import {
   readObjects,
   treePaths,
 } from "../github/snapshot.ts";
+import { NO_PINS, readFontPins, type FontPins } from "./font-files.ts";
 import { gitBytes, gitTextOrUndefined } from "./git.ts";
 import { ALLOWLIST_FILE, isMarker, parseAllowlist } from "./markers.ts";
 import { gitForWindowsName, pathOf, type PathText } from "./scan.ts";
@@ -53,6 +54,13 @@ export interface Source {
   readonly markers: readonly PathText[];
   /** The marker allowlist, read from the base branch. */
   readonly allowlist: readonly string[];
+  /**
+   * The pinned font files, read from the checkout the check runs in: on a
+   * PR, the default branch's checkout, never the PR (font-files.ts).
+   */
+  readonly fontPins: FontPins;
+  /** True when `files` holds every tracked file, so the pinned list must match them. */
+  readonly wholeTree: boolean;
 }
 
 /** The mode git gives a submodule. */
@@ -145,6 +153,8 @@ export function allSource(cwd: string, base: string): Source {
     fields: lastCommit(cwd),
     markers: markersAmong(paths),
     allowlist: baseAllowlist(cwd, base),
+    fontPins: readFontPins(cwd),
+    wholeTree: true,
   };
 }
 
@@ -199,12 +209,14 @@ export function stagedSource(cwd: string, base: string): Source {
     fields,
     markers: markersAmong(nulSeparated(gitBytes(cwd, ["ls-files", "-z"]))),
     allowlist: baseAllowlist(cwd, base),
+    fontPins: readFontPins(cwd),
+    wholeTree: false,
   };
 }
 
 /** --text: one text, for example a commit message from the commit-msg hook. */
 export function textSource(text: string, label: string): Source {
-  return { files: [], fields: [{ field: label, text }], markers: [], allowlist: [] };
+  return { files: [], fields: [{ field: label, text }], markers: [], allowlist: [], fontPins: NO_PINS, wholeTree: false };
 }
 
 /** What --pr reads from the PR itself, through the API. */
@@ -263,7 +275,7 @@ function squashAuthorField(author: PullRequestAuthor): TextField {
  * in the head commit, the PR's title, body and branch name, the author that
  * the squash merge will name, and every commit's message, author and
  * committer. `cwd` is a checkout of the default branch,
- * with its history. The head commit is fetched there by its SHA and read with
+ * with its history, and its pinned font list is the one the check reads. The head commit is fetched there by its SHA and read with
  * git as data (../github/snapshot.ts): the PR's code is never checked out or
  * run, and nothing newer than that commit is read.
  */
@@ -302,5 +314,5 @@ export function pullRequestSource(cwd: string, pr: PullRequestText, allowlist: r
     const { message, author, committer } = parseCommit(commit(sha));
     fields.push(...commitFields(sha, message, author, committer));
   }
-  return { files, fields, markers: markersAmong(treePaths(cwd, head)), allowlist };
+  return { files, fields, markers: markersAmong(treePaths(cwd, head)), allowlist, fontPins: readFontPins(cwd), wholeTree: false };
 }

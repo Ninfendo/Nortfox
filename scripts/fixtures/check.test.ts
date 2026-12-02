@@ -5,10 +5,13 @@
 // file, read with the committed list, passes.
 
 import { describe, expect, it } from "vitest";
+import { parseFontPins } from "../names/font-files.ts";
 import type { SourceFile } from "../names/sources.ts";
+import { hidden, nameTable, pinLine, sfnt, windowsName } from "../testing/fonts.ts";
 import { address } from "../testing/personal-data.ts";
-import { report, scanFile, scanText, unlistedKinds, unlistedPathKinds, type Finding, type Reason } from "./check.ts";
+import { report, scanFile, scanFiles, scanText, unlistedKinds, unlistedPathKinds, type Finding, type Reason } from "./check.ts";
 import { parseTestValues } from "./test-values.ts";
+import { parseThirdParty } from "./third-party.ts";
 
 const NONE = parseTestValues("").values;
 const LISTED = parseTestValues(
@@ -342,6 +345,158 @@ describe("report", () => {
       "fixtures: d has contents the fixture guard cannot get, such as a submodule.",
       "fixtures: checked 4 files; 7 to fix. The guard never shows what it found. " +
         "Use a test value from scripts/fixtures/test-values.txt, or an address at example.com or under .test or .invalid.",
+    ]);
+  });
+});
+
+describe("a font file", () => {
+  const PATH = "packages/ui/fonts/t/T.ttf";
+  const copyright = (text: string): Uint8Array => sfnt([{ tag: "name", data: nameTable([windowsName(0, text)]) }]);
+  const pinned = (bytes: Uint8Array, path = PATH) => parseFontPins(pinLine(path, bytes)).pins;
+  const fontFile = (bytes: Uint8Array, path = PATH): SourceFile => file(path, bytes);
+
+  it("is read only when the pinned list holds it, and a listed path with another hash is refused", () => {
+    const font = copyright("Copyright 2026 the Testsans project");
+    expect(scanFile(fontFile(font), NONE, pinned(font))).toEqual([]);
+    expect(scanFile(fontFile(font), NONE)).toEqual([{ place: PATH, reason: "unpinned" }]);
+    expect(scanFile(fontFile(font), NONE, pinned(copyright("Copyright 2026 another project")))).toEqual([
+      { place: PATH, reason: "unpinned" },
+    ]);
+    expect(scanFile(fontFile(font, "fonts/T.woff"), NONE, pinned(font))).toEqual([{ place: "fonts/T.woff", reason: "binary" }]);
+  });
+
+  it("finds an unlisted e-mail address in a font's copyright record, and lets a listed one through", () => {
+    const font = copyright(`Copyright 2026 Ann Berg (${address("ann.berg", "zarquon.zz")})`);
+    const findings = scanFile(fontFile(font), NONE, pinned(font));
+    expect(findings).toEqual([{ place: `${PATH} (name record 1)`, reason: "email" }]);
+    expectNoValue(findings);
+    const listed = copyright(`Copyright 2026 (${address("noreply", "zarquon.zz")})`);
+    expect(scanFile(fontFile(listed), LISTED, pinned(listed))).toEqual([]);
+  });
+
+  it("finds every kind in the font's strings", () => {
+    const font = sfnt([{ tag: "name", data: nameTable([windowsName(0, "Org 556000-0167"), windowsName(9, "Pnr 19900101-2385")]) }]);
+    expect(scanFile(fontFile(font), NONE, pinned(font))).toEqual([
+      { place: `${PATH} (name record 1)`, reason: "organisation-number" },
+      { place: `${PATH} (name record 2)`, reason: "personal-identity-number" },
+    ]);
+  });
+
+  it("finds an e-mail address in a printable run of a table, and outside the tables", () => {
+    const font = sfnt([
+      { tag: "name", data: nameTable([windowsName(1, "Testsans")]) },
+      { tag: "zzzz", data: hidden(Buffer.from(`notes: ${address("bo", "zarquon.zz")}`)) },
+    ]);
+    expect(scanFile(fontFile(font), NONE, pinned(font))).toEqual([{ place: `${PATH} (table 2)`, reason: "email" }]);
+    const gap = sfnt([{ tag: "name", data: nameTable([]) }], { gap: hidden(Buffer.from(address("bo", "zarquon.zz"))) });
+    expect(scanFile(fontFile(gap), NONE, pinned(gap))).toEqual([{ place: `${PATH} (outside its tables)`, reason: "email" }]);
+  });
+
+  it("reads no number in a run of a table: glyph data holds runs of digits that pass the number rules by chance", () => {
+    // Two of the nine pinned files hold such a run in their glyph variation table.
+    const font = sfnt([
+      { tag: "name", data: nameTable([windowsName(1, "Testsans")]) },
+      { tag: "gvar", data: hidden(Buffer.from("+5560000167-19900101-2385+")) },
+    ]);
+    expect(scanFile(fontFile(font), NONE, pinned(font))).toEqual([]);
+  });
+
+  it("refuses a pinned font it cannot read", () => {
+    const collection = sfnt([], { version: "ttcf" });
+    expect(scanFile(fontFile(collection), NONE, pinned(collection))).toEqual([
+      { place: `${PATH} (a font collection)`, reason: "font" },
+    ]);
+  });
+});
+
+describe("the third-party list", () => {
+  const OFL = "packages/ui/fonts/t/OFL.txt";
+  const ann = address("ann.berg", "zarquon.zz");
+  const bo = address("bo", "zarquon.zz");
+  const thirdParty = parseThirdParty(`# Third-party values\n${OFL} email ${ann}\n`).values;
+
+  it("lets a file on the list hold its listed values", () => {
+    const text = `Copyright 2026 Ann Berg (${ann}), with Reserved Font Name "Testsans".\n`;
+    expect(scanFile(file(OFL, text), NONE, undefined, thirdParty)).toEqual([]);
+  });
+
+  it("finds a second value in a file on the list, and the listed value in a file off it", () => {
+    const findings = scanFile(file(OFL, `Copyright (${ann})\nand (${bo})\n`), NONE, undefined, thirdParty);
+    expect(findings).toEqual([{ place: `${OFL}:2`, reason: "email" }]);
+    expect(scanFile(file("docs/a.md", `(${ann})\n`), NONE, undefined, thirdParty)).toEqual([
+      { place: "docs/a.md:1", reason: "email" },
+    ]);
+    expectNoValue(findings);
+  });
+
+  it("lets a pinned font on the list hold its listed values", () => {
+    const path = "packages/ui/fonts/t/T.ttf";
+    const font = sfnt([{ tag: "name", data: nameTable([windowsName(0, `Copyright 2026 (${ann})`)]) }]);
+    const list = parseThirdParty(`${path} email ${ann}\n`).values;
+    expect(scanFile(file(path, font), NONE, parseFontPins(pinLine(path, font)).pins, list)).toEqual([]);
+  });
+
+  it("fails on a listed value that is gone from its file, or whose file is gone, so the list cannot go stale", () => {
+    const list = parseThirdParty(`${OFL} email ${ann}\n${OFL} email ${bo}\ndocs/gone.txt email ${bo}\n`).values;
+    const findings = scanFiles([file(OFL, `Copyright (${ann})\n`)], NONE, { thirdParty: list, wholeTree: true });
+    expect(findings).toEqual([
+      { place: "scripts/fixtures/third-party.txt:2", reason: "stale" },
+      { place: "scripts/fixtures/third-party.txt:3", reason: "stale" },
+    ]);
+    expectNoValue(findings);
+  });
+
+  it("lets the list itself hold its listed values, which does not count as the value being in its file", () => {
+    const LIST = "scripts/fixtures/third-party.txt";
+    const text = `# The list, with ${bo} in a comment\n${OFL} email ${ann}\n`;
+    const list = parseThirdParty(text).values;
+    expect(scanFiles([file(LIST, text)], NONE, { thirdParty: list, wholeTree: true })).toEqual([
+      { place: `${LIST}:1`, reason: "email" },
+      { place: `${LIST}:2`, reason: "stale" },
+    ]);
+    expect(scanFile(file("scripts/other.txt", text), NONE, undefined, list)).toEqual([
+      { place: "scripts/other.txt:1", reason: "email" },
+      { place: "scripts/other.txt:2", reason: "email" },
+    ]);
+  });
+
+  it("checks for stale values only over the whole tree, not over the staged files", () => {
+    const list = parseThirdParty(`docs/gone.txt email ${bo}\n`).values;
+    expect(scanFiles([], NONE, { thirdParty: list, wholeTree: false })).toEqual([]);
+  });
+});
+
+describe("the pinned font files in the whole tree", () => {
+  const font = sfnt([{ tag: "name", data: nameTable([]) }]);
+  const pins = parseFontPins(
+    [pinLine("fonts/gone.ttf", font), pinLine("fonts/came.ttf", font, "awaited"), pinLine("fonts/later.ttf", font, "awaited")].join("\n"),
+  ).pins;
+
+  it("fails on a present entry whose file is gone and an awaited entry whose file has come", () => {
+    expect(scanFiles([file("fonts/came.ttf", font)], NONE, { pins, wholeTree: true })).toEqual([
+      { place: "scripts/names/font-files.txt:1", reason: "gone" },
+      { place: "scripts/names/font-files.txt:2", reason: "arrived" },
+    ]);
+  });
+
+  it("does not look at the list's state over the staged files", () => {
+    expect(scanFiles([file("fonts/came.ttf", font)], NONE, { pins, wholeTree: false })).toEqual([]);
+  });
+
+  it("is reported with what to do", () => {
+    const findings: Finding[] = [
+      { place: "fonts/a.ttf", reason: "unpinned" },
+      { place: "fonts/b.ttf (a font collection)", reason: "font" },
+      { place: "scripts/names/font-files.txt:1", reason: "gone" },
+      { place: "scripts/names/font-files.txt:2", reason: "arrived" },
+      { place: "scripts/fixtures/third-party.txt:3", reason: "stale" },
+    ];
+    expect(report(findings, 3).slice(0, 5)).toEqual([
+      "fixtures: fonts/a.ttf is a font file that scripts/names/font-files.txt does not pin by its path, size and SHA-256.",
+      "fixtures: fonts/b.ttf (a font collection) is a font file the fixture guard cannot read.",
+      "fixtures: scripts/names/font-files.txt:1 pins a font file as present that is not in the repository.",
+      "fixtures: scripts/names/font-files.txt:2 marks a font file as awaited that is in the repository. Mark it present.",
+      "fixtures: scripts/fixtures/third-party.txt:3 lists a value that its file does not hold. Remove the line.",
     ]);
   });
 });

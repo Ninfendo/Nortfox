@@ -6,16 +6,22 @@
 import { isUtf8 } from "node:buffer";
 import { decodeEntities } from "./entities.ts";
 import { foldings, type Foldings } from "./fold.ts";
+import { FONT_EXTENSIONS, isPinned, NO_PINS, type FontPins } from "./font-files.ts";
+import { readFont } from "./font.ts";
 
-export type Reason = "name" | "marker" | "binary" | "lfs" | "unreadable";
+export type Reason = "name" | "marker" | "binary" | "lfs" | "unreadable" | "unpinned" | "font" | "gone" | "arrived";
 
 export interface Finding {
   readonly place: string;
   readonly reason: Reason;
 }
 
-/** Binary file types the check may pass without reading. None yet. */
-export const READABLE_BINARY_EXTENSIONS: ReadonlySet<string> = new Set<string>();
+/**
+ * Binary file types that the check reads with a reader of its own: the ttf,
+ * otf and woff2 font files, and only those that scripts/names/font-files.txt
+ * pins by their path, size and SHA-256 (font.ts). Any other is refused.
+ */
+export const READABLE_BINARY_EXTENSIONS: ReadonlySet<string> = FONT_EXTENSIONS;
 
 /** The one file whose integrity digests are read only by their base64. */
 export const LOCKFILE = "pnpm-lock.yaml";
@@ -487,7 +493,7 @@ export function pathHasName(path: PathText, words: readonly string[]): boolean {
  * The first bytes of file types that hold compressed or encoded data: PDF,
  * zip (and the office formats and jars built on it), gzip, zlib, bzip2, xz,
  * zstd, 7-Zip, RAR, PNG, JPEG, GIF, RIFF (WebP, WAV, AVI), Ogg, the web
- * fonts, OpenType, ELF and Java classes.
+ * fonts, OpenType, font collections, ELF and Java classes.
  */
 const MAGIC_NUMBERS: readonly (readonly number[])[] = [
   [0x25, 0x50, 0x44, 0x46],
@@ -512,6 +518,7 @@ const MAGIC_NUMBERS: readonly (readonly number[])[] = [
   [0x77, 0x4f, 0x46, 0x46],
   [0x77, 0x4f, 0x46, 0x32],
   [0x4f, 0x54, 0x54, 0x4f],
+  [0x74, 0x74, 0x63, 0x66],
   [0x7f, 0x45, 0x4c, 0x46],
   [0xca, 0xfe, 0xba, 0xbe],
 ];
@@ -520,8 +527,8 @@ const MAGIC_NUMBERS: readonly (readonly number[])[] = [
 const BINARY_EXTENSIONS: ReadonlySet<string> = new Set(
   (
     "7z a apk avi avif bin bmp br bz2 class dll dmg doc docx dylib eot epub exe flac gif gz heic ico iso " +
-    "jar jpeg jpg lz lz4 m4a mov mp3 mp4 o odp ods odt ogg otf pdf png ppt pptx psd rar so sqlite tar " +
-    "tgz tif tiff ttf war wasm wav webm webp woff woff2 xls xlsx xz zip zst"
+    "jar jpeg jpg lz lz4 m4a mov mp3 mp4 o odp ods odt ogg otc otf pdf png ppt pptx psd rar so sqlite tar " +
+    "tgz tif tiff ttc ttf war wasm wav webm webp woff woff2 xls xlsx xz zip zst"
   ).split(" "),
 );
 
@@ -578,11 +585,39 @@ function pathToCheck(file: FileToCheck): PathText {
 }
 
 /**
+ * Checks a font file at a path that may be pinned: refused unless the list
+ * pins its path, size and SHA-256, and refused when it cannot be read whole.
+ * Its strings are read as text, line by line, and each run of text on its
+ * own. A finding gives the place in the font, never what is there.
+ */
+function scanFont(path: string, label: string, bytes: Uint8Array, words: readonly string[], pins: FontPins): Finding[] {
+  if (!isPinned(pins, path, bytes)) {
+    return [{ place: label, reason: "unpinned" }];
+  }
+  const reading = readFont(bytes);
+  if (!reading.readable) {
+    return [{ place: `${label} (${reading.why})`, reason: "font" }];
+  }
+  const places = new Set<string>();
+  for (const { place, text } of reading.strings) {
+    if (scanText(text, words, () => place).length > 0) {
+      places.add(place);
+    }
+  }
+  for (const { place, text } of reading.runs) {
+    if (hasName(text, words)) {
+      places.add(place);
+    }
+  }
+  return [...places].map((place) => ({ place: `${label} (${place})`, reason: "name" }));
+}
+
+/**
  * Checks a file's path and its contents. When any reading of the path holds
  * a name, the report names the file by its alias, so the log never shows the
- * path.
+ * path. A font file is read only when `pins` holds it.
  */
-export function scanFile(file: FileToCheck, words: readonly string[]): Finding[] {
+export function scanFile(file: FileToCheck, words: readonly string[], pins: FontPins = NO_PINS): Finding[] {
   const named = pathHasName(pathToCheck(file), words);
   const label = named ? file.alias : file.path;
   const findings: Finding[] = [];
@@ -603,10 +638,11 @@ export function scanFile(file: FileToCheck, words: readonly string[]): Finding[]
     findings.push({ place: label, reason: "lfs" });
     return findings;
   }
+  if (READABLE_BINARY_EXTENSIONS.has(extensionOf(file.path))) {
+    return [...findings, ...scanFont(file.path, label, file.bytes, words, pins)];
+  }
   if (isBinary(file.bytes, file.path)) {
-    if (!READABLE_BINARY_EXTENSIONS.has(extensionOf(file.path))) {
-      findings.push({ place: label, reason: "binary" });
-    }
+    findings.push({ place: label, reason: "binary" });
     return findings;
   }
   const seen = new Set<string>();
