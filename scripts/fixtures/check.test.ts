@@ -446,6 +446,20 @@ describe("the third-party list", () => {
     expectNoValue(findings);
   });
 
+  it("lets the list itself hold its listed values, which does not count as the value being in its file", () => {
+    const LIST = "scripts/fixtures/third-party.txt";
+    const text = `# The list, with ${bo} in a comment\n${OFL} email ${ann}\n`;
+    const list = parseThirdParty(text).values;
+    expect(scanFiles([file(LIST, text)], NONE, { thirdParty: list, wholeTree: true })).toEqual([
+      { place: `${LIST}:1`, reason: "email" },
+      { place: `${LIST}:2`, reason: "stale" },
+    ]);
+    expect(scanFile(file("scripts/other.txt", text), NONE, undefined, list)).toEqual([
+      { place: "scripts/other.txt:1", reason: "email" },
+      { place: "scripts/other.txt:2", reason: "email" },
+    ]);
+  });
+
   it("checks for stale values only over the whole tree, not over the staged files", () => {
     const list = parseThirdParty(`docs/gone.txt email ${bo}\n`).values;
     expect(scanFiles([], NONE, { thirdParty: list, wholeTree: false })).toEqual([]);

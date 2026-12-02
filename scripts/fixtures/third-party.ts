@@ -75,3 +75,8 @@ export function parseThirdParty(
 export function allowedIn(list: ThirdParty, path: string, value: Value): ThirdPartyValue | undefined {
   return list.get(path)?.find((entry) => entry.kind === value.kind && entry.key === value.key);
 }
+
+/** True when the list holds this value for some file: the list itself may hold it. */
+export function isOnList(list: ThirdParty, value: Value): boolean {
+  return [...list.values()].some((entries) => entries.some((entry) => entry.kind === value.kind && entry.key === value.key));
+}

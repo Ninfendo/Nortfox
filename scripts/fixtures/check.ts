@@ -11,7 +11,7 @@ import { decodeCp437, isBinary, isLfsPointer, LOCKFILE, LOCKFILE_DIGEST, pathRea
 import type { SourceFile } from "../names/sources.ts";
 import { escapeDecodings } from "./escapes.ts";
 import { isListed, TEST_VALUES_FILE, type TestValues } from "./test-values.ts";
-import { allowedIn, NO_THIRD_PARTY, THIRD_PARTY_FILE, type ThirdParty, type ThirdPartyValue } from "./third-party.ts";
+import { allowedIn, isOnList, NO_THIRD_PARTY, THIRD_PARTY_FILE, type ThirdParty, type ThirdPartyValue } from "./third-party.ts";
 import { hasValueShape, valuesIn, valuesInPath, type Kind, type Value } from "./values.ts";
 
 export type Reason = Kind | "binary" | "lfs" | "unreadable" | "unpinned" | "font" | "gone" | "arrived" | "stale";
@@ -198,6 +198,8 @@ function scanOne(
   if (isLfsPointer(file.bytes)) {
     return [...findings, { place: label, reason: "lfs" }];
   }
+  // The list of third-party values holds its own values, which does not count
+  // as a value being in its file.
   const allow: Allow = (value) => {
     if (isListed(value, list)) {
       return true;
@@ -205,8 +207,9 @@ function scanOne(
     const entry = allowedIn(thirdParty, file.path, value);
     if (entry !== undefined) {
       seen.add(entry);
+      return true;
     }
-    return entry !== undefined;
+    return file.path === THIRD_PARTY_FILE && isOnList(thirdParty, value);
   };
   if (isFontPath(file.path)) {
     return [...findings, ...scanFont(file.path, label, file.bytes, pins, allow)];
