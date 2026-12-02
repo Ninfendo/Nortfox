@@ -22,6 +22,7 @@
 // request. The people, the accounts and the secrets are made up.
 
 import { randomBytes, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TEST_INSTALL_KEY, appPool, problemIn, type AppPool } from "../../../test/api.ts";
@@ -559,6 +560,18 @@ describe("the rekey command", () => {
       const found = await install.app.query<{ moved: boolean }>("SELECT access.move_sealed_value($1, $2, $3, $4) AS moved", [kind, row, sealed, moved]);
       return found.rows[0]?.moved ?? false;
     }
+
+    // Decision 9: a lookup function of a secret table gives the one row its caller needs. The rekey command's listing and move are the one
+    // exception, as the app: the listing gives the sealed values of every person, and the move writes one of any person's. Both say so.
+    it("is the one exception to a lookup function's one row, which decision 9 and db/README.md name", () => {
+      const decision = readFileSync(new URL("../../../../../docs/decisions/0009-company-isolation-and-database-roles.md", import.meta.url), "utf8").split(/\r?\n/);
+      const readme = readFileSync(new URL("../../../../../db/README.md", import.meta.url), "utf8").split(/\r?\n/);
+      const places = [decision.find((line) => line.startsWith("- A secret install-wide table")), readme.find((line) => line.startsWith("**The lookup functions.**"))];
+      for (const place of places) {
+        expect(place).toContain("`access.sealed_values_to_move`");
+        expect(place).toContain("`access.move_sealed_value`");
+      }
+    });
 
     it("leaves the app no write of access.install_keys", async () => {
       const { app } = install;

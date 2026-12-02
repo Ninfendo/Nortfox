@@ -17,7 +17,9 @@
 // name and mobile number, unlinkOidc and deleteMe. A
 // session from another sign-in gives the password only. A system
 // administrator cannot change another person's login data: no operation
-// takes it, and the database lets the app change only the person's own row.
+// takes it, and the database lets the app change only the person's own row,
+// but for the rekey command's move of a sealed value to another key id,
+// which writes only during a change of install secret (decision 9).
 // A token, an API token or an MCP token, is refused every operation that
 // changes login data with 403 session-required, and so are the other
 // operations that need a browser session (T12's seventeen): createApiToken,
@@ -30,7 +32,7 @@ import { REGISTRY, type Operation } from "@nortfox/contract";
 import { createHash, randomUUID, type Argon2Parameters } from "node:crypto";
 import type { Client } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { appPool, appPoolHolding, callTool, mcpClient, problemIn, type AppPool, type ProblemBody } from "../../../test/api.ts";
+import { TEST_INSTALL_KEY, appPool, appPoolHolding, callTool, mcpClient, problemIn, type AppPool, type ProblemBody } from "../../../test/api.ts";
 import {
   collectVerification,
   freeNumber,
@@ -588,7 +590,7 @@ describe("a change of login data", () => {
     });
   });
 
-  it("a system administrator cannot change another person's login data: no operation takes it, and the database lets no one but the person change it", async () => {
+  it("a system administrator cannot change another person's login data: no operation takes it, and the database lets no one but the person change it, outside a change of install secret", async () => {
     const before = await loginRows(member.person.id);
     // updateUser, the system administrator's change of a member, takes no field of the member's login data.
     for (const field of ["name", "email", "personalIdentityNumber", "mobile", "language", "twoStep", "password", "verification"]) {
@@ -606,6 +608,18 @@ describe("a change of login data", () => {
       );
       expect(changed.rowCount).toBe(0);
       expect((await app.query("SELECT 1 FROM access.identities WHERE id = $1", [member.person.id])).rowCount).toBe(0);
+      // The one exception is the rekey command's (decision 9): as the app, it lists every person's sealed values, which only the install key
+      // opens, and moves one only to another key id whose check value is stored and not retired, during a change of install secret.
+      // This install stores no other key id, so even the member's own sealed secret, with another key id in its header, moves nowhere.
+      const stored = await app.query<{ key_id: number }>("SELECT key_id FROM access.install_key_needs(now())");
+      expect(stored.rows.filter((row) => row.key_id !== TEST_INSTALL_KEY.keyId)).toEqual([]);
+      const sealed = await app.query<{ row_id: string; sealed: Buffer }>("SELECT row_id, sealed FROM access.sealed_values_to_move(0) WHERE kind = 'totp-secret' AND identity_id = $1", [member.person.id]);
+      expect(sealed.rowCount).toBeGreaterThan(0);
+      for (const { row_id: rowId, sealed: value } of sealed.rows) {
+        const moved = Buffer.from(value);
+        moved[1] = (Number(value[1]) % 255) + 1;
+        expect((await app.query("SELECT access.move_sealed_value('totp-secret', $1, $2, $3) AS moved", [rowId, value, moved])).rows).toEqual([{ moved: false }]);
+      }
     });
     expect(await loginRows(member.person.id)).toBe(before);
   });
@@ -903,6 +917,25 @@ describe("a change of login data", () => {
       expect(await countersOf(person.id)).toEqual([]);
       // The same session may give the password for it.
       expect((await profile.updateMe(server, session, { email: "alva.ny.bankid@example.com", ...verification(person.password) })).status).toBe(200);
+    });
+
+    // These four take the password alone: their schema offers no BankID order, so the body is refused before any check (docs/api.md, A BankID verification).
+    it.each([
+      ["enrolTotp", (session: string, body: object) => profile.enrolTotp(server, session, body)],
+      ["updateTwoStep", (session: string, body: object) => profile.updateTwoStep(server, session, { twoStep: "every_login", ...body })],
+      ["createRecoveryCode", (session: string, body: object) => profile.createRecoveryCode(server, session, body)],
+      ["linkOidc", (session: string, body: object) => linkOidcWith(server, session, "test-idp", { code: "a-code-of-the-provider", state: `nff_${"S".repeat(43)}`, ...body })],
+    ] as const)("%s takes the password alone: a BankID order, also a complete one, gets 400 invalid-request at /verification, and nothing is used, counted or changed", async (_id, call) => {
+      const { person, number, session } = await bankIdSigned();
+      const right = await verifiedOrder(server, server.bankId, session, number, "updateMe", { name: "Alva Ny" });
+      const before = await loginRows(person.id);
+      const problem = await jsonOf<{ code: string; errors: readonly { code: string; pointer: string }[] }>(await call(session, { verification: { bankIdOrderId: right.orderId } }), 400);
+      expect(problem.code).toBe("invalid-request");
+      expect(problem.errors.map((each) => `${each.code} ${each.pointer}`).sort()).toEqual(["missing-field /verification/password", "unknown-field /verification/bankIdOrderId"]);
+      expect(await loginRows(person.id)).toBe(before);
+      expect(await countersOf(person.id)).toEqual([]);
+      // The order still works for its own change.
+      expect((await profile.updateMe(server, session, { name: "Alva Ny", verification: { bankIdOrderId: right.orderId } })).status).toBe(200);
     });
 
     it("startBankIdVerification refuses a session from a password sign-in with bankid-login-required and calls no provider, the change refuses a BankID order there too, and every session may give the password", async () => {

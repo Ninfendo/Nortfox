@@ -14,6 +14,7 @@
 // that gives it, or a PKCE verifier. The people and the accounts are made up.
 
 import { randomUUID } from "node:crypto";
+import type { CustomFetch } from "openid-client";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TEST_INSTALL_KEY, appPool, appPoolRewriting, problemIn, type AppPool, type ProblemBody } from "../../../test/api.ts";
@@ -233,6 +234,17 @@ describe("the OIDC sign-in and links", () => {
       const id = account("test-idp");
       const before = await written();
       const { answer } = await oidcSignIn(server, idp, "test-idp", id);
+      expect(await problemIn(answer)).toEqual(NOT_LINKED);
+      expect(setCookiesOf(answer)["__Host-nortfox-session"]).toBeUndefined();
+      expect(await written()).toEqual(before);
+    });
+
+    // A provider of the install's own that turns hostile names any subject it likes: it must never reach an account linked through another provider.
+    it("refuses an account whose subject a person linked at another provider, and writes nothing", async () => {
+      const { account: id } = await linked("test-idp");
+      idp.addAccount("plain-idp", { id, email: `${randomUUID().slice(0, 8)}@example.org` });
+      const before = await written();
+      const { answer } = await oidcSignIn(server, idp, "plain-idp", id);
       expect(await problemIn(answer)).toEqual(NOT_LINKED);
       expect(setCookiesOf(answer)["__Host-nortfox-session"]).toBeUndefined();
       expect(await written()).toEqual(before);
@@ -793,6 +805,39 @@ describe("the OIDC sign-in and links", () => {
         expect(production.reports.map((error) => (error as Error).message)).toEqual(["The OIDC provider test-idp failed at its discovery: openid-client's oauth_http_request_forbidden."]);
         production.reports.splice(0);
       }
+    });
+
+    // OIDC Core 9: a client that names no method authenticates with client_secret_basic, which every provider takes (RFC 6749 2.3.1).
+    it("links and signs in at a provider of the install's own that takes the secret only by HTTP Basic, and at one that takes it only in the form", async () => {
+      for (const [provider, method] of [
+        ["test-idp", "client_secret_basic"],
+        ["plain-idp", "client_secret_post"],
+      ] as const) {
+        const document = await idp.hereFetch(`${idp.issuerOf(provider)}/.well-known/openid-configuration`, { method: "GET", headers: {}, body: undefined, redirect: "manual" });
+        expect(((await document.json()) as Record<string, unknown>)["token_endpoint_auth_methods_supported"], provider).toEqual([method]);
+        const { person, account: id } = await linked(provider);
+        expect(await linksOf(person.id), provider).toMatchObject([{ provider, subject: id }]);
+        await oidcSession(server, idp, provider, id);
+      }
+    });
+
+    it("links and signs in with HTTP Basic at a provider of the install's own whose discovery document names no method", async () => {
+      const unnamed: CustomFetch = async (url, options) => {
+        const answer = await idp.hereFetch(url, options);
+        if (!new URL(url).pathname.endsWith("/.well-known/openid-configuration")) {
+          return answer;
+        }
+        const metadata = (await answer.json()) as Record<string, unknown>;
+        expect(metadata["token_endpoint_auth_methods_supported"]).toEqual(["client_secret_basic"]);
+        delete metadata["token_endpoint_auth_methods_supported"];
+        return Response.json(metadata, { headers: { "cache-control": "no-store" } });
+      };
+      const silent = signInApp(pool.database, { clock: server.clock, options: { oidc: new OidcProviders(idp.entries(), { fetch: unnamed }) } });
+      const { person, session } = await signedIn(silent);
+      const id = account("test-idp");
+      await linkAccount(silent, idp, session, "test-idp", id, person.password);
+      await oidcSession(silent, idp, "test-idp", id);
+      expect(silent.reports).toEqual([]);
     });
 
     it("reports a provider that refuses the client's own secret with no secret, no code and no state, and answers 500", async () => {

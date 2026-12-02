@@ -13,7 +13,10 @@
 //   The first one's interaction policy names select_account, and its
 //   discovery document lists it in prompt_values_supported; the second
 //   one's lacks it, so it refuses that prompt with invalid_request, as
-//   oidc-provider does.
+//   oidc-provider does. The first one's token endpoint takes the client's
+//   secret only by HTTP Basic (client_secret_basic, the default of a client
+//   that names no method), and the second one's only in the form
+//   (client_secret_post): each discovery document lists only its own.
 // - google, microsoft and apple, set up to act like each, with their
 //   presets' fixed issuers (https://accounts.google.com and so on).
 //
@@ -404,7 +407,18 @@ export class TestIdentityProvider {
   #build(): void {
     this.#signing = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ format: "jwk" });
     const signing = this.#signing as Record<string, unknown>;
-    const make = (key: IdpProvider, issuer: string, prefix: string, options: { readonly selectAccount: boolean; readonly secret: string; readonly accounts: (id: string) => TestAccount | undefined }): Provider => {
+    const make = (
+      key: IdpProvider,
+      issuer: string,
+      prefix: string,
+      options: {
+        readonly selectAccount: boolean;
+        readonly secret: string;
+        readonly accounts: (id: string) => TestAccount | undefined;
+        /** The one client authentication that the token endpoint takes, which its discovery document lists alone; by default it takes oidc-provider's methods, and NortFox's client the secret in the form. */
+        readonly clientAuth?: "client_secret_basic" | "client_secret_post";
+      },
+    ): Provider => {
       const policy = interactionPolicy.base();
       if (options.selectAccount) {
         policy.unshift(new interactionPolicy.Prompt({ name: "select_account", requestable: true }));
@@ -419,9 +433,10 @@ export class TestIdentityProvider {
             redirect_uris: [loginCallback, linkCallback],
             response_types: ["code"],
             grant_types: ["authorization_code"],
-            token_endpoint_auth_method: "client_secret_post",
+            token_endpoint_auth_method: options.clientAuth ?? "client_secret_post",
           },
         ],
+        ...(options.clientAuth === undefined ? {} : { clientAuthMethods: [options.clientAuth] }),
         jwks: { keys: [signing] },
         cookies: { keys: [randomBytes(16).toString("hex")] },
         claims: { openid: ["sub", "tid"], email: ["email", "email_verified"], profile: ["preferred_username", "name"] },
@@ -465,8 +480,8 @@ export class TestIdentityProvider {
     const bySubject = (key: IdpProvider, tenant?: string) => (sub: string) =>
       [...(this.#accounts.get(key)?.values() ?? [])].find((each) => (each.subject ?? each.id) === sub && each.tenant === tenant);
     const accountsOf = (key: IdpProvider) => bySubject(key);
-    make("test-idp", this.issuerOf("test-idp"), "", { selectAccount: true, secret: this.clientSecrets["test-idp"], accounts: accountsOf("test-idp") });
-    make("plain-idp", this.issuerOf("plain-idp"), "", { selectAccount: false, secret: this.clientSecrets["plain-idp"], accounts: accountsOf("plain-idp") });
+    make("test-idp", this.issuerOf("test-idp"), "", { selectAccount: true, secret: this.clientSecrets["test-idp"], accounts: accountsOf("test-idp"), clientAuth: "client_secret_basic" });
+    make("plain-idp", this.issuerOf("plain-idp"), "", { selectAccount: false, secret: this.clientSecrets["plain-idp"], accounts: accountsOf("plain-idp"), clientAuth: "client_secret_post" });
     make("google", `https://${GOOGLE_HOST}`, "", { selectAccount: true, secret: this.clientSecrets.google, accounts: accountsOf("google") });
     for (const tenant of Object.values(TENANTS)) {
       const microsoft = make("microsoft", `https://${MICROSOFT_HOST}/${tenant}/v2.0`, `/${tenant}/v2.0`, {

@@ -44,6 +44,14 @@
 //   (OIDC Core 5.7).
 // - Apple answers by form POST (response_mode=form_post), and takes as its
 //   client secret a JWT that the server signs (oidc-apple-secret.ts).
+// - At its token endpoint the client authenticates with its secret. A
+//   provider of the install's own gets it by HTTP Basic
+//   (client_secret_basic): the method of a client that names none (OIDC
+//   Core 9), which every provider takes (RFC 6749 2.3.1), and which a
+//   discovery document that names no method means. Only a provider whose
+//   discovery document lists client_secret_post and not client_secret_basic
+//   gets it in the form. Google and Microsoft get it in the form, as both
+//   list, and Apple its JWT there.
 //
 // A code that the provider refuses (invalid_grant), its error in place of a
 // code, and an ID token that fails a check give no account: the sign-in or
@@ -64,8 +72,10 @@ import { NOT_IN_A_NAME, type OidcKind } from "@nortfox/contract";
 import {
   AuthorizationResponseError,
   ClientError,
+  ClientSecretBasic,
   ClientSecretPost,
   ResponseBodyError,
+  WWWAuthenticateChallengeError,
   authorizationCodeGrant,
   buildAuthorizationUrl,
   customFetch,
@@ -74,6 +84,7 @@ import {
   type Configuration,
   type CustomFetch,
   type DiscoveryRequestOptions,
+  type ServerMetadata,
 } from "openid-client";
 import { AppleSecret } from "./oidc-apple-secret.ts";
 
@@ -202,6 +213,11 @@ function kindOf(error: unknown): string {
   if (error instanceof ResponseBodyError) {
     return `the provider answered ${errorCodeOf(error.error)}`;
   }
+  // A 401 with a challenge, as a provider answers a client that authenticated by HTTP Basic with a wrong secret (RFC 6749 5.2).
+  if (error instanceof WWWAuthenticateChallengeError) {
+    const code = error.cause.map((challenge) => challenge.parameters.error).find((each) => each !== undefined);
+    return `the provider answered ${code === undefined ? "with a challenge" : errorCodeOf(code)}`;
+  }
   if (error instanceof ClientError) {
     return `openid-client's ${errorCodeOf(error.code)}`;
   }
@@ -241,6 +257,13 @@ export function redirectUriOf(publicOrigin: string, provider: string, purpose: O
   return provider === "apple" ? `${publicOrigin}/v1/me/oidc/apple/callback` : `${publicOrigin}/me/oidc/${provider}/callback`;
 }
 
+/** How a provider of the install's own takes the client's secret at its token endpoint, by its discovery document: client_secret_basic, unless it lists client_secret_post and not client_secret_basic. */
+function ownClientAuthMethod(metadata: Pick<ServerMetadata, "token_endpoint_auth_methods_supported">): "client_secret_basic" | "client_secret_post" {
+  // A list, or nothing, which means client_secret_basic (OIDC Discovery 1.0, 3).
+  const listed: unknown[] = [metadata.token_endpoint_auth_methods_supported ?? []].flat();
+  return listed.includes("client_secret_post") && !listed.includes("client_secret_basic") ? "client_secret_post" : "client_secret_basic";
+}
+
 /** The id of a preset's entry is its kind; an entry of the install's own names its id. */
 function idOf(entry: OidcProviderEntry): string {
   return entry.kind === "oidc" ? entry.id : entry.kind;
@@ -272,8 +295,15 @@ export class OidcProviders {
     return entry.kind === "oidc" ? { id, name: entry.name, kind: "oidc" } : { id, name: OIDC_PRESETS[entry.kind].name, kind: entry.kind };
   }
 
-  /** The client's authentication at the provider's token endpoint: the secret in the form, or for Apple the JWT of the moment. */
+  /** The client's authentication at the provider's token endpoint: at a provider of the install's own as its discovery document lists, the secret in the form at Google and Microsoft, and for Apple the JWT of the moment there. */
   #clientAuth(entry: OidcProviderEntry): ClientAuth {
+    if (entry.kind === "oidc") {
+      const basic = ClientSecretBasic(entry.clientSecret);
+      const post = ClientSecretPost(entry.clientSecret);
+      return (as, client, body, headers) => {
+        (ownClientAuthMethod(as) === "client_secret_post" ? post : basic)(as, client, body, headers);
+      };
+    }
     if (entry.kind !== "apple") {
       return ClientSecretPost(entry.clientSecret);
     }

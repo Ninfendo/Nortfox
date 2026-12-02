@@ -2,7 +2,9 @@
 
 // docs/api.md states facts of the server that the registry does not hold, so
 // packages/contract's api-docs.test.ts cannot check them: the paths of the
-// MCP login's documents and endpoints, its lifetimes, the limit of each
+// MCP login's documents and endpoints, the routes under /v1 that the route
+// guard pins beside the registry, there and in decision 3, the MCP login's
+// lifetimes, the limit of each
 // address, the challenge of /mcp, the limits on guessing, and the lifetimes
 // and forms of the person's reset link, e-mail code and recovery code. This
 // test reads those places of the text and holds them to the code, so a
@@ -85,6 +87,19 @@ describe("docs/api.md's OIDC", () => {
     expect(pinned).toEqual(["POST /v1/auth/oidc/{provider}/callback", "POST /v1/me/oidc/apple/callback"]);
     const named = names(section("### OIDC")).filter((name) => name.startsWith("POST /v1/"));
     expect(new Set(named)).toEqual(new Set(pinned));
+  });
+
+  // The route guard pins two kinds of route under /v1 outside the registry: the OAuth endpoints and the form POSTs. Each place that says what it lets through names both.
+  it.each([
+    ["docs/api.md", LINES],
+    ["decision 3", readFileSync(new URL("../../../../docs/decisions/0003-contract-first-rest-and-mcp.md", import.meta.url), "utf8").split(/\r?\n/)],
+  ])("%s names the form POSTs beside the OAuth endpoints wherever it says what the route guard pins", (_name, lines) => {
+    const guarded = lines.filter((line) => line.includes("route guard"));
+    expect(guarded.length).toBeGreaterThan(0);
+    for (const line of guarded) {
+      expect(line).toContain("OAuth endpoints");
+      expect(line).toContain("form POST");
+    }
   });
 });
 

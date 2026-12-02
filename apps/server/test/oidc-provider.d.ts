@@ -52,6 +52,8 @@ declare module "oidc-provider" {
     readonly ttl?: Readonly<Record<string, number>>;
     readonly features: Readonly<Record<string, { readonly enabled: boolean }>>;
     readonly responseTypes: readonly string[];
+    /** The client authentications that the token endpoint takes, which discovery lists. */
+    readonly clientAuthMethods?: readonly string[];
     readonly pkce?: { readonly required: () => boolean };
     readonly interactions: { readonly policy: readonly Prompt[]; readonly url: (ctx: unknown, interaction: { readonly uid: string }) => string };
     readonly discovery?: Readonly<Record<string, unknown>>;

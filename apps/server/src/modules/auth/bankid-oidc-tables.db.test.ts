@@ -1245,6 +1245,9 @@ describe("the tables of BankID and OIDC", () => {
       await addLink(google, "google", googleSubject, null, "eva.ek@example.com");
       expect(await loginIdentity("google", null, googleSubject)).toEqual([{ identity_id: google, account_label: "eva.ek@example.com" }]);
       expect(await loginIdentity("google", null, "eva.ek@example.com")).toEqual([]);
+      // The same subject at another provider, with no tenant either, is another account: only the provider tells them apart.
+      expect(await loginIdentity("apple", null, googleSubject)).toEqual([]);
+      expect(await loginIdentity("test-idp", null, googleSubject)).toEqual([]);
     });
 
     // The label is personal data, which the person reads in their own links:
