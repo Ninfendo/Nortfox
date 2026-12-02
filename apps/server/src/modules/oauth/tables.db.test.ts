@@ -549,25 +549,9 @@ describe("the tables of the MCP login", () => {
       expect(await use(app, ended.hash, ended.binding, later(T0, 9))).toHaveLength(1);
     });
 
-    it("names the client of a live request by its login cookie alone, for a sign-in at its authorization step, and nothing for any other", async () => {
-      const clientOf = (binding: Buffer, at = T0): Promise<{ client_id: string; client_name: string }[]> =>
-        anonymously<{ client_id: string; client_name: string }>(app, "SELECT * FROM access.oauth_client_of_binding($1, $2)", [binding, at]);
-      const client = await registerClient(app, { name: "Kodassistenten" });
-      const request = await openRequest(app, client.id);
-      const named = { client_id: client.clientId, client_name: "Kodassistenten" };
-      expect(await clientOf(request.binding)).toEqual([named]);
-      expect(await clientOf(request.binding, later(T0, 9))).toEqual([named]);
-      // No other cookie, and nothing from the request's end on, or once it is used.
-      expect(await clientOf(tokenHash())).toEqual([]);
-      expect(await clientOf(request.hash)).toEqual([]);
-      expect(await clientOf(request.binding, later(T0, 10))).toEqual([]);
-      await use(app, request.hash, request.binding, later(T0, 1));
-      expect(await clientOf(request.binding, later(T0, 2))).toEqual([]);
-      // A request whose client is gone names none.
-      const gone = await registerClient(app, { name: "Borttagen" });
-      const orphan = await openRequest(app, gone.id);
-      await owner.query("DELETE FROM access.oauth_clients WHERE id = $1", [gone.id]);
-      expect(await clientOf(orphan.binding)).toEqual([]);
+    it("names no client by a login cookie alone: 0013 dropped 0011's lookup of a request's client by the cookie, and a sign-in names the client by the request's id (the owner's choice B)", async () => {
+      const found = await owner.query("SELECT 1 FROM pg_catalog.pg_proc AS p JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace WHERE n.nspname = 'access' AND p.proname = 'oauth_client_of_binding'");
+      expect(found.rowCount).toBe(0);
     });
 
     it("keeps the time a request was used once it is set, for every role", async () => {

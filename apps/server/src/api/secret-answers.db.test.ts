@@ -10,8 +10,9 @@
 // createApiToken: a token shown once, which the database keeps only as its
 // hash, and which no MCP token reaches (session-required); and through /v1
 // with approveAuthorizationRequest, whose redirect
-// back to the MCP client carries the code, and denyAuthorizationRequest,
-// whose redirect carries the client's state. The scan of the database at the
+// back to the MCP client carries the code, denyAuthorizationRequest,
+// whose redirect carries the client's state, and startBankIdVerification,
+// whose answer carries the BankID order's id. The scan of the database at the
 // end finds no token anywhere, the stored answers and the
 // behandlingshistorik included.
 
@@ -19,7 +20,9 @@ import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { appPool, callTool, mcpClient, type AppPool, type ProblemBody } from "../../test/api.ts";
+import { bankIdSignIn, startVerification, turnOnBankId } from "../../test/bankid.ts";
 import { freshDatabase, type TestDatabase } from "../../test/database.ts";
+import { PERSONAL_IDENTITY_NUMBERS } from "../../test/identities.ts";
 import { approveRequest, authorizeOverHttp, denyRequest, exchangeCode, expectNoTokensButIssued, mcpLogin, redirectParams, registerOverHttp, someVerifier, tokensOf } from "../../test/oauth.ts";
 import { expectNoTokens, tokensIn } from "../../test/secrets.ts";
 import {
@@ -184,6 +187,24 @@ describe("a write whose answer holds a secret", () => {
     expect(redirectParams(first.redirectTo)).toMatchObject({ error: "access_denied", state: "made-up-state" });
     expect(await keptPersonAnswers("deny-once")).toEqual([{}]);
     expect(await jsonOf(await denyRequest(server, session, opened.request, { login: opened.binding, key: "deny-once" }), 409)).toEqual(shownOnceWith({}));
+  });
+
+  it("keeps the answer of a BankID verification's start without the order's id, and refuses its repeat with answer-shown-once, starting no second order", async () => {
+    const person = await addSignInIdentity(owner, { personalIdentityNumber: PERSONAL_IDENTITY_NUMBERS[0] });
+    await turnOnBankId(owner, person.id);
+    const bankIdSession = await bankIdSignIn(server, server.bankId, { ...person, personalIdentityNumber: PERSONAL_IDENTITY_NUMBERS[0] });
+    const first = await jsonOf<{ orderId: string; autoStartToken: string; qrData: string }>(
+      await startVerification(server, bankIdSession, "updateMe", { name: "Alva Ny" }, "start-once"),
+      201,
+    );
+    expect(first.orderId).toMatch(/^nfb_[A-Za-z0-9_-]{43}$/);
+    const kept = { autoStartToken: first.autoStartToken, qrData: first.qrData };
+    expect(await keptPersonAnswers("start-once")).toEqual([kept]);
+    const orders = server.bankId.orders.size;
+    expect(await jsonOf(await startVerification(server, bankIdSession, "updateMe", { name: "Alva Ny" }, "start-once"), 409)).toEqual(shownOnceWith(kept));
+    expect(server.bankId.orders.size).toBe(orders);
+    expect((await superuser.query("SELECT 1 FROM access.bankid_orders WHERE purpose = 'verification'")).rowCount).toBe(1);
+    expect(tokensIn(await keptPersonAnswers("start-once"))).toEqual([]);
   });
 
   it("leaves no token in any answer but the first, nor in the database: the kept answers and the behandlingshistorik hold none", async () => {

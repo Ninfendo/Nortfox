@@ -24,12 +24,18 @@
 //   request's address from the proxy's hop of that header
 //   (api/rate-limit.ts); 0 or unset when none does. A client that reaches
 //   the server itself could write that header as it likes.
+// - NORTFOX_BANKID_PROVIDER: the install's BankID provider. No provider
+//   ships yet (slice 2f), so it must be unset: an install has none, and the
+//   BankID operations refuse with bankid-not-configured. Any value stops the
+//   start. No value selects the fake provider of the tests
+//   (apps/server/test/bankid.ts), which no file of the build imports.
 
 import { readFileSync } from "node:fs";
 import { INSTALL_SECRET_MIN_BYTES, InstallKey } from "./auth/install-key.ts";
 import { isOrigin } from "./auth/origin.ts";
 import type { Environment } from "./db/connect.ts";
 import { smtpSettingsOf, type SmtpSettings } from "./mail/smtp.ts";
+import type { BankIdProvider } from "./modules/auth/bankid/provider.ts";
 
 export interface ServerConfig {
   /** The origin people open NortFox at: the one browser origin that /v1 and /mcp allow. */
@@ -40,6 +46,19 @@ export interface ServerConfig {
   readonly smtp: SmtpSettings | undefined;
   /** Whether a proxy that adds X-Forwarded-For stands in front of the server. */
   readonly trustProxy: boolean;
+  /** The install's BankID provider: none, until one ships (slice 2f). */
+  readonly bankId: BankIdProvider | undefined;
+}
+
+/** The install's BankID provider, from NORTFOX_BANKID_PROVIDER: none while it is unset. No provider ships yet, so any value stops the start. */
+export function bankIdProviderOf(env: Environment): BankIdProvider | undefined {
+  const value = env["NORTFOX_BANKID_PROVIDER"];
+  if (value === undefined || value === "") {
+    return undefined;
+  }
+  throw new Error(
+    "NORTFOX_BANKID_PROVIDER names a BankID provider, and this version of NortFox ships none: leave it unset. Without one, BankID does not work, and the other sign-ins do.",
+  );
 }
 
 /** Whether a proxy stands in front of the server, from NORTFOX_TRUST_PROXY: 1 when one does, 0 or unset when none does. Throws on any other value. */
@@ -116,5 +135,5 @@ export function serverConfig(env: Environment, readFile: (path: string) => strin
   if (keyFile === undefined || keyFile === "") {
     throw new Error("NORTFOX_SECRET_KEY_FILE is not set. Set it to the file of the install secret, as deploy/README.md says.");
   }
-  return { publicOrigin, installKey: readInstallKey(keyFile, readFile), smtp: smtpSettingsOf(env, readFile), trustProxy: trustProxyOf(env) };
+  return { publicOrigin, installKey: readInstallKey(keyFile, readFile), smtp: smtpSettingsOf(env, readFile), trustProxy: trustProxyOf(env), bankId: bankIdProviderOf(env) };
 }

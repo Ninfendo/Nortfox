@@ -65,7 +65,7 @@ describe("the ledger's refusals", () => {
   it("are every ledger code that PROBLEM_CODES lists, and no other", () => {
     const listed = Object.entries(PROBLEM_CODES)
       // The surface's own 422, the sign-in's refusals, the company choice's, the user administration's, the invitations', the unique keys', the API tokens',
-      // the MCP login's step's, the consents', the person's own login data's, a reset link's and a recovery code's are no rule of the ledger.
+      // the MCP login's step's, the consents', the person's own login data's, a reset link's, a recovery code's and BankID's are no rule of the ledger.
       .filter(
         ([code, status]) =>
           status === 422 &&
@@ -99,6 +99,11 @@ describe("the ledger's refusals", () => {
             "personal-identity-number-set",
             "reset-link-invalid",
             "recovery-failed",
+            "bankid-not-configured",
+            "bankid-unknown-person",
+            "bankid-login-required",
+            "password-verification-required",
+            "bankid-session-not-allowed",
           ].includes(code),
       )
       .map(([code]) => code)

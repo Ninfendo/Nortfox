@@ -1,0 +1,269 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The fake BankID provider of the tests (plan 2.16), and the steps of a
+// BankID sign-in and verification as the web app sends them. The fake keeps
+// its orders in memory, and never reaches a BankID service: an order stays
+// pending until the test calls complete, with the personnummer that signs,
+// or fail, with a hint code. It keeps what each start asked, the text for the
+// BankID app among it, and every QR start secret it gave, for the scans. It
+// is test support only: no file under apps/server/src imports it, and no
+// setting of an install selects it (config.test.ts), since a shipped fake
+// would let anyone sign in as anyone. Every value is made up, and a
+// personnummer comes only from the fixture guard's list.
+
+import { randomUUID } from "node:crypto";
+import type { Client } from "pg";
+import type { BankIdCollected, BankIdProvider, BankIdStart, BankIdStarted } from "../src/modules/auth/bankid/provider.ts";
+import { PERSONAL_IDENTITY_NUMBERS } from "./identities.ts";
+import { jsonOf, postAsBrowser, sendAsBrowser, setCookiesOf, writeAs, type Browser, type SignInApp, type TestIdentity } from "./sign-in.ts";
+
+/** The test personnummer and the test coordination number of the fixture guard's list, which an identity of a BankID test takes. */
+export const BANKID_NUMBERS: readonly string[] = [...PERSONAL_IDENTITY_NUMBERS, "20260161-2381"];
+
+/** The name the fake gives each completed order, which NortFox keeps nowhere. */
+export const SIGNER_NAME = "Alva Berg";
+
+/** An order of the fake: what its start asked, what it gave, and where it stands. */
+export interface FakeOrder {
+  readonly start: BankIdStart;
+  readonly started: BankIdStarted;
+  state: { readonly status: "pending" } | { readonly status: "failed"; readonly hintCode: string } | { readonly status: "complete"; readonly personalIdentityNumber: string };
+  /** The hint code a pending order answers with. */
+  hintCode: string;
+  cancelled: boolean;
+}
+
+export class FakeBankId implements BankIdProvider {
+  /** Every order, by its order reference, in the order they started. */
+  readonly orders = new Map<string, FakeOrder>();
+  /** How many collects the fake answered. */
+  collects = 0;
+  #failNext: Error | undefined;
+
+  /** What each start asked, in order: the text for the BankID app among it. */
+  get starts(): BankIdStart[] {
+    return [...this.orders.values()].map((order) => order.start);
+  }
+
+  /** Every QR start secret the fake gave, for the scans: no answer, report or row may hold one in clear. */
+  get qrStartSecrets(): string[] {
+    return [...this.orders.values()].map((order) => order.started.qrStartSecret);
+  }
+
+  #throwIfFailing(): void {
+    const failure = this.#failNext;
+    if (failure !== undefined) {
+      this.#failNext = undefined;
+      throw failure;
+    }
+  }
+
+  start(order: BankIdStart): Promise<BankIdStarted> {
+    this.#throwIfFailing();
+    const started: BankIdStarted = { orderRef: randomUUID(), autoStartToken: randomUUID(), qrStartToken: randomUUID(), qrStartSecret: randomUUID() };
+    this.orders.set(started.orderRef, { start: { ...order }, started, state: { status: "pending" }, hintCode: "outstandingTransaction", cancelled: false });
+    return Promise.resolve(started);
+  }
+
+  collect(orderRef: string): Promise<BankIdCollected> {
+    this.#throwIfFailing();
+    this.collects += 1;
+    const order = this.#order(orderRef);
+    const { state } = order;
+    switch (state.status) {
+      case "pending":
+        return Promise.resolve({ status: "pending", hintCode: order.hintCode });
+      case "failed":
+        return Promise.resolve({ status: "failed", hintCode: state.hintCode });
+      case "complete":
+        return Promise.resolve({ status: "complete", personalIdentityNumber: state.personalIdentityNumber, name: SIGNER_NAME });
+    }
+  }
+
+  cancel(orderRef: string): Promise<void> {
+    this.#throwIfFailing();
+    const order = this.#order(orderRef);
+    order.cancelled = true;
+    if (order.state.status === "pending") {
+      order.state = { status: "failed", hintCode: "userCancel" };
+    }
+    return Promise.resolve();
+  }
+
+  #order(orderRef: string): FakeOrder {
+    const order = this.orders.get(orderRef);
+    if (order === undefined) {
+      throw new Error(`The fake BankID provider has no order ${orderRef}.`);
+    }
+    return order;
+  }
+
+  /** The order whose start gave `autoStartToken`, as the answer of a start shows it. */
+  orderOf(autoStartToken: string): FakeOrder {
+    const order = [...this.orders.values()].find((each) => each.started.autoStartToken === autoStartToken);
+    if (order === undefined) {
+      throw new Error("The fake BankID provider gave no order with that autoStartToken.");
+    }
+    return order;
+  }
+
+  /** The person with `personalIdentityNumber` signs the order in the BankID app. */
+  complete(autoStartToken: string, personalIdentityNumber: string): void {
+    this.orderOf(autoStartToken).state = { status: "complete", personalIdentityNumber };
+  }
+
+  /** The order fails, with `hintCode`, such as userCancel or expiredTransaction. */
+  fail(autoStartToken: string, hintCode = "userCancel"): void {
+    this.orderOf(autoStartToken).state = { status: "failed", hintCode };
+  }
+
+  /** The hint code that a pending order answers with, such as userSign once the person opened the app. */
+  hint(autoStartToken: string, hintCode: string): void {
+    this.orderOf(autoStartToken).hintCode = hintCode;
+  }
+
+  /** Makes the provider's next call throw `error`, as a BankID service that fails does. */
+  failNext(error: Error): void {
+    this.#failNext = error;
+  }
+}
+
+/** The answer of a start: NortFox's order id and the data for the BankID app. */
+export interface BankIdOrderAnswer {
+  readonly orderId: string;
+  readonly autoStartToken: string;
+  readonly qrData: string;
+}
+
+/** A started login order: the answer, and the login cookie that binds it to the browser. */
+export interface StartedLogin extends BankIdOrderAnswer {
+  readonly login: string;
+}
+
+/** The login cookie that an answer sets, or a throw when it sets none. */
+export function loginCookieOf(response: Response): string {
+  const login = setCookiesOf(response)["__Host-nortfox-login"]?.value;
+  if (login === undefined) {
+    throw new Error("The answer set no login cookie.");
+  }
+  return login;
+}
+
+/** startBankIdLogin, as the web app sends it, with the browser's cookies. */
+export function startLogin(server: SignInApp, body: Readonly<Record<string, unknown>> = {}, browser: Browser = {}): Promise<Response> {
+  return postAsBrowser(server, "/v1/auth/bankid", body, browser);
+}
+
+/** collectBankIdLogin, as the web app polls it, with the browser's login cookie. */
+export function collectLogin(server: SignInApp, orderId: string, login: string | undefined, browser: Omit<Browser, "cookies"> = {}): Promise<Response> {
+  return sendAsBrowser(server, "POST", `/v1/auth/bankid/${orderId}/collect`, { ...browser, cookies: login === undefined ? {} : { login } });
+}
+
+/** confirmBankIdLogin, the first BankID login's password step, with the browser's login cookie. */
+export function confirmLogin(server: SignInApp, orderId: string, password: string, login: string | undefined, browser: Omit<Browser, "cookies"> = {}): Promise<Response> {
+  return postAsBrowser(server, `/v1/auth/bankid/${orderId}/confirm`, { password }, { ...browser, cookies: login === undefined ? {} : { login } });
+}
+
+/** Starts a login order, as a browser with `browser`'s cookies does, and gives its answer and the login cookie it set. */
+export async function startedLogin(server: SignInApp, body: Readonly<Record<string, unknown>> = {}, browser: Browser = {}): Promise<StartedLogin> {
+  const answer = await startLogin(server, body, browser);
+  const login = loginCookieOf(answer);
+  return { ...(await jsonOf<BankIdOrderAnswer>(answer)), login };
+}
+
+/** The session cookie that an answer sets, or a throw when it sets none. */
+export function sessionCookieOf(response: Response): string {
+  const session = setCookiesOf(response)["__Host-nortfox-session"]?.value;
+  if (session === undefined) {
+    throw new Error(`The answer ${String(response.status)} set no session cookie.`);
+  }
+  return session;
+}
+
+/**
+ * Signs `person` in with BankID through `fake`, as the web app does: a start,
+ * the person's signature in the BankID app, a collect, and the password step
+ * when the person's BankID is not on yet. Gives the session.
+ */
+export async function bankIdSignIn(server: SignInApp, fake: FakeBankId, person: TestIdentity, browser: Browser = {}): Promise<string> {
+  if (person.personalIdentityNumber === undefined) {
+    throw new Error("A BankID sign-in needs a person with a personnummer.");
+  }
+  const order = await startedLogin(server, {}, browser);
+  fake.complete(order.autoStartToken, person.personalIdentityNumber);
+  const collected = await collectLogin(server, order.orderId, order.login, browser);
+  const text = await collected.clone().text();
+  if (collected.status === 200 && (JSON.parse(text) as { status?: unknown }).status === "password-step") {
+    const confirmed = await confirmLogin(server, order.orderId, person.password, order.login, browser);
+    if (confirmed.status !== 204) {
+      throw new Error(`The password step answered ${String(confirmed.status)}: ${await confirmed.text()}`);
+    }
+    return sessionCookieOf(confirmed);
+  }
+  if (collected.status !== 200) {
+    throw new Error(`The collect answered ${String(collected.status)}: ${text}`);
+  }
+  return sessionCookieOf(collected);
+}
+
+/** A personnummer of the fixture guard's list that no active identity of the database has, for a new identity: a test frees one by deleting the identity that holds it. */
+export async function freeNumber(owner: Client): Promise<string> {
+  const taken = await owner.query<{ number: string }>("SELECT personal_identity_number AS number FROM access.identities WHERE personal_identity_number = ANY ($1)", [
+    BANKID_NUMBERS,
+  ]);
+  const held = new Set(taken.rows.map((row) => row.number));
+  const free = BANKID_NUMBERS.find((number) => !held.has(number));
+  if (free === undefined) {
+    throw new Error("Every personnummer of the fixture guard's list is taken in this database: delete an identity that holds one first.");
+  }
+  return free;
+}
+
+/** Turns BankID on for an identity with a personnummer, as its first BankID login's password step does, as the owner. */
+export async function turnOnBankId(owner: Client, person: string, at = new Date()): Promise<void> {
+  const changed = await owner.query("UPDATE access.identities SET bankid_enabled_at = $2 WHERE id = $1 AND bankid_enabled_at IS NULL", [person, at]);
+  if (changed.rowCount !== 1) {
+    throw new Error("BankID was not turned on: the identity has it on already, or has no personnummer.");
+  }
+}
+
+/** Gives an identity that has none a personnummer that no active identity has, as the owner, and gives the number. */
+export async function giveNumber(owner: Client, person: string): Promise<string> {
+  const number = await freeNumber(owner);
+  await owner.query("UPDATE access.identities SET personal_identity_number = $2 WHERE id = $1 AND personal_identity_number IS NULL", [person, number]);
+  const found = await owner.query<{ number: string }>("SELECT personal_identity_number AS number FROM access.identities WHERE id = $1", [person]);
+  const given = found.rows[0]?.number;
+  if (given === undefined) {
+    throw new Error("The identity does not exist.");
+  }
+  return given;
+}
+
+/** startBankIdVerification, as the web app sends it with the browser's session: the operation and the change it is for. */
+export function startVerification(server: SignInApp, session: string, operation: string, change: Readonly<Record<string, unknown>>, key?: string): Promise<Response> {
+  return writeAs(server, session, "POST", "/v1/me/verifications/bankid", { operation, change }, key === undefined ? {} : { key });
+}
+
+/** collectBankIdVerification, as the web app polls it with the browser's session. */
+export function collectVerification(server: SignInApp, session: string, orderId: string, key?: string): Promise<Response> {
+  return writeAs(server, session, "POST", `/v1/me/verifications/bankid/${orderId}/collect`, undefined, key === undefined ? {} : { key });
+}
+
+/**
+ * A BankID verification of `operation` and `change` for the person of
+ * `session`, a session from a BankID login: started, signed by `number` in
+ * the fake's BankID app, and collected as the web app does. Gives the order's
+ * id and what the collect answered.
+ */
+export async function verifiedOrder(
+  server: SignInApp,
+  fake: FakeBankId,
+  session: string,
+  number: string,
+  operation: string,
+  change: Readonly<Record<string, unknown>>,
+): Promise<{ readonly orderId: string; readonly collected: Readonly<Record<string, unknown>> }> {
+  const started = await jsonOf<BankIdOrderAnswer>(await startVerification(server, session, operation, change), 201);
+  fake.complete(started.autoStartToken, number);
+  return { orderId: started.orderId, collected: await jsonOf(await collectVerification(server, session, started.orderId)) };
+}

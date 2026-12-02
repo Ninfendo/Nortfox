@@ -18,7 +18,7 @@ import { CURSOR_KEY, FINGERPRINT_KEY, TEST_NOW, personOf, principalOf, runnerDep
 import { testEndSession, testGetPerson, testGetThing, testSignIn } from "../../test/shapes.ts";
 import type { CookieEffect } from "../auth/cookies.ts";
 import { ServerBusy } from "../auth/password.ts";
-import type { Ending, PersonSettings, PersonWork, Queryable, TransactionSettings, Work } from "../db/database.ts";
+import { commit, type Ending, type PersonSettings, type PersonWork, type Queryable, type TransactionSettings, type Work } from "../db/database.ts";
 import { codeOf } from "../db/refusals.ts";
 import { getCompanyHandler } from "../modules/companies/get-company.ts";
 import { healthHandler } from "../modules/status/health.ts";
@@ -51,6 +51,8 @@ import {
   type OperationCall,
   type PageResult,
   type PersonCall,
+  type PersonOptions,
+  type RuleRefusal,
 } from "./operation.ts";
 
 /** The challenge of an operation that a token may call by its scope: the session cookie's, and the bearer token's beside it. */
@@ -1221,6 +1223,74 @@ describe("runOperation for a signed-in person's operation", () => {
         refusal: { kind: "too-many-attempts", retryAfterSeconds: 3 },
       });
       expect(transactions).toHaveLength(1);
+    });
+  });
+
+  // The hook after a refusal (PersonOptions.afterRefusal): a count that the
+  // call's refusal decides, such as a taken personnummer's, is written once
+  // the call's transaction has rolled back and let its connection go, in a
+  // transaction of its own that commits before the answer.
+  describe("with a hook after a refusal", () => {
+    const keyed = (key: string): OperationCall => ({ context: PERSON, input: { query: {}, body: undefined }, idempotency: { key }, request: { ipAddress: "192.0.2.7" }, later: () => undefined });
+    const TAKEN: RuleRefusal = { code: "personal-identity-number-taken", detail: "Another identity has this personnummer." };
+
+    /** A hook that writes in a transaction of its own, and notes what it saw and how many transactions were open then. */
+    function noting(transactions: readonly { readonly ended?: string }[], seen: unknown[]): NonNullable<PersonOptions<unknown, unknown>["afterRefusal"]> {
+      return async (hookCall, _input, refusal) => {
+        seen.push({ refusal, personId: hookCall.context.personId, ipAddress: hookCall.request.ipAddress, open: transactions.filter((each) => each.ended === undefined).length });
+        await hookCall.database.write(PERSON_SETTINGS, () => Promise.resolve(commit(undefined)));
+      };
+    }
+
+    it("runs after the call's transaction has rolled back and let its connection go, with the refusal, and its own transaction commits before the answer", async () => {
+      const { database, transactions } = recordingDatabase(personKeyAnswers([[]]));
+      const seen: unknown[] = [];
+      const handler = handlePerson(testEndSession, () => Promise.resolve(refused(TAKEN)), { afterRefusal: noting(transactions, seen) });
+      expect(await runOperation(handler, keyed("k-h1"), runnerDeps(database))).toEqual({ ok: false, refusal: { kind: "rule", refusal: TAKEN } });
+      expect(seen).toEqual([{ refusal: { kind: "rule", refusal: TAKEN }, personId: PERSON.personId, ipAddress: "192.0.2.7", open: 0 }]);
+      expect(transactions).toEqual([
+        { mode: "write", settings: PERSON_SETTINGS, ended: "rollback" },
+        { mode: "write", settings: PERSON_SETTINGS, ended: "commit" },
+      ]);
+    });
+
+    it("runs for a refusal of the database that the runner maps from the call's transaction, such as a unique violation", async () => {
+      const { database, transactions } = recordingDatabase(personKeyAnswers([[]]));
+      const seen: unknown[] = [];
+      const violation = Object.assign(new Error("duplicate key value violates unique constraint"), { code: "23505", constraint: "identities_personal_identity_number_key" });
+      const handler = handlePerson(testEndSession, () => Promise.reject(violation), { afterRefusal: noting(transactions, seen) });
+      const outcome = await runOperation(handler, keyed("k-h2"), runnerDeps(database));
+      expect(outcome).toMatchObject({ ok: false, refusal: { kind: "rule", refusal: { code: "personal-identity-number-taken" } } });
+      expect(seen).toEqual([{ refusal: (outcome as { refusal: unknown }).refusal, personId: PERSON.personId, ipAddress: "192.0.2.7", open: 0 }]);
+      expect(transactions.map((each) => each.ended)).toEqual(["throw", "commit"]);
+    });
+
+    it("runs for a write with the key policy none and for a read too, and never for a success, a refusal of the check or a replay", async () => {
+      const { database, transactions } = recordingDatabase(personKeyAnswers([[], []]));
+      const seen: unknown[] = [];
+      const refusing = handlePerson(testEndSession, () => Promise.resolve(refused(TAKEN)), { afterRefusal: noting(transactions, seen) });
+      await runOperation(refusing, { ...keyed("k-h3"), idempotency: "none" }, runnerDeps(database));
+      expect(seen).toHaveLength(1);
+      const reading = handlePerson(testGetPerson, () => Promise.resolve(refused(TAKEN)), { afterRefusal: noting(transactions, seen) });
+      await runOperation(reading, { ...call(PERSON), request: { ipAddress: "192.0.2.7" }, later: () => undefined }, runnerDeps(database));
+      expect(seen).toHaveLength(2);
+      const succeeding = handlePerson(testEndSession, ending, { afterRefusal: noting(transactions, seen) });
+      expect(await runOperation(succeeding, keyed("k-h4"), runnerDeps(database))).toMatchObject({ ok: true });
+      const checked = handlePerson(testEndSession, ending, { check: () => Promise.resolve(refused(TAKEN)), afterRefusal: noting(transactions, seen) });
+      expect(await runOperation(checked, keyed("k-h5"), runnerDeps(database))).toMatchObject({ ok: false });
+      const stored = { request_hash: requestHash(FINGERPRINT_KEY, "testEndSession", {}, undefined), response_status: 204, response_body: {} };
+      const replayed = recordingDatabase(personKeyAnswers([[stored]]));
+      expect(await runOperation(handlePerson(testEndSession, ending, { afterRefusal: noting(replayed.transactions, seen) }), keyed("k-h6"), runnerDeps(replayed.database))).toMatchObject({
+        ok: true,
+      });
+      expect(seen).toHaveLength(2);
+    });
+
+    it("throws a hook's error on, after the call's transaction has rolled back", async () => {
+      const { database, transactions } = recordingDatabase(personKeyAnswers([[]]));
+      const handler = handlePerson(testEndSession, () => Promise.resolve(refused(TAKEN)), { afterRefusal: () => Promise.reject(new Error("The count failed.")) });
+      await expect(runOperation(handler, keyed("k-h7"), runnerDeps(database))).rejects.toThrow("The count failed.");
+      expect(transactions.map((each) => each.ended)).toEqual(["rollback"]);
     });
   });
 

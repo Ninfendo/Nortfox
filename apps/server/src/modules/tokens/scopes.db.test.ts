@@ -87,6 +87,10 @@ describe("a token without the operation's scope", () => {
     totpCodeOf: () => Promise.reject(new Error("No operation with a scope takes a code of a new TOTP secret.")),
     resetToken: () => Promise.reject(new Error("No operation with a scope takes a password reset link.")),
     recoveryCode: () => Promise.reject(new Error("No operation with a scope takes a recovery code.")),
+    bankIdLogin: () => Promise.reject(new Error("No operation with a scope takes a BankID login order.")),
+    bankIdFirstLogin: () => Promise.reject(new Error("No operation with a scope takes the first BankID login's order.")),
+    bankIdSessionOf: () => Promise.reject(new Error("No operation with a scope takes a session from a BankID login.")),
+    bankIdVerificationOf: () => Promise.reject(new Error("No operation with a scope takes a BankID verification order.")),
   };
 
   /** What the company holds that an operation writes: a refused call leaves it as it was. */

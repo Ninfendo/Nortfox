@@ -118,6 +118,10 @@ describe("GET /openapi.json", () => {
       "ApiToken",
       "AuthorizationRedirect",
       "AuthorizationRequest",
+      "BankIdLoginStatus",
+      "BankIdOrder",
+      "BankIdVerificationStatus",
+      "ChangeVerification",
       "Company",
       "CompanyChoice",
       "CompanySummary",
@@ -157,6 +161,7 @@ describe("GET /openapi.json", () => {
       "User",
       "UserRights",
       "Verification",
+      "VerifiedChangeBody",
     ]);
   });
 

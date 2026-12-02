@@ -9,7 +9,8 @@
 // at the production cost (auth/password.ts), which this module's test pins:
 // a change here that lowers it fails there. Every error goes to the safe
 // report (api/report.ts). The install's mail goes through its SMTP server,
-// when it has one set up (mail/smtp.ts).
+// when it has one set up (mail/smtp.ts), and its BankID sign-ins through its
+// BankID provider, when it has one (none ships yet: config.ts).
 
 import { randomBytes } from "node:crypto";
 import { reportSafely } from "./api/report.ts";
@@ -41,5 +42,6 @@ export function serverAppOptions(config: ServerConfig, database: Database): AppO
     now: systemClock,
     report: reportSafely,
     ...(config.smtp === undefined ? {} : { mail: { mailer: smtpMailer(config.smtp), publicOrigin: config.publicOrigin } }),
+    ...(config.bankId === undefined ? {} : { bankId: config.bankId }),
   };
 }

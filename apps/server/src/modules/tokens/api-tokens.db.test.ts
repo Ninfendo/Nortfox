@@ -10,8 +10,9 @@
 // on /v1 only, never on /mcp (open point 7). It may do what its scopes and
 // its person's permissions in its company both allow, and nothing that
 // serves or needs a browser session: so a token never makes a token.
-// createApiToken takes the scopes of SCOPES by their exact names, and
-// getMe through a token holds no personnummer and no mobile number. The
+// createApiToken takes the scopes of SCOPES by their exact names, and refuses
+// a session from a BankID login (T16, the owner's choice G of 2026-12-01),
+// and getMe through a token holds no personnummer and no mobile number. The
 // people and the companies are made up.
 
 import { randomUUID } from "node:crypto";
@@ -26,6 +27,7 @@ import { OPERATION_ARGUMENTS, type ArgumentsFixture } from "../../../test/operat
 import {
   TEST_ORIGIN,
   addSignInIdentity,
+  chooseCompany,
   cookieHeader,
   expectNoSecretsAtRestFromSignInApps,
   getAs,
@@ -36,10 +38,12 @@ import {
   untilSomeoneWaitsForLock,
   writeAs,
   type SignInApp,
+  type TestIdentity,
 } from "../../../test/sign-in.ts";
 import { codeAt, enrolNewTotp, openEmailChange } from "../../../test/profile.ts";
 import { apiTokenBody, asToken, callWithToken, makeApiToken } from "../../../test/tokens.ts";
 import { apiCompany, calls, invite, joinWith, newMember, sessionIn, type ApiCompany } from "../../../test/users.ts";
+import { bankIdSignIn, turnOnBankId, verifiedOrder } from "../../../test/bankid.ts";
 import { newToken, tokenHash } from "../../auth/tokens.ts";
 
 /** The operations a token may never call: those that serve or need a browser session, but the ones that run before sign-in, which anyone may call. */
@@ -100,6 +104,15 @@ describe("an API token", () => {
     await pool.pool.end();
     await db.close();
   });
+
+  /** A session of alfa's creator from a BankID login: the creator holds a personnummer, and gets BankID on the first time. */
+  async function creatorBankIdSession(person: TestIdentity): Promise<string> {
+    const on = await superuser.query("SELECT 1 FROM access.identities WHERE id = $1 AND bankid_enabled_at IS NOT NULL", [person.id]);
+    if (on.rowCount === 0) {
+      await turnOnBankId(owner, person.id);
+    }
+    return bankIdSignIn(server, server.bankId, { ...person, personalIdentityNumber: PERSONAL_IDENTITY_NUMBERS[0] });
+  }
 
   async function storedToken(id: string): Promise<Record<string, unknown> | undefined> {
     const found = await superuser.query<Record<string, unknown>>(
@@ -232,6 +245,11 @@ describe("an API token", () => {
       totpCodeOf: async (person) => codeAt(server, await enrolNewTotp(server, alfa.session, person.password)),
       resetToken: () => Promise.reject(new Error("No such operation takes a password reset link.")),
       recoveryCode: () => Promise.reject(new Error("No such operation takes a recovery code.")),
+      bankIdLogin: () => Promise.reject(new Error("No such operation takes a BankID login order.")),
+      bankIdFirstLogin: () => Promise.reject(new Error("No such operation takes the first BankID login's order.")),
+      bankIdSessionOf: (person) => creatorBankIdSession(person),
+      bankIdVerificationOf: async (person, operation, change) =>
+        (await verifiedOrder(server, server.bankId, await creatorBankIdSession(person), PERSONAL_IDENTITY_NUMBERS[0], operation, change)).orderId,
     };
 
     it("covers every operation that serves or needs a browser session", () => {
@@ -254,6 +272,8 @@ describe("an API token", () => {
         "createRecoveryCode",
         "listMyActivity",
         "deleteMe",
+        "startBankIdVerification",
+        "collectBankIdVerification",
       ]);
     });
 
@@ -270,6 +290,38 @@ describe("an API token", () => {
       // The token still works where its scopes and its person allow.
       expect((await asToken(server, token, "GET", "/v1/me")).status).toBe(200);
     });
+  });
+
+  it("createApiToken refuses a session from a BankID login with bankid-session-not-allowed, and writes nothing", async () => {
+    const session = await creatorBankIdSession(alfa.creator);
+    expect((await chooseCompany(server, session, alfa.id)).status).toBe(200);
+    const before = await superuser.query<{ rows: string }>(
+      `SELECT pg_catalog.jsonb_build_array(
+         (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.api_tokens AS t),
+         (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.events AS t WHERE t.heading <> 'sign-in'),
+         (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.account_events AS t WHERE t.kind <> 'sign-in'),
+         (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.idempotency_keys AS t)
+       )::text AS rows`,
+    );
+    const answer = await writeAs(server, session, "POST", "/v1/api-tokens", apiTokenBody());
+    expect(await jsonOf(answer, 422)).toEqual({
+      type: "about:blank",
+      title: "Unprocessable Content",
+      status: 422,
+      detail: "A session from a BankID login makes no API token and approves no MCP client. Sign in with the password to do it.",
+      code: "bankid-session-not-allowed",
+    });
+    const after = await superuser.query<{ rows: string }>(
+      `SELECT pg_catalog.jsonb_build_array(
+         (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.api_tokens AS t),
+         (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.events AS t WHERE t.heading <> 'sign-in'),
+         (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.account_events AS t WHERE t.kind <> 'sign-in'),
+         (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.idempotency_keys AS t)
+       )::text AS rows`,
+    );
+    expect(after.rows).toEqual(before.rows);
+    // A session from a password sign-in of the same person still makes one.
+    expect((await makeApiToken(server, alfa.session)).token).toMatch(/^nft_/);
   });
 
   it("createApiToken takes each scope of SCOPES and refuses any other name, also one that differs only in letter case", async () => {

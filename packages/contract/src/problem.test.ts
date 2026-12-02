@@ -57,6 +57,9 @@ const TOKEN_REFUSALS = ["api-token-not-found", "authorization-request-invalid", 
 /** The refusals of a change of the person's own login data, of a password reset link and of a recovery code. */
 const PROFILE_REFUSALS = ["verification-required", "verification-failed", "personal-identity-number-set", "reset-link-invalid", "recovery-failed"] as const;
 
+/** The refusals of BankID: no provider set up, a personnummer that no identity has, a verification in a session from another sign-in or of a change that only the password approves, and a session from a BankID login that would give out another credential. */
+const BANKID_REFUSALS = ["bankid-not-configured", "bankid-unknown-person", "bankid-login-required", "password-verification-required", "bankid-session-not-allowed"] as const;
+
 describe("jsonPointer", () => {
   it.each([
     [[], ""],
@@ -208,6 +211,13 @@ describe("fieldIssues", () => {
       pointer: "/u",
       data: { value: true },
     });
+    // A field of several forms that is not there is missing, as a field of one form is: a verification of the password or a BankID order.
+    expect(onlyIssue(z.strictObject({ u: z.union([z.strictObject({ a: z.string() }), z.strictObject({ b: z.string() })]) }), {})).toEqual({
+      code: "missing-field",
+      detail: "The field /u is missing.",
+      pointer: "/u",
+      data: {},
+    });
     expect(onlyIssue(z.record(z.string().max(1), z.string()), { bb: "x" })).toEqual({
       code: "invalid-value",
       detail: "The field /bb is not a name this object allows.",
@@ -356,7 +366,7 @@ describe("the problem codes", () => {
       "fiscal-year-strands-rows",
     ];
     expect(Object.entries(PROBLEM_CODES).filter(([, status]) => status === 422).map(([code]) => code).sort()).toEqual(
-      [...rules, "idempotency-key-reused", "sign-in-failed", "setup-link-invalid", "company-not-available", ...USER_REFUSALS, ...INVITATION_REFUSALS, ...TOKEN_REFUSALS, ...PROFILE_REFUSALS].sort(),
+      [...rules, "idempotency-key-reused", "sign-in-failed", "setup-link-invalid", "company-not-available", ...USER_REFUSALS, ...INVITATION_REFUSALS, ...TOKEN_REFUSALS, ...PROFILE_REFUSALS, ...BANKID_REFUSALS].sort(),
     );
   });
 
@@ -366,6 +376,16 @@ describe("the problem codes", () => {
 
   it("list the refusals of the invitations and of the unique keys, each at 422", () => {
     expect(Object.fromEntries(INVITATION_REFUSALS.map((code) => [code, PROBLEM_CODES[code]]))).toEqual(Object.fromEntries(INVITATION_REFUSALS.map((code) => [code, 422])));
+  });
+
+  it("list the refusals of BankID, each at 422", () => {
+    expect(Object.fromEntries(BANKID_REFUSALS.map((code) => [code, PROBLEM_CODES[code]]))).toEqual({
+      "bankid-not-configured": 422,
+      "bankid-unknown-person": 422,
+      "bankid-login-required": 422,
+      "password-verification-required": 422,
+      "bankid-session-not-allowed": 422,
+    });
   });
 
   it("list the refusals of a change of the person's own login data, of a password reset link and of a recovery code, each at 422", () => {

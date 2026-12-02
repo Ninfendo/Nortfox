@@ -9,6 +9,7 @@
 // /personalIdentityNumber. The numbers that pass are the fixture guard's
 // test numbers; the others are no numbers at all.
 
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { bodySchema } from "../operation.ts";
@@ -27,6 +28,39 @@ describe("addPersonalIdentityNumber's personnummer", () => {
   it("takes a personnummer and a coordination number with a valid date and check digit", () => {
     for (const number of ["19900101-2385", "20000101-2384", "20100101-2382", "20260161-2381"]) {
       expect(problemsOf(number), number).toEqual([]);
+    }
+  });
+
+  it("takes every personnummer and coordination number of the fixture guard's list, read from the list, so a new entry is checked too", () => {
+    const listed = readFileSync(new URL("../../../../scripts/fixtures/test-values.txt", import.meta.url), "utf8")
+      .split("\n")
+      .map((line) => /^(personal-identity-number|coordination-number) ([0-9]{8}-[0-9]{4})$/.exec(line.trim()))
+      .flatMap((match) => (match?.[2] === undefined ? [] : [match[2]]));
+    expect(listed.length).toBeGreaterThanOrEqual(4);
+    expect(listed).toContain("20260161-2381");
+    for (const number of listed) {
+      expect(problemsOf(number), number).toEqual([]);
+    }
+  });
+
+  it.each(["19900101-2385", "20260161-2381"])("refuses each of the nine other last digits of %s with bad-format, with part 6's detail and facts", (number) => {
+    const right = Number(number.slice(12));
+    const others = Array.from({ length: 10 }, (_, digit) => digit).filter((digit) => digit !== right);
+    expect(others).toHaveLength(9);
+    for (const digit of others) {
+      const wrong = `${number.slice(0, 12)}${String(digit)}`;
+      const parsed = (bodySchema(addPersonalIdentityNumber) ?? z.never()).safeParse({ personalIdentityNumber: wrong, password: "mitt-lösenord" }, { reportInput: true });
+      expect(parsed.success, wrong).toBe(false);
+      const issues = parsed.success ? [] : fieldIssues(parsed.error.issues);
+      expect(issues, wrong).toEqual([
+        {
+          code: "bad-format",
+          detail:
+            "The field /personalIdentityNumber does not have the format of a personnummer: its date, or a coordination number's day less 60, is no date from 1800 to 2099, or its last digit is not the check digit.",
+          pointer: "/personalIdentityNumber",
+          data: { format: "personnummer", value: wrong },
+        },
+      ]);
     }
   });
 

@@ -1,0 +1,288 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The BankID sign-in (issue 12, The login identity 2 and 5; plan 2.16 and
+// 2.20), through the install's BankID provider. With no provider set up,
+// each of the three operations refuses with 422 bankid-not-configured, and
+// writes nothing.
+//
+// - startBankIdLogin asks the provider to start an order, with the address
+//   of the person's request, and keeps it in access.bankid_orders for 10
+//   minutes, bound to the browser's login cookie: the one the browser holds,
+//   or a new one, which the answer sets for 10 minutes either way. The order
+//   keeps the authorization request whose id, nfq_, the sign-in passed, while
+//   that request lives and is bound to the same cookie (the owner's choice B
+//   of 2026-12-01). The answer gives NortFox's own order id, nfb_, the
+//   auto-start token and the QR data at the start.
+// - collectBankIdLogin reads the order by its id and the login cookie: one
+//   that is unknown, used, past its end or another browser's gets 422
+//   sign-in-failed. A pending order asks the provider, with no transaction
+//   open. Pending gives fresh QR data and the hint code; failed fails the
+//   order, and gives the hint code; complete gives, in one transaction, the
+//   active identity that holds the personnummer that signed
+//   (access.complete_bankid_login). A personnummer that no active identity
+//   holds gets 422 bankid-unknown-person, and is kept nowhere: the order stays
+//   pending. When the identity's BankID is on, the order is used, and the
+//   session opens with the method bankid and no second step, with its cookie
+//   and a sign-in in Kontoaktivitet. Otherwise the order waits at the
+//   password step, unused, and the answer says so; a collect of it again
+//   says so again, and asks the provider nothing. Of two collects at once,
+//   one gets the session, and the other finds the order used.
+// - confirmBankIdLogin is the first BankID login's password step (the
+//   owner's choice C): for an order that waits at it, in the browser that
+//   started it, before its end. The password counts as a password by the
+//   personnummer at loginWithPassword (login.ts): in that form's counter,
+//   with its delays and 429, and in the identity's silent cap. A wrong one,
+//   or any order that waits for no password, gets 422 sign-in-failed; a
+//   wrong one is a failed sign-in with the method bankid, written after the
+//   answer, as open point 17 says. A right password holds the login it was
+//   checked against: one transaction as the person takes the identity FOR NO
+//   KEY UPDATE, reads that it is active with the password hash the check
+//   read, uses the order, turns BankID on (access.confirm_bankid_login), and
+//   only then gives the counts back and opens the session. A change of the
+//   password or a reset that came while the password was checked, a
+//   deletion, and a second step of the same order make it 422
+//   sign-in-failed, with nothing set or opened.
+//
+// A sign-in at an MCP client's authorization step names the client as its
+// application, in Kontoaktivitet and in a failed sign-in's entries, while
+// the request that the order keeps lives and the login cookie is bound to it
+// (signInApplication, account-events.ts).
+
+import { collectBankIdLogin, confirmBankIdLogin, startBankIdLogin, type BankIdLoginStatus, type BankIdOrder } from "@nortfox/contract";
+import { handleNone, ok, refused, tooManyAttempts, type Answer, type NoneCall, type RuleRefusal } from "../../api/operation.ts";
+import { newToken, tokenHash, tokenKind } from "../../auth/tokens.ts";
+import { commit, rollBack, type Ending, type Queryable } from "../../db/database.ts";
+import type { SignInApplication } from "../audit/entries.ts";
+import { addAccountEvent, asPerson, servedRequest, signInApplication, signInDetails } from "./account-events.ts";
+import { BANKID_NOT_CONFIGURED, BANKID_ORDER_MS, freshQrData, orderAnswer, sealQrSecret, type QrSource } from "./bankid/orders.ts";
+import type { BankIdProvider } from "./bankid/provider.ts";
+import { checkAttempt, countPasswordAttempt, failedAttempt, rightAttempt, type Login, type PasswordAttempt } from "./login.ts";
+import { openSession } from "./sign-in.ts";
+
+/** The one answer of a collect of an order that does not work here: unknown, used, past its end, or another browser's. */
+const ORDER_FAILED: RuleRefusal = {
+  code: "sign-in-failed",
+  detail: "The sign-in failed: the BankID order is unknown, used, past its end, or started in another browser.",
+};
+
+/** The one answer of every failed password step of a first BankID login. */
+const STEP_FAILED: RuleRefusal = {
+  code: "sign-in-failed",
+  detail: "The sign-in failed: the password is wrong, or the BankID order waits for no password: it is unknown, used, past its end, or started in another browser.",
+};
+
+/** A personnummer that signed and that no active identity holds. */
+const UNKNOWN_PERSON: RuleRefusal = {
+  code: "bankid-unknown-person",
+  detail: "No NortFox ID has the personnummer that signed in the BankID app. Add your personnummer to your NortFox ID first, signed in another way.",
+};
+
+/**
+ * A live login order, as access.bankid_login_order gives it. A complete
+ * login order is used as its session opens, so a live one is pending, failed,
+ * or waiting at the password step.
+ */
+interface LoginOrder extends QrSource {
+  readonly order_id: string;
+  readonly status: "pending" | "failed" | "password-step";
+  readonly identity_id: string | null;
+  readonly personal_identity_number: string | null;
+  readonly oauth_request_id: string | null;
+}
+
+/** The live login order `orderId` that the login cookie `login` binds, or undefined. */
+async function loginOrder(tx: Queryable, orderId: string, login: string, at: Date): Promise<LoginOrder | undefined> {
+  const found = await tx.query<LoginOrder>(
+    `SELECT order_id, status, order_ref, qr_start_token, qr_start_secret, started_at, identity_id, personal_identity_number, oauth_request_id
+     FROM access.bankid_login_order($1, $2, $3)`,
+    [tokenHash(orderId), tokenHash(login), at],
+  );
+  return found.rows[0];
+}
+
+/** The install's provider, or the refusal of an install with none. */
+function providerOf(call: NoneCall): BankIdProvider | Answer<never> {
+  return call.services.bankId ?? refused(BANKID_NOT_CONFIGURED);
+}
+
+/** Whether a value is the refusal that providerOf gives. */
+function isRefusal(value: BankIdProvider | Answer<never>): value is Answer<never> {
+  return "ok" in value;
+}
+
+export const startBankIdLoginHandler = handleNone(startBankIdLogin, async (call, { body }): Promise<Answer<BankIdOrder>> => {
+  const provider = providerOf(call);
+  if (isRefusal(provider)) {
+    return provider;
+  }
+  const { database, channel, request, services } = call;
+  // The browser's login cookie binds the order, or a new one when it holds none.
+  const binding = request.login !== undefined && tokenKind(request.login) === "login" ? request.login : newToken("login");
+  const started = await provider.start({ endUserIp: request.ipAddress });
+  const at = call.now();
+  const orderId = newToken("bankidOrder");
+  await database.write({ channel }, async (tx) => {
+    const served = await servedRequest(tx, { ...request, login: binding }, body.authorizationRequestId, at);
+    await tx.query("SELECT access.open_bankid_login($1, $2, $3, $4, $5, $6, $7, $8)", [
+      tokenHash(orderId),
+      tokenHash(binding),
+      served.id,
+      started.orderRef,
+      started.qrStartToken,
+      sealQrSecret(services.installKey, started),
+      at,
+      new Date(at.getTime() + BANKID_ORDER_MS),
+    ]);
+    return commit(undefined);
+  });
+  return ok(orderAnswer(orderId, started), [{ kind: "set-login", token: binding }]);
+});
+
+/** What the transaction of a complete order gave: the session, the password step, or why it gave neither. */
+type Completed = { readonly session: string } | "password-step" | "unknown" | "used";
+
+/**
+ * A complete order of the provider's, for `personalIdentityNumber`, in one
+ * transaction: the order names the active identity that holds the number,
+ * and either opens its session, as that person, or waits at the password
+ * step.
+ */
+function completeLogin(call: NoneCall, order: LoginOrder, personalIdentityNumber: string, at: Date): Promise<Completed> {
+  const { request } = call;
+  return call.database.lookup(call.channel, async (tx): Promise<Ending<Completed>> => {
+    const done = await tx.query<{ identity_id: string | null; bankid_enabled: boolean }>("SELECT identity_id, bankid_enabled FROM access.complete_bankid_login($1, $2, $3)", [
+      order.order_id,
+      personalIdentityNumber,
+      at,
+    ]);
+    const [row] = done.rows;
+    if (row === undefined) {
+      return rollBack("used");
+    }
+    if (row.identity_id === null) {
+      return rollBack("unknown");
+    }
+    if (!row.bankid_enabled) {
+      return commit("password-step");
+    }
+    // The identity is held, active, since the order named it.
+    await tx.actAs(row.identity_id, "user");
+    const session = await openSession(tx, row.identity_id, "bankid", null, null, at);
+    if (session === undefined) {
+      return rollBack("used");
+    }
+    const application = await signInApplication(tx, request, order.oauth_request_id, at);
+    await addAccountEvent(tx, row.identity_id, { kind: "sign-in", details: signInDetails("bankid", undefined, request, "succeeded", application) });
+    return commit({ session });
+  });
+}
+
+export const collectBankIdLoginHandler = handleNone(collectBankIdLogin, async (call, { params }): Promise<Answer<BankIdLoginStatus>> => {
+  const provider = providerOf(call);
+  if (isRefusal(provider)) {
+    return provider;
+  }
+  const { database, channel, request, services } = call;
+  const at = call.now();
+  const login = request.login;
+  const order = login === undefined ? undefined : await database.read({ channel }, async (tx) => commit(await loginOrder(tx, params.orderId, login, at)));
+  if (order === undefined) {
+    return refused(ORDER_FAILED);
+  }
+  if (order.status !== "pending") {
+    // A failed order, and one at the password step, ask the provider nothing more.
+    return ok({ status: order.status });
+  }
+  const collected = await provider.collect(order.order_ref);
+  switch (collected.status) {
+    case "pending":
+      return ok({ status: "pending", hintCode: collected.hintCode, qrData: freshQrData(services.installKey, order, at) });
+    case "failed":
+      await database.write({ channel }, async (tx) => {
+        await tx.query("SELECT access.fail_bankid_order($1, $2)", [order.order_id, at]);
+        return commit(undefined);
+      });
+      return ok({ status: "failed", hintCode: collected.hintCode });
+    case "complete": {
+      const completed = await completeLogin(call, order, collected.personalIdentityNumber, at);
+      if (completed === "used") {
+        return refused(ORDER_FAILED);
+      }
+      if (completed === "unknown") {
+        return refused(UNKNOWN_PERSON);
+      }
+      if (completed === "password-step") {
+        return ok({ status: "password-step" });
+      }
+      return ok({ status: "complete" }, [{ kind: "set-session", token: completed.session }]);
+    }
+  }
+});
+
+/** The password step's attempt, counted, with the order it is for and the application the sign-in names. */
+type StepClaim = PasswordAttempt & { readonly order: LoginOrder; readonly application: SignInApplication };
+
+export const confirmBankIdLoginHandler = handleNone(confirmBankIdLogin, async (call, { params, body }): Promise<Answer<Record<string, never>>> => {
+  const provider = providerOf(call);
+  if (isRefusal(provider)) {
+    return provider;
+  }
+  const { database, channel, request, services } = call;
+  const login = request.login;
+  if (login === undefined) {
+    return refused(STEP_FAILED);
+  }
+  const at = call.now();
+  const claim = await database.write({ channel }, async (tx): Promise<Ending<StepClaim | { readonly wait: number } | "no-step">> => {
+    const order = await loginOrder(tx, params.orderId, login, at);
+    // An order at the step has completed with its identity's personnummer.
+    if (order?.status !== "password-step" || order.personal_identity_number === null) {
+      return rollBack("no-step");
+    }
+    // The password counts as one by the personnummer at loginWithPassword: in that form's counter, and in the identity's cap.
+    const attempt = await countPasswordAttempt(tx, services.installKey, order.personal_identity_number, at);
+    if ("wait" in attempt) {
+      return rollBack(attempt);
+    }
+    return commit({ ...attempt, order, application: await signInApplication(tx, request, order.oauth_request_id, at) });
+  });
+  if (claim === "no-step") {
+    return refused(STEP_FAILED);
+  }
+  if ("wait" in claim) {
+    return tooManyAttempts(claim.wait);
+  }
+  const { order, application } = claim;
+  // The personnummer's identity is the order's, unless a deletion came between: then none.
+  const person: Login | undefined = claim.login?.identityId === order.identity_id ? claim.login : undefined;
+  const right = await checkAttempt(call, claim, body.password, person?.passwordHash);
+  if (!right || person?.passwordHash === undefined) {
+    await failedAttempt(call, claim, signInDetails("bankid", undefined, request, "failed", application), at);
+    return refused(STEP_FAILED);
+  }
+  const { passwordHash } = person;
+  const opened = await database.write(asPerson(person.identityId, channel), async (tx): Promise<Ending<string | undefined>> => {
+    // The identity first, FOR NO KEY UPDATE, and then, in a statement of its own, the login the password was checked against.
+    const confirmed = await tx.query<{ confirmed: boolean }>("SELECT access.confirm_bankid_login($1, $2, $3, $4) AS confirmed", [
+      order.order_id,
+      tokenHash(login),
+      passwordHash,
+      at,
+    ]);
+    // A SELECT of one function call gives one row.
+    if (!(confirmed.rows as [{ readonly confirmed: boolean }])[0].confirmed) {
+      return rollBack(undefined);
+    }
+    await rightAttempt(tx, { ...claim, login: person });
+    const session = await openSession(tx, person.identityId, "bankid", null, null, at);
+    if (session === undefined) {
+      return rollBack(undefined);
+    }
+    await addAccountEvent(tx, person.identityId, { kind: "sign-in", details: signInDetails("bankid", undefined, request, "succeeded", application) });
+    return commit(session);
+  });
+  if (opened === undefined) {
+    return refused(STEP_FAILED);
+  }
+  return ok({}, [{ kind: "set-session", token: opened }]);
+});

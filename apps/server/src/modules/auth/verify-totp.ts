@@ -20,8 +20,9 @@
 // 3. A wrong code has counted already. The tenth in 15 minutes locks the step
 //    for 15 minutes. Each wrong code, and the lock once, is written to
 //    Kontoaktivitet after the answer. Its application is mcp-client, with
-//    the client's clientId and clientName beside it, when the browser's
-//    login cookie binds a live authorization request of the client, and web
+//    the client's clientId and clientName beside it, when the challenge keeps
+//    the authorization request whose id the password step passed, while that
+//    request lives and the browser's login cookie is bound to it, and web
 //    otherwise (signInApplication, account-events.ts), read in the first
 //    transaction. The kind stays apart from the name, which the client
 //    chose, so no client's name takes the web app's code.
@@ -62,6 +63,8 @@ interface ChallengeRow {
   readonly device_hash: Buffer | null;
   readonly totp_secret_id: string | null;
   readonly totp_secret: Buffer | null;
+  /** The authorization request that the sign-in serves, while it lives. */
+  readonly oauth_request_id: string | null;
 }
 
 /** What the first transaction found: a claimed attempt with the identity's counter after its count and the application it signs in to, a lock to wait for, or nothing. */
@@ -138,7 +141,7 @@ export const verifyTotpHandler = handleNone(verifyTotp, async (call, { body }): 
   const at = call.now();
   const found = await database.write({ channel }, async (tx): Promise<Ending<Claimed>> => {
     const rows = await tx.query<ChallengeRow>(
-      "SELECT challenge_id, identity_id, status, method, device_hash, totp_secret_id, totp_secret FROM access.challenge_by_token($1, $2)",
+      "SELECT challenge_id, identity_id, status, method, device_hash, totp_secret_id, totp_secret, oauth_request_id FROM access.challenge_by_token($1, $2)",
       [tokenHash(body.challenge), at],
     );
     const [challenge] = rows.rows;
@@ -156,7 +159,7 @@ export const verifyTotpHandler = handleNone(verifyTotp, async (call, { body }): 
     if ((claim.rows as [{ readonly attempt: number | null }])[0].attempt === null) {
       return rollBack(undefined);
     }
-    return commit({ claimed: challenge, counted: after, application: await signInApplication(tx, request, at) });
+    return commit({ claimed: challenge, counted: after, application: await signInApplication(tx, request, challenge.oauth_request_id, at) });
   });
   if (found === undefined) {
     return refused(CODE_FAILED);

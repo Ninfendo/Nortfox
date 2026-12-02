@@ -12,9 +12,10 @@
 //   secret: at least 32 random bytes, in hexadecimal. No message ever holds
 //   the secret.
 
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { InstallKey } from "./auth/install-key.ts";
 import { serverConfig } from "./config.ts";
@@ -163,5 +164,65 @@ describe("NORTFOX_TRUST_PROXY", () => {
     expect(failure({ ...ENV, NORTFOX_TRUST_PROXY: value }, `7\n${SECRET}\n`)).toBe(
       `NORTFOX_TRUST_PROXY must be 1 when a proxy that adds X-Forwarded-For, such as the stack's Caddy, stands in front of the server, and 0 or unset when none does; "${value}" is neither.`,
     );
+  });
+});
+
+// F9's second half (the plan's 2c line on a missing provider): no BankID
+// provider ships before slice 2f, so an install has none, and every BankID
+// operation refuses with bankid-not-configured (modules/auth/bankid.db.test.ts).
+// The fake provider of the tests is test support only: no setting selects it,
+// no file of the build imports it, and the build that the server image
+// copies holds none of it.
+describe("the BankID provider", () => {
+  const SERVER = fileURLToPath(new URL("..", import.meta.url));
+
+  it("is none: an install has no BankID provider", () => {
+    expect(serverConfig(ENV, files(`7\n${SECRET}\n`)).bankId).toBeUndefined();
+    expect(serverConfig({ ...ENV, NORTFOX_BANKID_PROVIDER: "" }, files(`7\n${SECRET}\n`)).bankId).toBeUndefined();
+  });
+
+  it.each(["fake", "test", "FakeBankId", "../test/bankid.ts", "apps/server/test/bankid.ts", "mock", "1", "bankid"])(
+    "no configuration value selects the fake provider: NORTFOX_BANKID_PROVIDER=%s stops the start",
+    (value) => {
+      expect(failure({ ...ENV, NORTFOX_BANKID_PROVIDER: value }, `7\n${SECRET}\n`)).toBe(
+        "NORTFOX_BANKID_PROVIDER names a BankID provider, and this version of NortFox ships none: leave it unset. Without one, BankID does not work, and the other sign-ins do.",
+      );
+    },
+  );
+
+  it("is read from no other setting", () => {
+    const fakeEverywhere = Object.fromEntries(["NORTFOX_BANKID", "NORTFOX_BANKID_FAKE", "BANKID_PROVIDER", "NORTFOX_TEST_BANKID"].map((name) => [name, "fake"]));
+    expect(serverConfig({ ...ENV, ...fakeEverywhere }, files(`7\n${SECRET}\n`)).bankId).toBeUndefined();
+  });
+
+  it("no file of the build imports the fake: no file under apps/server/src but a test names apps/server/test/bankid.ts", () => {
+    const sources = readdirSync(join(SERVER, "src"), { recursive: true, encoding: "utf8" }).filter((path) => path.endsWith(".ts") && !path.endsWith(".test.ts"));
+    expect(sources.length).toBeGreaterThan(50);
+    const importing = sources.filter((path) => /test\/bankid(\.ts)?["']/.test(readFileSync(join(SERVER, "src", path), "utf8")));
+    expect(importing).toEqual([]);
+    // The tests that use the fake import it from apps/server/test, outside the build.
+    const tests = readdirSync(join(SERVER, "src"), { recursive: true, encoding: "utf8" }).filter((path) => path.endsWith(".test.ts"));
+    expect(tests.some((path) => /test\/bankid\.ts["']/.test(readFileSync(join(SERVER, "src", path), "utf8")))).toBe(true);
+  });
+
+  it("the build that the server image copies holds no fake: it compiles apps/server/src alone, without its tests, and apps/server/dist names no fake", () => {
+    const build = JSON.parse(readFileSync(join(SERVER, "tsconfig.build.json"), "utf8").replace(/^\s*\/\/.*$/gm, "")) as {
+      readonly compilerOptions: { readonly rootDir: string; readonly outDir: string };
+      readonly include: readonly string[];
+      readonly exclude: readonly string[];
+    };
+    expect(build.compilerOptions).toMatchObject({ rootDir: "src", outDir: "dist" });
+    expect(build.include).toEqual(["src"]);
+    expect(build.exclude).toEqual(["src/**/*.test.ts"]);
+    const dockerfile = readFileSync(join(SERVER, "..", "..", "deploy", "server", "Dockerfile"), "utf8");
+    expect(dockerfile).toContain("COPY --from=build /nortfox/apps/server/dist apps/server/dist");
+    expect(dockerfile).not.toMatch(/apps\/server\/test/);
+    // A build made before this test, such as the last pnpm build, holds no file of the tests and no fake.
+    const dist = join(SERVER, "dist");
+    const built = existsSync(dist) ? readdirSync(dist, { recursive: true, encoding: "utf8" }).filter((path) => path.endsWith(".js")) : [];
+    for (const path of built) {
+      expect(path, path).not.toMatch(/(^|[\\/])test[\\/]/);
+      expect(readFileSync(join(dist, path), "utf8"), path).not.toMatch(/FakeBankId|test\/bankid/);
+    }
   });
 });

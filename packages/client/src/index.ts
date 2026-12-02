@@ -10,6 +10,9 @@ export type {
   ApiToken,
   AuthorizationRedirect,
   AuthorizationRequest,
+  BankIdLoginStatus,
+  BankIdOrder,
+  BankIdVerificationStatus,
   Company,
   CompanyChoice,
   CompanySummary,
@@ -42,9 +45,10 @@ export type {
   User,
   UserRights,
   Verification,
+  VerifiedChangeBody,
   Operations
 } from "./generated.ts";
-export type { PermissionGroupKey, PermissionKey, Program, RightKey, Role, Scope, SysAdmin } from "./generated.ts";
+export type { ChangeVerification, PermissionGroupKey, PermissionKey, Program, RightKey, Role, Scope, SysAdmin } from "./generated.ts";
 export { ApiError } from "./runtime.ts";
 export type { CallOptions, ClientOptions, FetchFunction, WriteOptions } from "./runtime.ts";
 

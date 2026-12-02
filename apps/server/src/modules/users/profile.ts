@@ -10,10 +10,13 @@
 //
 // - updateMe changes the name, the mobile number and the language at once,
 //   and opens a change of the personal e-mail address, whose code goes to
-//   the new address (email-change.ts). Every field but the language needs
-//   the person's password, which the check verifies before the call's
-//   transaction (verification.ts). A new address on an install with no mail
-//   set up is refused before anything is counted or changed.
+//   the new address (email-change.ts). Every field but the language needs a
+//   verification, which the check verifies before the call's transaction
+//   (verification.ts): the person's password, or, in a session from a BankID
+//   login, a BankID order for exactly the change, which approves the name and
+//   the mobile number but no new address. The change uses the order in its
+//   own transaction. A new address on an install with no mail set up is
+//   refused before anything is counted or changed.
 // - confirmPersonalEmail checks the code in its check, which claims one of
 //   the change's five attempts and counts it in the person's verification
 //   counter. The right code uses the change once, and only then is the
@@ -23,7 +26,11 @@
 //   personnummer gets 422 personal-identity-number-set: it is added once,
 //   and the database refuses any change of it. One that another identity
 //   has gets 422 personal-identity-number-taken, from the unique index, also
-//   when two identities add it at once.
+//   when two identities add it at once. After the right password, such a
+//   refusal counts one failure in the person's verification counter, as a
+//   wrong password does, written by the hook after the refusal once the
+//   call's transaction has rolled back: so nobody can test number after
+//   number for an identity.
 //
 // Kontoaktivitet records each change of the e-mail address, the mobile
 // number and the personnummer.
@@ -35,7 +42,19 @@ import { MAIL_NOT_CONFIGURED_FOR_CODE } from "../../mail/mailer.ts";
 import { addAccountEvent, changeDetails } from "../auth/account-events.ts";
 import { claimEmailChange, codeMatches, openEmailChange } from "./email-change.ts";
 import { readMe } from "./identity.ts";
-import { CODE_FAILED, VERIFICATION_REQUIRED, checkPassword, verified, whileActive, type PasswordChecked } from "./verification.ts";
+import {
+  CODE_FAILED,
+  VERIFICATION_REQUIRED,
+  checkPassword,
+  checkVerification,
+  countVerificationFailure,
+  passwordOf,
+  useVerification,
+  verified,
+  whileActive,
+  type PasswordChecked,
+  type Verified,
+} from "./verification.ts";
 
 /** The person's profile: the login data, and the new personal e-mail address that waits for its code, while one does. */
 export async function readProfile(tx: Queryable, personId: string, at: Date): Promise<Profile> {
@@ -45,11 +64,15 @@ export async function readProfile(tx: Queryable, personId: string, at: Date): Pr
   return change === undefined ? identity : { ...identity, emailChange: { email: change.email, expiresAt: change.expires_at.toISOString() } };
 }
 
-export const updateMeHandler = handlePerson<typeof updateMe, PasswordChecked | undefined>(
+export const updateMeHandler = handlePerson<typeof updateMe, Verified | undefined>(
   updateMe,
-  whileActive(async ({ context, tx, now, request, services }, { body }) => {
+  whileActive(async ({ context, tx, now, request, services, checked }, { body }) => {
     const at = now();
     const person = context.personId;
+    const used = await useVerification(tx, checked, at);
+    if (used !== undefined) {
+      return used;
+    }
     const before = await readMe(tx, person);
     const name = body.name ?? before.user.name;
     const mobile = body.mobile === undefined ? (before.mobile ?? null) : body.mobile;
@@ -62,14 +85,14 @@ export const updateMeHandler = handlePerson<typeof updateMe, PasswordChecked | u
       await openEmailChange(tx, services.mail, services.installKey, { person, name, email: body.email }, at);
     }
     return ok(await readProfile(tx, person, at));
-  }, (checked) => checked),
+  }, passwordOf),
   {
     check: async (call, { body }) => {
       if (body.email !== undefined && call.services.mail === undefined) {
         return refused(MAIL_NOT_CONFIGURED_FOR_CODE);
       }
       if (body.verification !== undefined) {
-        return checkPassword(call, body.verification.password, "/verification");
+        return checkVerification(call, "updateMe", body, body.verification);
       }
       // Språk alone needs no verification.
       const changesLoginData = body.name !== undefined || body.email !== undefined || body.mobile !== undefined;
@@ -123,5 +146,13 @@ export const addPersonalIdentityNumberHandler = handlePerson<typeof addPersonalI
     await addAccountEvent(tx, person, { kind: "personal-identity-number-added", details: changeDetails(request) });
     return ok(await readProfile(tx, person, now()));
   }, (checked) => checked),
-  { check: (call, { body }) => checkPassword(call, body.password, "/password") },
+  {
+    check: (call, { body }) => checkPassword(call, body.password, "/password"),
+    // A personnummer that another identity has, which only the unique index tells, also to the loser of two at once.
+    afterRefusal: async (call, _input, refusal) => {
+      if (refusal.kind === "rule" && refusal.refusal.code === "personal-identity-number-taken") {
+        await countVerificationFailure(call);
+      }
+    },
+  },
 );

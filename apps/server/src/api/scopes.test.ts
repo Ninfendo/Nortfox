@@ -76,6 +76,8 @@ describe("authorize with a token", () => {
       "createRecoveryCode",
       "listMyActivity",
       "deleteMe",
+      "startBankIdVerification",
+      "collectBankIdVerification",
     ]);
   });
 

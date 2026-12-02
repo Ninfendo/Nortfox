@@ -39,7 +39,7 @@ const SCHEMAS: Readonly<Record<string, readonly string[]>> = {
   // Slice 2c, part 1: the login identity.
   User: ["id", "name", "email", "language"],
   Me: ["user", "personalIdentityNumber", "mobile", "twoStep", "company", "membership", "permissions"],
-  Session: ["user", "company"],
+  Session: ["user", "company", "method"],
   // Slice 2c, part 2: the companies and the memberships.
   Membership: ["id", "companyId", "userId", "status", "adminLevel", "idleTimeout", "workEmail", "workPhone", "roles", "programs", "programsAdministered"],
   CompanyChoice: ["company", "adminLevel"],
@@ -73,6 +73,11 @@ const SCHEMAS: Readonly<Record<string, readonly string[]>> = {
   RecoveryCode: ["code"],
   AccountActivity: ["events"],
   AccountEvent: ["kind", "at", "details"],
+  // Slice 2c, part 7: BankID. ChangeVerification is a union of two objects, so it has no fields of its own.
+  ChangeVerification: [],
+  BankIdOrder: ["orderId", "autoStartToken", "qrData"],
+  BankIdLoginStatus: ["status", "hintCode", "qrData"],
+  BankIdVerificationStatus: ["status", "hintCode", "qrData"],
 };
 
 /**
@@ -133,6 +138,10 @@ const VALUES: Readonly<Record<string, readonly (string | number)[]>> = {
     "company-created",
     "company-left",
   ],
+  // Slice 2c, part 7.
+  "Session.method": ["password-email", "password-personnummer", "bankid", "oidc"],
+  "BankIdLoginStatus.status": ["pending", "failed", "password-step", "complete"],
+  "BankIdVerificationStatus.status": ["pending", "failed", "complete"],
 };
 
 /** The fields that hold a schema that a term names, as Schema.field, each with that schema. */
@@ -206,10 +215,23 @@ const TERMS: readonly (readonly [string, readonly string[]])[] = [
     ],
   ],
   ["NortFox ID / login identity", ["User", "Me", "Profile", "Profile.emailChange", "EmailChange", "EmailChange.email", "EmailChange.expiresAt"]],
-  ["(no screen word) / verification", ["Verification", "Verification.password"]],
+  ["(no screen word) / verification", ["Verification", "Verification.password", "ChangeVerification"]],
+  [
+    "BankID / BankID",
+    [
+      "BankIdOrder",
+      "BankIdOrder.orderId",
+      "BankIdOrder.autoStartToken",
+      "BankIdOrder.qrData",
+      "BankIdLoginStatus",
+      "BankIdLoginStatus.status",
+      "BankIdVerificationStatus",
+      "BankIdVerificationStatus.status",
+    ],
+  ],
   ["Återställningskod / recovery code", ["RecoveryCode", "RecoveryCode.code"]],
   ["Kontoaktivitet / account activity", ["AccountActivity", "AccountActivity.events", "AccountEvent", "AccountEvent.kind", "AccountEvent.at", "AccountEvent.details"]],
-  ["(no screen word) / session", ["Session", "Session.user", "Session.company"]],
+  ["(no screen word) / session", ["Session", "Session.user", "Session.company", "Session.method"]],
   ["Personnummer / personal identity number", ["Me.personalIdentityNumber"]],
   ["Systemadministratör / system administrator", ["SysAdmin", "Membership.adminLevel", "CompanyChoice.adminLevel"]],
   ["Utloggning efter inaktivitet / idle logout", ["Membership.idleTimeout"]],

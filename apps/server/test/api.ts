@@ -251,9 +251,9 @@ export function testHandlers(controls: BookingControls = bookingControls(), vers
   return [...serverHandlers(version), testBookVoucherHandler(controls), testListAccountsHandler];
 }
 
-/** The services of a handler that a test calls directly: the passwords at the tests' small cost, the test install key, no mail, and the test's public origin. */
+/** The services of a handler that a test calls directly: the passwords at the tests' small cost, the test install key, no mail, no BankID provider, and the test's public origin. */
 export function testServices(): Services {
-  return { passwords: testPasswords(), installKey: TEST_INSTALL_KEY, mail: undefined, publicOrigin: TEST_PUBLIC_ORIGIN };
+  return { passwords: testPasswords(), installKey: TEST_INSTALL_KEY, mail: undefined, bankId: undefined, publicOrigin: TEST_PUBLIC_ORIGIN };
 }
 
 /** The clock of the runner in a test that calls it directly. */

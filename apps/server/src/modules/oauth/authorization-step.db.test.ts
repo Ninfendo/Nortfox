@@ -10,15 +10,20 @@
 // (denyAuthorizationRequest). Each of the three works only with the login
 // cookie of the browser that started the request, and a request is
 // approved or denied once. Every redirect back to the client names the
-// issuer (RFC 9207), on success and on error. The people, the companies and
-// the clients are made up.
+// issuer (RFC 9207), on success and on error. A session from a BankID login
+// approves no request (T16, the owner's choice G of 2026-12-01). A sign-in
+// names the client as its application only when it passes the id of a live
+// request that the same browser started (H4, the owner's choice B). The
+// people, the companies and the clients are made up.
 
 import { randomUUID } from "node:crypto";
 import { SCOPES } from "@nortfox/contract";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appPool, appPoolHolding, appPoolRewriting, untilAtGate, type AppPool, type ProblemBody } from "../../../test/api.ts";
+import { bankIdSignIn, collectLogin, confirmLogin, freeNumber, startedLogin, turnOnBankId } from "../../../test/bankid.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
+import { deleteIdentity } from "../../../test/identities.ts";
 import { addCompanyWithOwner } from "../../../test/ledger.ts";
 import { aCompany, addMembership, changeMembership } from "../../../test/memberships.ts";
 import {
@@ -414,6 +419,159 @@ describe("the person's step of the MCP login", () => {
     } finally {
       await failing.pool.end();
     }
+  });
+
+  // H4 (the owner's choice B of 2026-12-01): a sign-in names an MCP client as
+  // its application only when it passes the id of a live request of that
+  // client that the same browser started. The login cookie alone names none.
+  describe("the application of a sign-in at the authorization step", () => {
+    /** The details of the person's sign-in events in Kontoaktivitet, oldest first. */
+    async function signInsOf(person: TestIdentity): Promise<Record<string, unknown>[]> {
+      const found = await superuser.query<{ details: Record<string, unknown> }>(
+        "SELECT details FROM access.account_events WHERE identity_id = $1 AND kind = 'sign-in' ORDER BY at, id",
+        [person.id],
+      );
+      return found.rows.map((row) => row.details);
+    }
+
+    /** The application facts of an event. */
+    function applicationOf(details: Record<string, unknown>): Record<string, unknown> {
+      return Object.fromEntries(Object.entries(details).filter(([name]) => ["application", "clientId", "clientName"].includes(name)));
+    }
+
+    /** A password sign-in with the TOTP step, in a browser with `login`, passing `requestId` when given. */
+    async function passwordSignIn(person: TestIdentity, login: string | undefined, requestId?: string): Promise<void> {
+      server.clock.advance(MINUTE);
+      const browser = login === undefined ? {} : { cookies: { login } };
+      const challenge = await challengeOf(await passwordStep(server, person.email, person.password, browser, requestId));
+      expect((await totpStep(server, challenge, codeOf(person, server.clock.now()), browser)).status).toBe(204);
+    }
+
+    it("a password sign-in names the client only with the id of a live request of the same browser", async () => {
+      const person = await addSignInIdentity(owner, { twoStep: "every_login" });
+      const clientId = await registerOverHttp(server, { client_name: "Kodassistenten" });
+      const request = await authorizeOverHttp(server, clientId, someVerifier());
+      const client = { application: "mcp-client", clientId, clientName: "Kodassistenten" };
+      await passwordSignIn(person, request.binding, request.request);
+      // The login cookie alone, with no id, names no client.
+      await passwordSignIn(person, request.binding);
+      // Another browser's request: its id, with this browser's cookie.
+      const other = await authorizeOverHttp(server, clientId, someVerifier());
+      await passwordSignIn(person, request.binding, other.request);
+      // The id with no login cookie.
+      await passwordSignIn(person, undefined, request.request);
+      // A request that is used, and one past its 10 minutes.
+      const company = await companyOf(person);
+      server.clock.advance(MINUTE);
+      const { session } = await signIn(server, person);
+      const used = await authorizeOverHttp(server, clientId, someVerifier());
+      expect((await approveRequest(server, session, used.request, { companyId: company, scopes: ["profile"] }, { login: used.binding })).status).toBe(200);
+      await passwordSignIn(person, used.binding, used.request);
+      const late = await authorizeOverHttp(server, clientId, someVerifier());
+      server.clock.advance(10 * MINUTE);
+      await passwordSignIn(person, late.binding, late.request);
+      expect((await signInsOf(person)).map(applicationOf)).toEqual([client, { application: "web" }, { application: "web" }, { application: "web" }, { application: "web" }, { application: "web" }, { application: "web" }]);
+    });
+
+    it("a failed password step names the client the same way, and an unknown identifier counts as a known one", async () => {
+      const person = await addSignInIdentity(owner, { twoStep: "every_login" });
+      const clientId = await registerOverHttp(server, { client_name: "Felsökaren" });
+      const request = await authorizeOverHttp(server, clientId, someVerifier());
+      const browser = { cookies: { login: request.binding } };
+      expect((await passwordStep(server, person.email, "fel-lösenord-i-steget", browser, request.request)).status).toBe(422);
+      expect((await passwordStep(server, person.email, "fel-lösenord-utan-id", browser)).status).toBe(422);
+      // An identifier that names no identity gets the same answer, with the id.
+      expect((await passwordStep(server, "ingen.alls@example.com", "fel-lösenord", browser, request.request)).status).toBe(422);
+      await server.app.afterAnswer.idle();
+      expect((await signInsOf(person)).map(applicationOf)).toEqual([{ application: "mcp-client", clientId, clientName: "Felsökaren" }, { application: "web" }]);
+    });
+
+    it("a BankID sign-in names the client with the id of a live request of the same browser, at the collect and at the first login's password step", async () => {
+      const clientId = await registerOverHttp(server, { client_name: "Bankassistenten" });
+      const request = await authorizeOverHttp(server, clientId, someVerifier());
+      const client = { application: "mcp-client", clientId, clientName: "Bankassistenten" };
+      const browser = { cookies: { login: request.binding } };
+      // A person whose BankID is on: the session at the collect.
+      const number = await freeNumber(owner);
+      const person = await addSignInIdentity(owner, { personalIdentityNumber: number });
+      await turnOnBankId(owner, person.id);
+      const order = await startedLogin(server, { authorizationRequestId: request.request }, browser);
+      expect(order.login).toBe(request.binding);
+      server.bankId.complete(order.autoStartToken, number);
+      expect((await collectLogin(server, order.orderId, order.login)).status).toBe(200);
+      // A person at the first BankID login: the session at the password step.
+      const firstNumber = await freeNumber(owner);
+      const first = await addSignInIdentity(owner, { personalIdentityNumber: firstNumber });
+      const firstOrder = await startedLogin(server, { authorizationRequestId: request.request }, browser);
+      server.bankId.complete(firstOrder.autoStartToken, firstNumber);
+      expect(await jsonOf(await collectLogin(server, firstOrder.orderId, firstOrder.login))).toEqual({ status: "password-step" });
+      expect((await confirmLogin(server, firstOrder.orderId, "fel-lösenord-vid-steget", firstOrder.login)).status).toBe(422);
+      expect((await confirmLogin(server, firstOrder.orderId, first.password, firstOrder.login)).status).toBe(204);
+      // No id, or a browser with no cookie of the request: the web app.
+      const plain = await startedLogin(server, {}, browser);
+      server.bankId.complete(plain.autoStartToken, number);
+      expect((await collectLogin(server, plain.orderId, plain.login)).status).toBe(200);
+      const elsewhere = await startedLogin(server, { authorizationRequestId: request.request });
+      expect(elsewhere.login).not.toBe(request.binding);
+      server.bankId.complete(elsewhere.autoStartToken, number);
+      expect((await collectLogin(server, elsewhere.orderId, elsewhere.login)).status).toBe(200);
+      await server.app.afterAnswer.idle();
+      expect((await signInsOf(person)).map(applicationOf)).toEqual([client, { application: "web" }, { application: "web" }]);
+      expect((await signInsOf(first)).map((details) => [details["outcome"], applicationOf(details)])).toEqual([
+        ["failed", client],
+        ["succeeded", client],
+      ]);
+      await deleteIdentity(app, person.id);
+      await deleteIdentity(app, first.id);
+    });
+  });
+
+  // T16 (the owner's choice G of 2026-12-01): a session from a BankID login
+  // approves no authorization request, so it gives no MCP client a consent.
+  it("approveAuthorizationRequest refuses a session from a BankID login with bankid-session-not-allowed, writes nothing and leaves the request unused; get and deny still work", async () => {
+    const number = await freeNumber(owner);
+    const person = await addSignInIdentity(owner, { personalIdentityNumber: number });
+    await turnOnBankId(owner, person.id);
+    const company = await companyOf(person);
+    const request = await opened();
+    const session = await bankIdSignIn(server, server.bankId, { ...person, personalIdentityNumber: number }, { cookies: { login: request.binding } });
+    const before = await superuser.query<{ rows: string }>(
+      `SELECT pg_catalog.jsonb_build_array(
+         (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.consents AS t),
+         (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.oauth_codes AS t),
+         (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.oauth_requests AS t),
+         (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.events AS t),
+         (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.idempotency_keys AS t)
+       )::text AS rows`,
+    );
+    const body = { companyId: company, scopes: ["profile"] };
+    expect(await jsonOf<ProblemBody>(await approveRequest(server, session, request.request, body, { login: request.binding }), 422)).toEqual({
+      type: "about:blank",
+      title: "Unprocessable Content",
+      status: 422,
+      detail: "A session from a BankID login makes no API token and approves no MCP client. Sign in with the password to do it.",
+      code: "bankid-session-not-allowed",
+    });
+    const after = await superuser.query<{ rows: string }>(
+      `SELECT pg_catalog.jsonb_build_array(
+         (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.consents AS t),
+         (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.oauth_codes AS t),
+         (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.oauth_requests AS t),
+         (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.events AS t),
+         (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.idempotency_keys AS t)
+       )::text AS rows`,
+    );
+    expect(after.rows).toEqual(before.rows);
+    // The session reads the request.
+    expect((await getRequest(server, session, request.request, request.binding)).status).toBe(200);
+    // A password sign-in in the same browser approves it: the request is unused.
+    server.clock.advance(MINUTE);
+    const byPassword = (await signIn(server, person, { cookies: { login: request.binding } })).session;
+    expect((await approveRequest(server, byPassword, request.request, body, { login: request.binding })).status).toBe(200);
+    // A deny in a session from a BankID login works.
+    const denied = await opened();
+    const bankIdAgain = await bankIdSignIn(server, server.bankId, { ...person, personalIdentityNumber: number }, { cookies: { login: denied.binding } });
+    expect((await denyRequest(server, bankIdAgain, denied.request, { login: denied.binding })).status).toBe(200);
   });
 
   it("leaves no token in an answer but the codes it gave, and no secret at rest", async () => {

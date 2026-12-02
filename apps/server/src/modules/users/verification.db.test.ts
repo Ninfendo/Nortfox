@@ -1,28 +1,45 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// I11's password half and T12's login-data half (issue 12, The login
-// identity 9 and 10; API, the session-only operations; plan 2.18 and 2.20).
-// Only the person changes their own login data, and each change needs a
-// verification given for it: the person's password, sent with the change.
-// Without one the change is refused, and so it is with a wrong password,
-// and nothing changes. Språk alone needs none. A wrong password counts in
-// the identity's verification counter, with the delays and the cap of the
+// I11, I18, I27 and T12's login-data half (issue 12, The login identity 9
+// and 10; API, the session-only operations; plan 2.16, 2.18 and 2.20). Only
+// the person changes their own login data, and each change needs a
+// verification given for it: the person's password, sent with the change,
+// or, in a session from a BankID login, a BankID order started for exactly
+// that change and collected as complete. Without one the change is refused,
+// and so it is with a wrong password or an order that does not count, and
+// nothing changes. Språk alone needs none. A wrong password counts in the
+// identity's verification counter, with the delays and the cap of the
 // password step, so a stolen session cannot guess the password without
 // limit; the cap is recorded in Kontoaktivitet once. A right password gives
-// back its own count, and clears no other. A system administrator cannot
-// change another person's login data: no operation takes it, and the
-// database lets the app change only the person's own row. A token, an API
-// token or an MCP token, is refused every operation that changes login data
-// with 403 session-required. The BankID kind of verification comes in part
-// 7. The people and the companies are made up.
+// back its own count, and clears no other. A refused BankID order counts
+// there as a wrong code does, and never in the identity's password cap.
+// BankID approves only what gives out no other way to sign in: updateMe's
+// name and mobile number, and deleteMe (unlinkOidc comes with OIDC). A
+// session from another sign-in gives the password only. A system
+// administrator cannot change another person's login data: no operation
+// takes it, and the database lets the app change only the person's own row.
+// A token, an API token or an MCP token, is refused every operation that
+// changes login data with 403 session-required. The people and the companies
+// are made up, and each personnummer is one of the fixture guard's list.
 
 import { REGISTRY, type Operation } from "@nortfox/contract";
-import type { Argon2Parameters } from "node:crypto";
+import { createHash, type Argon2Parameters } from "node:crypto";
 import type { Client } from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { appPool, callTool, mcpClient, problemIn, type AppPool, type ProblemBody } from "../../../test/api.ts";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { appPool, appPoolHolding, callTool, mcpClient, problemIn, type AppPool, type ProblemBody } from "../../../test/api.ts";
+import {
+  collectVerification,
+  freeNumber,
+  giveNumber,
+  bankIdSignIn,
+  sessionCookieOf,
+  startVerification,
+  turnOnBankId,
+  verifiedOrder,
+  type BankIdOrderAnswer,
+} from "../../../test/bankid.ts";
 import { freshDatabase, inTransaction, type TestDatabase } from "../../../test/database.ts";
-import { PERSONAL_IDENTITY_NUMBERS } from "../../../test/identities.ts";
+import { PERSONAL_IDENTITY_NUMBERS, deleteIdentity } from "../../../test/identities.ts";
 import { expectNoTokensButIssuedFromSignInApps, mcpLogin } from "../../../test/oauth.ts";
 import { OPERATION_ARGUMENTS, type ArgumentsFixture } from "../../../test/operation-arguments.ts";
 import { LOGIN_DATA_OPERATIONS, codeAt, enrolNewTotp, openEmailChange, profile, verification } from "../../../test/profile.ts";
@@ -30,6 +47,8 @@ import {
   MINUTE,
   SECOND,
   addSignInIdentity,
+  challengeOf,
+  codeOf,
   expectNoSecretsAtRestFromSignInApps,
   getAs,
   jsonOf,
@@ -37,12 +56,16 @@ import {
   signIn,
   signInApp,
   testClock,
+  totpStep,
+  writeAs,
   type SignInApp,
   type TestIdentity,
 } from "../../../test/sign-in.ts";
 import { callWithToken, makeApiToken } from "../../../test/tokens.ts";
-import { apiCompany, calls, newMember, type ApiCompany, type TestMember } from "../../../test/users.ts";
+import { acceptAs, apiCompany, calls, invite, newMember, type ApiCompany, type TestMember } from "../../../test/users.ts";
+import { canonicalJson } from "../../api/idempotency.ts";
 import { PasswordHasher, nodeArgon2id, type Argon2id } from "../../auth/password.ts";
+import { tokenHash } from "../../auth/tokens.ts";
 
 /** The operations of this part that change the person's login data. */
 const LOGIN_DATA: readonly Operation[] = REGISTRY.filter((operation) => (LOGIN_DATA_OPERATIONS as readonly string[]).includes(operation.operationId));
@@ -135,6 +158,11 @@ describe("a change of login data", () => {
     return found.rows[0]?.rows ?? "";
   }
 
+  /** The personnummer of an identity, or "" when it has none. */
+  async function numberOf(person: string): Promise<string> {
+    return (await superuser.query<{ number: string | null }>("SELECT personal_identity_number AS number FROM access.identities WHERE id = $1", [person])).rows[0]?.number ?? "";
+  }
+
   async function seen(response: Response): Promise<Seen> {
     return { status: response.status, retryAfter: response.headers.get("retry-after"), code: (await problemIn(response)).code };
   }
@@ -149,8 +177,9 @@ describe("a change of login data", () => {
     return { server: signInApp(pool.database, { clock: testClock(), passwords: new PasswordHasher({ cost: { memory: 64, passes: 1, parallelism: 1 }, argon2id: counting }) }), checked };
   }
 
-  it("covers the nine operations that change login data in part 6, deleteMe among them, each only in a browser session", () => {
+  it("covers the eleven operations that change login data, deleteMe and the two of a BankID verification among them, each only in a browser session", () => {
     expect(LOGIN_DATA.map((operation) => operation.operationId)).toEqual([...LOGIN_DATA_OPERATIONS]);
+    expect(LOGIN_DATA_OPERATIONS).toHaveLength(11);
     for (const operation of LOGIN_DATA) {
       expect(operation["x-nortfox"], operation.operationId).toMatchObject({ permission: "signed-in", session: "only", scope: null, company: "none", writes: true });
     }
@@ -248,6 +277,26 @@ describe("a change of login data", () => {
     expect(right.status, await right.clone().text()).toBeLessThan(300);
     expect(await loginRows(person.id)).not.toBe(before);
   });
+
+  it.each([["name", { name: "Alva Ny" }] as const, ["email", { email: "alva.utan.kontroll@example.com" }] as const, ["mobile", { mobile: "070-174 06 22" }] as const])(
+    "updateMe with the %s alone and no verification gets verification-required, and changes, mails and counts nothing",
+    async (_field, fields) => {
+      const { person, session } = await signedIn();
+      const before = await loginRows(person.id);
+      const mails = server.mail.messages.length;
+      expect(await jsonOf(await profile.updateMe(server, session, fields), 422)).toEqual({
+        type: "about:blank",
+        title: "Unprocessable Content",
+        status: 422,
+        detail: "A change of login data needs a verification: the person's password, sent with the change.",
+        code: "verification-required",
+        pointer: "/verification",
+      });
+      expect(await loginRows(person.id)).toBe(before);
+      expect(server.mail.messages).toHaveLength(mails);
+      expect((await superuser.query("SELECT 1 FROM access.attempt_counters WHERE subject = $1 OR identity_id = $1::uuid", [person.id])).rowCount).toBe(0);
+    },
+  );
 
   it("a change of language needs none, and a change of language with another field needs one for both", async () => {
     const { person, session } = await signedIn();
@@ -515,6 +564,428 @@ describe("a change of login data", () => {
     expect(await loginRows(member.person.id)).toBe(before);
   });
 
+  describe("a BankID verification", () => {
+    /** The identities of the test that runs: each is deleted after it, which gives its personnummer back. */
+    const holders: string[] = [];
+
+    afterEach(async () => {
+      for (const id of holders.splice(0)) {
+        if ((await superuser.query("SELECT 1 FROM access.identities WHERE id = $1 AND status = 'active'", [id])).rowCount === 1) {
+          await deleteIdentity(app, id);
+        }
+      }
+    });
+
+    const FAILED: ProblemBody = {
+      type: "about:blank",
+      title: "Unprocessable Content",
+      status: 422,
+      detail: "The verification failed: the BankID order is not complete for this change, or it is used, past its end or another person's.",
+      code: "verification-failed",
+      pointer: "/verification",
+    };
+
+    const LOGIN_REQUIRED: ProblemBody = {
+      type: "about:blank",
+      title: "Unprocessable Content",
+      status: 422,
+      detail: "A BankID verification needs a session from a BankID login. Give the password as the verification instead.",
+      code: "bankid-login-required",
+    };
+
+    /** The text that the BankID app shows for a deletion of the NortFox ID. */
+    const DELETION_TEXT = "Godkänn borttagning av ditt NortFox ID";
+
+    /** A new person with a free personnummer and BankID on, signed in with BankID: the person, the number and the session. */
+    async function bankIdSigned(): Promise<{ readonly person: TestIdentity; readonly number: string; readonly session: string }> {
+      const number = await freeNumber(owner);
+      const person = await addSignInIdentity(owner, { personalIdentityNumber: number });
+      people.push(person);
+      holders.push(person.id);
+      await turnOnBankId(owner, person.id);
+      server.clock.advance(SECOND);
+      return { person, number, session: await bankIdSignIn(server, server.bankId, { ...person, personalIdentityNumber: number }) };
+    }
+
+    /** A started order's answer, which the fake has not completed. */
+    async function started(session: string, operation: string, change: Readonly<Record<string, unknown>>): Promise<BankIdOrderAnswer> {
+      return jsonOf<BankIdOrderAnswer>(await startVerification(server, session, operation, change), 201);
+    }
+
+    /** The verification counter of a person, and the identity's own counter of the password step: the cap that loginWithPassword counts in. */
+    async function countersOf(person: string): Promise<{ kind: string; failures: number }[]> {
+      return (await superuser.query<{ kind: string; failures: number }>("SELECT kind, failures FROM access.attempt_counters WHERE subject = $1 ORDER BY kind", [person])).rows;
+    }
+
+    /** How many orders the database and the fake hold: a refused start makes neither. */
+    async function ordersNow(): Promise<readonly [number, number]> {
+      const rows = await superuser.query("SELECT 1 FROM access.bankid_orders");
+      return [rows.rowCount ?? 0, server.bankId.orders.size];
+    }
+
+    /** Each change that BankID may approve, alone: its operation, its change, the call with a verification, and the status it answers when it works. */
+    const APPROVED: readonly {
+      readonly id: string;
+      readonly operation: string;
+      readonly change: Readonly<Record<string, unknown>>;
+      /** Another change of the same operation, for an order that does not count here, or none. */
+      readonly other: Readonly<Record<string, unknown>> | undefined;
+      readonly status: number;
+    }[] = [
+      { id: "updateMe with the name alone", operation: "updateMe", change: { name: "Alva Bankid" }, other: { mobile: "070-174 06 23" }, status: 200 },
+      { id: "updateMe with the mobile number alone", operation: "updateMe", change: { mobile: "070-174 06 24" }, other: { name: "Alva Annan" }, status: 200 },
+      { id: "deleteMe", operation: "deleteMe", change: { confirmation: true }, other: undefined, status: 204 },
+    ];
+
+    /** The change of `operation` with `change` and the BankID order `orderId` as its verification, as the web app sends it. */
+    function changeWith(session: string, operation: string, change: Readonly<Record<string, unknown>>, orderId: string): Promise<Response> {
+      const body = { ...change, verification: { bankIdOrderId: orderId } };
+      return operation === "deleteMe" ? profile.deleteMe(server, session, body) : profile.updateMe(server, session, body);
+    }
+
+    it.each(APPROVED.map((each) => [each.id, each] as const))(
+      "%s refuses a BankID order that is pending, failed, for another operation or change, another person's or past its life, counts each as a code, and takes a complete order for exactly that change once",
+      async (_id, each) => {
+        const { person, number, session } = await bankIdSigned();
+        const someone = await bankIdSigned();
+        const before = await loginRows(person.id);
+        const refusedWith: string[] = [];
+        const refuse = async (orderId: string, what: string): Promise<void> => {
+          expect(await jsonOf(await changeWith(session, each.operation, each.change, orderId), 422), what).toEqual(FAILED);
+          refusedWith.push(what);
+        };
+        await refuse((await started(session, each.operation, each.change)).orderId, "a pending order");
+        const failing = await started(session, each.operation, each.change);
+        server.bankId.fail(failing.autoStartToken, "userCancel");
+        expect(await jsonOf(await collectVerification(server, session, failing.orderId))).toEqual({ status: "failed", hintCode: "userCancel" });
+        await refuse(failing.orderId, "a failed order");
+        const otherOperation = each.operation === "deleteMe" ? { operation: "updateMe", change: { name: "Alva Bankid" } } : { operation: "deleteMe", change: { confirmation: true } };
+        await refuse((await verifiedOrder(server, server.bankId, session, number, otherOperation.operation, otherOperation.change)).orderId, "an order for another operation");
+        if (each.other !== undefined) {
+          await refuse((await verifiedOrder(server, server.bankId, session, number, each.operation, each.other)).orderId, "an order for another change");
+        }
+        await refuse((await verifiedOrder(server, server.bankId, someone.session, someone.number, each.operation, each.change)).orderId, "another person's order");
+        // Nothing changed. (The clock moves next, and the session then notes a request.)
+        expect(await loginRows(person.id)).toBe(before);
+        const late = await verifiedOrder(server, server.bankId, session, number, each.operation, each.change);
+        expect(late.collected).toEqual({ status: "complete" });
+        server.clock.advance(10 * MINUTE);
+        await refuse(late.orderId, "an order past its life");
+        // Each refused order counted once in the verification counter, as a wrong code does, and never in the identity's cap of the password step.
+        expect(await countersOf(person.id)).toEqual([{ kind: "verification", failures: refusedWith.length }]);
+        // So loginWithPassword's cap is untouched.
+        server.clock.advance(MINUTE);
+        await challengeOf(await passwordStep(server, person.email, person.password));
+        // A complete order for exactly that change works once, and is used up in the change's own transaction.
+        const right = await verifiedOrder(server, server.bankId, session, number, each.operation, each.change);
+        expect(server.bankId.starts.at(-1)).toMatchObject({ personalIdentityNumber: number });
+        const done = await changeWith(session, each.operation, each.change, right.orderId);
+        expect(done.status, await done.clone().text()).toBe(each.status);
+        if (each.operation === "deleteMe") {
+          // The deletion erased the order with the rest of the person's login rows.
+          expect((await superuser.query("SELECT 1 FROM access.bankid_orders WHERE identity_id = $1", [person.id])).rowCount).toBe(0);
+          expect((await superuser.query<{ status: string }>("SELECT status FROM access.identities WHERE id = $1", [person.id])).rows).toEqual([{ status: "deleted" }]);
+        } else {
+          expect((await superuser.query("SELECT 1 FROM access.bankid_orders WHERE token_hash = $1 AND used_at IS NOT NULL", [tokenHash(right.orderId)])).rowCount).toBe(1);
+          expect(await jsonOf(await changeWith(session, each.operation, each.change, right.orderId), 422)).toEqual(FAILED);
+          // The right order gave its count back: the refused ones stay counted, the reuse too.
+          expect(await countersOf(person.id)).toEqual([{ kind: "verification", failures: refusedWith.length + 1 }]);
+        }
+      },
+    );
+
+    it("starts the order for the identity's personnummer, from the request's address, and collects pending, failed and complete", async () => {
+      const { person, number, session } = await bankIdSigned();
+      const order = await started(session, "updateMe", { name: "Alva Väntar" });
+      expect(order.orderId).toMatch(/^nfb_[A-Za-z0-9_-]{43}$/);
+      expect(server.bankId.orderOf(order.autoStartToken).start).toEqual({ endUserIp: undefined, personalIdentityNumber: number });
+      server.clock.advance(2 * SECOND);
+      const pending = await jsonOf<{ status: string; hintCode: string; qrData: string }>(await collectVerification(server, session, order.orderId));
+      expect(pending).toMatchObject({ status: "pending", hintCode: "outstandingTransaction" });
+      expect(pending.qrData).toMatch(/^bankid\.[0-9a-f-]{36}\.2\.[0-9a-f]{64}$/);
+      server.bankId.complete(order.autoStartToken, number);
+      expect(await jsonOf(await collectVerification(server, session, order.orderId))).toEqual({ status: "complete" });
+      // A complete order stays complete, and asks the provider nothing more.
+      const collects = server.bankId.collects;
+      expect(await jsonOf(await collectVerification(server, session, order.orderId))).toEqual({ status: "complete" });
+      expect(server.bankId.collects).toBe(collects);
+      expect((await superuser.query<{ status: string; personal_identity_number: string }>("SELECT status, personal_identity_number FROM access.bankid_orders WHERE token_hash = $1", [tokenHash(order.orderId)])).rows).toEqual([
+        { status: "complete", personal_identity_number: number },
+      ]);
+      expect((await profile.updateMe(server, session, { name: "Alva Väntar", verification: { bankIdOrderId: order.orderId } })).status).toBe(200);
+      expect((await superuser.query<{ name: string }>("SELECT name FROM access.identities WHERE id = $1", [person.id])).rows).toEqual([{ name: "Alva Väntar" }]);
+    });
+
+    it("collects a failed order as failed again, and asks the provider nothing more", async () => {
+      const { session } = await bankIdSigned();
+      const order = await started(session, "updateMe", { name: "Alva Avbruten" });
+      server.bankId.fail(order.autoStartToken, "expiredTransaction");
+      expect(await jsonOf(await collectVerification(server, session, order.orderId))).toEqual({ status: "failed", hintCode: "expiredTransaction" });
+      const collects = server.bankId.collects;
+      expect(await jsonOf(await collectVerification(server, session, order.orderId))).toEqual({ status: "failed" });
+      expect(server.bankId.collects).toBe(collects);
+    });
+
+    it("answers two parallel collects of a complete order both complete, and completes it once", async () => {
+      const { number, session } = await bankIdSigned();
+      const order = await started(session, "updateMe", { name: "Alva Samtidig" });
+      server.bankId.complete(order.autoStartToken, number);
+      const answers = await Promise.all([collectVerification(server, session, order.orderId), collectVerification(server, session, order.orderId)]);
+      for (const answer of answers) {
+        expect(await jsonOf(answer)).toEqual({ status: "complete" });
+      }
+    });
+
+    it("refuses a collect whose identity a deletion deleted meanwhile, and a start, with nothing kept", async () => {
+      const first = await bankIdSigned();
+      const order = await started(first.session, "updateMe", { name: "Alva Borta" });
+      server.bankId.complete(order.autoStartToken, first.number);
+      const collecting = appPoolHolding(db, 2, /complete_bankid_verification/);
+      const collector = signInApp(collecting.database, { clock: server.clock, options: { bankId: server.bankId } });
+      const late = collectVerification(collector, first.session, order.orderId);
+      await collecting.gate.reached;
+      await deleteIdentity(app, first.person.id);
+      collecting.gate.open();
+      expect(await jsonOf(await late, 422)).toMatchObject({ code: "verification-failed", pointer: "/orderId" });
+      await collecting.pool.end();
+      const second = await bankIdSigned();
+      const starting = appPoolHolding(db, 2, /open_bankid_verification/);
+      const starter = signInApp(starting.database, { clock: server.clock, options: { bankId: server.bankId } });
+      const start = startVerification(starter, second.session, "updateMe", { name: "Alva Borta" });
+      await starting.gate.reached;
+      await deleteIdentity(app, second.person.id);
+      starting.gate.open();
+      expect(await jsonOf(await start, 401)).toMatchObject({ code: "authentication-required" });
+      expect((await superuser.query("SELECT 1 FROM access.bankid_orders WHERE identity_id = $1", [second.person.id])).rowCount).toBe(0);
+      await starting.pool.end();
+    });
+
+    it("refuses a change that does not fit its operation's body with 400 at /change, and calls no provider", async () => {
+      const { session } = await bankIdSigned();
+      const orders = await ordersNow();
+      const unknown = await jsonOf<ProblemBody>(await startVerification(server, session, "deleteMe", { confirmation: true, name: "Alva Fel" }), 400);
+      expect(unknown).toMatchObject({ code: "invalid-request", errors: [{ code: "unknown-field", pointer: "/change/name", detail: "The field /change/name is not part of this operation." }] });
+      const missing = await jsonOf<ProblemBody>(await startVerification(server, session, "deleteMe", {}), 400);
+      expect(missing).toMatchObject({ code: "invalid-request", errors: [{ code: "invalid-value", pointer: "/change/confirmation" }] });
+      expect(await ordersNow()).toEqual(orders);
+    });
+
+    it("collects complete only when the provider's personnummer is the person's own: another one fails the order", async () => {
+      const { person, session } = await bankIdSigned();
+      const order = await started(session, "updateMe", { name: "Alva Fel" });
+      server.bankId.complete(order.autoStartToken, await freeNumber(owner));
+      expect(await jsonOf(await collectVerification(server, session, order.orderId))).toEqual({ status: "failed" });
+      expect(await jsonOf(await profile.updateMe(server, session, { name: "Alva Fel", verification: { bankIdOrderId: order.orderId } }), 422)).toEqual(FAILED);
+      expect((await superuser.query<{ name: string }>("SELECT name FROM access.identities WHERE id = $1", [person.id])).rows).toEqual([{ name: "Alva Berg" }]);
+    });
+
+    it("refuses to collect an order that is unknown or another person's", async () => {
+      const { session } = await bankIdSigned();
+      const someone = await bankIdSigned();
+      const theirs = await started(someone.session, "updateMe", { name: "Någon Annan" });
+      const unknown: ProblemBody = {
+        type: "about:blank",
+        title: "Unprocessable Content",
+        status: 422,
+        detail: "The verification failed: the BankID order is unknown, used, past its end, or another person's.",
+        code: "verification-failed",
+        pointer: "/orderId",
+      };
+      expect(await jsonOf(await collectVerification(server, session, theirs.orderId), 422)).toEqual(unknown);
+      expect(await jsonOf(await collectVerification(server, session, "nfb_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"), 422)).toEqual(unknown);
+    });
+
+    it("the order for deleteMe passes the provider its userVisibleData text, and one for updateMe none", async () => {
+      const { session } = await bankIdSigned();
+      const deletion = await started(session, "deleteMe", { confirmation: true });
+      expect(server.bankId.orderOf(deletion.autoStartToken).start.userVisibleData).toBe(DELETION_TEXT);
+      const name = await started(session, "updateMe", { name: "Alva Text" });
+      expect(server.bankId.orderOf(name.autoStartToken).start).not.toHaveProperty("userVisibleData");
+    });
+
+    it.each([
+      ["updateMe with the e-mail address", "updateMe", { email: "alva.bankid@example.com" }, "/change/email"],
+      ["updateMe with the e-mail address and the name", "updateMe", { email: "alva.bankid@example.com", name: "Alva Ny" }, "/change/email"],
+      ["updateMe with the e-mail address and the mobile number", "updateMe", { email: "alva.bankid@example.com", mobile: "070-174 06 25" }, "/change/email"],
+      ["updateMe with the e-mail address and the language", "updateMe", { email: "alva.bankid@example.com", language: "en" }, "/change/email"],
+      ["enrolTotp", "enrolTotp", {}, "/operation"],
+      ["updateTwoStep", "updateTwoStep", { twoStep: "every_login" }, "/operation"],
+      ["createRecoveryCode", "createRecoveryCode", {}, "/operation"],
+    ] as const)("startBankIdVerification refuses %s with password-verification-required, starts no order and calls no provider", async (_id, operation, change, pointer) => {
+      const { session } = await bankIdSigned();
+      const orders = await ordersNow();
+      expect(await jsonOf(await startVerification(server, session, operation, change), 422)).toEqual({
+        type: "about:blank",
+        title: "Unprocessable Content",
+        status: 422,
+        detail: "BankID may not approve this change: a change that gives out another way to sign in needs the password.",
+        code: "password-verification-required",
+        pointer,
+      });
+      expect(await ordersNow()).toEqual(orders);
+    });
+
+    it("an updateMe with the e-mail address refuses a BankID order, also one complete for its name, and counts nothing", async () => {
+      const { person, number, session } = await bankIdSigned();
+      const right = await verifiedOrder(server, server.bankId, session, number, "updateMe", { name: "Alva Ny" });
+      const before = await loginRows(person.id);
+      const answer = await profile.updateMe(server, session, { name: "Alva Ny", email: "alva.ny.bankid@example.com", verification: { bankIdOrderId: right.orderId } });
+      expect(await jsonOf(answer, 422)).toMatchObject({ code: "password-verification-required", pointer: "/verification" });
+      expect(await loginRows(person.id)).toBe(before);
+      expect(await countersOf(person.id)).toEqual([]);
+      // The same session may give the password for it.
+      expect((await profile.updateMe(server, session, { email: "alva.ny.bankid@example.com", ...verification(person.password) })).status).toBe(200);
+    });
+
+    it("startBankIdVerification refuses a session from a password sign-in with bankid-login-required and calls no provider, the change refuses a BankID order there too, and every session may give the password", async () => {
+      const { person, number, session: bankIdSession } = await bankIdSigned();
+      server.clock.advance(MINUTE);
+      const byEmail = (await signIn(server, person)).session;
+      const orders = await ordersNow();
+      expect(await jsonOf(await startVerification(server, byEmail, "updateMe", { name: "Alva Lösen" }), 422)).toEqual(LOGIN_REQUIRED);
+      expect(await ordersNow()).toEqual(orders);
+      // An order complete for the change, from the person's BankID session, does not count in a session from another sign-in.
+      const order = await verifiedOrder(server, server.bankId, bankIdSession, number, "updateMe", { name: "Alva Lösen" });
+      const before = await loginRows(person.id);
+      expect(await jsonOf(await profile.updateMe(server, byEmail, { name: "Alva Lösen", verification: { bankIdOrderId: order.orderId } }), 422)).toEqual({
+        ...LOGIN_REQUIRED,
+        pointer: "/verification",
+      });
+      expect(await loginRows(person.id)).toBe(before);
+      expect(await countersOf(person.id)).toEqual([]);
+      // The password works in either session.
+      expect((await profile.updateMe(server, byEmail, { name: "Alva Lösen", ...verification(person.password) })).status).toBe(200);
+      expect((await profile.updateMe(server, bankIdSession, { name: "Alva Bankid", ...verification(person.password) })).status).toBe(200);
+    });
+
+    it("startBankIdVerification refuses a session from a sign-in by the personnummer and its password too", async () => {
+      const { person } = await bankIdSigned();
+      server.clock.advance(MINUTE);
+      const challenge = await challengeOf(await passwordStep(server, await numberOf(person.id), person.password));
+      const session = sessionCookieOf(await totpStep(server, challenge, codeOf(person, server.clock.now())));
+      expect(await jsonOf(await getAs(server, session, "/v1/session"))).toMatchObject({ method: "password-personnummer" });
+      expect(await jsonOf(await startVerification(server, session, "deleteMe", { confirmation: true }), 422)).toEqual(LOGIN_REQUIRED);
+    });
+
+    it("startBankIdVerification refuses an identity without a personnummer, and calls no provider", async () => {
+      const { person, session } = await bankIdSigned();
+      // A state that the database refuses to make: the personnummer taken from an active identity, with the triggers off.
+      await superuser.query("BEGIN");
+      await superuser.query("SET LOCAL session_replication_role = replica");
+      await superuser.query("UPDATE access.identities SET personal_identity_number = NULL, bankid_enabled_at = NULL WHERE id = $1", [person.id]);
+      await superuser.query("COMMIT");
+      const orders = await ordersNow();
+      expect(await jsonOf(await startVerification(server, session, "updateMe", { name: "Alva Utan" }), 422)).toEqual(LOGIN_REQUIRED);
+      expect(await ordersNow()).toEqual(orders);
+    });
+
+    it("a check after the deletion of the identity committed gets 401, and counts nothing", async () => {
+      const { person, number, session } = await bankIdSigned();
+      const order = await verifiedOrder(server, server.bankId, session, number, "updateMe", { name: "Alva Sen" });
+      const holding = appPoolHolding(db, 2, /FOR KEY SHARE/);
+      const racing = signInApp(holding.database, { clock: server.clock, options: { bankId: server.bankId } });
+      const late = profile.updateMe(racing, session, { name: "Alva Sen", verification: { bankIdOrderId: order.orderId } });
+      await holding.gate.reached;
+      await deleteIdentity(app, person.id);
+      holding.gate.open();
+      expect(await jsonOf(await late, 401)).toMatchObject({ code: "authentication-required" });
+      expect(await countersOf(person.id)).toEqual([]);
+      await holding.pool.end();
+    });
+
+    it("a change verified by BankID whose session the person's own changePassword ended meanwhile gets 401, and changes nothing", async () => {
+      const { person, number, session } = await bankIdSigned();
+      server.clock.advance(MINUTE);
+      const byPassword = (await signIn(server, person)).session;
+      const order = await verifiedOrder(server, server.bankId, session, number, "updateMe", { name: "Alva Utloggad" });
+      const holding = appPoolHolding(db, 2, /FOR NO KEY UPDATE/);
+      const racing = signInApp(holding.database, { clock: server.clock, options: { bankId: server.bankId } });
+      const late = profile.updateMe(racing, session, { name: "Alva Utloggad", verification: { bankIdOrderId: order.orderId } });
+      await holding.gate.reached;
+      expect((await profile.changePassword(server, byPassword, { oldPassword: person.password, newPassword: "lösenordet-under-ändringen" })).status).toBe(204);
+      holding.gate.open();
+      expect(await jsonOf(await late, 401)).toMatchObject({ code: "authentication-required" });
+      expect((await superuser.query<{ name: string }>("SELECT name FROM access.identities WHERE id = $1", [person.id])).rows).toEqual([{ name: "Alva Berg" }]);
+      expect((await superuser.query("SELECT 1 FROM access.bankid_orders WHERE token_hash = $1 AND used_at IS NULL", [tokenHash(order.orderId)])).rowCount).toBe(1);
+      await holding.pool.end();
+    });
+
+    /** The SHA-256 of a change's canonical JSON, as an order keeps it. */
+    function changeHash(change: Readonly<Record<string, unknown>>): Buffer {
+      return createHash("sha256").update(canonicalJson(change)).digest();
+    }
+
+    /** Uses the person's order for `operation` and `change` as a parallel call of theirs would, in a transaction of its own. */
+    async function useOrder(person: string, orderId: string, operation: string, change: Readonly<Record<string, unknown>>): Promise<void> {
+      const used = await inTransaction(app, { actor: person, kind: "user", channel: "rest" }, () =>
+        app.query<{ used: boolean }>("SELECT access.use_bankid_verification($1, $2, $3, $4) AS used", [tokenHash(orderId), operation, changeHash(change), server.clock.now()]),
+      );
+      expect(used.rows).toEqual([{ used: true }]);
+    }
+
+    /** Uses the person's order for deleteMe as a parallel call of theirs would, in a transaction of its own. */
+    function useDeletionOrder(person: string, orderId: string): Promise<void> {
+      return useOrder(person, orderId, "deleteMe", { confirmation: true });
+    }
+
+    it("updateMe by BankID: an order used by a parallel call between the check and the run refuses the run, and changes nothing", async () => {
+      const { person, number, session } = await bankIdSigned();
+      const order = await verifiedOrder(server, server.bankId, session, number, "updateMe", { name: "Alva Hann Inte" });
+      const holding = appPoolHolding(db, 2, /FOR NO KEY UPDATE/);
+      const racing = signInApp(holding.database, { clock: server.clock, options: { bankId: server.bankId } });
+      const late = profile.updateMe(racing, session, { name: "Alva Hann Inte", verification: { bankIdOrderId: order.orderId } });
+      await holding.gate.reached;
+      await useOrder(person.id, order.orderId, "updateMe", { name: "Alva Hann Inte" });
+      holding.gate.open();
+      expect(await jsonOf(await late, 422)).toEqual(FAILED);
+      expect((await superuser.query<{ name: string }>("SELECT name FROM access.identities WHERE id = $1", [person.id])).rows).toEqual([{ name: "Alva Berg" }]);
+      await holding.pool.end();
+    });
+
+    it("deleteMe by BankID leaves each company while the order still counts, then deletes the identity", async () => {
+      const { person, number, session } = await bankIdSigned();
+      const { token } = await invite(server, company.session, person.email, "Alva Bankid");
+      expect((await acceptAs(server, person, token)).status).toBe(200);
+      const order = await verifiedOrder(server, server.bankId, session, number, "deleteMe", { confirmation: true });
+      expect((await profile.deleteMe(server, session, { confirmation: true, verification: { bankIdOrderId: order.orderId } })).status).toBe(204);
+      expect((await superuser.query("SELECT 1 FROM access.memberships WHERE live_user_id = $1 AND status = 'active'", [person.id])).rowCount).toBe(0);
+      expect((await superuser.query<{ status: string }>("SELECT status FROM access.identities WHERE id = $1", [person.id])).rows).toEqual([{ status: "deleted" }]);
+    });
+
+    it("deleteMe by BankID: an order used by a parallel call before a leave refuses the leave, and the company stays", async () => {
+      const { person, number, session } = await bankIdSigned();
+      const { token } = await invite(server, company.session, person.email, "Alva Bankid");
+      expect((await acceptAs(server, person, token)).status).toBe(200);
+      const order = await verifiedOrder(server, server.bankId, session, number, "deleteMe", { confirmation: true });
+      const holding = appPoolHolding(db, 2, /active_membership\(\$1::uuid, true\)/);
+      const racing = signInApp(holding.database, { clock: server.clock, options: { bankId: server.bankId } });
+      const late = profile.deleteMe(racing, session, { confirmation: true, verification: { bankIdOrderId: order.orderId } });
+      await holding.gate.reached;
+      await useDeletionOrder(person.id, order.orderId);
+      holding.gate.open();
+      expect(await jsonOf(await late, 422)).toEqual(FAILED);
+      const live = await superuser.query<{ status: string }>("SELECT status FROM access.memberships WHERE live_user_id = $1", [person.id]);
+      expect(live.rows).toEqual([{ status: "active" }]);
+      await holding.pool.end();
+      // The person leaves the company again, so the identity can be deleted after the test.
+      expect((await writeAs(server, session, "POST", `/v1/me/companies/${company.id}/leave`, undefined)).status).toBe(204);
+    });
+
+    it("deleteMe by BankID: an order used by a parallel call between the leaves and the run refuses the run, and the identity stays", async () => {
+      const { person, number, session } = await bankIdSigned();
+      const order = await verifiedOrder(server, server.bankId, session, number, "deleteMe", { confirmation: true });
+      const holding = appPoolHolding(db, 2, /status = 'active' FOR UPDATE/);
+      const racing = signInApp(holding.database, { clock: server.clock, options: { bankId: server.bankId } });
+      const late = profile.deleteMe(racing, session, { confirmation: true, verification: { bankIdOrderId: order.orderId } });
+      await holding.gate.reached;
+      await useDeletionOrder(person.id, order.orderId);
+      holding.gate.open();
+      expect(await jsonOf(await late, 422)).toEqual(FAILED);
+      expect((await superuser.query<{ status: string }>("SELECT status FROM access.identities WHERE id = $1", [person.id])).rows).toEqual([{ status: "active" }]);
+      await holding.pool.end();
+    });
+  });
+
   describe("a token", () => {
     /** The arguments' fixture: the owner's own login data, changed as the app does. */
     const fixture: ArgumentsFixture = {
@@ -533,7 +1004,23 @@ describe("a change of login data", () => {
       totpCodeOf: async (person) => codeAt(server, await enrolNewTotp(server, company.session, person.password)),
       resetToken: () => Promise.reject(new Error("No operation that changes login data takes a password reset link.")),
       recoveryCode: () => Promise.reject(new Error("No operation that changes login data takes a recovery code.")),
+      bankIdLogin: () => Promise.reject(new Error("No operation that changes login data takes a BankID login order.")),
+      bankIdFirstLogin: () => Promise.reject(new Error("No operation that changes login data takes the first BankID login's order.")),
+      bankIdSessionOf: (person) => ownerBankIdSession(person),
+      bankIdVerificationOf: async (person, operation, change) => {
+        const session = await ownerBankIdSession(person);
+        return (await verifiedOrder(server, server.bankId, session, await numberOf(person.id), operation, change)).orderId;
+      },
     };
+
+    /** A session of the company's owner from a BankID login: the owner gets a personnummer of the fixture list and BankID on, the first time. */
+    async function ownerBankIdSession(person: TestIdentity): Promise<string> {
+      if ((await numberOf(person.id)) === "") {
+        await giveNumber(owner, person.id);
+        await turnOnBankId(owner, person.id);
+      }
+      return bankIdSignIn(server, server.bankId, { ...person, personalIdentityNumber: await numberOf(person.id) });
+    }
 
     it.each(LOGIN_DATA_OPERATIONS.map((id) => [id] as const))("%s refuses an API token with every scope, and an MCP token with every scope, with session-required, and changes nothing", async (id) => {
       const operation = LOGIN_DATA.find((each) => each.operationId === id);

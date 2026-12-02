@@ -132,6 +132,8 @@ describe("no actor", () => {
       "createRecoveryCode",
       "listMyActivity",
       "deleteMe",
+      "startBankIdVerification",
+      "collectBankIdVerification",
       "testBookVoucher",
       "testListAccounts",
     ]);
@@ -195,6 +197,8 @@ describe("no actor", () => {
       ...writeLabels("/v1/me/two-step", "PUT"),
       ...writeLabels("/v1/me/recovery-code"),
       ...writeLabels("/v1/me", "DELETE"),
+      ...writeLabels("/v1/me/verifications/bankid"),
+      ...writeLabels("/v1/me/verifications/bankid/{orderId}/collect"),
       ...writeLabels("/v1/test-vouchers"),
     ]);
   });
@@ -367,6 +371,8 @@ describe("no actor by MCP", () => {
       "createRecoveryCode",
       "listMyActivity",
       "deleteMe",
+      "startBankIdVerification",
+      "collectBankIdVerification",
       "testBookVoucher",
       "testListAccounts",
     ]);

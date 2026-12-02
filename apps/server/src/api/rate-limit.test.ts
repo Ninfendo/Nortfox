@@ -323,6 +323,45 @@ describe("the limit in the app", () => {
     expect(limited.log.calls[0]?.request).toEqual({ ipAddress: "198.51.100.7" });
   });
 
+  describe("the BankID sign-in", () => {
+    const ORDER = "nfb_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+    /** The test app with the server's own registry and handlers, and no BankID provider, so no call reaches the database. */
+    function bankIdApp(): { readonly app: ServerApp; readonly clock: ReturnType<typeof handClock> } {
+      const clock = handClock();
+      const app = buildTestApp({ database: fakeDatabase(), resolve: testResolver({}), allowedOrigins: [TEST_PUBLIC_ORIGIN], now: clock.now });
+      return { app, clock };
+    }
+
+    function bankIdCall(app: ServerApp, step: "start" | "collect" | "confirm", bindings: unknown): Promise<Response> {
+      const path = step === "start" ? "/v1/auth/bankid" : `/v1/auth/bankid/${ORDER}/${step}`;
+      const body = step === "start" ? {} : step === "confirm" ? { password: "ett-lösenord" } : undefined;
+      const headers = { origin: TEST_PUBLIC_ORIGIN, ...(body === undefined ? {} : { "content-type": "application/json" }) };
+      return Promise.resolve(app.hono.request(path, { method: "POST", headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }, bindings));
+    }
+
+    it.each(["start", "collect", "confirm"] as const)("counts each %s of a BankID sign-in in the bucket of its address", async (step) => {
+      const { app } = bankIdApp();
+      for (let count = 0; count < 20; count += 1) {
+        expect((await bankIdCall(app, step, socket("192.0.2.1"))).status).toBe(422);
+      }
+      await expectLimited(await bankIdCall(app, step, socket("192.0.2.1")));
+      expect((await bankIdCall(app, step, socket("192.0.2.2"))).status).toBe(422);
+    });
+
+    it("lets one browser poll its order once a second for the order's whole life, after its start, with no refusal", async () => {
+      const { app, clock } = bankIdApp();
+      expect((await bankIdCall(app, "start", socket("192.0.2.1"))).status).toBe(422);
+      // An order works for 10 minutes; the web app polls collect about once a second.
+      for (let second = 1; second <= 10 * 60; second += 1) {
+        clock.advance(1000);
+        expect((await bankIdCall(app, "collect", socket("192.0.2.1"))).status, `the collect at ${String(second)} s`).toBe(422);
+      }
+      // The password step of a first BankID login comes after it.
+      expect((await bankIdCall(app, "confirm", socket("192.0.2.1"))).status).toBe(422);
+    });
+  });
+
   it("trusts no proxy by default", async () => {
     const limited = await limitedApp();
     expect((await signIn(limited, socket("192.0.2.1"), { "x-forwarded-for": "198.51.100.7" })).status).toBe(200);

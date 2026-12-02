@@ -96,6 +96,14 @@ const USER = {
 
 const CHALLENGE_PATTERN = "^nfc_[A-Za-z0-9_-]{43}$";
 
+/** The id of an MCP client's authorization request, which a sign-in at its step passes. */
+const AUTHORIZATION_REQUEST_ID = {
+  type: "string",
+  pattern: "^nfq_[A-Za-z0-9_-]{43}$",
+  description:
+    "At an MCP client's authorization step: the id of its authorization request, which the page passes. The sign-in names the client as its application only while that request lives and this browser started it.",
+};
+
 const IDEMPOTENCY_KEY = {
   type: "string",
   minLength: 1,
@@ -283,10 +291,20 @@ const COMPANY_CHOICE = {
 
 const SESSION = {
   type: "object",
-  properties: { user: USER, company: COMPANY_SCHEMA },
-  required: ["user"],
+  properties: {
+    user: USER,
+    company: COMPANY_SCHEMA,
+    method: {
+      type: "string",
+      enum: ["password-email", "password-personnummer", "bankid", "oidc"],
+      description:
+        "How the session signed in: password-email or password-personnummer, with the password and its second step; bankid, with BankID; or oidc, with an OIDC provider's account. " +
+        "Only a session whose method is bankid may give a BankID verification.",
+    },
+  },
+  required: ["user", "method"],
   additionalProperties: false,
-  description: "The browser's session: the person it signed in, and the company it works in once one is chosen.",
+  description: "The browser's session: the person it signed in, how, and the company it works in once one is chosen.",
 };
 
 const WORK_EMAIL = {
@@ -1159,6 +1177,7 @@ const SIGN_IN_TOOLS = [
       properties: {
         identifier: { type: "string", minLength: 1, maxLength: 254, description: "The e-mail address, or the personnummer in 10 or 12 digits." },
         password: { type: "string", minLength: 1, description: "The password." },
+        authorizationRequestId: AUTHORIZATION_REQUEST_ID,
       },
       required: ["identifier", "password"],
       additionalProperties: false,
@@ -1277,16 +1296,51 @@ const TWO_STEP = {
   description: "How often a password sign-in asks for a TOTP code: new_device_90_days on each new device and every 90 days on a known one, or every_login.",
 };
 
-/** The verification of a change of login data: the person's password. */
-const VERIFICATION = {
+/** What a wrong password of a verification costs, in both kinds. */
+const PASSWORD_COUNTS =
+  "A wrong one gets 422 verification-failed, and counts against the person: after 5 wrong ones in an hour each next one waits, and 100 stop them until the hour has passed. " +
+  "It counts in the identity's cap of 100 failed sign-ins in an hour too, and while that cap holds a verification gets 429.";
+
+/** The person's current password, as a verification gives it. */
+const CURRENT_PASSWORD = {
   type: "object",
   properties: { password: { type: "string", minLength: 1, description: "The person's current password." } },
   required: ["password"],
   additionalProperties: false,
+};
+
+/** The verification of a change of login data that only the password approves. */
+const VERIFICATION = {
+  ...CURRENT_PASSWORD,
+  description: `The verification of a change of login data that only the password approves: the person's current password, sent with the change, which it works for alone. ${PASSWORD_COUNTS}`,
+};
+
+/** NortFox's id of a BankID order. */
+const BANKID_ORDER_PATTERN = "^nfb_[A-Za-z0-9_-]{43}$";
+
+/** The verification of a change that BankID may approve too: the password, or a BankID order. */
+const CHANGE_VERIFICATION = {
+  anyOf: [
+    CURRENT_PASSWORD,
+    {
+      type: "object",
+      properties: {
+        bankIdOrderId: {
+          type: "string",
+          pattern: BANKID_ORDER_PATTERN,
+          description:
+            "The id of a BankID order of the person's that startBankIdVerification started for exactly this change, and collectBankIdVerification collected as complete, in a session from a BankID login. It works once, for 10 minutes.",
+        },
+      },
+      required: ["bankIdOrderId"],
+      additionalProperties: false,
+    },
+  ],
   description:
-    "The verification of a change of login data: the person's current password, sent with the change, which it works for alone. " +
-    "A wrong one gets 422 verification-failed, and counts against the person: after 5 wrong ones in an hour each next one waits, and 100 stop them until the hour has passed. " +
-    "It counts in the identity's cap of 100 failed sign-ins in an hour too, and while that cap holds a verification gets 429.",
+    "The verification of a change of login data that BankID may approve too: the person's current password, or, in a session from a BankID login, a BankID order started for exactly this change. " +
+    `It works for that change alone. ${PASSWORD_COUNTS} ` +
+    "An order that is pending, failed, for another change, used, past its end or another person's gets 422 verification-failed, and counts as a wrong code does, never in the cap of the sign-in. " +
+    "In a session from another sign-in, an order gets 422 bankid-login-required.",
 };
 
 /** The person's NortFox ID, as the changes of the person's own login data answer it. */
@@ -1337,7 +1391,7 @@ const PROFILE_TOOLS = [
         },
         mobile: { description: "The person's mobile number, or null for none.", anyOf: [{ type: "string", minLength: 1, maxLength: 50 }, { type: "null" }] },
         language: { description: "Språk: sv (Svenska) or en (English). It applies in every company, and needs no verification.", type: "string", enum: ["sv", "en"] },
-        verification: VERIFICATION,
+        verification: CHANGE_VERIFICATION,
         idempotencyKey: IDEMPOTENCY_KEY,
       },
       required: ["idempotencyKey"],
@@ -1622,10 +1676,156 @@ const ACTIVITY_TOOLS = [
           const: true,
           description: "true: the person confirms that the NortFox ID is to be deleted. Without it the call gets 400, and nothing changes.",
         },
-        verification: VERIFICATION,
+        verification: CHANGE_VERIFICATION,
         idempotencyKey: IDEMPOTENCY_KEY,
       },
       required: ["confirmation", "verification", "idempotencyKey"],
+      additionalProperties: false,
+    },
+    outputSchema: NO_OUTPUT,
+    annotations: { readOnlyHint: false },
+  },
+];
+
+/** A BankID order's answer: NortFox's id of it, and what the BankID app is started with. */
+const BANKID_ORDER = {
+  type: "object",
+  properties: {
+    orderId: { type: "string", pattern: BANKID_ORDER_PATTERN, description: "NortFox's id of the BankID order, for its collect. It works for 10 minutes, and no answer gives it again." },
+    autoStartToken: { type: "string", description: "What starts the BankID app on the same device, in its link bankid:///?autostarttoken=<token>." },
+    qrData: { type: "string", description: "The data of BankID's animated QR code now, for the BankID app on another device. Each collect gives fresh data." },
+  },
+  required: ["orderId", "autoStartToken", "qrData"],
+  additionalProperties: false,
+  description: "A BankID order that waits for the person's BankID app.",
+};
+
+const HINT_CODE = {
+  description: "BankID's hint code, which tells the screen what to show: such as outstandingTransaction or userSign while it waits, or userCancel or expiredTransaction once it failed.",
+  type: "string",
+};
+
+const QR_DATA = { description: "While the order is pending: the data of BankID's animated QR code now.", type: "string" };
+
+/** The tools of BankID, as tools/list gives them: the verification's need a browser session, and the sign-in's serve it. */
+const BANKID_TOOLS = [
+  {
+    name: "startBankIdVerification",
+    title: "Start a BankID verification",
+    description: `Starts a BankID verification of a change of your login data. ${BROWSER_SESSION}`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        operation: {
+          type: "string",
+          enum: ["updateMe", "enrolTotp", "updateTwoStep", "createRecoveryCode", "deleteMe"],
+          description: "The change of login data the order is for, by its operation's id.",
+        },
+        change: {
+          type: "object",
+          properties: {
+            name: { description: "The person's name, on one line.", type: "string", minLength: 1, maxLength: 200 },
+            email: {
+              ...INVITED_EMAIL,
+              description:
+                "A new personal e-mail address, which waits for the code that is sent to it. NortFox sends mail to it, so its local part, before the @, is in ASCII, " +
+                "and no character of it has a case fold other than its lower case, such as ß, ς or ſ.",
+            },
+            mobile: { description: "The person's mobile number, or null for none.", anyOf: [{ type: "string", minLength: 1, maxLength: 50 }, { type: "null" }] },
+            language: { description: "Språk: sv (Svenska) or en (English). It applies in every company, and needs no verification.", type: "string", enum: ["sv", "en"] },
+            twoStep: TWO_STEP,
+            confirmation: {
+              type: "boolean",
+              const: true,
+              description: "true: the person confirms that the NortFox ID is to be deleted. Without it the call gets 400, and nothing changes.",
+            },
+          },
+          additionalProperties: false,
+          description: "The change that a BankID order is started for: the body that the change will send, without its verification. The order works only for exactly this change.",
+        },
+        idempotencyKey: SECRET_IDEMPOTENCY_KEY,
+      },
+      required: ["operation", "change", "idempotencyKey"],
+      additionalProperties: false,
+    },
+    outputSchema: BANKID_ORDER,
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: "collectBankIdVerification",
+    title: "Collect a BankID verification",
+    description: `Collects a BankID verification of a change of your login data. ${BROWSER_SESSION}`,
+    inputSchema: {
+      type: "object",
+      properties: { orderId: { type: "string", pattern: BANKID_ORDER_PATTERN, description: "The order's id, which startBankIdVerification gave." }, idempotencyKey: IDEMPOTENCY_KEY },
+      required: ["orderId", "idempotencyKey"],
+      additionalProperties: false,
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        status: {
+          type: "string",
+          enum: ["pending", "failed", "complete"],
+          description: "pending: the BankID app has not signed yet; collect again. failed: the order works no more. complete: the person signed, and the change may give the order as its verification.",
+        },
+        hintCode: HINT_CODE,
+        qrData: QR_DATA,
+      },
+      required: ["status"],
+      additionalProperties: false,
+      description: "Where a BankID verification stands.",
+    },
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: "startBankIdLogin",
+    title: "Start a BankID sign-in",
+    description: "Starts a browser's BankID sign-in. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
+    inputSchema: { type: "object", properties: { authorizationRequestId: AUTHORIZATION_REQUEST_ID }, additionalProperties: false },
+    outputSchema: BANKID_ORDER,
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: "collectBankIdLogin",
+    title: "Collect a BankID sign-in",
+    description: "Collects a browser's BankID sign-in. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
+    inputSchema: {
+      type: "object",
+      properties: { orderId: { type: "string", pattern: BANKID_ORDER_PATTERN, description: "The order's id, which startBankIdLogin gave." } },
+      required: ["orderId"],
+      additionalProperties: false,
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        status: {
+          type: "string",
+          enum: ["pending", "failed", "password-step", "complete"],
+          description:
+            "pending: the BankID app has not signed yet; collect again. failed: the order works no more. " +
+            "password-step: the identity's first BankID login, which confirmBankIdLogin ends with the identity's password. complete: the session cookie is set.",
+        },
+        hintCode: HINT_CODE,
+        qrData: QR_DATA,
+      },
+      required: ["status"],
+      additionalProperties: false,
+      description: "Where a BankID sign-in stands.",
+    },
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: "confirmBankIdLogin",
+    title: "Turn BankID on with your password",
+    description: "Ends a browser's first BankID sign-in with the password. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        orderId: { type: "string", pattern: BANKID_ORDER_PATTERN, description: "The order's id, which startBankIdLogin gave." },
+        password: { type: "string", minLength: 1, description: "The identity's password." },
+      },
+      required: ["orderId", "password"],
       additionalProperties: false,
     },
     outputSchema: NO_OUTPUT,
@@ -1672,6 +1872,7 @@ const TOOLS = [
   ...PROFILE_TOOLS,
   ...SIGNED_OUT_TOOLS,
   ...ACTIVITY_TOOLS,
+  ...BANKID_TOOLS,
   {
     name: "testBookVoucher",
     title: "Book a voucher",
@@ -2133,7 +2334,7 @@ describe("/mcp on the real server", () => {
         era === "2025" ? {} : { versionNegotiation: { mode: { pin: "2026-07-28" } } },
       );
       await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${String(server.port)}/mcp`), { requestInit: { headers: bearer("reader") } }));
-      expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(["getHealth", "getCompany", ...[...SIGN_IN_TOOLS, ...COMPANY_TOOLS, ...USER_TOOLS, ...INVITATION_TOOLS, ...TOKEN_TOOLS, ...AUTHORIZATION_STEP_TOOLS, ...CONSENT_TOOLS, ...PROFILE_TOOLS, ...SIGNED_OUT_TOOLS, ...ACTIVITY_TOOLS].map((tool) => tool.name)]);
+      expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(["getHealth", "getCompany", ...[...SIGN_IN_TOOLS, ...COMPANY_TOOLS, ...USER_TOOLS, ...INVITATION_TOOLS, ...TOKEN_TOOLS, ...AUTHORIZATION_STEP_TOOLS, ...CONSENT_TOOLS, ...PROFILE_TOOLS, ...SIGNED_OUT_TOOLS, ...ACTIVITY_TOOLS, ...BANKID_TOOLS].map((tool) => tool.name)]);
       expect(await callTool(client, "getHealth")).toEqual({ isError: false, structured: { status: "ok", version: TEST_VERSION } });
       await client.close();
     } finally {

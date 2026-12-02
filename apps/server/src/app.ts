@@ -42,6 +42,7 @@ import { allowedOrigins, isOrigin } from "./auth/origin.ts";
 import { PasswordHasher } from "./auth/password.ts";
 import type { Database } from "./db/database.ts";
 import type { InstallMail } from "./mail/mailer.ts";
+import { guardedBankId, type BankIdProvider } from "./modules/auth/bankid/provider.ts";
 import { serverHandlers } from "./handlers.ts";
 import { openApiDocument } from "./openapi.ts";
 
@@ -85,6 +86,13 @@ export interface AppOptions {
    * mail-not-configured.
    */
   readonly mail?: InstallMail;
+  /**
+   * The install's BankID provider. By default none, as every install has
+   * until a real provider ships (slice 2f), and the BankID operations refuse
+   * with bankid-not-configured. The tests pass their fake
+   * (apps/server/test/bankid.ts), which no setting of an install selects.
+   */
+  readonly bankId?: BankIdProvider;
   /**
    * The origin people open NortFox at, such as https://nortfox.example: the
    * issuer of the MCP login, and the origin of its resource, /mcp. Its web
@@ -171,7 +179,13 @@ export function createApp(options: AppOptions): ServerApp {
     keysInFlight: new KeysInFlight(),
     turns: new CompanyTurns(),
     now,
-    services: { passwords: options.passwordHasher ?? new PasswordHasher(), installKey: options.installKey, mail: options.mail, publicOrigin: options.publicOrigin },
+    services: {
+      passwords: options.passwordHasher ?? new PasswordHasher(),
+      installKey: options.installKey,
+      mail: options.mail,
+      bankId: options.bankId === undefined ? undefined : guardedBankId(options.bankId),
+      publicOrigin: options.publicOrigin,
+    },
     report,
     afterAnswer,
     allowedOrigins: allowedOrigins(options.allowedOrigins ?? []),

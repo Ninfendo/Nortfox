@@ -42,10 +42,13 @@
 //    identity's cap refused is no failed sign-in, and writes only a lock of
 //    its form.
 //    Its application is mcp-client, with the client's clientId and
-//    clientName beside it, when the browser's login cookie binds a live
-//    authorization request of the client, and web otherwise
-//    (signInApplication, account-events.ts), read in the first transaction. The kind stays apart from the name, which the client
-//    chose, so no client's name takes the web app's code.
+//    clientName beside it, when the sign-in passed the id of a live
+//    authorization request of the client that the browser's login cookie is
+//    bound to (authorizationRequestId), and web otherwise (servedRequest,
+//    account-events.ts), read in the first transaction. The kind stays apart
+//    from the name, which the client chose, so no client's name takes the web
+//    app's code. The login challenge keeps the request, so the TOTP step
+//    names the client the same way.
 // 5. A right password first holds the login it was checked against
 //    (access.hold_password_login): the identity, active, with the same
 //    two-step choice and the same password hash. A change of the password or
@@ -69,8 +72,8 @@ import type { SignInMethod } from "../../api/context.ts";
 import { handleNone, ok, refused, tooManyAttempts, type Answer, type NoneCall } from "../../api/operation.ts";
 import { newToken, tokenHash } from "../../auth/tokens.ts";
 import { commit, rollBack, type Ending, type Queryable } from "../../db/database.ts";
-import type { SignInApplication } from "../audit/entries.ts";
-import { addAccountEvent, addFailedSignIn, asPerson, signInApplication, signInDetails, type AccountEvent } from "./account-events.ts";
+import type { InstallKey } from "../../auth/install-key.ts";
+import { addAccountEvent, addFailedSignIn, asPerson, servedRequest, signInDetails, type AccountEvent, type AccountEventDetails, type ServedRequest } from "./account-events.ts";
 import { formSubject, readIdentifier } from "./identifier.ts";
 import {
   PASSWORD_CAP,
@@ -129,39 +132,61 @@ export async function findLogin(tx: Queryable, identifier: string): Promise<Foun
 type Opened = { readonly session: string } | { readonly challenge: string } | undefined;
 
 /**
- * The attempt, counted and free to run, with the application it signs in
- * to: the counter of its form after the count, and for an identity the
- * identity's own after the count, and whether the identity was at its cap
- * before it; or the seconds it must wait.
+ * A password attempt, counted and free to run: its login, or none for an
+ * identifier that names no identity; the counter of its form after the
+ * count, and for an identity the identity's own after the count; and whether
+ * the identity was at its cap before it.
  */
-type Claim =
-  | {
-      readonly login: Login | undefined;
-      readonly subject: string;
-      readonly counted: Counted;
-      readonly identityCounted: Counted | undefined;
-      readonly capped: boolean;
-      readonly application: SignInApplication;
-    }
-  | { readonly wait: number };
-
-/** The counters an attempt counted in, each by its subject with its count: its form's, and an identity's own. */
-function countsOf(claim: { readonly login: Login | undefined; readonly subject: string; readonly counted: Counted; readonly identityCounted: Counted | undefined }): [string, Counted | undefined][] {
-  const form: [string, Counted | undefined] = [claim.subject, claim.counted];
-  return claim.login === undefined ? [form] : [form, [claim.login.identityId, claim.identityCounted]];
+export interface PasswordAttempt {
+  readonly login: Login | undefined;
+  readonly subject: string;
+  readonly counted: Counted;
+  readonly identityCounted: Counted | undefined;
+  readonly capped: boolean;
 }
 
 /**
- * Checks the password against `stored`, or the dummy hash when it is
- * undefined. When the wrapper cannot check it, the attempt gives its counts
- * back, and the error goes on.
+ * Counts a password attempt by `identifier`, as the database finds it, in
+ * the transaction `tx`, in this order (steps 1 and 2 above): the login and
+ * the form, the form's count, which alone decides the wait, and then the
+ * identity's part of it. It gives the attempt, or the seconds it must wait;
+ * the caller rolls the count back then. The same statements for a known and
+ * an unknown identifier. loginWithPassword counts so, and the first BankID
+ * login's password step by its personnummer (bankid-login.ts).
  */
-async function checkPassword(call: NoneCall, password: string, stored: string | undefined, counts: readonly [string, Counted | undefined][]): Promise<boolean> {
+export async function countPasswordAttempt(tx: Queryable, installKey: InstallKey, identifier: string, at: Date): Promise<PasswordAttempt | { readonly wait: number }> {
+  const { login, form } = await findLogin(tx, identifier);
+  // The form's HMAC is taken for a known identifier too, so both cost the same, and count the same way.
+  const subject = formSubject(installKey, form);
+  // The form's count alone decides the wait, and names no identity: an attempt that must wait does the same work for every identifier.
+  const counts = await countFailure(tx, subject, "password", PASSWORD_WINDOW_MS, at);
+  const wait = passwordWait(counts.before, at);
+  if (wait !== undefined) {
+    return { wait };
+  }
+  // One statement for a known and an unknown identifier: the identity on the form's counter, and an identity's own count, after the form's.
+  const identity = await countPasswordIdentity(tx, subject, login?.identityId, at);
+  return { login, subject, counted: counts, identityCounted: identity, capped: passwordCapped(identity?.before, at) };
+}
+
+/** The counters an attempt counted in, each by its subject with its count: its form's, and an identity's own. */
+function countsOf(attempt: PasswordAttempt): [string, Counted | undefined][] {
+  const form: [string, Counted | undefined] = [attempt.subject, attempt.counted];
+  return attempt.login === undefined ? [form] : [form, [attempt.login.identityId, attempt.identityCounted]];
+}
+
+/**
+ * Checks the attempt's password against `stored`, or the dummy hash when
+ * it is undefined, or when the identity is at its cap. When the wrapper
+ * cannot check it, the attempt gives its counts back, and the error goes on.
+ */
+export async function checkAttempt(call: NoneCall, attempt: PasswordAttempt, password: string, stored: string | undefined): Promise<boolean> {
   try {
-    return await call.services.passwords.verify(password, stored);
+    // An identity at its cap is checked as an unknown identifier is: against the dummy hash.
+    return await call.services.passwords.verify(password, attempt.capped ? undefined : stored);
   } catch (error) {
     await call.database.write({ channel: call.channel }, async (tx) => {
-      for (const [subject, counted] of counts) {
+      for (const [subject, counted] of countsOf(attempt)) {
         await giveBackFailure(tx, subject, "password", counted);
       }
       return commit(undefined);
@@ -170,63 +195,67 @@ async function checkPassword(call: NoneCall, password: string, stored: string | 
   }
 }
 
-/** The counters that this attempt brought to the cap, which it locks until their window's hour has passed. */
-function reachedCap(claim: { readonly login: Login | undefined; readonly subject: string; readonly counted: Counted; readonly identityCounted: Counted | undefined }): [string, AttemptCounter][] {
-  return countsOf(claim).flatMap(([subject, counted]): [string, AttemptCounter][] => (counted?.after.failures === PASSWORD_CAP ? [[subject, counted.after]] : []));
+/**
+ * A wrong password of `attempt`, which counted before its check (step 4
+ * above): the counter it brought to the cap is locked until its window's
+ * hour has passed, and for an identity the failure, `failed`, and the
+ * lock are written after the answer. An attempt that the identity's cap
+ * refused checked no password of the person's: no failed sign-in, only a
+ * lock it reached.
+ */
+export async function failedAttempt(call: NoneCall, attempt: PasswordAttempt, failed: AccountEventDetails, at: Date): Promise<void> {
+  const reached = countsOf(attempt).flatMap(([subject, counted]): [string, AttemptCounter][] => (counted?.after.failures === PASSWORD_CAP ? [[subject, counted.after]] : []));
+  const { database, channel, later } = call;
+  if (reached.length > 0) {
+    await database.write({ channel }, async (tx) => {
+      for (const [counter, counted] of reached) {
+        await lockAttempts(tx, counter, "password", passwordLockEnd(counted));
+      }
+      return commit(undefined);
+    });
+  }
+  if (attempt.login !== undefined) {
+    const until = Math.max(...reached.map(([, counted]) => passwordLockEnd(counted).getTime()));
+    const lock: AccountEvent | undefined = reached.length > 0 ? { kind: "sign-in-locked", details: { step: "password", until: new Date(until).toISOString() } } : undefined;
+    const failure = attempt.capped ? undefined : failed;
+    if (failure !== undefined || lock !== undefined) {
+      addFailedSignIn(later, database, channel, attempt.login.identityId, failure, lock, at);
+    }
+  }
+}
+
+/**
+ * A right password's counts, in the transaction that holds the login it was
+ * checked against (step 5 above): its form's count is cleared, and of the
+ * identity's, this attempt's own is given back, so the other form's failures
+ * stay.
+ */
+export async function rightAttempt(tx: Queryable, attempt: PasswordAttempt & { readonly login: Login }): Promise<void> {
+  await clearAttempts(tx, attempt.subject, "password");
+  await giveBackFailure(tx, attempt.login.identityId, "password", attempt.identityCounted);
 }
 
 export const loginWithPasswordHandler = handleNone(loginWithPassword, async (call, { body }): Promise<Answer<PasswordSignIn>> => {
-  const { database, services, channel, request, later } = call;
+  const { database, services, channel, request } = call;
   const at = call.now();
   const identifier = readIdentifier(body.identifier, at);
   const method: SignInMethod = identifier.kind === "email" ? "password-email" : "password-personnummer";
-  const claim = await database.write({ channel }, async (tx): Promise<Ending<Claim>> => {
-    const { login, form } = await findLogin(tx, identifier.value);
-    // The form's HMAC is taken for a known identifier too, so both cost the same, and count the same way.
-    const subject = formSubject(services.installKey, form);
-    // The form's count alone decides the wait, and names no identity: an attempt that must wait does the same work for every identifier.
-    const counts = await countFailure(tx, subject, "password", PASSWORD_WINDOW_MS, at);
-    const wait = passwordWait(counts.before, at);
-    if (wait !== undefined) {
-      return rollBack({ wait });
+  const claim = await database.write({ channel }, async (tx): Promise<Ending<(PasswordAttempt & { readonly served: ServedRequest }) | { readonly wait: number }>> => {
+    const attempt = await countPasswordAttempt(tx, services.installKey, identifier.value, at);
+    if ("wait" in attempt) {
+      return rollBack(attempt);
     }
-    // One statement for a known and an unknown identifier: the identity on the form's counter, and an identity's own count, after the form's.
-    const identity = await countPasswordIdentity(tx, subject, login?.identityId, at);
-    return commit({
-      login,
-      subject,
-      counted: counts,
-      identityCounted: identity,
-      capped: passwordCapped(identity?.before, at),
-      application: await signInApplication(tx, request, at),
-    });
+    return commit({ ...attempt, served: await servedRequest(tx, request, body.authorizationRequestId, at) });
   });
   if ("wait" in claim) {
     return tooManyAttempts(claim.wait);
   }
-  const { login, subject, capped, application } = claim;
-  // An identity at its cap is checked as an unknown identifier is: against the dummy hash.
-  const right = await checkPassword(call, body.password, capped ? undefined : login?.passwordHash, countsOf(claim));
+  const { login, served } = claim;
+  const { application } = served;
+  const right = await checkAttempt(call, claim, body.password, login?.passwordHash);
   if (!right || login === undefined) {
     // The failure counted before the check. The one that reached a cap locks it.
-    const reached = reachedCap(claim);
-    if (reached.length > 0) {
-      await database.write({ channel }, async (tx) => {
-        for (const [counter, counted] of reached) {
-          await lockAttempts(tx, counter, "password", passwordLockEnd(counted));
-        }
-        return commit(undefined);
-      });
-    }
-    if (login !== undefined) {
-      const until = Math.max(...reached.map(([, counted]) => passwordLockEnd(counted).getTime()));
-      const lock: AccountEvent | undefined = reached.length > 0 ? { kind: "sign-in-locked", details: { step: "password", until: new Date(until).toISOString() } } : undefined;
-      // An attempt that the identity's cap refused checked no password of the person's: no failed sign-in, only a lock it reached.
-      const failed = capped ? undefined : signInDetails(method, undefined, request, "failed", application);
-      if (failed !== undefined || lock !== undefined) {
-        addFailedSignIn(later, database, channel, login.identityId, failed, lock, at);
-      }
-    }
+    await failedAttempt(call, claim, signInDetails(method, undefined, request, "failed", application), at);
     return refused(PASSWORD_FAILED);
   }
   const deviceHash = deviceHashOf(request.device);
@@ -239,8 +268,7 @@ export const loginWithPasswordHandler = handleNone(loginWithPassword, async (cal
       return rollBack(undefined);
     }
     // The form's count is cleared; of the identity's, this attempt's own is given back, and the other form's failures stay.
-    await clearAttempts(tx, subject, "password");
-    await giveBackFailure(tx, login.identityId, "password", claim.identityCounted);
+    await rightAttempt(tx, { ...claim, login });
     const device = login.twoStep === "new_device_90_days" && deviceHash !== undefined ? await knownDevice(tx, login.identityId, deviceHash, at) : undefined;
     if (device !== undefined) {
       const session = await openSession(tx, login.identityId, method, "known-device", device, at);
@@ -251,13 +279,14 @@ export const loginWithPasswordHandler = handleNone(loginWithPassword, async (cal
       return commit({ session });
     }
     const challenge = newToken("challenge");
-    const made = await tx.query<{ id: string | null }>("SELECT access.open_challenge($1, $2, $3, $4, $5, $6) AS id", [
+    const made = await tx.query<{ id: string | null }>("SELECT access.open_challenge($1, $2, $3, $4, $5, $6, $7) AS id", [
       tokenHash(challenge),
       login.identityId,
       method,
       deviceHash ?? null,
       at,
       new Date(at.getTime() + CHALLENGE_LIFETIME_MS),
+      served.id,
     ]);
     // A SELECT of one function call gives one row: the challenge's id, or NULL.
     return (made.rows as [{ readonly id: string | null }])[0].id === null ? rollBack(undefined) : commit({ challenge });

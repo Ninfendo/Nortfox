@@ -170,7 +170,10 @@ END;
 -- The client of the live authorization request `request`, its public id and
 -- its name, while the request is bound to the login cookie whose hash is
 -- `binding_hash`: not used, before its end. A sign-in names it as its
--- application. Nothing for any other request or cookie.
+-- application. Nothing for any other request or cookie. It takes the place
+-- of 0011's lookup by the login cookie alone, which a hostile page could
+-- point at its own client's request: the cookie alone names no client now.
+DROP FUNCTION access.oauth_client_of_binding(bytea, timestamptz);
 CREATE FUNCTION access.oauth_client_of_request(request uuid, binding_hash bytea, at timestamptz)
 RETURNS TABLE (client_id text, client_name text)
 LANGUAGE sql STABLE SECURITY DEFINER

@@ -26,7 +26,9 @@
 // already ends it when the membership stops being active, so a deactivated,
 // removed or departed member's session stays ended. The idle time is the
 // membership's, "Utloggning efter inaktivitet", and 120 minutes while the
-// session works in no company. The session holds the idle time it was last
+// session works in no company. A session from a BankID login counts the
+// lower of that and 120 minutes, BankID's own limit (the owner's choice E).
+// The session holds the idle time it was last
 // seen under, and the lower of that and the idle time in force now counts.
 // The database lowers it with the membership's, so a lower one holds at
 // once; a higher one holds from the session's next request. So a session
@@ -64,6 +66,13 @@ export const SESSION_LIFETIME_MS = 12 * 60 * 60 * 1000;
 
 /** A session with no company ends after this many minutes without a request (choice 2). */
 export const NO_COMPANY_IDLE_MINUTES = 120;
+
+/**
+ * A session from a BankID login ends after the lower of its membership's idle
+ * time and this many minutes without a request: BankID's own limit of two
+ * hours (the owner's choice E of 2026-12-01).
+ */
+export const BANKID_IDLE_MINUTES = 120;
 
 const MINUTE_MS = 60 * 1000;
 
@@ -216,12 +225,13 @@ async function judge(tx: LookupQueryable, session: SessionRow, at: Date, actAs: 
     return chosen;
   }
   // The lower of the idle time the session was last seen under and the one in force now.
-  if (at.getTime() >= session.last_seen_at.getTime() + Math.min(session.idle_timeout_minutes, chosen.idleMinutes) * MINUTE_MS) {
+  const idleMinutes = session.method === "bankid" ? Math.min(chosen.idleMinutes, BANKID_IDLE_MINUTES) : chosen.idleMinutes;
+  if (at.getTime() >= session.last_seen_at.getTime() + Math.min(session.idle_timeout_minutes, idleMinutes) * MINUTE_MS) {
     return { end: "idle" };
   }
   // Noted once a minute, and at once when the idle time in force is not the one the session was last seen under, so a raise holds from now.
-  const note = at.getTime() - session.last_seen_at.getTime() >= TOUCH_AFTER_MS || chosen.idleMinutes !== session.idle_timeout_minutes;
-  return { ...chosen, note };
+  const note = at.getTime() - session.last_seen_at.getTime() >= TOUCH_AFTER_MS || idleMinutes !== session.idle_timeout_minutes;
+  return { ...chosen, idleMinutes, note };
 }
 
 /** The resolver of the browser's sessions on /v1, for a request without a bearer token. */

@@ -157,6 +157,50 @@ describe("the scan of answers and reports", () => {
   });
 });
 
+describe("the scan of a BankID order's answers", () => {
+  const orderId = newToken("bankidOrder");
+  const started = JSON.stringify({ orderId, autoStartToken: "a-made-up-auto-start-token", qrData: "bankid.a-made-up-token.0.00" });
+  const qrStartSecret = "a-made-up-qr-start-secret";
+
+  it("lets an order's id through only in the answer of the start that gives it", () => {
+    expect(() => {
+      expectNoTokensButChallenges([started, JSON.stringify({ status: "pending", hintCode: "outstandingTransaction", qrData: "bankid.a-made-up-token.1.00" })], []);
+    }).not.toThrow();
+  });
+
+  it("fails on the order's id in a later answer, a problem, an answer with more fields or another token, and a report", () => {
+    const leaks: [string[], unknown[]][] = [
+      [[started, JSON.stringify({ status: "complete", orderId })], []],
+      [[started, JSON.stringify({ code: "verification-failed", detail: `No ${orderId}.` })], []],
+      [[JSON.stringify({ orderId, autoStartToken: "a", qrData: "b", extra: true })], []],
+      [[JSON.stringify({ orderId, autoStartToken: newToken("login"), qrData: "b" })], []],
+      [[JSON.stringify({ orderId: newToken("challenge"), autoStartToken: "a", qrData: "b" })], []],
+      [[started], [new Error(`It failed for ${orderId}.`)]],
+    ];
+    for (const [bodies, reports] of leaks) {
+      expect(() => {
+        expectNoTokensButChallenges(bodies, reports);
+      }).toThrow("A token reached an answer, a tool result or a report.");
+    }
+  });
+
+  it("fails on a QR start secret in an answer, in a report and in a row", () => {
+    const secrets = { qrStartSecrets: [qrStartSecret] };
+    expect(() => {
+      expectNoSecretsInAnswers([started], [new Error("A fault.")], secrets);
+    }).not.toThrow();
+    expect(() => {
+      expectNoSecretsInAnswers([JSON.stringify({ qrData: qrStartSecret })], [], secrets);
+    }).toThrow("A password or a code reached an answer.");
+    expect(() => {
+      expectNoSecretsInAnswers([], [new Error(`The QR start secret ${qrStartSecret.toUpperCase()} failed.`)], secrets);
+    }).toThrow("A password or a code reached a report.");
+    expect(holdsSecret(JSON.stringify({ qr_start_secret: qrStartSecret }), secrets)).toBe(true);
+    expect(holdsSecret(JSON.stringify({ qr_start_secret: `\\x${Buffer.from(qrStartSecret).toString("hex")}` }), secrets)).toBe(true);
+    expect(holdsSecret(JSON.stringify({ qr_start_secret: "\\x0109aa" }), secrets)).toBe(false);
+  });
+});
+
 describe("the scan of answers and reports for passwords and codes", () => {
   const password = "ett-lösenord-i-klartext";
   const recoveryCode = "ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ";

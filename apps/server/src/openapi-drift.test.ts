@@ -179,6 +179,11 @@ describe("the credentials in the API description", () => {
       resetPassword: undefined,
       listMyActivity: [{ sessionCookie: [] }],
       deleteMe: [{ sessionCookie: [] }],
+      startBankIdVerification: [{ sessionCookie: [] }],
+      collectBankIdVerification: [{ sessionCookie: [] }],
+      startBankIdLogin: undefined,
+      collectBankIdLogin: undefined,
+      confirmBankIdLogin: undefined,
     });
   });
 

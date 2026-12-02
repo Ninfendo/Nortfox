@@ -2,10 +2,12 @@
 
 import type { Handler } from "../../api/operation.ts";
 import { listMyActivityHandler } from "../users/activity.ts";
+import { collectBankIdVerificationHandler, startBankIdVerificationHandler } from "../users/bankid-verification.ts";
 import { deleteMeHandler } from "../users/delete-me.ts";
 import { getMeHandler } from "../users/get-me.ts";
 import { addPersonalIdentityNumberHandler, confirmPersonalEmailHandler, updateMeHandler } from "../users/profile.ts";
 import { createRecoveryCodeHandler, useRecoveryCodeHandler } from "../users/recovery.ts";
+import { collectBankIdLoginHandler, confirmBankIdLoginHandler, startBankIdLoginHandler } from "./bankid-login.ts";
 import { changePasswordHandler } from "./change-password.ts";
 import { completeSetupHandler } from "./complete-setup.ts";
 import { getSessionHandler } from "./get-session.ts";
@@ -17,7 +19,7 @@ import { confirmTotpHandler, enrolTotpHandler } from "./totp-enrolment.ts";
 import { updateTwoStepHandler } from "./two-step-setting.ts";
 import { verifyTotpHandler } from "./verify-totp.ts";
 
-/** The handlers of the browser's sign-in and of the person's own operations: the person, the person's own login data, the recovery code, the password reset, Kontoaktivitet and the deletion of the identity. */
+/** The handlers of the browser's sign-in and of the person's own operations: the person, the person's own login data, the recovery code, the password reset, Kontoaktivitet, the deletion of the identity, and BankID. */
 export const authHandlers: readonly Handler[] = [
   completeSetupHandler,
   loginWithPasswordHandler,
@@ -39,4 +41,9 @@ export const authHandlers: readonly Handler[] = [
   resetPasswordHandler,
   listMyActivityHandler,
   deleteMeHandler,
+  startBankIdVerificationHandler,
+  collectBankIdVerificationHandler,
+  startBankIdLoginHandler,
+  collectBankIdLoginHandler,
+  confirmBankIdLoginHandler,
 ];

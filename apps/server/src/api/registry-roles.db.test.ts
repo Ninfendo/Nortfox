@@ -253,6 +253,10 @@ describe("every operation and every role", () => {
     totpCodeOf: () => Promise.reject(new Error("No operation with a permission takes a code of a new TOTP secret.")),
     resetToken: () => Promise.reject(new Error("No operation with a permission takes a password reset link.")),
     recoveryCode: () => Promise.reject(new Error("No operation with a permission takes a recovery code.")),
+    bankIdLogin: () => Promise.reject(new Error("No operation with a permission takes a BankID login order.")),
+    bankIdFirstLogin: () => Promise.reject(new Error("No operation with a permission takes the first BankID login's order.")),
+    bankIdSessionOf: () => Promise.reject(new Error("No operation with a permission takes a session from a BankID login.")),
+    bankIdVerificationOf: () => Promise.reject(new Error("No operation with a permission takes a BankID verification order.")),
   };
 
   /** Arguments of `operation` that succeed for a holder: the test-only reads take none. */

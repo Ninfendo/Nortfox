@@ -113,6 +113,11 @@
 //    server-busy. Any other throw rolls back and is thrown again, and the
 //    surface answers 500. A refused or failed write stores no key, so a retry
 //    with it runs again.
+// 10. A signed-in person's call whose handler has a hook after a refusal
+//    (PersonOptions.afterRefusal) runs it once the call's transaction has
+//    rolled back with a refusal and let its connection go, before the answer:
+//    it writes what the refusal decides, such as a count, in transactions of
+//    its own, which commit whatever the answer is.
 //
 // The key policy is the surface's. /v1 and MCP pass the key they read for
 // every write, so a write without one is 400 there. The compatible surface
@@ -171,6 +176,7 @@ import {
 import { ledgerRule } from "./ledger-refusals.ts";
 import type { CompanyTurns, Turn } from "./turns.ts";
 import type { InstallMail } from "../mail/mailer.ts";
+import type { BankIdProvider } from "../modules/auth/bankid/provider.ts";
 
 /** A handler's refusal by a rule: a stable code, a sentence, and the field and facts when it has them. */
 export interface RuleRefusal {
@@ -284,7 +290,7 @@ export interface RequestFacts {
   readonly login?: string;
 }
 
-/** What the server's own handlers use besides the database: the password wrapper, the install secret, the install's mail and its public origin. */
+/** What the server's own handlers use besides the database: the password wrapper, the install secret, the install's mail, its BankID provider and its public origin. */
 export interface Services {
   /** The one wrapper of passwords (auth/password.ts). */
   readonly passwords: PasswordHasher;
@@ -292,6 +298,14 @@ export interface Services {
   readonly installKey: InstallKey;
   /** The install's mail, or undefined when the install has none set up (mail/mailer.ts). */
   readonly mail: InstallMail | undefined;
+  /**
+   * The install's BankID provider, whose errors name nothing of the
+   * provider's message (modules/auth/bankid/provider.ts, guardedBankId); or
+   * undefined when the install has none, as every install has until a real
+   * provider ships (slice 2f): every BankID operation then refuses with 422
+   * bankid-not-configured.
+   */
+  readonly bankId: BankIdProvider | undefined;
   /** The origin people open NortFox at: the issuer of the MCP login, which each redirect back to an MCP client names. */
   readonly publicOrigin: string;
 }
@@ -468,6 +482,19 @@ export interface WriteOptions<In> {
  */
 export interface PersonOptions<In, Checked> extends WriteOptions<In> {
   readonly check?: (call: CheckCall, input: In) => Promise<Answer<Checked>>;
+  /**
+   * The hook after a refusal: it runs once the call's transaction has rolled
+   * back with a refusal, of the handler or of the database at a statement or
+   * at the commit, and has let its connection go, with that refusal, before
+   * the answer. Its own transactions commit what they write, such as a count
+   * that the refusal decides, which the call's transaction could not keep:
+   * addPersonalIdentityNumber counts a personnummer that another identity
+   * has, which only the database's unique index tells, also for the loser of
+   * two at once. A second connection from inside the call's transaction
+   * could starve the pool. It does not run for a refusal of the check, a key
+   * that another call holds, or a stored answer. An error of it is thrown on.
+   */
+  readonly afterRefusal?: (call: CheckCall, input: In, refusal: Refusal) => Promise<void>;
 }
 
 /** The handler of a signed-in person's operation, in the person's transaction. */
@@ -479,6 +506,8 @@ export interface PersonHandler {
   readonly turn?: ((input: AnyInput) => Turn | undefined) | undefined;
   /** The check that runs before the call's transaction. */
   readonly check?: ((call: CheckCall, input: AnyInput) => Promise<Answer<unknown>>) | undefined;
+  /** The hook that runs after a refusal of the call's transaction (PersonOptions). */
+  readonly afterRefusal?: ((call: CheckCall, input: AnyInput, refusal: Refusal) => Promise<void>) | undefined;
 }
 
 /** The handler of an operation that reads or writes data, in the request's transaction. */
@@ -564,6 +593,7 @@ export function handlePerson<Op extends Operation, Checked = undefined>(
     run: run as unknown as PersonHandler["run"],
     turn: options.turn as PersonHandler["turn"],
     check: options.check as PersonHandler["check"],
+    afterRefusal: options.afterRefusal as PersonHandler["afterRefusal"],
   };
 }
 
@@ -978,10 +1008,28 @@ interface KeyedWrite {
   readonly frame: Frame;
   /** The check of a person's write, which runs before the write's transaction: a refusal, or undefined to go on (PersonOptions). */
   readonly before?: Before | undefined;
+  /** The hook after a refusal of the write's transaction (PersonOptions.afterRefusal). */
+  readonly after?: After | undefined;
 }
 
 /** A check that runs before a call's transaction: its refusal, or undefined to go on. */
 type Before = () => Promise<Outcome | undefined>;
+
+/** A hook that runs after a refusal of a call's transaction, once it has rolled back and let its connection go. */
+type After = (refusal: Refusal) => Promise<void>;
+
+/** The outcome of a call's transaction, once the hook after a refusal, if any, has run for a refusal. */
+async function afterRefused<T>(outcome: T | Outcome, after: After | undefined): Promise<T | Outcome> {
+  if (after !== undefined && isRefused(outcome)) {
+    await after(outcome.refusal);
+  }
+  return outcome;
+}
+
+/** Whether a value is a refused outcome. */
+function isRefused(value: unknown): value is Extract<Outcome, { readonly ok: false }> {
+  return typeof value === "object" && value !== null && (value as { readonly ok?: unknown }).ok === false;
+}
 
 /**
  * Whether a keyed write gives its stored answer also where the person no
@@ -1007,7 +1055,7 @@ function replaysWhereUnavailable(operation: Operation): boolean {
  * tells nothing of them.
  */
 async function runKeyedWrite(write: KeyedWrite, deps: RunnerDeps): Promise<Outcome> {
-  const { operation, actorId, input, key, store, other, via, frame, before } = write;
+  const { operation, actorId, input, key, store, other, via, frame, before, after } = write;
   const release = deps.keysInFlight.claim(store.scope, actorId, key);
   if (release === undefined) {
     return refuse({ kind: "idempotency-key-in-use" });
@@ -1030,12 +1078,15 @@ async function runKeyedWrite(write: KeyedWrite, deps: RunnerDeps): Promise<Outco
         return stop;
       }
     }
+    // A refusal that a stored answer gives is no refusal of this write: the hook runs only for the write's own.
+    const fromKey = { replayed: false };
     const first = await answered(operation, () =>
       frame(
         "write",
         async (tx, run): Promise<Ending<Outcome | typeof STORED_FIRST_ELSEWHERE>> => {
           const stored = await storedAnswer(tx);
           if (stored !== undefined) {
+            fromKey.replayed = true;
             return rollBack(stored);
           }
           const answer = await run();
@@ -1052,7 +1103,7 @@ async function runKeyedWrite(write: KeyedWrite, deps: RunnerDeps): Promise<Outco
       ),
     );
     if (first !== STORED_FIRST_ELSEWHERE) {
-      return first;
+      return fromKey.replayed ? first : await afterRefused(first, after);
     }
     return await frame("read", async (tx) => {
       const stored = await store.find(tx, actorId, key);
@@ -1095,11 +1146,24 @@ function keysFor(operation: Operation, companyId: string): KeyStores {
  * an operation that writes and a read for any other; after the check, when
  * the call has one (`before`).
  */
-function runFramed(operation: Operation, frame: Frame, keyed: Omit<KeyedWrite, "operation" | "frame"> | undefined, deps: RunnerDeps, before?: Before): Promise<Outcome> {
+function runFramed(
+  operation: Operation,
+  frame: Frame,
+  keyed: Omit<KeyedWrite, "operation" | "frame"> | undefined,
+  deps: RunnerDeps,
+  before?: Before,
+  after?: After,
+): Promise<Outcome> {
   if (keyed !== undefined) {
-    return runKeyedWrite({ ...keyed, operation, frame, before }, deps);
+    return runKeyedWrite({ ...keyed, operation, frame, before, after }, deps);
   }
-  return answered(operation, async () => (await before?.()) ?? frame(operation["x-nortfox"].writes ? "write" : "read", async (_tx, run) => ending(operation, await run())));
+  return answered(operation, async () => {
+    const stop = await before?.();
+    if (stop !== undefined) {
+      return stop;
+    }
+    return afterRefused(await answered(operation, () => frame(operation["x-nortfox"].writes ? "write" : "read", async (_tx, run) => ending(operation, await run()))), after);
+  });
 }
 
 /** The queue of a call whose surface gave none: work after the answer is then a fault of the server. */
@@ -1248,17 +1312,19 @@ function keyViaOf(credential: Credential): KeyVia | undefined {
  * other credentials, and a token never replays what they stored.
  */
 function runPerson(handler: PersonHandler, context: RequestContext, read: ReadCall, later: Later, request: RequestFacts, deps: RunnerDeps): Promise<Outcome> {
-  const { operation, check } = handler;
+  const { operation, check, afterRefusal } = handler;
   const { input, key } = read;
   const source = operation["x-nortfox"].company;
   const person: PersonSettings = { ...actorOf(context), channel: context.channel };
+  const checkCall: CheckCall = { context, database: deps.database, services: deps.services, request, now: deps.now, later, turns: deps.turns };
   // What the handler's check gave, for its run.
   let checked: unknown;
+  const after: After | undefined = afterRefusal === undefined ? undefined : (refusal) => afterRefusal(checkCall, input, refusal);
   const before: Before | undefined =
     check === undefined
       ? undefined
       : async () => {
-          const answer = await check({ context, database: deps.database, services: deps.services, request, now: deps.now, later, turns: deps.turns }, input);
+          const answer = await check(checkCall, input);
           if (!answer.ok) {
             return refusedBy(operation, answer.refusal);
           }
@@ -1278,18 +1344,18 @@ function runPerson(handler: PersonHandler, context: RequestContext, read: ReadCa
     }
     const frame = inputFrame(person, source.input, companyId, (tx, membership) => runIn(tx, { kind: "input", membership }), deps);
     // The company's id in lower case, as a credential's is, so one company has one turn. The turn comes before the membership's check, which ends a call where the person has none at once, so such a call holds it only that long.
-    return runFramed(operation, inTurn(handler.turn?.(input), String(companyId).toLowerCase(), frame, deps), keyed(keysFor(operation, String(companyId))), deps, before);
+    return runFramed(operation, inTurn(handler.turn?.(input), String(companyId).toLowerCase(), frame, deps), keyed(keysFor(operation, String(companyId))), deps, before, after);
   }
   if (source === "new") {
-    return runFramed(operation, newCompanyFrame(person, (tx, companyId) => runIn(tx, { kind: "new", companyId }), deps), ownKeys(), deps, before);
+    return runFramed(operation, newCompanyFrame(person, (tx, companyId) => runIn(tx, { kind: "new", companyId }), deps), ownKeys(), deps, before, after);
   }
   const access = source === "current" ? context.company : undefined;
   if (access !== undefined) {
     const settings: CompanySettings = { ...person, company: access };
     const frame = inTurn(handler.turn?.(input), access.companyId, settingsFrame(settings, (tx) => runIn(tx, { kind: "current", access }), deps), deps);
-    return runFramed(operation, frame, keyed(keysFor(operation, access.companyId)), deps, before);
+    return runFramed(operation, frame, keyed(keysFor(operation, access.companyId)), deps, before, after);
   }
-  return runFramed(operation, settingsFrame(person, (tx) => runIn(tx, { kind: "none" }), deps), ownKeys(), deps, before);
+  return runFramed(operation, settingsFrame(person, (tx) => runIn(tx, { kind: "none" }), deps), ownKeys(), deps, before, after);
 }
 
 /**

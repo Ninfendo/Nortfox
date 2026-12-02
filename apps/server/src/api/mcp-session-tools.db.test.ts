@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// T10's halves for slice 2c's first six parts, generated from the
+// T10's halves for slice 2c's parts so far, generated from the
 // registry: through /mcp, every operation that serves the browser's session
 // (session "flow"), selectCompany, getInvitation, acceptInvitation, the
-// three of the MCP login's authorization step, and a signed-out person's
-// recovery and password reset among them, keeps its tool,
+// three of the MCP login's authorization step, a signed-out person's
+// recovery and password reset, and the three of the BankID sign-in among
+// them, keeps its tool,
 // which refuses every call with 403 browser-only before it reads an argument
 // (open point 18). So an MCP client can never approve its own consent. Each
 // tool is called by an MCP client with a real MCP token, with arguments that
 // succeed by REST, from test/operation-arguments.ts, and with the browser's
-// session cookie, and the login cookie of an authorization request, too:
+// session cookie, and the login cookie of an authorization request or a
+// BankID login order, too, which the fake BankID provider completed:
 // the call changes nothing, and the same arguments then succeed by REST.
 // completeSetup's setup link works only on an install with no identity,
 // where no MCP token can exist: there /mcp refuses its call with 401 before
@@ -32,6 +34,7 @@ import { someEmail } from "../../test/identities.ts";
 import { authorizeOverHttp, expectNoTokensButIssued, mcpLogin, registerOverHttp, someVerifier } from "../../test/oauth.ts";
 import { makeRecoveryCode, resetTokenFor } from "../../test/profile.ts";
 import { apiCompany } from "../../test/users.ts";
+import { collectLogin, freeNumber, startedLogin, turnOnBankId } from "../../test/bankid.ts";
 import { expectNoTokens } from "../../test/secrets.ts";
 import {
   MINUTE,
@@ -87,7 +90,8 @@ async function signInRows(owner: Client): Promise<string> {
        (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.known_devices AS t),
        (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.reset_tokens AS t),
        (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.recovery_codes AS t),
-       (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.email_changes AS t)
+       (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.email_changes AS t),
+       (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.bankid_orders AS t)
      )::text AS rows`,
   );
   return found.rows[0]?.rows ?? "";
@@ -143,7 +147,7 @@ describe("the session operations on /mcp", () => {
 
   /** The company that companyOf made last for each person. */
   const companies = new Map<string, Company>();
-  /** The login cookie of each authorization request that the fixture opened, by the request's id. */
+  /** The login cookie of each authorization request and BankID login order that the fixture opened, by the request's or the order's id. */
   const logins = new Map<string, string>();
 
   const fixture: ArgumentsFixture = {
@@ -219,7 +223,35 @@ describe("the session operations on /mcp", () => {
       const { session } = await signIn(server, person);
       return { identifier: person.email, recoveryCode: await makeRecoveryCode(server, session, person.password) };
     },
+    bankIdLogin: async () => {
+      const { number } = await bankIdPerson(true);
+      const order = await startedLogin(server);
+      server.bankId.complete(order.autoStartToken, number);
+      logins.set(order.orderId, order.login);
+      return order.orderId;
+    },
+    bankIdFirstLogin: async () => {
+      const { person, number } = await bankIdPerson(false);
+      const order = await startedLogin(server);
+      server.bankId.complete(order.autoStartToken, number);
+      expect(await jsonOf(await collectLogin(server, order.orderId, order.login))).toEqual({ status: "password-step" });
+      logins.set(order.orderId, order.login);
+      return { orderId: order.orderId, password: person.password };
+    },
+    bankIdSessionOf: () => Promise.reject(new Error("No operation that serves the browser's session takes a session from a BankID login.")),
+    bankIdVerificationOf: () => Promise.reject(new Error("No operation that serves the browser's session takes a BankID verification order.")),
   };
+
+  /** A new person with a free personnummer of the fixture list, with BankID on or not yet. */
+  async function bankIdPerson(on: boolean): Promise<{ readonly person: TestIdentity; readonly number: string }> {
+    const number = await freeNumber(owner);
+    const person = await addSignInIdentity(owner, { twoStep: "every_login", personalIdentityNumber: number });
+    people.push(person);
+    if (on) {
+      await turnOnBankId(owner, person.id);
+    }
+    return { person, number };
+  }
 
   it("covers every session operation, and every operation of the registry has its arguments", () => {
     expect(SESSION_OPERATIONS.map((operation) => operation.operationId)).toEqual([
@@ -237,6 +269,9 @@ describe("the session operations on /mcp", () => {
       "useRecoveryCode",
       "requestPasswordReset",
       "resetPassword",
+      "startBankIdLogin",
+      "collectBankIdLogin",
+      "confirmBankIdLogin",
     ]);
     expect(Object.keys(OPERATION_ARGUMENTS).sort()).toEqual(REGISTRY.map((operation) => operation.operationId).sort());
   });
@@ -252,8 +287,9 @@ describe("the session operations on /mcp", () => {
       const actor = operation["x-nortfox"].permission === "signed-in" ? await fixture.person() : undefined;
       const signedIn = actor === undefined ? undefined : await signIn(server, actor);
       const args = await argumentsOf(fixture, actor);
-      // An authorization request's operations work only with the login cookie of the browser that started it.
-      const login = typeof args["requestId"] === "string" ? logins.get(args["requestId"]) : undefined;
+      // An authorization request's operations, and a BankID login order's, work only with the login cookie of the browser that started it.
+      const bound = args["requestId"] ?? args["orderId"];
+      const login = typeof bound === "string" ? logins.get(bound) : undefined;
       const cookie = cookieHeader({ ...(signedIn === undefined ? {} : { session: signedIn.session }), ...(login === undefined ? {} : { login }) });
       // A setup link works only on an install with no identity, where no MCP token can exist yet: /mcp refuses its call with 401 before it reads it.
       const emptyInstall = operation.operationId === "completeSetup";

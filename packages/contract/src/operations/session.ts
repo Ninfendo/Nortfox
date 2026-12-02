@@ -5,13 +5,27 @@ import { defineOperation } from "../operation.ts";
 import { Company } from "./companies.ts";
 import { User } from "./me.ts";
 
+/**
+ * How a browser's session signed in: with the password and the e-mail
+ * address or the personnummer, with BankID, or with an OIDC provider's
+ * account. A recovery code gives no session, so no method names it.
+ */
+export const SIGN_IN_METHODS = ["password-email", "password-personnummer", "bankid", "oidc"] as const;
+
+export type SignInMethod = (typeof SIGN_IN_METHODS)[number];
+
 export const Session = z
   .strictObject({
     user: User,
     // The company the session works in: absent until one is chosen.
     company: Company.optional(),
+    method: z.enum(SIGN_IN_METHODS).meta({
+      description:
+        "How the session signed in: password-email or password-personnummer, with the password and its second step; bankid, with BankID; or oidc, with an OIDC provider's account. " +
+        "Only a session whose method is bankid may give a BankID verification.",
+    }),
   })
-  .meta({ id: "Session", description: "The browser's session: the person it signed in, and the company it works in once one is chosen." });
+  .meta({ id: "Session", description: "The browser's session: the person it signed in, how, and the company it works in once one is chosen." });
 
 export type Session = z.infer<typeof Session>;
 
@@ -22,7 +36,7 @@ export const getSession = defineOperation({
   path: "/v1/session",
   tags: ["session"],
   summary: "Read the session",
-  description: "Gives the browser's session: the person it signed in, and the company it works in once one is chosen.",
+  description: "Gives the browser's session: the person it signed in, its sign-in method, and the company it works in once one is chosen.",
   output: Session,
   permission: "signed-in",
   session: "flow",

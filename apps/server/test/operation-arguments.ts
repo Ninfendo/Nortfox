@@ -55,6 +55,24 @@ export interface ArgumentsFixture {
   readonly resetToken: () => Promise<string>;
   /** A new person without a personnummer who made a recovery code with createRecoveryCode, as the app does: the person's e-mail address as the identifier, and the code. */
   readonly recoveryCode: () => Promise<{ readonly identifier: string; readonly recoveryCode: string }>;
+  /**
+   * A BankID login order of a new person with a personnummer and BankID on,
+   * started as the app does and completed through the fake provider: the
+   * order's id. The fixture keeps the login cookie of the browser that
+   * started it, which the test sends with the order's operations.
+   */
+  readonly bankIdLogin: () => Promise<string>;
+  /**
+   * A BankID login order of a new person with a personnummer whose BankID is
+   * not on yet, completed through the fake provider and collected, so it
+   * waits at the first BankID login's password step: the order's id and the
+   * person's password. The fixture keeps the login cookie, as for bankIdLogin.
+   */
+  readonly bankIdFirstLogin: () => Promise<{ readonly orderId: string; readonly password: string }>;
+  /** A session of `person` from a BankID login through the fake provider: the person gets a personnummer of the fixture list and BankID on first, when they have none. */
+  readonly bankIdSessionOf: (person: TestIdentity) => Promise<string>;
+  /** A BankID verification order of `person` for `operation` and `change`, started in a session of theirs from a BankID login and completed through the fake provider: the order's id. */
+  readonly bankIdVerificationOf: (person: TestIdentity, operation: string, change: Readonly<Record<string, unknown>>) => Promise<string>;
 }
 
 /** The arguments of an operation, from the fixture and, for a signed-in operation, the person whose session calls it. */
@@ -136,6 +154,14 @@ export const OPERATION_ARGUMENTS: Readonly<Record<string, ArgumentsOf>> = {
   resetPassword: async (fixture) => ({ token: await fixture.resetToken(), newPassword: "ett-nytt-lösenord-från-länken" }),
   listMyActivity: none,
   deleteMe: (_fixture, actor) => Promise.resolve({ confirmation: true, verification: { password: actorOf(actor).password }, idempotencyKey: "delete-my-identity" }),
+  startBankIdLogin: none,
+  collectBankIdLogin: async (fixture) => ({ orderId: await fixture.bankIdLogin() }),
+  confirmBankIdLogin: async (fixture) => ({ ...(await fixture.bankIdFirstLogin()) }),
+  startBankIdVerification: () => Promise.resolve({ operation: "updateMe", change: { name: "Alva Bankid" }, idempotencyKey: "start-my-verification" }),
+  collectBankIdVerification: async (fixture, actor) => ({
+    orderId: await fixture.bankIdVerificationOf(actorOf(actor), "updateMe", { name: "Alva Bankid" }),
+    idempotencyKey: "collect-my-verification",
+  }),
 };
 
 /** A REST request of `operation` from its flat input: the path parameters in the path, the query, the body and the key. */

@@ -6,7 +6,7 @@
 // cookie or, for a login challenge, in the answer, and is kept only as its
 // hash (auth/tokens.ts).
 
-import { sessionOf, type RequestContext, type SecondStep, type SignInMethod } from "../../api/context.ts";
+import { isToken, sessionOf, type Credential, type RequestContext, type SecondStep, type SignInMethod } from "../../api/context.ts";
 import type { RuleRefusal } from "../../api/operation.ts";
 import { newToken, tokenHash, tokenKind } from "../../auth/tokens.ts";
 import type { Queryable } from "../../db/database.ts";
@@ -19,6 +19,21 @@ export const CODE_FAILED: RuleRefusal = {
   code: "sign-in-failed",
   detail: "The sign-in failed: the code is wrong, or the sign-in has ended. Start again with the password when it has ended.",
 };
+
+/**
+ * The refusal of a session from a BankID login, which makes no API token and
+ * approves no authorization request (the owner's choice G of 2026-12-01):
+ * BankID's rules let its sign-in give out no other credential.
+ */
+export const BANKID_SESSION_NOT_ALLOWED: RuleRefusal = {
+  code: "bankid-session-not-allowed",
+  detail: "A session from a BankID login makes no API token and approves no MCP client. Sign in with the password to do it.",
+};
+
+/** Whether a credential is a browser session from a BankID login. */
+export function fromBankIdLogin(credential: Credential): boolean {
+  return !isToken(credential) && credential.method === "bankid";
+}
 
 /** A login challenge works this long, as long as the established system's codes work (choice 3). */
 export const CHALLENGE_LIFETIME_MS = 20 * 60 * 1000;
@@ -52,13 +67,14 @@ export async function endOtherSessions(tx: Queryable, operationId: string, conte
 /**
  * Opens a session of an active identity, after its second step, on its
  * device if any, and gives the session's token, which only the cookie
- * carries; undefined when the identity is no longer active.
+ * carries; undefined when the identity is no longer active. A BankID
+ * sign-in has no second step and no device.
  */
 export async function openSession(
   tx: Queryable,
   identityId: string,
   method: SignInMethod,
-  secondStep: SecondStep,
+  secondStep: SecondStep | null,
   deviceId: string | null,
   at: Date,
 ): Promise<string | undefined> {

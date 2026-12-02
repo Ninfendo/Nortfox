@@ -9,7 +9,7 @@
 // change of either changes both.
 
 import { readFileSync } from "node:fs";
-import { Verification } from "@nortfox/contract";
+import { ChangeVerification, Verification } from "@nortfox/contract";
 import { describe, expect, it } from "vitest";
 import { TOKEN_LETTERS } from "../auth/tokens.ts";
 import { EMAIL_CODE_MINUTES, RESET_LINK_MINUTES, RESET_PAGE, RESET_PASSWORD } from "../mail/texts.ts";
@@ -132,6 +132,18 @@ describe("docs/api.md's limits on guessing", () => {
     expect(Verification.meta()?.description).toContain(
       `after ${String(PASSWORD_FREE_FAILURES)} wrong ones in ${span(PASSWORD_WINDOW_MS)} each next one waits, and ${String(PASSWORD_CAP)} stop them until the hour has passed`,
     );
+  });
+
+  it("gives each kind of verification its count in the contract's descriptions: a password in the identity's cap, and a BankID order as a code, never in it", () => {
+    for (const schema of [Verification, ChangeVerification]) {
+      expect(schema.meta()?.description).toContain(
+        `after ${String(PASSWORD_FREE_FAILURES)} wrong ones in ${span(PASSWORD_WINDOW_MS)} each next one waits, and ${String(PASSWORD_CAP)} stop them until the hour has passed`,
+      );
+      expect(schema.meta()?.description).toContain(`It counts in the identity's cap of ${String(PASSWORD_CAP)} failed sign-ins in an hour too`);
+    }
+    expect(Verification.meta()?.description).toContain("only the password approves");
+    expect(Verification.meta()?.description).not.toContain("BankID");
+    expect(ChangeVerification.meta()?.description).toContain("counts as a wrong code does, never in the cap of the sign-in");
   });
 
   it("gives the recovery code's cap", () => {

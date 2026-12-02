@@ -131,9 +131,10 @@ The compose file gives the server these settings: the database's as `nortfox_app
 | `NORTFOX_PUBLIC_ORIGIN` | The origin people open NortFox at, such as `https://nortfox.example`, with no path. It is the one browser origin that `/v1` and `/mcp` allow, and the issuer of the MCP clients' login ([docs/api.md](../docs/api.md)). NortFox's cookies are `Secure`, which a browser keeps only over https, so the origin is https, or http on `localhost`, `127.0.0.1` or `[::1]` while you develop. |
 | `NORTFOX_SECRET_KEY_FILE` | The file of the install secret (below). |
 | `NORTFOX_TRUST_PROXY` | `1` when a proxy that adds `X-Forwarded-For`, such as Caddy, stands in front of the server, and `0` or unset when none does. With `1`, the server reads each request's address from the proxy's hop of that header, the last one, for the limit of each address and for a sign-in's entries ([docs/api.md](../docs/api.md)). Set it only when every request comes through the proxy: a client that reaches the server itself could write the header as it likes. Any other value stops the server at start. |
+| `NORTFOX_BANKID_PROVIDER` | The install's BankID provider. None ships yet, so leave it unset: without one, BankID does not work, each BankID operation answers 422 `bankid-not-configured` ([docs/api.md](../docs/api.md)), and the other sign-ins do. Any value stops the server at start. No value selects the fake provider of the tests, which the server image does not hold. |
 | `PORT` | The port the server listens on. By default 4100. |
 
-The server connects to the database at start, for the key check below. `NORTFOX_TRUST_PROXY` and `PORT` may be left out, and so may the mail settings (below), as a group.
+The server connects to the database at start, for the key check below. `NORTFOX_TRUST_PROXY`, `NORTFOX_BANKID_PROVIDER` and `PORT` may be left out, and so may the mail settings (below), as a group.
 
 ### The install secret
 

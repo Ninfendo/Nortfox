@@ -14,7 +14,7 @@ import { secret } from "../fields.ts";
 import { NoBody, defineOperation } from "../operation.ts";
 import { newPassword } from "../password.ts";
 import { noNul, singleLine, wellFormed } from "../text.ts";
-import { SIX_DIGITS, TotpEnrolment, User, mobileNumber, newPersonalAddress } from "./me.ts";
+import { BankIdOrder, SIX_DIGITS, TotpEnrolment, User, mobileNumber, newPersonalAddress } from "./me.ts";
 
 /** A token's form: nf, its kind's letter, an underscore and 43 characters of base64url. */
 export function token(letter: string, description: string): z.ZodString {
@@ -23,6 +23,17 @@ export function token(letter: string, description: string): z.ZodString {
     .regex(new RegExp(`^nf${letter}_[A-Za-z0-9_-]{43}$`))
     .meta({ description });
 }
+
+/**
+ * The id of the MCP client's authorization request whose step the sign-in
+ * takes, which the step's page passes (the owner's choice B of 2026-12-01):
+ * the sign-in then names the client as its application, while that request
+ * lives and the browser's login cookie is bound to it.
+ */
+const AUTHORIZATION_REQUEST_ID = token(
+  "q",
+  "At an MCP client's authorization step: the id of its authorization request, which the page passes. The sign-in names the client as its application only while that request lives and this browser started it.",
+).optional();
 
 export const SetupResult = z
   .strictObject({
@@ -86,6 +97,7 @@ export const loginWithPassword = defineOperation({
   body: z.strictObject({
     identifier: z.string().min(1).max(254).check(noNul(), wellFormed()).meta({ description: "The e-mail address, or the personnummer in 10 or 12 digits." }),
     password: z.string().min(1).meta({ description: "The password." }),
+    authorizationRequestId: AUTHORIZATION_REQUEST_ID,
   }),
   output: PasswordSignIn,
   permission: "none",
@@ -248,5 +260,86 @@ export const resetPassword = defineOperation({
   permission: "none",
   session: "flow",
   tool: "Sets a new password with a password reset link. It serves the browser's sign-in, so this tool refuses every call.",
+  writes: true,
+});
+
+/** NortFox's id of a BankID login order, in the path. */
+const ORDER_PATH = z.strictObject({ orderId: token("b", "The order's id, which startBankIdLogin gave.") });
+
+/** startBankIdLogin: a BankID order for a sign-in (issue 12, The login identity 2 and 5; plan 2.16). */
+export const startBankIdLogin = defineOperation({
+  id: "startBankIdLogin",
+  method: "post",
+  path: "/v1/auth/bankid",
+  tags: ["auth"],
+  summary: "Start a BankID sign-in",
+  description:
+    "Starts a BankID order for a sign-in, bound to the browser's login cookie, which the answer sets for 10 minutes. " +
+    "The person signs in the BankID app: on the same device with autoStartToken, or on another with the QR code. collectBankIdLogin follows, about once a second. " +
+    "With no BankID provider set up for the install, it gets 422 bankid-not-configured.",
+  body: z.strictObject({ authorizationRequestId: AUTHORIZATION_REQUEST_ID }),
+  output: BankIdOrder,
+  permission: "none",
+  session: "flow",
+  tool: "Starts a browser's BankID sign-in. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
+  writes: true,
+});
+
+export const BankIdLoginStatus = z
+  .strictObject({
+    status: z.enum(["pending", "failed", "password-step", "complete"]).meta({
+      description:
+        "pending: the BankID app has not signed yet; collect again. failed: the order works no more. " +
+        "password-step: the identity's first BankID login, which confirmBankIdLogin ends with the identity's password. complete: the session cookie is set.",
+    }),
+    hintCode: z.string().optional().meta({
+      description: "BankID's hint code, which tells the screen what to show: such as outstandingTransaction or userSign while it waits, or userCancel or expiredTransaction once it failed.",
+    }),
+    qrData: z.string().optional().meta({ description: "While the order is pending: the data of BankID's animated QR code now." }),
+  })
+  .meta({ id: "BankIdLoginStatus", description: "Where a BankID sign-in stands." });
+
+export type BankIdLoginStatus = z.infer<typeof BankIdLoginStatus>;
+
+/** collectBankIdLogin: where a BankID sign-in stands, and its session once it is complete. */
+export const collectBankIdLogin = defineOperation({
+  id: "collectBankIdLogin",
+  method: "post",
+  path: "/v1/auth/bankid/{orderId}/collect",
+  tags: ["auth"],
+  summary: "Collect a BankID sign-in",
+  description:
+    "Gives where a BankID sign-in stands, in the browser that started it: pending, with fresh QR data and BankID's hint code; failed, with the hint code; " +
+    "or complete, with the session cookie, for the active identity that holds the personnummer that signed, with no second step. " +
+    "At the identity's first BankID login it gives the password step, and confirmBankIdLogin follows. " +
+    "A personnummer that no identity has gets 422 bankid-unknown-person. An order that is unknown, used, past its 10 minutes or another browser's gets 422 sign-in-failed. " +
+    "With no BankID provider set up for the install, it gets 422 bankid-not-configured.",
+  params: ORDER_PATH,
+  output: BankIdLoginStatus,
+  permission: "none",
+  session: "flow",
+  tool: "Collects a browser's BankID sign-in. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
+  writes: true,
+});
+
+/** confirmBankIdLogin: the first BankID login's password step (the owner's choice C of 2026-12-01). */
+export const confirmBankIdLogin = defineOperation({
+  id: "confirmBankIdLogin",
+  method: "post",
+  path: "/v1/auth/bankid/{orderId}/confirm",
+  tags: ["auth"],
+  summary: "Turn BankID on with your password",
+  description:
+    "Ends an identity's first BankID login with the identity's password, once, for an order that waits at the password step, in the browser that started it, within the order's 10 minutes. " +
+    "The right password turns BankID on and sets the session cookie, with no second step; later BankID logins need no password. " +
+    "Every failure gets 422 sign-in-failed. A wrong password counts as a wrong password by the personnummer at loginWithPassword: after 5 in an hour each attempt waits longer, and after 100 the sign-in waits until the hour has passed. " +
+    "With no BankID provider set up for the install, it gets 422 bankid-not-configured.",
+  params: ORDER_PATH,
+  body: z.strictObject({ password: z.string().min(1).meta({ description: "The identity's password." }) }),
+  output: NoBody,
+  status: 204,
+  permission: "none",
+  session: "flow",
+  tool: "Ends a browser's first BankID sign-in with the password. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
   writes: true,
 });

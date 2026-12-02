@@ -12,12 +12,15 @@
 // The time of the identification tells a switch of company from a new
 // sign-in. The entry is one row of access.events, written by the person,
 // and its history row is the behandlingshistorik's entry. The server's table
-// of screen words gives the program's and the heading's words. The BankID
-// half comes with BankID, in a later part.
+// of screen words gives the program's and the heading's words. A BankID
+// sign-in writes the method bankid with its personnummer and no second step,
+// and Kontoaktivitet gets it too, after the first BankID login's password
+// step as at the collect.
 
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appPool, type AppPool } from "../../../test/api.ts";
+import { bankIdSignIn } from "../../../test/bankid.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { PERSONAL_IDENTITY_NUMBERS } from "../../../test/identities.ts";
 import { addCompanyWithOwner } from "../../../test/ledger.ts";
@@ -175,6 +178,39 @@ describe("the behandlingshistorik of a sign-in", () => {
       ipAddress: CHOICE_ADDRESS,
       outcome: "succeeded",
     });
+  });
+
+  it("a BankID sign-in also writes the personnummer: the method bankid with the time of the identification, no second step, the application and the IP address", async () => {
+    const number = PERSONAL_IDENTITY_NUMBERS[2];
+    const person = await addSignInIdentity(owner, { personalIdentityNumber: number });
+    const company = await companyOf(person);
+    // The first BankID login: the session comes at its password step.
+    server.clock.advance(MINUTE);
+    const first = await bankIdSignIn(server, server.bankId, { ...person, personalIdentityNumber: number }, { ipAddress: SIGN_IN_ADDRESS });
+    const firstAt = server.clock.now().toISOString();
+    expect((await chooseCompany(server, first, company, { ipAddress: CHOICE_ADDRESS })).status).toBe(200);
+    // A later one: the session comes at the collect.
+    server.clock.advance(MINUTE);
+    const later = await bankIdSignIn(server, server.bankId, { ...person, personalIdentityNumber: number }, { ipAddress: SIGN_IN_ADDRESS });
+    const laterAt = server.clock.now().toISOString();
+    expect((await chooseCompany(server, later, company, { ipAddress: CHOICE_ADDRESS })).status).toBe(200);
+    const bankId = (identifiedAt: string): Record<string, unknown> => ({
+      method: "bankid",
+      identifiedAt,
+      personalIdentityNumber: number,
+      application: "web",
+      ipAddress: CHOICE_ADDRESS,
+      outcome: "succeeded",
+    });
+    expect((await entriesIn(company, person)).map((entry) => entry.details)).toEqual([bankId(firstAt), bankId(laterAt)]);
+    // Kontoaktivitet has each sign-in, the one after the password step too.
+    const account = await superuser.query<{ details: Record<string, unknown> }>("SELECT details FROM access.account_events WHERE identity_id = $1 AND kind = 'sign-in' ORDER BY at, id", [
+      person.id,
+    ]);
+    expect(account.rows.map((row) => row.details)).toEqual([
+      { method: "bankid", application: "web", ipAddress: SIGN_IN_ADDRESS, outcome: "succeeded" },
+      { method: "bankid", application: "web", ipAddress: SIGN_IN_ADDRESS, outcome: "succeeded" },
+    ]);
   });
 
   it("writes the known device as the second step of a sign-in on it", async () => {

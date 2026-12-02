@@ -12,7 +12,7 @@
 import { base32Decode, totpCode } from "../src/auth/totp.ts";
 import { jsonOf, postAsBrowser, writeAs, type Browser, type SignInApp } from "./sign-in.ts";
 
-/** The ids of the operations that change the person's login data in part 6, deleteMe among them, in the registry's order. */
+/** The ids of the operations that change the person's login data, deleteMe and the two of a BankID verification among them, in the registry's order. */
 export const LOGIN_DATA_OPERATIONS = [
   "updateMe",
   "confirmPersonalEmail",
@@ -23,6 +23,8 @@ export const LOGIN_DATA_OPERATIONS = [
   "updateTwoStep",
   "createRecoveryCode",
   "deleteMe",
+  "startBankIdVerification",
+  "collectBankIdVerification",
 ] as const;
 
 /** The key of a write, when the test gives one. */
