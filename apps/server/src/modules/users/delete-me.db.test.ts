@@ -13,18 +13,34 @@
 // every membership of the identity, and the deleting call's own key. The
 // identity's id and name, its memberships, its revoked tokens and consents,
 // its invitations and the behandlingshistorik stay, so the person stays the
-// actor on every entry. Part 7 adds the OIDC links and the BankID orders.
-// The people and the companies are made up.
+// actor on every entry. Part 7 completes I13 with BankID and OIDC: the
+// deletion erases the OIDC links with their labels, the requests to link
+// one, the BankID orders and the time BankID was turned on, and no BankID
+// or OIDC sign-in gives the deleted identity a session after it. A sign-in
+// step of either whose write comes after the deletion committed writes no
+// Kontoaktivitet and no sign-in entry; the tests let the deletion commit
+// before the step's transaction starts, since an insert that starts while
+// the deletion's transaction is open can still leave a Kontoaktivitet row,
+// which the purge erases (modules/auth/purge.db.test.ts). A deletion in a
+// race with a linkOidc or a completeOidcLogin in flight, in either order,
+// ends with no deadlock and no row of the identity after the purge. And a
+// deletion verified with BankID goes through from end to end. The people,
+// the companies and the accounts are made up.
 
+import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appPool, appPoolHolding, bearer, postMcp, untilAtGate, type AppPool, type ProblemBody } from "../../../test/api.ts";
 import { freshDatabase, inTransaction, type TestDatabase } from "../../../test/database.ts";
+import { bankIdSignIn, collectLogin, confirmLogin, freeNumber, startVerification, startedLogin, turnOnBankId, verifiedOrder, type FakeBankId } from "../../../test/bankid.ts";
 import { PERSONAL_IDENTITY_NUMBERS } from "../../../test/identities.ts";
+import { TestIdentityProvider } from "../../../test/identity-provider.ts";
+import { backAt, callbackOidc, linkAccount, linkCodeOf, linkFields, linkOidcWith, startLink, startOidc } from "../../../test/oidc.ts";
 import { expectNoTokensButIssuedFromSignInApps, mcpLogin, oauthErrorOf, refresh, type StepTokens } from "../../../test/oauth.ts";
 import { makeRecoveryCode, openEmailChange, profile, resetTokenFor, verification } from "../../../test/profile.ts";
 import {
   MINUTE,
+  TEST_ORIGIN,
   addSignInIdentity,
   expectNoSecretsAtRestFromSignInApps,
   getAs,
@@ -32,6 +48,7 @@ import {
   jsonOf,
   passwordStep,
   passwordsWith,
+  setCookiesOf,
   signIn,
   signInApp,
   testClock,
@@ -42,6 +59,7 @@ import {
 } from "../../../test/sign-in.ts";
 import { asToken, makeApiToken, type MadeApiToken } from "../../../test/tokens.ts";
 import { apiCompany, calls, invite, joinWith, sessionIn, type ApiCompany } from "../../../test/users.ts";
+import { OidcProviders } from "../auth/oidc.ts";
 
 /** The body of a deletion: the confirmation, and the person's password as the verification. */
 function confirmed(password: string): { readonly confirmation: true; readonly verification: { readonly password: string } } {
@@ -67,6 +85,9 @@ const ERASED = {
   account_events: "identity_id = $1",
   recent_companies: "identity_id = $1",
   idempotency_keys: "actor_id = $1",
+  oidc_links: "identity_id = $1",
+  oidc_requests: "identity_id = $1",
+  bankid_orders: "identity_id = $1",
 } as const;
 
 describe("deleting an identity", () => {
@@ -77,6 +98,8 @@ describe("deleting an identity", () => {
   let superuser: Client;
   let pool: AppPool;
   let server: SignInApp;
+  /** The test identity provider of the OIDC sign-ins and links. */
+  let idp: TestIdentityProvider;
   const people: TestIdentity[] = [];
 
   beforeAll(async () => {
@@ -85,11 +108,13 @@ describe("deleting an identity", () => {
     owner = await db.connect("owner");
     superuser = await db.admin();
     pool = appPool(db, 6);
+    idp = await TestIdentityProvider.start(TEST_ORIGIN);
     // The database stamps an invitation's time with its own clock, so the server's starts at the same time.
-    server = signInApp(pool.database, { clock: testClock(new Date()) });
+    server = signInApp(pool.database, { clock: testClock(new Date()), options: { oidc: idp.providers() } });
   });
 
   afterAll(async () => {
+    await idp.close();
     await pool.pool.end();
     await db.close();
   });
@@ -126,7 +151,7 @@ describe("deleting an identity", () => {
   /** The identity's row as the database keeps it. */
   async function identityOf(person: string): Promise<Record<string, unknown> | undefined> {
     const found = await superuser.query<Record<string, unknown>>(
-      "SELECT id, name, email, personal_identity_number, mobile, status, deleted_at IS NOT NULL AS deleted, created_at FROM access.identities WHERE id = $1",
+      "SELECT id, name, email, personal_identity_number, mobile, bankid_enabled_at IS NOT NULL AS bankid_on, status, deleted_at IS NOT NULL AS deleted, created_at FROM access.identities WHERE id = $1",
       [person],
     );
     return found.rows[0];
@@ -160,6 +185,11 @@ describe("deleting an identity", () => {
     let invitationsBefore: number;
     let keyOfDeletion: string;
     let answer: Response;
+    /** The person's account at the test identity provider, linked with its label, and a sign-in with it that the provider sends back after the deletion. */
+    let account: string;
+    let oidcBack: { readonly search: string; readonly login: string | undefined };
+    /** A BankID login order that the person's personnummer signs after the deletion, started before it. */
+    let bankIdOrder: { readonly orderId: string; readonly autoStartToken: string; readonly login: string };
 
     beforeAll(async () => {
       administrator = await aPerson();
@@ -197,6 +227,16 @@ describe("deleting an identity", () => {
       await openEmailChange(server, session, person.password, "alva.ny@example.com");
       expect((await profile.enrolTotp(server, session, verification(person.password))).status).toBe(201);
       await resetTokenFor(server, person.email);
+      // BankID: the first BankID login turns it on with the password, and a verification order of a session from it waits.
+      const bankIdSession = await bankIdSignIn(server, server.bankId, { ...person, personalIdentityNumber: PERSONAL_IDENTITY_NUMBERS[0] });
+      expect((await startVerification(server, bankIdSession, "updateMe", { name: "Alva Ny" })).status).toBe(201);
+      bankIdOrder = await startedLogin(server);
+      // OIDC: an account linked with its label, a request to link another that waits, and a sign-in with the account whose answer comes back after the deletion.
+      account = idp.addAccount("test-idp", { id: `alva-${randomUUID()}`, email: "alva.konto@example.org" }).id;
+      await linkAccount(server, idp, session, "test-idp", account, person.password);
+      expect((await startLink(server, session, "plain-idp")).status).toBe(201);
+      const started = await startOidc(server, "test-idp");
+      oidcBack = { search: (await backAt(server, await idp.browse(started.location, account))).search, login: started.login };
       expect((await passwordStep(server, person.email, person.password)).status).toBe(200);
       expect((await passwordStep(server, person.email, "ett-fel-lösenord-här")).status).toBe(422);
       expect((await profile.updateTwoStep(server, session, { twoStep: "every_login", ...verification("ett-annat-fel-lösenord") })).status).toBe(422);
@@ -223,11 +263,13 @@ describe("deleting an identity", () => {
 
     it("erases each item of the list and keeps the rest", async () => {
       expect(await heldOf(person.id)).toEqual(Object.fromEntries(Object.keys(ERASED).map((table) => [table, 0])));
+      expect(identityBefore?.["bankid_on"]).toBe(true);
       expect(await identityOf(person.id)).toEqual({
         ...identityBefore,
         email: null,
         personal_identity_number: null,
         mobile: null,
+        bankid_on: false,
         status: "deleted",
         deleted: true,
       });
@@ -319,6 +361,27 @@ describe("deleting an identity", () => {
         { company_id: alfa.id, actor_id: person.id, actor_kind: "user" },
         { company_id: beta.id, actor_id: person.id, actor_kind: "user" },
       ]);
+    });
+
+    it("erases the OIDC links with their labels, the link requests, the BankID orders and the time BankID was turned on, and no OIDC or BankID sign-in gives a session after it", async () => {
+      // heldOf counts the three tables of 0013 with the others: none is left, and the label is nowhere, nor was it ever in the behandlingshistorik.
+      const labels = await superuser.query("SELECT 1 FROM access.oidc_links WHERE account_label = 'alva.konto@example.org'");
+      expect(labels.rowCount).toBe(0);
+      const inHistory = await superuser.query("SELECT 1 FROM audit.history AS h WHERE strpos(h.old_values::text, 'alva.konto@example.org') > 0 OR strpos(h.new_values::text, 'alva.konto@example.org') > 0");
+      expect(inHistory.rowCount).toBe(0);
+      // completeOidcLogin with the account the person linked: the link is gone, so no account is found.
+      const byOidc = await callbackOidc(server, "test-idp", oidcBack.search, oidcBack.login);
+      expect(await jsonOf(byOidc, 422)).toMatchObject({ code: "oidc-account-not-linked" });
+      expect(setCookiesOf(byOidc)["__Host-nortfox-session"]).toBeUndefined();
+      // collectBankIdLogin with the old personnummer, of an order started before the deletion and of one started after: no identity holds it.
+      const later = await startedLogin(server);
+      for (const order of [bankIdOrder, later]) {
+        server.bankId.complete(order.autoStartToken, PERSONAL_IDENTITY_NUMBERS[0]);
+        const collected = await collectLogin(server, order.orderId, order.login);
+        expect(await jsonOf(collected, 422)).toMatchObject({ code: "bankid-unknown-person" });
+        expect(setCookiesOf(collected)["__Host-nortfox-session"]).toBeUndefined();
+      }
+      expect(await heldOf(person.id)).toEqual(Object.fromEntries(Object.keys(ERASED).map((table) => [table, 0])));
     });
 
     it("erases the work contacts of every membership of the identity, which no entry ever held", async () => {
@@ -522,6 +585,238 @@ describe("deleting an identity", () => {
     expect(await jsonOf(late, 422)).toMatchObject({ code: "verification-failed", pointer: "/verification" });
     expect((await identityOf(person.id))?.["status"]).toBe("active");
     expect((await getAs(server, changer, "/v1/session")).status).toBe(200);
+  });
+
+  /** Every erased table with no row of the identity. */
+  const NOTHING_HELD = Object.fromEntries(Object.keys(ERASED).map((table) => [table, 0]));
+
+  /** Runs the purge as the server does, with its clock. */
+  async function purge(): Promise<void> {
+    await inTransaction(app, { channel: "rest" }, () => app.query("SELECT access.purge_expired($1)", [server.clock.now()]));
+  }
+
+  /** A new account of the test identity provider, made up. */
+  function newAccount(): string {
+    return idp.addAccount("test-idp", { id: `konto-${randomUUID()}`, email: `${randomUUID().slice(0, 8)}@example.org` }).id;
+  }
+
+  /**
+   * A new person with a personnummer of the fixture list that no identity
+   * holds, an active member of a company that another person made, and a
+   * session of theirs in no company.
+   */
+  async function aBankIdPerson(): Promise<{ readonly person: TestIdentity; readonly number: string; readonly session: string }> {
+    const number = await freeNumber(owner);
+    const person = await addSignInIdentity(owner, { personalIdentityNumber: number });
+    people.push(person);
+    await join(await apiCompany(server, { app, owner }, "Testbolaget Medlem AB", await aPerson()), person);
+    return { person, number, session: await freshSession(server, person) };
+  }
+
+  /** What a sign-in of `person` would have written: the identity's status, its sessions, its Kontoaktivitet, and the entries of its sign-ins in a company. */
+  async function signInWritesOf(person: string): Promise<Readonly<Record<string, unknown>>> {
+    const found = await superuser.query<Record<string, unknown>>(
+      `SELECT i.status,
+              (SELECT count(*)::int FROM access.sessions AS s WHERE s.identity_id = i.id) AS sessions,
+              (SELECT count(*)::int FROM access.account_events AS a WHERE a.identity_id = i.id) AS events,
+              (SELECT count(*)::int FROM access.events AS e WHERE e.subject_id = i.id AND e.heading = 'sign-in') AS entries,
+              i.bankid_enabled_at IS NOT NULL AS bankid_on
+       FROM access.identities AS i WHERE i.id = $1`,
+      [person],
+    );
+    return found.rows[0] ?? {};
+  }
+
+  /** Makes the fake's next collect run `meanwhile` once the provider has answered it, before NortFox reads the answer. */
+  function afterNextCollect(fake: FakeBankId, meanwhile: () => Promise<void>): void {
+    const collect = fake.collect.bind(fake);
+    fake.collect = async (orderRef: string) => {
+      fake.collect = collect;
+      const answer = await collect(orderRef);
+      await meanwhile();
+      return answer;
+    };
+  }
+
+  // A sign-in step whose write comes after the deletion committed. Each test
+  // lets the deletion commit while the step waits outside any transaction:
+  // for the provider's answer, or for the password's check. The window in
+  // which an insert starts while the deletion's transaction is open is the
+  // one that purge.db.test.ts pins: the purge erases what it leaves.
+  describe("a BankID or OIDC sign-in step whose write comes after the deletion committed", () => {
+    it("collectBankIdLogin: the provider answers complete, the deletion commits, and the collect opens no session and writes no Kontoaktivitet and no sign-in entry", async () => {
+      const { person, number, session } = await aBankIdPerson();
+      await turnOnBankId(owner, person.id);
+      const order = await startedLogin(server);
+      server.bankId.complete(order.autoStartToken, number);
+      afterNextCollect(server.bankId, async () => {
+        expect((await deleteMe(server, session, confirmed(person.password))).status).toBe(204);
+      });
+      const collected = await collectLogin(server, order.orderId, order.login);
+      expect(await jsonOf(collected, 422)).toMatchObject({ code: "bankid-unknown-person" });
+      expect(setCookiesOf(collected)["__Host-nortfox-session"]).toBeUndefined();
+      await server.app.afterAnswer.idle();
+      expect(await signInWritesOf(person.id)).toEqual({ status: "deleted", sessions: 0, events: 0, entries: 0, bankid_on: false });
+      await purge();
+      expect(await heldOf(person.id)).toEqual(NOTHING_HELD);
+    });
+
+    it("confirmBankIdLogin: the right password is checked, the deletion commits, and the step opens no session, turns BankID on for no one, and writes no Kontoaktivitet and no sign-in entry", async () => {
+      const { person, number, session } = await aBankIdPerson();
+      const order = await startedLogin(server);
+      server.bankId.complete(order.autoStartToken, number);
+      expect(await jsonOf(await collectLogin(server, order.orderId, order.login))).toEqual({ status: "password-step" });
+      const racing = signInApp(pool.database, {
+        clock: server.clock,
+        passwords: passwordsWith(async () => {
+          expect((await deleteMe(server, session, confirmed(person.password))).status).toBe(204);
+        }),
+      });
+      const step = await confirmLogin(racing, order.orderId, person.password, order.login);
+      expect(await jsonOf(step, 422)).toMatchObject({ code: "sign-in-failed" });
+      expect(setCookiesOf(step)["__Host-nortfox-session"]).toBeUndefined();
+      await racing.app.afterAnswer.idle();
+      expect(await signInWritesOf(person.id)).toEqual({ status: "deleted", sessions: 0, events: 0, entries: 0, bankid_on: false });
+      await purge();
+      expect(await heldOf(person.id)).toEqual(NOTHING_HELD);
+    });
+
+    it("completeOidcLogin: the provider's token endpoint answers after the deletion committed, and the callback opens no session and writes no Kontoaktivitet and no sign-in entry", async () => {
+      const person = await aPerson();
+      await join(await apiCompany(server, { app, owner }, "Testbolaget Medlem AB", await aPerson()), person);
+      const session = await freshSession(server, person);
+      const account = newAccount();
+      await linkAccount(server, idp, session, "test-idp", account, person.password);
+      let armed = true;
+      const deletingFetch: typeof idp.hereFetch = async (url, options) => {
+        if (armed && new URL(url).pathname.endsWith("/token")) {
+          armed = false;
+          expect((await deleteMe(server, session, confirmed(person.password))).status).toBe(204);
+        }
+        return idp.hereFetch(url, options);
+      };
+      const racing = signInApp(pool.database, { clock: server.clock, options: { oidc: new OidcProviders(idp.entries(), { fetch: deletingFetch }) } });
+      const started = await startOidc(racing, "test-idp");
+      const back = await backAt(racing, await idp.browse(started.location, account));
+      const answer = await callbackOidc(racing, "test-idp", back.search, started.login);
+      expect(armed).toBe(false);
+      expect(await jsonOf(answer, 422)).toMatchObject({ code: "oidc-account-not-linked" });
+      expect(setCookiesOf(answer)["__Host-nortfox-session"]).toBeUndefined();
+      await racing.app.afterAnswer.idle();
+      expect(await signInWritesOf(person.id)).toEqual({ status: "deleted", sessions: 0, events: 0, entries: 0, bankid_on: false });
+      await purge();
+      expect(await heldOf(person.id)).toEqual(NOTHING_HELD);
+    });
+  });
+
+  // A deletion in a race with an OIDC link or sign-in in flight, in either
+  // order. No row of 0013 has a foreign key to a session or an authorization
+  // request, and each of their functions takes the identity's row first
+  // (0012's lock rule), so neither waits for the other in a circle: both
+  // answer, and nothing of the identity stays after the purge.
+  describe("a deletion in a race with an OIDC link or sign-in in flight", () => {
+    it("a linkOidc that holds the identity and its new link when the deletion comes: both go through, with no deadlock, and the deletion erases the link", async () => {
+      const person = await aPerson();
+      const session = await freshSession(server, person);
+      const deleting = await freshSession(server, person);
+      const code = linkFields(await linkCodeOf(server, idp, session, "test-idp", newAccount()));
+      const holding = appPoolHolding(db, 4, /INSERT INTO access\.account_events/);
+      try {
+        const racing = signInApp(holding.database, { clock: server.clock, options: { oidc: idp.providers() } });
+        const linking = linkOidcWith(racing, session, "test-idp", { ...code, ...verification(person.password) });
+        await untilAtGate(holding.gate, linking);
+        const deletion = deleteMe(server, deleting, confirmed(person.password));
+        await untilSomeoneWaitsForLock(app);
+        holding.gate.open();
+        expect((await linking).status).toBe(204);
+        expect((await deletion).status).toBe(204);
+        expect(racing.reports).toEqual([]);
+      } finally {
+        await holding.pool.end();
+      }
+      expect((await identityOf(person.id))?.["status"]).toBe("deleted");
+      expect(await heldOf(person.id)).toEqual(NOTHING_HELD);
+      await purge();
+      expect(await heldOf(person.id)).toEqual(NOTHING_HELD);
+    });
+
+    it("a linkOidc that comes while the deletion holds the identity: the deletion goes through, the link is refused, with no deadlock, and the purge leaves no row", async () => {
+      const person = await aPerson();
+      const session = await freshSession(server, person);
+      const code = linkFields(await linkCodeOf(server, idp, session, "test-idp", newAccount()));
+      let linking: Promise<Response> | undefined;
+      const answer = await deletionWaitingAt(person, /SET status = 'deleted'/, async () => {
+        linking = linkOidcWith(server, session, "test-idp", { ...code, ...verification(person.password) });
+        await untilSomeoneWaitsForLock(app);
+      });
+      expect(answer.status).toBe(204);
+      expect(await jsonOf(await (linking ?? Promise.reject(new Error("No link was sent."))), 401)).toMatchObject({ code: "authentication-required" });
+      await purge();
+      expect(await heldOf(person.id)).toEqual(NOTHING_HELD);
+    });
+
+    it("a completeOidcLogin that holds the identity when the deletion comes: both go through, with no deadlock, and the new session is refused", async () => {
+      const person = await aPerson();
+      const session = await freshSession(server, person);
+      const account = newAccount();
+      await linkAccount(server, idp, session, "test-idp", account, person.password);
+      const holding = appPoolHolding(db, 4, /access\.open_session\(/);
+      try {
+        const racing = signInApp(holding.database, { clock: server.clock, options: { oidc: idp.providers() } });
+        const started = await startOidc(racing, "test-idp");
+        const back = await backAt(racing, await idp.browse(started.location, account));
+        const signingIn = callbackOidc(racing, "test-idp", back.search, started.login);
+        await untilAtGate(holding.gate, signingIn);
+        const deletion = deleteMe(server, session, confirmed(person.password));
+        await untilSomeoneWaitsForLock(app);
+        holding.gate.open();
+        const signedIn = await signingIn;
+        expect(signedIn.status, await signedIn.clone().text()).toBe(303);
+        const opened = setCookiesOf(signedIn)["__Host-nortfox-session"]?.value;
+        expect(opened).toBeDefined();
+        expect((await deletion).status).toBe(204);
+        expect((await getAs(server, opened ?? "", "/v1/session")).status).toBe(401);
+        expect(racing.reports).toEqual([]);
+      } finally {
+        await holding.pool.end();
+      }
+      await purge();
+      expect(await heldOf(person.id)).toEqual(NOTHING_HELD);
+    });
+
+    it("a completeOidcLogin that comes while the deletion holds the identity: the deletion goes through, no session opens, with no deadlock, and the purge leaves no row", async () => {
+      const person = await aPerson();
+      const session = await freshSession(server, person);
+      const account = newAccount();
+      await linkAccount(server, idp, session, "test-idp", account, person.password);
+      const started = await startOidc(server, "test-idp");
+      const back = await backAt(server, await idp.browse(started.location, account));
+      let signingIn: Promise<Response> | undefined;
+      const answer = await deletionWaitingAt(person, /SET status = 'deleted'/, async () => {
+        signingIn = callbackOidc(server, "test-idp", back.search, started.login);
+        await untilSomeoneWaitsForLock(app);
+      });
+      expect(answer.status).toBe(204);
+      const signedIn = await (signingIn ?? Promise.reject(new Error("No sign-in was sent.")));
+      expect(await jsonOf(signedIn, 422)).toMatchObject({ code: "oidc-account-not-linked" });
+      expect(setCookiesOf(signedIn)["__Host-nortfox-session"]).toBeUndefined();
+      await purge();
+      expect(await heldOf(person.id)).toEqual(NOTHING_HELD);
+    });
+  });
+
+  it("deletes with a BankID verification from a session from a BankID login, end to end: the order shows its text, and the deletion erases what BankID kept", async () => {
+    const { person, number } = await aBankIdPerson();
+    await turnOnBankId(owner, person.id);
+    const bankIdSession = await bankIdSignIn(server, server.bankId, person);
+    const { orderId, collected } = await verifiedOrder(server, server.bankId, bankIdSession, number, "deleteMe", { confirmation: true });
+    expect(collected).toMatchObject({ status: "complete" });
+    expect(server.bankId.starts.at(-1)?.userVisibleData).toBe("Godkänn borttagning av ditt NortFox ID");
+    expect((await deleteMe(server, bankIdSession, { confirmation: true, verification: { bankIdOrderId: orderId } })).status).toBe(204);
+    expect(await identityOf(person.id)).toMatchObject({ status: "deleted", personal_identity_number: null, bankid_on: false });
+    expect(Object.values(await membershipsOf(person.id)).map(([status]) => status)).toEqual(["left"]);
+    expect(await heldOf(person.id)).toEqual(NOTHING_HELD);
+    expect((await getAs(server, bankIdSession, "/v1/session")).status).toBe(401);
   });
 
   it("leaves no token in an answer or a report, and no secret in clear in the database", async () => {

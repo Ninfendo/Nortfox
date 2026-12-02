@@ -72,7 +72,7 @@ import {
   type SignInApp,
   type TestIdentity,
 } from "../../test/sign-in.ts";
-import { approveThroughStep, expectNoTokensButIssued, mcpLogin } from "../../test/oauth.ts";
+import { approveThroughStep, expectNoTokensButIssuedFromSignInApps, mcpLogin } from "../../test/oauth.ts";
 import { makeApiToken } from "../../test/tokens.ts";
 import { apiCompany, calls, invite, newMember, sessionIn, type ApiCompany, type TestMember } from "../../test/users.ts";
 
@@ -449,7 +449,7 @@ describe("every operation and every role", () => {
   });
 
   it("leaves no token in an answer but the code of the owner's consent, and no secret at rest", async () => {
-    expectNoTokensButIssued(server);
+    expectNoTokensButIssuedFromSignInApps();
     await expectNoSecretsAtRestFromSignInApps(db);
   });
 });

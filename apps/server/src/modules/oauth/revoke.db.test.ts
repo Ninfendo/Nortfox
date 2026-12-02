@@ -17,9 +17,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appPool, bearer, postMcp, type AppPool } from "../../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { aCompany, type Company } from "../../../test/memberships.ts";
-import { expectNoTokensButIssued, liveAccessToken, logInOverHttp, oauthErrorOf, postForm, refresh, registerOverHttp, tokensOf, type Approver, type HttpLogin } from "../../../test/oauth.ts";
-import { expectNoSecretsAtRest } from "../../../test/secrets.ts";
-import { signInApp, testClock, type SignInApp } from "../../../test/sign-in.ts";
+import { expectNoTokensButIssuedFromSignInApps, liveAccessToken, logInOverHttp, oauthErrorOf, postForm, refresh, registerOverHttp, tokensOf, type Approver, type HttpLogin } from "../../../test/oauth.ts";
+import { expectNoSecretsAtRestFromSignInApps, signInApp, testClock, type SignInApp } from "../../../test/sign-in.ts";
 
 describe("a client's revocation of its token", () => {
   let db: TestDatabase;
@@ -146,8 +145,8 @@ describe("a client's revocation of its token", () => {
   });
 
   it("leaves no token and no secret where it does not belong", async () => {
-    expectNoTokensButIssued(server);
+    expectNoTokensButIssuedFromSignInApps();
     expect(server.reports).toEqual([]);
-    await expectNoSecretsAtRest(db);
+    await expectNoSecretsAtRestFromSignInApps(db);
   });
 });

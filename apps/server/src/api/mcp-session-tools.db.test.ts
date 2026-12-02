@@ -18,9 +18,12 @@
 // completeSetup's setup link works only on an install with no identity,
 // where no MCP token can exist: there /mcp refuses its call with 401 before
 // it reads it, and once the setup has made a person, a token's call of the
-// tool gets browser-only too. No tool result holds a token of any kind. The test fails when a registry
-// operation has no arguments, so each later part's session operations are
-// checked here too.
+// tool gets browser-only too. No tool result holds a token of any kind. The
+// closing scan also reads every answer, report and mail of the REST calls,
+// and the tool results, for the passwords, the codes and the recovery codes
+// that the calls sent, confirmBankIdLogin's real password among them (issue
+// #105). The test fails when a registry operation has no arguments, so each
+// later part's session operations are checked here too.
 
 import { REGISTRY, fullPermissions, successStatus, type Operation, type Program } from "@nortfox/contract";
 import type { Client } from "pg";
@@ -33,13 +36,13 @@ import { addMembership, type Company } from "../../test/memberships.ts";
 import { OPERATION_ARGUMENTS, restRequestOf, type ArgumentsFixture } from "../../test/operation-arguments.ts";
 import { invitationTokenIn } from "../../test/mail.ts";
 import { someEmail } from "../../test/identities.ts";
-import { authorizeOverHttp, expectNoTokensButIssued, mcpLogin, registerOverHttp, someVerifier } from "../../test/oauth.ts";
+import { authorizeOverHttp, expectNoTokensButIssuedFromSignInApps, mcpLogin, registerOverHttp, someVerifier } from "../../test/oauth.ts";
 import { makeRecoveryCode, resetTokenFor } from "../../test/profile.ts";
 import { apiCompany } from "../../test/users.ts";
 import { collectLogin, freeNumber, startedLogin, turnOnBankId } from "../../test/bankid.ts";
 import { TestIdentityProvider } from "../../test/identity-provider.ts";
 import { oidcLoginOf } from "../../test/oidc.ts";
-import { expectNoTokens } from "../../test/secrets.ts";
+import { expectNoSecretsInAnswers, expectNoTokens } from "../../test/secrets.ts";
 import {
   MINUTE,
   TEST_ORIGIN,
@@ -51,6 +54,7 @@ import {
   expectNoSecretsAtRestFromSignInApps,
   jsonOf,
   passwordStep,
+  sentSecrets,
   signIn,
   signInApp,
   testClock,
@@ -159,6 +163,8 @@ describe("the session operations on /mcp", () => {
   const companies = new Map<string, Company>();
   /** The login cookie of each authorization request, BankID login order and OIDC sign-in that the fixture opened, by the request's or the order's id, or the OIDC request's state. */
   const logins = new Map<string, string>();
+  /** The real password of each person whose first BankID login waits at the password step, which confirmBankIdLogin's arguments take. */
+  const confirmedPasswords: string[] = [];
 
   const fixture: ArgumentsFixture = {
     setupToken: async () => {
@@ -246,6 +252,7 @@ describe("the session operations on /mcp", () => {
       server.bankId.complete(order.autoStartToken, number);
       expect(await jsonOf(await collectLogin(server, order.orderId, order.login))).toEqual({ status: "password-step" });
       logins.set(order.orderId, order.login);
+      confirmedPasswords.push(person.password);
       return { orderId: order.orderId, password: person.password };
     },
     bankIdSessionOf: () => Promise.reject(new Error("No operation that serves the browser's session takes a session from a BankID login.")),
@@ -336,12 +343,22 @@ describe("the session operations on /mcp", () => {
     },
   );
 
-  it("gives no tool result that holds a token, and leaves no secret in clear", async () => {
+  it("gives no tool result that holds a token, a password or a code, no answer, report or mail that holds a secret it does not carry, and leaves no secret in clear", async () => {
     // A password reset link's work runs after its answer.
     await server.app.afterAnswer.idle();
     expect(results).toHaveLength(2 * SESSION_OPERATIONS.length);
     expectNoTokens(results);
-    expectNoTokensButIssued(server);
+    // The answers, the reports and the mails of the REST calls: the passwords, the codes and the recovery codes that the calls sent, confirmBankIdLogin's real password among them (issue #105).
+    const sent = sentSecrets();
+    expect(sent.passwords).toEqual(expect.arrayContaining([...confirmedPasswords, "signes-första-lösenord", "sixtens-lösenord"]));
+    expect(confirmedPasswords).toHaveLength(1);
+    expectNoTokensButIssuedFromSignInApps();
+    // The tool results, which /mcp answers past the sign-in app's record: no password or code that a call sent rode back.
+    expectNoSecretsInAnswers(
+      results.map((result) => JSON.stringify(result)),
+      [],
+      { passwords: sent.passwords, codes: sent.codes },
+    );
     await expectNoSecretsAtRestFromSignInApps(db, { passwords: [...people.map((person) => person.password), "signes-första-lösenord", "sixtens-lösenord"] });
   });
 });

@@ -29,7 +29,7 @@ import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { PERSONAL_IDENTITY_NUMBERS } from "../../../test/identities.ts";
 import { addCompanyWithOwner } from "../../../test/ledger.ts";
 import { aCompany, addMembership } from "../../../test/memberships.ts";
-import { approveThroughStep, authorizeOverHttp, denyRequest, expectNoTokensButIssued, registerOverHttp, someVerifier } from "../../../test/oauth.ts";
+import { approveThroughStep, authorizeOverHttp, denyRequest, expectNoTokensButIssuedFromSignInApps, registerOverHttp, someVerifier } from "../../../test/oauth.ts";
 import {
   MINUTE,
   TEST_ORIGIN,
@@ -369,7 +369,7 @@ describe("the behandlingshistorik of a sign-in", () => {
   });
 
   it("leaves no token in an answer but the codes the approvals gave, and no secret at rest", async () => {
-    expectNoTokensButIssued(server);
+    expectNoTokensButIssuedFromSignInApps();
     await expectNoSecretsAtRestFromSignInApps(db);
   });
 });

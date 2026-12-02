@@ -23,7 +23,7 @@ import { appPool, callTool, mcpClient, type AppPool, type ProblemBody } from "..
 import { bankIdSignIn, startVerification, turnOnBankId } from "../../test/bankid.ts";
 import { freshDatabase, type TestDatabase } from "../../test/database.ts";
 import { PERSONAL_IDENTITY_NUMBERS } from "../../test/identities.ts";
-import { approveRequest, authorizeOverHttp, denyRequest, exchangeCode, expectNoTokensButIssued, mcpLogin, redirectParams, registerOverHttp, someVerifier, tokensOf } from "../../test/oauth.ts";
+import { approveRequest, authorizeOverHttp, denyRequest, exchangeCode, expectNoTokensButIssuedFromSignInApps, mcpLogin, redirectParams, registerOverHttp, someVerifier, tokensOf } from "../../test/oauth.ts";
 import { expectNoTokens, tokensIn } from "../../test/secrets.ts";
 import {
   TEST_ORIGIN,
@@ -213,7 +213,7 @@ describe("a write whose answer holds a secret", () => {
     expectNoTokens(histories.map((history) => history.row));
     expect(tokensIn(await keptAnswers("make-export"))).toEqual([]);
     expect(tokensIn(await keptAnswers("approve-once"))).toEqual([]);
-    expectNoTokensButIssued(server);
+    expectNoTokensButIssuedFromSignInApps();
     await expectNoSecretsAtRestFromSignInApps(db);
   });
 });

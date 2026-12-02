@@ -31,7 +31,7 @@ import {
   authorizeOverHttp,
   challengeOf,
   exchangeCode,
-  expectNoTokensButIssued,
+  expectNoTokensButIssuedFromSignInApps,
   getAuthorize,
   liveAccessToken,
   logInThroughStep,
@@ -44,8 +44,8 @@ import {
   someVerifier,
   tokensOf,
 } from "../../../test/oauth.ts";
-import { expectNoSecretsAtRest, expectNoTokens } from "../../../test/secrets.ts";
-import { HOUR, MINUTE, TEST_ORIGIN, signInApp, testClock, type SignInApp } from "../../../test/sign-in.ts";
+import { expectNoTokens } from "../../../test/secrets.ts";
+import { HOUR, MINUTE, TEST_ORIGIN, expectNoSecretsAtRestFromSignInApps, signInApp, testClock, type SignInApp } from "../../../test/sign-in.ts";
 import { apiCompany, type ApiCompany } from "../../../test/users.ts";
 import { tokenHash } from "../../auth/tokens.ts";
 
@@ -733,8 +733,8 @@ describe("the MCP client's registration and its code", () => {
   });
 
   it("leaves no token and no secret where it does not belong", async () => {
-    expectNoTokensButIssued(server);
+    expectNoTokensButIssuedFromSignInApps();
     expect(server.reports).toEqual([]);
-    await expectNoSecretsAtRest(db);
+    await expectNoSecretsAtRestFromSignInApps(db);
   });
 });

@@ -14,13 +14,17 @@
 // back its own count, and clears no other. A refused BankID order counts
 // there as a wrong code does, and never in the identity's password cap.
 // BankID approves only what gives out no other way to sign in: updateMe's
-// name and mobile number, and deleteMe (unlinkOidc comes with OIDC). A
+// name and mobile number, unlinkOidc and deleteMe. A
 // session from another sign-in gives the password only. A system
 // administrator cannot change another person's login data: no operation
 // takes it, and the database lets the app change only the person's own row.
 // A token, an API token or an MCP token, is refused every operation that
-// changes login data with 403 session-required. The people and the companies
-// are made up, and each personnummer is one of the fixture guard's list.
+// changes login data with 403 session-required, and so are the other
+// operations that need a browser session (T12's seventeen): createApiToken,
+// listRecentCompanies, listMyActivity and startOidcLink, each with a real
+// API token on /v1 and a real MCP token through its tool. The people and the
+// companies are made up, and each personnummer is one of the fixture
+// guard's list.
 
 import { REGISTRY, type Operation } from "@nortfox/contract";
 import { createHash, randomUUID, type Argon2Parameters } from "node:crypto";
@@ -1100,7 +1104,19 @@ describe("a change of login data", () => {
       return bankIdSignIn(server, server.bankId, { ...person, personalIdentityNumber: await numberOf(person.id) });
     }
 
-    it.each([...LOGIN_DATA_OPERATIONS, "startOidcLink"].map((id) => [id] as const))("%s refuses an API token with every scope, and an MCP token with every scope, with session-required, and changes nothing", async (id) => {
+    /** T12's seventeen operations that need a browser session, though they do not serve it: those that change login data, and four that tell of the person's other companies or start a new way in. */
+    const SESSION_ONLY = ["createApiToken", "listRecentCompanies", "listMyActivity", "startOidcLink", ...LOGIN_DATA_OPERATIONS];
+
+    it("covers the registry's seventeen operations that need a browser session", () => {
+      expect([...SESSION_ONLY].sort()).toEqual(
+        REGISTRY.filter((operation) => operation["x-nortfox"].session === "only")
+          .map((operation) => operation.operationId)
+          .sort(),
+      );
+      expect(SESSION_ONLY).toHaveLength(17);
+    });
+
+    it.each(SESSION_ONLY.map((id) => [id] as const))("%s refuses an API token with every scope, and an MCP token with every scope, with session-required, and changes nothing", async (id) => {
       const operation = REGISTRY.find((each) => each.operationId === id);
       const argumentsOf = OPERATION_ARGUMENTS[id];
       if (operation === undefined || argumentsOf === undefined) {

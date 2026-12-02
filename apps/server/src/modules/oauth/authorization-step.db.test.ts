@@ -34,7 +34,7 @@ import {
   authorizeOverHttp,
   denyRequest,
   exchangeCode,
-  expectNoTokensButIssued,
+  expectNoTokensButIssuedFromSignInApps,
   getAuthorize,
   getRequest,
   redirectParams,
@@ -575,7 +575,7 @@ describe("the person's step of the MCP login", () => {
   });
 
   it("leaves no token in an answer but the codes it gave, and no secret at rest", async () => {
-    expectNoTokensButIssued(server);
+    expectNoTokensButIssuedFromSignInApps();
     await expectNoSecretsAtRestFromSignInApps(db);
   });
 });

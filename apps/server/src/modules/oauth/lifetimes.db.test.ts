@@ -24,6 +24,7 @@ import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { aCompany, type Company } from "../../../test/memberships.ts";
 import {
   expectNoTokensButIssued,
+  expectNoTokensButIssuedFromSignInApps,
   liveAccessToken,
   logInOverHttp,
   oauthErrorOf,
@@ -33,8 +34,7 @@ import {
   type Approver,
   type HttpLogin,
 } from "../../../test/oauth.ts";
-import { expectNoSecretsAtRest } from "../../../test/secrets.ts";
-import { DAY, HOUR, MINUTE, signInApp, testClock, untilSomeoneWaitsForLock, type SignInApp } from "../../../test/sign-in.ts";
+import { DAY, HOUR, MINUTE, expectNoSecretsAtRestFromSignInApps, signInApp, testClock, untilSomeoneWaitsForLock, type SignInApp } from "../../../test/sign-in.ts";
 import { tokenHash } from "../../auth/tokens.ts";
 
 /** An event of a person's Kontoaktivitet, as the superuser reads it. */
@@ -262,8 +262,8 @@ describe("the lifetimes of an MCP client's tokens", () => {
   });
 
   it("leaves no token and no secret where it does not belong", async () => {
-    expectNoTokensButIssued(server);
+    expectNoTokensButIssuedFromSignInApps();
     expect(server.reports).toEqual([]);
-    await expectNoSecretsAtRest(db);
+    await expectNoSecretsAtRestFromSignInApps(db);
   });
 });
