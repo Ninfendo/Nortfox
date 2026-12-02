@@ -343,19 +343,13 @@ const limitBodySize = bodyLimit({ maxSize: BODY_LIMIT, onError: () => problemRes
  * client closes its connection before the body's end, the next step gets a
  * body whose read fails the same way, and its reader refuses it as a body
  * that is not what it takes: the client's failure, not the server's, so
- * nothing is reported. A failure of a later step is that step's own.
+ * nothing is reported. Hono answers a failure of a later step at that step,
+ * so the one failure that reaches this step is its own read's.
  */
 export const limitBody: MiddlewareHandler<V1Env> = async (c, next) => {
-  const step = { passed: false };
   try {
-    return await limitBodySize(c, () => {
-      step.passed = true;
-      return next();
-    });
+    return await limitBodySize(c, next);
   } catch (error) {
-    if (step.passed) {
-      throw error;
-    }
     c.req.raw = new Request(c.req.raw, { body: failingBody(error), duplex: "half" });
     return next();
   }

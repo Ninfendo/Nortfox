@@ -112,4 +112,21 @@ describe("a body that ends early, as its client closes the connection", () => {
     }
     expect(reports.map((error) => String(error))).toEqual([]);
   });
+
+  it("is told apart from a failure of the route after the body limit read a chunked body whole, which is the server's and is reported once", async () => {
+    const reports: unknown[] = [];
+    const app = buildTestApp({ database: untouchedDatabase(), resolve: testResolver(TOKENS), report: (error) => reports.push(error) });
+    const metadata = { client_name: "Kodassistenten", redirect_uris: ["http://127.0.0.1:33418/callback"], grant_types: ["authorization_code"], response_types: ["code"] };
+    // A body without a Content-Length, which the body limit reads whole before the route.
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(JSON.stringify(metadata)));
+        controller.close();
+      },
+    });
+    const answer = await app.hono.request("/v1/oauth/register", { method: "POST", headers: { "content-type": JSON_TYPE }, body, duplex: "half" });
+    // The registration asks the database, which this test's refuses.
+    expect(answer.status).toBe(500);
+    expect(reports.map((error) => String(error))).toEqual([expect.stringContaining("this test must not touch it")]);
+  });
 });
