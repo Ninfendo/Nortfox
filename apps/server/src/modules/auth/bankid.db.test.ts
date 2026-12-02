@@ -472,6 +472,31 @@ describe("the BankID sign-in", () => {
       expect(server.reports).toEqual([]);
     });
 
+    it("gives a right password's counts back when a step of the same order at the same time used it first: one session, and no failure in either counter", async () => {
+      const person = await bankIdPerson(false);
+      const { order } = await collectedFor(person.personalIdentityNumber);
+      // While this step's password is checked, after its count, another step of the order runs to its end and uses it.
+      const racing = signInApp(pool.database, {
+        clock: server.clock,
+        options: { bankId: fake },
+        passwords: passwordsWith(async () => {
+          expect((await confirmLogin(server, order.orderId, person.password, order.login)).status).toBe(204);
+        }),
+      });
+      expect(await problemIn(await confirmLogin(racing, order.orderId, person.password, order.login))).toEqual(STEP_FAILED);
+      expect(await sessionsOf(person.id)).toEqual([{ method: "bankid", second_step: null }]);
+      const counters = await superuser.query<{ subject: string; failures: number }>(
+        "SELECT subject, failures FROM access.attempt_counters WHERE kind = 'password' AND (subject = $1 OR identity_id = $2)",
+        [person.id, person.id],
+      );
+      expect(counters.rows).toEqual([]);
+      await server.app.afterAnswer.idle();
+      await racing.app.afterAnswer.idle();
+      expect((await eventsOf(person.id)).filter((event) => event.details["outcome"] === "failed")).toEqual([]);
+      expect(server.reports).toEqual([]);
+      expect(racing.reports).toEqual([]);
+    });
+
     it("holds the login it checked: a step whose password changePassword replaced meanwhile gets sign-in-failed, opens nothing and leaves BankID off", async () => {
       const person = await bankIdPerson(false);
       server.clock.advance(MINUTE);
@@ -490,6 +515,15 @@ describe("the BankID sign-in", () => {
       expect(await bankIdEnabledAt(person.id)).toBeNull();
       expect((await sessionsOf(person.id)).filter((each) => each.method === "bankid")).toEqual([]);
       expect(await orderRow(order.orderId)).toMatchObject({ used: false });
+      // The password it checked is the identity's no more: the attempt keeps its count, in the form and in the identity's cap, as loginWithPassword's does.
+      const counters = await superuser.query<{ own: boolean; failures: number }>(
+        "SELECT subject = $1 AS own, failures FROM access.attempt_counters WHERE kind = 'password' AND (subject = $1 OR identity_id = $2) ORDER BY subject = $1",
+        [person.id, person.id],
+      );
+      expect(counters.rows).toEqual([
+        { own: false, failures: 1 },
+        { own: true, failures: 1 },
+      ]);
     });
 
     it("holds the login it checked: a step across a password reset gets sign-in-failed, opens nothing and leaves BankID off", async () => {

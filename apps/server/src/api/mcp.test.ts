@@ -1152,7 +1152,7 @@ const OIDC_LINK = {
     accountLabel: {
       type: "string",
       description:
-        "The linked account as the person knows it: the ID token's e-mail address when the link was made, or else its preferred_username, or else its subject. It never finds an account.",
+        "The linked account as the person knows it, when the link was made: the e-mail address, or else the preferred_username, of the ID token, or else of the provider's UserInfo; or else the subject. It never finds an account.",
     },
     linkedAt: { ...DATE_TIME, description: "When the account was linked." },
   },
@@ -1737,7 +1737,9 @@ const BANKID_ORDER = {
 };
 
 const HINT_CODE = {
-  description: "BankID's hint code, which tells the screen what to show: such as outstandingTransaction or userSign while it waits, or userCancel or expiredTransaction once it failed.",
+  description:
+    "BankID's hint code, which tells the screen what to show: such as outstandingTransaction or userSign while the order waits, " +
+    "or userCancel or expiredTransaction in the answer of the collect that found the order failed at BankID. A later collect of a failed order gives none.",
   type: "string",
 };
 

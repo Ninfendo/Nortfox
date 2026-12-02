@@ -70,6 +70,15 @@ const LINK_FAILED: ProblemBody = {
   code: "oidc-link-failed",
 };
 
+/** A link of a provider whose account the person's NortFox ID has linked already, the same account or another. */
+const PROVIDER_LINKED: ProblemBody = {
+  type: "about:blank",
+  title: "Unprocessable Content",
+  status: 422,
+  detail: "Your NortFox ID has an account of this provider linked already: unlink it first.",
+  code: "oidc-provider-linked",
+};
+
 const NOT_CONFIGURED: ProblemBody = {
   type: "about:blank",
   title: "Unprocessable Content",
@@ -447,8 +456,52 @@ describe("the OIDC sign-in and links", () => {
       ["preferred_username when the email claim is longer than 320 characters", { email: `${"a".repeat(310)}@example.org`, preferredUsername: "anna.d" }, "anna.d"],
       ["preferred_username when the email claim holds a control character", { email: "anna\u0007@example.org", preferredUsername: "anna.e" }, "anna.e"],
     ] as const)("linkOidc keeps the email claim, else preferred_username, else the subject, as the label: %s", async (_case, fields, label) => {
+      const asked = idp.userInfoRequests("test-idp");
       const { person, account: id } = await linked("test-idp", fields);
       expect(await linksOf(person.id)).toEqual([{ provider: "test-idp", subject: id, account_label: label ?? id, tid: null }]);
+      // An ID token that holds a label needs no UserInfo; one with none asks it, which gives no more here.
+      expect(idp.userInfoRequests("test-idp") - asked).toBe(label === undefined ? 1 : 0);
+    });
+
+    // plain-idp follows OIDC Core 5.4: its ID token holds only the subject, and UserInfo the email and profile scopes' claims.
+    it.each([
+      ["the email claim", { email: "bodil.berg@example.org", preferredUsername: "bodil.b" }, "bodil.berg@example.org"],
+      ["preferred_username without an email claim", { preferredUsername: "bodil.b@example.org" }, "bodil.b@example.org"],
+      ["the subject without either", {}, undefined],
+      ["preferred_username when the email claim holds a control character", { email: "bodil\u0007@example.org", preferredUsername: "bodil.e" }, "bodil.e"],
+    ] as const)("linkOidc takes the label from UserInfo when the ID token holds none, as a provider of OIDC Core 5.4 gives it: %s", async (_case, fields, label) => {
+      const asked = idp.userInfoRequests("plain-idp");
+      const { person, account: id } = await linked("plain-idp", fields);
+      expect(await linksOf(person.id)).toEqual([{ provider: "plain-idp", subject: id, account_label: label ?? id, tid: null }]);
+      expect(idp.userInfoRequests("plain-idp") - asked).toBe(1);
+    });
+
+    it("a sign-in asks no UserInfo", async () => {
+      const { account: id } = await linked("plain-idp", { email: "ingen.userinfo@example.org" });
+      const asked = idp.userInfoRequests("plain-idp");
+      expect((await oidcSession(server, idp, "plain-idp", id)).length).toBeGreaterThan(0);
+      expect(idp.userInfoRequests("plain-idp")).toBe(asked);
+    });
+
+    it.each([
+      ["an error", () => Response.json({ error: "server_error" }, { status: 500 })],
+      ["another subject", async (answer: Response) => Response.json({ ...((await answer.json()) as object), sub: "account-någon-annan" })],
+      ["no JSON", () => new Response("<html></html>", { status: 200, headers: { "content-type": "text/html" } })],
+      [
+        "no answer",
+        () => {
+          throw new TypeError("fetch failed");
+        },
+      ],
+    ] as const)("links with the subject as the label when UserInfo fails: %s", async (_case, rewrite) => {
+      const failing = signInApp(pool.database, { clock: server.clock, options: { oidc: idp.providersRewritingUserInfo(rewrite) } });
+      const { person, session } = await signedIn(failing);
+      const id = account("plain-idp", { email: "trasig.userinfo@example.org" });
+      const asked = idp.userInfoRequests("plain-idp");
+      await linkAccount(failing, idp, session, "plain-idp", id, person.password);
+      expect(await linksOf(person.id)).toEqual([{ provider: "plain-idp", subject: id, account_label: id, tid: null }]);
+      expect(idp.userInfoRequests("plain-idp") - asked).toBe(1);
+      expect(failing.reports).toEqual([]);
     });
 
     it("asks a provider of the install's own the scopes of the label, and sends the browser back to the web app's page", async () => {
@@ -564,6 +617,25 @@ describe("the OIDC sign-in and links", () => {
       expect((await requestOf(second.state))?.used).toBe(false);
       expect(await linksOf(person.id)).toEqual([]);
       expect(await linksOf(first.person.id)).toHaveLength(1);
+    });
+
+    it("a link again of the account that the person's own NortFox ID linked gets oidc-provider-linked, in turn and from two calls at once, and leaves the request unused", async () => {
+      const { person, session, account: id } = await linked();
+      const again = await linkCodeOf(server, idp, session, "test-idp", id);
+      expect(await problemIn(await linkOidcWith(server, session, "test-idp", { ...linkFields(again), verification: { password: person.password } }))).toEqual(PROVIDER_LINKED);
+      expect((await requestOf(again.state))?.used).toBe(false);
+      expect(await linksOf(person.id)).toEqual([{ provider: "test-idp", subject: id, account_label: expect.any(String) as unknown, tid: null }]);
+      // Two link requests of one session, the same account picked in both, and both calls sent at once.
+      const other = await signedIn();
+      const shared = account("test-idp");
+      const codes = [await linkCodeOf(server, idp, other.session, "test-idp", shared), await linkCodeOf(server, idp, other.session, "test-idp", shared)];
+      const answers = await Promise.all(codes.map((code) => linkOidcWith(server, other.session, "test-idp", { ...linkFields(code), verification: { password: other.person.password } })));
+      expect(answers.map((answer) => answer.status).sort()).toEqual([204, 422]);
+      const loser = answers.find((answer) => answer.status === 422);
+      expect(loser === undefined ? undefined : await problemIn(loser)).toEqual(PROVIDER_LINKED);
+      expect(await linksOf(other.person.id)).toEqual([{ provider: "test-idp", subject: shared, account_label: expect.any(String) as unknown, tid: null }]);
+      const used = await Promise.all(codes.map(async (code) => (await requestOf(code.state))?.used));
+      expect(used.sort()).toEqual([false, true]);
     });
 
     it("linkOidc needs the password, and unlinkOidc a verification of either kind", async () => {

@@ -17,7 +17,8 @@
 //   that is unknown, used, past its end or another browser's gets 422
 //   sign-in-failed. A pending order asks the provider, with no transaction
 //   open. Pending gives fresh QR data and the hint code; failed fails the
-//   order, and gives the hint code; complete gives, in one transaction, the
+//   order, and gives the hint code in this answer alone, since BankID gives
+//   it once and the order keeps none; complete gives, in one transaction, the
 //   active identity that holds the personnummer that signed
 //   (access.complete_bankid_login). A personnummer that no active identity
 //   holds gets 422 bankid-unknown-person, and is kept nowhere: the order stays
@@ -42,7 +43,12 @@
 //   only then gives the counts back and opens the session. A change of the
 //   password or a reset that came while the password was checked, a
 //   deletion, and a second step of the same order make it 422
-//   sign-in-failed, with nothing set or opened.
+//   sign-in-failed, with nothing set or opened. Of these, only a step whose
+//   order another step used first, or that ended, while the login held
+//   (no-step), gives its counts back after, in a transaction of its own, as
+//   a right password does: its password was the identity's, so it was no
+//   wrong one. A step whose login changed keeps its count, as
+//   loginWithPassword's does.
 //
 // A sign-in at an MCP client's authorization step names the client as its
 // application, in Kontoaktivitet and in a failed sign-in's entries, while
@@ -226,6 +232,9 @@ export const collectBankIdLoginHandler = handleNone(collectBankIdLogin, async (c
   }
 });
 
+/** What access.confirm_bankid_login gives: the step confirmed, the login the password was checked against changed, or the order at the step no more. */
+type Confirmed = "confirmed" | "login-changed" | "no-step";
+
 /** The password step's attempt, counted, with the order it is for and the application the sign-in names. */
 type StepClaim = PasswordAttempt & { readonly order: LoginOrder; readonly application: SignInApplication };
 
@@ -268,28 +277,36 @@ export const confirmBankIdLoginHandler = handleNone(confirmBankIdLogin, async (c
     return refused(STEP_FAILED);
   }
   const { passwordHash } = person;
-  const opened = await database.write(asPerson(person.identityId, channel), async (tx): Promise<Ending<string | undefined>> => {
+  const opened = await database.write(asPerson(person.identityId, channel), async (tx): Promise<Ending<{ readonly session: string } | Exclude<Confirmed, "confirmed">>> => {
     // The identity first, FOR NO KEY UPDATE, and then, in a statement of its own, the login the password was checked against.
-    const confirmed = await tx.query<{ confirmed: boolean }>("SELECT access.confirm_bankid_login($1, $2, $3, $4) AS confirmed", [
+    const confirmed = await tx.query<{ confirmed: Confirmed }>("SELECT access.confirm_bankid_login($1, $2, $3, $4) AS confirmed", [
       order.order_id,
       tokenHash(login),
       passwordHash,
       at,
     ]);
     // A SELECT of one function call gives one row.
-    if (!(confirmed.rows as [{ readonly confirmed: boolean }])[0].confirmed) {
-      return rollBack(undefined);
+    const outcome = (confirmed.rows as [{ readonly confirmed: Confirmed }])[0].confirmed;
+    if (outcome !== "confirmed") {
+      return rollBack(outcome);
     }
     await rightAttempt(tx, { ...claim, login: person });
     const session = await openSession(tx, person.identityId, "bankid", null, null, at);
     if (session === undefined) {
-      return rollBack(undefined);
+      return rollBack("login-changed");
     }
     await addAccountEvent(tx, person.identityId, { kind: "sign-in", details: signInDetails("bankid", undefined, request, "succeeded", application) });
-    return commit(session);
+    return commit({ session });
   });
-  if (opened === undefined) {
+  if (opened === "no-step") {
+    // The login held, so the password was the identity's: a step at the same time used the order first. It was no wrong password, so it gives its counts back.
+    await database.write({ channel }, async (tx) => {
+      await rightAttempt(tx, { ...claim, login: person });
+      return commit(undefined);
+    });
+  }
+  if (typeof opened === "string") {
     return refused(STEP_FAILED);
   }
-  return ok({}, [{ kind: "set-session", token: opened }]);
+  return ok({}, [{ kind: "set-session", token: opened.session }]);
 });

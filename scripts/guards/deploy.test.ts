@@ -665,6 +665,58 @@ describe("deploy/README.md's Caddy section", () => {
   });
 });
 
+// The containers run as other users than the operator, so each secret file
+// must have mode 0644 (deploy/README.md, The secrets). A file that cp or a
+// redirect makes takes its mode from the operator's umask, which a hardened
+// host sets to 077 or 027. So each shell block of the README that writes a
+// file under secrets/ gives it mode 0644 after, in the same block.
+describe("deploy/README.md's secret files", () => {
+  const README = file("deploy/README.md").replace(/\r\n/g, "\n");
+  const BLOCKS = [...README.matchAll(/```sh\n([\s\S]*?)```/g)].map((match) => String(match[1]));
+
+  /** The files under secrets/ that a block's lines write, by a redirect or as cp's target, each with its line. */
+  function writtenIn(lines: readonly string[]): { readonly path: string; readonly line: number }[] {
+    return lines.flatMap((text, line) => {
+      const found = />\s*"?(secrets\/[^\s"]+)"?/.exec(text) ?? /^cp\s+(?:-\S+\s+)*\S+\s+"?(secrets\/[^\s"]+)"?/.exec(text);
+      return found === null ? [] : [{ path: String(found[1]), line }];
+    });
+  }
+
+  /** The files that a block's lines give mode 0644 after `line`. */
+  function readableAfter(lines: readonly string[], line: number): string[] {
+    return lines.slice(line + 1).flatMap((text) => /^chmod 0644 (.+)$/.exec(text)?.[1]?.split(/\s+/) ?? []);
+  }
+
+  /** The writes of the blocks whose file no chmod 0644 after them covers, as "line: path". */
+  function unreadable(blocks: readonly string[]): string[] {
+    return blocks.flatMap((block) => {
+      const lines = block.split("\n");
+      return writtenIn(lines)
+        .filter(({ path, line }) => !readableAfter(lines, line).some((target) => target === path || target === "secrets/*"))
+        .map(({ path, line }) => `${String(line + 1)}: ${path}`);
+    });
+  }
+
+  it("holds shell blocks that write the secrets", () => {
+    expect(BLOCKS.map((block) => writtenIn(block.split("\n")).map(({ path }) => path)).filter((paths) => paths.length > 0)).toEqual([
+      ['secrets/$name', "secrets/install-key"],
+      ["secrets/install-key"],
+      ["secrets/old-install-key-1", "secrets/install-key"],
+    ]);
+  });
+
+  it("gives each file that a shell block writes under secrets/ mode 0644 in the same block", () => {
+    expect(BLOCKS.flatMap((block) => unreadable([block]))).toEqual([]);
+  });
+
+  it("fails a block that copies an old key file and makes it readable nowhere", () => {
+    expect(unreadable(["cp secrets/install-key secrets/old-install-key-1\n{ echo 2; openssl rand -hex 32; } > secrets/install-key\nchmod 0644 secrets/install-key\n"])).toEqual([
+      "1: secrets/old-install-key-1",
+    ]);
+    expect(unreadable(["chmod 0644 secrets/*\nopenssl rand -hex 32 > secrets/postgres-password\n"])).toEqual(["2: secrets/postgres-password"]);
+  });
+});
+
 describe("the server image's Node", () => {
   const ENGINES = 'the engines range in package.json is ">=24.7 <25"';
   const EXACT =

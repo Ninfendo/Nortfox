@@ -31,12 +31,14 @@
 //   oidc-link-failed too. The call's transaction then links the account and
 //   uses the request in one call (access.link_oidc), once it holds the
 //   identity. A request that a call at the same time used gets
-//   oidc-link-failed. An account that another identity has linked gets 422
-//   oidc-account-taken, and a second account of the provider 422
-//   oidc-provider-linked, from the unique keys: the request stays unused.
-//   Only the call that links uses the request. The link keeps the account's
-//   label, and Kontoaktivitet records oidc-linked with the provider, the
-//   label and the address.
+//   oidc-link-failed. A link of a provider that the person has an account of
+//   linked already, the same account too, gets 422 oidc-provider-linked,
+//   and an account that another identity has linked 422 oidc-account-taken,
+//   from the unique keys: the request stays unused. Only the call that links
+//   uses the request. The link keeps the account's label, from the ID token
+//   or else from the provider's UserInfo (modules/auth/oidc.ts), and
+//   Kontoaktivitet records oidc-linked with the provider, the label and the
+//   address.
 // - unlinkOidc takes a verification of either kind: the password, or, in a
 //   session from a BankID login, a BankID order for this unlink, whose change
 //   names the provider, so an order for one provider's unlink approves no
@@ -169,6 +171,7 @@ export const linkOidcHandler = handlePerson<typeof linkOidc, LinkChecked>(
       }
       const account = await oidc.exchange(
         params.provider,
+        "link",
         redirectUriOf(publicOrigin, params.provider, "link"),
         { code: body.code, state: body.state, iss: body.iss },
         { state: body.state, nonce: linkRequest.nonce, codeVerifier: openForRequest(installKey, stateHash, "verifier", linkRequest.code_verifier) },

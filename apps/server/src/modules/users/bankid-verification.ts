@@ -25,11 +25,13 @@
 // - collectBankIdVerification reads the person's live order: one that is
 //   unknown, used, past its 10 minutes or another person's gets 422
 //   verification-failed at /orderId. A pending order asks the provider:
-//   pending gives fresh QR data and the hint code; failed fails the order;
-//   complete completes it only when the personnummer that signed is the
-//   person's own, and fails it otherwise. A failed or complete order asks the
-//   provider nothing more. Of two collects at once, both answer what the
-//   order became.
+//   pending gives fresh QR data and the hint code; failed fails the order,
+//   and gives the hint code in this answer alone, since BankID gives it once
+//   and the order keeps none; complete completes it only when the
+//   personnummer that signed is the person's own, and fails it otherwise,
+//   with no hint code. A failed or complete order asks the provider nothing
+//   more, and a collect of a failed one answers failed alone. Of two
+//   collects at once, both answer what the order became.
 
 import {
   VERIFIED_CHANGE_BODIES,

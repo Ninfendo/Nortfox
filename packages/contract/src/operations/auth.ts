@@ -293,7 +293,9 @@ export const BankIdLoginStatus = z
         "password-step: the identity's first BankID login, which confirmBankIdLogin ends with the identity's password. complete: the session cookie is set.",
     }),
     hintCode: z.string().optional().meta({
-      description: "BankID's hint code, which tells the screen what to show: such as outstandingTransaction or userSign while it waits, or userCancel or expiredTransaction once it failed.",
+      description:
+        "BankID's hint code, which tells the screen what to show: such as outstandingTransaction or userSign while the order waits, " +
+        "or userCancel or expiredTransaction in the answer of the collect that found the order failed at BankID. A later collect of a failed order gives none.",
     }),
     qrData: secret(z.string().meta({ description: "While the order is pending: the data of BankID's animated QR code now." })).optional(),
   })
@@ -309,7 +311,8 @@ export const collectBankIdLogin = defineOperation({
   tags: ["auth"],
   summary: "Collect a BankID sign-in",
   description:
-    "Gives where a BankID sign-in stands, in the browser that started it: pending, with fresh QR data and BankID's hint code; failed, with the hint code; " +
+    "Gives where a BankID sign-in stands, in the browser that started it: pending, with fresh QR data and BankID's hint code; " +
+    "failed, with BankID's hint code in the answer of the collect that found the failure, and alone in a later collect of the failed order, since BankID gives the hint code once; " +
     "or complete, with the session cookie, for the active identity that holds the personnummer that signed, with no second step. " +
     "At the identity's first BankID login it gives the password step, and confirmBankIdLogin follows. " +
     "A personnummer that no identity has gets 422 bankid-unknown-person. An order that is unknown, used, past its 10 minutes or another browser's gets 422 sign-in-failed. " +

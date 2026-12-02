@@ -16,7 +16,12 @@
 //   oidc-provider does. The first one's token endpoint takes the client's
 //   secret only by HTTP Basic (client_secret_basic, the default of a client
 //   that names no method), and the second one's only in the form
-//   (client_secret_post): each discovery document lists only its own.
+//   (client_secret_post): each discovery document lists only its own. The
+//   first one's ID token carries the claims of the scopes asked, email and
+//   preferred_username among them; the second one's carries only the
+//   openid scope's, and gives the others from its UserInfo endpoint alone,
+//   as OIDC Core 5.4 says a provider does in the code flow, and as
+//   oidc-provider does by default (conformIdTokenClaims).
 // - google, microsoft and apple, set up to act like each, with their
 //   presets' fixed issuers (https://accounts.google.com and so on).
 //
@@ -41,8 +46,9 @@
 // in the account the test names, approves what is asked, and follows the
 // provider until it leaves for NortFox: a redirect back, or Apple's form.
 // Each browse is a browser of its own at the provider, with no session
-// there. The provider counts the token requests of each provider, so a test
-// tells whether NortFox asked it anything, and keeps every nonce and PKCE
+// there. The provider counts the token requests and the UserInfo requests
+// of each provider, so a test tells whether NortFox asked it anything, and
+// keeps every nonce and PKCE
 // verifier that it saw, every client secret of Apple's, and every
 // authorization code, ID token and access token that it gave, for the
 // secret scans.
@@ -251,6 +257,7 @@ export class TestIdentityProvider {
   readonly #instances: Instance[] = [];
   readonly #tenantOfChallenge = new Map<string, string>();
   readonly #tokenRequests = new Map<IdpProvider, number>(IDP_PROVIDERS.map((key) => [key, 0]));
+  readonly #userInfoRequests = new Map<IdpProvider, number>(IDP_PROVIDERS.map((key) => [key, 0]));
   /** Every client secret that Apple's front took or refused: NortFox's signed JWTs. */
   readonly appleSecrets: string[] = [];
   /** How many token requests Apple's front refused for their client secret. */
@@ -353,6 +360,19 @@ export class TestIdentityProvider {
     return new OidcProviders(this.entries(), { fetch });
   }
 
+  /**
+   * The tests' configuration of NortFox's providers, whose UserInfo answers
+   * `rewrite` gives in place of the provider's: from the provider's answer,
+   * to another answer, or a throw, as a request that gets no answer.
+   */
+  providersRewritingUserInfo(rewrite: (answer: Response) => Response | Promise<Response>): OidcProviders {
+    const fetch: CustomFetch = async (url, options) => {
+      const answer = await this.hereFetch(url, options);
+      return new URL(url).pathname === "/me" ? rewrite(answer) : answer;
+    };
+    return new OidcProviders(this.entries(), { fetch });
+  }
+
   /** A JWS of `header` and `claims`, signed RS256 with the key of the providers here, as base64url parts. */
   #signed(header: object, claims: object): string {
     const input = `${Buffer.from(JSON.stringify(header)).toString("base64url")}.${Buffer.from(JSON.stringify(claims)).toString("base64url")}`;
@@ -388,6 +408,11 @@ export class TestIdentityProvider {
     return [...Object.values(this.clientSecrets), this.#appleStaticSecret, this.appleKeyPem, ...this.appleSecrets];
   }
 
+  /** How many UserInfo requests the provider got. */
+  userInfoRequests(key: IdpProvider): number {
+    return this.#userInfoRequests.get(key) ?? 0;
+  }
+
   #count(key: IdpProvider): void {
     this.#tokenRequests.set(key, this.tokenRequests(key) + 1);
   }
@@ -417,6 +442,8 @@ export class TestIdentityProvider {
         readonly accounts: (id: string) => TestAccount | undefined;
         /** The one client authentication that the token endpoint takes, which its discovery document lists alone; by default it takes oidc-provider's methods, and NortFox's client the secret in the form. */
         readonly clientAuth?: "client_secret_basic" | "client_secret_post";
+        /** Whether the ID token of the code flow carries only the openid scope's claims, and the email and profile scopes' come from UserInfo alone, as OIDC Core 5.4 says and oidc-provider does by default. */
+        readonly conformIdTokenClaims?: boolean;
       },
     ): Provider => {
       const policy = interactionPolicy.base();
@@ -440,7 +467,7 @@ export class TestIdentityProvider {
         jwks: { keys: [signing] },
         cookies: { keys: [randomBytes(16).toString("hex")] },
         claims: { openid: ["sub", "tid"], email: ["email", "email_verified"], profile: ["preferred_username", "name"] },
-        conformIdTokenClaims: false,
+        conformIdTokenClaims: options.conformIdTokenClaims ?? false,
         ttl: { Interaction: 600, Session: 600, Grant: 600, AuthorizationCode: 60, IdToken: 600, AccessToken: 600 },
         features: { devInteractions: { enabled: false } },
         responseTypes: ["code"],
@@ -481,7 +508,13 @@ export class TestIdentityProvider {
       [...(this.#accounts.get(key)?.values() ?? [])].find((each) => (each.subject ?? each.id) === sub && each.tenant === tenant);
     const accountsOf = (key: IdpProvider) => bySubject(key);
     make("test-idp", this.issuerOf("test-idp"), "", { selectAccount: true, secret: this.clientSecrets["test-idp"], accounts: accountsOf("test-idp"), clientAuth: "client_secret_basic" });
-    make("plain-idp", this.issuerOf("plain-idp"), "", { selectAccount: false, secret: this.clientSecrets["plain-idp"], accounts: accountsOf("plain-idp"), clientAuth: "client_secret_post" });
+    make("plain-idp", this.issuerOf("plain-idp"), "", {
+      selectAccount: false,
+      secret: this.clientSecrets["plain-idp"],
+      accounts: accountsOf("plain-idp"),
+      clientAuth: "client_secret_post",
+      conformIdTokenClaims: true,
+    });
     make("google", `https://${GOOGLE_HOST}`, "", { selectAccount: true, secret: this.clientSecrets.google, accounts: accountsOf("google") });
     for (const tenant of Object.values(TENANTS)) {
       const microsoft = make("microsoft", `https://${MICROSOFT_HOST}/${tenant}/v2.0`, `/${tenant}/v2.0`, {
@@ -558,6 +591,10 @@ export class TestIdentityProvider {
     }
     if (url.pathname === "/token" && request.method === "POST" && instance.key !== "microsoft" && instance.key !== "apple") {
       this.#count(instance.key);
+    }
+    // oidc-provider's UserInfo endpoint.
+    if (url.pathname === "/me") {
+      this.#userInfoRequests.set(instance.key, this.userInfoRequests(instance.key) + 1);
     }
     const raw = request as IncomingMessage & { originalUrl?: string };
     raw.originalUrl = path;

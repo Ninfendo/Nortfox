@@ -490,16 +490,22 @@ $complete$;
 -- The first BankID login's password step: uses a login order of the
 -- transaction's person that waits at the step, bound to the login cookie
 -- whose hash is `binding_hash`, before its end, once; turns BankID on, once;
--- and gives true. The server checks the password first, outside any
+-- and gives 'confirmed'. The server checks the password first, outside any
 -- transaction, against the hash it read, `password_hash`. This locks the
 -- identity's row first, FOR NO KEY UPDATE, and then reads, in a statement of
 -- its own, that the identity is active with its personnummer and that its
 -- password is still that hash: so a change of the password, a deletion or
 -- another confirm at the same time either comes first, and this finds the
--- login changed and does nothing, or waits for this. False otherwise, and
--- nothing changes. A later order of the identity at the step gives its
--- session too, and BankID stays on from the first.
-CREATE FUNCTION access.confirm_bankid_login(order_id uuid, binding_hash bytea, password_hash text, at timestamptz) RETURNS boolean
+-- login changed or the order used, and does nothing, or waits for this.
+-- Otherwise nothing changes, and it says why: 'login-changed' when the
+-- transaction's person is not the active identity with its personnummer
+-- and that password hash, and 'no-step' when the login holds but the order
+-- does not wait at the step for this person and this cookie, such as one
+-- that another confirm used first. The server gives a right password's
+-- counts back after 'no-step', since the password was the identity's. A
+-- later order of the identity at the step gives its session too, and
+-- BankID stays on from the first.
+CREATE FUNCTION access.confirm_bankid_login(order_id uuid, binding_hash bytea, password_hash text, at timestamptz) RETURNS text
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $confirm$
@@ -508,23 +514,23 @@ DECLARE
 BEGIN
   PERFORM FROM access.identities AS i WHERE i.id = person FOR NO KEY UPDATE;
   IF NOT FOUND THEN
-    RETURN false;
+    RETURN 'login-changed';
   END IF;
   -- A statement after the lock, so it reads the identity and its password as a change that came first left them.
   PERFORM FROM access.identities AS i JOIN access.password_credentials AS p ON p.identity_id = i.id
   WHERE i.id = person AND i.status = 'active' AND i.personal_identity_number IS NOT NULL
     AND p.password_hash = confirm_bankid_login.password_hash;
   IF NOT FOUND THEN
-    RETURN false;
+    RETURN 'login-changed';
   END IF;
   UPDATE access.bankid_orders AS o SET used_at = confirm_bankid_login.at
   WHERE o.id = confirm_bankid_login.order_id AND o.purpose = 'login' AND o.status = 'password-step' AND o.identity_id = person
     AND o.binding_hash = confirm_bankid_login.binding_hash AND o.used_at IS NULL AND o.expires_at > confirm_bankid_login.at;
   IF NOT FOUND THEN
-    RETURN false;
+    RETURN 'no-step';
   END IF;
   UPDATE access.identities AS i SET bankid_enabled_at = confirm_bankid_login.at WHERE i.id = person AND i.bankid_enabled_at IS NULL;
-  RETURN true;
+  RETURN 'confirmed';
 END
 $confirm$;
 
@@ -760,9 +766,13 @@ END;
 -- of that provider and session, by its state, before its end. It gives the
 -- link's id; NULL when the request is not such a request, or the identity is
 -- not active. It locks the identity's row first (FOR NO KEY UPDATE), so of
--- two links at once the second waits, and then finds the request used. An
--- account that another identity has linked, and a second account of the
--- provider, are refused by the unique keys, and the request stays unused.
+-- two links at once the second waits, and then finds the request used, or
+-- the link that the first made. A link of a provider that the person has an
+-- account of linked already, the same account too, is refused by the key of
+-- one link per provider: it is checked after the lock, before the insert,
+-- since the insert of the same account would break the account's key first,
+-- which names another identity. An account that another identity has linked
+-- is refused by the account's key. The request then stays unused.
 CREATE FUNCTION access.link_oidc(state_hash bytea, provider text, session uuid, tid uuid, subject text, account_label text, at timestamptz) RETURNS uuid
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
@@ -780,6 +790,15 @@ BEGIN
     AND o.session_id = link_oidc.session AND o.used_at IS NULL AND o.expires_at > link_oidc.at;
   IF NOT FOUND THEN
     RETURN NULL;
+  END IF;
+  IF EXISTS (SELECT FROM access.oidc_links AS l WHERE l.identity_id = person AND l.provider = link_oidc.provider) THEN
+    RAISE EXCEPTION USING
+      ERRCODE = 'unique_violation',
+      CONSTRAINT = 'oidc_links_one_per_provider',
+      SCHEMA = 'access',
+      TABLE = 'oidc_links',
+      MESSAGE = 'duplicate key value violates unique constraint "oidc_links_one_per_provider"',
+      DETAIL = 'The identity has an account of this provider linked already.';
   END IF;
   INSERT INTO access.oidc_links (identity_id, provider, tid, subject, account_label, linked_at)
   VALUES (person, link_oidc.provider, link_oidc.tid, link_oidc.subject, link_oidc.account_label, link_oidc.at)

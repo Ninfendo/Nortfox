@@ -40,6 +40,7 @@ import {
   begin,
   expectError,
   expectRefusal,
+  failureOf,
   freshDatabase,
   inTransaction,
   untilWaitingForLock,
@@ -442,8 +443,9 @@ describe("the tables of BankID and OIDC", () => {
       return anonymously(client, "SELECT identity_id, bankid_enabled FROM access.complete_bankid_login($1, $2, $3)", [order, number, at]);
     }
 
-    function confirm(client: Client, person: string, order: string, binding: Buffer, password: string, at = later(T0, 2)): Promise<boolean | undefined> {
-      return first(asThePerson<{ done: boolean }>(client, person, "SELECT access.confirm_bankid_login($1, $2, $3, $4) AS done", [order, binding, password, at])).then(
+    /** The step's outcome: confirmed, login-changed or no-step. */
+    function confirm(client: Client, person: string, order: string, binding: Buffer, password: string, at = later(T0, 2)): Promise<string | undefined> {
+      return first(asThePerson<{ done: string }>(client, person, "SELECT access.confirm_bankid_login($1, $2, $3, $4) AS done", [order, binding, password, at])).then(
         (row) => row?.done,
       );
     }
@@ -666,53 +668,56 @@ describe("the tables of BankID and OIDC", () => {
       it("turns BankID on once, with the password that the step checked, and uses the order once", async () => {
         const step = await atPasswordStep(PERSONAL_IDENTITY_NUMBERS[0]);
         expect(await bankidOf(step.person)).toBeNull();
-        expect(await confirm(app, step.person, step.order, step.binding, step.password, later(T0, 2))).toBe(true);
+        expect(await confirm(app, step.person, step.order, step.binding, step.password, later(T0, 2))).toBe("confirmed");
         expect(await bankidOf(step.person)).toEqual(later(T0, 2));
         expect(await orderRow(step.order)).toMatchObject({ status: "password-step", used_at: later(T0, 2) });
-        expect(await confirm(app, step.person, step.order, step.binding, step.password, later(T0, 3))).toBe(false);
+        // A used order is at the step no more, though the login holds.
+        expect(await confirm(app, step.person, step.order, step.binding, step.password, later(T0, 3))).toBe("no-step");
         // Another browser's order at the step, of the same identity: the step gives its session, and BankID stays on from the first.
         const second = String(await openLogin(app, { binding: step.binding }));
         expect(await complete(app, second, PERSONAL_IDENTITY_NUMBERS[0])).toEqual([{ identity_id: step.person, bankid_enabled: true }]);
         expect(await bankidOf(step.person)).toEqual(later(T0, 2));
       });
 
-      it("refuses another password, another browser's cookie, another person, an ended order and one that gives its session at collect", async () => {
+      it("refuses another password, another browser's cookie, another person, an ended order and one that gives its session at collect, and says why", async () => {
         const step = await atPasswordStep(PERSONAL_IDENTITY_NUMBERS[1]);
-        expect(await confirm(app, step.person, step.order, step.binding, phcString())).toBe(false);
-        expect(await confirm(app, step.person, step.order, tokenHash(), step.password)).toBe(false);
+        // The login it was checked against does not hold: another password hash, another person, no person.
+        expect(await confirm(app, step.person, step.order, step.binding, phcString())).toBe("login-changed");
         const stranger = await addIdentity(owner);
         await addPassword(owner, stranger, step.password);
-        expect(await confirm(app, stranger, step.order, step.binding, step.password)).toBe(false);
-        expect(await first(anonymously<{ done: boolean }>(app, "SELECT access.confirm_bankid_login($1, $2, $3, $4) AS done", [step.order, step.binding, step.password, later(T0, 2)]))).toEqual({
-          done: false,
+        expect(await confirm(app, stranger, step.order, step.binding, step.password)).toBe("login-changed");
+        expect(await first(anonymously<{ done: string }>(app, "SELECT access.confirm_bankid_login($1, $2, $3, $4) AS done", [step.order, step.binding, step.password, later(T0, 2)]))).toEqual({
+          done: "login-changed",
         });
-        expect(await confirm(app, step.person, step.order, step.binding, step.password, later(T0, 10))).toBe(false);
+        // The login holds, but the order is not this browser's, or is past its end.
+        expect(await confirm(app, step.person, step.order, tokenHash(), step.password)).toBe("no-step");
+        expect(await confirm(app, step.person, step.order, step.binding, step.password, later(T0, 10))).toBe("no-step");
         expect(await bankidOf(step.person)).toBeNull();
         expect(await bankidOf(stranger)).toBeNull();
         expect(await orderRow(step.order)).toMatchObject({ used_at: null });
         // A password changed since the step read it: the step holds the login it checked.
         await asPerson(app, step.person, () => app.query("SELECT access.set_password($1, $2)", [phcString(), later(T0, 1)]));
-        expect(await confirm(app, step.person, step.order, step.binding, step.password)).toBe(false);
+        expect(await confirm(app, step.person, step.order, step.binding, step.password)).toBe("login-changed");
         expect(await bankidOf(step.person)).toBeNull();
       });
 
       it("uses the order once from two parallel confirms", async () => {
         const step = await atPasswordStep(PERSONAL_IDENTITY_NUMBERS[2]);
         const done = await Promise.all(pair().map((client) => confirm(client, step.person, step.order, step.binding, step.password)));
-        expect([...done].sort()).toEqual([false, true]);
+        expect([...done].sort()).toEqual(["confirmed", "no-step"]);
       });
 
       it("locks the identity's row first, FOR NO KEY UPDATE, and confirms nothing for an identity whose deletion it waited for", async () => {
         const step = await atPasswordStep(PERSONAL_IDENTITY_NUMBERS[0]);
-        expect(await afterDeletion(step.person, (client) => confirm(client, step.person, step.order, step.binding, step.password))).toBe(false);
+        expect(await afterDeletion(step.person, (client) => confirm(client, step.person, step.order, step.binding, step.password))).toBe("login-changed");
         // A confirm that holds the row makes a share lock of it, as a password step takes, wait for it.
         const again = await atPasswordStep(PERSONAL_IDENTITY_NUMBERS[1]);
         const [holding, waiting] = pair();
         const pid = await backendPid(waiting);
         await begin(holding, { actor: again.person, kind: "user", channel: "rest" });
         try {
-          expect((await holding.query<{ done: boolean }>("SELECT access.confirm_bankid_login($1, $2, $3, $4) AS done", [again.order, again.binding, again.password, later(T0, 2)])).rows).toEqual([
-            { done: true },
+          expect((await holding.query<{ done: string }>("SELECT access.confirm_bankid_login($1, $2, $3, $4) AS done", [again.order, again.binding, again.password, later(T0, 2)])).rows).toEqual([
+            { done: "confirmed" },
           ]);
           const shared = asPerson(waiting, again.person, () => waiting.query("SELECT 1 FROM access.identities WHERE id = $1 FOR SHARE", [again.person]));
           await untilWaitingForLock(app, pid);
@@ -1137,6 +1142,59 @@ describe("the tables of BankID and OIDC", () => {
       const linkState = tokenHash();
       await openLink(app, person, session, { state: linkState, provider: "apple" });
       expect(await useLogin(app, linkState, tokenHash(), "apple")).toEqual([]);
+    });
+
+    it("refuses the person's second link of a provider by the key of one link per provider, also of the account the person linked, in turn and after waiting for the first, and leaves its request unused", async () => {
+      const person = await addIdentity(owner);
+      const session = await sessionOf(person);
+      const subject = randomUUID();
+      const [firstState, againState, otherState] = [tokenHash(), tokenHash(), tokenHash()];
+      await openLink(app, person, session, { state: firstState });
+      const again = await openLink(app, person, session, { state: againState });
+      const other = await openLink(app, person, session, { state: otherState });
+      expect(await link(app, person, { state: firstState, session, subject })).toEqual(expect.any(String));
+      // The same account again, and another account of the provider: the person's own link of it, not another identity's.
+      await expectError(link(app, person, { state: againState, session, subject }), UNIQUE_VIOLATION, /oidc_links_one_per_provider/);
+      await expectError(link(app, person, { state: otherState, session, subject: randomUUID() }), UNIQUE_VIOLATION, /oidc_links_one_per_provider/);
+      expect(await usedAt(again)).toBeNull();
+      expect(await usedAt(other)).toBeNull();
+      // Two links of one account at once: the second waits at the identity's lock, and then finds the person's link.
+      const racer = await addIdentity(owner);
+      const raceSession = await sessionOf(racer);
+      const raced = randomUUID();
+      const [oneState, twoState] = [tokenHash(), tokenHash()];
+      await openLink(app, racer, raceSession, { state: oneState });
+      const two = await openLink(app, racer, raceSession, { state: twoState });
+      const [holding, waiting] = pair();
+      const pid = await backendPid(waiting);
+      await begin(holding, { actor: racer, kind: "user", channel: "rest" });
+      try {
+        const made = await holding.query<{ id: string | null }>("SELECT access.link_oidc($1, $2, $3, $4, $5, $6, $7) AS id", [
+          oneState,
+          "google",
+          raceSession,
+          null,
+          raced,
+          "alva.berg@example.com",
+          later(T0, 1),
+        ]);
+        expect(made.rows).toEqual([{ id: expect.any(String) as unknown }]);
+        const late = failureOf(link(waiting, racer, { state: twoState, session: raceSession, subject: raced }));
+        await untilWaitingForLock(app, pid);
+        await holding.query("COMMIT");
+        const error = (await late) as { code?: unknown; constraint?: unknown } | undefined;
+        expect({ code: error?.code, constraint: error?.constraint }).toEqual({ code: UNIQUE_VIOLATION, constraint: "oidc_links_one_per_provider" });
+      } catch (error) {
+        await holding.query("ROLLBACK");
+        throw error;
+      }
+      expect(await usedAt(two)).toBeNull();
+      // Another identity's link of an account is still refused by the account's key.
+      const stranger = await addIdentity(owner);
+      const strangerSession = await sessionOf(stranger);
+      const strangerState = tokenHash();
+      await openLink(app, stranger, strangerSession, { state: strangerState });
+      await expectError(link(app, stranger, { state: strangerState, session: strangerSession, subject: raced }), UNIQUE_VIOLATION, /oidc_links_account_key/);
     });
 
     it("never changes the time a request was used once it is set, nor clears it, for every role", async () => {

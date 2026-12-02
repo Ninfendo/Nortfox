@@ -24,10 +24,14 @@
 //   A link asks the scopes that give its label (2g's need 1): Google
 //   "openid email", Microsoft "openid profile email", Apple "openid email",
 //   and a provider of the install's own "openid email profile". The label is
-//   the ID token's email claim, or else its preferred_username, or else its
-//   subject: the first that is a text of 1 to 320 characters with no control
-//   or direction character, which the database takes. A subject outside
-//   printable ASCII or over 255 characters is no account NortFox knows.
+//   the ID token's email claim, or else its preferred_username; when the
+//   token holds neither, the same two claims of the provider's UserInfo,
+//   since in the code flow a provider may give them from UserInfo alone
+//   (OIDC Core 5.4); or else the subject. A claim counts only as a text of 1
+//   to 320 characters with no control or direction character, which the
+//   database takes. A UserInfo that fails gives no label, and the link goes
+//   on. A subject outside printable ASCII or over 255 characters is no
+//   account NortFox knows.
 // - A link asks the person to pick the account, prompt=select_account
 //   (2g's need 2), at Google and Microsoft, which honour it, and at a
 //   provider of the install's own whose discovery document lists
@@ -80,6 +84,7 @@ import {
   buildAuthorizationUrl,
   customFetch,
   discovery,
+  fetchUserInfo,
   type ClientAuth,
   type Configuration,
   type CustomFetch,
@@ -371,9 +376,11 @@ export class OidcProviders {
    * The account of what the browser brought back: the code exchanged at the
    * provider's token endpoint, with the request's verifier, and its ID token
    * checked, with the request's state and nonce. Undefined when the provider
-   * or a check refuses it, or when its account is none NortFox can know.
+   * or a check refuses it, or when its account is none NortFox can know. A
+   * link's label comes from the ID token, or from UserInfo when the token
+   * holds none (userInfoLabel).
    */
-  async exchange(id: string, redirectUri: string, callback: OidcCallback, checks: OidcChecks): Promise<OidcAccount | undefined> {
+  async exchange(id: string, purpose: OidcPurpose, redirectUri: string, callback: OidcCallback, checks: OidcChecks): Promise<OidcAccount | undefined> {
     const entry = this.#entry(id);
     const config = await this.#config(id, entry);
     const url = new URL(redirectUri);
@@ -383,6 +390,8 @@ export class OidcProviders {
         url.searchParams.set(name, value);
       }
     }
+    let claims: Readonly<Record<string, unknown>>;
+    let accessToken: string;
     try {
       const tokens = await authorizationCodeGrant(config, url, {
         pkceCodeVerifier: checks.codeVerifier,
@@ -391,18 +400,50 @@ export class OidcProviders {
         idTokenExpected: true,
       });
       // idTokenExpected: the answer holds an ID token, checked, whose claims these are.
-      return accountOf(entry, { ...tokens.claims() });
+      claims = { ...tokens.claims() };
+      accessToken = tokens.access_token;
     } catch (error) {
       if (refusedByProvider(error)) {
         return undefined;
       }
       throw new OidcProviderError(id, "token", kindOf(error));
     }
+    const account = accountOf(entry, claims);
+    if (account === undefined) {
+      return undefined;
+    }
+    // A sign-in asks only the scope openid, and needs no label.
+    const label = labelIn(claims) ?? (purpose === "link" ? await userInfoLabel(config, accessToken, account.subject) : undefined);
+    return { ...account, accountLabel: label ?? account.subject };
   }
 }
 
+/**
+ * A link's label from the provider's UserInfo endpoint, for an ID token that
+ * holds no label: in the code flow a provider may give the email and profile
+ * scopes' claims from UserInfo alone (OIDC Core 5.4), as oidc-provider does
+ * by default. UserInfo is asked with the token answer's access token, and
+ * its answer is taken only when its sub is the ID token's (OIDC Core 5.3.4,
+ * which openid-client checks). Its email claim, or else its
+ * preferred_username, is the label. A UserInfo that fails, or that gives
+ * neither, gives none: the link goes on, with the subject as its label.
+ */
+async function userInfoLabel(config: Configuration, accessToken: string, subject: string): Promise<string | undefined> {
+  try {
+    return labelIn(await fetchUserInfo(config, accessToken, subject));
+  } catch {
+    // No label: the link goes on with the subject.
+    return undefined;
+  }
+}
+
+/** The label that claims give: the email claim, or else preferred_username, each only as a label the database takes. */
+function labelIn(claims: Readonly<Record<string, unknown>>): string | undefined {
+  return labelOf(claims["email"]) ?? labelOf(claims["preferred_username"]);
+}
+
 /** The account of an ID token's claims, or undefined for one NortFox cannot know: a subject outside its form, or a Microsoft tenant off the entry's list. */
-function accountOf(entry: OidcProviderEntry, claims: Readonly<Record<string, unknown>>): OidcAccount | undefined {
+function accountOf(entry: OidcProviderEntry, claims: Readonly<Record<string, unknown>>): Omit<OidcAccount, "accountLabel"> | undefined {
   // openid-client takes only an ID token whose sub is a text.
   const subject = String(claims["sub"]);
   if (!SUBJECT.test(subject)) {
@@ -417,5 +458,5 @@ function accountOf(entry: OidcProviderEntry, claims: Readonly<Record<string, unk
     }
     tid = claimed;
   }
-  return { subject, tid, accountLabel: labelOf(claims["email"]) ?? labelOf(claims["preferred_username"]) ?? subject };
+  return { subject, tid };
 }

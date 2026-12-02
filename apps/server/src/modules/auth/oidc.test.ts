@@ -49,7 +49,7 @@ describe("the install's OIDC providers", () => {
     await expect(providers.authorizationUrl("nowhere", "login", { redirectUri: "https://nortfox.example/x", state: "s", nonce: "n", codeChallenge: "c" })).rejects.toThrow(
       "The OIDC provider nowhere is not set up.",
     );
-    await expect(providers.exchange("nowhere", "https://nortfox.example/x", { state: "s" }, { state: "s", nonce: "n", codeVerifier: "v" })).rejects.toThrow(
+    await expect(providers.exchange("nowhere", "login", "https://nortfox.example/x", { state: "s" }, { state: "s", nonce: "n", codeVerifier: "v" })).rejects.toThrow(
       "The OIDC provider nowhere is not set up.",
     );
   });
@@ -131,7 +131,7 @@ describe("the client's authentication at a provider's token endpoint", () => {
     const provider = providerListing("https://login.example", methods);
     const providers = new OidcProviders(ENTRIES.filter((entry) => entry.kind === "oidc"), { fetch: provider.fetch });
     const back = { code: "a-code-of-the-provider", state: "a-state" };
-    expect(await providers.exchange("login-example", "https://nortfox.example/v1/auth/oidc/login-example/callback", back, { state: "a-state", nonce: "a-nonce", codeVerifier: "v".repeat(43) })).toBeUndefined();
+    expect(await providers.exchange("login-example", "login", "https://nortfox.example/v1/auth/oidc/login-example/callback", back, { state: "a-state", nonce: "a-nonce", codeVerifier: "v".repeat(43) })).toBeUndefined();
     expect(provider.requests).toEqual([expected]);
   });
 
@@ -139,7 +139,7 @@ describe("the client's authentication at a provider's token endpoint", () => {
     const provider = providerListing("https://accounts.google.com", ["client_secret_post", "client_secret_basic"]);
     const providers = new OidcProviders(ENTRIES.filter((entry) => entry.kind === "google"), { fetch: provider.fetch });
     const back = { code: "a-code-of-the-provider", state: "a-state" };
-    expect(await providers.exchange("google", "https://nortfox.example/v1/auth/oidc/google/callback", back, { state: "a-state", nonce: "a-nonce", codeVerifier: "v".repeat(43) })).toBeUndefined();
+    expect(await providers.exchange("google", "login", "https://nortfox.example/v1/auth/oidc/google/callback", back, { state: "a-state", nonce: "a-nonce", codeVerifier: "v".repeat(43) })).toBeUndefined();
     expect(provider.requests).toEqual([{ basic: null, clientSecret: "made-up-google-secret" }]);
   });
 
@@ -151,7 +151,7 @@ describe("the client's authentication at a provider's token endpoint", () => {
     const provider = providerListing("https://login.example", ["client_secret_basic"], () => Response.json({ error: "invalid_client" }, { status: 401, headers: { "www-authenticate": challenge } }));
     const providers = new OidcProviders(ENTRIES.filter((entry) => entry.kind === "oidc"), { fetch: provider.fetch });
     const back = { code: "a-code-of-the-provider", state: "a-state" };
-    await expect(providers.exchange("login-example", "https://nortfox.example/v1/auth/oidc/login-example/callback", back, { state: "a-state", nonce: "a-nonce", codeVerifier: "v".repeat(43) })).rejects.toThrow(
+    await expect(providers.exchange("login-example", "login", "https://nortfox.example/v1/auth/oidc/login-example/callback", back, { state: "a-state", nonce: "a-nonce", codeVerifier: "v".repeat(43) })).rejects.toThrow(
       `The OIDC provider login-example failed at its token: ${kind}.`,
     );
   });

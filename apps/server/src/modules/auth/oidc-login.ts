@@ -175,7 +175,7 @@ export const completeOidcLoginHandler = handleNone(completeOidcLogin, async (cal
   if (used === undefined) {
     return refused(SIGN_IN_FAILED);
   }
-  const account = await services.oidc.exchange(provider, redirectUriOf(services.publicOrigin, provider, "login"), query, {
+  const account = await services.oidc.exchange(provider, "login", redirectUriOf(services.publicOrigin, provider, "login"), query, {
     state: query.state,
     nonce: used.nonce,
     codeVerifier: openForRequest(services.installKey, stateHash, "verifier", used.code_verifier),

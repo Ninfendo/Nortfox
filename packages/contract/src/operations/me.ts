@@ -157,7 +157,7 @@ export const OidcLink = z
     accountLabel: personal(
       z.string().meta({
         description:
-          "The linked account as the person knows it: the ID token's e-mail address when the link was made, or else its preferred_username, or else its subject. It never finds an account.",
+          "The linked account as the person knows it, when the link was made: the e-mail address, or else the preferred_username, of the ID token, or else of the provider's UserInfo; or else the subject. It never finds an account.",
       }),
     ),
     linkedAt: z.iso.datetime().meta({ description: "When the account was linked." }),
@@ -700,7 +700,9 @@ export type BankIdOrder = z.infer<typeof BankIdOrder>;
 
 /** What a hint code and fresh QR data say while an order waits. */
 const HINT_CODE = z.string().optional().meta({
-  description: "BankID's hint code, which tells the screen what to show: such as outstandingTransaction or userSign while it waits, or userCancel or expiredTransaction once it failed.",
+  description:
+    "BankID's hint code, which tells the screen what to show: such as outstandingTransaction or userSign while the order waits, " +
+    "or userCancel or expiredTransaction in the answer of the collect that found the order failed at BankID. A later collect of a failed order gives none.",
 });
 const FRESH_QR_DATA = secret(z.string().meta({ description: "While the order is pending: the data of BankID's animated QR code now." })).optional();
 
@@ -789,8 +791,10 @@ export const collectBankIdVerification = defineOperation({
   tags: ["me"],
   summary: "Collect a BankID verification",
   description:
-    "Gives where the signed-in person's BankID verification stands: pending, with fresh QR data and BankID's hint code; failed, with the hint code; or complete, once the person's own personnummer signed. " +
-    "A signature by another personnummer fails the order. An order that is unknown, used, past its 10 minutes or another person's gets 422 verification-failed. " +
+    "Gives where the signed-in person's BankID verification stands: pending, with fresh QR data and BankID's hint code; " +
+    "failed, with BankID's hint code in the answer of the collect that found the failure, and alone in a later collect of the failed order, since BankID gives the hint code once; " +
+    "or complete, once the person's own personnummer signed. " +
+    "A signature by another personnummer fails the order, with no hint code. An order that is unknown, used, past its 10 minutes or another person's gets 422 verification-failed. " +
     "With no BankID provider set up for the install, it gets 422 bankid-not-configured. " +
     SESSION_ONLY,
   params: z.strictObject({ orderId: z.string().regex(BANKID_ORDER_ID).meta({ description: "The order's id, which startBankIdVerification gave." }) }),
@@ -850,8 +854,8 @@ export const linkOidc = defineOperation({
     "Links the provider's account to the signed-in person's NortFox ID, with the code and the state that the provider gave the web app's page, and the password as the verification: a new way to sign in needs the password. " +
     "The state must be of a link that startOidcLink started for this provider, in this session, within its 10 minutes, and not used: any other gets 422 oidc-link-failed, and so does a code that the provider refuses. " +
     "A wrong password gets 422 verification-failed, and uses nothing: the right password then links with the same code and state. " +
-    "An account that another NortFox ID has linked gets 422 oidc-account-taken, and a second account of the provider 422 oidc-provider-linked. " +
-    "The link keeps the account's e-mail address, or else its username, or else its subject, as its label, which never finds an account. " +
+    "An account that another NortFox ID has linked gets 422 oidc-account-taken. A link of a provider that the person has an account of linked already, the same account too, gets 422 oidc-provider-linked. " +
+    "The link keeps the account's e-mail address, or else its username, from the ID token or else from the provider's UserInfo, or else its subject, as its label, which never finds an account. " +
     SESSION_ONLY,
   params: PROVIDER_PATH,
   body: LinkOidcBody,

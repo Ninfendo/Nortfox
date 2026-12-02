@@ -175,7 +175,7 @@ export interface BankIdLoginStatus {
    */
   readonly status: "pending" | "failed" | "password-step" | "complete";
   /**
-   * BankID's hint code, which tells the screen what to show: such as outstandingTransaction or userSign while it waits, or userCancel or expiredTransaction once it failed.
+   * BankID's hint code, which tells the screen what to show: such as outstandingTransaction or userSign while the order waits, or userCancel or expiredTransaction in the answer of the collect that found the order failed at BankID. A later collect of a failed order gives none.
    */
   readonly hintCode?: string;
   /**
@@ -211,7 +211,7 @@ export interface BankIdVerificationStatus {
    */
   readonly status: "pending" | "failed" | "complete";
   /**
-   * BankID's hint code, which tells the screen what to show: such as outstandingTransaction or userSign while it waits, or userCancel or expiredTransaction once it failed.
+   * BankID's hint code, which tells the screen what to show: such as outstandingTransaction or userSign while the order waits, or userCancel or expiredTransaction in the answer of the collect that found the order failed at BankID. A later collect of a failed order gives none.
    */
   readonly hintCode?: string;
   /**
@@ -624,7 +624,7 @@ export interface OidcLink {
    */
   readonly kind: "google" | "microsoft" | "apple" | "oidc";
   /**
-   * The linked account as the person knows it: the ID token's e-mail address when the link was made, or else its preferred_username, or else its subject. It never finds an account.
+   * The linked account as the person knows it, when the link was made: the e-mail address, or else the preferred_username, of the ID token, or else of the provider's UserInfo; or else the subject. It never finds an account.
    */
   readonly accountLabel: string;
   /**
@@ -1158,7 +1158,7 @@ export interface Operations {
   /**
    * Collect a BankID sign-in
    *
-   * Gives where a BankID sign-in stands, in the browser that started it: pending, with fresh QR data and BankID's hint code; failed, with the hint code; or complete, with the session cookie, for the active identity that holds the personnummer that signed, with no second step. At the identity's first BankID login it gives the password step, and confirmBankIdLogin follows. A personnummer that no identity has gets 422 bankid-unknown-person. An order that is unknown, used, past its 10 minutes or another browser's gets 422 sign-in-failed. With no BankID provider set up for the install, it gets 422 bankid-not-configured.
+   * Gives where a BankID sign-in stands, in the browser that started it: pending, with fresh QR data and BankID's hint code; failed, with BankID's hint code in the answer of the collect that found the failure, and alone in a later collect of the failed order, since BankID gives the hint code once; or complete, with the session cookie, for the active identity that holds the personnummer that signed, with no second step. At the identity's first BankID login it gives the password step, and confirmBankIdLogin follows. A personnummer that no identity has gets 422 bankid-unknown-person. An order that is unknown, used, past its 10 minutes or another browser's gets 422 sign-in-failed. With no BankID provider set up for the install, it gets 422 bankid-not-configured.
    *
    * `POST /v1/auth/bankid/{orderId}/collect`
    *
@@ -1915,7 +1915,7 @@ export interface Operations {
   /**
    * Link an OIDC account
    *
-   * Links the provider's account to the signed-in person's NortFox ID, with the code and the state that the provider gave the web app's page, and the password as the verification: a new way to sign in needs the password. The state must be of a link that startOidcLink started for this provider, in this session, within its 10 minutes, and not used: any other gets 422 oidc-link-failed, and so does a code that the provider refuses. A wrong password gets 422 verification-failed, and uses nothing: the right password then links with the same code and state. An account that another NortFox ID has linked gets 422 oidc-account-taken, and a second account of the provider 422 oidc-provider-linked. The link keeps the account's e-mail address, or else its username, or else its subject, as its label, which never finds an account. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.
+   * Links the provider's account to the signed-in person's NortFox ID, with the code and the state that the provider gave the web app's page, and the password as the verification: a new way to sign in needs the password. The state must be of a link that startOidcLink started for this provider, in this session, within its 10 minutes, and not used: any other gets 422 oidc-link-failed, and so does a code that the provider refuses. A wrong password gets 422 verification-failed, and uses nothing: the right password then links with the same code and state. An account that another NortFox ID has linked gets 422 oidc-account-taken. A link of a provider that the person has an account of linked already, the same account too, gets 422 oidc-provider-linked. The link keeps the account's e-mail address, or else its username, from the ID token or else from the provider's UserInfo, or else its subject, as its label, which never finds an account. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.
    *
    * `POST /v1/me/oidc/{provider}`
    *
@@ -2191,7 +2191,7 @@ export interface Operations {
   /**
    * Collect a BankID verification
    *
-   * Gives where the signed-in person's BankID verification stands: pending, with fresh QR data and BankID's hint code; failed, with the hint code; or complete, once the person's own personnummer signed. A signature by another personnummer fails the order. An order that is unknown, used, past its 10 minutes or another person's gets 422 verification-failed. With no BankID provider set up for the install, it gets 422 bankid-not-configured. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.
+   * Gives where the signed-in person's BankID verification stands: pending, with fresh QR data and BankID's hint code; failed, with BankID's hint code in the answer of the collect that found the failure, and alone in a later collect of the failed order, since BankID gives the hint code once; or complete, once the person's own personnummer signed. A signature by another personnummer fails the order, with no hint code. An order that is unknown, used, past its 10 minutes or another person's gets 422 verification-failed. With no BankID provider set up for the install, it gets 422 bankid-not-configured. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.
    *
    * `POST /v1/me/verifications/bankid/{orderId}/collect`
    *
