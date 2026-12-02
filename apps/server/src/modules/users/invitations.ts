@@ -1,9 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The invitations a system administrator sends (issue 12, "Users in a
-// company" 1 and 2; The login identity 12), each by mail, inside the
-// request, before it commits: a mail that the mail server refuses throws, so
-// nothing changes, and the request answers 500.
+// company" 1 and 2; The login identity 12), each by mail. inviteUser sends
+// it inside the request, before it commits: a mail that the mail server
+// refuses throws, so nothing changes, and the request answers 500.
+// resendInvitation and disconnectUserIdentity lock the member's row, so they
+// send it after the commit, put aside beside the work after the answer
+// (issue 60): no other write of the member waits for the mail, and so none
+// holds a connection of the pool while it waits. The mail is the same, made
+// in the transaction. One that the mail server refuses is reported, and the
+// change stays: its link reaches no one, and a new resendInvitation sends
+// another.
 //
 // - inviteUser, "Lägg till användare": an invited member with the name, and
 //   an invitation to the address. An address that a member of the company
@@ -41,9 +48,9 @@
 // keys are kept outside every company table.
 
 import { disconnectUserIdentity, inviteUser, localPartInAscii, resendInvitation } from "@nortfox/contract";
-import { handleData, ok, refused, type RuleRefusal } from "../../api/operation.ts";
+import { handleData, ok, refused, type DataCall, type RuleRefusal } from "../../api/operation.ts";
 import type { Queryable } from "../../db/database.ts";
-import { MAIL_NOT_CONFIGURED, type InstallMail } from "../../mail/mailer.ts";
+import { MAIL_NOT_CONFIGURED, type InstallMail, type MailMessage } from "../../mail/mailer.ts";
 import { invitationLink, invitationMail } from "../../mail/texts.ts";
 import { INVITATIONS_TURN, addInvitation, addInvitedMember, addressInCompany, resentTo, takeInvitationsTurn, type InvitationTo } from "../memberships/invitations.ts";
 import { ADMINISTRATORS_TURN, disconnectMember, hasOtherAdministrator, heldMemberNow, holdMember, invitedAgain, lastAdministrator, takesAdministrator } from "../memberships/members.ts";
@@ -74,12 +81,23 @@ const WORK_EMAIL_NOT_MAILABLE: RuleRefusal = {
   pointer: "/memberId",
 };
 
-/** Invites a held invited member of the company to `to` at `at`, and sends the invitation's mail. */
-async function sendInvitation(tx: Queryable, mail: InstallMail, companyId: string, membershipId: string, to: InvitationTo, at: Date): Promise<void> {
+/** Invites a held invited member of the company to `to` at `at`, and gives the invitation's mail. */
+async function addInvitationMail(tx: Queryable, mail: InstallMail, companyId: string, membershipId: string, to: InvitationTo, at: Date): Promise<MailMessage> {
   const link = await addInvitation(tx, companyId, membershipId, to, at);
-  await mail.mailer.send(
-    invitationMail({ to: to.email, name: to.name, companyName: link.companyName, inviterName: link.inviterName, link: invitationLink(mail.publicOrigin, link.token) }),
-  );
+  return invitationMail({ to: to.email, name: to.name, companyName: link.companyName, inviterName: link.inviterName, link: invitationLink(mail.publicOrigin, link.token) });
+}
+
+/**
+ * Invites a held invited member of the call's company to `to` at `at`, and
+ * sends the invitation's mail once the call has committed, put aside, so the
+ * member's row is free while it goes. A call that rolls back sends none.
+ */
+async function inviteAfterCommit(call: DataCall, mail: InstallMail, membershipId: string, to: InvitationTo, at: Date): Promise<void> {
+  const message = await addInvitationMail(call.tx, mail, call.context.company.companyId, membershipId, to, at);
+  call.afterCommit((aside) => {
+    aside(() => mail.mailer.send(message));
+    return Promise.resolve();
+  });
 }
 
 export const inviteUserHandler = handleData(inviteUser, async ({ context, tx, now, services }, { body }) => {
@@ -96,11 +114,12 @@ export const inviteUserHandler = handleData(inviteUser, async ({ context, tx, no
   const { companyId } = context.company;
   const id = await addInvitedMember(tx, companyId);
   const at = now();
-  await sendInvitation(tx, mail, companyId, id, { name: body.name, email }, at);
+  await mail.mailer.send(await addInvitationMail(tx, mail, companyId, id, { name: body.name, email }, at));
   return ok(await heldMemberNow(tx, { id }, at));
 }, { turn: () => INVITATIONS_TURN });
 
-export const resendInvitationHandler = handleData(resendInvitation, async ({ context, tx, now, services }, { params }) => {
+export const resendInvitationHandler = handleData(resendInvitation, async (call, { params }) => {
+  const { tx, now, services } = call;
   const { mail } = services;
   if (mail === undefined) {
     return refused(MAIL_NOT_CONFIGURED);
@@ -113,11 +132,12 @@ export const resendInvitationHandler = handleData(resendInvitation, async ({ con
   if (to === undefined) {
     return refused(NOT_INVITED);
   }
-  await sendInvitation(tx, mail, context.company.companyId, member.id, to, now());
+  await inviteAfterCommit(call, mail, member.id, to, now());
   return ok({});
 });
 
-export const disconnectUserIdentityHandler = handleData(disconnectUserIdentity, async ({ context, tx, now, services }, { params }) => {
+export const disconnectUserIdentityHandler = handleData(disconnectUserIdentity, async (call, { params }) => {
+  const { tx, now, services } = call;
   const { mail } = services;
   if (mail === undefined) {
     return refused(MAIL_NOT_CONFIGURED);
@@ -129,7 +149,7 @@ export const disconnectUserIdentityHandler = handleData(disconnectUserIdentity, 
   if (member.status === "invited") {
     return refused(NO_IDENTITY);
   }
-  // The disconnect sends its mail before its commit, so it takes the administrators' turn alone: its check reads every competing change settled.
+  // The disconnect takes the administrators' turn alone, so its check reads every competing change settled.
   if (takesAdministrator(member, { status: "invited", adminLevel: member.adminLevel }) && !(await hasOtherAdministrator(tx, member, "alone"))) {
     return lastAdministrator(member);
   }
@@ -140,6 +160,6 @@ export const disconnectUserIdentityHandler = handleData(disconnectUserIdentity, 
   }
   await disconnectMember(tx, member);
   const at = now();
-  await sendInvitation(tx, mail, context.company.companyId, member.id, to, at);
+  await inviteAfterCommit(call, mail, member.id, to, at);
   return ok(await heldMemberNow(tx, member, at));
 }, { turn: () => ADMINISTRATORS_TURN.alone });

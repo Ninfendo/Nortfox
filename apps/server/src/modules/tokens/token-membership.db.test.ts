@@ -125,7 +125,8 @@ describe("a token and its membership", () => {
     expect((await calls.disconnectUserIdentity(server, company.session, member.id)).status).toBe(200);
     expect(await refused(token)).toBe(true);
     await expectRevokedBy(id, company.creator.id);
-    // The disconnect invites the same membership again, and the same person accepts it.
+    // The disconnect invites the same membership again, by a mail after the answer, and the same person accepts it.
+    await server.app.afterAnswer.idle();
     const again = await joinWith(server, member.person, server.mail.invitationTokenTo(member.person.email));
     expect(again).toBe(member.id);
     expect(await refused(token)).toBe(true);
@@ -202,6 +203,7 @@ describe("a token and its membership", () => {
     expect((await calls.disconnectUserIdentity(server, company.session, disconnected.id)).status).toBe(200);
     expect(await mcpRefused(disconnectedLogin.tokens.access_token)).toBe(true);
     await expectConsentRevokedBy(disconnectedLogin.clientId, company.creator.id);
+    await server.app.afterAnswer.idle();
     expect(await joinWith(server, disconnected.person, server.mail.invitationTokenTo(disconnected.person.email))).toBe(disconnected.id);
     expect(await mcpRefused(disconnectedLogin.tokens.access_token)).toBe(true);
     expect((await refresh(server, disconnectedLogin.clientId, disconnectedLogin.tokens.refresh_token ?? "")).status).toBe(400);

@@ -196,6 +196,7 @@ describe("leaving a company", () => {
       await held.gate.reached;
       // The disconnect and the next person's acceptance commit meanwhile: the row is active again, with the next person.
       expect((await calls.disconnectUserIdentity(server, company.session, member.id)).status).toBe(200);
+      await server.app.afterAnswer.idle();
       const token = server.mail.invitationTokenTo("hugo.arbete@example.com");
       const accepted = await jsonOf<{ user: { id: string } }>(await calls.acceptInvitation(server, token, { newIdentity: { name: "Hugo Ny", password: "hugos-lösenord!" } }));
       const history = await historyOf(member.id);

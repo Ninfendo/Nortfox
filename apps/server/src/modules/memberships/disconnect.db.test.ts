@@ -9,7 +9,9 @@
 // invited, with no person (the transitions of the memberships' rules), and
 // keeps its admin level and programs, which the identity that accepts the
 // new invitation gets: a new identity or an existing one. The old person's
-// work contacts are erased, and the new invitation goes to the work e-mail.
+// work contacts are erased, and the new invitation goes to the work e-mail,
+// after the commit: no other write of the member waits for the mail, and a
+// burst of them keeps no other company's request waiting (issue 60).
 // A change of their own membership that the old person sent before the
 // disconnect, and that runs on after the next person has accepted, reaches
 // nothing of the next person's.
@@ -36,7 +38,9 @@ import {
   writeAs,
   type SignInApp,
 } from "../../../test/sign-in.ts";
+import { MAIL_ORIGIN } from "../../../test/mail.ts";
 import { apiCompany, calls, joinWith, newMember, sessionIn, type ApiCompany, type TestMember } from "../../../test/users.ts";
+import { invitationLink, invitationMail } from "../../mail/texts.ts";
 
 /** The connections of the test server's pool. */
 const POOL_SIZE = 4;
@@ -105,8 +109,9 @@ describe("disconnecting a member's identity", () => {
     expect(await jsonOf<ProblemBody>(await chooseCompany(server, fresh.session, company.id), 422)).toMatchObject({ code: "company-not-available" });
     const listed = await jsonOf<{ items: unknown[] }>(await getAs(server, fresh.session, "/v1/companies"));
     expect(listed.items).toEqual([]);
-    // The old person's work contacts are erased, and the new invitation went to the work e-mail.
+    // The old person's work contacts are erased, and the new invitation went to the work e-mail, after the answer.
     expect((await superuser.query("SELECT 1 FROM access.membership_contacts WHERE membership_id = $1", [member.id])).rows).toEqual([]);
+    await server.app.afterAnswer.idle();
     expect(server.mail.lastTo("bo.arbete@example.com").subject).toBe("Inbjudan till Testbolaget Alfa AB i NortFox");
     const shown = await jsonOf<{ name: string; email: string }>(await calls.getInvitation(server, server.mail.invitationTokenTo("bo.arbete@example.com")));
     expect(shown).toMatchObject({ name: "Alva Berg", email: "bo.arbete@example.com" });
@@ -130,6 +135,7 @@ describe("disconnecting a member's identity", () => {
     const stored = await superuser.query<{ email: string }>("SELECT work_email AS email FROM access.membership_contacts WHERE membership_id = $1", [member.id]);
     expect(stored.rows).toEqual([{ email: composed }]);
     expect((await calls.disconnectUserIdentity(server, company.session, member.id)).status).toBe(200);
+    await server.app.afterAnswer.idle();
     expect(server.mail.to(decomposed)).toEqual([]);
     const token = server.mail.invitationTokenTo(composed);
     const invited = await superuser.query<{ email: string }>("SELECT email FROM access.invitations WHERE membership_id = $1 ORDER BY created_at DESC LIMIT 1", [member.id]);
@@ -147,6 +153,7 @@ describe("disconnecting a member's identity", () => {
   it("a new identity accepts the new invitation, and gets the member's rights", async () => {
     const { member, session } = await aMember("cilla.arbete@example.com");
     expect((await calls.disconnectUserIdentity(server, company.session, member.id)).status).toBe(200);
+    await server.app.afterAnswer.idle();
     const token = server.mail.invitationTokenTo("cilla.arbete@example.com");
     const accepted = await jsonOf<{ user: { id: string; email: string }; membership: { id: string; adminLevel: string; programs: { program: string }[]; workEmail: string } }>(
       await calls.acceptInvitation(server, token, { newIdentity: { name: "Cilla Ny", password: "cillas-lösenord" } }),
@@ -162,6 +169,7 @@ describe("disconnecting a member's identity", () => {
   it("an existing identity accepts the new invitation", async () => {
     const { member, session } = await aMember("dan.arbete@example.com");
     expect((await calls.disconnectUserIdentity(server, company.session, member.id)).status).toBe(200);
+    await server.app.afterAnswer.idle();
     const next = await addSignInIdentity(owner);
     expect(await joinWith(server, next, server.mail.invitationTokenTo("dan.arbete@example.com"))).toBe(member.id);
     expect(await rowOf(member.id)).toEqual({ status: "active", user_id: next.id, live_user_id: next.id, admin_level: "admin" });
@@ -180,6 +188,7 @@ describe("disconnecting a member's identity", () => {
       const changing = writeAs(racer, session, "PATCH", `/v1/me/companies/${company.id}`, { workPhone: "070-174 06 17", idleTimeout: 15 });
       await held.gate.reached;
       expect((await calls.disconnectUserIdentity(server, company.session, member.id)).status).toBe(200);
+      await server.app.afterAnswer.idle();
       const token = server.mail.invitationTokenTo("gun.arbete@example.com");
       const accepted = await jsonOf<{ user: { id: string } }>(await calls.acceptInvitation(server, token, { newIdentity: { name: "Gun Ny", password: "guns-lösenord!" } }));
       held.gate.open();
@@ -206,24 +215,26 @@ describe("disconnecting a member's identity", () => {
     return { beta, admin };
   }
 
-  it("a disconnect that sends its mail while the other system administrator leaves keeps the company's administrator, and the leave is refused", async () => {
+  it("a disconnect while the other system administrator leaves keeps the company's administrator, and the leave is refused", async () => {
     const { beta, admin } = await twoAdministrators();
     const leaving = await sessionIn(server, beta.creator, beta.id);
-    // The owner disconnects the admin, and waits for a slow mail server before the commit.
-    const held = server.mail.holdNext();
-    const disconnecting = calls.disconnectUserIdentity(server, beta.session, admin.id);
-    await held.reached;
+    // The owner disconnects the admin, and waits before the commit.
+    const holding = holdingWrites(pool.database, () => true, "commit");
+    const own = signInApp(holding.database, { clock: server.clock });
+    const disconnecting = calls.disconnectUserIdentity(own, beta.session, admin.id);
+    await holding.gate.reached;
     // The owner leaves from another session meanwhile, which would leave the company with no system administrator.
-    const leave = calls.leaveCompany(server, leaving, beta.id);
+    const leave = calls.leaveCompany(own, leaving, beta.id);
     const early = await answeredWithin(leave, 500);
-    held.open();
+    holding.gate.open();
     expect(early).toBe("no answer");
     expect((await disconnecting).status).toBe(200);
     expect(await jsonOf<ProblemBody>(await leave, 422)).toMatchObject({ code: "last-system-administrator" });
     expect(await rowOf(beta.membership)).toMatchObject({ status: "active", admin_level: "owner" });
     expect(await rowOf(admin.id)).toMatchObject({ status: "invited", user_id: null, admin_level: "admin" });
-    // The mail that went out holds a link that works.
-    expect((await calls.getInvitation(server, server.mail.invitationTokenTo(admin.person.email))).status).toBe(200);
+    // The mail went out after the commit, with a link that works.
+    await own.app.afterAnswer.idle();
+    expect((await calls.getInvitation(server, own.mail.invitationTokenTo(admin.person.email))).status).toBe(200);
   });
 
   it("a disconnect that comes while the other system administrator's demotion of the disconnecting one commits is refused, and sends no mail", async () => {
@@ -241,31 +252,70 @@ describe("disconnecting a member's identity", () => {
     expect(early).toBe("waited");
     expect((await demotion).status).toBe(200);
     expect(await jsonOf<ProblemBody>(await disconnecting, 422)).toMatchObject({ code: "last-system-administrator" });
+    await server.app.afterAnswer.idle();
     expect(server.mail.messages).toHaveLength(mails);
     expect(await rowOf(admin.id)).toMatchObject({ status: "active", user_id: admin.person.id, admin_level: "admin" });
   });
 
-  it("lets another company's requests through while the changes of the company's administrators wait for a disconnect that sends its mail, however many they are", async () => {
+  it("lets another company's requests through while the changes of the company's administrators wait for a disconnect, however many they are", async () => {
     const { beta, admin } = await twoAdministrators();
     const other = await newMember(server, { app, owner }, beta);
     expect((await calls.updateUser(server, beta.session, other.id, { adminLevel: "admin" })).status).toBe(200);
-    // The owner disconnects the admin, which takes the administrators' turn alone, and waits for a slow mail server before the commit.
-    const held = server.mail.holdNext();
-    const disconnecting = calls.disconnectUserIdentity(server, beta.session, admin.id);
-    await held.reached;
+    // The owner disconnects the admin, which takes the administrators' turn alone, and waits before its commit.
+    const holding = holdingWrites(pool.database, () => true, "commit");
+    const own = signInApp(holding.database, { clock: server.clock });
+    const disconnecting = calls.disconnectUserIdentity(own, beta.session, admin.id);
+    await holding.gate.reached;
     // As many demotions of the other admin as the pool has connections wait for the turn.
-    const burst = Array.from({ length: POOL_SIZE }, () => calls.updateUser(server, beta.session, other.id, { adminLevel: null }));
+    const burst = Array.from({ length: POOL_SIZE }, () => calls.updateUser(own, beta.session, other.id, { adminLevel: null }));
     let read: Response | "no answer";
     try {
       await delay(500);
-      read = await answeredWithin(getAs(server, company.session, "/v1/company"), 5_000);
+      read = await answeredWithin(getAs(own, company.session, "/v1/company"), 5_000);
     } finally {
-      held.open();
+      holding.gate.open();
     }
     expect(read === "no answer" ? read : read.status).toBe(200);
     expect((await disconnecting).status).toBe(200);
     expect((await Promise.all(burst)).map((answer) => answer.status)).toEqual(Array.from({ length: POOL_SIZE }, () => 200));
     expect(await rowOf(other.id)).toMatchObject({ status: "active", admin_level: null });
+  });
+
+  it("holds the member's row only until its commit, so the member's other writes go on while its mail waits, and a burst of them keeps no other company's request waiting", async () => {
+    const other = await apiCompany(server, { app, owner }, "Testbolaget Gamma AB");
+    const { member, session } = await aMember("hugo.arbete@example.com");
+    // The disconnect waits for a slow mail server.
+    const held = server.mail.holdNext();
+    const disconnecting = calls.disconnectUserIdentity(server, company.session, member.id);
+    await held.reached;
+    const burst: Promise<Response>[] = [];
+    let changed: Response | "waited";
+    let read: Response | "no answer";
+    try {
+      // A write that locks the member's row meanwhile.
+      changed = await answeredWithoutWaiting(superuser, calls.updateUser(server, company.session, member.id, { idleTimeout: 60 }));
+      // As many writes of the member as the pool has connections.
+      burst.push(...Array.from({ length: POOL_SIZE }, () => calls.assignProgram(server, company.session, member.id, "read")));
+      await delay(500);
+      read = await answeredWithin(getAs(server, other.session, "/v1/company"), 5_000);
+    } finally {
+      held.open();
+    }
+    expect(changed === "waited" ? changed : changed.status).toBe(200);
+    expect(read === "no answer" ? read : read.status).toBe(200);
+    // The disconnect's answer is as before: the member, invited again.
+    expect(await jsonOf(await disconnecting)).toMatchObject({ id: member.id, name: "Alva Berg", status: "invited", adminLevel: "admin" });
+    expect((await Promise.all(burst)).map((answer) => answer.status)).toEqual(Array.from({ length: POOL_SIZE }, () => 200));
+    expect(await rowOf(member.id)).toEqual({ status: "invited", user_id: null, live_user_id: null, admin_level: "admin" });
+    expect((await getAs(server, session, "/v1/company")).status).toBe(401);
+    // The mail went once, after the answer, with a link that works.
+    await server.app.afterAnswer.idle();
+    expect(server.mail.to("hugo.arbete@example.com")).toHaveLength(1);
+    const token = server.mail.invitationTokenTo("hugo.arbete@example.com");
+    expect(server.mail.lastTo("hugo.arbete@example.com")).toEqual(
+      invitationMail({ to: "hugo.arbete@example.com", name: "Alva Berg", companyName: "Testbolaget Alfa AB", inviterName: "Alva Berg", link: invitationLink(MAIL_ORIGIN, token) }),
+    );
+    expect(await jsonOf<{ name: string; email: string }>(await calls.getInvitation(server, token))).toMatchObject({ name: "Alva Berg", email: "hugo.arbete@example.com" });
   });
 
   it("disconnects an inactive member", async () => {

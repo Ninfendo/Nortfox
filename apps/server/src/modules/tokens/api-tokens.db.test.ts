@@ -430,7 +430,8 @@ describe("an API token", () => {
       expect((await disconnecting).status).toBe(200);
       const row = await superuser.query("SELECT revoked_at IS NOT NULL AS revoked, revoked_by FROM access.api_tokens WHERE id = $1", [made.id]);
       expect(row.rows).toEqual([{ revoked: true, revoked_by: alfa.creator.id }]);
-      // The same person accepts the disconnect's invitation of the same membership: the token stays refused.
+      // The same person accepts the disconnect's invitation of the same membership, mailed after the answer: the token stays refused.
+      await server.app.afterAnswer.idle();
       expect(await joinWith(server, member.person, server.mail.invitationTokenTo(member.person.email))).toBe(member.id);
       expect(await jsonOf<ProblemBody>(await asToken(server, made.token, "GET", "/v1/me"), 401)).toMatchObject({ code: "authentication-required" });
     } finally {

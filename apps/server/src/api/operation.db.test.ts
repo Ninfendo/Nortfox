@@ -16,6 +16,7 @@ import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
+  BOOKING_DATE,
   appPool,
   bearer,
   buildTestApp,
@@ -33,8 +34,9 @@ import { failureOf, freshDatabase, inTransaction, type TestDatabase } from "../.
 import { addBooks, addCompany, type Books } from "../../test/ledger.ts";
 import type { Database, Queryable } from "../db/database.ts";
 import { getCompanyHandler } from "../modules/companies/get-company.ts";
+import type { AfterAnswerTask } from "./after-answer.ts";
 import type { PrincipalKind, RequestContext } from "./context.ts";
-import { handleData, handleList, handlePersonList, ok, runOperation, type Answer, type OperationCall, type PageResult } from "./operation.ts";
+import { handleData, handleList, handlePersonList, ok, refused, runOperation, type Answer, type OperationCall, type Outcome, type PageResult } from "./operation.ts";
 
 /** The challenge of an operation that a token may call by its scope: the session cookie's, and the bearer token's beside it. */
 const TOKEN_CHALLENGE = `${CHALLENGES.sessionCookie}, ${CHALLENGES.bearer}`;
@@ -296,6 +298,71 @@ describe("the runner's write path", () => {
   async function contextOf(kind: PrincipalKind): Promise<RequestContext> {
     return { ...(await principalOf(books.company, { kind })), channel: "rest" };
   }
+
+  /** The work that the runner gave the call's queue for after the answer, and what that work did once it ran. */
+  const handed: AfterAnswerTask[] = [];
+  const ran: string[] = [];
+
+  const testAfterCommit = defineOperation({
+    id: "testAfterCommit",
+    method: "post",
+    path: "/v1/test-after-commit",
+    tags: ["test"],
+    summary: "Queue work for after the commit",
+    description: "Books a voucher, queues work for after its commit, and then ends as its body says. Only the tests run it.",
+    body: z.strictObject({ end: z.enum(["commit", "refuse", "throw", "unbalanced"]) }),
+    output: z.strictObject({ end: z.string(), handed: z.number() }),
+    permission: "test:write",
+    scope: "bookkeeping",
+    tool: "Queues work for after its commit. Only the tests run it.",
+    writes: true,
+  });
+
+  const afterCommitWrite = handleData(testAfterCommit, async ({ context: { company }, tx, afterCommit }, { body }) => {
+    afterCommit(() => {
+      ran.push(body.end);
+      return Promise.resolve();
+    });
+    // A voucher whose credit is less than its debit, for "unbalanced": the ledger refuses it at the commit.
+    const credit = body.end === "unbalanced" ? 90n : 100n;
+    await tx.query(
+      `WITH voucher AS (
+         INSERT INTO ledger.vouchers (company_id, fiscal_year_id, series_code, description, transaction_date, reference_type)
+         SELECT $1, id, 'A', 'Efter commit', $2, 'MANUAL' FROM ledger.fiscal_years WHERE $2::date BETWEEN from_date AND to_date
+         RETURNING id
+       )
+       INSERT INTO ledger.voucher_rows (company_id, voucher_id, account_number, debit, credit)
+       SELECT $1, voucher.id, rows.account, rows.debit, rows.credit FROM voucher, (VALUES (6110, 100::bigint, 0::bigint), (1930, 0, $3::bigint)) AS rows (account, debit, credit)`,
+      [company.companyId, BOOKING_DATE, credit],
+    );
+    if (body.end === "refuse") {
+      return refused({ code: "test-refused", detail: "The test refused the write after it queued its work." });
+    }
+    if (body.end === "throw") {
+      throw new Error("The test made the write fail after it queued its work.");
+    }
+    return ok({ end: body.end, handed: handed.length });
+  });
+
+  it("gives a write's work for after its commit to the call's queue once its transaction has committed, and drops it for a refusal, a throw and a failed commit", async () => {
+    const context = await contextOf("user");
+    const deps = runnerDeps(pool.database);
+    const write = (end: string): Promise<Outcome> =>
+      runOperation(afterCommitWrite, { context, input: { query: {}, body: { end } }, idempotency: "none", later: (task) => {
+        handed.push(task);
+      } }, deps);
+    // Nothing went to the queue while the handler ran, before the commit.
+    expect(await write("commit")).toEqual({ ok: true, status: 200, output: { end: "commit", handed: 0 } });
+    expect(handed).toHaveLength(1);
+    expect(await write("refuse")).toMatchObject({ ok: false, refusal: { kind: "rule", refusal: { code: "test-refused" } } });
+    await expect(write("throw")).rejects.toThrow("The test made the write fail after it queued its work.");
+    expect(await write("unbalanced")).toMatchObject({ ok: false, refusal: { kind: "rule", refusal: { code: "unbalanced" } } });
+    expect(handed).toHaveLength(1);
+    for (const task of handed) {
+      await task(() => undefined);
+    }
+    expect(ran).toEqual(["commit"]);
+  });
 
   it("runs a write in one transaction at READ COMMITTED, with the request's company, actor, kind, via and channel", async () => {
     const context = await contextOf("integration");

@@ -27,7 +27,10 @@
 //   the person's own.
 // - data and list: an operation with a permission, in the credential's
 //   company. One transaction in that company, with the clock and the
-//   services, such as the install's mail.
+//   services, such as the install's mail. A write's handler may queue work
+//   for after its commit, such as an invitation's mail: it goes to the queue
+//   for work after the answer once the transaction has committed, and a
+//   transaction that rolls back or fails drops it.
 //
 // The runner's steps, in this order:
 //
@@ -118,7 +121,9 @@
 // A handler of an operation that serves the browser's session may give
 // cookie effects beside its output. The runner passes them on, and only /v1
 // turns them into Set-Cookie headers. Work that a handler queues runs after
-// the answer: the surface gives each call its queue (after-answer.ts).
+// the answer: the surface gives each call its queue (after-answer.ts). A
+// data handler's work for after its commit goes to that queue only once its
+// transaction has committed.
 
 import {
   NONE,
@@ -388,6 +393,13 @@ export interface DataCall {
   readonly now: () => Date;
   /** What the server's own handlers use besides the database, such as the install's mail. */
   readonly services: Services;
+  /**
+   * Queues work for after the answer, once the call's transaction has
+   * committed: a transaction that rolls back or fails drops it. A mail that
+   * tells of what the call wrote goes so, put aside, and the call holds no
+   * row and no connection while it goes.
+   */
+  readonly afterCommit: Later;
 }
 
 /** The page a list's handler reads: at most `limit` items, after the item whose sort key is `after`. */
@@ -396,7 +408,8 @@ export interface PageRequest {
   readonly after?: readonly string[];
 }
 
-export interface ListCall extends DataCall {
+/** What a handler of a list gets besides its input: what a data handler gets but the queue after the commit, as a list writes nothing, and the page. */
+export interface ListCall extends Omit<DataCall, "afterCommit"> {
   readonly page: PageRequest;
 }
 
@@ -912,6 +925,43 @@ function inTurn(turn: Turn | undefined, companyId: string, frame: Frame, deps: R
   };
 }
 
+/**
+ * The queue of a call in the credential's company for work after its commit
+ * (DataCall's afterCommit), and the frame that hands that work on: each
+ * transaction starts with none queued, and gives what its handler queued to
+ * the call's queue for after the answer (`later`) only once it has
+ * committed. A transaction that rolls back drops it, as for a refusal or a
+ * key that another process stored first, and so does one that throws, also
+ * at its COMMIT.
+ */
+function afterCommitQueue(later: Later): { readonly afterCommit: Later; readonly handOn: (frame: Frame) => Frame } {
+  let queued: AfterAnswerTask[] = [];
+  return {
+    afterCommit: (task) => {
+      queued.push(task);
+    },
+    handOn:
+      (frame) =>
+      async <T>(mode: Mode, work: (tx: Queryable, run: Run) => Promise<Ending<T>>, unavailable?: (tx: Queryable) => Promise<Outcome | undefined>) => {
+        queued = [];
+        const transaction = { committed: false };
+        const value = await frame(
+          mode,
+          async (tx, run) => {
+            const ending = await work(tx, run);
+            transaction.committed = ending.commit;
+            return ending;
+          },
+          unavailable,
+        );
+        for (const task of transaction.committed ? queued : []) {
+          later(task);
+        }
+        return value;
+      },
+  };
+}
+
 /** What a keyed write needs besides its work. */
 interface KeyedWrite {
   readonly operation: Operation;
@@ -1261,8 +1311,8 @@ function runPersonList(handler: PersonListHandler, context: RequestContext, inpu
   return runFramed(operation, settingsFrame(settings, listed, deps), undefined, deps);
 }
 
-/** Runs an operation in the credential's company, in one transaction there. */
-function runData(handler: DataHandler | ListHandler, context: CompanyContext, read: ReadCall, deps: RunnerDeps): Promise<Outcome> {
+/** Runs an operation in the credential's company, in one transaction there; a write's work for after its commit goes to `later` once it has committed. */
+function runData(handler: DataHandler | ListHandler, context: CompanyContext, read: ReadCall, later: Later, deps: RunnerDeps): Promise<Outcome> {
   const { operation } = handler;
   const { input, key } = read;
   const settings: TransactionSettings = { company: context.company, ...actorOf(context), channel: context.channel };
@@ -1278,7 +1328,9 @@ function runData(handler: DataHandler | ListHandler, context: CompanyContext, re
     };
     return runFramed(operation, settingsFrame(settings, listed, deps), undefined, deps);
   }
-  const frame = inTurn(handler.turn?.(input), context.company.companyId, settingsFrame(settings, (tx) => handler.run({ context, tx, now: deps.now, services: deps.services }, input), deps), deps);
+  const { afterCommit, handOn } = afterCommitQueue(later);
+  const run = (tx: Queryable): Promise<Answer<unknown>> => handler.run({ context, tx, now: deps.now, services: deps.services, afterCommit }, input);
+  const frame = handOn(inTurn(handler.turn?.(input), context.company.companyId, settingsFrame(settings, run, deps), deps));
   const keyed = key === undefined ? undefined : { actorId: context.personId, input, key, ...keysFor(operation, context.company.companyId) };
   return runFramed(operation, frame, keyed, deps);
 }
@@ -1314,6 +1366,6 @@ export async function runOperation(handler: Handler, call: OperationCall, deps: 
       return runPersonList(handler, personContext(operation, context), read.value.input, deps);
     case "data":
     case "list":
-      return runData(handler, companyContext(operation, context), read.value, deps);
+      return runData(handler, companyContext(operation, context), read.value, later, deps);
   }
 }
