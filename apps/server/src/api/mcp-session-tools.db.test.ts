@@ -4,15 +4,17 @@
 // registry: through /mcp, every operation that serves the browser's session
 // (session "flow"), selectCompany, getInvitation, acceptInvitation, the
 // three of the MCP login's authorization step, a signed-out person's
-// recovery and password reset, and the three of the BankID sign-in among
-// them, keeps its tool,
+// recovery and password reset, the three of the BankID sign-in and the two
+// of the OIDC sign-in among them, keeps its tool,
 // which refuses every call with 403 browser-only before it reads an argument
 // (open point 18). So an MCP client can never approve its own consent. Each
 // tool is called by an MCP client with a real MCP token, with arguments that
 // succeed by REST, from test/operation-arguments.ts, and with the browser's
-// session cookie, and the login cookie of an authorization request or a
-// BankID login order, too, which the fake BankID provider completed:
-// the call changes nothing, and the same arguments then succeed by REST.
+// session cookie, and the login cookie of an authorization request, of a
+// BankID login order, which the fake BankID provider completed, or of an OIDC
+// sign-in, which the test identity provider sent back: the call changes
+// nothing, and the same arguments then succeed by REST, with the operation's
+// success status, a 303 for the OIDC sign-in's start and callback.
 // completeSetup's setup link works only on an install with no identity,
 // where no MCP token can exist: there /mcp refuses its call with 401 before
 // it reads it, and once the setup has made a person, a token's call of the
@@ -20,7 +22,7 @@
 // operation has no arguments, so each later part's session operations are
 // checked here too.
 
-import { REGISTRY, fullPermissions, type Operation, type Program } from "@nortfox/contract";
+import { REGISTRY, fullPermissions, successStatus, type Operation, type Program } from "@nortfox/contract";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { MCP_ERAS, appPool, callTool, mcpClient, postToolCall, type AppPool } from "../../test/api.ts";
@@ -35,6 +37,8 @@ import { authorizeOverHttp, expectNoTokensButIssued, mcpLogin, registerOverHttp,
 import { makeRecoveryCode, resetTokenFor } from "../../test/profile.ts";
 import { apiCompany } from "../../test/users.ts";
 import { collectLogin, freeNumber, startedLogin, turnOnBankId } from "../../test/bankid.ts";
+import { TestIdentityProvider } from "../../test/identity-provider.ts";
+import { oidcLoginOf } from "../../test/oidc.ts";
 import { expectNoTokens } from "../../test/secrets.ts";
 import {
   MINUTE,
@@ -91,7 +95,9 @@ async function signInRows(owner: Client): Promise<string> {
        (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.reset_tokens AS t),
        (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.recovery_codes AS t),
        (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.email_changes AS t),
-       (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.bankid_orders AS t)
+       (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.bankid_orders AS t),
+       (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.oidc_requests AS t),
+       (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.oidc_links AS t)
      )::text AS rows`,
   );
   return found.rows[0]?.rows ?? "";
@@ -105,6 +111,8 @@ describe("the session operations on /mcp", () => {
   let superuser: Client;
   let pool: AppPool;
   let server: SignInApp;
+  /** The test identity provider of the OIDC sign-in's arguments. */
+  let idp: TestIdentityProvider;
   const results: unknown[] = [];
   const people: TestIdentity[] = [];
   /** The MCP token that the calls carry: a client's of a person who owns a company of their own, with every scope, made at the first call that needs it. */
@@ -116,8 +124,9 @@ describe("the session operations on /mcp", () => {
     app = await db.connect("app");
     superuser = await db.admin();
     pool = appPool(db, 4);
+    idp = await TestIdentityProvider.start(TEST_ORIGIN);
     // The database stamps an invitation's time with its own clock, so the server's starts at the same time.
-    server = signInApp(pool.database, { clock: testClock(new Date()) });
+    server = signInApp(pool.database, { clock: testClock(new Date()), options: { oidc: idp.providers() } });
   });
 
   /** The MCP token that the calls carry, made at the first call. */
@@ -141,13 +150,14 @@ describe("the session operations on /mcp", () => {
   }
 
   afterAll(async () => {
+    await idp.close();
     await pool.pool.end();
     await db.close();
   });
 
   /** The company that companyOf made last for each person. */
   const companies = new Map<string, Company>();
-  /** The login cookie of each authorization request and BankID login order that the fixture opened, by the request's or the order's id. */
+  /** The login cookie of each authorization request, BankID login order and OIDC sign-in that the fixture opened, by the request's or the order's id, or the OIDC request's state. */
   const logins = new Map<string, string>();
 
   const fixture: ArgumentsFixture = {
@@ -240,6 +250,13 @@ describe("the session operations on /mcp", () => {
     },
     bankIdSessionOf: () => Promise.reject(new Error("No operation that serves the browser's session takes a session from a BankID login.")),
     bankIdVerificationOf: () => Promise.reject(new Error("No operation that serves the browser's session takes a BankID verification order.")),
+    oidcLogin: async () => {
+      const { login, ...back } = await oidcLoginOf(server, idp, await fixture.person());
+      logins.set(back.state, login);
+      return back;
+    },
+    oidcLinkOf: () => Promise.reject(new Error("No operation that serves the browser's session takes an OIDC link.")),
+    oidcLinkedOf: () => Promise.reject(new Error("No operation that serves the browser's session takes an OIDC link.")),
   };
 
   /** A new person with a free personnummer of the fixture list, with BankID on or not yet. */
@@ -272,6 +289,8 @@ describe("the session operations on /mcp", () => {
       "startBankIdLogin",
       "collectBankIdLogin",
       "confirmBankIdLogin",
+      "startOidcLogin",
+      "completeOidcLogin",
     ]);
     expect(Object.keys(OPERATION_ARGUMENTS).sort()).toEqual(REGISTRY.map((operation) => operation.operationId).sort());
   });
@@ -287,8 +306,8 @@ describe("the session operations on /mcp", () => {
       const actor = operation["x-nortfox"].permission === "signed-in" ? await fixture.person() : undefined;
       const signedIn = actor === undefined ? undefined : await signIn(server, actor);
       const args = await argumentsOf(fixture, actor);
-      // An authorization request's operations, and a BankID login order's, work only with the login cookie of the browser that started it.
-      const bound = args["requestId"] ?? args["orderId"];
+      // An authorization request's operations, a BankID login order's and an OIDC sign-in's callback work only with the login cookie of the browser that started it.
+      const bound = args["requestId"] ?? args["orderId"] ?? args["state"];
       const login = typeof bound === "string" ? logins.get(bound) : undefined;
       const cookie = cookieHeader({ ...(signedIn === undefined ? {} : { session: signedIn.session }), ...(login === undefined ? {} : { login }) });
       // A setup link works only on an install with no identity, where no MCP token can exist yet: /mcp refuses its call with 401 before it reads it.
@@ -306,7 +325,7 @@ describe("the session operations on /mcp", () => {
       // The same arguments succeed by REST.
       const { path, init } = restRequestOf(operation, args);
       const response = await server.send(path, { ...init, headers: { ...(init.headers as Record<string, string>), ...cookie, origin: TEST_ORIGIN } });
-      expect(response.status, await response.clone().text()).toBeLessThan(300);
+      expect(response.status, await response.clone().text()).toBe(successStatus(operation));
       if (emptyInstall) {
         // Once the install has a person, an MCP client's token reaches the tool, which refuses the call and changes nothing.
         const later = await callerToken();

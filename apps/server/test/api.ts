@@ -30,6 +30,7 @@ import { connectionConfig } from "../src/db/connect.ts";
 import { databaseOver, type Database, type Queryable, type Via } from "../src/db/database.ts";
 import { serverHandlers } from "../src/handlers.ts";
 import { resolveActive, type MembershipRow, type ResolvedMembership } from "../src/modules/memberships/resolve.ts";
+import { OidcProviders } from "../src/modules/auth/oidc.ts";
 import { urlOf } from "./cluster.ts";
 import { inTransaction, type TestDatabase } from "./database.ts";
 import { expectNoTokens } from "./secrets.ts";
@@ -251,9 +252,9 @@ export function testHandlers(controls: BookingControls = bookingControls(), vers
   return [...serverHandlers(version), testBookVoucherHandler(controls), testListAccountsHandler];
 }
 
-/** The services of a handler that a test calls directly: the passwords at the tests' small cost, the test install key, no mail, no BankID provider, and the test's public origin. */
+/** The services of a handler that a test calls directly: the passwords at the tests' small cost, the test install key, no mail, no BankID provider, no OIDC provider, and the test's public origin. */
 export function testServices(): Services {
-  return { passwords: testPasswords(), installKey: TEST_INSTALL_KEY, mail: undefined, bankId: undefined, publicOrigin: TEST_PUBLIC_ORIGIN };
+  return { passwords: testPasswords(), installKey: TEST_INSTALL_KEY, mail: undefined, bankId: undefined, oidc: new OidcProviders([]), publicOrigin: TEST_PUBLIC_ORIGIN };
 }
 
 /** The clock of the runner in a test that calls it directly. */

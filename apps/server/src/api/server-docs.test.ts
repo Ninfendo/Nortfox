@@ -56,7 +56,9 @@ describe("docs/api.md's OAuth for MCP clients", () => {
   });
 
   it("names exactly the OAuth endpoints that the route guard pins, each with its method", () => {
-    const pinned = PINNED_V1_ROUTES.filter((route) => route.method !== "OPTIONS" && route.method !== "ALL").map((route) => `${route.method} ${route.path}`);
+    const pinned = PINNED_V1_ROUTES.filter((route) => route.method !== "OPTIONS" && route.method !== "ALL" && route.path.startsWith("/v1/oauth/")).map(
+      (route) => `${route.method} ${route.path}`,
+    );
     const named = names(oauth).filter((name) => /^[A-Z]+ \/v1\//.test(name));
     expect(new Set(named)).toEqual(new Set(pinned));
   });
@@ -72,6 +74,17 @@ describe("docs/api.md's OAuth for MCP clients", () => {
 
   it("gives the access token's expires_in", () => {
     expect(lineStarting(oauth, "A good grant answers")).toContain(`\`expires_in: ${String(LIFETIMES.accessTokenSeconds)}\``);
+  });
+});
+
+describe("docs/api.md's OIDC", () => {
+  it("names exactly the form POSTs of an OIDC provider's answer that the route guard pins, each with its method and its path as the registry writes one", () => {
+    const pinned = PINNED_V1_ROUTES.filter((route) => route.method === "POST" && !route.path.startsWith("/v1/oauth/")).map(
+      (route) => `${route.method} ${route.path.replace(/:([A-Za-z]+)/g, "{$1}")}`,
+    );
+    expect(pinned).toEqual(["POST /v1/auth/oidc/{provider}/callback", "POST /v1/me/oidc/apple/callback"]);
+    const named = names(section("### OIDC")).filter((name) => name.startsWith("POST /v1/"));
+    expect(new Set(named)).toEqual(new Set(pinned));
   });
 });
 

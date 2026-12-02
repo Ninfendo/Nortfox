@@ -8,6 +8,7 @@ import { defineOperation } from "@nortfox/contract";
 import { randomUUID } from "node:crypto";
 import { request as httpRequest } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Hono } from "hono";
 import { z } from "zod";
 import { FINGERPRINT_KEY, TEST_REGISTRY, bearer, buildTestApp, gate, personOf, principalOf, problemIn, testHandlers, testResolver, untouchedDatabase } from "../../test/api.ts";
 import { FAILING_LETTER, SHAPES_REGISTRY, fakeDatabase, shapeLog, shapesHandlers, type FakeDatabase, type ShapeLog } from "../../test/shapes.ts";
@@ -16,6 +17,7 @@ import { startServer } from "../start.ts";
 import { requestHash } from "./idempotency.ts";
 import { errorReport } from "./report.ts";
 import { handleData, ok } from "./operation.ts";
+import { mountV1, type V1Deps, type V1Env } from "./v1.ts";
 
 const COMPANY = randomUUID();
 const TOKENS = { reader: await principalOf(COMPANY) };
@@ -197,6 +199,57 @@ describe("the paths and the methods", () => {
     const response = await app().request("/v1/health", { method: "HEAD" });
     expect(response.status).toBe(200);
     expect(await response.text()).toBe("");
+  });
+
+  // The two GET operations that write, the OIDC sign-in's start and
+  // callback: a HEAD request runs no handler and writes nothing. Hono sends
+  // every HEAD request through the GET route, so the route's first step
+  // answers it with 405, and Allow names the path's other methods: GET, and
+  // the form POST of a provider's answer at the callback's path.
+  it.each([
+    ["/v1/auth/oidc/google/start", "GET"],
+    ["/v1/auth/oidc/google/callback", "GET, POST"],
+  ])("answers HEAD at %s, a GET that writes, with 405 and Allow: %s, and runs nothing", async (path, allow) => {
+    const database = untouchedDatabase();
+    const response = await app(database).request(path, { method: "HEAD" });
+    expect(response.status).toBe(405);
+    expect(response.headers.get("allow")).toBe(allow);
+    expect(response.headers.get("set-cookie")).toBeNull();
+    expect(database.asked).toEqual([]);
+    const put = await app(database).request(path, { method: "PUT" });
+    expect(put.status).toBe(405);
+    expect(put.headers.get("allow")).toBe(allow);
+  });
+
+  it("mounts a route that is not the registry's only at a registry path, where its method joins the path's Allow", () => {
+    const stray = { method: "POST", path: "/v1/nowhere", mount: () => undefined };
+    // It throws before it reads its dependencies.
+    expect(() => {
+      mountV1(new Hono<V1Env>(), testHandlers(), {} as unknown as V1Deps, [stray]);
+    }).toThrow("The route POST /v1/nowhere shares no path of the registry.");
+  });
+
+  it("answers HEAD at every other GET path as GET does, never with 405", async () => {
+    const gets = TEST_REGISTRY.filter((operation) => operation.method === "get" && !operation["x-nortfox"].writes);
+    expect(gets.length).toBeGreaterThan(10);
+    const built = app();
+    for (const operation of gets) {
+      const path = operation.path.replace(/\{[A-Za-z]+\}/g, COMPANY);
+      const response = await built.request(path, { method: "HEAD" });
+      expect(response.status, path).not.toBe(405);
+      expect(response.headers.get("allow"), path).toBeNull();
+    }
+  });
+
+  it("lets a GET that writes, the target of a provider's redirect, ignore a parameter it does not declare, as RFC 6749 asks, and still refuse a declared one given twice", async () => {
+    const state = `nff_${"S".repeat(43)}`;
+    // A provider may add parameters of its own, such as Google's scope and authuser: the handler runs, and refuses a provider that the install does not set up.
+    const extra = await app().request(`/v1/auth/oidc/google/callback?code=c0de&state=${state}&scope=openid&authuser=0&prompt=consent`);
+    expect(await problemIn(extra)).toMatchObject({ status: 422, code: "oidc-not-configured" });
+    const twice = await app().request(`/v1/auth/oidc/google/callback?code=c0de&state=${state}&state=${state}`);
+    expect(await problemIn(twice)).toMatchObject({ status: 400, code: "invalid-request", errors: [{ code: "repeated-parameter", pointer: "/state" }] });
+    // A GET that writes nothing still refuses a parameter it does not declare.
+    expect(await problemIn(await app().request("/v1/health?scope=openid"))).toMatchObject({ status: 400, errors: [{ code: "unknown-parameter", pointer: "/scope" }] });
   });
 
   it("answers a success with plain JSON", async () => {

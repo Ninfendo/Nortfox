@@ -132,9 +132,10 @@ The compose file gives the server these settings: the database's as `nortfox_app
 | `NORTFOX_SECRET_KEY_FILE` | The file of the install secret (below). |
 | `NORTFOX_TRUST_PROXY` | `1` when a proxy that adds `X-Forwarded-For`, such as Caddy, stands in front of the server, and `0` or unset when none does. With `1`, the server reads each request's address from the proxy's hop of that header, the last one, for the limit of each address and for a sign-in's entries ([docs/api.md](../docs/api.md)). Set it only when every request comes through the proxy: a client that reaches the server itself could write the header as it likes. Any other value stops the server at start. |
 | `NORTFOX_BANKID_PROVIDER` | The install's BankID provider. None ships yet, so leave it unset: without one, BankID does not work, each BankID operation answers 422 `bankid-not-configured` ([docs/api.md](../docs/api.md)), and the other sign-ins do. Any value stops the server at start. No value selects the fake provider of the tests, which the server image does not hold. |
+| `NORTFOX_OIDC_PROVIDERS_FILE` | The file of the install's OIDC providers (The OIDC providers, below). Unset, the install has none. |
 | `PORT` | The port the server listens on. By default 4100. |
 
-The server connects to the database at start, for the key check below. `NORTFOX_TRUST_PROXY`, `NORTFOX_BANKID_PROVIDER` and `PORT` may be left out, and so may the mail settings (below), as a group.
+The server connects to the database at start, for the key check below. `NORTFOX_TRUST_PROXY`, `NORTFOX_BANKID_PROVIDER`, `NORTFOX_OIDC_PROVIDERS_FILE` and `PORT` may be left out, and so may the mail settings (below), as a group.
 
 ### The install secret
 
@@ -200,6 +201,41 @@ secrets:
   smtp-password:
     file: ./secrets/smtp-password
 ```
+
+### The OIDC providers
+
+A person may sign in with an account of an OIDC provider that they linked to their NortFox ID first, with their password ([docs/api.md](../docs/api.md), OIDC). Generic OIDC is NortFox's own. `NORTFOX_OIDC_PROVIDERS_FILE` names a JSON file that lists the install's providers. Only the providers in it are set up, so the sign-in page offers only those. Without the file the install has none, and looks like the established system. Each entry is one of these:
+
+| Entry | Fields |
+| --- | --- |
+| Google | `{"id": "google", "clientId": "...", "clientSecretFile": "..."}` |
+| Microsoft | `{"id": "microsoft", "clientId": "...", "clientSecretFile": "...", "tenants": ["<tenant id>", ...]}`: the tenants, each a uuid, whose accounts may sign in, at least one. |
+| Apple | `{"id": "apple", "clientId": "<Services ID>", "keyFile": "...", "keyId": "...", "teamId": "..."}`: the `.p8` file of the key that Apple gives, an EC key on P-256 in PEM, with its key id and the team id, ten capital letters and digits each. |
+| Another provider | `{"id": "...", "name": "...", "issuer": "https://...", "clientId": "...", "clientSecretFile": "..."}`: its own id, lower-case letters and digits in words joined by hyphens, at most 64 characters; the name the sign-in page shows, 1 to 100 characters; and its issuer, over https, with no query and no fragment. |
+
+`google`, `microsoft` and `apple` are presets: NortFox knows their names and issuers, so an entry of one takes no `name` and no `issuer`. Microsoft's is its multi-tenant endpoint `common`, and NortFox takes only an account of a tenant on the list. A secret file holds the client secret on its one line. Apple takes no fixed secret: the server signs one with the key, which lives one day, and keeps it only in memory. An id comes once in the file. A wrong entry stops the server at start, and the message names the entry and the field, never a secret.
+
+Register NortFox as a client at each provider, with the scopes `openid`, `email` and, at Microsoft and another provider, `profile`, and these redirect URIs, each under `NORTFOX_PUBLIC_ORIGIN`: `/v1/auth/oidc/<id>/callback` for a sign-in, and `/me/oidc/<id>/callback` for a link, or for Apple `/v1/me/oidc/apple/callback`, since Apple answers by form POST. The server reaches each provider over https from its own container. In the stack, put the providers file and the secret and key files in `secrets/`, give them to the server in `deploy/compose.override.yaml`, and set `NORTFOX_OIDC_PROVIDERS_FILE` there:
+
+```yaml
+services:
+  server:
+    environment:
+      NORTFOX_OIDC_PROVIDERS_FILE: /run/secrets/oidc-providers
+    secrets:
+      - app-password
+      - install-key
+      - oidc-providers
+      - google-client-secret
+
+secrets:
+  oidc-providers:
+    file: ./secrets/oidc-providers.json
+  google-client-secret:
+    file: ./secrets/google-client-secret
+```
+
+with `"clientSecretFile": "/run/secrets/google-client-secret"` in the file's Google entry. Keep these files as you keep the other secrets.
 
 ## Caddy
 

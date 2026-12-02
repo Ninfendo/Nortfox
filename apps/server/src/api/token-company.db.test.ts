@@ -123,6 +123,9 @@ describe("a token stays in its company", () => {
       bankIdFirstLogin: () => Promise.reject(new Error("No operation with a scope takes the first BankID login's order.")),
       bankIdSessionOf: () => Promise.reject(new Error("No operation with a scope takes a session from a BankID login.")),
       bankIdVerificationOf: () => Promise.reject(new Error("No operation with a scope takes a BankID verification order.")),
+      oidcLogin: () => Promise.reject(new Error("No operation with a scope takes an OIDC sign-in.")),
+      oidcLinkOf: () => Promise.reject(new Error("No operation with a scope takes an OIDC link.")),
+      oidcLinkedOf: () => Promise.reject(new Error("No operation with a scope takes an OIDC link.")),
     };
   }
 

@@ -89,14 +89,35 @@ describe("the pinned routes outside the registry", () => {
     ]),
   ];
 
-  it("are the four OAuth endpoints, each with its method, its preflight and its 405 answer, and nothing else", () => {
+  /**
+   * The form POSTs of an OIDC provider that answers by form, as Apple does
+   * (plan 2.17): the sign-in's at completeOidcLogin's path, whose 405 answer
+   * is the registry's, and the link's, with a 405 answer of its own.
+   */
+  const OIDC_FORMS: Route[] = [
+    { method: "POST", path: "/v1/auth/oidc/:provider/callback" },
+    { method: "POST", path: "/v1/me/oidc/apple/callback" },
+    { method: "ALL", path: "/v1/me/oidc/apple/callback" },
+  ];
+
+  it("are the four OAuth endpoints, each with its method, its preflight and its 405 answer, and the two form POSTs of an OIDC provider's answer, and nothing else", () => {
     expect([...PINNED_V1_ROUTES].sort((a, b) => `${a.path} ${a.method}`.localeCompare(`${b.path} ${b.method}`))).toEqual(
-      [...OAUTH].sort((a, b) => `${a.path} ${a.method}`.localeCompare(`${b.path} ${b.method}`)),
+      [...OAUTH, ...OIDC_FORMS].sort((a, b) => `${a.path} ${a.method}`.localeCompare(`${b.path} ${b.method}`)),
     );
   });
 
   it("pass the guard, each with its chain", () => {
-    expect(v1RouteProblems([...OAUTH, ...OAUTH, ...SERVED], REGISTRY)).toEqual([]);
+    expect(v1RouteProblems([...OAUTH, ...OAUTH, ...OIDC_FORMS, ...SERVED], REGISTRY)).toEqual([]);
+  });
+
+  it.each([
+    ["GET", "/v1/me/oidc/apple/callback"],
+    ["POST", "/v1/me/oidc/google/callback"],
+    ["POST", "/v1/me/oidc/:provider/callback"],
+    ["PUT", "/v1/auth/oidc/:provider/callback"],
+    ["OPTIONS", "/v1/me/oidc/apple/callback"],
+  ])("still names %s %s beside the form POSTs", (method, path) => {
+    expect(v1RouteProblems([...OIDC_FORMS, { method, path }], REGISTRY)).toEqual([`${method} ${path} is a route under /v1 that no operation of the registry declares.`]);
   });
 
   it.each([

@@ -9,8 +9,11 @@
 //   did not expect there. A login challenge in the answer of
 //   loginWithPassword is expected, a BankID order's id (nfb_) in the answer
 //   of the start that gives it, and an MCP login's code and tokens in the
-//   answer that issues each (test/oauth.ts), in that answer only; a
-//   session's token never is, since it comes only in a cookie. It also fails
+//   answer that issues each (test/oauth.ts), in that answer only; an OIDC
+//   request's state (nff_) in the address that a start gives, and an MCP
+//   client's request id (nfq_) in the consent page's address that an OIDC
+//   sign-in sends the browser back to, each in that answer only; a session's
+//   token never is, since it comes only in a cookie. It also fails
 //   on any PKCE verifier that the test file kept (below), in any answer.
 //   Beside it, expectNoSecretsInAnswers fails on any password, recovery code
 //   or code of six digits that the test sent, was shown or was mailed, in an
@@ -19,8 +22,10 @@
 //   ever shows a password or a code (test/sign-in.ts gathers them). It fails
 //   on a TOTP secret of the test, in base32 or in hexadecimal, or any
 //   otpauth URI, outside the otpauthUri of the one answer that gives it, and
-//   in what the reporter received; and on a QR start secret that a BankID
-//   provider gave, in any answer and any report.
+//   in what the reporter received; on a QR start secret that a BankID
+//   provider gave, in any answer and any report; and on an OIDC request's
+//   nonce in any report, and in any answer but the start's that gives the
+//   provider's address, which carries it.
 // - expectNoSecretsInMails reads every mail that the fake mail sink kept. A
 //   mail carries one secret, a link's token or a code on a line of its own,
 //   and holds no other: no password, recovery code or TOTP secret, no token
@@ -28,7 +33,10 @@
 // - expectNoSecretsAtRest reads, as the cluster's superuser, every column of
 //   every table in ledger, audit and access, as text. It fails on any token,
 //   and on any password, TOTP secret, code, PKCE verifier or BankID QR start
-//   secret that the test used, in clear. A password, a secret or a verifier counts anywhere in a
+//   secret that the test used, in clear; and on an OIDC request's nonce
+//   anywhere but in its own row's nonce column, which keeps it to check the
+//   ID token: a nonce is no credential, and the provider's ID token carries it
+//   back. A password, a secret or a verifier counts anywhere in a
 //   row, in any letter case. A code of six digits counts as a whole JSON
 //   string, so the digits of a time or an id are no hit. Nor is a
 //   transaction id: to_jsonb writes an xid8 as a JSON string of digits, which
@@ -41,8 +49,10 @@
 // A PKCE verifier has no prefix to find it by, so the test file keeps each
 // one it uses: test/oauth.ts every one that someVerifier makes, and
 // test/sign-in.ts every code_verifier that a sign-in app sends, as a form or
-// as JSON, such as one that an MCP client's own library made. Both scans
-// look for every verifier kept, also when the test names none.
+// as JSON, such as one that an MCP client's own library made; and the test
+// identity provider every one that NortFox sent its token endpoint
+// (test/identity-provider.ts). Both scans look for every verifier kept, also
+// when the test names none.
 
 import { expect } from "vitest";
 import { base32Encode } from "../src/auth/totp.ts";
@@ -100,6 +110,31 @@ export function keepVerifiersOf(body: unknown): void {
 /** Every PKCE verifier that the test file kept. */
 export function keptVerifiers(): readonly string[] {
   return [...verifiers];
+}
+
+/** The secrets of the test identity providers of the test file: NortFox's client secrets there, Apple's key and the client secrets that NortFox signed with it. */
+const providerSecrets = new Set<string>();
+
+/** The nonces of the OIDC requests that a test identity provider of the test file saw. */
+const nonces = new Set<string>();
+
+/** Keeps a secret of a test identity provider, which no answer, report or row may hold. */
+export function keepProviderSecret(value: string): void {
+  if (value !== "") {
+    providerSecrets.add(value);
+  }
+}
+
+/** Keeps the nonce of an OIDC request. */
+export function keepNonce(value: string): void {
+  if (value !== "") {
+    nonces.add(value);
+  }
+}
+
+/** The secrets of the test identity providers, and the nonces they saw, that the test file kept. */
+export function keptProviderSecrets(): { readonly secrets: readonly string[]; readonly nonces: readonly string[] } {
+  return { secrets: [...providerSecrets], nonces: [...nonces] };
 }
 
 /** A value as JSON, or undefined for a value that JSON has no form for, such as undefined, which JSON.stringify gives back so. */
@@ -163,6 +198,29 @@ function isBankIdOrderAnswer(body: string): boolean {
 }
 
 /**
+ * Whether a body is the answer of an OIDC start or callback that sends the
+ * browser on: its location alone, whose one token is the state (nff_) of the
+ * provider's address that startOidcLogin or startOidcLink gives, or the
+ * request id (nfq_) of the consent page's address that completeOidcLogin
+ * sends the browser back to.
+ */
+export function isOidcLocationAnswer(body: string): boolean {
+  const parsed = parsedBody(body);
+  if (typeof parsed !== "object" || parsed === null || Object.keys(parsed).join() !== "location") {
+    return false;
+  }
+  const { location } = parsed as { readonly location: unknown };
+  if (typeof location !== "string" || !URL.canParse(location)) {
+    return false;
+  }
+  const url = new URL(location);
+  const tokens = tokensIn(location);
+  const carried = url.pathname === "/oauth/authorize" ? url.searchParams.get("request") : url.searchParams.get("state");
+  const kind = url.pathname === "/oauth/authorize" ? /^nfq_/ : /^nff_/;
+  return tokens.length === 1 && carried !== null && tokens[0] === carried && kind.test(carried);
+}
+
+/**
  * Fails on any token in the answers' bodies but the challenge in the answer
  * of loginWithPassword that gives it, a BankID order's id in the answer of
  * the start that gives it, and the tokens of an answer that `issuing` takes
@@ -175,7 +233,7 @@ function isBankIdOrderAnswer(body: string): boolean {
  */
 export function expectNoTokensButChallenges(bodies: readonly string[], reports: readonly unknown[], issuing: (body: string) => boolean = () => false): void {
   expectNoVerifiers(bodies);
-  expectNoTokens(bodies.filter((body) => !isChallengeAnswer(body) && !isBankIdOrderAnswer(body) && !issuing(body)));
+  expectNoTokens(bodies.filter((body) => !isChallengeAnswer(body) && !isBankIdOrderAnswer(body) && !isOidcLocationAnswer(body) && !issuing(body)));
   expectNoTokens(reports);
 }
 
@@ -193,10 +251,10 @@ export function isRecoveryCodeAnswer(body: string): boolean {
   );
 }
 
-/** Whether a text, such as a report's message and stack, holds a password or a BankID QR start secret anywhere, in any letter case, or a code as six digits with no digit beside them. */
+/** Whether a text, such as a report's message and stack, holds a password, a BankID QR start secret or an OIDC nonce anywhere, in any letter case, or a code as six digits with no digit beside them. */
 function textHoldsSecret(text: string, secrets: SecretsInClear): boolean {
   const folded = text.toLowerCase();
-  const passwords = [...(secrets.passwords ?? []), ...(secrets.qrStartSecrets ?? [])].filter((password) => password !== "");
+  const passwords = [...(secrets.passwords ?? []), ...(secrets.qrStartSecrets ?? []), ...(secrets.nonces ?? [])].filter((password) => password !== "");
   const codes = (secrets.codes ?? []).filter((code) => code !== "");
   const holdsCode = (code: string): boolean => (/^[0-9]+$/.test(code) ? new RegExp(`(?<![0-9])${code}(?![0-9])`).test(text) : text.includes(code));
   return passwords.some((password) => folded.includes(password.toLowerCase())) || codes.some(holdsCode);
@@ -250,6 +308,9 @@ export function expectNoSecretsInAnswers(bodies: readonly string[], reports: rea
   const sought: SecretsInClear = { passwords: secrets.passwords ?? [], qrStartSecrets: secrets.qrStartSecrets ?? [], codes: (secrets.codes ?? []).filter((code) => code !== "") };
   const inAnswers = bodies.filter((body) => !isRecoveryCodeAnswer(body) && holdsSecret(body, sought));
   expect(inAnswers.length, "A password or a code reached an answer.").toBe(0);
+  const nonces = (secrets.nonces ?? []).filter((nonce) => nonce !== "");
+  const withNonce = bodies.filter((body) => !isOidcLocationAnswer(body) && nonces.some((nonce) => body.includes(nonce)));
+  expect(withNonce.length, "An OIDC nonce reached an answer other than the start that gives it.").toBe(0);
   const inReports = reports.map(textOf).filter((text) => textHoldsSecret(text, secrets));
   expect(inReports.length, "A password or a code reached a report.").toBe(0);
   const totp = totpTexts(secrets);
@@ -311,6 +372,8 @@ export interface SecretsInClear {
   readonly verifiers?: readonly string[];
   /** The QR start secrets that a BankID provider gave: the server keeps each sealed, and no answer or report holds one. */
   readonly qrStartSecrets?: readonly string[];
+  /** The nonces of OIDC requests: only the start's answer, and the request's own row, hold one. */
+  readonly nonces?: readonly string[];
 }
 
 /** The schemas whose every table the scan reads. */
@@ -398,6 +461,7 @@ export async function expectNoSecretsAtRest(db: TestDatabase, named: SecretsInCl
     const clashes = columns.rows.filter((column) => !column.xid8 && xids.includes(column.name)).map((column) => `${column.relation}.${column.name}`);
     expect(clashes, "A column of another type has the name of an xid8 column, whose value the scan takes for a transaction id.").toEqual([]);
     const found: string[] = [];
+    const nonces = (secrets.nonces ?? []).filter((nonce) => nonce !== "");
     for (const { schema, name } of tables.rows) {
       const rows = await admin.query<{ row: string }>(`SELECT pg_catalog.to_jsonb(t)::text AS row FROM ${admin.escapeIdentifier(schema)}.${admin.escapeIdentifier(name)} AS t`);
       for (const { row } of rows.rows) {
@@ -406,6 +470,15 @@ export async function expectNoSecretsAtRest(db: TestDatabase, named: SecretsInCl
         }
         if (holdsSecret(row, secrets, { table: `${schema}.${name}`, columns: xids })) {
           found.push(`${schema}.${name} holds a secret in clear`);
+        }
+        // A request's own row keeps its nonce, in clear, to check the ID token: nowhere else.
+        const parsed = JSON.parse(row) as Record<string, unknown>;
+        if (`${schema}.${name}` === "access.oidc_requests") {
+          delete parsed["nonce"];
+        }
+        const rest = JSON.stringify(parsed);
+        if (nonces.some((nonce) => rest.includes(nonce))) {
+          found.push(`${schema}.${name} holds an OIDC nonce outside its request's row`);
         }
       }
     }

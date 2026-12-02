@@ -52,8 +52,21 @@
 // operation's flat input. A declared number parameter whose text is a
 // decimal number is read as JSON would read it, so limit=501 reaches the
 // paging rule and limit=1.5 is not-an-integer; any other text stays a string
-// for the schema to refuse. A known path with another method gets 405 with
-// Allow.
+// for the schema to refuse. A GET that writes, which only an operation that
+// runs before sign-in and answers 303 may be (the OIDC sign-in's start and
+// callback), is where a browser comes back from another site, which may add
+// parameters of its own: such as Google's scope and authuser. Its reader
+// ignores the parameters it does not declare, as a client must (RFC 6749,
+// 4.1.2), and still refuses a declared one given twice. A known path with
+// another method gets 405 with Allow. A HEAD request to a GET that writes
+// gets 405 too, with the path's other methods in Allow, and runs nothing:
+// Hono sends every HEAD request through the GET route, so the GET route's
+// first step answers it. Every other GET path answers HEAD as GET does.
+//
+// A route that is not the registry's may share a registry path, such as the
+// form POST of Apple's sign-in at completeOidcLogin's path (oidc-callbacks.ts):
+// mountV1 mounts it among the path's methods, before the 405, and its method
+// joins the path's Allow.
 //
 // A write's idempotency key is the Idempotency-Key header, in the draft's
 // quoted form or bare. The surface passes it to the runner for every write,
@@ -138,8 +151,13 @@ export interface QueryRead {
 /** A decimal number, as JSON writes one but for leading zeros. */
 const DECIMAL = /^-?[0-9]+(\.[0-9]+)?$/;
 
-/** Reads the query of a request URL against the parameters an operation declares. */
-export function readQuery(url: string, fields: QueryFields): QueryRead {
+/**
+ * Reads the query of a request URL against the parameters an operation
+ * declares. With `others` "ignore", a parameter it does not declare is left
+ * out, as a redirect's target leaves out what it does not know (RFC 6749,
+ * 4.1.2); otherwise it is a problem.
+ */
+export function readQuery(url: string, fields: QueryFields, others: "refuse" | "ignore" = "refuse"): QueryRead {
   const given = new Map<string, string[]>();
   for (const [name, text] of new URL(url).searchParams) {
     given.set(name, [...(given.get(name) ?? []), text]);
@@ -151,7 +169,9 @@ export function readQuery(url: string, fields: QueryFields): QueryRead {
     const [text] = texts as [string, ...string[]];
     const kind = fields.get(name);
     if (kind === undefined) {
-      problems.push({ code: "unknown-parameter", detail: `The field ${pointer} is not part of this operation.`, pointer, data: { value: text } });
+      if (others === "refuse") {
+        problems.push({ code: "unknown-parameter", detail: `The field ${pointer} is not part of this operation.`, pointer, data: { value: text } });
+      }
       continue;
     }
     if (texts.length > 1) {
@@ -298,6 +318,7 @@ function serve(handler: Handler, fields: QueryFields, deps: V1Deps): RouteHandle
   const takesBody = bodySchema(operation) !== undefined;
   const takesParams = paramsSchema(operation) !== undefined;
   const writes = operation["x-nortfox"].writes;
+  const others = getThatWrites(operation) ? "ignore" : "refuse";
   return async (c) => {
     let body: unknown;
     if (takesBody) {
@@ -308,7 +329,7 @@ function serve(handler: Handler, fields: QueryFields, deps: V1Deps): RouteHandle
       body = read.value;
     }
     const params: Readonly<Record<string, string>> = takesParams ? c.req.param() : {};
-    const query = readQuery(c.req.url, fields);
+    const query = readQuery(c.req.url, fields, others);
     const idempotency: OperationCall["idempotency"] = writes ? { key: readKeyHeader(c.req.raw.headers.get(IDEMPOTENCY_KEY_HEADER)) } : "none";
     const principal = c.get("principal");
     const context: RequestContext | undefined = principal === undefined ? undefined : { ...principal, channel: "rest" };
@@ -377,41 +398,77 @@ function pathOrder(path: string): string {
     .join("");
 }
 
+/** Whether an operation is a GET that writes: only one that runs before sign-in and answers 303 may be (the registry guard). */
+function getThatWrites(operation: Operation): boolean {
+  return operation.method === "get" && operation["x-nortfox"].writes;
+}
+
+/** A route that is not the registry's, at a registry path: its method, its path as Hono routes it, and how it mounts itself there. */
+export interface SharedRoute {
+  readonly method: string;
+  readonly path: string;
+  readonly mount: (app: Hono<V1Env>) => void;
+}
+
 /**
  * Mounts the handlers path by path, the most concrete first: at each path
- * its operations' methods, then its 405 answer. Hono answers a request with
- * the first route that matches it, so a method that a concrete path does not
- * take gets that path's 405, never an operation of a path with a parameter
- * in its place: PATCH /v1/me/companies/recent is not updateMyMembership.
+ * its operations' methods, each route in `shared` at that path, then its 405
+ * answer. Hono answers a request with the first route that matches it, so a
+ * method that a concrete path does not take gets that path's 405, never an
+ * operation of a path with a parameter in its place: PATCH
+ * /v1/me/companies/recent is not updateMyMembership. A GET that writes
+ * refuses HEAD first, with the path's other methods in Allow. A shared route
+ * at a path that the registry does not serve is a fault of the server.
  */
-export function mountV1(app: Hono<V1Env>, handlers: readonly Handler[], deps: V1Deps): void {
+export function mountV1(app: Hono<V1Env>, handlers: readonly Handler[], deps: V1Deps, shared: readonly SharedRoute[] = []): void {
   const byPath = new Map<string, Handler[]>();
   for (const handler of handlers) {
     const path = handler.operation.getRoutingPath();
     byPath.set(path, [...(byPath.get(path) ?? []), handler]);
+  }
+  for (const route of shared.filter((each) => !byPath.has(each.path))) {
+    throw new Error(`The route ${route.method} ${route.path} shares no path of the registry.`);
   }
   const paths = [...byPath].sort(([a], [b]) => {
     const [first, second] = [pathOrder(a), pathOrder(b)];
     return first < second ? -1 : first > second ? 1 : 0;
   });
   for (const [path, served] of paths) {
-    const methods = new Set<string>();
+    const others = shared.filter((route) => route.path === path);
+    const writingGet = served.some((handler) => getThatWrites(handler.operation));
+    const methods = new Set<string>([...served.map((handler) => handler.operation.method.toUpperCase()), ...others.map((route) => route.method)]);
+    if (methods.has("GET") && !writingGet) {
+      methods.add("HEAD");
+    }
+    const allow = METHOD_ORDER.filter((method) => methods.has(method));
     for (const handler of served) {
       const { operation } = handler;
       const method = operation.method.toUpperCase();
       const first = authorizeRequest(operation, deps);
       const last = serve(handler, queryFields(operation), deps);
-      if (bodySchema(operation) === undefined) {
+      if (getThatWrites(operation)) {
+        // A GET takes no body.
+        app.on(method, path, headRefused(allow), first, last);
+      } else if (bodySchema(operation) === undefined) {
         app.on(method, path, first, last);
       } else {
         app.on(method, path, first, limitBody, last);
       }
-      methods.add(method);
-      if (method === "GET") {
-        methods.add("HEAD");
-      }
     }
-    const allow = METHOD_ORDER.filter((method) => methods.has(method));
+    for (const route of others) {
+      route.mount(app);
+    }
     app.all(path, () => problemResponse(methodNotAllowed(allow)));
   }
+}
+
+/** The first step of a GET that writes: a HEAD request, which Hono sends through the GET route, gets 405 with the path's methods, and runs nothing. */
+function headRefused(allow: readonly string[]): MiddlewareHandler<V1Env> {
+  return async (c, next) => {
+    if (c.req.method === "HEAD") {
+      return problemResponse(methodNotAllowed(allow));
+    }
+    await next();
+    return undefined;
+  };
 }

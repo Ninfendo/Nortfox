@@ -73,6 +73,18 @@ export interface ArgumentsFixture {
   readonly bankIdSessionOf: (person: TestIdentity) => Promise<string>;
   /** A BankID verification order of `person` for `operation` and `change`, started in a session of theirs from a BankID login and completed through the fake provider: the order's id. */
   readonly bankIdVerificationOf: (person: TestIdentity, operation: string, change: Readonly<Record<string, unknown>>) => Promise<string>;
+  /**
+   * An OIDC sign-in at test-idp, the test identity provider, of a new person
+   * who linked an account there first, started with startOidcLogin as the
+   * app does: the provider's code, state and issuer, which the provider sent
+   * the browser back with. The fixture keeps the login cookie of the browser
+   * that started it, by the state, which the test sends with the callback.
+   */
+  readonly oidcLogin: () => Promise<{ readonly code: string; readonly state: string; readonly iss?: string }>;
+  /** A link of a new account of `person` at test-idp, started with startOidcLink in a session of theirs as the app does: the provider's code, state and issuer. */
+  readonly oidcLinkOf: (person: TestIdentity) => Promise<{ readonly code: string; readonly state: string; readonly iss?: string }>;
+  /** A new account of test-idp linked to `person`, as the app links one: the provider's id. */
+  readonly oidcLinkedOf: (person: TestIdentity) => Promise<string>;
 }
 
 /** The arguments of an operation, from the fixture and, for a signed-in operation, the person whose session calls it. */
@@ -161,6 +173,20 @@ export const OPERATION_ARGUMENTS: Readonly<Record<string, ArgumentsOf>> = {
   collectBankIdVerification: async (fixture, actor) => ({
     orderId: await fixture.bankIdVerificationOf(actorOf(actor), "updateMe", { name: "Alva Bankid" }),
     idempotencyKey: "collect-my-verification",
+  }),
+  startOidcLogin: () => Promise.resolve({ provider: "test-idp" }),
+  completeOidcLogin: async (fixture) => ({ provider: "test-idp", ...(await fixture.oidcLogin()) }),
+  startOidcLink: () => Promise.resolve({ provider: "test-idp", idempotencyKey: "start-my-link" }),
+  linkOidc: async (fixture, actor) => ({
+    provider: "test-idp",
+    ...(await fixture.oidcLinkOf(actorOf(actor))),
+    verification: { password: actorOf(actor).password },
+    idempotencyKey: "link-my-account",
+  }),
+  unlinkOidc: async (fixture, actor) => ({
+    provider: await fixture.oidcLinkedOf(actorOf(actor)),
+    verification: { password: actorOf(actor).password },
+    idempotencyKey: "unlink-my-account",
   }),
 };
 

@@ -1126,6 +1126,41 @@ const CONSENT_TOOLS = [
   },
 ];
 
+/** A new personal e-mail address that waits for its code. */
+const EMAIL_CHANGE = {
+  type: "object",
+  properties: {
+    email: { type: "string", description: "The new personal e-mail address, which the code was sent to." },
+    expiresAt: { ...DATE_TIME, description: "When the code stops working: 20 minutes after it was sent." },
+  },
+  required: ["email", "expiresAt"],
+  additionalProperties: false,
+  description: "A new personal e-mail address that waits for its code: it takes the place of the person's address only once confirmPersonalEmail takes the code.",
+};
+
+/** An account of an OIDC provider linked to the person's NortFox ID. */
+const OIDC_LINK = {
+  type: "object",
+  properties: {
+    provider: { type: "string", description: "The provider's id, as the install's providers file names it." },
+    name: { type: "string", description: "The provider's name, such as Google. A provider that the install's providers file no longer names has its id as its name." },
+    kind: {
+      type: "string",
+      enum: ["google", "microsoft", "apple", "oidc"],
+      description: "The kind of provider: google, microsoft or apple for a preset, and oidc for a provider of the install's own, or one that the providers file no longer names.",
+    },
+    accountLabel: {
+      type: "string",
+      description:
+        "The linked account as the person knows it: the ID token's e-mail address when the link was made, or else its preferred_username, or else its subject. It never finds an account.",
+    },
+    linkedAt: { ...DATE_TIME, description: "When the account was linked." },
+  },
+  required: ["provider", "name", "kind", "accountLabel", "linkedAt"],
+  additionalProperties: false,
+  description: "An account of an OIDC provider that is linked to the person's NortFox ID: the person signs in with it.",
+};
+
 const SIGN_IN_TOOLS = [
   {
     name: "completeSetup",
@@ -1270,6 +1305,12 @@ const SIGN_IN_TOOLS = [
           enum: ["new_device_90_days", "every_login"],
           description: "How often a password sign-in asks for a TOTP code: new_device_90_days on each new device and every 90 days on a known one, or every_login.",
         },
+        emailChange: EMAIL_CHANGE,
+        oidcLinks: {
+          description: "The accounts of OIDC providers linked to the person's NortFox ID, by provider: an empty list when none is. Absent through a token.",
+          type: "array",
+          items: OIDC_LINK,
+        },
         company: COMPANY_SCHEMA,
         membership: MEMBERSHIP,
         permissions: {
@@ -1351,16 +1392,7 @@ const PROFILE = {
     personalIdentityNumber: { type: "string", pattern: "^[0-9]{8}-[0-9]{4}$", description: "The person's personnummer, in twelve digits with a hyphen. Absent until one is added." },
     mobile: { type: "string", description: "The person's mobile number. Absent when none is set." },
     twoStep: TWO_STEP,
-    emailChange: {
-      type: "object",
-      properties: {
-        email: { type: "string", description: "The new personal e-mail address, which the code was sent to." },
-        expiresAt: { ...DATE_TIME, description: "When the code stops working: 20 minutes after it was sent." },
-      },
-      required: ["email", "expiresAt"],
-      additionalProperties: false,
-      description: "A new personal e-mail address that waits for its code: it takes the place of the person's address only once confirmPersonalEmail takes the code.",
-    },
+    emailChange: EMAIL_CHANGE,
   },
   required: ["user", "twoStep"],
   additionalProperties: false,
@@ -1604,6 +1636,8 @@ const ACCOUNT_EVENT = {
         "recovery-code-made",
         "recovery-code-used",
         "password-reset",
+        "oidc-linked",
+        "oidc-unlinked",
         "api-token-created",
         "api-token-revoked",
         "consent-given",
@@ -1619,7 +1653,7 @@ const ACCOUNT_EVENT = {
     details: {
       type: "object",
       properties: {
-        method: FACT({ type: "string" }, "A sign-in's method, such as password-email or password-personnummer."),
+        method: FACT({ type: "string" }, "A sign-in's method: password-email, password-personnummer, bankid or oidc."),
         secondStep: FACT({ type: "string" }, "A sign-in's second step, when it got that far: totp or known-device."),
         application: FACT(
           { type: "string", enum: ["web", "mcp-client"] },
@@ -1638,6 +1672,8 @@ const ACCOUNT_EVENT = {
         consentId: FACT(UUID, "The consent's id."),
         scopes: FACT({ type: "array", items: { type: "string" } }, "The scopes of the API token or the consent."),
         token: FACT({ type: "string", enum: ["access", "refresh"] }, "The kind of MCP token that its client revoked."),
+        provider: FACT({ type: "string" }, "The OIDC provider of an account linked or unlinked, or of a sign-in with it, by its id."),
+        accountLabel: FACT({ type: "string" }, "The label of the OIDC account linked or unlinked, or signed in with: its e-mail address or its username, as the link keeps it."),
       },
       additionalProperties: false,
       description: "The facts of an event of Kontoaktivitet: each kind has those that tell of it.",
@@ -1707,6 +1743,115 @@ const HINT_CODE = {
 
 const QR_DATA = { description: "While the order is pending: the data of BankID's animated QR code now.", type: "string" };
 
+/** An OIDC provider's id, in a path. */
+const OIDC_PROVIDER = {
+  type: "string",
+  maxLength: 64,
+  pattern: "^[a-z0-9]+(-[a-z0-9]+)*$",
+  description: "The OIDC provider's id, as the install's providers file names it: google, microsoft, apple, or a provider of the install's own.",
+};
+
+/** The provider's code, state and issuer of a link, as the web app's page sends them on. */
+const OIDC_CODE = { type: "string", minLength: 1, maxLength: 4096, description: "The provider's authorization code, which came back to the web app's page /me/oidc/<provider>/callback." };
+const OIDC_STATE = { type: "string", pattern: "^nff_[A-Za-z0-9_-]{43}$", description: "The state that came back with the code: the one in the address that startOidcLink gave." };
+const OIDC_ISS = {
+  description: "The provider's issuer, when it came back with the code: a provider that names itself in its answer (RFC 9207) needs it.",
+  type: "string",
+  minLength: 1,
+  maxLength: 2048,
+};
+
+/** Where the browser goes next, as a 303 gives it. */
+const REDIRECT = {
+  type: "object",
+  properties: { location: { type: "string", description: "The URL the browser goes to next. REST sends it in the Location header too." } },
+  required: ["location"],
+  additionalProperties: false,
+  description: "Where the browser goes next.",
+};
+
+/** The tools of OIDC, as tools/list gives them: the sign-in's serve the browser's session, and the links' need it. */
+const OIDC_TOOLS = [
+  {
+    name: "startOidcLogin",
+    title: "Start a sign-in with an OIDC provider",
+    description: "Starts a browser's sign-in with an OIDC provider. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
+    inputSchema: { type: "object", properties: { provider: OIDC_PROVIDER, authorizationRequestId: AUTHORIZATION_REQUEST_ID }, required: ["provider"], additionalProperties: false },
+    outputSchema: REDIRECT,
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: "completeOidcLogin",
+    title: "End a sign-in with an OIDC provider",
+    description: "Ends a browser's sign-in with an OIDC provider. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        provider: OIDC_PROVIDER,
+        code: { description: "The provider's authorization code, when the person signed in there.", type: "string", minLength: 1, maxLength: 4096 },
+        state: { type: "string", pattern: "^nff_[A-Za-z0-9_-]{43}$", description: "The state that startOidcLogin sent to the provider, which comes back with the code." },
+        iss: { description: "The provider's issuer, when it names itself in its answer (RFC 9207).", type: "string", minLength: 1, maxLength: 2048 },
+        error: {
+          description: "The provider's error code in place of a code, such as access_denied when the person cancelled there.",
+          type: "string",
+          minLength: 1,
+          maxLength: 256,
+        },
+      },
+      required: ["provider", "state"],
+      additionalProperties: false,
+    },
+    outputSchema: REDIRECT,
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: "startOidcLink",
+    title: "Start linking an OIDC account",
+    description: `Starts linking an account of an OIDC provider to your NortFox ID. ${BROWSER_SESSION}`,
+    inputSchema: { type: "object", properties: { provider: OIDC_PROVIDER, idempotencyKey: SECRET_IDEMPOTENCY_KEY }, required: ["provider", "idempotencyKey"], additionalProperties: false },
+    outputSchema: {
+      type: "object",
+      properties: {
+        location: {
+          type: "string",
+          description:
+            "The provider's address, which the browser goes to: it holds the request's state, and asks the person to pick the account where the provider offers that. It works for 10 minutes, and no answer gives it again.",
+        },
+      },
+      required: ["location"],
+      additionalProperties: false,
+      description: "Where the browser goes to link an account of an OIDC provider.",
+    },
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: "linkOidc",
+    title: "Link an OIDC account",
+    description: `Links an account of an OIDC provider to your NortFox ID. ${BROWSER_SESSION}`,
+    inputSchema: {
+      type: "object",
+      properties: { provider: OIDC_PROVIDER, code: OIDC_CODE, state: OIDC_STATE, iss: OIDC_ISS, verification: VERIFICATION, idempotencyKey: IDEMPOTENCY_KEY },
+      required: ["provider", "code", "state", "verification", "idempotencyKey"],
+      additionalProperties: false,
+    },
+    outputSchema: NO_OUTPUT,
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: "unlinkOidc",
+    title: "Unlink an OIDC account",
+    description: `Unlinks your account of an OIDC provider from your NortFox ID. ${BROWSER_SESSION}`,
+    inputSchema: {
+      type: "object",
+      properties: { provider: OIDC_PROVIDER, verification: CHANGE_VERIFICATION, idempotencyKey: IDEMPOTENCY_KEY },
+      required: ["provider", "verification", "idempotencyKey"],
+      additionalProperties: false,
+    },
+    outputSchema: NO_OUTPUT,
+    annotations: { readOnlyHint: false },
+  },
+];
+
 /** The tools of BankID, as tools/list gives them: the verification's need a browser session, and the sign-in's serve it. */
 const BANKID_TOOLS = [
   {
@@ -1718,7 +1863,7 @@ const BANKID_TOOLS = [
       properties: {
         operation: {
           type: "string",
-          enum: ["updateMe", "enrolTotp", "updateTwoStep", "createRecoveryCode", "deleteMe"],
+          enum: ["updateMe", "enrolTotp", "updateTwoStep", "createRecoveryCode", "deleteMe", "linkOidc", "unlinkOidc"],
           description: "The change of login data the order is for, by its operation's id.",
         },
         change: {
@@ -1739,9 +1884,14 @@ const BANKID_TOOLS = [
               const: true,
               description: "true: the person confirms that the NortFox ID is to be deleted. Without it the call gets 400, and nothing changes.",
             },
+            code: OIDC_CODE,
+            state: OIDC_STATE,
+            iss: OIDC_ISS,
+            provider: OIDC_PROVIDER,
           },
           additionalProperties: false,
-          description: "The change that a BankID order is started for: the body that the change will send, without its verification. The order works only for exactly this change.",
+          description:
+            "The change that a BankID order is started for: the body that the change will send, without its verification, and for linkOidc and unlinkOidc the provider of the path. The order works only for exactly this change.",
         },
         idempotencyKey: SECRET_IDEMPOTENCY_KEY,
       },
@@ -1873,6 +2023,7 @@ const TOOLS = [
   ...SIGNED_OUT_TOOLS,
   ...ACTIVITY_TOOLS,
   ...BANKID_TOOLS,
+  ...OIDC_TOOLS,
   {
     name: "testBookVoucher",
     title: "Book a voucher",
@@ -2334,7 +2485,7 @@ describe("/mcp on the real server", () => {
         era === "2025" ? {} : { versionNegotiation: { mode: { pin: "2026-07-28" } } },
       );
       await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${String(server.port)}/mcp`), { requestInit: { headers: bearer("reader") } }));
-      expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(["getHealth", "getCompany", ...[...SIGN_IN_TOOLS, ...COMPANY_TOOLS, ...USER_TOOLS, ...INVITATION_TOOLS, ...TOKEN_TOOLS, ...AUTHORIZATION_STEP_TOOLS, ...CONSENT_TOOLS, ...PROFILE_TOOLS, ...SIGNED_OUT_TOOLS, ...ACTIVITY_TOOLS, ...BANKID_TOOLS].map((tool) => tool.name)]);
+      expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(["getHealth", "getCompany", ...[...SIGN_IN_TOOLS, ...COMPANY_TOOLS, ...USER_TOOLS, ...INVITATION_TOOLS, ...TOKEN_TOOLS, ...AUTHORIZATION_STEP_TOOLS, ...CONSENT_TOOLS, ...PROFILE_TOOLS, ...SIGNED_OUT_TOOLS, ...ACTIVITY_TOOLS, ...BANKID_TOOLS, ...OIDC_TOOLS].map((tool) => tool.name)]);
       expect(await callTool(client, "getHealth")).toEqual({ isError: false, structured: { status: "ok", version: TEST_VERSION } });
       await client.close();
     } finally {

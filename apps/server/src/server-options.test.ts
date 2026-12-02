@@ -21,7 +21,7 @@ import { smtpSettingsOf } from "./mail/smtp.ts";
 import type { BankIdProvider } from "./modules/auth/bankid/provider.ts";
 import { serverAppOptions } from "./server-options.ts";
 
-const CONFIG: ServerConfig = { publicOrigin: "https://nortfox.example", installKey: TEST_INSTALL_KEY, smtp: undefined, trustProxy: true, bankId: undefined };
+const CONFIG: ServerConfig = { publicOrigin: "https://nortfox.example", installKey: TEST_INSTALL_KEY, smtp: undefined, trustProxy: true, bankId: undefined, oidc: [] };
 
 /** A database whose every lookup finds nothing. It records each lookup's channel and the queries asked in it, and fails the test on anything else. */
 function emptyLookups(): { readonly database: Database; readonly asked: readonly string[] } {

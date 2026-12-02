@@ -38,7 +38,7 @@ const SCHEMAS: Readonly<Record<string, readonly string[]>> = {
   ],
   // Slice 2c, part 1: the login identity.
   User: ["id", "name", "email", "language"],
-  Me: ["user", "personalIdentityNumber", "mobile", "twoStep", "company", "membership", "permissions"],
+  Me: ["user", "personalIdentityNumber", "mobile", "twoStep", "emailChange", "oidcLinks", "company", "membership", "permissions"],
   Session: ["user", "company", "method"],
   // Slice 2c, part 2: the companies and the memberships.
   Membership: ["id", "companyId", "userId", "status", "adminLevel", "idleTimeout", "workEmail", "workPhone", "roles", "programs", "programsAdministered"],
@@ -78,6 +78,9 @@ const SCHEMAS: Readonly<Record<string, readonly string[]>> = {
   BankIdOrder: ["orderId", "autoStartToken", "qrData"],
   BankIdLoginStatus: ["status", "hintCode", "qrData"],
   BankIdVerificationStatus: ["status", "hintCode", "qrData"],
+  // Slice 2c, part 7: OIDC.
+  OidcLink: ["provider", "name", "kind", "accountLabel", "linkedAt"],
+  OidcLinkStart: ["location"],
 };
 
 /**
@@ -129,6 +132,8 @@ const VALUES: Readonly<Record<string, readonly (string | number)[]>> = {
     "recovery-code-made",
     "recovery-code-used",
     "password-reset",
+    "oidc-linked",
+    "oidc-unlinked",
     "api-token-created",
     "api-token-revoked",
     "consent-given",
@@ -142,6 +147,7 @@ const VALUES: Readonly<Record<string, readonly (string | number)[]>> = {
   "Session.method": ["password-email", "password-personnummer", "bankid", "oidc"],
   "BankIdLoginStatus.status": ["pending", "failed", "password-step", "complete"],
   "BankIdVerificationStatus.status": ["pending", "failed", "complete"],
+  "OidcLink.kind": ["google", "microsoft", "apple", "oidc"],
 };
 
 /** The fields that hold a schema that a term names, as Schema.field, each with that schema. */
@@ -166,6 +172,8 @@ const REFERENCES: Readonly<Record<string, string>> = {
   // Slice 2c, part 6.
   "Profile.user": "User",
   "Profile.emailChange": "EmailChange",
+  // Slice 2c, part 7.
+  "Me.emailChange": "EmailChange",
 };
 
 /** The fields that hold a list of a schema that a term names, as Schema.field, each with the schema of its items. */
@@ -179,6 +187,8 @@ const LISTS: Readonly<Record<string, string>> = {
   "AuthorizationRequest.companies": "CompanySummary",
   // Slice 2c, part 6.
   "AccountActivity.events": "AccountEvent",
+  // Slice 2c, part 7.
+  "Me.oidcLinks": "OidcLink",
 };
 
 /**
@@ -214,7 +224,7 @@ const TERMS: readonly (readonly [string, readonly string[]])[] = [
       "Member.name",
     ],
   ],
-  ["NortFox ID / login identity", ["User", "Me", "Profile", "Profile.emailChange", "EmailChange", "EmailChange.email", "EmailChange.expiresAt"]],
+  ["NortFox ID / login identity", ["User", "Me", "Me.emailChange", "Profile", "Profile.emailChange", "EmailChange", "EmailChange.email", "EmailChange.expiresAt"]],
   ["(no screen word) / verification", ["Verification", "Verification.password", "ChangeVerification"]],
   [
     "BankID / BankID",
@@ -228,6 +238,10 @@ const TERMS: readonly (readonly [string, readonly string[]])[] = [
       "BankIdVerificationStatus",
       "BankIdVerificationStatus.status",
     ],
+  ],
+  [
+    "(no screen word) / OIDC link",
+    ["Me.oidcLinks", "OidcLink", "OidcLink.provider", "OidcLink.name", "OidcLink.kind", "OidcLink.accountLabel", "OidcLink.linkedAt", "OidcLinkStart", "OidcLinkStart.location"],
   ],
   ["Återställningskod / recovery code", ["RecoveryCode", "RecoveryCode.code"]],
   ["Kontoaktivitet / account activity", ["AccountActivity", "AccountActivity.events", "AccountEvent", "AccountEvent.kind", "AccountEvent.at", "AccountEvent.details"]],

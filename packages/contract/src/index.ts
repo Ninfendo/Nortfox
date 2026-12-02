@@ -86,6 +86,7 @@ export {
   PasswordSignIn,
   SetupResult,
   collectBankIdLogin,
+  completeOidcLogin,
   completeSetup,
   confirmBankIdLogin,
   loginWithPassword,
@@ -93,6 +94,7 @@ export {
   requestPasswordReset,
   resetPassword,
   startBankIdLogin,
+  startOidcLogin,
   useRecoveryCode,
   verifyTotp,
 } from "./operations/auth.ts";
@@ -133,6 +135,10 @@ export {
   EmailChange,
   LANGUAGES,
   Me,
+  OIDC_KINDS,
+  OIDC_PROVIDER_ID,
+  OidcLink,
+  OidcLinkStart,
   Profile,
   RecoveryCode,
   TWO_STEP_CHOICES,
@@ -150,12 +156,15 @@ export {
   deleteMe,
   enrolTotp,
   getMe,
+  linkOidc,
   listMyActivity,
   startBankIdVerification,
+  startOidcLink,
+  unlinkOidc,
   updateMe,
   updateTwoStep,
 } from "./operations/me.ts";
-export type { AccountEventKind, VerifiedChange } from "./operations/me.ts";
+export type { AccountEventKind, OidcKind, VerifiedChange } from "./operations/me.ts";
 export {
   PermissionCatalogue,
   PermissionEntry,

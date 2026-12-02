@@ -323,12 +323,14 @@ export interface BankIdApproval {
  * list: startBankIdVerification starts an order only for a change on it, and
  * the change refuses an order for one that is not. updateMe approves the name
  * and the mobile number, and not a new personal e-mail address, also with
- * another field; deleteMe the deletion, with its text for the BankID app.
- * unlinkOidc joins with OIDC. enrolTotp (which confirmTotp completes),
- * updateTwoStep and createRecoveryCode need the password.
+ * another field; unlinkOidc an unlink, of the provider that its change
+ * names; deleteMe the deletion, with its text for the BankID app. enrolTotp
+ * (which confirmTotp completes), updateTwoStep, createRecoveryCode and
+ * linkOidc need the password.
  */
 export const BANKID_VERIFIABLE: Readonly<Partial<Record<VerifiedChange, BankIdApproval>>> = {
   updateMe: { passwordOnly: "email" },
+  unlinkOidc: {},
   deleteMe: { userVisibleData: DELETION_TEXT },
 };
 

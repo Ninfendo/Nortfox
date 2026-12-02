@@ -134,6 +134,9 @@ describe("no actor", () => {
       "deleteMe",
       "startBankIdVerification",
       "collectBankIdVerification",
+      "startOidcLink",
+      "linkOidc",
+      "unlinkOidc",
       "testBookVoucher",
       "testListAccounts",
     ]);
@@ -199,6 +202,9 @@ describe("no actor", () => {
       ...writeLabels("/v1/me", "DELETE"),
       ...writeLabels("/v1/me/verifications/bankid"),
       ...writeLabels("/v1/me/verifications/bankid/{orderId}/collect"),
+      ...writeLabels("/v1/me/oidc/{provider}/start"),
+      ...writeLabels("/v1/me/oidc/{provider}"),
+      ...writeLabels("/v1/me/oidc/{provider}", "DELETE"),
       ...writeLabels("/v1/test-vouchers"),
     ]);
   });
@@ -373,6 +379,9 @@ describe("no actor by MCP", () => {
       "deleteMe",
       "startBankIdVerification",
       "collectBankIdVerification",
+      "startOidcLink",
+      "linkOidc",
+      "unlinkOidc",
       "testBookVoucher",
       "testListAccounts",
     ]);

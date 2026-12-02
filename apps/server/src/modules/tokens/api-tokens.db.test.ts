@@ -44,6 +44,8 @@ import { codeAt, enrolNewTotp, openEmailChange } from "../../../test/profile.ts"
 import { apiTokenBody, asToken, callWithToken, makeApiToken } from "../../../test/tokens.ts";
 import { apiCompany, calls, invite, joinWith, newMember, sessionIn, type ApiCompany } from "../../../test/users.ts";
 import { bankIdSignIn, turnOnBankId, verifiedOrder } from "../../../test/bankid.ts";
+import { TestIdentityProvider } from "../../../test/identity-provider.ts";
+import { oidcLinkOf, oidcLinkedOf } from "../../../test/oidc.ts";
 import { newToken, tokenHash } from "../../auth/tokens.ts";
 
 /** The operations a token may never call: those that serve or need a browser session, but the ones that run before sign-in, which anyone may call. */
@@ -78,6 +80,8 @@ describe("an API token", () => {
   let superuser: Client;
   let pool: AppPool;
   let server: SignInApp;
+  /** The test identity provider, which the OIDC operations' arguments come from. */
+  let idp: TestIdentityProvider;
   /** The company the tokens work in, which its creator made. */
   let alfa: ApiCompany;
   /** Another company, where alfa's creator is an active member. */
@@ -91,8 +95,9 @@ describe("an API token", () => {
     owner = await db.connect("owner");
     superuser = await db.admin();
     pool = appPool(db, 4);
+    idp = await TestIdentityProvider.start(TEST_ORIGIN);
     // The database stamps an invitation's time with its own clock, so the server's starts at the same time.
-    server = signInApp(pool.database, { clock: testClock(new Date()) });
+    server = signInApp(pool.database, { clock: testClock(new Date()), options: { oidc: idp.providers() } });
     const creator = await addSignInIdentity(owner, { personalIdentityNumber: PERSONAL_IDENTITY_NUMBERS[0] });
     await owner.query("UPDATE access.identities SET mobile = '070-174 06 07' WHERE id = $1", [creator.id]);
     alfa = await apiCompany(server, { app, owner }, "Testbolaget Alfa AB", creator);
@@ -101,6 +106,7 @@ describe("an API token", () => {
   });
 
   afterAll(async () => {
+    await idp.close();
     await pool.pool.end();
     await db.close();
   });
@@ -250,6 +256,13 @@ describe("an API token", () => {
       bankIdSessionOf: (person) => creatorBankIdSession(person),
       bankIdVerificationOf: async (person, operation, change) =>
         (await verifiedOrder(server, server.bankId, await creatorBankIdSession(person), PERSONAL_IDENTITY_NUMBERS[0], operation, change)).orderId,
+      oidcLogin: () => Promise.reject(new Error("No such operation takes an OIDC sign-in.")),
+      oidcLinkOf: (person) => oidcLinkOf(server, idp, person),
+      oidcLinkedOf: async (person) => {
+        // One account of a provider per person: the earlier one goes first.
+        await superuser.query("DELETE FROM access.oidc_links WHERE identity_id = $1", [person.id]);
+        return oidcLinkedOf(server, idp, person);
+      },
     };
 
     it("covers every operation that serves or needs a browser session", () => {
@@ -274,6 +287,9 @@ describe("an API token", () => {
         "deleteMe",
         "startBankIdVerification",
         "collectBankIdVerification",
+        "startOidcLink",
+        "linkOidc",
+        "unlinkOidc",
       ]);
     });
 
@@ -345,19 +361,21 @@ describe("an API token", () => {
     expect((await superuser.query("SELECT count(*) AS tokens FROM access.api_tokens")).rows).toEqual(before.rows);
   });
 
-  it("getMe through it holds no personnummer and no mobile number", async () => {
+  it("getMe through it holds no personnummer, no mobile number, no e-mail change and no OIDC links", async () => {
     const bySession = await jsonOf(await getAs(server, alfa.session, "/v1/me"));
     expect(bySession).toMatchObject({ personalIdentityNumber: PERSONAL_IDENTITY_NUMBERS[0], mobile: "070-174 06 07" });
     const { token } = await makeApiToken(server, alfa.session, { scopes: ["profile"] });
     const byToken = await jsonOf(await asToken(server, token, "GET", "/v1/me"));
     expect(byToken).not.toHaveProperty("personalIdentityNumber");
     expect(byToken).not.toHaveProperty("mobile");
+    expect(byToken).not.toHaveProperty("oidcLinks");
+    expect(byToken).not.toHaveProperty("emailChange");
     expect(JSON.stringify(byToken)).not.toContain(PERSONAL_IDENTITY_NUMBERS[0]);
-    expect(byToken).toEqual(withoutKeys(bySession, ["personalIdentityNumber", "mobile"]));
+    expect(byToken).toEqual(withoutKeys(bySession, ["personalIdentityNumber", "mobile", "emailChange", "oidcLinks"]));
     expect(byToken).toMatchObject({ company: { id: alfa.id }, membership: { id: alfa.membership } });
   });
 
-  it("getMe through an MCP token holds no personnummer and no mobile number", async () => {
+  it("getMe through an MCP token holds no personnummer, no mobile number, no e-mail change and no OIDC links", async () => {
     const bySession = await jsonOf(await getAs(server, alfa.session, "/v1/me"));
     const { tokens } = await mcpLogin(server, alfa.session, alfa.id, ["profile"]);
     const client = await mcpClient(server.app, { token: tokens.access_token });
@@ -366,9 +384,10 @@ describe("an API token", () => {
     expect(answer.isError).toBe(false);
     expect(answer.structured).not.toHaveProperty("personalIdentityNumber");
     expect(answer.structured).not.toHaveProperty("mobile");
+    expect(answer.structured).not.toHaveProperty("oidcLinks");
     expect(JSON.stringify(answer.structured)).not.toContain(PERSONAL_IDENTITY_NUMBERS[0]);
     expect(JSON.stringify(answer.structured)).not.toContain("070-174 06 07");
-    expect(answer.structured).toEqual(withoutKeys(bySession, ["personalIdentityNumber", "mobile"]));
+    expect(answer.structured).toEqual(withoutKeys(bySession, ["personalIdentityNumber", "mobile", "emailChange", "oidcLinks"]));
   });
 
   it("names no actor when it is unknown, or its identity is deleted", async () => {

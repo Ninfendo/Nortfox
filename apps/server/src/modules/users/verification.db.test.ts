@@ -23,7 +23,7 @@
 // are made up, and each personnummer is one of the fixture guard's list.
 
 import { REGISTRY, type Operation } from "@nortfox/contract";
-import { createHash, type Argon2Parameters } from "node:crypto";
+import { createHash, randomUUID, type Argon2Parameters } from "node:crypto";
 import type { Client } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { appPool, appPoolHolding, callTool, mcpClient, problemIn, type AppPool, type ProblemBody } from "../../../test/api.ts";
@@ -42,10 +42,13 @@ import { freshDatabase, inTransaction, type TestDatabase } from "../../../test/d
 import { PERSONAL_IDENTITY_NUMBERS, deleteIdentity } from "../../../test/identities.ts";
 import { expectNoTokensButIssuedFromSignInApps, mcpLogin } from "../../../test/oauth.ts";
 import { OPERATION_ARGUMENTS, type ArgumentsFixture } from "../../../test/operation-arguments.ts";
+import { TestIdentityProvider } from "../../../test/identity-provider.ts";
+import { linkAccount, linkCodeOf, linkFields, linkOidcWith, oidcLinkOf, oidcLinkedOf, unlinkOidcWith } from "../../../test/oidc.ts";
 import { LOGIN_DATA_OPERATIONS, codeAt, enrolNewTotp, openEmailChange, profile, verification } from "../../../test/profile.ts";
 import {
   MINUTE,
   SECOND,
+  TEST_ORIGIN,
   addSignInIdentity,
   challengeOf,
   codeOf,
@@ -109,6 +112,8 @@ describe("a change of login data", () => {
   let superuser: Client;
   let pool: AppPool;
   let server: SignInApp;
+  /** The test identity provider, which the links' codes come from. */
+  let idp: TestIdentityProvider;
   /** A company whose creator, its owner, is a system administrator. */
   let company: ApiCompany;
   /** A member of the company, another person. */
@@ -121,14 +126,16 @@ describe("a change of login data", () => {
     owner = await db.connect("owner");
     superuser = await db.admin();
     pool = appPool(db, 4);
+    idp = await TestIdentityProvider.start(TEST_ORIGIN);
     // The database stamps an invitation's time with its own clock, so the server's starts at the same time.
-    server = signInApp(pool.database, { clock: testClock(new Date()) });
+    server = signInApp(pool.database, { clock: testClock(new Date()), options: { oidc: idp.providers() } });
     company = await apiCompany(server, { app, owner });
     member = await newMember(server, { app, owner }, company);
     people.push(company.creator, member.person);
   });
 
   afterAll(async () => {
+    await idp.close();
     await pool.pool.end();
     await db.close();
   });
@@ -151,7 +158,10 @@ describe("a change of login data", () => {
          (SELECT pg_catalog.jsonb_agg(s ORDER BY s.id) FROM access.sessions AS s WHERE s.identity_id = $1),
          (SELECT pg_catalog.jsonb_agg(c ORDER BY c.id) FROM access.email_changes AS c WHERE c.identity_id = $1),
          (SELECT pg_catalog.jsonb_agg(r ORDER BY r.id) FROM access.recovery_codes AS r WHERE r.identity_id = $1),
-         (SELECT pg_catalog.jsonb_agg(e ORDER BY e.id) FROM access.account_events AS e WHERE e.identity_id = $1)
+         (SELECT pg_catalog.jsonb_agg(e ORDER BY e.id) FROM access.account_events AS e WHERE e.identity_id = $1),
+         (SELECT pg_catalog.jsonb_agg(b ORDER BY b.id) FROM access.bankid_orders AS b WHERE b.identity_id = $1),
+         (SELECT pg_catalog.jsonb_agg(o ORDER BY o.id) FROM access.oidc_requests AS o WHERE o.identity_id = $1),
+         (SELECT pg_catalog.jsonb_agg(l ORDER BY l.id) FROM access.oidc_links AS l WHERE l.identity_id = $1)
        )::text AS rows`,
       [person],
     );
@@ -177,17 +187,23 @@ describe("a change of login data", () => {
     return { server: signInApp(pool.database, { clock: testClock(), passwords: new PasswordHasher({ cost: { memory: 64, passes: 1, parallelism: 1 }, argon2id: counting }) }), checked };
   }
 
-  it("covers the eleven operations that change login data, deleteMe and the two of a BankID verification among them, each only in a browser session", () => {
+  it("covers the thirteen operations that change login data, deleteMe, the two of a BankID verification and the OIDC link and unlink among them, each only in a browser session", () => {
     expect(LOGIN_DATA.map((operation) => operation.operationId)).toEqual([...LOGIN_DATA_OPERATIONS]);
-    expect(LOGIN_DATA_OPERATIONS).toHaveLength(11);
+    expect(LOGIN_DATA_OPERATIONS).toHaveLength(13);
     for (const operation of LOGIN_DATA) {
       expect(operation["x-nortfox"], operation.operationId).toMatchObject({ permission: "signed-in", session: "only", scope: null, company: "none", writes: true });
     }
   });
 
-  /** Each operation that takes a verification: its call with a change and the verification fields given, the field of the verification, and its answer without one. */
+  /**
+   * Each operation that takes a verification: what the change needs first,
+   * made before the person's rows are read, such as a link's code and state;
+   * its call with a change and the verification fields given, the field of
+   * the verification, and its answer without one.
+   */
   const VERIFIED: readonly {
     readonly id: string;
+    readonly prepare?: (server: SignInApp, session: string, person: TestIdentity) => Promise<Readonly<Record<string, unknown>>>;
     readonly call: (server: SignInApp, session: string, fields: Readonly<Record<string, unknown>>) => Promise<Response>;
     /** The fields that carry the password. */
     readonly given: (password: string) => Readonly<Record<string, unknown>>;
@@ -243,12 +259,38 @@ describe("a change of login data", () => {
       pointer: "/verification",
       missing: { status: 400, code: "missing-field", pointer: "/verification" },
     },
+    {
+      id: "linkOidc",
+      // The link's code and state, started in the person's session: every call below sends the same ones.
+      prepare: async (target, session) => {
+        const code = linkFields(await linkCodeOf(target, idp, session, "test-idp", idp.addAccount("test-idp", { id: `account-${randomUUID()}` }).id));
+        return code;
+      },
+      call: (target, session, fields) => linkOidcWith(target, session, "test-idp", fields),
+      given: (password) => verification(password),
+      pointer: "/verification",
+      missing: { status: 400, code: "missing-field", pointer: "/verification" },
+    },
+    {
+      id: "unlinkOidc",
+      // An account linked first, in the person's session.
+      prepare: async (target, session, person) => {
+        await linkAccount(target, idp, session, "test-idp", idp.addAccount("test-idp", { id: `account-${randomUUID()}` }).id, person.password);
+        return {};
+      },
+      call: (target, session, fields) => unlinkOidcWith(target, session, "test-idp", fields),
+      given: (password) => verification(password),
+      pointer: "/verification",
+      missing: { status: 400, code: "missing-field", pointer: "/verification" },
+    },
   ];
 
   it.each(VERIFIED.map((each) => [each.id, each] as const))("%s refuses a change without a verification and with a wrong password, changes nothing, and takes a right one", async (_id, each) => {
     const { person, session } = await signedIn();
+    const prepared = each.prepare === undefined ? {} : await each.prepare(server, session, person);
+    const call = (fields: Readonly<Record<string, unknown>>): Promise<Response> => each.call(server, session, { ...prepared, ...fields });
     const before = await loginRows(person.id);
-    const without = await each.call(server, session, {});
+    const without = await call({});
     expect(without.status).toBe(each.missing.status);
     const problem = await problemIn(without);
     if (each.missing.status === 400) {
@@ -263,7 +305,7 @@ describe("a change of login data", () => {
         pointer: "/verification",
       });
     }
-    const wrong = await each.call(server, session, each.given("ett-fel-lösenord-här"));
+    const wrong = await call(each.given("ett-fel-lösenord-här"));
     expect(await jsonOf(wrong, 422)).toEqual({
       type: "about:blank",
       title: "Unprocessable Content",
@@ -273,7 +315,7 @@ describe("a change of login data", () => {
       pointer: each.pointer,
     });
     expect(await loginRows(person.id)).toBe(before);
-    const right = await each.call(server, session, each.given(person.password));
+    const right = await call(each.given(person.password));
     expect(right.status, await right.clone().text()).toBeLessThan(300);
     expect(await loginRows(person.id)).not.toBe(before);
   });
@@ -635,11 +677,15 @@ describe("a change of login data", () => {
       { id: "updateMe with the name alone", operation: "updateMe", change: { name: "Alva Bankid" }, other: { mobile: "070-174 06 23" }, status: 200 },
       { id: "updateMe with the mobile number alone", operation: "updateMe", change: { mobile: "070-174 06 24" }, other: { name: "Alva Annan" }, status: 200 },
       { id: "deleteMe", operation: "deleteMe", change: { confirmation: true }, other: undefined, status: 204 },
+      { id: "unlinkOidc", operation: "unlinkOidc", change: { provider: "test-idp" }, other: { provider: "plain-idp" }, status: 204 },
     ];
 
-    /** The change of `operation` with `change` and the BankID order `orderId` as its verification, as the web app sends it. */
+    /** The change of `operation` with `change` and the BankID order `orderId` as its verification, as the web app sends it: an unlink's provider goes in its path. */
     function changeWith(session: string, operation: string, change: Readonly<Record<string, unknown>>, orderId: string): Promise<Response> {
       const body = { ...change, verification: { bankIdOrderId: orderId } };
+      if (operation === "unlinkOidc") {
+        return unlinkOidcWith(server, session, String(change["provider"]), { verification: { bankIdOrderId: orderId } });
+      }
       return operation === "deleteMe" ? profile.deleteMe(server, session, body) : profile.updateMe(server, session, body);
     }
 
@@ -648,23 +694,32 @@ describe("a change of login data", () => {
       async (_id, each) => {
         const { person, number, session } = await bankIdSigned();
         const someone = await bankIdSigned();
+        if (each.operation === "unlinkOidc") {
+          // An account to unlink, linked with the password, which every session may give.
+          await linkAccount(server, idp, session, "test-idp", idp.addAccount("test-idp", { id: `account-${randomUUID()}` }).id, person.password);
+        }
+        // The orders that the change refuses, each started and collected first: the person's own rows hold them.
+        const pending = await started(session, each.operation, each.change);
+        const failing = await started(session, each.operation, each.change);
+        server.bankId.fail(failing.autoStartToken, "userCancel");
+        expect(await jsonOf(await collectVerification(server, session, failing.orderId))).toEqual({ status: "failed", hintCode: "userCancel" });
+        const otherOperation = each.operation === "deleteMe" ? { operation: "updateMe", change: { name: "Alva Bankid" } } : { operation: "deleteMe", change: { confirmation: true } };
+        const forOtherOperation = await verifiedOrder(server, server.bankId, session, number, otherOperation.operation, otherOperation.change);
+        const forOtherChange = each.other === undefined ? undefined : await verifiedOrder(server, server.bankId, session, number, each.operation, each.other);
+        const someones = await verifiedOrder(server, server.bankId, someone.session, someone.number, each.operation, each.change);
         const before = await loginRows(person.id);
         const refusedWith: string[] = [];
         const refuse = async (orderId: string, what: string): Promise<void> => {
           expect(await jsonOf(await changeWith(session, each.operation, each.change, orderId), 422), what).toEqual(FAILED);
           refusedWith.push(what);
         };
-        await refuse((await started(session, each.operation, each.change)).orderId, "a pending order");
-        const failing = await started(session, each.operation, each.change);
-        server.bankId.fail(failing.autoStartToken, "userCancel");
-        expect(await jsonOf(await collectVerification(server, session, failing.orderId))).toEqual({ status: "failed", hintCode: "userCancel" });
+        await refuse(pending.orderId, "a pending order");
         await refuse(failing.orderId, "a failed order");
-        const otherOperation = each.operation === "deleteMe" ? { operation: "updateMe", change: { name: "Alva Bankid" } } : { operation: "deleteMe", change: { confirmation: true } };
-        await refuse((await verifiedOrder(server, server.bankId, session, number, otherOperation.operation, otherOperation.change)).orderId, "an order for another operation");
-        if (each.other !== undefined) {
-          await refuse((await verifiedOrder(server, server.bankId, session, number, each.operation, each.other)).orderId, "an order for another change");
+        await refuse(forOtherOperation.orderId, "an order for another operation");
+        if (forOtherChange !== undefined) {
+          await refuse(forOtherChange.orderId, "an order for another change");
         }
-        await refuse((await verifiedOrder(server, server.bankId, someone.session, someone.number, each.operation, each.change)).orderId, "another person's order");
+        await refuse(someones.orderId, "another person's order");
         // Nothing changed. (The clock moves next, and the session then notes a request.)
         expect(await loginRows(person.id)).toBe(before);
         const late = await verifiedOrder(server, server.bankId, session, number, each.operation, each.change);
@@ -811,6 +866,7 @@ describe("a change of login data", () => {
       ["enrolTotp", "enrolTotp", {}, "/operation"],
       ["updateTwoStep", "updateTwoStep", { twoStep: "every_login" }, "/operation"],
       ["createRecoveryCode", "createRecoveryCode", {}, "/operation"],
+      ["linkOidc", "linkOidc", { provider: "test-idp", code: "a-code-of-the-provider", state: `nff_${"S".repeat(43)}` }, "/operation"],
     ] as const)("startBankIdVerification refuses %s with password-verification-required, starts no order and calls no provider", async (_id, operation, change, pointer) => {
       const { session } = await bankIdSigned();
       const orders = await ordersNow();
@@ -942,6 +998,21 @@ describe("a change of login data", () => {
       await holding.pool.end();
     });
 
+    it("unlinkOidc by BankID: an order used by a parallel call between the check and the run refuses the run, and unlinks nothing", async () => {
+      const { person, number, session } = await bankIdSigned();
+      await linkAccount(server, idp, session, "test-idp", idp.addAccount("test-idp", { id: `account-${randomUUID()}` }).id, person.password);
+      const order = await verifiedOrder(server, server.bankId, session, number, "unlinkOidc", { provider: "test-idp" });
+      const holding = appPoolHolding(db, 2, /FOR NO KEY UPDATE/);
+      const racing = signInApp(holding.database, { clock: server.clock, options: { bankId: server.bankId, oidc: idp.providers() } });
+      const late = unlinkOidcWith(racing, session, "test-idp", { verification: { bankIdOrderId: order.orderId } });
+      await holding.gate.reached;
+      await useOrder(person.id, order.orderId, "unlinkOidc", { provider: "test-idp" });
+      holding.gate.open();
+      expect(await jsonOf(await late, 422)).toEqual(FAILED);
+      expect((await superuser.query("SELECT 1 FROM access.oidc_links WHERE identity_id = $1", [person.id])).rowCount).toBe(1);
+      await holding.pool.end();
+    });
+
     it("deleteMe by BankID leaves each company while the order still counts, then deletes the identity", async () => {
       const { person, number, session } = await bankIdSigned();
       const { token } = await invite(server, company.session, person.email, "Alva Bankid");
@@ -1011,6 +1082,13 @@ describe("a change of login data", () => {
         const session = await ownerBankIdSession(person);
         return (await verifiedOrder(server, server.bankId, session, await numberOf(person.id), operation, change)).orderId;
       },
+      oidcLogin: () => Promise.reject(new Error("No operation that changes login data takes an OIDC sign-in.")),
+      oidcLinkOf: (person) => oidcLinkOf(server, idp, person, company.session),
+      oidcLinkedOf: async (person) => {
+        // One account of a provider per person: the earlier one goes first.
+        await superuser.query("DELETE FROM access.oidc_links WHERE identity_id = $1", [person.id]);
+        return oidcLinkedOf(server, idp, person);
+      },
     };
 
     /** A session of the company's owner from a BankID login: the owner gets a personnummer of the fixture list and BankID on, the first time. */
@@ -1022,8 +1100,8 @@ describe("a change of login data", () => {
       return bankIdSignIn(server, server.bankId, { ...person, personalIdentityNumber: await numberOf(person.id) });
     }
 
-    it.each(LOGIN_DATA_OPERATIONS.map((id) => [id] as const))("%s refuses an API token with every scope, and an MCP token with every scope, with session-required, and changes nothing", async (id) => {
-      const operation = LOGIN_DATA.find((each) => each.operationId === id);
+    it.each([...LOGIN_DATA_OPERATIONS, "startOidcLink"].map((id) => [id] as const))("%s refuses an API token with every scope, and an MCP token with every scope, with session-required, and changes nothing", async (id) => {
+      const operation = REGISTRY.find((each) => each.operationId === id);
       const argumentsOf = OPERATION_ARGUMENTS[id];
       if (operation === undefined || argumentsOf === undefined) {
         throw new Error(`${id} is not in the registry, or has no arguments in test/operation-arguments.ts.`);

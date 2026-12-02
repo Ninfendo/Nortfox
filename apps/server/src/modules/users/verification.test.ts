@@ -14,14 +14,17 @@ import { describe, expect, it } from "vitest";
 import { BANKID_VERIFIABLE, DELETION_TEXT, bankIdRefused, changeHashOf } from "./verification.ts";
 
 describe("BANKID_VERIFIABLE", () => {
-  it("lists what BankID may approve: updateMe without the e-mail address, and deleteMe, with its text for the BankID app", () => {
-    expect(BANKID_VERIFIABLE).toEqual({ updateMe: { passwordOnly: "email" }, deleteMe: { userVisibleData: "Godkänn borttagning av ditt NortFox ID" } });
+  it("the list of what BankID may approve is updateMe without the e-mail, unlinkOidc and deleteMe", () => {
+    expect(BANKID_VERIFIABLE).toEqual({ updateMe: { passwordOnly: "email" }, unlinkOidc: {}, deleteMe: { userVisibleData: "Godkänn borttagning av ditt NortFox ID" } });
     expect(DELETION_TEXT).toBe("Godkänn borttagning av ditt NortFox ID");
   });
 
-  it("refuses every other change that takes a verification, by its operation", () => {
-    expect(VERIFIED_CHANGES.filter((operation) => bankIdRefused(operation, {}) === "/operation")).toEqual(["enrolTotp", "updateTwoStep", "createRecoveryCode"]);
-    expect(bankIdRefused("linkOidc", {})).toBe("/operation");
+  it("refuses every other change that takes a verification, by its operation: linkOidc among them", () => {
+    expect(VERIFIED_CHANGES.filter((operation) => bankIdRefused(operation, {}) === "/operation")).toEqual(["enrolTotp", "updateTwoStep", "createRecoveryCode", "linkOidc"]);
+  });
+
+  it("approves unlinkOidc, of the provider its change names", () => {
+    expect(bankIdRefused("unlinkOidc", { provider: "google" })).toBeUndefined();
   });
 
   it.each<[string, object, string | undefined]>([

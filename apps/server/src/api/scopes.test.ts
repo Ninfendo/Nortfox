@@ -78,6 +78,9 @@ describe("authorize with a token", () => {
       "deleteMe",
       "startBankIdVerification",
       "collectBankIdVerification",
+      "startOidcLink",
+      "linkOidc",
+      "unlinkOidc",
     ]);
   });
 

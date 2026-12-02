@@ -177,6 +177,7 @@ import { ledgerRule } from "./ledger-refusals.ts";
 import type { CompanyTurns, Turn } from "./turns.ts";
 import type { InstallMail } from "../mail/mailer.ts";
 import type { BankIdProvider } from "../modules/auth/bankid/provider.ts";
+import type { OidcProviders } from "../modules/auth/oidc.ts";
 
 /** A handler's refusal by a rule: a stable code, a sentence, and the field and facts when it has them. */
 export interface RuleRefusal {
@@ -290,7 +291,7 @@ export interface RequestFacts {
   readonly login?: string;
 }
 
-/** What the server's own handlers use besides the database: the password wrapper, the install secret, the install's mail, its BankID provider and its public origin. */
+/** What the server's own handlers use besides the database: the password wrapper, the install secret, the install's mail, its BankID and OIDC providers, and its public origin. */
 export interface Services {
   /** The one wrapper of passwords (auth/password.ts). */
   readonly passwords: PasswordHasher;
@@ -306,6 +307,12 @@ export interface Services {
    * bankid-not-configured.
    */
   readonly bankId: BankIdProvider | undefined;
+  /**
+   * The install's OIDC providers, from its providers file
+   * (modules/auth/oidc.ts): none without one, and then every OIDC operation
+   * refuses with 422 oidc-not-configured.
+   */
+  readonly oidc: OidcProviders;
   /** The origin people open NortFox at: the issuer of the MCP login, which each redirect back to an MCP client names. */
   readonly publicOrigin: string;
 }

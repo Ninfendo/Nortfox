@@ -120,6 +120,52 @@ export const User = z
 
 export type User = z.infer<typeof User>;
 
+export const EmailChange = z
+  .strictObject({
+    email: personal(z.string().meta({ description: "The new personal e-mail address, which the code was sent to." })),
+    expiresAt: z.iso.datetime().meta({ description: "When the code stops working: 20 minutes after it was sent." }),
+  })
+  .meta({
+    id: "EmailChange",
+    description: "A new personal e-mail address that waits for its code: it takes the place of the person's address only once confirmPersonalEmail takes the code.",
+  });
+
+export type EmailChange = z.infer<typeof EmailChange>;
+
+/** The kinds of OIDC provider: the presets google, microsoft and apple, and oidc for a provider of the install's own (plan 2.17). */
+export const OIDC_KINDS = ["google", "microsoft", "apple", "oidc"] as const;
+
+export type OidcKind = (typeof OIDC_KINDS)[number];
+
+/** An OIDC provider's id, as the install's providers file names it: google, microsoft and apple are the presets. */
+export const OIDC_PROVIDER_ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+/** An OIDC provider's id in a path. */
+export function oidcProvider(): z.ZodString {
+  return z.string().max(64).regex(OIDC_PROVIDER_ID).meta({
+    description: "The OIDC provider's id, as the install's providers file names it: google, microsoft, apple, or a provider of the install's own.",
+  });
+}
+
+export const OidcLink = z
+  .strictObject({
+    provider: z.string().meta({ description: "The provider's id, as the install's providers file names it." }),
+    name: z.string().meta({ description: "The provider's name, such as Google. A provider that the install's providers file no longer names has its id as its name." }),
+    kind: z.enum(OIDC_KINDS).meta({
+      description: "The kind of provider: google, microsoft or apple for a preset, and oidc for a provider of the install's own, or one that the providers file no longer names.",
+    }),
+    accountLabel: personal(
+      z.string().meta({
+        description:
+          "The linked account as the person knows it: the ID token's e-mail address when the link was made, or else its preferred_username, or else its subject. It never finds an account.",
+      }),
+    ),
+    linkedAt: z.iso.datetime().meta({ description: "When the account was linked." }),
+  })
+  .meta({ id: "OidcLink", description: "An account of an OIDC provider that is linked to the person's NortFox ID: the person signs in with it." });
+
+export type OidcLink = z.infer<typeof OidcLink>;
+
 export const Me = z
   .strictObject({
     user: User,
@@ -131,6 +177,11 @@ export const Me = z
     ).optional(),
     mobile: personal(z.string().meta({ description: "The person's mobile number. Absent when none is set, and always through a token." })).optional(),
     twoStep: TwoStep,
+    // A new personal e-mail address that waits for its code, while one does: absent when none waits, and always through a token.
+    emailChange: EmailChange.optional(),
+    oidcLinks: z.array(OidcLink).optional().meta({
+      description: "The accounts of OIDC providers linked to the person's NortFox ID, by provider: an empty list when none is. Absent through a token.",
+    }),
     // The company the request works in, and the person's membership there: absent when it works in none.
     company: Company.optional(),
     membership: Membership.optional(),
@@ -154,8 +205,10 @@ export const getMe = defineOperation({
   summary: "Read yourself",
   description:
     "Gives the signed-in person: their name, e-mail address and language, their personnummer and mobile number when set, and their two-step choice. " +
+    "In a browser session it gives the new personal e-mail address that waits for its code too, while one does, and the accounts of OIDC providers linked to the NortFox ID. " +
     "When the request works in a company, it gives that company too, with the person's membership there, its roles, program grants and programs administered, and the permissions the request holds there. " +
-    "Through a token it gives no personnummer and no mobile number, even when they are set, and the permissions are its person's in the token's company now.",
+    "Through a token it gives no personnummer and no mobile number, even when they are set, and the permissions are its person's in the token's company now. " +
+    "Nor does it give a token the e-mail change or the linked accounts.",
   output: Me,
   permission: "signed-in",
   scope: "profile",
@@ -234,18 +287,6 @@ export const ChangeVerification = z
   });
 
 export type ChangeVerification = z.infer<typeof ChangeVerification>;
-
-export const EmailChange = z
-  .strictObject({
-    email: personal(z.string().meta({ description: "The new personal e-mail address, which the code was sent to." })),
-    expiresAt: z.iso.datetime().meta({ description: "When the code stops working: 20 minutes after it was sent." }),
-  })
-  .meta({
-    id: "EmailChange",
-    description: "A new personal e-mail address that waits for its code: it takes the place of the person's address only once confirmPersonalEmail takes the code.",
-  });
-
-export type EmailChange = z.infer<typeof EmailChange>;
 
 export const Profile = z
   .strictObject({
@@ -467,7 +508,7 @@ export type RecoveryCode = z.infer<typeof RecoveryCode>;
 /**
  * The kinds of event in Kontoaktivitet, the person's own events across
  * companies (issue 12, The login identity 11; plan 2.10). The list is
- * NortFox's own: no help page names the events. Part 7 adds the OIDC links.
+ * NortFox's own: no help page names the events.
  */
 export const ACCOUNT_EVENT_KINDS = [
   "sign-in",
@@ -484,6 +525,8 @@ export const ACCOUNT_EVENT_KINDS = [
   "recovery-code-made",
   "recovery-code-used",
   "password-reset",
+  "oidc-linked",
+  "oidc-unlinked",
   "api-token-created",
   "api-token-revoked",
   "consent-given",
@@ -499,7 +542,7 @@ export type AccountEventKind = (typeof ACCOUNT_EVENT_KINDS)[number];
 /** The facts of an event of Kontoaktivitet, each where its kind has it (docs/api.md, Kontoaktivitet). */
 export const AccountEventDetails = z
   .strictObject({
-    method: z.string().optional().meta({ description: "A sign-in's method, such as password-email or password-personnummer." }),
+    method: z.string().optional().meta({ description: "A sign-in's method: password-email, password-personnummer, bankid or oidc." }),
     secondStep: z.string().optional().meta({ description: "A sign-in's second step, when it got that far: totp or known-device." }),
     application: z
       .enum(["web", "mcp-client"])
@@ -518,6 +561,8 @@ export const AccountEventDetails = z
     consentId: z.uuid().optional().meta({ description: "The consent's id." }),
     scopes: z.array(z.string()).optional().meta({ description: "The scopes of the API token or the consent." }),
     token: z.enum(["access", "refresh"]).optional().meta({ description: "The kind of MCP token that its client revoked." }),
+    provider: z.string().optional().meta({ description: "The OIDC provider of an account linked or unlinked, or of a sign-in with it, by its id." }),
+    accountLabel: z.string().optional().meta({ description: "The label of the OIDC account linked or unlinked, or signed in with: its e-mail address or its username, as the link keeps it." }),
   })
   .meta({ id: "AccountEventDetails", description: "The facts of an event of Kontoaktivitet: each kind has those that tell of it." });
 
@@ -553,7 +598,7 @@ export const listMyActivity = defineOperation({
   summary: "Read your Kontoaktivitet",
   description:
     "Gives the signed-in person's Kontoaktivitet: their own events across companies, the 100 latest, the newest first, such as each sign-in and failed sign-in, " +
-    "each change of their login data, each API token made or revoked, each consent given or revoked, and each company made or left. " +
+    "each change of their login data, each OIDC account linked or unlinked, each API token made or revoked, each consent given or revoked, and each company made or left. " +
     "It gives only the person's own events. It tells of the person's other companies, so it needs a browser session: a token is refused it with 403 session-required.",
   output: AccountActivity,
   permission: "signed-in",
@@ -591,6 +636,25 @@ export const deleteMe = defineOperation({
   tool: `Deletes your NortFox ID. ${BROWSER_SESSION}`,
   writes: true,
 });
+
+/** The state of a request to an OIDC provider: nff_ and 43 characters of base64url, which the provider gives back with its code. */
+export const OIDC_STATE = /^nff_[A-Za-z0-9_-]{43}$/;
+
+/** linkOidc's body: the provider's code and state, and the password. */
+const LinkOidcBody = z.strictObject({
+  code: z.string().min(1).max(4096).meta({ description: "The provider's authorization code, which came back to the web app's page /me/oidc/<provider>/callback." }),
+  state: z.string().regex(OIDC_STATE).meta({ description: "The state that came back with the code: the one in the address that startOidcLink gave." }),
+  iss: z
+    .string()
+    .min(1)
+    .max(2048)
+    .optional()
+    .meta({ description: "The provider's issuer, when it came back with the code: a provider that names itself in its answer (RFC 9207) needs it." }),
+  verification: Verification,
+});
+
+/** unlinkOidc's body: the verification alone. */
+const UnlinkOidcBody = z.strictObject({ verification: ChangeVerification });
 
 /** createRecoveryCode's body: the verification alone. */
 const CreateRecoveryCodeBody = z.strictObject({ verification: Verification });
@@ -655,14 +719,15 @@ export type BankIdVerificationStatus = z.infer<typeof BankIdVerificationStatus>;
  * verification, by their operation's id: those a BankID verification may be
  * started for, and those it is refused for.
  */
-export const VERIFIED_CHANGES = ["updateMe", "enrolTotp", "updateTwoStep", "createRecoveryCode", "deleteMe"] as const;
+export const VERIFIED_CHANGES = ["updateMe", "enrolTotp", "updateTwoStep", "createRecoveryCode", "deleteMe", "linkOidc", "unlinkOidc"] as const;
 
 export type VerifiedChange = (typeof VERIFIED_CHANGES)[number];
 
 /**
  * The body of each change of VERIFIED_CHANGES without its verification: the
  * change that a BankID verification is started for, which the server parses
- * the change by.
+ * the change by. linkOidc's and unlinkOidc's name the provider of their path
+ * too, so an order for one provider's unlink approves no other's.
  */
 export const VERIFIED_CHANGE_BODIES = {
   updateMe: UpdateMeBody.omit({ verification: true }),
@@ -670,6 +735,8 @@ export const VERIFIED_CHANGE_BODIES = {
   updateTwoStep: UpdateTwoStepBody.omit({ verification: true }),
   createRecoveryCode: CreateRecoveryCodeBody.omit({ verification: true }),
   deleteMe: DeleteMeBody.omit({ verification: true }),
+  linkOidc: LinkOidcBody.omit({ verification: true }).extend({ provider: oidcProvider() }),
+  unlinkOidc: z.strictObject({ provider: oidcProvider() }),
 } as const satisfies Readonly<Record<VerifiedChange, z.ZodObject>>;
 
 /** Every field of the bodies of VERIFIED_CHANGES but the verification, each optional: what a change may hold. */
@@ -678,11 +745,12 @@ const Change = z
     ...VERIFIED_CHANGE_BODIES.updateMe.shape,
     ...VERIFIED_CHANGE_BODIES.updateTwoStep.partial().shape,
     ...VERIFIED_CHANGE_BODIES.deleteMe.partial().shape,
+    ...VERIFIED_CHANGE_BODIES.linkOidc.partial().shape,
   })
   .meta({
     id: "VerifiedChangeBody",
     description:
-      "The change that a BankID order is started for: the body that the change will send, without its verification. The order works only for exactly this change.",
+      "The change that a BankID order is started for: the body that the change will send, without its verification, and for linkOidc and unlinkOidc the provider of the path. The order works only for exactly this change.",
   });
 
 /** startBankIdVerification: a BankID order that approves one change of login data (issue 12, The login identity 9; plan 2.16). */
@@ -695,8 +763,8 @@ export const startBankIdVerification = defineOperation({
   description:
     "Starts a BankID order for the signed-in person's personnummer, which approves one change of login data: operation names it, and change holds the body it will send, without its verification. " +
     "It works only in a session from a BankID login: any other session gets 422 bankid-login-required, and the password is its verification. " +
-    "BankID approves only what gives out no other way to sign in: updateMe's name and mobile number, and deleteMe. " +
-    "A new personal e-mail address, enrolTotp, updateTwoStep and createRecoveryCode get 422 password-verification-required. " +
+    "BankID approves only what gives out no other way to sign in: updateMe's name and mobile number, unlinkOidc and deleteMe. " +
+    "A new personal e-mail address, enrolTotp, updateTwoStep, createRecoveryCode and linkOidc get 422 password-verification-required. " +
     "The answer gives the order's id once, and collectBankIdVerification follows. With no BankID provider set up for the install, it gets 422 bankid-not-configured. " +
     SESSION_ONLY,
   body: z.strictObject({
@@ -728,5 +796,90 @@ export const collectBankIdVerification = defineOperation({
   permission: "signed-in",
   session: "only",
   tool: `Collects a BankID verification of a change of your login data. ${BROWSER_SESSION}`,
+  writes: true,
+});
+
+export const OidcLinkStart = z
+  .strictObject({
+    location: secret(
+      z.string().meta({
+        description:
+          "The provider's address, which the browser goes to: it holds the request's state, and asks the person to pick the account where the provider offers that. It works for 10 minutes, and no answer gives it again.",
+      }),
+    ),
+  })
+  .meta({ id: "OidcLinkStart", description: "Where the browser goes to link an account of an OIDC provider." });
+
+export type OidcLinkStart = z.infer<typeof OidcLinkStart>;
+
+/** The provider of a link's path. */
+const PROVIDER_PATH = z.strictObject({ provider: oidcProvider() });
+
+/** startOidcLink: the browser goes to the provider to link an account (plan 2.17; 2g's needs 1 and 2). */
+export const startOidcLink = defineOperation({
+  id: "startOidcLink",
+  method: "post",
+  path: "/v1/me/oidc/{provider}/start",
+  tags: ["me"],
+  summary: "Start linking an OIDC account",
+  description:
+    "Starts linking an account of the OIDC provider to the signed-in person's NortFox ID: the answer gives the provider's address, which the browser goes to. " +
+    "The provider brings the browser back to the web app's page /me/oidc/<provider>/callback with a code and the state, which linkOidc takes with the password, within 10 minutes, in this session. " +
+    "For Google, Microsoft and a provider whose discovery document offers it, the address asks the person to pick the account. " +
+    "The answer gives the address once: a repeat of the request gets 409 answer-shown-once. A provider that the install does not set up gets 422 oidc-not-configured. " +
+    "It needs a browser session: a token is refused it with 403 session-required.",
+  params: PROVIDER_PATH,
+  output: OidcLinkStart,
+  status: 201,
+  permission: "signed-in",
+  session: "only",
+  tool: `Starts linking an account of an OIDC provider to your NortFox ID. ${BROWSER_SESSION}`,
+  writes: true,
+});
+
+/** linkOidc: links the account of the provider's code to the person's NortFox ID, with the password (issue 12, The login identity 2 and 9; I15). */
+export const linkOidc = defineOperation({
+  id: "linkOidc",
+  method: "post",
+  path: "/v1/me/oidc/{provider}",
+  tags: ["me"],
+  summary: "Link an OIDC account",
+  description:
+    "Links the provider's account to the signed-in person's NortFox ID, with the code and the state that the provider gave the web app's page, and the password as the verification: a new way to sign in needs the password. " +
+    "The state must be of a link that startOidcLink started for this provider, in this session, within its 10 minutes, and not used: any other gets 422 oidc-link-failed, and so does a code that the provider refuses. " +
+    "A wrong password gets 422 verification-failed, and uses nothing: the right password then links with the same code and state. " +
+    "An account that another NortFox ID has linked gets 422 oidc-account-taken, and a second account of the provider 422 oidc-provider-linked. " +
+    "The link keeps the account's e-mail address, or else its username, or else its subject, as its label, which never finds an account. " +
+    SESSION_ONLY,
+  params: PROVIDER_PATH,
+  body: LinkOidcBody,
+  output: NoBody,
+  status: 204,
+  permission: "signed-in",
+  session: "only",
+  verifies: "password",
+  tool: `Links an account of an OIDC provider to your NortFox ID. ${BROWSER_SESSION}`,
+  writes: true,
+});
+
+/** unlinkOidc: unlinks the person's account of the provider, with a verification of either kind. */
+export const unlinkOidc = defineOperation({
+  id: "unlinkOidc",
+  method: "delete",
+  path: "/v1/me/oidc/{provider}",
+  tags: ["me"],
+  summary: "Unlink an OIDC account",
+  description:
+    "Unlinks the signed-in person's account of the provider from the NortFox ID, also of a provider that the install no longer sets up, with a verification: the password, or a BankID order for this unlink. " +
+    "A provider with no account linked gets 422 oidc-link-not-found. " +
+    SESSION_ONLY,
+  params: PROVIDER_PATH,
+  body: UnlinkOidcBody,
+  output: NoBody,
+  status: 204,
+  permission: "signed-in",
+  session: "only",
+  verifies: "password",
+  tool: `Unlinks your account of an OIDC provider from your NortFox ID. ${BROWSER_SESSION}`,
   writes: true,
 });

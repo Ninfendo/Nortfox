@@ -219,6 +219,8 @@ describe("the company choice", () => {
     expect(me).toEqual({
       user: { id: person.id, name: "Alva Berg", email: person.email, language: "sv" },
       twoStep: "new_device_90_days",
+      // A browser session gets the person's OIDC links: none here.
+      oidcLinks: [],
       company: await companyOf(alfa.id),
       membership: { id: alfa.membership, companyId: alfa.id, userId: person.id, status: "active", adminLevel: "owner", idleTimeout: 120, roles: ["owner"], programs: [], programsAdministered: [] },
       // The owner is a system administrator there.

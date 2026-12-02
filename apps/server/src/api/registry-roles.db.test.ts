@@ -257,6 +257,9 @@ describe("every operation and every role", () => {
     bankIdFirstLogin: () => Promise.reject(new Error("No operation with a permission takes the first BankID login's order.")),
     bankIdSessionOf: () => Promise.reject(new Error("No operation with a permission takes a session from a BankID login.")),
     bankIdVerificationOf: () => Promise.reject(new Error("No operation with a permission takes a BankID verification order.")),
+    oidcLogin: () => Promise.reject(new Error("No operation with a permission takes an OIDC sign-in.")),
+    oidcLinkOf: () => Promise.reject(new Error("No operation with a permission takes an OIDC link.")),
+    oidcLinkedOf: () => Promise.reject(new Error("No operation with a permission takes an OIDC link.")),
   };
 
   /** Arguments of `operation` that succeed for a holder: the test-only reads take none. */

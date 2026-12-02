@@ -11,10 +11,10 @@
 import { z } from "zod";
 import { emailAddress, identityAddress } from "../address.ts";
 import { secret } from "../fields.ts";
-import { NoBody, defineOperation } from "../operation.ts";
+import { NoBody, Redirect, defineOperation } from "../operation.ts";
 import { newPassword } from "../password.ts";
 import { noNul, singleLine, wellFormed } from "../text.ts";
-import { BankIdOrder, SIX_DIGITS, TotpEnrolment, User, mobileNumber, newPersonalAddress } from "./me.ts";
+import { BankIdOrder, SIX_DIGITS, TotpEnrolment, User, mobileNumber, newPersonalAddress, oidcProvider } from "./me.ts";
 
 /** A token's form: nf, its kind's letter, an underscore and 43 characters of base64url. */
 export function token(letter: string, description: string): z.ZodString {
@@ -341,5 +341,58 @@ export const confirmBankIdLogin = defineOperation({
   permission: "none",
   session: "flow",
   tool: "Ends a browser's first BankID sign-in with the password. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
+  writes: true,
+});
+
+/** The provider of an OIDC sign-in's path. */
+const OIDC_PROVIDER_PATH = z.strictObject({ provider: oidcProvider() });
+
+/** startOidcLogin: the browser goes to the OIDC provider to sign in (issue 12, The login identity 2; plan 2.17). */
+export const startOidcLogin = defineOperation({
+  id: "startOidcLogin",
+  method: "get",
+  path: "/v1/auth/oidc/{provider}/start",
+  tags: ["auth"],
+  summary: "Start a sign-in with an OIDC provider",
+  description:
+    "Sends the browser to the OIDC provider to sign in, with 303: the authorization code flow with PKCE (S256), a state and a nonce. " +
+    "The request is bound to the browser's login cookie, which the answer sets for 10 minutes, and the provider brings the browser back to completeOidcLogin within them. " +
+    "At an MCP client's authorization step the page passes the id of its request: while that request lives and this browser started it, the sign-in keeps its login cookie, names the client, and goes back to its consent page. " +
+    "A provider that the install does not set up gets 422 oidc-not-configured. A HEAD request gets 405: the operation writes.",
+  params: OIDC_PROVIDER_PATH,
+  query: z.strictObject({ authorizationRequestId: AUTHORIZATION_REQUEST_ID }),
+  output: Redirect,
+  status: 303,
+  permission: "none",
+  session: "flow",
+  tool: "Starts a browser's sign-in with an OIDC provider. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
+  writes: true,
+});
+
+/** completeOidcLogin: the provider brings the browser back, and the session opens for the identity that linked the account. */
+export const completeOidcLogin = defineOperation({
+  id: "completeOidcLogin",
+  method: "get",
+  path: "/v1/auth/oidc/{provider}/callback",
+  tags: ["auth"],
+  summary: "End a sign-in with an OIDC provider",
+  description:
+    "Where the OIDC provider brings the browser back: it checks the login cookie and the state, uses the request once, exchanges the code, and checks the ID token. " +
+    "The account's identity, found only by the provider and the account's subject, never by an e-mail address, gets the session cookie with no second step, and the browser goes to the install's start page with 303, " +
+    "or back to the MCP client's consent page while the request whose id the start took lives. " +
+    "An account that no NortFox ID has linked gets 422 oidc-account-not-linked. A state that is unknown, used, past its 10 minutes, of another provider or of another browser, and a code that the provider refuses, get 422 sign-in-failed. " +
+    "The query's other parameters, which a provider may add, are ignored. A provider that the install does not set up gets 422 oidc-not-configured. A HEAD request gets 405: the operation writes.",
+  params: OIDC_PROVIDER_PATH,
+  query: z.strictObject({
+    code: z.string().min(1).max(4096).optional().meta({ description: "The provider's authorization code, when the person signed in there." }),
+    state: token("f", "The state that startOidcLogin sent to the provider, which comes back with the code."),
+    iss: z.string().min(1).max(2048).optional().meta({ description: "The provider's issuer, when it names itself in its answer (RFC 9207)." }),
+    error: z.string().min(1).max(256).optional().meta({ description: "The provider's error code in place of a code, such as access_denied when the person cancelled there." }),
+  }),
+  output: Redirect,
+  status: 303,
+  permission: "none",
+  session: "flow",
+  tool: "Ends a browser's sign-in with an OIDC provider. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
   writes: true,
 });

@@ -17,7 +17,16 @@ import type { TestDatabase } from "./database.ts";
 import { addIdentity, addPassword, someEmail } from "./identities.ts";
 import { FakeBankId } from "./bankid.ts";
 import { FakeMailSink, testMail } from "./mail.ts";
-import { RECOVERY_CODE_SHOWN, expectNoSecretsAtRest, expectNoSecretsInAnswers, expectNoSecretsInMails, expectNoTokensButChallenges, keepVerifiersOf, type SecretsInClear } from "./secrets.ts";
+import {
+  RECOVERY_CODE_SHOWN,
+  expectNoSecretsAtRest,
+  expectNoSecretsInAnswers,
+  expectNoSecretsInMails,
+  expectNoTokensButChallenges,
+  keepVerifiersOf,
+  keptProviderSecrets,
+  type SecretsInClear,
+} from "./secrets.ts";
 import type { AppOptions, ServerApp } from "../src/app.ts";
 import { credentialResolver } from "../src/auth/resolver.ts";
 import { seal } from "../src/auth/secret-box.ts";
@@ -113,10 +122,20 @@ export function expectNoTokensFromSignInApps(): void {
  * any otpauth URI, outside the one answer that gives it, and in a report.
  * And it fails on any of these, and on a token or a code that is not the
  * mail's own, in a mail that each app's fake mail sink kept
- * (expectNoSecretsInMails).
+ * (expectNoSecretsInMails). It fails on a secret of a test identity provider
+ * of the test file anywhere, and on an OIDC request's nonce outside the
+ * start's answer that carries it (test/identity-provider.ts).
  */
 export function expectNoSecretsFromSignInApps(): void {
-  const secrets = { ...secretsOfSignInApps(), totpSecrets: [...madeTotpSecrets, ...givenTotpSecrets()], qrStartSecrets: qrStartSecretsOfSignInApps() };
+  const providers = keptProviderSecrets();
+  const own = secretsOfSignInApps();
+  const secrets = {
+    ...own,
+    passwords: [...own.passwords, ...providers.secrets],
+    totpSecrets: [...madeTotpSecrets, ...givenTotpSecrets()],
+    qrStartSecrets: qrStartSecretsOfSignInApps(),
+    nonces: providers.nonces,
+  };
   for (const server of made) {
     expectNoSecretsInAnswers(server.bodies, server.reports, secrets);
     expectNoSecretsInMails(server.mail.messages, secrets);
@@ -164,13 +183,17 @@ function givenTotpSecrets(): Buffer[] {
  * the test names, every password and code, right or wrong, that a sign-in
  * app of the test file sent, every recovery code that an answer showed and
  * every code that a mail held, every TOTP secret that addSignInIdentity
- * made, and every one that an answer gave in its otpauth URI.
+ * made, and every one that an answer gave in its otpauth URI; every secret
+ * of a test identity provider of the test file, and every OIDC nonce outside
+ * its request's own row.
  */
 export async function expectNoSecretsAtRestFromSignInApps(db: TestDatabase, secrets: SecretsInClear = {}): Promise<void> {
   const sent = secretsOfSignInApps();
+  const providers = keptProviderSecrets();
   await expectNoSecretsAtRest(db, {
     ...secrets,
-    passwords: [...(secrets.passwords ?? []), ...sent.passwords],
+    passwords: [...(secrets.passwords ?? []), ...sent.passwords, ...providers.secrets],
+    nonces: [...(secrets.nonces ?? []), ...providers.nonces],
     totpSecrets: [...(secrets.totpSecrets ?? []), ...madeTotpSecrets, ...givenTotpSecrets()],
     codes: [...(secrets.codes ?? []), ...sent.codes],
     qrStartSecrets: [...(secrets.qrStartSecrets ?? []), ...qrStartSecretsOfSignInApps()],

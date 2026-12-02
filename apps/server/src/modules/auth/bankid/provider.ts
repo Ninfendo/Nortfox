@@ -5,7 +5,7 @@
 // cancel, so a real provider plugs in later (slice 2f). No provider ships
 // before 2f: an install has none, and the five BankID operations refuse with
 // 422 bankid-not-configured (Services in api/operation.ts). The fake of the
-// tests (apps/server/test/bankid.ts) is test support only and never ships in
+// tests (in apps/server/test) is test support only and never ships in
 // the image: a shipped fake would let anyone sign in as anyone.
 //
 // A personnummer goes in and out in NortFox's own form, twelve digits with a

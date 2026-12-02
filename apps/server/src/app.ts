@@ -2,7 +2,8 @@
 
 // The app: /v1 from the registry, /mcp with a tool for each of its
 // operations, the MCP login's metadata documents and OAuth endpoints, which
-// the install's public origin issues (api/oauth.ts), the API description at
+// the install's public origin issues (api/oauth.ts), the form POSTs of an
+// OIDC provider's answer (api/oidc-callbacks.ts), the API description at
 // /openapi.json, and problem details for an unknown path and for an error
 // the server did not expect. The operations that run before sign-in and the
 // OAuth routes share one limit per address (api/rate-limit.ts). createApp
@@ -43,6 +44,8 @@ import { PasswordHasher } from "./auth/password.ts";
 import type { Database } from "./db/database.ts";
 import type { InstallMail } from "./mail/mailer.ts";
 import { guardedBankId, type BankIdProvider } from "./modules/auth/bankid/provider.ts";
+import { OidcProviders } from "./modules/auth/oidc.ts";
+import { loginFormRoute, mountLinkForm } from "./api/oidc-callbacks.ts";
 import { serverHandlers } from "./handlers.ts";
 import { openApiDocument } from "./openapi.ts";
 
@@ -90,9 +93,16 @@ export interface AppOptions {
    * The install's BankID provider. By default none, as every install has
    * until a real provider ships (slice 2f), and the BankID operations refuse
    * with bankid-not-configured. The tests pass their fake
-   * (apps/server/test/bankid.ts), which no setting of an install selects.
+   * (in apps/server/test), which no setting of an install selects.
    */
   readonly bankId?: BankIdProvider;
+  /**
+   * The install's OIDC providers (modules/auth/oidc.ts), from its providers
+   * file. By default none, and the OIDC operations refuse with
+   * oidc-not-configured. The tests pass providers that point at their
+   * identity provider in the test's process (apps/server/test).
+   */
+  readonly oidc?: OidcProviders;
   /**
    * The origin people open NortFox at, such as https://nortfox.example: the
    * issuer of the MCP login, and the origin of its resource, /mcp. Its web
@@ -184,6 +194,7 @@ export function createApp(options: AppOptions): ServerApp {
       installKey: options.installKey,
       mail: options.mail,
       bankId: options.bankId === undefined ? undefined : guardedBankId(options.bankId),
+      oidc: options.oidc ?? new OidcProviders([]),
       publicOrigin: options.publicOrigin,
     },
     report,
@@ -192,7 +203,9 @@ export function createApp(options: AppOptions): ServerApp {
     trustProxy,
     limit: addressLimit(new RequestLimiter(now), trustProxy),
   };
-  mountV1(hono, handlers, deps);
+  const callbacks = { publicOrigin: options.publicOrigin, limit: deps.limit };
+  mountV1(hono, handlers, deps, [loginFormRoute(callbacks)]);
+  mountLinkForm(hono, callbacks);
   mountOAuth(hono, { database: options.database, now, publicOrigin: options.publicOrigin, trustProxy, limit: deps.limit });
   mountMcp(hono, handlers, { ...deps, version: options.version });
   // The description is rendered once, at start.

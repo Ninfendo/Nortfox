@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The OIDC sign-in (issue 12, The login identity 2; plan 2.17; I6, I19 to
+// I21), through the install's OIDC providers (oidc.ts). Each operation of a
+// provider that the install does not set up refuses with 422
+// oidc-not-configured, and writes nothing.
+//
+// - startOidcLogin keeps a login request in access.oidc_requests for 10
+//   minutes, bound to the browser's login cookie, with its state (nff_,
+//   kept as its hash), its nonce, and its PKCE verifier sealed under the
+//   install key, and answers 303 to the provider. At an MCP client's
+//   authorization step the page passes the id of the request, nfq_ (the
+//   owner's choice B of 2026-12-01): while that request lives and is bound to
+//   the browser's login cookie, the start keeps that cookie instead of
+//   setting a new one, and the login request keeps the request's row id and
+//   its nfq_ id, sealed as the verifier is. Otherwise a new login cookie
+//   binds the request, which the answer sets for 10 minutes.
+// - completeOidcLogin, where the provider brings the browser back, reads the
+//   login cookie and the state, and uses the login request once: the one of
+//   this provider, bound to this cookie, before its end. Any other, a link
+//   request among them, gets 422 sign-in-failed, as does a browser with no
+//   login cookie (RFC 6749 10.12; RFC 9700 4.7). Then, with no transaction
+//   open, the code is exchanged at the provider and the ID token checked
+//   (oidc.ts): an error of the provider in place of a code, a code it
+//   refuses and an ID token that fails a check get sign-in-failed too. In
+//   one transaction, the active identity that linked the account, by the
+//   provider, the subject and Microsoft's tenant, never by an e-mail address
+//   or a label, gets the session with the method oidc and no second step,
+//   with its cookie and a sign-in in Kontoaktivitet that names the
+//   provider and the link's label. An account that no active identity has
+//   linked gets 422 oidc-account-not-linked, and is written nowhere. The
+//   answer is 303 to the authorization request's consent page,
+//   <origin>/oauth/authorize?request=<nfq_ id>, an address the server builds
+//   itself, while the request whose id the start kept lives and is bound to
+//   the login cookie; to <origin>/ otherwise.
+//
+// A sign-in at an MCP client's authorization step names the client as its
+// application while the request that the login request keeps lives and the
+// login cookie is bound to it (signInApplication, account-events.ts).
+
+import { completeOidcLogin, startOidcLogin } from "@nortfox/contract";
+import { calculatePKCECodeChallenge, randomNonce, randomPKCECodeVerifier } from "openid-client";
+import { handleNone, ok, refused, type Answer, type NoneCall, type RuleRefusal } from "../../api/operation.ts";
+import type { CookieEffect } from "../../auth/cookies.ts";
+import type { InstallKey } from "../../auth/install-key.ts";
+import { open, seal } from "../../auth/secret-box.ts";
+import { newToken, tokenHash, tokenKind } from "../../auth/tokens.ts";
+import { commit, rollBack, type Ending } from "../../db/database.ts";
+import { addAccountEvent, servedRequest, signInApplication, signInDetails } from "./account-events.ts";
+import { redirectUriOf } from "./oidc.ts";
+import { openSession } from "./sign-in.ts";
+
+/** A request to a provider works this long: as long as the login cookie (auth/cookies.ts). */
+export const OIDC_REQUEST_MS = 10 * 60 * 1000;
+
+/** The refusal of every OIDC operation for a provider that the install does not set up. */
+export const OIDC_NOT_CONFIGURED: RuleRefusal = {
+  code: "oidc-not-configured",
+  detail: "This install has no OIDC provider of that id set up, so a sign-in or a link with it does not work here.",
+};
+
+/** The one answer of a callback that does not work here: no login cookie, or a state that is unknown, used, past its end, of another provider or another browser; or a code that the provider refused. */
+const SIGN_IN_FAILED: RuleRefusal = {
+  code: "sign-in-failed",
+  detail: "The sign-in failed: the provider's answer is unknown, used, past its end, of another provider, started in another browser, or refused by the provider.",
+};
+
+/** An account that no active identity has linked. */
+const NOT_LINKED: RuleRefusal = {
+  code: "oidc-account-not-linked",
+  detail: "No NortFox ID has linked this account of the provider. Sign in another way, and link the account under your NortFox ID first.",
+};
+
+/** The context a sealed value of a request is sealed for: the request's state, by its hash, and what it is. */
+function requestContext(stateHash: Buffer, what: "verifier" | "authorization-request"): string[] {
+  return ["oidc-request", stateHash.toString("hex"), what];
+}
+
+/** Seals a value of a request to a provider under the install key, for that request alone. */
+export function sealForRequest(installKey: InstallKey, stateHash: Buffer, what: "verifier" | "authorization-request", value: string): Buffer {
+  return seal(installKey, "provider-secret v1", Buffer.from(value, "ascii"), requestContext(stateHash, what));
+}
+
+/**
+ * Opens a sealed value of a request. One that does not open with the
+ * install key is the server's fault, not the person's: the error names the
+ * key ids, never the value, and the answer is 500.
+ */
+export function openForRequest(installKey: InstallKey, stateHash: Buffer, what: "verifier" | "authorization-request", sealed: Buffer): string {
+  const opened = open(installKey, "provider-secret v1", sealed, requestContext(stateHash, what));
+  if (opened === undefined) {
+    throw new Error(
+      `A sealed value of an OIDC request does not open with the install secret of key id ${String(installKey.keyId)}. Its sealed form names key id ${String(sealed[1])}.`,
+    );
+  }
+  return opened.toString("ascii");
+}
+
+/** A new request's state, nonce and PKCE verifier, with the verifier's challenge. */
+export async function newRequestChecks(): Promise<{ readonly state: string; readonly nonce: string; readonly codeVerifier: string; readonly codeChallenge: string }> {
+  const codeVerifier = randomPKCECodeVerifier();
+  return { state: newToken("oidcState"), nonce: randomNonce(), codeVerifier, codeChallenge: await calculatePKCECodeChallenge(codeVerifier) };
+}
+
+export const startOidcLoginHandler = handleNone(startOidcLogin, async (call, { params, query }): Promise<Answer<{ readonly location: string }>> => {
+  const { database, channel, request, services } = call;
+  const provider = params.provider;
+  if (services.oidc.info(provider) === undefined) {
+    return refused(OIDC_NOT_CONFIGURED);
+  }
+  const checks = await newRequestChecks();
+  const location = await services.oidc.authorizationUrl(provider, "login", {
+    redirectUri: redirectUriOf(services.publicOrigin, provider, "login"),
+    state: checks.state,
+    nonce: checks.nonce,
+    codeChallenge: checks.codeChallenge,
+  });
+  const at = call.now();
+  const stateHash = tokenHash(checks.state);
+  const held = request.login !== undefined && tokenKind(request.login) === "login" ? request.login : undefined;
+  const effects: CookieEffect[] = await database.write({ channel }, async (tx) => {
+    // The request's own cookie, when the browser holds the one that the authorization request is bound to; a new one otherwise.
+    const served = held === undefined ? { id: null } : await servedRequest(tx, { ...request, login: held }, query.authorizationRequestId, at);
+    const binding = served.id === null || held === undefined ? newToken("login") : held;
+    await tx.query("SELECT access.open_oidc_login($1, $2, $3, $4, $5, $6, $7, $8, $9)", [
+      stateHash,
+      checks.nonce,
+      sealForRequest(services.installKey, stateHash, "verifier", checks.codeVerifier),
+      provider,
+      tokenHash(binding),
+      served.id,
+      served.id === null || query.authorizationRequestId === undefined ? null : sealForRequest(services.installKey, stateHash, "authorization-request", query.authorizationRequestId),
+      at,
+      new Date(at.getTime() + OIDC_REQUEST_MS),
+    ]);
+    return commit(binding === held ? [] : [{ kind: "set-login", token: binding }]);
+  });
+  return ok({ location }, effects);
+});
+
+/** A login request that completeOidcLogin used, as access.use_oidc_login gives it. */
+interface UsedRequest {
+  readonly nonce: string;
+  readonly code_verifier: Buffer;
+  readonly oauth_request_id: string | null;
+  readonly oauth_request_token: Buffer | null;
+}
+
+/** What the transaction of a sign-in gave: the session; an account that no active identity has linked; or no session, as for an identity that a deletion holds. */
+type SignedIn = { readonly session: string } | "not-linked" | "failed";
+
+export const completeOidcLoginHandler = handleNone(completeOidcLogin, async (call, { params, query }): Promise<Answer<{ readonly location: string }>> => {
+  const { database, channel, request, services } = call;
+  const provider = params.provider;
+  if (services.oidc.info(provider) === undefined) {
+    return refused(OIDC_NOT_CONFIGURED);
+  }
+  const login = request.login;
+  if (login === undefined) {
+    return refused(SIGN_IN_FAILED);
+  }
+  const at = call.now();
+  const stateHash = tokenHash(query.state);
+  const used = await database.write({ channel }, async (tx): Promise<Ending<UsedRequest | undefined>> => {
+    const found = await tx.query<UsedRequest>("SELECT nonce, code_verifier, oauth_request_id, oauth_request_token FROM access.use_oidc_login($1, $2, $3, $4)", [
+      stateHash,
+      tokenHash(login),
+      provider,
+      at,
+    ]);
+    return commit(found.rows[0]);
+  });
+  if (used === undefined) {
+    return refused(SIGN_IN_FAILED);
+  }
+  const account = await services.oidc.exchange(provider, redirectUriOf(services.publicOrigin, provider, "login"), query, {
+    state: query.state,
+    nonce: used.nonce,
+    codeVerifier: openForRequest(services.installKey, stateHash, "verifier", used.code_verifier),
+  });
+  if (account === undefined) {
+    return refused(SIGN_IN_FAILED);
+  }
+  const signedIn = await signInAs(call, provider, account, used.oauth_request_id, at);
+  if (signedIn === "not-linked") {
+    return refused(NOT_LINKED);
+  }
+  if (signedIn === "failed") {
+    return refused(SIGN_IN_FAILED);
+  }
+  // The consent page of the request that the start kept, while it lives and this browser's login cookie is bound to it.
+  const location =
+    used.oauth_request_token === null
+      ? `${services.publicOrigin}/`
+      : `${services.publicOrigin}/oauth/authorize?request=${openForRequest(services.installKey, stateHash, "authorization-request", used.oauth_request_token)}`;
+  return ok({ location }, [{ kind: "set-session", token: signedIn.session }]);
+});
+
+/**
+ * The sign-in of the active identity that linked `account`, in one
+ * transaction: the identity, held, opens its session with the method oidc
+ * and no second step, and its Kontoaktivitet gets the sign-in, with the
+ * provider and the link's label.
+ */
+function signInAs(call: NoneCall, provider: string, account: { readonly subject: string; readonly tid: string | null }, oauthRequest: string | null, at: Date): Promise<SignedIn> {
+  const { request } = call;
+  return call.database.lookup(call.channel, async (tx): Promise<Ending<SignedIn>> => {
+    const found = await tx.query<{ identity_id: string; account_label: string }>("SELECT identity_id, account_label FROM access.oidc_login_identity($1, $2, $3)", [
+      provider,
+      account.tid,
+      account.subject,
+    ]);
+    const [linked] = found.rows;
+    if (linked === undefined) {
+      return rollBack("not-linked");
+    }
+    // The identity is held, active, since the lookup found it.
+    await tx.actAs(linked.identity_id, "user");
+    const session = await openSession(tx, linked.identity_id, "oidc", null, null, at);
+    if (session === undefined) {
+      return rollBack("failed");
+    }
+    const application = await signInApplication(tx, request, oauthRequest, at);
+    await addAccountEvent(tx, linked.identity_id, {
+      kind: "sign-in",
+      details: { ...signInDetails("oidc", undefined, request, "succeeded", application), provider, accountLabel: linked.account_label },
+    });
+    return commit({ session });
+  });
+}

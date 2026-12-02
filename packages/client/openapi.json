@@ -357,6 +357,16 @@
             ],
             "description": "How often a password sign-in asks for a TOTP code: new_device_90_days on each new device and every 90 days on a known one, or every_login."
           },
+          "emailChange": {
+            "$ref": "#/components/schemas/EmailChange"
+          },
+          "oidcLinks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OidcLink"
+            },
+            "description": "The accounts of OIDC providers linked to the person's NortFox ID, by provider: an empty list when none is. Absent through a token."
+          },
           "company": {
             "$ref": "#/components/schemas/Company"
           },
@@ -378,6 +388,67 @@
         ],
         "additionalProperties": false,
         "description": "The signed-in person, with their own login data, and the company the request works in with the person's membership and permissions there."
+      },
+      "EmailChange": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "The new personal e-mail address, which the code was sent to."
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the code stops working: 20 minutes after it was sent."
+          }
+        },
+        "required": [
+          "email",
+          "expiresAt"
+        ],
+        "additionalProperties": false,
+        "description": "A new personal e-mail address that waits for its code: it takes the place of the person's address only once confirmPersonalEmail takes the code."
+      },
+      "OidcLink": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string",
+            "description": "The provider's id, as the install's providers file names it."
+          },
+          "name": {
+            "type": "string",
+            "description": "The provider's name, such as Google. A provider that the install's providers file no longer names has its id as its name."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "google",
+              "microsoft",
+              "apple",
+              "oidc"
+            ],
+            "description": "The kind of provider: google, microsoft or apple for a preset, and oidc for a provider of the install's own, or one that the providers file no longer names."
+          },
+          "accountLabel": {
+            "type": "string",
+            "description": "The linked account as the person knows it: the ID token's e-mail address when the link was made, or else its preferred_username, or else its subject. It never finds an account."
+          },
+          "linkedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the account was linked."
+          }
+        },
+        "required": [
+          "provider",
+          "name",
+          "kind",
+          "accountLabel",
+          "linkedAt"
+        ],
+        "additionalProperties": false,
+        "description": "An account of an OIDC provider that is linked to the person's NortFox ID: the person signs in with it."
       },
       "Membership": {
         "type": "object",
@@ -1316,26 +1387,6 @@
         "additionalProperties": false,
         "description": "The signed-in person's NortFox ID: their own login data, and a new personal e-mail address that waits for its code, while one does."
       },
-      "EmailChange": {
-        "type": "object",
-        "properties": {
-          "email": {
-            "type": "string",
-            "description": "The new personal e-mail address, which the code was sent to."
-          },
-          "expiresAt": {
-            "type": "string",
-            "format": "date-time",
-            "description": "When the code stops working: 20 minutes after it was sent."
-          }
-        },
-        "required": [
-          "email",
-          "expiresAt"
-        ],
-        "additionalProperties": false,
-        "description": "A new personal e-mail address that waits for its code: it takes the place of the person's address only once confirmPersonalEmail takes the code."
-      },
       "ChangeVerification": {
         "anyOf": [
           {
@@ -1437,6 +1488,8 @@
               "recovery-code-made",
               "recovery-code-used",
               "password-reset",
+              "oidc-linked",
+              "oidc-unlinked",
               "api-token-created",
               "api-token-revoked",
               "consent-given",
@@ -1470,7 +1523,7 @@
         "properties": {
           "method": {
             "type": "string",
-            "description": "A sign-in's method, such as password-email or password-personnummer."
+            "description": "A sign-in's method: password-email, password-personnummer, bankid or oidc."
           },
           "secondStep": {
             "type": "string",
@@ -1558,6 +1611,14 @@
               "refresh"
             ],
             "description": "The kind of MCP token that its client revoked."
+          },
+          "provider": {
+            "type": "string",
+            "description": "The OIDC provider of an account linked or unlinked, or of a sign-in with it, by its id."
+          },
+          "accountLabel": {
+            "type": "string",
+            "description": "The label of the OIDC account linked or unlinked, or signed in with: its e-mail address or its username, as the link keeps it."
           }
         },
         "additionalProperties": false,
@@ -1635,10 +1696,33 @@
               true
             ],
             "description": "true: the person confirms that the NortFox ID is to be deleted. Without it the call gets 400, and nothing changes."
+          },
+          "code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "description": "The provider's authorization code, which came back to the web app's page /me/oidc/<provider>/callback."
+          },
+          "state": {
+            "type": "string",
+            "pattern": "^nff_[A-Za-z0-9_-]{43}$",
+            "description": "The state that came back with the code: the one in the address that startOidcLink gave."
+          },
+          "iss": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048,
+            "description": "The provider's issuer, when it came back with the code: a provider that names itself in its answer (RFC 9207) needs it."
+          },
+          "provider": {
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+            "description": "The OIDC provider's id, as the install's providers file names it: google, microsoft, apple, or a provider of the install's own."
           }
         },
         "additionalProperties": false,
-        "description": "The change that a BankID order is started for: the body that the change will send, without its verification. The order works only for exactly this change."
+        "description": "The change that a BankID order is started for: the body that the change will send, without its verification, and for linkOidc and unlinkOidc the provider of the path. The order works only for exactly this change."
       },
       "BankIdVerificationStatus": {
         "type": "object",
@@ -1694,6 +1778,34 @@
         ],
         "additionalProperties": false,
         "description": "Where a BankID sign-in stands."
+      },
+      "Redirect": {
+        "type": "object",
+        "properties": {
+          "location": {
+            "type": "string",
+            "description": "The URL the browser goes to next. REST sends it in the Location header too."
+          }
+        },
+        "required": [
+          "location"
+        ],
+        "additionalProperties": false,
+        "description": "Where the browser goes next."
+      },
+      "OidcLinkStart": {
+        "type": "object",
+        "properties": {
+          "location": {
+            "type": "string",
+            "description": "The provider's address, which the browser goes to: it holds the request's state, and asks the person to pick the account where the provider offers that. It works for 10 minutes, and no answer gives it again."
+          }
+        },
+        "required": [
+          "location"
+        ],
+        "additionalProperties": false,
+        "description": "Where the browser goes to link an account of an OIDC provider."
       }
     },
     "parameters": {}
@@ -2840,7 +2952,7 @@
           "me"
         ],
         "summary": "Read yourself",
-        "description": "Gives the signed-in person: their name, e-mail address and language, their personnummer and mobile number when set, and their two-step choice. When the request works in a company, it gives that company too, with the person's membership there, its roles, program grants and programs administered, and the permissions the request holds there. Through a token it gives no personnummer and no mobile number, even when they are set, and the permissions are its person's in the token's company now.",
+        "description": "Gives the signed-in person: their name, e-mail address and language, their personnummer and mobile number when set, and their two-step choice. In a browser session it gives the new personal e-mail address that waits for its code too, while one does, and the accounts of OIDC providers linked to the NortFox ID. When the request works in a company, it gives that company too, with the person's membership there, its roles, program grants and programs administered, and the permissions the request holds there. Through a token it gives no personnummer and no mobile number, even when they are set, and the permissions are its person's in the token's company now. Nor does it give a token the e-mail change or the linked accounts.",
         "x-nortfox": {
           "permission": "signed-in",
           "scope": "profile",
@@ -2855,6 +2967,8 @@
             "/user/email",
             "/personalIdentityNumber",
             "/mobile",
+            "/emailChange/email",
+            "/oidcLinks/*/accountLabel",
             "/membership/workEmail",
             "/membership/workPhone"
           ],
@@ -9689,7 +9803,7 @@
           "me"
         ],
         "summary": "Read your Kontoaktivitet",
-        "description": "Gives the signed-in person's Kontoaktivitet: their own events across companies, the 100 latest, the newest first, such as each sign-in and failed sign-in, each change of their login data, each API token made or revoked, each consent given or revoked, and each company made or left. It gives only the person's own events. It tells of the person's other companies, so it needs a browser session: a token is refused it with 403 session-required.",
+        "description": "Gives the signed-in person's Kontoaktivitet: their own events across companies, the 100 latest, the newest first, such as each sign-in and failed sign-in, each change of their login data, each OIDC account linked or unlinked, each API token made or revoked, each consent given or revoked, and each company made or left. It gives only the person's own events. It tells of the person's other companies, so it needs a browser session: a token is refused it with 403 session-required.",
         "x-nortfox": {
           "permission": "signed-in",
           "scope": null,
@@ -9785,7 +9899,7 @@
           "me"
         ],
         "summary": "Start a BankID verification",
-        "description": "Starts a BankID order for the signed-in person's personnummer, which approves one change of login data: operation names it, and change holds the body it will send, without its verification. It works only in a session from a BankID login: any other session gets 422 bankid-login-required, and the password is its verification. BankID approves only what gives out no other way to sign in: updateMe's name and mobile number, and deleteMe. A new personal e-mail address, enrolTotp, updateTwoStep and createRecoveryCode get 422 password-verification-required. The answer gives the order's id once, and collectBankIdVerification follows. With no BankID provider set up for the install, it gets 422 bankid-not-configured. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.",
+        "description": "Starts a BankID order for the signed-in person's personnummer, which approves one change of login data: operation names it, and change holds the body it will send, without its verification. It works only in a session from a BankID login: any other session gets 422 bankid-login-required, and the password is its verification. BankID approves only what gives out no other way to sign in: updateMe's name and mobile number, unlinkOidc and deleteMe. A new personal e-mail address, enrolTotp, updateTwoStep, createRecoveryCode and linkOidc get 422 password-verification-required. The answer gives the order's id once, and collectBankIdVerification follows. With no BankID provider set up for the install, it gets 422 bankid-not-configured. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.",
         "x-nortfox": {
           "permission": "signed-in",
           "scope": null,
@@ -9833,7 +9947,9 @@
                       "enrolTotp",
                       "updateTwoStep",
                       "createRecoveryCode",
-                      "deleteMe"
+                      "deleteMe",
+                      "linkOidc",
+                      "unlinkOidc"
                     ],
                     "description": "The change of login data the order is for, by its operation's id."
                   },
@@ -10446,6 +10562,908 @@
           },
           "403": {
             "description": "The request may not call the operation: it carries the session cookie without the install's own Origin, as a page of another site sends it (origin-not-allowed); or its Origin is another site's, not the install's own (origin-not-allowed).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than 1 MiB.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body is not application/json.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A rule refused the request, or a write's idempotency key belongs to another request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed. The answer holds no detail of the error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server checks as many passwords as it can at once: send the request again after the seconds that Retry-After gives.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/oidc/{provider}/start": {
+      "get": {
+        "operationId": "startOidcLogin",
+        "tags": [
+          "auth"
+        ],
+        "summary": "Start a sign-in with an OIDC provider",
+        "description": "Sends the browser to the OIDC provider to sign in, with 303: the authorization code flow with PKCE (S256), a state and a nonce. The request is bound to the browser's login cookie, which the answer sets for 10 minutes, and the provider brings the browser back to completeOidcLogin within them. At an MCP client's authorization step the page passes the id of its request: while that request lives and this browser started it, the sign-in keeps its login cookie, names the client, and goes back to its consent page. A provider that the install does not set up gets 422 oidc-not-configured. A HEAD request gets 405: the operation writes.",
+        "x-nortfox": {
+          "permission": "none",
+          "scope": null,
+          "tool": "Starts a browser's sign-in with an OIDC provider. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
+          "assistant": false,
+          "writes": true,
+          "list": false,
+          "session": "flow",
+          "company": "none",
+          "personalOutput": [],
+          "secretOutput": [],
+          "verifies": null
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 64,
+              "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+              "description": "The OIDC provider's id, as the install's providers file names it: google, microsoft, apple, or a provider of the install's own."
+            },
+            "required": true,
+            "description": "The OIDC provider's id, as the install's providers file names it: google, microsoft, apple, or a provider of the install's own.",
+            "name": "provider",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^nfq_[A-Za-z0-9_-]{43}$",
+              "description": "At an MCP client's authorization step: the id of its authorization request, which the page passes. The sign-in names the client as its application only while that request lives and this browser started it."
+            },
+            "required": false,
+            "description": "At an MCP client's authorization step: the id of its authorization request, which the page passes. The sign-in names the client as its application only while that request lives and this browser started it.",
+            "name": "authorizationRequestId",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "See Other: the browser goes on to the location.",
+            "headers": {
+              "Location": {
+                "description": "The URL the browser goes to next.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Redirect"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request does not fit the operation. Each field problem names its field.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request may not call the operation: its Origin is another site's, not the install's own (origin-not-allowed).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A rule refused the request, or a write's idempotency key belongs to another request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed. The answer holds no detail of the error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server checks as many passwords as it can at once: send the request again after the seconds that Retry-After gives.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/oidc/{provider}/callback": {
+      "get": {
+        "operationId": "completeOidcLogin",
+        "tags": [
+          "auth"
+        ],
+        "summary": "End a sign-in with an OIDC provider",
+        "description": "Where the OIDC provider brings the browser back: it checks the login cookie and the state, uses the request once, exchanges the code, and checks the ID token. The account's identity, found only by the provider and the account's subject, never by an e-mail address, gets the session cookie with no second step, and the browser goes to the install's start page with 303, or back to the MCP client's consent page while the request whose id the start took lives. An account that no NortFox ID has linked gets 422 oidc-account-not-linked. A state that is unknown, used, past its 10 minutes, of another provider or of another browser, and a code that the provider refuses, get 422 sign-in-failed. The query's other parameters, which a provider may add, are ignored. A provider that the install does not set up gets 422 oidc-not-configured. A HEAD request gets 405: the operation writes.",
+        "x-nortfox": {
+          "permission": "none",
+          "scope": null,
+          "tool": "Ends a browser's sign-in with an OIDC provider. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
+          "assistant": false,
+          "writes": true,
+          "list": false,
+          "session": "flow",
+          "company": "none",
+          "personalOutput": [],
+          "secretOutput": [],
+          "verifies": null
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 64,
+              "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+              "description": "The OIDC provider's id, as the install's providers file names it: google, microsoft, apple, or a provider of the install's own."
+            },
+            "required": true,
+            "description": "The OIDC provider's id, as the install's providers file names it: google, microsoft, apple, or a provider of the install's own.",
+            "name": "provider",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096,
+              "description": "The provider's authorization code, when the person signed in there."
+            },
+            "required": false,
+            "description": "The provider's authorization code, when the person signed in there.",
+            "name": "code",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^nff_[A-Za-z0-9_-]{43}$",
+              "description": "The state that startOidcLogin sent to the provider, which comes back with the code."
+            },
+            "required": true,
+            "description": "The state that startOidcLogin sent to the provider, which comes back with the code.",
+            "name": "state",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048,
+              "description": "The provider's issuer, when it names itself in its answer (RFC 9207)."
+            },
+            "required": false,
+            "description": "The provider's issuer, when it names itself in its answer (RFC 9207).",
+            "name": "iss",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "description": "The provider's error code in place of a code, such as access_denied when the person cancelled there."
+            },
+            "required": false,
+            "description": "The provider's error code in place of a code, such as access_denied when the person cancelled there.",
+            "name": "error",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "See Other: the browser goes on to the location.",
+            "headers": {
+              "Location": {
+                "description": "The URL the browser goes to next.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Redirect"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request does not fit the operation. Each field problem names its field.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request may not call the operation: its Origin is another site's, not the install's own (origin-not-allowed).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A rule refused the request, or a write's idempotency key belongs to another request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed. The answer holds no detail of the error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server checks as many passwords as it can at once: send the request again after the seconds that Retry-After gives.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/oidc/{provider}/start": {
+      "post": {
+        "operationId": "startOidcLink",
+        "tags": [
+          "me"
+        ],
+        "summary": "Start linking an OIDC account",
+        "description": "Starts linking an account of the OIDC provider to the signed-in person's NortFox ID: the answer gives the provider's address, which the browser goes to. The provider brings the browser back to the web app's page /me/oidc/<provider>/callback with a code and the state, which linkOidc takes with the password, within 10 minutes, in this session. For Google, Microsoft and a provider whose discovery document offers it, the address asks the person to pick the account. The answer gives the address once: a repeat of the request gets 409 answer-shown-once. A provider that the install does not set up gets 422 oidc-not-configured. It needs a browser session: a token is refused it with 403 session-required.",
+        "x-nortfox": {
+          "permission": "signed-in",
+          "scope": null,
+          "tool": "Starts linking an account of an OIDC provider to your NortFox ID. It needs a browser session, so this tool refuses a call that comes with a token.",
+          "assistant": false,
+          "writes": true,
+          "list": false,
+          "session": "only",
+          "company": "none",
+          "personalOutput": [],
+          "secretOutput": [
+            "/location"
+          ],
+          "verifies": null
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 64,
+              "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+              "description": "The OIDC provider's id, as the install's providers file names it: google, microsoft, apple, or a provider of the install's own."
+            },
+            "required": true,
+            "description": "The OIDC provider's id, as the install's providers file names it: google, microsoft, apple, or a provider of the install's own.",
+            "name": "provider",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(\"[\\x21\\x23-\\x5b\\x5d-\\x7e]{1,255}\"|[\\x21\\x23-\\x5b\\x5d-\\x7e]{1,255})$",
+              "description": "A key you choose for this write, 1 to 255 characters of visible ASCII without \" and \\. Send the same key with the same input again, and you get 409 answer-shown-once instead of a second write, with the first answer less its secret, which is shown only once. The draft's quoted form, \"key\", is taken too."
+            },
+            "required": true,
+            "description": "A key you choose for this write, 1 to 255 characters of visible ASCII without \" and \\. Send the same key with the same input again, and you get 409 answer-shown-once instead of a second write, with the first answer less its secret, which is shown only once. The draft's quoted form, \"key\", is taken too.",
+            "name": "Idempotency-Key",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Where the browser goes to link an account of an OIDC provider.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OidcLinkStart"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request does not fit the operation. Each field problem names its field.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No actor: the request carries no credential that names one.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge, as RFC 9110 asks of every 401: Cookie realm=\"NortFox\", cookie-name=\"__Host-nortfox-session\".",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request may not call the operation: the credential is a token, and the operation needs a browser session (session-required); or it carries the session cookie without the install's own Origin, as a page of another site sends it (origin-not-allowed).",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "To a token, which the operation refuses with session-required: Bearer realm=\"NortFox\", error=\"insufficient_scope\" (RFC 6750, 3.1). A session's 403 carries none.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A request with the same idempotency key is still running; or the same request came again with its key, and its first answer held a secret, which is shown only once (answer-shown-once).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A rule refused the request, or a write's idempotency key belongs to another request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed. The answer holds no detail of the error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/oidc/{provider}": {
+      "post": {
+        "operationId": "linkOidc",
+        "tags": [
+          "me"
+        ],
+        "summary": "Link an OIDC account",
+        "description": "Links the provider's account to the signed-in person's NortFox ID, with the code and the state that the provider gave the web app's page, and the password as the verification: a new way to sign in needs the password. The state must be of a link that startOidcLink started for this provider, in this session, within its 10 minutes, and not used: any other gets 422 oidc-link-failed, and so does a code that the provider refuses. A wrong password gets 422 verification-failed, and uses nothing: the right password then links with the same code and state. An account that another NortFox ID has linked gets 422 oidc-account-taken, and a second account of the provider 422 oidc-provider-linked. The link keeps the account's e-mail address, or else its username, or else its subject, as its label, which never finds an account. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.",
+        "x-nortfox": {
+          "permission": "signed-in",
+          "scope": null,
+          "tool": "Links an account of an OIDC provider to your NortFox ID. It needs a browser session, so this tool refuses a call that comes with a token.",
+          "assistant": false,
+          "writes": true,
+          "list": false,
+          "session": "only",
+          "company": "none",
+          "personalOutput": [],
+          "secretOutput": [],
+          "verifies": "password"
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 64,
+              "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+              "description": "The OIDC provider's id, as the install's providers file names it: google, microsoft, apple, or a provider of the install's own."
+            },
+            "required": true,
+            "description": "The OIDC provider's id, as the install's providers file names it: google, microsoft, apple, or a provider of the install's own.",
+            "name": "provider",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(\"[\\x21\\x23-\\x5b\\x5d-\\x7e]{1,255}\"|[\\x21\\x23-\\x5b\\x5d-\\x7e]{1,255})$",
+              "description": "A key you choose for this write, 1 to 255 characters of visible ASCII without \" and \\. Send the same key with the same input again, and you get the first answer back instead of a second write. The draft's quoted form, \"key\", is taken too."
+            },
+            "required": true,
+            "description": "A key you choose for this write, 1 to 255 characters of visible ASCII without \" and \\. Send the same key with the same input again, and you get the first answer back instead of a second write. The draft's quoted form, \"key\", is taken too.",
+            "name": "Idempotency-Key",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096,
+                    "description": "The provider's authorization code, which came back to the web app's page /me/oidc/<provider>/callback."
+                  },
+                  "state": {
+                    "type": "string",
+                    "pattern": "^nff_[A-Za-z0-9_-]{43}$",
+                    "description": "The state that came back with the code: the one in the address that startOidcLink gave."
+                  },
+                  "iss": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2048,
+                    "description": "The provider's issuer, when it came back with the code: a provider that names itself in its answer (RFC 9207) needs it."
+                  },
+                  "verification": {
+                    "$ref": "#/components/schemas/Verification"
+                  }
+                },
+                "required": [
+                  "code",
+                  "state",
+                  "verification"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Done. The answer has no body."
+          },
+          "400": {
+            "description": "The request does not fit the operation. Each field problem names its field.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No actor: the request carries no credential that names one.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge, as RFC 9110 asks of every 401: Cookie realm=\"NortFox\", cookie-name=\"__Host-nortfox-session\".",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request may not call the operation: the credential is a token, and the operation needs a browser session (session-required); or it carries the session cookie without the install's own Origin, as a page of another site sends it (origin-not-allowed).",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "To a token, which the operation refuses with session-required: Bearer realm=\"NortFox\", error=\"insufficient_scope\" (RFC 6750, 3.1). A session's 403 carries none.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A request with the same idempotency key is still running.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than 1 MiB.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body is not application/json.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A rule refused the request, or a write's idempotency key belongs to another request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed. The answer holds no detail of the error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server checks as many passwords as it can at once: send the request again after the seconds that Retry-After gives.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "unlinkOidc",
+        "tags": [
+          "me"
+        ],
+        "summary": "Unlink an OIDC account",
+        "description": "Unlinks the signed-in person's account of the provider from the NortFox ID, also of a provider that the install no longer sets up, with a verification: the password, or a BankID order for this unlink. A provider with no account linked gets 422 oidc-link-not-found. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.",
+        "x-nortfox": {
+          "permission": "signed-in",
+          "scope": null,
+          "tool": "Unlinks your account of an OIDC provider from your NortFox ID. It needs a browser session, so this tool refuses a call that comes with a token.",
+          "assistant": false,
+          "writes": true,
+          "list": false,
+          "session": "only",
+          "company": "none",
+          "personalOutput": [],
+          "secretOutput": [],
+          "verifies": "password"
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 64,
+              "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+              "description": "The OIDC provider's id, as the install's providers file names it: google, microsoft, apple, or a provider of the install's own."
+            },
+            "required": true,
+            "description": "The OIDC provider's id, as the install's providers file names it: google, microsoft, apple, or a provider of the install's own.",
+            "name": "provider",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(\"[\\x21\\x23-\\x5b\\x5d-\\x7e]{1,255}\"|[\\x21\\x23-\\x5b\\x5d-\\x7e]{1,255})$",
+              "description": "A key you choose for this write, 1 to 255 characters of visible ASCII without \" and \\. Send the same key with the same input again, and you get the first answer back instead of a second write. The draft's quoted form, \"key\", is taken too."
+            },
+            "required": true,
+            "description": "A key you choose for this write, 1 to 255 characters of visible ASCII without \" and \\. Send the same key with the same input again, and you get the first answer back instead of a second write. The draft's quoted form, \"key\", is taken too.",
+            "name": "Idempotency-Key",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "verification": {
+                    "$ref": "#/components/schemas/ChangeVerification"
+                  }
+                },
+                "required": [
+                  "verification"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Done. The answer has no body."
+          },
+          "400": {
+            "description": "The request does not fit the operation. Each field problem names its field.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No actor: the request carries no credential that names one.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge, as RFC 9110 asks of every 401: Cookie realm=\"NortFox\", cookie-name=\"__Host-nortfox-session\".",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request may not call the operation: the credential is a token, and the operation needs a browser session (session-required); or it carries the session cookie without the install's own Origin, as a page of another site sends it (origin-not-allowed).",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "To a token, which the operation refuses with session-required: Bearer realm=\"NortFox\", error=\"insufficient_scope\" (RFC 6750, 3.1). A session's 403 carries none.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A request with the same idempotency key is still running.",
             "content": {
               "application/problem+json": {
                 "schema": {

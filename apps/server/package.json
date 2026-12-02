@@ -20,6 +20,7 @@
     "@nortfox/contract": "workspace:*",
     "hono": "catalog:",
     "nodemailer": "catalog:",
+    "openid-client": "catalog:",
     "pg": "catalog:",
     "zod": "catalog:"
   },
@@ -29,6 +30,7 @@
     "@types/node": "catalog:",
     "@types/pg": "catalog:",
     "fast-check": "catalog:",
+    "oidc-provider": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }

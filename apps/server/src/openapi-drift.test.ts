@@ -184,6 +184,11 @@ describe("the credentials in the API description", () => {
       startBankIdLogin: undefined,
       collectBankIdLogin: undefined,
       confirmBankIdLogin: undefined,
+      startOidcLogin: undefined,
+      completeOidcLogin: undefined,
+      startOidcLink: [{ sessionCookie: [] }],
+      linkOidc: [{ sessionCookie: [] }],
+      unlinkOidc: [{ sessionCookie: [] }],
     });
   });
 

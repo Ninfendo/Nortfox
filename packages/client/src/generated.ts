@@ -22,7 +22,7 @@ export interface AccountEvent {
   /**
    * What happened, as a stable code: docs/api.md, Kontoaktivitet, names each kind and its details.
    */
-  readonly kind: "sign-in" | "sign-in-locked" | "verification-locked" | "recovery-locked" | "logout" | "password-changed" | "email-changed" | "mobile-changed" | "personal-identity-number-added" | "totp-changed" | "two-step-changed" | "recovery-code-made" | "recovery-code-used" | "password-reset" | "api-token-created" | "api-token-revoked" | "consent-given" | "consent-revoked" | "mcp-token-revoked" | "refresh-token-reused" | "company-created" | "company-left";
+  readonly kind: "sign-in" | "sign-in-locked" | "verification-locked" | "recovery-locked" | "logout" | "password-changed" | "email-changed" | "mobile-changed" | "personal-identity-number-added" | "totp-changed" | "two-step-changed" | "recovery-code-made" | "recovery-code-used" | "password-reset" | "oidc-linked" | "oidc-unlinked" | "api-token-created" | "api-token-revoked" | "consent-given" | "consent-revoked" | "mcp-token-revoked" | "refresh-token-reused" | "company-created" | "company-left";
   /**
    * When it happened, by the database's clock.
    */
@@ -35,7 +35,7 @@ export interface AccountEvent {
  */
 export interface AccountEventDetails {
   /**
-   * A sign-in's method, such as password-email or password-personnummer.
+   * A sign-in's method: password-email, password-personnummer, bankid or oidc.
    */
   readonly method?: string;
   /**
@@ -98,6 +98,14 @@ export interface AccountEventDetails {
    * The kind of MCP token that its client revoked.
    */
   readonly token?: "access" | "refresh";
+  /**
+   * The OIDC provider of an account linked or unlinked, or of a sign-in with it, by its id.
+   */
+  readonly provider?: string;
+  /**
+   * The label of the OIDC account linked or unlinked, or signed in with: its e-mail address or its username, as the link keeps it.
+   */
+  readonly accountLabel?: string;
 }
 
 /**
@@ -444,6 +452,11 @@ export interface Me {
    * How often a password sign-in asks for a TOTP code: new_device_90_days on each new device and every 90 days on a known one, or every_login.
    */
   readonly twoStep: "new_device_90_days" | "every_login";
+  readonly emailChange?: EmailChange;
+  /**
+   * The accounts of OIDC providers linked to the person's NortFox ID, by provider: an empty list when none is. Absent through a token.
+   */
+  readonly oidcLinks?: readonly OidcLink[];
   readonly company?: Company;
   readonly membership?: Membership;
   /**
@@ -592,6 +605,42 @@ export interface OAuthClient {
    * The client's name, as it registered itself.
    */
   readonly clientName: string;
+}
+
+/**
+ * An account of an OIDC provider that is linked to the person's NortFox ID: the person signs in with it.
+ */
+export interface OidcLink {
+  /**
+   * The provider's id, as the install's providers file names it.
+   */
+  readonly provider: string;
+  /**
+   * The provider's name, such as Google. A provider that the install's providers file no longer names has its id as its name.
+   */
+  readonly name: string;
+  /**
+   * The kind of provider: google, microsoft or apple for a preset, and oidc for a provider of the install's own, or one that the providers file no longer names.
+   */
+  readonly kind: "google" | "microsoft" | "apple" | "oidc";
+  /**
+   * The linked account as the person knows it: the ID token's e-mail address when the link was made, or else its preferred_username, or else its subject. It never finds an account.
+   */
+  readonly accountLabel: string;
+  /**
+   * When the account was linked.
+   */
+  readonly linkedAt: string;
+}
+
+/**
+ * Where the browser goes to link an account of an OIDC provider.
+ */
+export interface OidcLinkStart {
+  /**
+   * The provider's address, which the browser goes to: it holds the request's state, and asks the person to pick the account where the provider offers that. It works for 10 minutes, and no answer gives it again.
+   */
+  readonly location: string;
 }
 
 /**
@@ -826,6 +875,16 @@ export interface RecoveryCode {
 }
 
 /**
+ * Where the browser goes next.
+ */
+export interface Redirect {
+  /**
+   * The URL the browser goes to next. REST sends it in the Location header too.
+   */
+  readonly location: string;
+}
+
+/**
  * A Rapporter or Register/Övrigt right of the catalogue, by its key, such as reports.vat (Momsrapport) or register.sie-export (Sie-export). A right of a program's own group, such as vouchers.view, is not one.
  */
 export type RightKey = "reports.balance-sheet" | "reports.deleted-vouchers" | "reports.general-ledger" | "reports.opening-balance" | "reports.account-analysis" | "reports.liquidity" | "reports.vat" | "reports.accruals" | "reports.periodic-summary" | "reports.project-accounting" | "reports.budget" | "reports.income-statement" | "reports.income-statement-12-months" | "reports.income-statement-advanced" | "reports.system-documentation" | "reports.voucher-list" | "reports.show-struck-rows" | "reports.processing-history" | "reports.supplier-invoices" | "reports.supplier-statistics" | "reports.supplier-ledger" | "reports.supplier-due-list" | "register.suppliers" | "register.chart-of-accounts" | "register.cost-centres" | "register.projects" | "register.sie-export" | "register.sie-import" | "register.export-files" | "register.anonymise-fiscal-year" | "register.removed-users" | "register.delete-processing-history";
@@ -935,7 +994,7 @@ export interface Verification {
 }
 
 /**
- * The change that a BankID order is started for: the body that the change will send, without its verification. The order works only for exactly this change.
+ * The change that a BankID order is started for: the body that the change will send, without its verification, and for linkOidc and unlinkOidc the provider of the path. The order works only for exactly this change.
  */
 export interface VerifiedChangeBody {
   /**
@@ -962,6 +1021,22 @@ export interface VerifiedChangeBody {
    * true: the person confirms that the NortFox ID is to be deleted. Without it the call gets 400, and nothing changes.
    */
   readonly confirmation?: true;
+  /**
+   * The provider's authorization code, which came back to the web app's page /me/oidc/<provider>/callback.
+   */
+  readonly code?: string;
+  /**
+   * The state that came back with the code: the one in the address that startOidcLink gave.
+   */
+  readonly state?: string;
+  /**
+   * The provider's issuer, when it came back with the code: a provider that names itself in its answer (RFC 9207) needs it.
+   */
+  readonly iss?: string;
+  /**
+   * The OIDC provider's id, as the install's providers file names it: google, microsoft, apple, or a provider of the install's own.
+   */
+  readonly provider?: string;
 }
 
 export interface Operations {
@@ -1141,6 +1216,68 @@ export interface Operations {
    * Serves the browser's session: its MCP tool refuses every call.
    */
   logout(options: WriteOptions): Promise<void>;
+
+  /**
+   * End a sign-in with an OIDC provider
+   *
+   * Where the OIDC provider brings the browser back: it checks the login cookie and the state, uses the request once, exchanges the code, and checks the ID token. The account's identity, found only by the provider and the account's subject, never by an e-mail address, gets the session cookie with no second step, and the browser goes to the install's start page with 303, or back to the MCP client's consent page while the request whose id the start took lives. An account that no NortFox ID has linked gets 422 oidc-account-not-linked. A state that is unknown, used, past its 10 minutes, of another provider or of another browser, and a code that the provider refuses, get 422 sign-in-failed. The query's other parameters, which a provider may add, are ignored. A provider that the install does not set up gets 422 oidc-not-configured. A HEAD request gets 405: the operation writes.
+   *
+   * `GET /v1/auth/oidc/{provider}/callback`
+   *
+   * Needs no actor: anyone may call it, before signing in.
+   *
+   * Serves the browser's session: its MCP tool refuses every call.
+   */
+  completeOidcLogin(
+    input: {
+      /**
+       * The OIDC provider's id, as the install's providers file names it: google, microsoft, apple, or a provider of the install's own.
+       */
+      readonly provider: string;
+      /**
+       * The provider's authorization code, when the person signed in there.
+       */
+      readonly code?: string;
+      /**
+       * The state that startOidcLogin sent to the provider, which comes back with the code.
+       */
+      readonly state: string;
+      /**
+       * The provider's issuer, when it names itself in its answer (RFC 9207).
+       */
+      readonly iss?: string;
+      /**
+       * The provider's error code in place of a code, such as access_denied when the person cancelled there.
+       */
+      readonly error?: string;
+    },
+    options?: CallOptions,
+  ): Promise<Redirect>;
+
+  /**
+   * Start a sign-in with an OIDC provider
+   *
+   * Sends the browser to the OIDC provider to sign in, with 303: the authorization code flow with PKCE (S256), a state and a nonce. The request is bound to the browser's login cookie, which the answer sets for 10 minutes, and the provider brings the browser back to completeOidcLogin within them. At an MCP client's authorization step the page passes the id of its request: while that request lives and this browser started it, the sign-in keeps its login cookie, names the client, and goes back to its consent page. A provider that the install does not set up gets 422 oidc-not-configured. A HEAD request gets 405: the operation writes.
+   *
+   * `GET /v1/auth/oidc/{provider}/start`
+   *
+   * Needs no actor: anyone may call it, before signing in.
+   *
+   * Serves the browser's session: its MCP tool refuses every call.
+   */
+  startOidcLogin(
+    input: {
+      /**
+       * The OIDC provider's id, as the install's providers file names it: google, microsoft, apple, or a provider of the install's own.
+       */
+      readonly provider: string;
+      /**
+       * At an MCP client's authorization step: the id of its authorization request, which the page passes. The sign-in names the client as its application only while that request lives and this browser started it.
+       */
+      readonly authorizationRequestId?: string;
+    },
+    options?: CallOptions,
+  ): Promise<Redirect>;
 
   /**
    * Sign in with a password
@@ -1569,7 +1706,7 @@ export interface Operations {
   /**
    * Read yourself
    *
-   * Gives the signed-in person: their name, e-mail address and language, their personnummer and mobile number when set, and their two-step choice. When the request works in a company, it gives that company too, with the person's membership there, its roles, program grants and programs administered, and the permissions the request holds there. Through a token it gives no personnummer and no mobile number, even when they are set, and the permissions are its person's in the token's company now.
+   * Gives the signed-in person: their name, e-mail address and language, their personnummer and mobile number when set, and their two-step choice. In a browser session it gives the new personal e-mail address that waits for its code too, while one does, and the accounts of OIDC providers linked to the NortFox ID. When the request works in a company, it gives that company too, with the person's membership there, its roles, program grants and programs administered, and the permissions the request holds there. Through a token it gives no personnummer and no mobile number, even when they are set, and the permissions are its person's in the token's company now. Nor does it give a token the e-mail change or the linked accounts.
    *
    * `GET /v1/me`
    *
@@ -1579,7 +1716,7 @@ export interface Operations {
    *
    * Credential: the cookie `__Host-nortfox-session`, or a bearer token in `Authorization`, which the option `token` sends.
    *
-   * The answer holds personal data: `/user/name`, `/user/email`, `/personalIdentityNumber`, `/mobile`, `/membership/workEmail`, `/membership/workPhone`.
+   * The answer holds personal data: `/user/name`, `/user/email`, `/personalIdentityNumber`, `/mobile`, `/emailChange/email`, `/oidcLinks/*\/accountLabel`, `/membership/workEmail`, `/membership/workPhone`.
    */
   getMe(options?: CallOptions): Promise<Me>;
 
@@ -1652,7 +1789,7 @@ export interface Operations {
   /**
    * Read your Kontoaktivitet
    *
-   * Gives the signed-in person's Kontoaktivitet: their own events across companies, the 100 latest, the newest first, such as each sign-in and failed sign-in, each change of their login data, each API token made or revoked, each consent given or revoked, and each company made or left. It gives only the person's own events. It tells of the person's other companies, so it needs a browser session: a token is refused it with 403 session-required.
+   * Gives the signed-in person's Kontoaktivitet: their own events across companies, the 100 latest, the newest first, such as each sign-in and failed sign-in, each change of their login data, each OIDC account linked or unlinked, each API token made or revoked, each consent given or revoked, and each company made or left. It gives only the person's own events. It tells of the person's other companies, so it needs a browser session: a token is refused it with 403 session-required.
    *
    * `GET /v1/me/activity`
    *
@@ -1766,6 +1903,97 @@ export interface Operations {
     },
     options: WriteOptions,
   ): Promise<Profile>;
+
+  /**
+   * Link an OIDC account
+   *
+   * Links the provider's account to the signed-in person's NortFox ID, with the code and the state that the provider gave the web app's page, and the password as the verification: a new way to sign in needs the password. The state must be of a link that startOidcLink started for this provider, in this session, within its 10 minutes, and not used: any other gets 422 oidc-link-failed, and so does a code that the provider refuses. A wrong password gets 422 verification-failed, and uses nothing: the right password then links with the same code and state. An account that another NortFox ID has linked gets 422 oidc-account-taken, and a second account of the provider 422 oidc-provider-linked. The link keeps the account's e-mail address, or else its username, or else its subject, as its label, which never finds an account. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.
+   *
+   * `POST /v1/me/oidc/{provider}`
+   *
+   * Needs a signed-in person, and works in no company.
+   *
+   * Credential: the cookie `__Host-nortfox-session`.
+   *
+   * Needs a browser session: a token is refused it with 403 `session-required`.
+   *
+   * Checks the person's password first, counted: too many attempts get 429 `too-many-attempts`, and a server that checks as many passwords as it can 503 `server-busy`, each with `Retry-After`.
+   */
+  linkOidc(
+    input: {
+      /**
+       * The OIDC provider's id, as the install's providers file names it: google, microsoft, apple, or a provider of the install's own.
+       */
+      readonly provider: string;
+    } & {
+      /**
+       * The provider's authorization code, which came back to the web app's page /me/oidc/<provider>/callback.
+       */
+      readonly code: string;
+      /**
+       * The state that came back with the code: the one in the address that startOidcLink gave.
+       */
+      readonly state: string;
+      /**
+       * The provider's issuer, when it came back with the code: a provider that names itself in its answer (RFC 9207) needs it.
+       */
+      readonly iss?: string;
+      readonly verification: Verification;
+    },
+    options: WriteOptions,
+  ): Promise<void>;
+
+  /**
+   * Unlink an OIDC account
+   *
+   * Unlinks the signed-in person's account of the provider from the NortFox ID, also of a provider that the install no longer sets up, with a verification: the password, or a BankID order for this unlink. A provider with no account linked gets 422 oidc-link-not-found. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.
+   *
+   * `DELETE /v1/me/oidc/{provider}`
+   *
+   * Needs a signed-in person, and works in no company.
+   *
+   * Credential: the cookie `__Host-nortfox-session`.
+   *
+   * Needs a browser session: a token is refused it with 403 `session-required`.
+   *
+   * Checks the person's password first, counted: too many attempts get 429 `too-many-attempts`, and a server that checks as many passwords as it can 503 `server-busy`, each with `Retry-After`.
+   */
+  unlinkOidc(
+    input: {
+      /**
+       * The OIDC provider's id, as the install's providers file names it: google, microsoft, apple, or a provider of the install's own.
+       */
+      readonly provider: string;
+    } & {
+      readonly verification: ChangeVerification;
+    },
+    options: WriteOptions,
+  ): Promise<void>;
+
+  /**
+   * Start linking an OIDC account
+   *
+   * Starts linking an account of the OIDC provider to the signed-in person's NortFox ID: the answer gives the provider's address, which the browser goes to. The provider brings the browser back to the web app's page /me/oidc/<provider>/callback with a code and the state, which linkOidc takes with the password, within 10 minutes, in this session. For Google, Microsoft and a provider whose discovery document offers it, the address asks the person to pick the account. The answer gives the address once: a repeat of the request gets 409 answer-shown-once. A provider that the install does not set up gets 422 oidc-not-configured. It needs a browser session: a token is refused it with 403 session-required.
+   *
+   * `POST /v1/me/oidc/{provider}/start`
+   *
+   * Needs a signed-in person, and works in no company.
+   *
+   * Credential: the cookie `__Host-nortfox-session`.
+   *
+   * Needs a browser session: a token is refused it with 403 `session-required`.
+   *
+   * The answer holds a secret, which no other answer gives: `/location`. A repeat with its idempotency key gets 409 `answer-shown-once`, without the secret.
+   */
+  startOidcLink(
+    input: {
+      /**
+       * The OIDC provider's id, as the install's providers file names it: google, microsoft, apple, or a provider of the install's own.
+       */
+      readonly provider: string;
+    },
+    options: WriteOptions,
+  ): Promise<OidcLinkStart>;
 
   /**
    * Change your password
@@ -1929,7 +2157,7 @@ export interface Operations {
   /**
    * Start a BankID verification
    *
-   * Starts a BankID order for the signed-in person's personnummer, which approves one change of login data: operation names it, and change holds the body it will send, without its verification. It works only in a session from a BankID login: any other session gets 422 bankid-login-required, and the password is its verification. BankID approves only what gives out no other way to sign in: updateMe's name and mobile number, and deleteMe. A new personal e-mail address, enrolTotp, updateTwoStep and createRecoveryCode get 422 password-verification-required. The answer gives the order's id once, and collectBankIdVerification follows. With no BankID provider set up for the install, it gets 422 bankid-not-configured. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.
+   * Starts a BankID order for the signed-in person's personnummer, which approves one change of login data: operation names it, and change holds the body it will send, without its verification. It works only in a session from a BankID login: any other session gets 422 bankid-login-required, and the password is its verification. BankID approves only what gives out no other way to sign in: updateMe's name and mobile number, unlinkOidc and deleteMe. A new personal e-mail address, enrolTotp, updateTwoStep, createRecoveryCode and linkOidc get 422 password-verification-required. The answer gives the order's id once, and collectBankIdVerification follows. With no BankID provider set up for the install, it gets 422 bankid-not-configured. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.
    *
    * `POST /v1/me/verifications/bankid`
    *
@@ -1946,7 +2174,7 @@ export interface Operations {
       /**
        * The change of login data the order is for, by its operation's id.
        */
-      readonly operation: "updateMe" | "enrolTotp" | "updateTwoStep" | "createRecoveryCode" | "deleteMe";
+      readonly operation: "updateMe" | "enrolTotp" | "updateTwoStep" | "createRecoveryCode" | "deleteMe" | "linkOidc" | "unlinkOidc";
       readonly change: VerifiedChangeBody;
     },
     options: WriteOptions,
@@ -2519,6 +2747,8 @@ export function createOperations(send: Send): Operations {
     collectBankIdLogin: async (input, options) => (await send({ method: "POST", path: "/v1/auth/bankid/{orderId}/collect", params: ["orderId"] }, input, options)) as BankIdLoginStatus,
     confirmBankIdLogin: async (input, options) => { await send({ method: "POST", path: "/v1/auth/bankid/{orderId}/confirm", params: ["orderId"], body: true, answer: "none" }, input, options); },
     logout: async (options) => { await send({ method: "POST", path: "/v1/auth/logout", key: true, answer: "none" }, undefined, options); },
+    completeOidcLogin: async (input, options) => (await send({ method: "GET", path: "/v1/auth/oidc/{provider}/callback", params: ["provider"], query: ["code", "state", "iss", "error"], answer: "redirect" }, input, options)) as Redirect,
+    startOidcLogin: async (input, options) => (await send({ method: "GET", path: "/v1/auth/oidc/{provider}/start", params: ["provider"], query: ["authorizationRequestId"], answer: "redirect" }, input, options)) as Redirect,
     loginWithPassword: async (input, options) => (await send({ method: "POST", path: "/v1/auth/password", body: true }, input, options)) as PasswordSignIn,
     requestPasswordReset: async (input, options) => { await send({ method: "POST", path: "/v1/auth/password/forgot", body: true, answer: "none" }, input, options); },
     resetPassword: async (input, options) => { await send({ method: "POST", path: "/v1/auth/password/reset", body: true, answer: "none" }, input, options); },
@@ -2567,6 +2797,9 @@ export function createOperations(send: Send): Operations {
     updateMyMembership: async (input, options) => (await send({ method: "PATCH", path: "/v1/me/companies/{companyId}", params: ["companyId"], body: true, key: true }, input, options)) as Membership,
     leaveCompany: async (input, options) => { await send({ method: "POST", path: "/v1/me/companies/{companyId}/leave", params: ["companyId"], key: true, answer: "none" }, input, options); },
     confirmPersonalEmail: async (input, options) => (await send({ method: "POST", path: "/v1/me/email/confirm", body: true, key: true }, input, options)) as Profile,
+    linkOidc: async (input, options) => { await send({ method: "POST", path: "/v1/me/oidc/{provider}", params: ["provider"], body: true, key: true, answer: "none" }, input, options); },
+    unlinkOidc: async (input, options) => { await send({ method: "DELETE", path: "/v1/me/oidc/{provider}", params: ["provider"], body: true, key: true, answer: "none" }, input, options); },
+    startOidcLink: async (input, options) => (await send({ method: "POST", path: "/v1/me/oidc/{provider}/start", params: ["provider"], key: true }, input, options)) as OidcLinkStart,
     changePassword: async (input, options) => { await send({ method: "POST", path: "/v1/me/password", body: true, key: true, answer: "none" }, input, options); },
     addPersonalIdentityNumber: async (input, options) => (await send({ method: "POST", path: "/v1/me/personal-identity-number", body: true, key: true }, input, options)) as Profile,
     createRecoveryCode: async (input, options) => (await send({ method: "POST", path: "/v1/me/recovery-code", body: true, key: true }, input, options)) as RecoveryCode,

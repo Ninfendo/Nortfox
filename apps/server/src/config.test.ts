@@ -12,6 +12,7 @@
 //   secret: at least 32 random bytes, in hexadecimal. No message ever holds
 //   the secret.
 
+import { generateKeyPairSync } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -224,5 +225,129 @@ describe("the BankID provider", () => {
       expect(path, path).not.toMatch(/(^|[\\/])test[\\/]/);
       expect(readFileSync(join(dist, path), "utf8"), path).not.toMatch(/FakeBankId|test\/bankid/);
     }
+  });
+});
+
+// The install's OIDC providers (plan 2.17; the owner's choice S): a JSON
+// list in the file that NORTFOX_OIDC_PROVIDERS_FILE names. An entry whose id
+// is google, microsoft or apple is a preset, which takes the client id and
+// its secret, Microsoft's its tenants, and Apple's its key; NortFox knows the
+// name and the issuer. Any other entry is a provider of the install's own,
+// with an issuer over https. The secrets and the key are made up.
+describe("the OIDC providers file", () => {
+  const PROVIDERS = "/run/secrets/oidc-providers.json";
+  const GOOGLE_SECRET = "made-up-google-client-secret";
+  const OWN_SECRET = "made-up-own-client-secret";
+  const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const APPLE_PEM = privateKey.export({ format: "pem", type: "pkcs8" }).toString();
+  const RSA_PEM = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ format: "pem", type: "pkcs8" }).toString();
+
+  /** The files of an install with a providers file holding `entries`, beside the install secret, and the secret and key files the entries name. */
+  function withProviders(entries: unknown, more: Readonly<Record<string, string>> = {}): (path: string) => string {
+    const known: Readonly<Record<string, string>> = {
+      [FILE]: `7\n${SECRET}\n`,
+      [PROVIDERS]: typeof entries === "string" ? entries : JSON.stringify(entries),
+      "/run/secrets/google": `${GOOGLE_SECRET}\n`,
+      "/run/secrets/own": `${OWN_SECRET}\r\n`,
+      "/run/secrets/microsoft": "made-up-microsoft-client-secret",
+      "/run/secrets/apple.p8": APPLE_PEM,
+      "/run/secrets/rsa.p8": RSA_PEM,
+      "/run/secrets/not-a-key": "no key at all",
+      "/run/secrets/empty": "\n",
+      "/run/secrets/two-lines": "one\ntwo\n",
+      ...more,
+    };
+    return (path) => {
+      const content = known[path];
+      if (content === undefined) {
+        throw new Error(`ENOENT: no such file, open '${path}'`);
+      }
+      return content;
+    };
+  }
+
+  const ENV_OIDC = { ...ENV, NORTFOX_OIDC_PROVIDERS_FILE: PROVIDERS };
+  const GOOGLE = { id: "google", clientId: "google-client.example", clientSecretFile: "/run/secrets/google" };
+  const MICROSOFT = { id: "microsoft", clientId: "microsoft-client", clientSecretFile: "/run/secrets/microsoft", tenants: ["0F1E2D3C-4B5A-4697-8A8B-9C0D1E2F3A4B"] };
+  const APPLE = { id: "apple", clientId: "example.nortfox.signin", keyFile: "/run/secrets/apple.p8", keyId: "TESTKEY123", teamId: "TESTTEAM12" };
+  const OWN = { id: "login-example", name: "Login Example", issuer: "https://login.example", clientId: "own-client", clientSecretFile: "/run/secrets/own" };
+
+  /** The message that stops the start with these entries, after checking it names no secret and no key. */
+  function oidcFailure(entries: unknown, more: Readonly<Record<string, string>> = {}): string {
+    try {
+      serverConfig(ENV_OIDC, withProviders(entries, more));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      for (const secret of [SECRET, GOOGLE_SECRET, OWN_SECRET, "made-up-microsoft-client-secret", "PRIVATE KEY", APPLE_PEM.slice(30, 60)]) {
+        expect(message).not.toContain(secret);
+      }
+      return message;
+    }
+    throw new Error("The server would start.");
+  }
+
+  it("is none while NORTFOX_OIDC_PROVIDERS_FILE is unset: an install without the file has no provider", () => {
+    expect(serverConfig(ENV, files(`7\n${SECRET}\n`)).oidc).toEqual([]);
+    expect(serverConfig({ ...ENV, NORTFOX_OIDC_PROVIDERS_FILE: "" }, files(`7\n${SECRET}\n`)).oidc).toEqual([]);
+  });
+
+  it("a preset takes only the client id and the secret file: google, and microsoft with its tenants, and apple its key", () => {
+    const config = serverConfig(ENV_OIDC, withProviders([GOOGLE, MICROSOFT, APPLE, OWN]));
+    const [google, microsoft, apple, own] = config.oidc;
+    expect(google).toEqual({ kind: "google", clientId: "google-client.example", clientSecret: GOOGLE_SECRET });
+    // A tenant id in any letter case, kept in lower case, as Microsoft's ID tokens write it.
+    expect(microsoft).toEqual({ kind: "microsoft", clientId: "microsoft-client", clientSecret: "made-up-microsoft-client-secret", tenants: ["0f1e2d3c-4b5a-4697-8a8b-9c0d1e2f3a4b"] });
+    expect(apple).toMatchObject({ kind: "apple", clientId: "example.nortfox.signin", keyId: "TESTKEY123", teamId: "TESTTEAM12" });
+    expect(apple?.kind === "apple" ? apple.key.asymmetricKeyDetails?.namedCurve : undefined).toBe("prime256v1");
+    expect(own).toEqual({ kind: "oidc", id: "login-example", name: "Login Example", issuer: "https://login.example", clientId: "own-client", clientSecret: OWN_SECRET });
+  });
+
+  it.each([
+    ["an issuer", { ...GOOGLE, issuer: "https://elsewhere.example" }, "the OIDC provider google takes id, clientId, clientSecretFile, and not issuer. A preset takes no issuer and no name: NortFox knows them."],
+    ["a name", { ...MICROSOFT, name: "Our Microsoft" }, "the OIDC provider microsoft takes id, clientId, clientSecretFile, tenants, and not name. A preset takes no issuer and no name: NortFox knows them."],
+    ["a client secret file", { ...APPLE, clientSecretFile: "/run/secrets/google" }, "the OIDC provider apple takes id, clientId, keyFile, keyId, teamId, and not clientSecretFile. A preset takes no issuer and no name: NortFox knows them."],
+  ])("a preset with %s stops the start", (_case, entry, message) => {
+    expect(oidcFailure([entry])).toBe(message);
+  });
+
+  it("the production configuration refuses an http issuer", () => {
+    expect(oidcFailure([{ ...OWN, issuer: "http://login.example" }])).toBe(
+      "the OIDC provider login-example needs an issuer over https, with no query and no fragment, such as https://login.example.",
+    );
+  });
+
+  it.each([
+    ["not JSON", "[{", "The OIDC providers file /run/secrets/oidc-providers.json cannot be read as JSON."],
+    ["no list", { providers: [] }, "The OIDC providers file /run/secrets/oidc-providers.json must hold a JSON list of providers."],
+    ["an entry that is no object", ["google"], "Entry 1 of the OIDC providers file is not an object."],
+    ["an entry without an id", [{ name: "No Id" }], "entry 1 of the OIDC providers file needs an id: lower-case letters and digits in words joined by hyphens, at most 64 characters, such as google or login-example."],
+    ["an id in capitals", [{ ...OWN, id: "Login" }], "entry 1 of the OIDC providers file needs an id: lower-case letters and digits in words joined by hyphens, at most 64 characters, such as google or login-example."],
+    ["an id of 65 characters", [{ ...OWN, id: "a".repeat(65) }], `the OIDC provider ${"a".repeat(65)} needs an id: lower-case letters and digits in words joined by hyphens, at most 64 characters, such as google or login-example.`],
+    ["a provider twice", [GOOGLE, OWN, GOOGLE], "The OIDC providers file /run/secrets/oidc-providers.json names the provider google twice."],
+    ["an unknown field", [{ ...OWN, scope: "openid" }], "the OIDC provider login-example takes id, name, issuer, clientId, clientSecretFile, and not scope."],
+    ["no client id", [{ ...OWN, clientId: "" }], "the OIDC provider login-example needs clientId: a text of 1 to 1024 characters on one line."],
+    ["a name on two lines", [{ ...OWN, name: "Login\nExample" }], "the OIDC provider login-example needs name: a text of 1 to 100 characters on one line."],
+    ["an issuer that is no URL", [{ ...OWN, issuer: "login.example" }], "the OIDC provider login-example needs an issuer over https, with no query and no fragment, such as https://login.example."],
+    ["an issuer with a query", [{ ...OWN, issuer: "https://login.example/?tenant=1" }], "the OIDC provider login-example needs an issuer over https, with no query and no fragment, such as https://login.example."],
+    ["an issuer with a user", [{ ...OWN, issuer: "https://someone@login.example" }], "the OIDC provider login-example needs an issuer over https, with no query and no fragment, such as https://login.example."],
+    ["a secret file that cannot be read", [{ ...GOOGLE, clientSecretFile: "/run/secrets/gone" }], "the OIDC provider google: its clientSecretFile /run/secrets/gone cannot be read."],
+    ["an empty secret file", [{ ...GOOGLE, clientSecretFile: "/run/secrets/empty" }], "the OIDC provider google: its clientSecretFile must hold the client secret on its one line."],
+    ["a secret file of two lines", [{ ...GOOGLE, clientSecretFile: "/run/secrets/two-lines" }], "the OIDC provider google: its clientSecretFile must hold the client secret on its one line."],
+    ["microsoft without tenants", [{ ...MICROSOFT, tenants: undefined }], "the OIDC provider microsoft needs tenants: a list of at least one tenant id, each a uuid, whose accounts may sign in."],
+    ["microsoft with no tenant", [{ ...MICROSOFT, tenants: [] }], "the OIDC provider microsoft needs tenants: a list of at least one tenant id, each a uuid, whose accounts may sign in."],
+    ["microsoft with a tenant that is no uuid", [{ ...MICROSOFT, tenants: ["common"] }], "the OIDC provider microsoft needs tenants: a list of at least one tenant id, each a uuid, whose accounts may sign in."],
+    ["apple with a key id of another form", [{ ...APPLE, keyId: "key-1" }], "the OIDC provider apple needs keyId and teamId as Apple gives them: ten capital letters and digits each."],
+    ["apple with a team id of another form", [{ ...APPLE, teamId: "team" }], "the OIDC provider apple needs keyId and teamId as Apple gives them: ten capital letters and digits each."],
+    ["apple with a key file that is no key", [{ ...APPLE, keyFile: "/run/secrets/not-a-key" }], "the OIDC provider apple: its keyFile must be the .p8 file that Apple gives, a private key in PEM."],
+    ["apple with an RSA key", [{ ...APPLE, keyFile: "/run/secrets/rsa.p8" }], "the OIDC provider apple: its keyFile must hold an EC key on P-256, as Apple's .p8 file does."],
+    ["apple with a key file that cannot be read", [{ ...APPLE, keyFile: "/run/secrets/gone.p8" }], "the OIDC provider apple: its keyFile /run/secrets/gone.p8 cannot be read."],
+  ])("a file with %s stops the start", (_case, entries, message) => {
+    expect(oidcFailure(entries)).toBe(message);
+  });
+
+  it("a providers file that cannot be read stops the start", () => {
+    expect(() => serverConfig({ ...ENV, NORTFOX_OIDC_PROVIDERS_FILE: "/run/secrets/gone.json" }, files(`7\n${SECRET}\n`))).toThrow(
+      "The OIDC providers file /run/secrets/gone.json cannot be read as JSON.",
+    );
   });
 });

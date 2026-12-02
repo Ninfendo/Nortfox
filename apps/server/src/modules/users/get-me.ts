@@ -10,28 +10,56 @@
 // company, less a right whose grant has ended since (auth/resolver.ts), so
 // a change of the grants reaches them when the session chooses the company
 // again. A token's are its person's in its company now (auth/api-token.ts).
-// Through a token, getMe gives the token's company, and no personnummer and
-// no mobile number (issue 12, "Who acts" 4): a program gets only what it
-// needs to know whom it acts for.
+//
+// A browser session gets two things more (2g's needs 1 and 5): the new
+// personal e-mail address that waits for its code, while one does, as
+// updateMe answers it, and the accounts of OIDC providers linked to the
+// NortFox ID, each with its provider's id, name and kind from the install's
+// providers file (modules/auth/oidc.ts), its label and when it was made. A
+// link of a provider that the file no longer names has its id as its name,
+// and the kind oidc. Through a token, getMe gives the token's company, and
+// no personnummer, no mobile number, no e-mail change and no links (issue
+// 12, "Who acts" 4): a program gets only what it needs to know whom it acts
+// for.
 
-import { getMe } from "@nortfox/contract";
+import { getMe, type OidcLink } from "@nortfox/contract";
 import { isToken } from "../../api/context.ts";
 import { handlePerson, ok } from "../../api/operation.ts";
+import type { Queryable } from "../../db/database.ts";
+import type { OidcProviders } from "../auth/oidc.ts";
 import { readCompany } from "../companies/get-company.ts";
 import { readMembership } from "../memberships/membership.ts";
 import { readMe, type MyIdentity } from "./identity.ts";
+import { readProfile } from "./profile.ts";
 
 /** The identity as a token's call gives it: without the personnummer and the mobile number. */
 function forToken(identity: MyIdentity): MyIdentity {
   return { user: identity.user, twoStep: identity.twoStep };
 }
 
-export const getMeHandler = handlePerson(getMe, async ({ context, tx, company, now }) => {
-  const identity = await readMe(tx, context.personId);
-  const me = isToken(context.credential) ? forToken(identity) : identity;
+/** The person's own OIDC links, by provider, each named as the providers file names its provider. */
+async function readLinks(tx: Queryable, oidc: OidcProviders): Promise<OidcLink[]> {
+  const found = await tx.query<{ provider: string; account_label: string; linked_at: Date }>(
+    "SELECT provider, account_label, linked_at FROM access.oidc_links ORDER BY provider",
+  );
+  return found.rows.map((link) => {
+    const info = oidc.info(link.provider);
+    return {
+      provider: link.provider,
+      name: info?.name ?? link.provider,
+      kind: info?.kind ?? "oidc",
+      accountLabel: link.account_label,
+      linkedAt: link.linked_at.toISOString(),
+    };
+  });
+}
+
+export const getMeHandler = handlePerson(getMe, async ({ context, tx, company, now, services }) => {
+  const at = now();
+  const me = isToken(context.credential) ? forToken(await readMe(tx, context.personId)) : { ...(await readProfile(tx, context.personId, at)), oidcLinks: await readLinks(tx, services.oidc) };
   if (company.kind !== "current") {
     return ok({ ...me, permissions: [] });
   }
   const { access } = company;
-  return ok({ ...me, company: await readCompany(tx), membership: await readMembership(tx, access.membershipId, now()), permissions: [...access.permissions] });
+  return ok({ ...me, company: await readCompany(tx), membership: await readMembership(tx, access.membershipId, at), permissions: [...access.permissions] });
 });

@@ -2,6 +2,7 @@
 
 import {
   collectBankIdLogin,
+  completeOidcLogin,
   completeSetup,
   confirmBankIdLogin,
   loginWithPassword,
@@ -9,6 +10,7 @@ import {
   requestPasswordReset,
   resetPassword,
   startBankIdLogin,
+  startOidcLogin,
   useRecoveryCode,
   verifyTotp,
 } from "./operations/auth.ts";
@@ -25,8 +27,11 @@ import {
   deleteMe,
   enrolTotp,
   getMe,
+  linkOidc,
   listMyActivity,
   startBankIdVerification,
+  startOidcLink,
+  unlinkOidc,
   updateMe,
   updateTwoStep,
 } from "./operations/me.ts";
@@ -109,4 +114,9 @@ export const REGISTRY = [
   startBankIdLogin,
   collectBankIdLogin,
   confirmBankIdLogin,
+  startOidcLogin,
+  completeOidcLogin,
+  startOidcLink,
+  linkOidc,
+  unlinkOidc,
 ] as const;

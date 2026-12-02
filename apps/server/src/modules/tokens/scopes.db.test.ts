@@ -91,6 +91,9 @@ describe("a token without the operation's scope", () => {
     bankIdFirstLogin: () => Promise.reject(new Error("No operation with a scope takes the first BankID login's order.")),
     bankIdSessionOf: () => Promise.reject(new Error("No operation with a scope takes a session from a BankID login.")),
     bankIdVerificationOf: () => Promise.reject(new Error("No operation with a scope takes a BankID verification order.")),
+    oidcLogin: () => Promise.reject(new Error("No operation with a scope takes an OIDC sign-in.")),
+    oidcLinkOf: () => Promise.reject(new Error("No operation with a scope takes an OIDC link.")),
+    oidcLinkedOf: () => Promise.reject(new Error("No operation with a scope takes an OIDC link.")),
   };
 
   /** What the company holds that an operation writes: a refused call leaves it as it was. */
