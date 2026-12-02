@@ -10,6 +10,11 @@
 // Options: --base <ref> (where the marker allowlist is read; default
 // origin/main) and --label <name> (what --text calls its input).
 //
+// A name that the list marks with a leading + is let through only in the
+// files of a folder on that allowlist which holds its marker (words.ts,
+// scan.ts). Every mode refuses it everywhere else, in --text and in every
+// field of a PR too. The report never says which name is marked.
+//
 // --pr runs in the approval workflow. It also reads OWNER_LOGIN, HEAD_SHA (the
 // head commit that the event which started the run names) and
 // TRIGGERING_ACTOR (who started the run, or re-ran it). It reads a PR from
@@ -250,7 +255,7 @@ export async function main(args: readonly string[], io: Io): Promise<number> {
     return 1;
   }
   const { source, showPlaces } = gathered;
-  const findings = check(source, list.words);
+  const findings = check(source, list);
   for (const line of report(findings, { files: source.files.length, fields: source.fields.length }, showPlaces)) {
     (findings.length === 0 ? io.out : io.err)(line);
   }

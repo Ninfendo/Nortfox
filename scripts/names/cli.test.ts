@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { startFakeGitHub, type FakeAnswer, type FakeGitHub, type Routes } from "../testing/fake-github.ts";
 import { nameTable, pinLine, sfnt, windowsName } from "../testing/fonts.ts";
-import { createTestRepo, FAKE_LIST, FAKE_WORDS, type TestRepo } from "../testing/repo.ts";
+import { createTestRepo, FAKE_LIST, FAKE_WORDS, MARKED_LIST, type TestRepo } from "../testing/repo.ts";
 import { DEPENDABOT, DEPENDABOT_RUN, main, WAITING, type Io } from "./cli.ts";
 
 const CLI = fileURLToPath(new URL("./cli.ts", import.meta.url));
@@ -222,12 +222,18 @@ describe("the marker", () => {
     expect(result.err).toContain("names: adapters/a1/notes.md:1 holds a protected name.");
   });
 
-  it("in an allowlisted folder on the base branch, lets the folder name the system", async () => {
+  it("in an allowlisted folder on the base branch, lets the folder name the marked word, and nothing when no word is marked", async () => {
     const r = adapterRepo();
     r.write(".github/protected-name-allowlist.txt", "adapters/a1\n");
     r.commitAll("Allowlist the adapter");
-    const result = await run(["--all", "--base", "HEAD"], { cwd: r.dir });
-    expect(result).toMatchObject({ code: 0, err: [] });
+    const marked = await run(["--all", "--base", "HEAD"], { cwd: r.dir, env: { PROTECTED_NAMES: MARKED_LIST } });
+    expect(marked).toMatchObject({ code: 0, err: [] });
+    const unmarked = await run(["--all", "--base", "HEAD"], { cwd: r.dir });
+    expect(unmarked.code).toBe(1);
+    expect(unmarked.err).toEqual([
+      "names: adapters/a1/notes.md:1 holds a protected name.",
+      "names: checked 3 files and 3 texts; 1 to fix. The check never shows what it found. Reword the text at each place.",
+    ]);
   });
 
   it("treats a base that does not exist as an empty allowlist", async () => {
@@ -235,6 +241,195 @@ describe("the marker", () => {
     const result = await run(["--all"], { cwd: r.dir });
     expect(result.code).toBe(1);
     expect(result.err[0]).toContain("outside the marker allowlist");
+  });
+});
+
+describe("the marked word", () => {
+  const FONT_LIST = "scripts/names/font-files.txt";
+  const font = (text: string): Uint8Array => sfnt([{ tag: "name", data: nameTable([windowsName(1, text)]) }]);
+  const done = (files: number, texts: number, found: number): string =>
+    `names: checked ${String(files)} files and ${String(texts)} texts; ${String(found)} to fix. The check never shows what it found. Reword the text at each place.`;
+  const unpinned = (path: string): string =>
+    `names: ${path} is a font file that scripts/names/font-files.txt does not pin by its path, size and SHA-256. The list is read from main, so a new font file needs a PR to the list first.`;
+  const lastCommit: unknown = expect.stringMatching(/^names: commit [0-9a-f]{7} holds a protected name\.$/);
+
+  /** How --all names a tracked file whose path holds a name. */
+  const alias = (r: TestRepo, path: string): string =>
+    `tracked file ${String(r.git("ls-files").trimEnd().split("\n").indexOf(path) + 1)} (git ls-files)`;
+
+  /**
+   * Two allowlisted folders with their markers, a file of each kind inside
+   * them, one outside, and the marked word in the last commit's message.
+   */
+  function honouredRepo(): TestRepo {
+    const r = repo();
+    const pinned = { "adapters/a1/a.ttf": font("Zarquon Sans"), "adapters/a1/b.ttf": font("Blirvex Sans") };
+    r.write(".github/protected-name-allowlist.txt", "adapters/a1\nadapters/xbli\n");
+    r.write(FONT_LIST, `${Object.entries(pinned).map(([path, bytes]) => pinLine(path, bytes)).join("\n")}\n`);
+    for (const [path, bytes] of Object.entries(pinned)) {
+      r.write(path, bytes);
+    }
+    r.write("adapters/a1/c.ttf", font("Testsans"));
+    r.write("adapters/a1/.protected-name-ok", "");
+    r.write("adapters/xbli/.protected-name-ok", "");
+    r.write("adapters/a1/notes.md", "This adapter reads from Zarquon.\n");
+    r.write("adapters/a1/zarquon-client.md", "fine\n");
+    r.write("adapters/a1/zarquon/notes.md", "fine\n");
+    r.write("adapters/a1/other.md", "fine\nand blirvex\n");
+    r.write("adapters/a1/blirvex.md", "fine\n");
+    r.write("adapters/a1/blirvex/notes.md", "fine\n");
+    r.write("adapters/a1/zarquon.md", "fine\nblirvex\n");
+    r.write("adapters/xbli/rvex.md", "fine\n");
+    r.write("adapters/a1/logo.png", Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01]));
+    r.write("adapters/a1/big.md", "version https://git-lfs.github.com/spec/v1\noid sha256:4d7a\nsize 12345\n");
+    r.write("docs/a.md", "Outside: zarquon\n");
+    r.commitAll("Add the zarquon adapter");
+    return r;
+  }
+
+  it("--all: in an honoured folder, passes only the marked word, and refuses the other in contents, file and folder names, and the marked one outside", async () => {
+    const r = honouredRepo();
+    const result = await run(["--all", "--base", "HEAD"], { cwd: r.dir, env: { PROTECTED_NAMES: MARKED_LIST } });
+    expect(result).toEqual({
+      code: 1,
+      out: [],
+      err: [
+        "names: adapters/a1/b.ttf (name record 1) holds a protected name.",
+        "names: adapters/a1/big.md uses Git LFS, whose files the names check cannot read.",
+        `names: ${alias(r, "adapters/a1/blirvex.md")} (its path) holds a protected name.`,
+        `names: ${alias(r, "adapters/a1/blirvex/notes.md")} (its path) holds a protected name.`,
+        unpinned("adapters/a1/c.ttf"),
+        "names: adapters/a1/logo.png is a binary file of a type the names check cannot read yet.",
+        "names: adapters/a1/other.md:2 holds a protected name.",
+        // Its name holds the marked word, so it is named by its alias, though only its contents fail.
+        `names: ${alias(r, "adapters/a1/zarquon.md")}:2 holds a protected name.`,
+        // The other word starts in the folder's last segment and ends in the file's name.
+        `names: ${alias(r, "adapters/xbli/rvex.md")} (its path) holds a protected name.`,
+        "names: docs/a.md:1 holds a protected name.",
+        lastCommit,
+        done(18, 3, 11),
+      ],
+    });
+    expectNoWord(result.err);
+    expectNoPath(result.err);
+  });
+
+  it("--all: with no word marked, exempts nothing inside the honoured folder either", async () => {
+    const r = honouredRepo();
+    const result = await run(["--all", "--base", "HEAD"], { cwd: r.dir, env: { PROTECTED_NAMES: FAKE_LIST } });
+    expect(result).toEqual({
+      code: 1,
+      out: [],
+      err: [
+        "names: adapters/a1/a.ttf (name record 1) holds a protected name.",
+        "names: adapters/a1/b.ttf (name record 1) holds a protected name.",
+        "names: adapters/a1/big.md uses Git LFS, whose files the names check cannot read.",
+        `names: ${alias(r, "adapters/a1/blirvex.md")} (its path) holds a protected name.`,
+        `names: ${alias(r, "adapters/a1/blirvex/notes.md")} (its path) holds a protected name.`,
+        unpinned("adapters/a1/c.ttf"),
+        "names: adapters/a1/logo.png is a binary file of a type the names check cannot read yet.",
+        "names: adapters/a1/notes.md:1 holds a protected name.",
+        "names: adapters/a1/other.md:2 holds a protected name.",
+        `names: ${alias(r, "adapters/a1/zarquon-client.md")} (its path) holds a protected name.`,
+        `names: ${alias(r, "adapters/a1/zarquon.md")} (its path) holds a protected name.`,
+        `names: ${alias(r, "adapters/a1/zarquon.md")}:2 holds a protected name.`,
+        `names: ${alias(r, "adapters/a1/zarquon/notes.md")} (its path) holds a protected name.`,
+        `names: ${alias(r, "adapters/xbli/rvex.md")} (its path) holds a protected name.`,
+        "names: docs/a.md:1 holds a protected name.",
+        lastCommit,
+        done(18, 3, 16),
+      ],
+    });
+    expectNoWord(result.err);
+    expectNoPath(result.err);
+  });
+
+  it("--all: refuses the marked word in the honoured folder's own name", async () => {
+    const r = repo();
+    r.write(".github/protected-name-allowlist.txt", "adapters/zarquon\n");
+    r.write("adapters/zarquon/.protected-name-ok", "");
+    r.write("adapters/zarquon/notes.md", "fine\n");
+    r.commitAll("Start");
+    const result = await run(["--all", "--base", "HEAD"], { cwd: r.dir, env: { PROTECTED_NAMES: MARKED_LIST } });
+    expect(result).toEqual({
+      code: 1,
+      out: [],
+      err: [
+        // The allowlist names the folder outside it.
+        "names: .github/protected-name-allowlist.txt:1 holds a protected name.",
+        `names: ${alias(r, "adapters/zarquon/.protected-name-ok")} (its path) holds a protected name.`,
+        `names: ${alias(r, "adapters/zarquon/notes.md")} (its path) holds a protected name.`,
+        done(3, 3, 3),
+      ],
+    });
+    expectNoWord(result.err);
+  });
+
+  it("--all: names a refused marker whose path holds the marked word by its alias, also below an honoured folder", async () => {
+    const r = repo();
+    r.write(".github/protected-name-allowlist.txt", "adapters/a1\n");
+    r.write("adapters/a1/.protected-name-ok", "");
+    r.write("adapters/a1/zarquon/.protected-name-ok", "");
+    r.write("notes/zarquon/.protected-name-ok", "");
+    r.commitAll("Start");
+    const result = await run(["--all", "--base", "HEAD"], { cwd: r.dir, env: { PROTECTED_NAMES: MARKED_LIST } });
+    const outside = alias(r, "notes/zarquon/.protected-name-ok");
+    expect(result).toEqual({
+      code: 1,
+      out: [],
+      err: [
+        `names: ${alias(r, "adapters/a1/zarquon/.protected-name-ok")} is a .protected-name-ok marker outside the marker allowlist.`,
+        `names: ${outside} is a .protected-name-ok marker outside the marker allowlist.`,
+        `names: ${outside} (its path) holds a protected name.`,
+        done(4, 3, 3),
+      ],
+    });
+    expectNoWord(result.err);
+    expectNoPath(result.err);
+  });
+
+  it("--staged: passes the marked word in a staged file of an honoured folder, and refuses it outside and in the branch name", async () => {
+    const r = repo();
+    r.write(".github/protected-name-allowlist.txt", "adapters/a1\n");
+    r.write("adapters/a1/.protected-name-ok", "");
+    r.commitAll("Start");
+    r.git("checkout", "--quiet", "-b", "feature/zarquon");
+    r.write("adapters/a1/notes.md", "Reads from zarquon.\n");
+    r.write("docs/a.md", "zarquon\n");
+    r.git("add", "--all");
+    const result = await run(["--staged", "--base", "HEAD"], { cwd: r.dir, env: { PROTECTED_NAMES: MARKED_LIST } });
+    expect(result).toEqual({
+      code: 1,
+      out: [],
+      err: ["names: docs/a.md:1 holds a protected name.", "names: branch name holds a protected name.", done(2, 3, 2)],
+    });
+  });
+
+  it("--text: refuses the marked word", async () => {
+    const result = await run(["--text", "--label", "commit message"], {
+      cwd: repo().dir,
+      env: { PROTECTED_NAMES: MARKED_LIST },
+      stdin: "Add the adapter\n\nIt reads from Zarquon.\n",
+    });
+    expect(result).toEqual({ code: 1, out: [], err: ["names: commit message line 3 holds a protected name.", done(0, 1, 1)] });
+  });
+
+  it("never says which word was exempt: a line in the folder that holds both is reported the same whichever is marked", async () => {
+    const r = repo();
+    r.write(".github/protected-name-allowlist.txt", "adapters/a1\n");
+    r.write("adapters/a1/.protected-name-ok", "");
+    r.write("adapters/a1/both.md", "fine\nzarquon and blirvex\n");
+    r.commitAll("Start");
+    for (const list of [MARKED_LIST, `${FAKE_WORDS[0]}\n+${FAKE_WORDS[1]}`, FAKE_LIST]) {
+      const result = await run(["--all", "--base", "HEAD"], { cwd: r.dir, env: { PROTECTED_NAMES: list } });
+      expect(result).toEqual({
+        code: 1,
+        out: [],
+        err: ["names: adapters/a1/both.md:2 holds a protected name.", done(3, 3, 1)],
+      });
+      expectNoWord(result.err);
+      expect(result.err.join("\n")).not.toMatch(/exempt|marked|\+/i);
+    }
   });
 });
 
@@ -837,11 +1032,83 @@ describe("--pr", () => {
       },
     );
     const server = await fakeApi([{ body: prData(pr.head, { title: "Add an import", body: null }) }]);
-    const result = await run(["--pr"], { cwd: pr.checkout.dir, env: prEnv(server, pr.head) });
+    const result = await run(["--pr"], {
+      cwd: pr.checkout.dir,
+      env: prEnv(server, pr.head, { PROTECTED_NAMES: MARKED_LIST }),
+    });
     expect(result.err).toEqual([
       "names: adapters/a1/.protected-name-ok is a .protected-name-ok marker outside the marker allowlist.",
       "names: checked 2 files and 9 texts; 1 to fix. The check never shows what it found. Reword the text at each place.",
     ]);
+  });
+
+  it("passes the marked word only in the files of an honoured folder, and refuses it outside and in every field of the PR", async () => {
+    const pr = pullRequest(
+      (origin) => {
+        origin.write("adapters/a1/notes.md", "Reads from zarquon.\n");
+        origin.write("adapters/a1/zarquon.md", "fine\n");
+        origin.write("docs/a.md", "fine\nzarquon\n");
+        origin.git("add", "--all");
+        origin.git("-c", "user.name=Ann Zarquon", "commit", "--quiet", "-m", "Add the adapter\n\nIt reads from zarquon.");
+      },
+      {
+        base: (origin) => {
+          origin.write(".github/protected-name-allowlist.txt", "adapters/a1\n");
+          origin.write("adapters/a1/.protected-name-ok", "");
+        },
+      },
+    );
+    const data = prData(pr.head, {
+      title: "Add the zarquon adapter",
+      body: "It reads from zarquon.",
+      head: { sha: pr.head, ref: "feature/zarquon", repo: { full_name: "o/r", owner: { login: "o" } } },
+    });
+    const commit = pr.head.slice(0, 7);
+    const fields = [
+      "names: PR title holds a protected name.",
+      "names: PR body holds a protected name.",
+      "names: PR title and body line 1 holds a protected name.",
+      "names: PR title and body line 3 holds a protected name.",
+      "names: squash commit message line 1 holds a protected name.",
+      "names: squash commit message line 3 holds a protected name.",
+      "names: PR author holds a protected name.",
+      "names: branch name holds a protected name.",
+      `names: commit ${commit} line 3 holds a protected name.`,
+      `names: commit ${commit} author holds a protected name.`,
+      `names: commit ${commit} committer holds a protected name.`,
+    ];
+    const marked = await fakeApi([{ body: data }], user("owner", 1, "Ann Zarquon", null));
+    const result = await run(["--pr"], {
+      cwd: pr.checkout.dir,
+      env: prEnv(marked, pr.head, { PROTECTED_NAMES: MARKED_LIST }),
+    });
+    expect(result).toEqual({
+      code: 1,
+      out: [],
+      err: [
+        "names: docs/a.md:2 holds a protected name.",
+        ...fields,
+        "names: checked 3 files and 9 texts; 12 to fix. The check never shows what it found. Reword the text at each place.",
+      ],
+    });
+    expectNoWord(result.err);
+
+    // With no word marked, the honoured folder's files fail too.
+    const base = pr.checkout.git("rev-parse", "HEAD").trim();
+    const unmarked = await fakeApi([{ body: data }], user("owner", 1, "Ann Zarquon", null));
+    const all = await run(["--pr"], { cwd: pr.checkout.dir, env: prEnv(unmarked, pr.head) });
+    expect(all).toEqual({
+      code: 1,
+      out: [],
+      err: [
+        "names: adapters/a1/notes.md:1 holds a protected name.",
+        `names: changed file 2 (git diff --name-only --no-renames ${base.slice(0, 7)} ${commit}) (its path) holds a protected name.`,
+        "names: docs/a.md:2 holds a protected name.",
+        ...fields,
+        "names: checked 3 files and 9 texts; 14 to fix. The check never shows what it found. Reword the text at each place.",
+      ],
+    });
+    expectNoWord(all.err);
   });
 
   it("reads a path that is not UTF-8 every way, and names its file and its marker only by their aliases", async () => {

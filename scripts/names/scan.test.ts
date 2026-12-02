@@ -4,9 +4,10 @@ import { describe, expect, it } from "vitest";
 import { nameTable, pinLine, sfnt, windowsName, woff2 } from "../testing/fonts.ts";
 import { FAKE_WORDS } from "../testing/repo.ts";
 import { report } from "./check.ts";
-import { parseFontPins } from "./font-files.ts";
+import { NO_PINS, parseFontPins, type FontPins } from "./font-files.ts";
 import { fold } from "./fold.ts";
 import {
+  type Finding,
   fileTexts,
   gitForWindowsName,
   isBinary,
@@ -405,14 +406,6 @@ describe("scanFile", () => {
     ]);
   });
 
-  it("skips the contents of a file in an honoured folder, but not the folder's own path", () => {
-    expect(scanFile(file("adapters/a1/notes.md", "zarquon", "adapters/a1"), words)).toEqual([]);
-    expect(scanFile(file("adapters/a1/zarquon.md", "", "adapters/a1"), words)).toEqual([]);
-    expect(scanFile(file("adapters/zarquon/x.md", "", "adapters/zarquon"), words)).toEqual([
-      { place: "changed file 7 (its path)", reason: "name" },
-    ]);
-  });
-
   it("checks only the path of a file without contents", () => {
     expect(scanFile(file("vendor/sub", undefined), words)).toEqual([]);
   });
@@ -427,14 +420,142 @@ describe("scanFile", () => {
     ]);
   });
 
-  it("reads every reading of an honoured folder's own path", () => {
-    const path = pathOf(Buffer.from("adapters/zarqu\xF3n/x.md", "latin1"));
-    expect(scanFile({ ...file("", "", path.path.slice(0, path.path.lastIndexOf("/"))), ...path }, words)).toEqual([
-      { place: "changed file 7 (its path)", reason: "name" },
+});
+
+describe("scanFile in an honoured folder", () => {
+  /** The marked word: a marker in an honoured folder exempts it, and nothing else. */
+  const marked = [fold("zarquon")];
+  const font = (text: string): Uint8Array => sfnt([{ tag: "name", data: nameTable([windowsName(1, text)]) }]);
+  const inside = (
+    path: string,
+    contents: string | Uint8Array | undefined,
+    options: { readonly folder?: string; readonly unreadable?: boolean } = {},
+  ): FileToCheck => ({
+    path,
+    alias: "changed file 7",
+    bytes: typeof contents === "string" ? Buffer.from(contents) : contents,
+    honouredFolder: options.folder ?? "adapters/a1",
+    ...(options.unreadable === undefined ? {} : { unreadable: options.unreadable }),
+  });
+  const scan = (file: FileToCheck, pins?: FontPins) => scanFile(file, words, pins, marked);
+  const byPath: Finding = { place: "changed file 7 (its path)", reason: "name" };
+
+  it("passes the marked word in a file's contents, in its name and in a subfolder's name", () => {
+    expect(scan(inside("adapters/a1/notes.md", "This adapter reads from Zarquon.\n"))).toEqual([]);
+    expect(scan(inside("adapters/a1/zarquon.md", "fine\n"))).toEqual([]);
+    expect(scan(inside("adapters/a1/zarquon/notes.md", "fine\n"))).toEqual([]);
+    expect(scan(inside("adapters/a1/notes.md", `${base64("about zarquon")}\n`))).toEqual([]);
+  });
+
+  it("refuses the other word in a file's contents, at its line, and in any form", () => {
+    expect(scan(inside("adapters/a1/notes.md", "zarquon\nand blirvex\n"))).toEqual([
+      { place: "adapters/a1/notes.md:2", reason: "name" },
     ]);
-    // In an honoured folder, only the folder's part of each reading counts.
-    const inside = pathOf(Buffer.from("adapters/a1/zarqu\xF3n.md", "latin1"));
-    expect(scanFile({ ...file("", "", "adapters/a1"), ...inside }, words)).toEqual([]);
+    expect(scan(inside("adapters/a1/notes.md", "zarquon and b1irvex\n"))).toEqual([
+      { place: "adapters/a1/notes.md:1", reason: "name" },
+    ]);
+    expect(scan(inside("adapters/a1/notes.md", `fine\n${base64("about blirvex")}\n`))).toEqual([
+      { place: "adapters/a1/notes.md:2", reason: "name" },
+    ]);
+    expect(scan(inside("adapters/a1/notes.md", "We read the Blir\nvex files.\n"))).toEqual([
+      { place: "adapters/a1/notes.md:1", reason: "name" },
+    ]);
+  });
+
+  it("refuses the other word in a file's name and in a subfolder's name, and names the file by its alias", () => {
+    expect(scan(inside("adapters/a1/blirvex.md", "fine\n"))).toEqual([byPath]);
+    expect(scan(inside("adapters/a1/sub/blirvex/notes.md", "fine\n"))).toEqual([byPath]);
+    expect(scan(inside("adapters/a1/zarquon-b1irvex.md", "fine\n"))).toEqual([byPath]);
+    expect(scan(inside("adapters/a1/bli/rvex.md", "fine\n"))).toEqual([byPath]);
+  });
+
+  it("refuses the other word that starts at the end of the honoured folder's last segment and ends in the next one", () => {
+    expect(scan(inside("adapters/xbli/rvex.md", "fine\n", { folder: "adapters/xbli" }))).toEqual([byPath]);
+    expect(scan(inside("adapters/xblir/vex/notes.md", "fine\n", { folder: "adapters/xblir" }))).toEqual([byPath]);
+  });
+
+  it("refuses the marked word in the honoured folder's own path, also across its segments", () => {
+    expect(scan(inside("adapters/zarquon/x.md", "", { folder: "adapters/zarquon" }))).toEqual([byPath]);
+    expect(scan(inside("zarquon-adapters/a1/x.md", "", { folder: "zarquon-adapters/a1" }))).toEqual([byPath]);
+    expect(scan(inside("adapters/zar/quon/x.md", "", { folder: "adapters/zar/quon" }))).toEqual([byPath]);
+  });
+
+  it("names a file whose name holds the marked word by its alias, also when only its contents fail", () => {
+    expect(scan(inside("adapters/a1/zarquon.md", "fine\nblirvex\n"))).toEqual([{ place: "changed file 7:2", reason: "name" }]);
+    expect(scan(inside("adapters/a1/zarquon/a.png", Buffer.from([0x89, 0x50, 0x00])))).toEqual([
+      { place: "changed file 7", reason: "binary" },
+    ]);
+  });
+
+  it("reads every reading of the path: the folder's own part with every word, the rest with all but the marked one", () => {
+    const at = (bytes: string, folder: string): FileToCheck => ({
+      ...inside("", "fine\n", { folder }),
+      ...pathOf(Buffer.from(bytes, "latin1")),
+    });
+    // 0xF3 alone is not UTF-8. Read as Latin-1 it is "ó"; 0xED is "í".
+    expect(scan(at("adapters/zarqu\xF3n/x.md", "adapters/zarqu�n"))).toEqual([byPath]);
+    expect(scan(at("adapters/a1/zarqu\xF3n.md", "adapters/a1"))).toEqual([]);
+    expect(lineHasName(pathOf(Buffer.from("adapters/a1/bl\xEDrvex.md", "latin1")).path, words)).toBe(false);
+    expect(scan(at("adapters/a1/bl\xEDrvex.md", "adapters/a1"))).toEqual([byPath]);
+  });
+
+  it("refuses a binary file, an LFS pointer, a line that sends files to Git LFS and an unreadable file, as outside", () => {
+    expect(scan(inside("adapters/a1/logo.png", Buffer.from([0x89, 0x50, 0x00])))).toEqual([
+      { place: "adapters/a1/logo.png", reason: "binary" },
+    ]);
+    expect(scan(inside("adapters/a1/notes.pdf", Buffer.from("%PDF-1.7\n(no NUL byte here)")))).toEqual([
+      { place: "adapters/a1/notes.pdf", reason: "binary" },
+    ]);
+    const pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:4d7a\nsize 12345\n";
+    expect(scan(inside("adapters/a1/notes.md", pointer))).toEqual([{ place: "adapters/a1/notes.md", reason: "lfs" }]);
+    expect(scan(inside("adapters/a1/.gitattributes", "*.pdf filter=lfs\n"))).toEqual([
+      { place: "adapters/a1/.gitattributes:1", reason: "lfs" },
+    ]);
+    expect(scan(inside("adapters/a1/sub", undefined, { unreadable: true }))).toEqual([
+      { place: "adapters/a1/sub", reason: "unreadable" },
+    ]);
+  });
+
+  it("reads a pinned font file with every word but the marked one, and refuses an unpinned one, as outside", () => {
+    const fonts = {
+      "adapters/a1/a.ttf": font("Zarquon Sans"),
+      "adapters/a1/b.ttf": font("Blirvex Sans"),
+      "docs/a.ttf": font("Zarquon Sans"),
+    };
+    const pins = parseFontPins(Object.entries(fonts).map(([path, bytes]) => pinLine(path, bytes)).join("\n")).pins;
+    expect(scan(inside("adapters/a1/a.ttf", fonts["adapters/a1/a.ttf"]), pins)).toEqual([]);
+    expect(scan(inside("adapters/a1/b.ttf", fonts["adapters/a1/b.ttf"]), pins)).toEqual([
+      { place: "adapters/a1/b.ttf (name record 1)", reason: "name" },
+    ]);
+    expect(scan(inside("adapters/a1/c.ttf", font("Testsans")), pins)).toEqual([
+      { place: "adapters/a1/c.ttf", reason: "unpinned" },
+    ]);
+    expect(scan(inside("adapters/a1/a.woff", fonts["adapters/a1/a.ttf"]), pins)).toEqual([
+      { place: "adapters/a1/a.woff", reason: "binary" },
+    ]);
+    // Outside the folder, the marked word in a font fails as it always has.
+    expect(scan({ ...inside("docs/a.ttf", fonts["docs/a.ttf"]), honouredFolder: undefined }, pins)).toEqual([
+      { place: "docs/a.ttf (name record 1)", reason: "name" },
+    ]);
+  });
+
+  it("exempts nothing outside an honoured folder, and nothing when no word is marked", () => {
+    const outside = (path: string, contents: string): FileToCheck => ({ ...inside(path, contents), honouredFolder: undefined });
+    expect(scan(outside("docs/a.md", "fine\nzarquon\n"))).toEqual([{ place: "docs/a.md:2", reason: "name" }]);
+    expect(scan(outside("docs/zarquon.md", "fine\n"))).toEqual([byPath]);
+    expect(scan(outside("adapters/a1x/notes.md", "zarquon\n"))).toEqual([{ place: "adapters/a1x/notes.md:1", reason: "name" }]);
+    for (const exempt of [undefined, []]) {
+      expect(scanFile(inside("adapters/a1/notes.md", "fine\nzarquon\n"), words, NO_PINS, exempt)).toEqual([
+        { place: "adapters/a1/notes.md:2", reason: "name" },
+      ]);
+      expect(scanFile(inside("adapters/a1/zarquon.md", "fine\n"), words, NO_PINS, exempt)).toEqual([byPath]);
+    }
+  });
+
+  it("never exempts a word that is not on the list", () => {
+    expect(scanFile(inside("adapters/a1/notes.md", "blirvex\n"), words, NO_PINS, ["blirvexx", "biirve"])).toEqual([
+      { place: "adapters/a1/notes.md:1", reason: "name" },
+    ]);
   });
 });
 
