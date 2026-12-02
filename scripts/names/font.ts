@@ -13,8 +13,10 @@
 //   they read the printable runs of bytes elsewhere (scan.ts).
 //
 // It refuses a file it cannot read whole: a font collection, a table that
-// points outside the file, a broken WOFF2, and a font with one of the six
-// tables of colour or bitmap glyphs, SVG, sbix, CBDT, CBLC, EBDT and EBLC
+// points outside the file, a broken WOFF2, a WOFF2 with bytes after the
+// brotli data of its tables or of its metadata, where the decoder stops, so
+// no reading would reach them, and a font with one of the six tables of
+// colour or bitmap glyphs, SVG, sbix, CBDT, CBLC, EBDT and EBLC
 // (REFUSED_TABLES), whose SVG documents may be gzipped and whose PNG, JPEG or
 // TIFF glyphs are compressed, so a name could hide there from both readings.
 //
@@ -52,8 +54,10 @@ const NAME_FORMAT = "a name table of a format the check does not know";
 const HEADER = "a WOFF2 header that does not fit the file";
 const DIRECTORY = "a WOFF2 table directory that does not read";
 const BROTLI = "a WOFF2 stream that does not decode";
+const STREAM_TAIL = "a WOFF2 stream with bytes after its brotli data";
 const SIZES = "WOFF2 tables that do not add up to its stream";
 const METADATA = "WOFF2 metadata that does not decode";
+const METADATA_TAIL = "WOFF2 metadata with bytes after its brotli data";
 const refused = (tag: string): string => `a table of colour or bitmap glyphs, ${tag.trim()}`;
 
 /** The most that a WOFF2's tables, or its metadata, may decode to. Each pinned file decodes to under 2 MB. */
@@ -280,22 +284,33 @@ function block(data: Buffer, offset: number, length: number): Range | undefined 
   return length === 0 ? [offset, offset] : offset + length <= data.length ? [offset, offset + length] : undefined;
 }
 
+/** What brotliDecompressSync gives with `info: true`, which its type does not say. */
+interface Decoded {
+  readonly buffer: Buffer;
+  /** The decoder, which counts the bytes it read up to the end of the brotli data. */
+  readonly engine: { readonly bytesWritten: number };
+}
+
 /**
  * Decodes a brotli stream to exactly `length` bytes: undefined when it does
  * not decode, or says it decodes to more than MAX_DECODED, or decodes to more
- * than `length`; "short" when it decodes to less.
+ * than `length`; "tail" when bytes follow the end of its brotli data, which
+ * the decoder stops at and leaves unread; "short" when it decodes to less.
  */
-function brotli(bytes: Uint8Array, length: number): Buffer | "short" | undefined {
+function brotli(bytes: Uint8Array, length: number): Buffer | "tail" | "short" | undefined {
   if (length > MAX_DECODED) {
     return undefined;
   }
-  let decoded: Buffer;
+  let decoded: Decoded;
   try {
-    decoded = brotliDecompressSync(bytes, { maxOutputLength: Math.max(length, 1) });
+    decoded = brotliDecompressSync(bytes, { info: true, maxOutputLength: Math.max(length, 1) }) as unknown as Decoded;
   } catch {
     return undefined;
   }
-  return decoded.length === length ? decoded : "short";
+  if (decoded.engine.bytesWritten !== bytes.length) {
+    return "tail";
+  }
+  return decoded.buffer.length === length ? decoded.buffer : "short";
 }
 
 /**
@@ -338,6 +353,9 @@ function readWoff2(bytes: Uint8Array): Parsed | string {
   if (decoded === undefined) {
     return BROTLI;
   }
+  if (decoded === "tail") {
+    return STREAM_TAIL;
+  }
   if (decoded === "short") {
     return SIZES;
   }
@@ -350,6 +368,9 @@ function readWoff2(bytes: Uint8Array): Parsed | string {
   const strings: FontText[] = [];
   if (meta[1] > meta[0]) {
     const text = brotli(data.subarray(...meta), data.readUInt32BE(36));
+    if (text === "tail") {
+      return METADATA_TAIL;
+    }
     if (typeof text !== "object") {
       return METADATA;
     }

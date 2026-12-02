@@ -220,6 +220,16 @@ describe("a pinned font that the check cannot read", () => {
     unreadable(woff2(CLEAN, { stream: Buffer.from("not a brotli stream at all") }), "a WOFF2 stream that does not decode", WOFF2);
   });
 
+  it.each([
+    ["a text", Buffer.from("trailing zarquon notes")],
+    ["one byte", new Uint8Array(1)],
+  ])("refuses a WOFF2 with %s after the brotli data of its tables or of its metadata", (_case, after) => {
+    // A decoder stops at the end of the brotli data, so the bytes after it would be read by neither reading.
+    unreadable(woff2(CLEAN, { afterStream: after }), "a WOFF2 stream with bytes after its brotli data", WOFF2);
+    const metadata = woff2(CLEAN, { metadata: "<metadata/>", afterMetadata: after });
+    unreadable(metadata, "WOFF2 metadata with bytes after its brotli data", WOFF2);
+  });
+
   it("refuses a WOFF2 whose tables do not add up to its stream", () => {
     // Tables longer than the stream: it decodes to too little. Shorter: it decodes past them, which is refused.
     const longer = woff2(CLEAN, { tableLength: (index, length) => (index === 0 ? length + 1 : length) });

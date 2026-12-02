@@ -151,8 +151,12 @@ export interface Woff2Options {
   readonly flavor?: number | string;
   /** The compressed stream, in place of the brotli stream of the tables. */
   readonly stream?: Uint8Array;
+  /** Bytes put after the compressed stream, inside its block, which the header counts. */
+  readonly afterStream?: Uint8Array;
   /** The extended metadata, as XML text: brotli-compressed into its block. */
   readonly metadata?: string;
+  /** Bytes put after the compressed metadata, inside its block, which the header counts. */
+  readonly afterMetadata?: Uint8Array;
   /** The private data block. */
   readonly privateData?: Uint8Array;
   /** The length the header gives, in place of the file's own. */
@@ -185,7 +189,10 @@ export function woff2(tables: readonly Table[], options: Woff2Options = {}): Uin
       directory.push(base128(length));
     }
   }
-  const stream = options.stream ?? brotliCompressSync(Buffer.concat(tables.map((table) => table.data)));
+  const stream = Buffer.concat([
+    options.stream ?? brotliCompressSync(Buffer.concat(tables.map((table) => table.data))),
+    options.afterStream ?? new Uint8Array(),
+  ]);
   const directoryBytes = Buffer.concat(directory);
   const streamEnd = 48 + directoryBytes.length + stream.length;
   const parts: Buffer[] = [directoryBytes, Buffer.from(stream), Buffer.alloc(pad4(streamEnd))];
@@ -193,7 +200,7 @@ export function woff2(tables: readonly Table[], options: Woff2Options = {}): Uin
   let meta = [0, 0, 0];
   if (options.metadata !== undefined) {
     const text = Buffer.from(options.metadata, "utf8");
-    const packed = brotliCompressSync(text);
+    const packed = Buffer.concat([brotliCompressSync(text), options.afterMetadata ?? new Uint8Array()]);
     meta = [at, packed.length, text.length];
     parts.push(packed, Buffer.alloc(pad4(packed.length)));
     at += packed.length + pad4(packed.length);

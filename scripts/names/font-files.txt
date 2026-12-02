@@ -20,9 +20,11 @@
 # upstream commit, source address: where the file comes from, byte for byte
 #
 # The six fonts with a reserved font name in their licence come from each
-# project's own repository, unchanged: its WOFF2 file where it publishes one,
-# else its OTF (docs/plan.md, slice 2d). Slice 2d's part 3a adds the files,
-# each folder with the project's OFL.txt and a SOURCE.md.
+# project's own repository, byte for byte, as issue #13 asks of such a font
+# (its fonts line, and its done-when line on the fonts' files): the project's
+# WOFF2 file where it publishes one, else its TTF or OTF, as the owner chose
+# on 2026-12-01. Slice 2d's part 3a adds the files, each folder with the
+# project's OFL.txt and a SOURCE.md.
 
 # Raleway 4.020: the project publishes static OTF files only. The four weights
 # from Regular to Bold, upright.
