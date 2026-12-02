@@ -24,6 +24,7 @@ const PERSON_TABLES = {
   "access.account_events": "identity_id",
   "access.idempotency_keys": "actor_id",
   "access.recent_companies": "identity_id",
+  "access.oidc_links": "identity_id",
 } as const;
 
 describe("the install-wide tables", () => {
@@ -50,6 +51,11 @@ describe("the install-wide tables", () => {
         );
         await app.query("INSERT INTO access.recent_companies (identity_id, chosen_company_id, chosen_at) VALUES ($1, $2, '2030-05-15 08:30:00+00')", [person, company]);
       });
+      // Only the database's own function links an account, as the owner.
+      await owner.query("INSERT INTO access.oidc_links (identity_id, provider, subject, account_label, linked_at) VALUES ($1, 'google', $2, 'konto@example.com', '2030-05-15 08:30:00+00')", [
+        person,
+        randomUUID(),
+      ]);
     }
   });
 
@@ -65,11 +71,12 @@ describe("the install-wide tables", () => {
     );
   }
 
-  it("is the list the guard pins: four person tables, three company tables, five public tables and sixteen secret tables", () => {
+  it("is the list the guard pins: five person tables, three company tables, five public tables and eighteen secret tables", () => {
     expect(Object.fromEntries([...INSTALL_TABLES].map(([table, entry]) => [table, entry.class]))).toEqual({
       "access.account_events": "person",
       "access.api_tokens": "company",
       "access.attempt_counters": "secret",
+      "access.bankid_orders": "secret",
       "access.catalogue_groups": "public",
       "access.catalogue_permissions": "public",
       "access.catalogue_program_permissions": "public",
@@ -88,6 +95,8 @@ describe("the install-wide tables", () => {
       "access.oauth_codes": "secret",
       "access.oauth_refresh_tokens": "secret",
       "access.oauth_requests": "secret",
+      "access.oidc_links": "person",
+      "access.oidc_requests": "secret",
       "access.password_credentials": "secret",
       "access.recent_companies": "person",
       "access.recovery_codes": "secret",
@@ -127,7 +136,7 @@ describe("the install-wide tables", () => {
     await expectError(asPerson(app, alva, () => app.query(event, [bodil])), INSUFFICIENT_PRIVILEGE, /row-level security/);
     await expectError(inTransaction(app, { channel: "rest" }, () => app.query(event, [alva])), INSUFFICIENT_PRIVILEGE, /row-level security/);
     await expectError(inTransaction(app, { actor: alva, kind: "system" }, () => app.query(event, [alva])), INSUFFICIENT_PRIVILEGE, /row-level security/);
-    // The app never changes or deletes an event or a key, and never adds or deletes an identity.
+    // The app never changes or deletes an event or a key, never adds or deletes an identity, and only reads its links.
     for (const sql of [
       "UPDATE access.account_events SET kind = 'sign-in'",
       "DELETE FROM access.account_events",
@@ -135,6 +144,10 @@ describe("the install-wide tables", () => {
       "DELETE FROM access.idempotency_keys",
       "INSERT INTO access.identities (name, email) VALUES ('Dag Ström', 'dag.strom@example.com')",
       "DELETE FROM access.identities",
+      "UPDATE access.identities SET bankid_enabled_at = pg_catalog.now()",
+      "INSERT INTO access.oidc_links (identity_id, provider, subject, account_label, linked_at) VALUES (access.current_person_id(), 'apple', 'x', 'x', pg_catalog.now())",
+      "UPDATE access.oidc_links SET account_label = 'x'",
+      "DELETE FROM access.oidc_links",
     ]) {
       await expectError(asPerson(app, alva, () => app.query(sql)), INSUFFICIENT_PRIVILEGE, /permission denied for table/);
     }

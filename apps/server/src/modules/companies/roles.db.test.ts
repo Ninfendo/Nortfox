@@ -28,6 +28,7 @@ const APP_PRIVILEGES: Readonly<Record<string, readonly string[]>> = {
   "access.account_events": ["INSERT", "SELECT"],
   "access.api_tokens": ["INSERT", "SELECT", "UPDATE"],
   "access.attempt_counters": [],
+  "access.bankid_orders": [],
   "access.catalogue_groups": ["SELECT"],
   "access.catalogue_permissions": ["SELECT"],
   "access.catalogue_program_permissions": ["SELECT"],
@@ -36,7 +37,8 @@ const APP_PRIVILEGES: Readonly<Record<string, readonly string[]>> = {
   "access.email_changes": [],
   "access.events": ["INSERT", "SELECT"],
   "access.idempotency_keys": ["INSERT", "SELECT"],
-  "access.identities": ["SELECT", "UPDATE"],
+  // UPDATE by column: every column but bankid_enabled_at (migration 0013, IDENTITY_UPDATE_COLUMNS below).
+  "access.identities": ["SELECT"],
   "access.install_keys": [],
   "access.invitation_links": [],
   "access.invitations": ["INSERT", "SELECT", "UPDATE"],
@@ -49,6 +51,8 @@ const APP_PRIVILEGES: Readonly<Record<string, readonly string[]>> = {
   "access.oauth_codes": [],
   "access.oauth_refresh_tokens": [],
   "access.oauth_requests": [],
+  "access.oidc_links": ["SELECT"],
+  "access.oidc_requests": [],
   "access.password_credentials": [],
   "access.program_admins": ["DELETE", "INSERT", "SELECT"],
   "access.program_grants": ["DELETE", "INSERT", "SELECT", "UPDATE"],
@@ -78,11 +82,15 @@ const APP_PRIVILEGES: Readonly<Record<string, readonly string[]>> = {
   "meta.schema_migrations": [],
 };
 
+/** The columns of access.identities that the app may update: every one but bankid_enabled_at, which only the owner's function sets (migration 0013). */
+const IDENTITY_UPDATE_COLUMNS = ["id", "name", "email", "personal_identity_number", "mobile", "language", "two_step", "status", "created_at", "deleted_at"];
+
 /** A reader's privileges: SELECT on each company table, and nothing on an install-wide table. */
 const READER_PRIVILEGES: Readonly<Record<string, readonly string[]>> = {
   "access.account_events": [],
   "access.api_tokens": [],
   "access.attempt_counters": [],
+  "access.bankid_orders": [],
   "access.catalogue_groups": [],
   "access.catalogue_permissions": [],
   "access.catalogue_program_permissions": [],
@@ -104,6 +112,8 @@ const READER_PRIVILEGES: Readonly<Record<string, readonly string[]>> = {
   "access.oauth_codes": [],
   "access.oauth_refresh_tokens": [],
   "access.oauth_requests": [],
+  "access.oidc_links": [],
+  "access.oidc_requests": [],
   "access.password_credentials": [],
   "access.program_admins": ["SELECT"],
   "access.program_grants": ["SELECT"],
@@ -142,13 +152,18 @@ const CALLABLE_FUNCTIONS: Readonly<Record<string, readonly string[]>> = {
     "access.accept_invitation_as_new",
     "access.active_membership",
     "access.api_token_by_token",
+    "access.bankid_login_order",
+    "access.bankid_verification_order",
     "access.challenge_by_token",
     "access.choose_company",
     "access.claim_attempt",
     "access.claim_email_change_attempt",
     "access.clear_attempts",
     "access.company_people",
+    "access.complete_bankid_login",
+    "access.complete_bankid_verification",
     "access.complete_setup",
+    "access.confirm_bankid_login",
     "access.confirm_totp_secret",
     "access.count_failure",
     "access.count_password_identity",
@@ -158,6 +173,7 @@ const CALLABLE_FUNCTIONS: Readonly<Record<string, readonly string[]>> = {
     "access.end_other_sessions",
     "access.end_session",
     "access.enrol_totp_secret",
+    "access.fail_bankid_order",
     "access.find_login",
     "access.folds_as_lower_case",
     "access.forget_known_devices",
@@ -170,16 +186,24 @@ const CALLABLE_FUNCTIONS: Readonly<Record<string, readonly string[]>> = {
     "access.issue_oauth_code",
     "access.issue_reset_token",
     "access.known_device",
+    "access.link_oidc",
     "access.lock_attempts",
     "access.lock_session",
     "access.make_recovery_code",
     "access.oauth_access_token_by_token",
     "access.oauth_client_of_binding",
+    "access.oauth_client_of_request",
     "access.oauth_request_by_token",
     "access.oauth_token_consent",
+    "access.oidc_link_request",
+    "access.oidc_login_identity",
+    "access.open_bankid_login",
+    "access.open_bankid_verification",
     "access.open_challenge",
     "access.open_email_change",
     "access.open_oauth_request",
+    "access.open_oidc_link",
+    "access.open_oidc_login",
     "access.open_session",
     "access.pending_totp_secret",
     "access.purge_expired",
@@ -195,10 +219,13 @@ const CALLABLE_FUNCTIONS: Readonly<Record<string, readonly string[]>> = {
     "access.take_administrators_turn",
     "access.take_invitations_turn",
     "access.touch_session",
+    "access.unlink_oidc",
+    "access.use_bankid_verification",
     "access.use_challenge",
     "access.use_email_change",
     "access.use_invitation_link",
     "access.use_oauth_request",
+    "access.use_oidc_login",
     "access.use_recovery_code",
     "access.use_reset_token",
     "access.use_totp_step",
@@ -354,6 +381,18 @@ describe("the database roles", () => {
     ["call the trigger that keeps a member's identity active", "SELECT access.keep_member_identity_active()"],
     ["switch the erasure of a deleted identity off", "ALTER TABLE access.identities DISABLE TRIGGER identities_erase"],
     ["switch the check of a member's identity off", "ALTER TABLE access.memberships DISABLE TRIGGER memberships_identity_active"],
+    ["read the BankID orders", "SELECT * FROM access.bankid_orders"],
+    ["complete a BankID order by hand", "UPDATE access.bankid_orders SET status = 'complete'"],
+    ["call the trigger that keeps the BankID orders' rules", "SELECT access.bankid_orders_rules()"],
+    ["switch the BankID orders' rules off", "ALTER TABLE access.bankid_orders DISABLE TRIGGER bankid_orders_rules"],
+    ["read the OIDC requests", "SELECT * FROM access.oidc_requests"],
+    ["use an OIDC request by hand", "UPDATE access.oidc_requests SET used_at = pg_catalog.clock_timestamp()"],
+    [
+      "link an OIDC account by hand",
+      "INSERT INTO access.oidc_links (identity_id, provider, subject, account_label, linked_at) VALUES (pg_catalog.gen_random_uuid(), 'google', 'x', 'x', pg_catalog.now())",
+    ],
+    ["unlink an OIDC account by hand", "DELETE FROM access.oidc_links"],
+    ["turn BankID on by hand", "UPDATE access.identities SET bankid_enabled_at = pg_catalog.clock_timestamp()"],
   ])("refuses the app to %s", async (_case, sql) => {
     await expectError(app.query(sql), INSUFFICIENT_PRIVILEGE);
   });
@@ -391,6 +430,19 @@ describe("the database roles", () => {
       );
       expect(sequence.rows[0]?.may).toBe(false);
     }
+  });
+
+  it("gives the app UPDATE of access.identities by column, on every column but the time BankID was turned on, and no other privilege by column", async () => {
+    const found = await owner.query<{ relation: string; column: string; grantee: string; privilege: string }>(
+      `SELECT c.oid::pg_catalog.regclass::text AS relation, a.attname::text AS column, pg_catalog.pg_get_userbyid(g.grantee)::text AS grantee, g.privilege_type AS privilege
+       FROM pg_catalog.pg_class AS c
+       JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+       JOIN pg_catalog.pg_attribute AS a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped AND a.attacl IS NOT NULL
+       CROSS JOIN LATERAL pg_catalog.aclexplode(a.attacl) AS g
+       WHERE g.grantee <> c.relowner AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+       ORDER BY 1, a.attnum, 3, 4`,
+    );
+    expect(found.rows).toEqual(IDENTITY_UPDATE_COLUMNS.map((column) => ({ relation: "access.identities", column, grantee: "nortfox_app", privilege: "UPDATE" })));
   });
 
   it("makes no runtime role, nor the owner, a superuser, or able to make roles or databases, replicate or bypass row level security", async () => {

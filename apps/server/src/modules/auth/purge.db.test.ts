@@ -16,10 +16,11 @@
 // has no consent, 24 hours after its registration when it has opened no
 // request, and 30 days after its last request otherwise. Of the profile
 // (migration 0012), it deletes the password reset links and the e-mail
-// changes at their end, used ones too, and a recovery code once it is used;
-// and it erases what a deleted identity still holds, as the deletion erases
-// it. It deletes no identity and no consent. The tests move the server's clock
-// forwards only.
+// changes at their end, used ones too, and a recovery code once it is used.
+// Of BankID and OIDC (migration 0013), it deletes the BankID orders and the
+// OIDC requests at their end, used ones too. And it erases what a deleted
+// identity still holds, as the deletion erases it. It deletes no identity
+// and no consent. The tests move the server's clock forwards only.
 
 import { randomBytes, randomUUID } from "node:crypto";
 import type { Client } from "pg";
@@ -310,6 +311,131 @@ describe("the purge of expired login rows", () => {
       await purge(T0);
       expect(await of(gone)).toEqual([0, 0, 0, 0]);
       expect(await of(active)).toEqual([1, 1, 1, 1]);
+    });
+  });
+
+  // The rows of BankID and OIDC (migration 0013): a BankID order and an OIDC
+  // request go at their end, used ones too. The links have no end: they go
+  // with an unlink, or with their identity's deletion, which the purge
+  // finishes for a row that a request in flight held or wrote.
+  describe("the rows of BankID and OIDC", () => {
+    const sealedOf = (length: number): Buffer => Buffer.concat([Buffer.from([1, 1]), randomBytes(length - 2)]);
+    const nonce = (): string => randomBytes(32).toString("base64url");
+
+    /** Adds a BankID login order as the owner, and gives its id. */
+    function loginOrder(start: Date, end: Date, values: { readonly request?: string | null; readonly used?: Date | null } = {}): Promise<string> {
+      return insert(
+        `INSERT INTO access.bankid_orders (token_hash, purpose, binding_hash, oauth_request_id, order_ref, qr_start_token, qr_start_secret, started_at, expires_at)
+         VALUES ($1, 'login', $2, $3, $4, $5, $6, $7, $8)`,
+        [tokenHash(), tokenHash(), values.request ?? null, randomUUID(), randomUUID(), sealedOf(66), start, end],
+      );
+    }
+
+    /** Adds an OIDC request as the owner: a login, or a link of `link`'s identity and session; and gives its id. */
+    function oidcRequest(start: Date, end: Date, link?: { readonly person: string; readonly session: string }, used: Date | null = null): Promise<string> {
+      return insert(
+        `INSERT INTO access.oidc_requests (state_hash, nonce, code_verifier, provider, purpose, identity_id, session_id, binding_hash, created_at, expires_at, used_at)
+         VALUES ($1, $2, $3, 'google', $4, $5, $6, $7, $8, $9, $10)`,
+        [tokenHash(), nonce(), sealedOf(73), link === undefined ? "login" : "link", link?.person ?? null, link?.session ?? null, link === undefined ? tokenHash() : null, start, end, used],
+      );
+    }
+
+    it("deletes a BankID order and an OIDC request at their end, used ones too, and keeps them until then", async () => {
+      const person = await addIdentity(owner);
+      const soonOrder = await loginOrder(T0, later(T0, 10));
+      const longOrder = await loginOrder(T0, later(T0, 30));
+      const verification = await insert(
+        `INSERT INTO access.bankid_orders (token_hash, purpose, identity_id, operation, change_hash, order_ref, qr_start_token, qr_start_secret, started_at, expires_at)
+         VALUES ($1, 'verification', $2, 'deleteMe', $3, $4, $5, $6, $7, $8)`,
+        [tokenHash(), person, randomBytes(32), randomUUID(), randomUUID(), sealedOf(66), T0, later(T0, 10)],
+      );
+      await owner.query("UPDATE access.bankid_orders SET status = 'complete', personal_identity_number = $2, used_at = $3 WHERE id = $1", [
+        verification,
+        "19900101-2385",
+        later(T0, 1),
+      ]);
+      const soonRequest = await oidcRequest(T0, later(T0, 10), undefined, later(T0, 1));
+      const longRequest = await oidcRequest(T0, later(T0, 30), { person, session: randomUUID() });
+      await purge(later(T0, 9));
+      expect(await left("access.bankid_orders")).toEqual([soonOrder, longOrder, verification].sort());
+      expect(await left("access.oidc_requests")).toEqual([soonRequest, longRequest].sort());
+      await purge(later(T0, 10));
+      expect(await left("access.bankid_orders")).toEqual([longOrder]);
+      expect(await left("access.oidc_requests")).toEqual([longRequest]);
+      await purge(later(T0, 30));
+      expect(await left("access.bankid_orders")).toEqual([]);
+      expect(await left("access.oidc_requests")).toEqual([]);
+    });
+
+    it("erases the OIDC links, the link requests and the BankID orders that a deleted identity still holds, and leaves an active identity's", async () => {
+      const [gone, active] = [await addIdentity(owner), await addIdentity(owner)];
+      await owner.query("UPDATE access.identities SET status = 'deleted', email = NULL, personal_identity_number = NULL, mobile = NULL WHERE id = $1", [gone]);
+      // What a request in flight wrote just after the deletion, for each identity.
+      for (const person of [gone, active]) {
+        await owner.query("INSERT INTO access.oidc_links (identity_id, provider, subject, account_label, linked_at) VALUES ($1, 'google', $2, 'konto@example.com', $3)", [
+          person,
+          randomUUID(),
+          T0,
+        ]);
+        await oidcRequest(T0, later(T0, 10), { person, session: randomUUID() });
+        await insert(
+          `INSERT INTO access.bankid_orders (token_hash, purpose, identity_id, operation, change_hash, order_ref, qr_start_token, qr_start_secret, started_at, expires_at)
+           VALUES ($1, 'verification', $2, 'deleteMe', $3, $4, $5, $6, $7, $8)`,
+          [tokenHash(), person, randomBytes(32), randomUUID(), randomUUID(), sealedOf(66), T0, later(T0, 10)],
+        );
+      }
+      const of = async (person: string): Promise<number[]> =>
+        (
+          await owner.query<{ count: number }>(
+            `SELECT count(*)::int AS count FROM access.oidc_links WHERE identity_id = $1
+             UNION ALL SELECT count(*)::int FROM access.oidc_requests WHERE identity_id = $1
+             UNION ALL SELECT count(*)::int FROM access.bankid_orders WHERE identity_id = $1`,
+            [person],
+          )
+        ).rows.map((row) => row.count);
+      expect(await of(gone)).toEqual([1, 1, 1]);
+      await purge(T0);
+      expect(await of(gone)).toEqual([0, 0, 0]);
+      expect(await of(active)).toEqual([1, 1, 1]);
+    });
+
+    // A BankID order, an OIDC request and a login challenge name a session
+    // or an authorization request by a plain id, with no foreign key (the
+    // lock rule of 0012). So the purge deletes a session or a request past
+    // its end with no wait while a row that names it is held.
+    it("purges sessions and authorization requests past their end with no wait while an OIDC request, a BankID order or a login challenge that names them is held", async () => {
+      const person = await addIdentity(owner);
+      const [session] = await anonymously<{ id: string }>(app, "SELECT access.open_session($1, $2, 'password-email', 'totp', NULL, $3) AS id", [tokenHash(), person, T0]);
+      await anonymously(app, "SELECT access.end_session($1, 'logout', $2)", [session?.id, T0]);
+      const client = await registerClient(app, { at: T0 });
+      const request = await openRequest(app, client.id, { at: T0 });
+      const at = later(T0, 30 * DAY + 1);
+      const link = await oidcRequest(later(at, -1), later(at, 10), { person, session: session?.id ?? "" });
+      const order = await loginOrder(later(at, -1), later(at, 10), { request: request.id });
+      const challenge = await insert(
+        "INSERT INTO access.login_challenges (token_hash, identity_id, method, created_at, expires_at, oauth_request_id) VALUES ($1, $2, 'password-email', $3, $4, $5)",
+        [tokenHash(), person, later(at, -1), later(at, 20), request.id],
+      );
+      const holder = await db.admin();
+      try {
+        await holder.query("BEGIN");
+        await holder.query("SELECT 1 FROM access.oidc_requests WHERE id = $1 FOR UPDATE", [link]);
+        await holder.query("SELECT 1 FROM access.bankid_orders WHERE id = $1 FOR UPDATE", [order]);
+        await holder.query("SELECT 1 FROM access.login_challenges WHERE id = $1 FOR UPDATE", [challenge]);
+        // The purge would fail on its lock timeout if it waited for a held row.
+        await inTransaction(app, { channel: "rest" }, async () => {
+          await app.query("SET LOCAL lock_timeout = '2s'");
+          await app.query("SELECT access.purge_expired($1)", [at]);
+        });
+      } finally {
+        await holder.query("COMMIT");
+        await holder.end();
+      }
+      expect(await left("access.sessions")).not.toContain(session?.id);
+      expect(await left("access.oauth_requests")).not.toContain(request.id);
+      expect(await left("access.oidc_requests")).toContain(link);
+      expect(await left("access.bankid_orders")).toContain(order);
+      expect(await left("access.login_challenges")).toContain(challenge);
     });
   });
 

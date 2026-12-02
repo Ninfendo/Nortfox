@@ -64,6 +64,7 @@ describe("the table guard", () => {
       "access.account_events",
       "access.api_tokens",
       "access.attempt_counters",
+      "access.bankid_orders",
       "access.catalogue_groups",
       "access.catalogue_permissions",
       "access.catalogue_program_permissions",
@@ -85,6 +86,8 @@ describe("the table guard", () => {
       "access.oauth_codes",
       "access.oauth_refresh_tokens",
       "access.oauth_requests",
+      "access.oidc_links",
+      "access.oidc_requests",
       "access.password_credentials",
       "access.program_admins",
       "access.program_grants",
@@ -541,6 +544,16 @@ describe("the table guard", () => {
       ["access.probe_public", { class: "public", why: "A probe of the public class." }],
       ["access.probe_secret", { class: "secret", why: "A probe of the secret class." }],
       ["ledger.probe_elsewhere", { class: "secret", why: "A probe outside the schema access." }],
+      [
+        "access.probe_columns",
+        {
+          class: "person",
+          column: "identity_id",
+          commands: ["SELECT", "UPDATE"],
+          updateColumns: { columns: ["note", "label"], since: "access.probe_columns" },
+          why: "A probe of the app's UPDATE granted by column.",
+        },
+      ],
     ]);
     const LIST: ReadonlyMap<string, InstallTable> = new Map([...INSTALL_TABLES, ...PROBES]);
 
@@ -575,6 +588,12 @@ describe("the table guard", () => {
         id uuid PRIMARY KEY, token_hash bytea, kept_company_id uuid, bare_id uuid,
         CONSTRAINT kept FOREIGN KEY (kept_company_id, bare_id) REFERENCES ledger.bare (company_id, id));
       SELECT meta.protect_install_table('access.probe_secret');
+      CREATE TABLE access.probe_columns (id uuid PRIMARY KEY, identity_id uuid NOT NULL REFERENCES access.identities (id), note text, label text, kept text);
+      SELECT meta.protect_install_table('access.probe_columns');
+      CREATE POLICY person_select ON access.probe_columns FOR SELECT TO nortfox_app USING (identity_id = access.current_person_id());
+      CREATE POLICY person_update ON access.probe_columns FOR UPDATE TO nortfox_app
+        USING (identity_id = access.current_person_id()) WITH CHECK (identity_id = access.current_person_id());
+      GRANT SELECT, UPDATE (note, label) ON access.probe_columns TO nortfox_app;
     `;
 
     /** The guard's problems with the probes on its list, after `setup`, in a transaction that is then rolled back. */
@@ -593,6 +612,7 @@ describe("the table guard", () => {
         "access.account_events",
         "access.api_tokens",
         "access.attempt_counters",
+        "access.bankid_orders",
         "access.catalogue_groups",
         "access.catalogue_permissions",
         "access.catalogue_program_permissions",
@@ -611,6 +631,8 @@ describe("the table guard", () => {
         "access.oauth_codes",
         "access.oauth_refresh_tokens",
         "access.oauth_requests",
+        "access.oidc_links",
+        "access.oidc_requests",
         "access.password_credentials",
         "access.recent_companies",
         "access.recovery_codes",
@@ -622,7 +644,23 @@ describe("the table guard", () => {
       for (const [table, entry] of INSTALL_TABLES) {
         expect(entry.why, table).toMatch(/^[A-Z].*\.$/);
       }
-      expect(INSTALL_TABLES.get("access.identities")).toMatchObject({ class: "person", column: "id", commands: ["SELECT", "UPDATE"] });
+      // The app updates the identities by column: every column but the time BankID was turned on, from migration 0013 on.
+      expect(INSTALL_TABLES.get("access.identities")).toEqual({
+        class: "person",
+        column: "id",
+        commands: ["SELECT", "UPDATE"],
+        updateColumns: {
+          columns: ["id", "name", "email", "personal_identity_number", "mobile", "language", "two_step", "status", "created_at", "deleted_at"],
+          since: "access.bankid_orders",
+        },
+        why: expect.any(String) as unknown,
+      });
+      expect(INSTALL_TABLES.get("access.oidc_links")).toEqual({ class: "person", column: "identity_id", commands: ["SELECT"], why: expect.any(String) as unknown });
+      for (const [table, entry] of INSTALL_TABLES) {
+        if (table !== "access.identities") {
+          expect(entry, table).not.toHaveProperty("updateColumns");
+        }
+      }
       expect(INSTALL_TABLES.get("access.account_events")).toMatchObject({ class: "person", column: "identity_id", commands: ["SELECT", "INSERT"] });
       expect(INSTALL_TABLES.get("access.idempotency_keys")).toMatchObject({ class: "person", column: "actor_id", commands: ["SELECT", "INSERT"] });
       expect(INSTALL_TABLES.get("access.recent_companies")).toMatchObject({ class: "person", column: "identity_id", commands: ["SELECT", "INSERT", "UPDATE"] });
@@ -645,6 +683,8 @@ describe("the table guard", () => {
         "access.reset_tokens",
         "access.recovery_codes",
         "access.email_changes",
+        "access.bankid_orders",
+        "access.oidc_requests",
       ]) {
         expect(INSTALL_TABLES.get(table), table).toMatchObject({ class: "secret" });
       }
@@ -775,8 +815,34 @@ describe("the table guard", () => {
         "ALTER TABLE access.probe_secret ADD COLUMN company_id uuid",
         ["access.probe_secret: is on the install-wide list, but has a company_id column, which makes a company table."],
       ],
+      [
+        "an UPDATE of the whole table where its entry lists the columns",
+        "GRANT UPDATE ON access.probe_columns TO nortfox_app",
+        ["access.probe_columns: nortfox_app has UPDATE on the whole table, but may update only the columns its entry lists: note, label."],
+      ],
+      [
+        "an UPDATE of a column that its entry does not list",
+        "GRANT UPDATE (kept) ON access.probe_columns TO nortfox_app",
+        ["access.probe_columns: nortfox_app has UPDATE on kept, which its entry does not list."],
+      ],
+      [
+        "no UPDATE of a column that its entry lists",
+        "REVOKE UPDATE (label) ON access.probe_columns FROM nortfox_app",
+        ["access.probe_columns: nortfox_app has no UPDATE on label, which its entry lists."],
+      ],
     ])("fails an install-wide table with %s", async (_case, change, problems) => {
       expect(await installProblems(`${PROTECTED} ${change};`)).toEqual(problems);
+    });
+
+    it("holds a table to the UPDATE its entry grants by column only from the migration that made the table its entry names, as the identities from migration 0013", async () => {
+      const columns = { columns: ["note", "label"], since: "access.not_made_yet" };
+      const before = new Map(LIST);
+      before.set("access.probe_columns", { class: "person", column: "identity_id", commands: ["SELECT", "UPDATE"], updateColumns: columns, why: "A probe." });
+      expect(await installProblems(`${PROTECTED} GRANT UPDATE ON access.probe_columns TO nortfox_app;`, before)).toEqual([]);
+      expect(await installProblems(`${PROTECTED} GRANT UPDATE ON access.probe_columns TO nortfox_app; CREATE TABLE access.not_made_yet (id uuid);`, before)).toEqual([
+        "access.not_made_yet: is in the schema access, but is neither a company table nor on the install-wide list.",
+        "access.probe_columns: nortfox_app has UPDATE on the whole table, but may update only the columns its entry lists: note, label.",
+      ]);
     });
 
     it("fails a table on the list outside the schema access, and a table in it that is on no list", async () => {

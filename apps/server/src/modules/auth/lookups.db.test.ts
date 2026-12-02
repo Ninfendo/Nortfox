@@ -589,7 +589,8 @@ describe("the lookup functions", () => {
       const hash = tokenHash();
       const device = tokenHash();
       const id = await open(hash, person, device);
-      const live = { challenge_id: id, identity_id: person, status: "active", method: "password-email", device_hash: device, wrong_attempts: 0 };
+      // A challenge that serves no authorization request names none (bankid-oidc-tables.db.test.ts has one that does).
+      const live = { challenge_id: id, identity_id: person, status: "active", method: "password-email", device_hash: device, wrong_attempts: 0, oauth_request_id: null };
       expect(await challengeOf(hash)).toEqual([{ ...live, totp_secret_id: pending, totp_secret: await secretOf(pending), totp_state: "pending", totp_last_used_step: null }]);
       // The active secret comes before the pending one.
       const active = await addTotpSecret(owner, person, "active");
@@ -1009,6 +1010,41 @@ describe("the lookup functions", () => {
       await expectError(openSession(tokenHash(), person, null, T0, "password-sms"), CHECK_VIOLATION, /sessions_method_known/);
       const open = (await openSession(tokenHash(), person, null)) ?? "";
       await expectError(end(app, open, T0, "tired"), CHECK_VIOLATION, /sessions_end_reason_known/);
+    });
+
+    // A BankID or an OIDC login has no second step (part 7); a password
+    // login always has one, and only a password login opens a challenge.
+    it("opens a session of the methods bankid and oidc with no second step, and none with one, and a password session only with one", async () => {
+      const person = await addIdentity(owner);
+      const open = (method: string, secondStep: string | null): Promise<unknown> =>
+        anonymously(app, "SELECT access.open_session($1, $2, $3, $4, NULL, $5) AS id", [tokenHash(), person, method, secondStep, T0]);
+      for (const method of ["bankid", "oidc"]) {
+        const hash = tokenHash();
+        await anonymously(app, "SELECT access.open_session($1, $2, $3, NULL, NULL, $4)", [hash, person, method, T0]);
+        expect(await sessionOf(hash)).toEqual([expect.objectContaining({ identity_id: person, method, second_step: null, device_id: null })]);
+        for (const step of ["totp", "known-device"]) {
+          await expectError(open(method, step), CHECK_VIOLATION, /sessions_second_step_by_method/);
+        }
+      }
+      for (const method of ["password-email", "password-personnummer"]) {
+        await expectError(open(method, null), CHECK_VIOLATION, /sessions_second_step_by_method/);
+        expect(await open(method, "known-device")).toEqual([{ id: expect.any(String) as unknown }]);
+      }
+      // A login challenge is a password's: its method is never bankid or oidc.
+      for (const method of ["bankid", "oidc"]) {
+        await expectError(
+          anonymously(app, "SELECT access.open_challenge($1, $2, $3, NULL, $4, $5)", [tokenHash(), person, method, T0, later(T0, 20)]),
+          CHECK_VIOLATION,
+          /login_challenges_method_known/,
+        );
+      }
+      const [password] = await anonymously<{ id: string }>(app, "SELECT access.open_challenge($1, $2, 'password-personnummer', NULL, $3, $4) AS id", [
+        tokenHash(),
+        person,
+        T0,
+        later(T0, 20),
+      ]);
+      expect(password?.id).toEqual(expect.any(String));
     });
 
     it("ends every other session of a person, and keeps the one it names and other people's", async () => {

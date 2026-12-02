@@ -25,6 +25,8 @@ export const TOKEN_LETTERS = {
   mcpAccess: "o",
   mcpRefresh: "r",
   bankidOrder: "b",
+  // The state of a request to an OIDC provider, which the browser carries there and back.
+  oidcState: "f",
 } as const;
 
 export type TokenKind = keyof typeof TOKEN_LETTERS;

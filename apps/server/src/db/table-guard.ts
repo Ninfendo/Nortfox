@@ -54,7 +54,10 @@
 //   a row of company B: the table's own company column, or for another class
 //   a column whose name ends in _company_id;
 // - nortfox_owner as its owner;
-// - no privilege for a reader, and none for the app on a secret table.
+// - no privilege for a reader, and none for the app on a secret table;
+// - where its entry lists the columns the app may update, the app's UPDATE
+//   on exactly those columns and never on the whole table, as the
+//   identities have it from migration 0013 on.
 // No reader reads such a table, so its statistics and partial indexes show
 // no reader anything, and both are allowed. A table in the schema access
 // that is neither a company table nor on the list fails.
@@ -177,12 +180,32 @@ export const GUARD_EXCEPTIONS: ReadonlyMap<string, GuardException> = new Map<str
 /** A command an app policy of an install-wide table is for. */
 export type AppCommand = "SELECT" | "INSERT" | "UPDATE" | "DELETE";
 
+/**
+ * The columns that the app may update, when its UPDATE is granted by column
+ * and not on the whole table: exactly these. The guard runs after each
+ * migration, so the entry holds from the migration that made the table
+ * `since` on; before it, the app's UPDATE was on the whole table.
+ */
+export interface UpdateColumns {
+  readonly columns: readonly string[];
+  readonly since: string;
+}
+
 /** An install-wide table's class, and why it is on the list. */
 export type InstallTable =
-  | { readonly class: "person"; readonly column: string; readonly commands: readonly AppCommand[]; readonly why: string }
+  | {
+      readonly class: "person";
+      readonly column: string;
+      readonly commands: readonly AppCommand[];
+      readonly updateColumns?: UpdateColumns;
+      readonly why: string;
+    }
   | { readonly class: "company"; readonly column: string; readonly commands: readonly AppCommand[]; readonly why: string }
   | { readonly class: "public"; readonly why: string }
   | { readonly class: "secret"; readonly why: string };
+
+/** The columns of access.identities that the app may update: every one but bankid_enabled_at, which only the first BankID login's password step sets. */
+const IDENTITY_UPDATE_COLUMNS = ["id", "name", "email", "personal_identity_number", "mobile", "language", "two_step", "status", "created_at", "deleted_at"];
 
 /** The install-wide tables, each with its class and why it belongs to no company. A test pins the list. */
 export const INSTALL_TABLES: ReadonlyMap<string, InstallTable> = new Map<string, InstallTable>([
@@ -192,7 +215,10 @@ export const INSTALL_TABLES: ReadonlyMap<string, InstallTable> = new Map<string,
       class: "person",
       column: "id",
       commands: ["SELECT", "UPDATE"],
-      why: "A login identity is one person's, for every company. The app reads and changes only the person's own, and only the database's own functions make one.",
+      // From migration 0013, which made access.bankid_orders: the trigger runs as the owner and cannot tell the owner's function
+      // that turns BankID on from the app, so the app's UPDATE leaves that column out.
+      updateColumns: { columns: IDENTITY_UPDATE_COLUMNS, since: "access.bankid_orders" },
+      why: "A login identity is one person's, for every company. The app reads and changes only the person's own, never the time BankID was turned on, and only the database's own functions make one.",
     },
   ],
   [
@@ -220,6 +246,15 @@ export const INSTALL_TABLES: ReadonlyMap<string, InstallTable> = new Map<string,
       column: "identity_id",
       commands: ["SELECT", "INSERT", "UPDATE"],
       why: "The companies a person chose last, across companies. The app reads and records only the person's own.",
+    },
+  ],
+  [
+    "access.oidc_links",
+    {
+      class: "person",
+      column: "identity_id",
+      commands: ["SELECT"],
+      why: "The provider accounts linked to a person's identity, for every company. The app reads only the person's own, and only the database's own functions link and unlink one.",
     },
   ],
   [
@@ -299,6 +334,17 @@ export const INSTALL_TABLES: ReadonlyMap<string, InstallTable> = new Map<string,
   [
     "access.email_changes",
     { class: "secret", why: "It holds each identity's pending new e-mail address, with the HMAC of the code sent to it. Only the lookup functions read it." },
+  ],
+  [
+    "access.bankid_orders",
+    {
+      class: "secret",
+      why: "It holds the hashes of the BankID orders, the provider's sealed QR start secret, and the personnummer an order completed with. Only the lookup functions read it.",
+    },
+  ],
+  [
+    "access.oidc_requests",
+    { class: "secret", why: "It holds the hashes of the OIDC requests' states, with their sealed code verifiers. Only the lookup functions read it." },
   ],
 ]);
 
@@ -661,6 +707,17 @@ function installPrivilegeProblem(row: PrivilegeRow, entry: InstallTable): string
 
 type Catalog = Awaited<ReturnType<typeof read>>;
 
+/** What the app's UPDATE of a table that grants it by column lacks or holds too much: no UPDATE of the whole table, and UPDATE of exactly `columns`. */
+function updateColumnProblems(columns: readonly string[], privileges: readonly PrivilegeRow[]): string[] {
+  const updates = privileges.filter((row) => row.grantee === APP && row.privilege === "UPDATE");
+  const granted = new Set(updates.flatMap((row) => (row.column === null ? [] : [row.column])));
+  return [
+    ...(updates.some((row) => row.column === null) ? [`${APP} has UPDATE on the whole table, but may update only the columns its entry lists: ${columns.join(", ")}.`] : []),
+    ...[...granted].filter((column) => !columns.includes(column)).map((column) => `${APP} has UPDATE on ${column}, which its entry does not list.`),
+    ...columns.filter((column) => !granted.has(column)).map((column) => `${APP} has no UPDATE on ${column}, which its entry lists.`),
+  ];
+}
+
 /** Whether a foreign key from an install-wide table pairs a company column with company_id: the table's own, or one whose name ends in _company_id. */
 function pairsCompany(key: ForeignKeyRow, entry: InstallTable): boolean {
   return key.columns.some(
@@ -685,6 +742,9 @@ function installTableProblems(row: RelationRow, entry: InstallTable, catalog: Ca
     own.push("row level security is not forced.");
   }
   own.push(...policyProblems(installPolicies(entry), of(catalog.policies)));
+  if (entry.class === "person" && entry.updateColumns !== undefined && isCompanyTable.has(entry.updateColumns.since)) {
+    own.push(...updateColumnProblems(entry.updateColumns.columns, of(catalog.privileges)));
+  }
   own.push(...triggerProblems(false, null, of(catalog.triggers)));
   for (const key of of(catalog.keys)) {
     if (isCompanyTable.get(key.referenced) === true && key.referenced !== "ledger.companies" && !pairsCompany(key, entry)) {
