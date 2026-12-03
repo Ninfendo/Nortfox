@@ -17,9 +17,8 @@
 // name and mobile number, unlinkOidc and deleteMe. A
 // session from another sign-in gives the password only. A system
 // administrator cannot change another person's login data: no operation
-// takes it, and the database lets the app change only the person's own row,
-// but for the rekey command's move of a sealed value to another key id,
-// which writes only during a change of install secret (decision 9).
+// takes it, and the database lets the app change only the person's own row.
+// The rekey command's functions are the owner's alone (migration 0014).
 // A token, an API token or an MCP token, is refused every operation that
 // changes login data with 403 session-required, and so are the other
 // operations that need a browser session (T12's seventeen): createApiToken,
@@ -32,7 +31,7 @@ import { REGISTRY, type Operation } from "@nortfox/contract";
 import { createHash, randomUUID, type Argon2Parameters } from "node:crypto";
 import type { Client } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { TEST_INSTALL_KEY, appPool, appPoolHolding, callTool, mcpClient, problemIn, type AppPool, type ProblemBody } from "../../../test/api.ts";
+import { appPool, appPoolHolding, callTool, mcpClient, problemIn, type AppPool, type ProblemBody } from "../../../test/api.ts";
 import {
   collectVerification,
   freeNumber,
@@ -44,7 +43,7 @@ import {
   verifiedOrder,
   type BankIdOrderAnswer,
 } from "../../../test/bankid.ts";
-import { freshDatabase, inTransaction, type TestDatabase } from "../../../test/database.ts";
+import { INSUFFICIENT_PRIVILEGE, expectError, freshDatabase, inTransaction, type TestDatabase } from "../../../test/database.ts";
 import { PERSONAL_IDENTITY_NUMBERS, deleteIdentity } from "../../../test/identities.ts";
 import { expectNoTokensButIssuedFromSignInApps, mcpLogin } from "../../../test/oauth.ts";
 import { OPERATION_ARGUMENTS, type ArgumentsFixture } from "../../../test/operation-arguments.ts";
@@ -590,7 +589,7 @@ describe("a change of login data", () => {
     });
   });
 
-  it("a system administrator cannot change another person's login data: no operation takes it, and the database lets no one but the person change it, outside a change of install secret", async () => {
+  it("a system administrator cannot change another person's login data: no operation takes it, and the database lets no one but the person change it, and the rekey functions are the owner's alone (migration 0014)", async () => {
     const before = await loginRows(member.person.id);
     // updateUser, the system administrator's change of a member, takes no field of the member's login data.
     for (const field of ["name", "email", "personalIdentityNumber", "mobile", "language", "twoStep", "password", "verification"]) {
@@ -608,19 +607,21 @@ describe("a change of login data", () => {
       );
       expect(changed.rowCount).toBe(0);
       expect((await app.query("SELECT 1 FROM access.identities WHERE id = $1", [member.person.id])).rowCount).toBe(0);
-      // The one exception is the rekey command's (decision 9): as the app, it lists every person's sealed values, which only the install key
-      // opens, and moves one only to another key id whose check value is stored and not retired, during a change of install secret.
-      // This install stores no other key id, so even the member's own sealed secret, with another key id in its header, moves nowhere.
-      const stored = await app.query<{ key_id: number }>("SELECT key_id FROM access.install_key_needs(now())");
-      expect(stored.rows.filter((row) => row.key_id !== TEST_INSTALL_KEY.keyId)).toEqual([]);
-      const sealed = await app.query<{ row_id: string; sealed: Buffer }>("SELECT row_id, sealed FROM access.sealed_values_to_move(0) WHERE kind = 'totp-secret' AND identity_id = $1", [member.person.id]);
-      expect(sealed.rowCount).toBeGreaterThan(0);
-      for (const { row_id: rowId, sealed: value } of sealed.rows) {
-        const moved = Buffer.from(value);
-        moved[1] = (Number(value[1]) % 255) + 1;
-        expect((await app.query("SELECT access.move_sealed_value('totp-secret', $1, $2, $3) AS moved", [rowId, value, moved])).rows).toEqual([{ moved: false }]);
-      }
     });
+    // The rekey command's functions, which list and move every person's sealed values, are the owner's alone since migration 0014
+    // (issue 116), as the command runs as the owner: the app runs none of them, so not even the member's own sealed secret is in its reach.
+    const sealed = await owner.query<{ row_id: string; sealed: Buffer }>("SELECT row_id, sealed FROM access.sealed_values_to_move(0) WHERE kind = 'totp-secret' AND identity_id = $1", [
+      member.person.id,
+    ]);
+    expect(sealed.rowCount).toBeGreaterThan(0);
+    for (const { row_id: rowId, sealed: value } of sealed.rows) {
+      const moved = Buffer.from(value);
+      moved[1] = (Number(value[1]) % 255) + 1;
+      await expectError(app.query("SELECT access.move_sealed_value('totp-secret', $1, $2, $3) AS moved", [rowId, value, moved]), INSUFFICIENT_PRIVILEGE, /permission denied for function/);
+    }
+    for (const call of ["SELECT row_id FROM access.sealed_values_to_move(0)", "SELECT key_id FROM access.install_key_needs(pg_catalog.now())"]) {
+      await expectError(app.query(call), INSUFFICIENT_PRIVILEGE, /permission denied for function/);
+    }
     expect(await loginRows(member.person.id)).toBe(before);
   });
 

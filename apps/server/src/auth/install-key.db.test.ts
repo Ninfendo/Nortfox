@@ -100,6 +100,8 @@ describe("the key check at start", () => {
     await expect(app.query("UPDATE access.install_keys SET retired_at = now()")).rejects.toThrow(/permission denied/);
     await expect(app.query("DELETE FROM access.install_keys")).rejects.toThrow(/permission denied/);
     await expect(app.query("SELECT key_id FROM access.install_keys")).rejects.toThrow(/permission denied/);
+    // Nor to retire one: the rekey command runs as the owner, which alone runs its functions (migration 0014).
+    await expect(app.query("SELECT access.retire_install_key(1, 2, now())")).rejects.toThrow(/permission denied for function retire_install_key/);
   });
 });
 
@@ -191,9 +193,8 @@ describe("the key check at start, with old key files", () => {
   });
 
   it("needs no key for a retired key id, still checks one that is given, and refuses a retired key id as the install secret", async () => {
-    // Nothing on this install needs key id 1, so the rekey command's function retires it.
-    const app = await db.connect("app");
-    const retired = await app.query<{ retired: boolean }>("SELECT access.retire_install_key(1, 2, pg_catalog.now()) AS retired");
+    // Nothing on this install needs key id 1, so the rekey command's function retires it, as the owner, as the command runs.
+    const retired = await owner.query<{ retired: boolean }>("SELECT access.retire_install_key(1, 2, pg_catalog.now()) AS retired");
     expect(retired.rows).toEqual([{ retired: true }]);
     const before = await stored();
     expect(before.map((row) => [row.key_id, row.retired])).toEqual([
@@ -271,7 +272,7 @@ describe("access.install_key", () => {
     ]);
     expect((await owner.query("SELECT key_id, check_value FROM access.install_keys ORDER BY key_id")).rows).toEqual(before);
     // Once key id 1 is retired, key id 3 needs key id 2 alone; key id 1 never comes back.
-    expect((await app.query<{ retired: boolean }>("SELECT access.retire_install_key(1, 2, pg_catalog.now()) AS retired")).rows).toEqual([{ retired: true }]);
+    expect((await owner.query<{ retired: boolean }>("SELECT access.retire_install_key(1, 2, pg_catalog.now()) AS retired")).rows).toEqual([{ retired: true }]);
     expect(await keep(3, [2])).toEqual([
       [1, true],
       [2, false],

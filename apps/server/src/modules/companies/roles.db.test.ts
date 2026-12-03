@@ -154,8 +154,9 @@ const READER_PRIVILEGES: Readonly<Record<string, readonly string[]>> = {
 };
 
 /**
- * The functions each role may call. The rest run only inside the database's
- * own triggers and policies, as the owner.
+ * The functions each role may call. The rest run as the owner: inside the
+ * database's own triggers and policies, or called by the rekey command, which
+ * connects as the owner (migration 0014).
  */
 const CALLABLE_FUNCTIONS: Readonly<Record<string, readonly string[]>> = {
   nortfox_app: [
@@ -191,7 +192,6 @@ const CALLABLE_FUNCTIONS: Readonly<Record<string, readonly string[]>> = {
     "access.hold_password_login",
     "access.identifier_form",
     "access.install_key",
-    "access.install_key_needs",
     "access.invitation_by_token",
     "access.issue_invitation_link",
     "access.issue_oauth_code",
@@ -201,7 +201,6 @@ const CALLABLE_FUNCTIONS: Readonly<Record<string, readonly string[]>> = {
     "access.lock_attempts",
     "access.lock_session",
     "access.make_recovery_code",
-    "access.move_sealed_value",
     "access.oauth_access_token_by_token",
     "access.oauth_client_of_request",
     "access.oauth_request_by_token",
@@ -223,9 +222,7 @@ const CALLABLE_FUNCTIONS: Readonly<Record<string, readonly string[]>> = {
     "access.redeem_oauth_refresh_token",
     "access.register_oauth_client",
     "access.remember_device",
-    "access.retire_install_key",
     "access.revoke_oauth_token",
-    "access.sealed_values_to_move",
     "access.session_by_token",
     "access.session_lives",
     "access.set_password",
@@ -428,6 +425,11 @@ describe("the database roles", () => {
     ],
     ["unlink an OIDC account by hand", "DELETE FROM access.oidc_links"],
     ["turn BankID on by hand", "UPDATE access.identities SET bankid_enabled_at = pg_catalog.clock_timestamp()"],
+    // The rekey command runs as the owner (migration 0014): the app lists no sealed value, moves none, counts no key's rows and retires no key id.
+    ["list every person's sealed values, as only the rekey command does", "SELECT * FROM access.sealed_values_to_move(0)"],
+    ["move a sealed value, as only the rekey command does", `SELECT access.move_sealed_value('totp-secret', '${randomUUID()}', '\\x0100', '\\x0101')`],
+    ["count the rows that need each install key, as only the rekey command does", "SELECT * FROM access.install_key_needs(pg_catalog.now())"],
+    ["retire an install key, as only the rekey command does", "SELECT access.retire_install_key(1, 2, pg_catalog.now())"],
   ])("refuses the app to %s", async (_case, sql) => {
     await expectError(app.query(sql), INSUFFICIENT_PRIVILEGE);
   });

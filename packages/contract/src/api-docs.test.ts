@@ -331,3 +331,47 @@ describe("the hint code of a failed BankID order", () => {
     }
   });
 });
+
+// An MCP client can make a company: createCompany has a scope, so a
+// consent's token may call it, and the company it makes is the one it works
+// in (apps/server/src/api/token-company.db.test.ts). What a client cannot make
+// is the person's first company, since the approval needs a company where the
+// person is an active member (issue 92). docs/api.md says both, and never
+// that a client cannot make a company at all.
+describe("docs/api.md's MCP client and createCompany", () => {
+  it("says that a client's token makes a company, and that a client cannot make the person's first one", () => {
+    const createCompany = REGISTRY.find((operation) => operation.operationId === "createCompany");
+    expect(createCompany?.["x-nortfox"].scope).toBe("companies");
+    const registration = LINES.find((line) => line.startsWith("**Registration.**")) ?? "";
+    expect(registration).not.toContain("after making a company, which an MCP client cannot make");
+    expect(registration).toContain("after making their first company, which an MCP client cannot make: the approval needs a company where the person is an active member.");
+    const calls = LINES.find((line) => line.startsWith("**Who calls.**")) ?? "";
+    expect(calls).toContain("`createCompany` makes the person a new company, while the token stays in its own.");
+  });
+});
+
+// A new identity whose acceptInvitation answer is lost has a way back, which
+// apps/server/src/modules/memberships/lost-acceptance.db.test.ts walks
+// (issue 115): a system administrator's disconnect, or a removal and a new
+// invitation, after which a new identity takes the place of the one that
+// never confirmed its TOTP secret. docs/api.md says it beside
+// acceptInvitation.
+describe("docs/api.md's lost answer of acceptInvitation", () => {
+  it("says the way back beside acceptInvitation, and which identities keep their address", () => {
+    const invitations = section("## The invitations");
+    const accept = invitations.findIndex((line) => line.startsWith("- `acceptInvitation` accepts the invitation once."));
+    const lost = invitations.findIndex((line) => line.startsWith("- **A lost answer.**"));
+    expect(accept).toBeGreaterThanOrEqual(0);
+    expect(lost).toBeGreaterThan(accept);
+    const text = invitations[lost] ?? "";
+    for (const part of [
+      "`disconnectUserIdentity`, which sends a new invitation",
+      "`removeUser` and a new `inviteUser`",
+      "has never confirmed a TOTP secret and is an active or inactive member of no company",
+      "keeps its address: the new identity gets 422 `email-taken`",
+      "a retry gets 422 `invitation-link-invalid`, and `selectCompany` chooses the company",
+    ]) {
+      expect(text).toContain(part);
+    }
+  });
+});

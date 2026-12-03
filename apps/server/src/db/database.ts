@@ -426,7 +426,7 @@ function same(tx: Queryable): Queryable {
   return tx;
 }
 
-/** The database over `pool`, whose connections log in as nortfox_app. */
+/** The database over `pool`, whose connections log in as the pool's role: nortfox_app for the server, nortfox_owner for the rekey command. */
 export function databaseOver(pool: Pool, onConnectionError: (error: Error) => void): Database {
   // An idle connection that PostgreSQL ends leaves the pool, which emits its error here.
   pool.on("error", onConnectionError);

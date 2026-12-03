@@ -278,7 +278,8 @@ describe("an MCP client's login", () => {
   // holds no code and no refresh token, so it never reaches the token
   // endpoint: it sends the next browser to the authorization endpoint with
   // the same client id. Its person may come back days later, for example
-  // after making a company, which an MCP client cannot make.
+  // after making their first company, which an MCP client cannot make: the
+  // approval needs a company where the person is an active member.
   it("a client whose person stopped before approving it logs in more than a day later with its stored registration", async () => {
     const seen: string[] = [];
     const provider = new TestClientProvider();

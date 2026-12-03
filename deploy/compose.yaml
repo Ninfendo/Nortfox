@@ -167,7 +167,8 @@ secrets:
   # The superuser, postgres. Only the first start and the operator use it.
   postgres-password:
     file: ./secrets/postgres-password
-  # nortfox_owner: the migrations, and later the restore tool.
+  # nortfox_owner: the migrations, the rekey command after a change of
+  # install secret, and later the restore tool.
   owner-password:
     file: ./secrets/owner-password
   # nortfox_app: the server.

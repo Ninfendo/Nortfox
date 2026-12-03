@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The rekey command (plan 2.5; part 7, step 4), on PostgreSQL as
-// nortfox_app. After a change of install secret, the server starts with the
+// nortfox_owner, the role the migrate step connects as: since migration 0014
+// the app runs none of its functions (issue 116), and the command refuses to
+// run as any other role. After a change of install secret, the server starts with the
 // new key and the old keys' files (NORTFOX_OLD_SECRET_KEY_FILES), so every
 // value sealed under an old key still opens. The command then moves every
 // sealed secret to the current key: the TOTP secrets, the pending TOTP
@@ -12,7 +14,9 @@
 // without the code: those rows keep their key id, and still check while the
 // old key's file is given. The command says, for each old key id, how many
 // rows still need it, and once none does it retires that key id's check
-// value, so its file can go. A second run changes nothing.
+// value, so a start needs its file no more; it says to keep a copy as long
+// as a backup from before the retirement is kept, since a restore to such a
+// backup needs it (issue 112). A second run changes nothing.
 //
 // The attempt counters need no old key: their subjects are made under the
 // current key. So after a change the password's counts by identifier start
@@ -23,11 +27,12 @@
 
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import type { Client } from "pg";
+import { Pool, type Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { TEST_INSTALL_KEY, appPool, problemIn, type AppPool } from "../../../test/api.ts";
 import { collectLogin, freeNumber, startedLogin } from "../../../test/bankid.ts";
-import { backendPid, expectRefusal, freshDatabase, untilWaitingForLock, type TestDatabase } from "../../../test/database.ts";
+import { urlOf } from "../../../test/cluster.ts";
+import { INSUFFICIENT_PRIVILEGE, backendPid, expectError, expectRefusal, freshDatabase, untilWaitingForLock, type TestDatabase } from "../../../test/database.ts";
 import { addIdentity } from "../../../test/identities.ts";
 import { TestIdentityProvider } from "../../../test/identity-provider.ts";
 import { backAt, callbackOidc, linkAccount, startLink, startOidc } from "../../../test/oidc.ts";
@@ -52,7 +57,8 @@ import { InstallKey, checkInstallKey } from "../../auth/install-key.ts";
 import { open, seal } from "../../auth/secret-box.ts";
 import { newToken, tokenHash } from "../../auth/tokens.ts";
 import { totpCode } from "../../auth/totp.ts";
-import type { Database } from "../../db/database.ts";
+import { connectionConfig } from "../../db/connect.ts";
+import { databaseOver, type Database } from "../../db/database.ts";
 import { rekey, rekeyReport, type RekeyOutcome } from "../../rekey.ts";
 import { qrData } from "./bankid/provider.ts";
 import { formSubject } from "./identifier.ts";
@@ -135,14 +141,22 @@ async function failureOf(work: Promise<unknown>): Promise<string> {
   );
 }
 
-/** An install of its own for a describe: the database, its pool as the app, the owner and the superuser. */
+/** An install of its own for a describe: the database, its pool as the app, a pool as the owner for the command, the owner and the superuser. */
 interface Install {
   db: TestDatabase;
   pool: AppPool;
+  owners: AppPool;
   owner: Client;
   app: Client;
   superuser: Client;
   clock: TestClock;
+}
+
+/** A pool of the owner's connections, as rekey-main.ts connects with the migrate step's settings. */
+function ownerPool(db: TestDatabase): AppPool {
+  const pool = new Pool({ ...connectionConfig(urlOf("nortfox_owner", db.name)), max: 2 });
+  const errors: Error[] = [];
+  return { pool, database: databaseOver(pool, (error) => errors.push(error)), errors };
 }
 
 /** A new install whose first start stored the check value of the test install key, key id 9. */
@@ -151,15 +165,24 @@ async function newInstall(): Promise<Install> {
   const pool = appPool(db, 6);
   await checkInstallKey(pool.database, TEST_INSTALL_KEY);
   // The database stamps some rows with its own clock, so the servers' clock starts at the same time.
-  return { db, pool, owner: await db.connect("owner"), app: await db.connect("app"), superuser: await db.admin(), clock: testClock(new Date()) };
+  return {
+    db,
+    pool,
+    owners: ownerPool(db),
+    owner: await db.connect("owner"),
+    app: await db.connect("app"),
+    superuser: await db.admin(),
+    clock: testClock(new Date()),
+  };
 }
 
 async function closeInstall(install: Install | undefined): Promise<void> {
   await install?.pool.pool.end();
+  await install?.owners.pool.end();
   await install?.db.close();
 }
 
-/** Runs the command as rekey-main.ts does, with the server's clock. */
+/** Runs the command as rekey-main.ts does, on `database`, the owner's pool, with the server's clock. */
 function run(database: Database, key: InstallKey, clock: TestClock): Promise<RekeyOutcome> {
   return rekey(database, key, clock.now);
 }
@@ -180,7 +203,7 @@ describe("the rekey command", () => {
     });
 
     it("moves every sealed secret to the current key, and every code still checks after it, with the new key alone", async () => {
-      const { pool, owner, app, superuser, clock } = install;
+      const { pool, owners, owner, app, superuser, clock } = install;
       const before = signInApp(pool.database, { clock, options: { oidc: idp.providers() } });
       const after = signInApp(pool.database, { clock, options: { installKey: NEW_ALONE, bankId: before.bankId, oidc: idp.providers() } });
 
@@ -222,11 +245,11 @@ describe("the rekey command", () => {
       const values = rows.map((row) => opened(TEST_INSTALL_KEY, row));
       expect(values.every((value) => value !== undefined)).toBe(true);
 
-      const outcome = await run(pool.database, ROTATED, clock);
+      const outcome = await run(owners.database, ROTATED, clock);
       expect(outcome).toEqual({ keyId: 10, moved: rows.length, unmoved: [], oldKeys: [{ keyId: 9, retired: false, recoveryCodes: 0, emailChanges: 0, sealed: 0, retiredNow: true }] });
       expect(rekeyReport(outcome)).toEqual([
         `Moved ${String(rows.length)} sealed values to key id 10.`,
-        "Key id 9: no row needs it any more, so its check value is retired. Its file can go: take it out of NORTFOX_OLD_SECRET_KEY_FILES.",
+        "Key id 9: no row needs it any more, so its check value is retired. Take its file out of NORTFOX_OLD_SECRET_KEY_FILES, and keep a copy off the host as long as a backup from before this retirement is kept: a restore to such a backup needs it.",
       ]);
 
       // Every value is sealed under key id 10 now, in its own row, and holds what it held.
@@ -275,7 +298,7 @@ describe("the rekey command", () => {
     });
 
     it("keeps the key id of a recovery code and of an e-mail change, which still check while the old key's file is given, says how many rows need it, and retires it once none does; a second run changes nothing", async () => {
-      const { pool, owner, superuser, clock } = install;
+      const { pool, owners, owner, superuser, clock } = install;
       const before = signInApp(pool.database, { clock });
       const rotated = signInApp(pool.database, { clock, options: { installKey: ROTATED } });
       const signedIn = async (server: SignInApp) => {
@@ -303,7 +326,7 @@ describe("the rekey command", () => {
       expect(await hmacKeys()).toEqual([9, 9, 9]);
       const sealedBefore = (await sealedRows(superuser)).length;
 
-      const first = await run(pool.database, ROTATED, clock);
+      const first = await run(owners.database, ROTATED, clock);
       expect(first).toEqual({ keyId: 10, moved: sealedBefore, unmoved: [], oldKeys: [{ keyId: 9, retired: false, recoveryCodes: 1, emailChanges: 1, sealed: 0, retiredNow: false }] });
       expect(rekeyReport(first)).toEqual([
         `Moved ${String(sealedBefore)} sealed values to key id 10.`,
@@ -322,11 +345,11 @@ describe("the rekey command", () => {
       expect((await profile.confirmPersonalEmail(rotated, gun.session, emailCode)).status).toBe(200);
       expect((await signedOut.useRecoveryCode(rotated, { identifier: ella.person.email, recoveryCode, mobile: "070-174 06 24" })).status).toBe(204);
 
-      const second = await run(pool.database, ROTATED, clock);
+      const second = await run(owners.database, ROTATED, clock);
       expect(second).toEqual({ keyId: 10, moved: 0, unmoved: [], oldKeys: [{ keyId: 9, retired: false, recoveryCodes: 0, emailChanges: 0, sealed: 0, retiredNow: true }] });
       expect(rekeyReport(second)).toEqual([
         "No sealed value was under an old key.",
-        "Key id 9: no row needs it any more, so its check value is retired. Its file can go: take it out of NORTFOX_OLD_SECRET_KEY_FILES.",
+        "Key id 9: no row needs it any more, so its check value is retired. Take its file out of NORTFOX_OLD_SECRET_KEY_FILES, and keep a copy off the host as long as a backup from before this retirement is kept: a restore to such a backup needs it.",
       ]);
       expect(await installKeys(superuser)).toEqual([
         [9, true],
@@ -337,18 +360,21 @@ describe("the rekey command", () => {
       // A run after the retirement changes nothing, with the old key's file or without it.
       const kept = await keyedRows(superuser);
       for (const key of [ROTATED, NEW_ALONE]) {
-        const again = await run(pool.database, key, clock);
+        const again = await run(owners.database, key, clock);
         expect(again).toEqual({ keyId: 10, moved: 0, unmoved: [], oldKeys: [{ keyId: 9, retired: true, recoveryCodes: 0, emailChanges: 0, sealed: 0, retiredNow: false }] });
-        expect(rekeyReport(again)).toEqual(["No sealed value was under an old key.", "Key id 9: retired before. Its file can go."]);
+        expect(rekeyReport(again)).toEqual([
+          "No sealed value was under an old key.",
+          "Key id 9: retired before. A start needs no file for it, but keep a copy off the host as long as a backup from before its retirement is kept: a restore to such a backup needs it.",
+        ]);
         expect(await keyedRows(superuser)).toBe(kept);
       }
     });
 
     it("says that an install with one key id has no old key", async () => {
-      const { pool, clock } = install;
+      const { owners, clock } = install;
       const fresh = await newInstall();
       try {
-        const outcome = await run(fresh.pool.database, TEST_INSTALL_KEY, fresh.clock);
+        const outcome = await run(fresh.owners.database, TEST_INSTALL_KEY, fresh.clock);
         expect(outcome).toEqual({ keyId: 9, moved: 0, unmoved: [], oldKeys: [] });
         expect(rekeyReport(outcome)).toEqual(["No sealed value was under an old key.", "The install has no old key id."]);
       } finally {
@@ -356,7 +382,7 @@ describe("the rekey command", () => {
       }
       // The command runs the key check first: a key that the install does not know stops it, and it changes nothing.
       const kept = await keyedRows(install.superuser);
-      expect(await failureOf(run(pool.database, new InstallKey(11, NEW_SECRET), clock))).toContain("no key is given for key id 10");
+      expect(await failureOf(run(owners.database, new InstallKey(11, NEW_SECRET), clock))).toContain("no key is given for key id 10");
       expect(await keyedRows(install.superuser)).toBe(kept);
     });
 
@@ -381,7 +407,7 @@ describe("the rekey command", () => {
     });
 
     it("retires the old key id of a recovery code made before its person added a personnummer", async () => {
-      const { pool, owner, superuser, clock } = install;
+      const { pool, owners, owner, superuser, clock } = install;
       const server = signInApp(pool.database, { clock });
       const person = await addSignInIdentity(owner);
       clock.advance(MINUTE);
@@ -394,7 +420,7 @@ describe("the rekey command", () => {
       expect((await problemIn(await signedOut.useRecoveryCode(server, { identifier: person.email, recoveryCode, mobile: "070-174 06 26" }))).code).toBe("recovery-failed");
       const sealedBefore = (await sealedRows(superuser)).length;
 
-      const outcome = await run(pool.database, ROTATED, clock);
+      const outcome = await run(owners.database, ROTATED, clock);
       expect(outcome).toEqual({ keyId: 10, moved: sealedBefore, unmoved: [], oldKeys: [{ keyId: 9, retired: false, recoveryCodes: 0, emailChanges: 0, sealed: 0, retiredNow: true }] });
       expect(await installKeys(superuser)).toEqual([
         [9, true],
@@ -420,7 +446,7 @@ describe("the rekey command", () => {
     });
 
     it("leaves a value that no key given opens as it is, says so, and keeps the key id that it names", async () => {
-      const { pool, owner, superuser, clock } = install;
+      const { owners, owner, superuser, clock } = install;
       const person = await addIdentity(owner);
       const other = await addIdentity(owner);
       // Two sealed under key id 9 for other rows, so they do not open; and one under key id 11, which no key file gives.
@@ -431,7 +457,7 @@ describe("the rekey command", () => {
          VALUES ($1, $2, $3, 'pending', pg_catalog.now()), ($4, $2, $5, 'active', pg_catalog.now()), ($6, $7, $8, 'pending', pg_catalog.now())`,
         [randomUUID(), person, broken[0], randomUUID(), broken[1], randomUUID(), other, stray],
       );
-      const outcome = await run(pool.database, ROTATED, clock);
+      const outcome = await run(owners.database, ROTATED, clock);
       expect(outcome).toEqual({
         keyId: 10,
         moved: 0,
@@ -549,27 +575,85 @@ describe("the rekey command", () => {
       await closeInstall(install);
     });
 
-    /** access.retire_install_key, as the app calls it. */
+    /** access.retire_install_key, as the rekey command calls it: as the owner. */
     async function retire(keyId: number, current: number, at: Date = install.clock.now()): Promise<boolean> {
-      const found = await install.app.query<{ retired: boolean }>("SELECT access.retire_install_key($1, $2, $3) AS retired", [keyId, current, at]);
+      const found = await install.owner.query<{ retired: boolean }>("SELECT access.retire_install_key($1, $2, $3) AS retired", [keyId, current, at]);
       return found.rows[0]?.retired ?? false;
     }
 
-    /** access.move_sealed_value, as the app calls it. */
+    /** access.move_sealed_value, as the rekey command calls it: as the owner. */
     async function move(kind: string, row: string, sealed: Buffer, moved: Buffer): Promise<boolean> {
-      const found = await install.app.query<{ moved: boolean }>("SELECT access.move_sealed_value($1, $2, $3, $4) AS moved", [kind, row, sealed, moved]);
+      const found = await install.owner.query<{ moved: boolean }>("SELECT access.move_sealed_value($1, $2, $3, $4) AS moved", [kind, row, sealed, moved]);
       return found.rows[0]?.moved ?? false;
     }
 
-    // Decision 9: a lookup function of a secret table gives the one row its caller needs. The rekey command's listing and move are the one
-    // exception, as the app: the listing gives the sealed values of every person, and the move writes one of any person's. Both say so.
-    it("is the one exception to a lookup function's one row, which decision 9 and db/README.md name", () => {
+    // Decision 9: a lookup function of a secret table gives the one row its caller needs, and the app no more. The rekey command's
+    // listing gives the sealed values of every person, and its move writes one of any person's. So since migration 0014 they are the
+    // owner's alone, as the command's count of the rows that need each key and its retirement are (issue 116), and no text names an
+    // exception for them.
+    it("leaves the app none of the command's functions, and decision 9 and db/README.md name no exception for them", async () => {
+      const { app } = install;
+      for (const call of [
+        "SELECT * FROM access.sealed_values_to_move(0)",
+        `SELECT access.move_sealed_value('totp-secret', '${randomUUID()}', '\\x0100', '\\x0101')`,
+        "SELECT * FROM access.install_key_needs(pg_catalog.now())",
+        "SELECT access.retire_install_key(9, 10, pg_catalog.now())",
+      ]) {
+        await expectError(app.query(call), INSUFFICIENT_PRIVILEGE, /permission denied for function/);
+      }
       const decision = readFileSync(new URL("../../../../../docs/decisions/0009-company-isolation-and-database-roles.md", import.meta.url), "utf8").split(/\r?\n/);
       const readme = readFileSync(new URL("../../../../../db/README.md", import.meta.url), "utf8").split(/\r?\n/);
       const places = [decision.find((line) => line.startsWith("- A secret install-wide table")), readme.find((line) => line.startsWith("**The lookup functions.**"))];
       for (const place of places) {
         expect(place).toContain("`access.sealed_values_to_move`");
         expect(place).toContain("`access.move_sealed_value`");
+        expect(place).not.toMatch(/exception/);
+      }
+    });
+
+    // An operator who reads what the owner role and its password are for learns there that a change of install secret needs them.
+    it("names the rekey command wherever a text lists what the owner role and its password are for", () => {
+      const lines = (path: string) => readFileSync(new URL(`../../../../../${path}`, import.meta.url), "utf8").split(/\r?\n/);
+      const compose = lines("deploy/compose.yaml");
+      const secret = compose.indexOf("  owner-password:");
+      const roles = lines("db/roles.sql");
+      const ownerRole = roles.slice(
+        roles.findIndex((line) => line.startsWith("-- nortfox_owner ")),
+        roles.findIndex((line) => line.startsWith("-- nortfox_app ")),
+      );
+      const places = [
+        ownerRole.map((line) => line.replace(/^--\s*/, "")).join(" "),
+        lines("db/README.md").find((line) => line.startsWith("| `nortfox_owner` |")),
+        lines("db/README.md").find((line) => line.includes("The owner's password is for")),
+        lines("deploy/README.md").find((line) => line.startsWith("| `owner-password` |")),
+        compose.slice(secret - 2, secret).join(" "),
+        lines("docs/decisions/0009-company-isolation-and-database-roles.md").find((line) => line.startsWith("  - **owner**")),
+      ];
+      for (const place of places) {
+        expect(place).toMatch(/the migrat(e step|ions)/);
+        expect(place).toContain("the rekey command");
+      }
+    });
+
+    // An install of its own, whose first start stored key id 9 alone: the key check of key id 10 would store that key id's check
+    // value, and the app may still call access.install_key. So a run that reached the key check before its role check would write.
+    it("runs as the owner alone: as the app it stops before it reads or writes anything, and names the role it needs", async () => {
+      const db = await freshDatabase();
+      const pool = appPool(db, 1);
+      try {
+        await checkInstallKey(pool.database, TEST_INSTALL_KEY);
+        const superuser = await db.admin();
+        const kept = await keyedRows(superuser);
+        expect(await installKeys(superuser)).toEqual([[9, false]]);
+        expect(await failureOf(run(pool.database, ROTATED, install.clock))).toBe(
+          "The rekey command runs as nortfox_owner, the role that the migrate step connects as, not as nortfox_app. " +
+            "Give it the migrate step's NORTFOX_DATABASE_URL and NORTFOX_DATABASE_PASSWORD_FILE (deploy/README.md).",
+        );
+        expect(await installKeys(superuser)).toEqual([[9, false]]);
+        expect(await keyedRows(superuser)).toBe(kept);
+      } finally {
+        await pool.pool.end();
+        await db.close();
       }
     });
 
@@ -845,8 +929,8 @@ describe("the rekey command", () => {
         return { row, sealed, moved: seal(twelve, "totp-secret v1", secret, [person, row]) };
       };
       const stored = async (row: string) => (await superuser.query<{ secret: Buffer }>("SELECT secret FROM access.totp_secrets WHERE id = $1", [row])).rows[0]?.secret;
-      const mover = await db.connect("app");
-      const retirer = await db.connect("app");
+      const mover = await db.connect("owner");
+      const retirer = await db.connect("owner");
       try {
         const moverPid = await backendPid(mover);
         const retirerPid = await backendPid(retirer);
@@ -856,7 +940,7 @@ describe("the rekey command", () => {
         const moving = await mover.query<{ moved: boolean }>("SELECT access.move_sealed_value('totp-secret', $1, $2, $3) AS moved", [first.row, first.sealed, first.moved]);
         expect(moving.rows[0]?.moved).toBe(true);
         const retiring = retirer.query<{ retired: boolean }>("SELECT access.retire_install_key(12, 11, $1) AS retired", [clock.now()]);
-        await untilWaitingForLock(install.app, retirerPid);
+        await untilWaitingForLock(owner, retirerPid);
         await mover.query("COMMIT");
         expect((await retiring).rows[0]?.retired).toBe(false);
         expect(await stored(first.row)).toEqual(first.moved);
@@ -873,7 +957,7 @@ describe("the rekey command", () => {
         await retirer.query("BEGIN");
         expect((await retirer.query<{ retired: boolean }>("SELECT access.retire_install_key(12, 11, $1) AS retired", [clock.now()])).rows[0]?.retired).toBe(true);
         const late = mover.query<{ moved: boolean }>("SELECT access.move_sealed_value('totp-secret', $1, $2, $3) AS moved", [second.row, second.sealed, second.moved]);
-        await untilWaitingForLock(install.app, moverPid);
+        await untilWaitingForLock(owner, moverPid);
         await retirer.query("COMMIT");
         expect((await late).rows[0]?.moved).toBe(false);
         expect(await stored(second.row)).toEqual(second.sealed);
