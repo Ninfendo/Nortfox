@@ -11,6 +11,10 @@
   "exports": {
     ".": {
       "@nortfox/source": "./src/index.ts"
+    },
+    "./vite": {
+      "@nortfox/source": "./scripts/font-licences.ts",
+      "default": "./scripts/font-licences.ts"
     }
   },
   "scripts": {

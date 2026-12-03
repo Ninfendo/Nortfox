@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { Button } from "../components/button.tsx";
+import { FONTS, type FontId } from "../fonts/fonts.ts";
 import { applyLook, STYLE_FILES, type Look } from "./apply.ts";
 import "./theme.css";
 
@@ -20,17 +21,23 @@ const TOKENS = [
   { name: "--primary", value: "oklch(0.55 0.2 250)" },
   { name: "--primary-foreground", value: "oklch(0.98 0 0)" },
   { name: "--radius", value: "0.625rem" },
-  { name: "--font-sans", value: '"Kilvant Sans", sans-serif' },
 ];
 
-const look = (changes: Partial<Look> = {}): Look => ({ style: "nova", mode: "light", tokens: TOKENS, ...changes });
+const INTER = { body: "inter", heading: "inter", numbers: "inter" } as const;
+
+const look = (changes: Partial<Look> = {}): Look => ({ style: "nova", mode: "light", tokens: TOKENS, fonts: INTER, ...changes });
 
 const root = document.documentElement;
 const styleLinks = (): HTMLLinkElement[] => [...document.head.querySelectorAll<HTMLLinkElement>("link[data-nortfox-style]")];
+/** The fonts' links, as [font, address], sorted. */
+const fontLinks = (): [string | null, string | null][] =>
+  [...document.head.querySelectorAll<HTMLLinkElement>("link[data-nortfox-font]")]
+    .map((link): [string | null, string | null] => [link.getAttribute("data-nortfox-font"), link.getAttribute("href")])
+    .sort();
 const computed = (name: string): string => getComputedStyle(root).getPropertyValue(name).trim();
 
 afterEach(() => {
-  for (const link of styleLinks()) {
+  for (const link of [...styleLinks(), ...document.head.querySelectorAll("link[data-nortfox-font]")]) {
     link.remove();
   }
   root.removeAttribute("style");
@@ -91,7 +98,7 @@ describe("applyLook", () => {
     const failing = applyLook(look({ style: "lyra" }));
     const [, added] = styleLinks();
     added?.dispatchEvent(new Event("error"));
-    await expect(failing).rejects.toThrow(`The style's file did not load: ${STYLE_FILES.lyra}.`);
+    await expect(failing).rejects.toThrow(`The file did not load: ${STYLE_FILES.lyra}.`);
     expect(styleLinks().map((link) => link.getAttribute("href"))).toEqual([STYLE_FILES.nova]);
   });
 
@@ -135,5 +142,33 @@ describe("applyLook", () => {
     expect(other.style.getPropertyValue("--primary")).toBe("oklch(0.55 0.2 250)");
     expect([...other.classList].sort()).toEqual(["dark", "style-rhea"]);
     expect(root.getAttribute("style")).toBeNull();
+  });
+});
+
+describe("applyLook's fonts", () => {
+  it("sets the fonts' tokens, and loads the CSS of each font that the look uses, once", async () => {
+    await applyLook(look({ fonts: { body: "lora", heading: "merriweather", numbers: "inter" } }));
+    expect(root.style.getPropertyValue("--font-sans")).toBe('"Lora", serif');
+    expect(root.style.getPropertyValue("--font-heading")).toBe('"Merriweather", serif');
+    expect(root.style.getPropertyValue("--font-num")).toBe('"Inter Variable", sans-serif');
+    const used = (ids: FontId[]): [string, string][] => ids.map((id): [string, string] => [id, FONTS[id].css]).sort();
+    expect(fontLinks()).toEqual(used(["lora", "merriweather", "inter"]));
+    await applyLook(look({ fonts: { body: "raleway", heading: "raleway", numbers: "inter" } }));
+    expect(fontLinks()).toEqual(used(["raleway", "inter"]));
+    expect(root.style.getPropertyValue("--font-heading")).toBe('"Raleway", sans-serif');
+  });
+
+  it("refuses a font that packages/ui does not have, and changes nothing", async () => {
+    await applyLook(look());
+    const before = { style: root.getAttribute("style"), fonts: fontLinks() };
+    expect(() => applyLook(look({ fonts: { ...INTER, heading: "kilvant" as FontId } }))).toThrow('The look names a font that packages/ui does not have: "kilvant".');
+    expect({ style: root.getAttribute("style"), fonts: fontLinks() }).toEqual(before);
+  });
+
+  it("rejects when a font's CSS does not load, and takes its link away", async () => {
+    const failing = applyLook(look({ fonts: { ...INTER, body: "geist" } }));
+    document.head.querySelector('link[data-nortfox-font="geist"]')?.dispatchEvent(new Event("error"));
+    await expect(failing).rejects.toThrow(`The file did not load: ${FONTS.geist.css}.`);
+    expect(fontLinks()).toEqual([["inter", FONTS.inter.css]]);
   });
 });

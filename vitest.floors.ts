@@ -43,6 +43,8 @@ export const PARTS: readonly Part[] = [
   },
   // The components run in a browser, so their tests do too.
   { folder: "packages/ui/src", run: "browser", include: ["packages/ui/src/**/*.{ts,tsx}"], floor: FULL },
+  // The build's Vite plugin runs in Node, as packages/client's generator does.
+  { folder: "packages/ui/scripts", run: "node", include: ["packages/ui/scripts/**/*.ts"], floor: FULL },
   { folder: "apps/server/src", run: "node", include: ["apps/server/src/**/*.{ts,tsx}"], floor: FULL },
   {
     folder: "apps/web/src",

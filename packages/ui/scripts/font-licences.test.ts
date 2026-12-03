@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The build copies each font's licence next to it (plan 2.14): a real Vite
+// build of a small page that loads two fonts' CSS, Inter from Fontsource and
+// Lora from packages/ui/fonts.
+
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { build } from "vite";
+import { afterEach, describe, expect, it } from "vitest";
+import { fontLicences, licenceOf } from "./font-licences.ts";
+
+const UI = fileURLToPath(new URL("..", import.meta.url)).replaceAll("\\", "/").replace(/\/$/, "");
+
+let folder: string | undefined;
+
+afterEach(() => {
+  if (folder !== undefined) {
+    rmSync(folder, { recursive: true, force: true });
+    folder = undefined;
+  }
+});
+
+/** Builds a page whose script imports the given CSS files with ?url, and gives its dist folder. */
+async function buildPage(css: readonly string[]): Promise<string> {
+  folder = mkdtempSync(join(tmpdir(), "nortfox-fonts-"));
+  const imports = css.map((path, index) => `import f${String(index)} from ${JSON.stringify(`${path}?url`)};`).join("\n");
+  writeFileSync(join(folder, "main.js"), `${imports}\nexport const files = [${css.map((_path, index) => `f${String(index)}`).join(", ")}];\n`);
+  writeFileSync(join(folder, "index.html"), '<!doctype html><html><body><script type="module" src="./main.js"></script></body></html>');
+  await build({
+    root: folder,
+    configFile: false,
+    logLevel: "silent",
+    plugins: [fontLicences()],
+    build: { assetsInlineLimit: 0, outDir: "dist" },
+  });
+  return join(folder, "dist");
+}
+
+describe("licenceOf", () => {
+  it("finds a Fontsource font's licence in its package", () => {
+    expect(licenceOf("/x/node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2")).toEqual({
+      id: "inter",
+      licence: join("/x/node_modules/@fontsource-variable/inter", "LICENSE"),
+    });
+    expect(licenceOf("C:\\x\\node_modules\\@fontsource\\instrument-serif\\files\\instrument-serif-latin-400-normal.woff2")?.id).toBe("instrument-serif");
+  });
+
+  it("finds a reserved-name font's licence beside it", () => {
+    expect(licenceOf("/repo/packages/ui/fonts/raleway/Raleway-v4020-Bold.otf")).toEqual({
+      id: "raleway",
+      licence: join("/repo/packages/ui/fonts/raleway", "OFL.txt"),
+    });
+  });
+
+  it("knows no other font", () => {
+    expect(licenceOf("/repo/apps/web/src/kilvant.woff2")).toBeUndefined();
+  });
+});
+
+describe("the build", () => {
+  it("copies each font's licence once, beside the fonts it ships", async () => {
+    const dist = await buildPage([`${UI}/src/fonts/css/inter.css`, `${UI}/src/fonts/css/lora.css`, `${UI}/src/fonts/css/raleway.css`]);
+    expect(readdirSync(join(dist, "licenses", "fonts")).sort()).toEqual(["inter.txt", "lora.txt", "raleway.txt"]);
+    expect(readFileSync(join(dist, "licenses", "fonts", "inter.txt"), "utf8")).toBe(
+      readFileSync(`${UI}/node_modules/@fontsource-variable/inter/LICENSE`, "utf8"),
+    );
+    expect(readFileSync(join(dist, "licenses", "fonts", "lora.txt"), "utf8")).toBe(readFileSync(`${UI}/fonts/lora/OFL.txt`, "utf8"));
+    const fonts = readdirSync(join(dist, "assets")).filter((name) => /\.(woff2|otf)$/.test(name));
+    expect(fonts.map((name) => name.replace(/-[\w-]{8}(\.\w+)$/, "$1")).sort()).toEqual([
+      "Lora-wght.woff2",
+      "Raleway-v4020-Bold.otf",
+      "Raleway-v4020-Medium.otf",
+      "Raleway-v4020-Regular.otf",
+      "Raleway-v4020-SemiBold.otf",
+      "inter-latin-ext-wght-normal.woff2",
+      "inter-latin-wght-normal.woff2",
+    ]);
+  });
+
+  it("copies nothing for a page with no font", async () => {
+    const dist = await buildPage([]);
+    expect(existsSync(join(dist, "licenses"))).toBe(false);
+  });
+
+  it("stops at a font file whose licence it does not know", async () => {
+    const own = mkdtempSync(join(tmpdir(), "nortfox-font-"));
+    try {
+      writeFileSync(join(own, "kilvant.woff2"), "made-up font");
+      writeFileSync(join(own, "kilvant.css"), '@font-face { font-family: "Kilvant"; src: url("./kilvant.woff2") format("woff2"); }');
+      await expect(buildPage([`${own.replaceAll("\\", "/")}/kilvant.css`])).rejects.toThrow("is a font file whose licence the build does not know");
+    } finally {
+      rmSync(own, { recursive: true, force: true });
+    }
+  });
+});

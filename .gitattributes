@@ -2,3 +2,9 @@
 *.png binary
 *.jpg binary
 *.woff2 binary
+*.otf binary
+*.ttf binary
+# Files of a third party, kept as their source wrote them, line ends and all
+# (each folder's SOURCE.md pins their SHA-256).
+packages/ui/fonts/** -text
+packages/ui/vendor/** -text

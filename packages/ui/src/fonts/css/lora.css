@@ -1,0 +1,14 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+/* Lora: the project's own files, unchanged, as the owner chose
+   (D4; packages/ui/fonts/lora/SOURCE.md). A font with a reserved
+   font name is never cut into subsets. Its licence is OFL.txt beside
+   the files, which the build copies to licenses/fonts/lora.txt. */
+
+@font-face {
+  font-family: "Lora";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400 700;
+  src: url("../../../fonts/lora/Lora-wght.woff2") format("woff2-variations");
+}

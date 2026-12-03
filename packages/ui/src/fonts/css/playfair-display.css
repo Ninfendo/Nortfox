@@ -1,0 +1,15 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+/* Playfair: the project's own files, unchanged, as the owner chose
+   (D4; packages/ui/fonts/playfair-display/SOURCE.md). A font with a reserved
+   font name is never cut into subsets. Its licence is OFL.txt beside
+   the files, which the build copies to licenses/fonts/playfair-display.txt. */
+
+@font-face {
+  font-family: "Playfair";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 360 900;
+  font-stretch: 88% 113%;
+  src: url("../../../fonts/playfair-display/PlayfairRomanVF.woff2") format("woff2-variations");
+}

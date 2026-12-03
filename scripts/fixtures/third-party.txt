@@ -9,3 +9,10 @@
 # publishes.
 #
 # One entry per line: "<path> email <address>", the address in lower case.
+packages/ui/fonts/raleway/OFL.txt email hello@rfuenzalida.com
+packages/ui/fonts/raleway/OFL.txt email impallari@gmail.com
+packages/ui/fonts/raleway/OFL.txt email matt@pixelspread.com
+packages/ui/fonts/raleway/Raleway-v4020-Bold.otf email matt@pixelspread.com
+packages/ui/fonts/raleway/Raleway-v4020-Medium.otf email matt@pixelspread.com
+packages/ui/fonts/raleway/Raleway-v4020-Regular.otf email matt@pixelspread.com
+packages/ui/fonts/raleway/Raleway-v4020-SemiBold.otf email matt@pixelspread.com

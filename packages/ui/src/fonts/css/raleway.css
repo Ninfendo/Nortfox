@@ -1,0 +1,38 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+/* Raleway: the project's own files, unchanged, as the owner chose
+   (D4; packages/ui/fonts/raleway/SOURCE.md). A font with a reserved
+   font name is never cut into subsets. Its licence is OFL.txt beside
+   the files, which the build copies to licenses/fonts/raleway.txt. */
+
+@font-face {
+  font-family: "Raleway";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url("../../../fonts/raleway/Raleway-v4020-Regular.otf") format("opentype");
+}
+
+@font-face {
+  font-family: "Raleway";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 500;
+  src: url("../../../fonts/raleway/Raleway-v4020-Medium.otf") format("opentype");
+}
+
+@font-face {
+  font-family: "Raleway";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 600;
+  src: url("../../../fonts/raleway/Raleway-v4020-SemiBold.otf") format("opentype");
+}
+
+@font-face {
+  font-family: "Raleway";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 700;
+  src: url("../../../fonts/raleway/Raleway-v4020-Bold.otf") format("opentype");
+}

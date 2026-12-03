@@ -64,7 +64,7 @@ describe("the coverage of each part", () => {
   it("gives packages/ui's components to the browser run, and the rest to the Node run", () => {
     const runOf = (folder: string): string | undefined => PARTS.find((part) => part.folder === folder)?.run;
     expect(runOf("packages/ui/src")).toBe("browser");
-    for (const folder of ["packages/engine/src", "packages/contract/src", "packages/i18n/src", "packages/client", "apps/server/src", "apps/web/src", "scripts"]) {
+    for (const folder of ["packages/engine/src", "packages/contract/src", "packages/i18n/src", "packages/client", "packages/ui/scripts", "apps/server/src", "apps/web/src", "scripts"]) {
       expect(runOf(folder), folder).toBe("node");
     }
   });

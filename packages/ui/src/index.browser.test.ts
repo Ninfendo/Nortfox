@@ -28,6 +28,9 @@ describe("packages/ui", () => {
       "UiProvider",
       "cn",
       "applyLook",
+      "STYLE_FILES",
+      "FONTS",
+      "fontStack",
     ]) {
       expect(ui, name).toHaveProperty(name);
     }

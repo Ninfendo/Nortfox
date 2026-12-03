@@ -72,4 +72,5 @@ export {
   type SidebarProviderProps,
 } from "./components/sidebar.tsx";
 export { Spinner, type SpinnerProps } from "./components/spinner.tsx";
-export { applyLook, STYLE_FILES, type Look, type StyleName, type Token } from "./theme/apply.ts";
+export { FONTS, fontStack, type Font, type FontId } from "./fonts/fonts.ts";
+export { applyLook, STYLE_FILES, type Look, type LookFonts, type StyleName, type Token } from "./theme/apply.ts";

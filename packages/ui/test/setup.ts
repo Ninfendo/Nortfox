@@ -9,6 +9,7 @@ import { applyLook } from "../src/theme/apply.ts";
 import "../src/theme/theme.css";
 
 await applyLook({
+  fonts: { body: "inter", heading: "inter", numbers: "inter" },
   style: "nova",
   mode: "light",
   tokens: [
