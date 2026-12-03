@@ -19,7 +19,17 @@ import {
   connectAs,
   makeReaderRole,
 } from "../../../test/cluster.ts";
-import { INSUFFICIENT_PRIVILEGE, begin, expectError, expectRefusal, freshDatabase, inTransaction, type TestDatabase } from "../../../test/database.ts";
+import {
+  INSUFFICIENT_PRIVILEGE,
+  backendPid,
+  begin,
+  expectError,
+  expectRefusal,
+  freshDatabase,
+  inTransaction,
+  untilWaitingForLock,
+  type TestDatabase,
+} from "../../../test/database.ts";
 import { addCompany } from "../../../test/ledger.ts";
 import { guardedRelations } from "../../db/table-guard.ts";
 
@@ -257,8 +267,30 @@ const TABLE_PRIVILEGES = ["SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "R
 /** db/README.md, whose steps to remove a reader a test runs. */
 const README_FILE = fileURLToPath(new URL("../../../../../db/README.md", import.meta.url));
 
+/**
+ * The SQL that db/README.md gives in the block right after the paragraph
+ * that starts with `lead`, as it stands there, for a test to run.
+ */
+function readmeSql(lead: string): string {
+  const readme = readFileSync(README_FILE, "utf8").replaceAll("\r\n", "\n");
+  const start = readme.indexOf(`\n${lead}`);
+  const block = start < 0 ? undefined : /^[^\n]*\n\n```sql\n([\s\S]*?)```/.exec(readme.slice(start + 1))?.[1];
+  if (block === undefined) {
+    throw new Error(`db/README.md gives no SQL after a paragraph that starts with "${lead}".`);
+  }
+  return block;
+}
+
 /** PostgreSQL's SQLSTATE for a role that objects or entries still depend on. */
 const DEPENDENT_OBJECTS_STILL_EXIST = "2BP01";
+
+/** The functions that read the locks of every backend: pg_locks's, and three that show which backend waits for which. db/database.sql closes them. */
+const LOCK_FUNCTIONS = [
+  "pg_catalog.pg_lock_status()",
+  "pg_catalog.pg_blocking_pids(integer)",
+  "pg_catalog.pg_safe_snapshot_blocking_pids(integer)",
+  "pg_catalog.pg_isolation_test_session_is_blocked(integer, integer[])",
+];
 
 describe("the database roles", () => {
   let db: TestDatabase;
@@ -605,74 +637,144 @@ describe("the database roles", () => {
   // The company's turn is an advisory lock on the hash of the company's id.
   // pg_locks, and pg_lock_status() under it, would show it to every role
   // while it is held, with its mode and its transaction: when each other
-  // company books, and when it changes a lock. So db/database.sql closes both.
-  it("refuses the app, a reader and the owner pg_locks, which would show another company's turn while it changes", async () => {
+  // company books, and when it changes a lock. Three more functions read the
+  // same locks and show which backend waits for which: with the ids of the
+  // transactions in pg_stat_activity, a reader would see which open
+  // transactions belong to one company, that one of them took the turn
+  // alone, and, from pg_xact_status(), whether it committed. So
+  // db/database.sql closes all five.
+  it("refuses the app, a reader and the owner pg_locks, and the functions that show which backend waits for which, which would show another company's turn while it changes", async () => {
     const changer = await db.connect("app");
     const reader = await db.connect("readerA");
     const admin = await db.admin();
     const other = await addCompany(changer);
+    // A connection of its own, ended below, so the file holds no more at once.
+    const waiter = await connectAs("nortfox_app", db.name);
+    let waiting: Promise<unknown> | undefined;
     await begin(changer, { company: other, actor, kind: "user" });
     try {
-      // A change of the automatic lock takes the company's turn alone.
+      // A change of the automatic lock takes the company's turn alone, and a
+      // second one in the same company waits for it.
       await changer.query("UPDATE ledger.automatic_locks SET notice_days = notice_days");
+      const holder = await backendPid(changer);
+      const waits = await backendPid(waiter);
+      await begin(waiter, { company: other, actor, kind: "user" });
+      waiting = waiter.query("UPDATE ledger.automatic_locks SET notice_days = notice_days");
+      await untilWaitingForLock(admin, waits);
       for (const client of [app, reader, owner]) {
         await expectError(client.query("SELECT classid, objid, mode FROM pg_catalog.pg_locks WHERE locktype = 'advisory'"), INSUFFICIENT_PRIVILEGE, /permission denied for view pg_locks/);
         await expectError(client.query("SELECT classid, objid, mode FROM pg_catalog.pg_lock_status()"), INSUFFICIENT_PRIVILEGE, /permission denied for function pg_lock_status/);
+        await expectError(client.query("SELECT pg_catalog.pg_blocking_pids($1)", [waits]), INSUFFICIENT_PRIVILEGE, /permission denied for function pg_blocking_pids/);
+        await expectError(
+          client.query("SELECT pg_catalog.pg_safe_snapshot_blocking_pids($1)", [waits]),
+          INSUFFICIENT_PRIVILEGE,
+          /permission denied for function pg_safe_snapshot_blocking_pids/,
+        );
+        await expectError(
+          client.query("SELECT pg_catalog.pg_isolation_test_session_is_blocked($1, $2)", [waits, [holder]]),
+          INSUFFICIENT_PRIVILEGE,
+          /permission denied for function pg_isolation_test_session_is_blocked/,
+        );
       }
-      // The superuser still sees the turn.
-      const turns = await admin.query<{ mode: string }>(
-        `SELECT mode FROM pg_catalog.pg_locks
-         WHERE locktype = 'advisory' AND classid = 4646210 AND database = (SELECT oid FROM pg_catalog.pg_database WHERE datname = $1)`,
+      // The superuser still sees the turn, and who waits for it.
+      const turns = await admin.query<{ mode: string; granted: boolean }>(
+        `SELECT mode, granted FROM pg_catalog.pg_locks
+         WHERE locktype = 'advisory' AND classid = 4646210 AND database = (SELECT oid FROM pg_catalog.pg_database WHERE datname = $1)
+         ORDER BY granted DESC`,
         [db.name],
       );
-      expect(turns.rows).toEqual([{ mode: "ExclusiveLock" }]);
+      expect(turns.rows).toEqual([
+        { mode: "ExclusiveLock", granted: true },
+        { mode: "ExclusiveLock", granted: false },
+      ]);
+      const blocking = await admin.query<{ pids: number[] }>("SELECT pg_catalog.pg_blocking_pids($1) AS pids", [waits]);
+      expect(blocking.rows).toEqual([{ pids: [holder] }]);
     } finally {
       await changer.query("ROLLBACK");
+      await waiting;
+      await waiter.query("ROLLBACK");
+      await waiter.end();
     }
-    const privileges = await admin.query<{ who: string; view: boolean; fn: boolean }>(
+    const privileges = await admin.query<{ who: string; view: boolean; fn: string[] }>(
       `SELECT who, pg_catalog.has_table_privilege(who, 'pg_catalog.pg_locks', 'SELECT') AS view,
-         pg_catalog.has_function_privilege(who, 'pg_catalog.pg_lock_status()', 'EXECUTE') AS fn
+         ARRAY(SELECT fn FROM pg_catalog.unnest($2::text[]) AS fn WHERE pg_catalog.has_function_privilege(who, fn, 'EXECUTE') ORDER BY 1) AS fn
        FROM pg_catalog.unnest($1::text[]) AS who ORDER BY 1`,
-      [["nortfox_app", "nortfox_owner", "nortfox_reader", "nortfox_test_reader_a"]],
+      [["nortfox_app", "nortfox_owner", "nortfox_reader", "nortfox_test_reader_a"], LOCK_FUNCTIONS],
     );
-    expect(privileges.rows.filter((row) => row.view || row.fn)).toEqual([]);
+    expect(privileges.rows.filter((row) => row.view || row.fn.length > 0)).toEqual([]);
   });
 
   // A limit that db/README.md states. PostgreSQL lets every role set its own
-  // defaults, and has no privilege to take that away. So a reader can keep
-  // some text of its own in the cluster's catalog, outside the ledger. Only
-  // PostgreSQL's own settings that any role may set take it: a setting of
-  // ours is refused, and so are another role's defaults. A superuser sees
-  // them and clears them.
-  it("lets a reader keep text only in its own role's defaults, which a superuser sees and clears", async () => {
-    const reader = await db.connect("readerA");
+  // defaults, for the cluster or in any database of it, one it may not
+  // connect to too, and has no privilege to take that away. So a reader can
+  // keep some text of its own in the cluster's catalog, outside the ledger.
+  // Only PostgreSQL's own settings that any role may set take it: a setting
+  // of ours is refused, and so are another role's defaults. A superuser sees
+  // them, and clears every one by the steps of db/README.md. The reader here
+  // is a role of this test's own: a run that stops in the middle leaves no
+  // setting on a role that the next run uses, and its setup drops the role.
+  it("lets a reader keep text only in its own role's defaults, in any database, which a superuser sees and clears by the steps of db/README.md", async () => {
     const admin = await db.admin();
+    const role = `${TEMPORARY_ROLE_PREFIX}${randomBytes(4).toString("hex")}`;
+    // A database of the cluster that the reader may not connect to, as postgres and template1 are in an install.
+    const closed = `${PREFIX}${inject("nortfoxRun")}_closed_${randomBytes(4).toString("hex")}`;
     const stored = "'stored by a reader, one', 'two'";
     const settingsOf = async (): Promise<string[]> => {
       const found = await admin.query<{ setting: string }>(
-        `SELECT pg_catalog.unnest(s.setconfig) AS setting
-         FROM pg_catalog.pg_db_role_setting AS s JOIN pg_catalog.pg_database AS d ON d.oid = s.setdatabase
-         WHERE d.datname = $1 AND s.setrole = 'nortfox_test_reader_a'::pg_catalog.regrole`,
-        [db.name],
+        `SELECT CASE WHEN s.setdatabase = 0 THEN 'every database' WHEN d.datname = $2 THEN 'ledger' ELSE 'closed' END || ': ' || c.setting AS setting
+         FROM pg_catalog.pg_db_role_setting AS s
+         LEFT JOIN pg_catalog.pg_database AS d ON d.oid = s.setdatabase
+         CROSS JOIN LATERAL pg_catalog.unnest(s.setconfig) AS c (setting)
+         WHERE s.setrole = $1::pg_catalog.regrole ORDER BY 1`,
+        [role, db.name],
       );
       return found.rows.map((row) => row.setting);
     };
-    await reader.query(`ALTER ROLE CURRENT_USER IN DATABASE ${db.name} SET search_path = ${stored}`);
-    await expectError(reader.query(`ALTER ROLE CURRENT_USER IN DATABASE ${db.name} SET nortfox.company_id = '${company}'`), INSUFFICIENT_PRIVILEGE);
-    await expectError(reader.query(`ALTER ROLE nortfox_test_reader_b IN DATABASE ${db.name} SET search_path = ${stored}`), INSUFFICIENT_PRIVILEGE);
-    expect(await settingsOf()).toEqual(['search_path="stored by a reader, one", two']);
-    await admin.query(`ALTER ROLE nortfox_test_reader_a IN DATABASE ${db.name} RESET ALL`);
-    expect(await settingsOf()).toEqual([]);
+    try {
+      await makeReaderRole(admin, role);
+      await admin.query(`CREATE DATABASE ${closed}`);
+      const inClosed = await adminClient(closed);
+      try {
+        await inClosed.query(readFileSync(OTHER_DATABASES_FILE, "utf8"));
+      } finally {
+        await inClosed.end();
+      }
+      await expectError(connectAs(role, closed), INSUFFICIENT_PRIVILEGE, /permission denied for database/);
+      const reader = await connectAs(role, db.name);
+      try {
+        await reader.query(`ALTER ROLE CURRENT_USER IN DATABASE ${db.name} SET search_path = ${stored}`);
+        await reader.query(`ALTER ROLE CURRENT_USER IN DATABASE ${closed} SET search_path = 'kept where it cannot connect'`);
+        await reader.query("ALTER ROLE CURRENT_USER SET search_path = 'kept for every database'");
+        await expectError(reader.query(`ALTER ROLE CURRENT_USER IN DATABASE ${db.name} SET nortfox.company_id = '${company}'`), INSUFFICIENT_PRIVILEGE);
+        await expectError(reader.query(`ALTER ROLE nortfox_test_reader_b IN DATABASE ${db.name} SET search_path = ${stored}`), INSUFFICIENT_PRIVILEGE);
+      } finally {
+        await reader.end();
+      }
+      expect(await settingsOf()).toEqual([
+        'closed: search_path="kept where it cannot connect"',
+        'every database: search_path="kept for every database"',
+        'ledger: search_path="stored by a reader, one", two',
+      ]);
+      await admin.query(readmeSql("To clear a reader's role settings,").replaceAll("example_reader", role));
+      expect(await settingsOf()).toEqual([]);
+    } finally {
+      await admin.query(`DROP DATABASE IF EXISTS ${closed} WITH (FORCE)`);
+      await admin.query(`DROP ROLE IF EXISTS ${role}`);
+    }
   });
 
   // A second limit that db/README.md states. Every role may set default
   // privileges for the objects it would make, with any roles as grantees,
-  // and PostgreSQL has no privilege to take that away. No role but the owner
-  // can make an object, so such an entry changes no rule. But it stays in the
-  // ledger database's own catalog, and it holds the roles it names: DROP
-  // ROLE refuses them until a superuser runs DROP OWNED BY, as the removal
-  // steps in db/README.md do.
-  it("lets a reader keep default privileges of its own, which hold it and the roles they name until the removal steps of db/README.md run", async () => {
+  // and PostgreSQL has no privilege to take that away. A reader has the
+  // privileges of the group nortfox_reader, so it may set the group's too.
+  // No role but the owner can make an object, and no role can make one as
+  // the group, so such an entry changes no rule. But it stays in the ledger
+  // database's own catalog, and it holds the roles it names: DROP ROLE
+  // refuses them until a superuser runs DROP OWNED BY, as the removal steps
+  // in db/README.md do. The group's entries name the group, not the reader
+  // that set them, so DROP OWNED BY the reader leaves them: the removal steps
+  // set them back to PostgreSQL's defaults, which removes them.
+  it("lets a reader keep default privileges of its own and of the group nortfox_reader, which hold it and the roles they name until the removal steps of db/README.md run", async () => {
     const admin = await db.admin();
     const reader = `${TEMPORARY_ROLE_PREFIX}${randomBytes(4).toString("hex")}`;
     const named = `${reader}_named`;
@@ -680,7 +782,7 @@ describe("the database roles", () => {
       const found = await admin.query<{ entry: string }>(
         `SELECT pg_catalog.pg_get_userbyid(d.defaclrole) || ' ' || d.defaclobjtype::text || ' ' || COALESCE(n.nspname, '*') || ' ' || d.defaclacl::text COLLATE "C" AS entry
          FROM pg_catalog.pg_default_acl AS d LEFT JOIN pg_catalog.pg_namespace AS n ON n.oid = d.defaclnamespace
-         WHERE pg_catalog.pg_get_userbyid(d.defaclrole) IN ($1, $2) ORDER BY 1`,
+         WHERE pg_catalog.pg_get_userbyid(d.defaclrole) IN ($1, $2, 'nortfox_reader') ORDER BY 1`,
         [reader, named],
       );
       return found.rows.map((row) => row.entry);
@@ -693,13 +795,35 @@ describe("the database roles", () => {
       try {
         await client.query(`ALTER DEFAULT PRIVILEGES GRANT SELECT, INSERT ON TABLES TO ${named}, nortfox_app`);
         await client.query(`ALTER DEFAULT PRIVILEGES IN SCHEMA audit GRANT USAGE ON TYPES TO ${named}`);
+        // The group's too, of every kind: grants in a schema and for every
+        // schema, with a grant option, and revokes from PUBLIC and from the
+        // group itself. Each entry also names a role that stays, or lacks a
+        // privilege that PostgreSQL gives by default, so it outlives DROP
+        // OWNED BY the reader that is removed first, and the group's steps
+        // must clear it.
+        await client.query(`ALTER DEFAULT PRIVILEGES FOR ROLE nortfox_reader IN SCHEMA ledger GRANT ALL ON TABLES TO nortfox_app, nortfox_owner, ${named}`);
+        await client.query(`ALTER DEFAULT PRIVILEGES FOR ROLE nortfox_reader GRANT USAGE ON TYPES TO ${named}`);
+        await client.query("ALTER DEFAULT PRIVILEGES FOR ROLE nortfox_reader REVOKE USAGE ON TYPES FROM PUBLIC");
+        await client.query("ALTER DEFAULT PRIVILEGES FOR ROLE nortfox_reader REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC");
+        await client.query("ALTER DEFAULT PRIVILEGES FOR ROLE nortfox_reader REVOKE ALL ON TABLES FROM nortfox_reader");
+        await client.query("ALTER DEFAULT PRIVILEGES FOR ROLE nortfox_reader GRANT SELECT ON SEQUENCES TO nortfox_app WITH GRANT OPTION");
+        await client.query("ALTER DEFAULT PRIVILEGES FOR ROLE nortfox_reader GRANT CREATE ON SCHEMAS TO PUBLIC");
+        await client.query(`ALTER DEFAULT PRIVILEGES FOR ROLE nortfox_reader GRANT SELECT ON LARGE OBJECTS TO ${named}, nortfox_app`);
         // Never for another role.
         await expectError(client.query(`ALTER DEFAULT PRIVILEGES FOR ROLE nortfox_owner GRANT SELECT ON TABLES TO ${named}`), INSUFFICIENT_PRIVILEGE);
+        await expectError(client.query(`ALTER DEFAULT PRIVILEGES FOR ROLE nortfox_test_reader_b GRANT SELECT ON TABLES TO ${named}`), INSUFFICIENT_PRIVILEGE);
       } finally {
         await client.end();
       }
-      // The entries for every schema also keep the reader's own privileges on what it would make.
+      // The entries for every schema also keep the role's own privileges on what it would make.
       expect(await entries()).toEqual([
+        `nortfox_reader L * {nortfox_app=r/nortfox_reader,nortfox_reader=rw/nortfox_reader,${named}=r/nortfox_reader}`,
+        "nortfox_reader S * {nortfox_app=r*/nortfox_reader,nortfox_reader=rwU/nortfox_reader}",
+        `nortfox_reader T * {nortfox_reader=U/nortfox_reader,${named}=U/nortfox_reader}`,
+        "nortfox_reader f * {nortfox_reader=X/nortfox_reader}",
+        "nortfox_reader n * {=C/nortfox_reader,nortfox_reader=UC/nortfox_reader}",
+        "nortfox_reader r * {}",
+        `nortfox_reader r ledger {nortfox_owner=arwdDxtm/nortfox_reader,nortfox_app=arwdDxtm/nortfox_reader,${named}=arwdDxtm/nortfox_reader}`,
         `${reader} T audit {${named}=U/${reader}}`,
         `${reader} r * {nortfox_app=ar/${reader},${reader}=arwdDxtm/${reader},${named}=ar/${reader}}`,
       ]);
@@ -707,13 +831,29 @@ describe("the database roles", () => {
       // reader holds that one too.
       await expectError(admin.query(`DROP ROLE ${named}`), DEPENDENT_OBJECTS_STILL_EXIST);
       await expectError(admin.query(`DROP ROLE ${reader}`), DEPENDENT_OBJECTS_STILL_EXIST);
-      await removeReader(admin, named);
+      await removeReader(admin, named, async () => {
+        // DROP OWNED BY the reader takes it out of the group's entries, but
+        // leaves an entry of each kind for the group's steps to clear.
+        expect(await entries()).toEqual([
+          "nortfox_reader L * {nortfox_app=r/nortfox_reader,nortfox_reader=rw/nortfox_reader}",
+          "nortfox_reader S * {nortfox_app=r*/nortfox_reader,nortfox_reader=rwU/nortfox_reader}",
+          "nortfox_reader T * {nortfox_reader=U/nortfox_reader}",
+          "nortfox_reader f * {nortfox_reader=X/nortfox_reader}",
+          "nortfox_reader n * {=C/nortfox_reader,nortfox_reader=UC/nortfox_reader}",
+          "nortfox_reader r * {}",
+          "nortfox_reader r ledger {nortfox_owner=arwdDxtm/nortfox_reader,nortfox_app=arwdDxtm/nortfox_reader}",
+          `${reader} r * {nortfox_app=ar/${reader},${reader}=arwdDxtm/${reader}}`,
+        ]);
+      });
       expect(await entries()).toEqual([`${reader} r * {nortfox_app=ar/${reader},${reader}=arwdDxtm/${reader}}`]);
       await removeReader(admin, reader);
       expect(await entries()).toEqual([]);
       const left = await admin.query("SELECT FROM pg_catalog.pg_roles WHERE rolname IN ($1, $2)", [reader, named]);
       expect(left.rows).toEqual([]);
       expect(await readBindings()).toEqual([]);
+      // The group keeps every privilege that was granted to it.
+      const kept = await admin.query<{ may: boolean }>("SELECT pg_catalog.has_table_privilege('nortfox_reader', 'ledger.companies', 'SELECT') AS may");
+      expect(kept.rows).toEqual([{ may: true }]);
     } finally {
       for (const role of [named, reader]) {
         const exists = await admin.query("SELECT FROM pg_catalog.pg_roles WHERE rolname = $1", [role]);
@@ -726,7 +866,7 @@ describe("the database roles", () => {
     }
   });
 
-  it("keeps the large objects, the WAL messages, the advisory locks and pg_locks closed when db/database.sql runs again", async () => {
+  it("keeps the large objects, the WAL messages, the advisory locks, pg_locks and the functions that show which backend waits for which closed when db/database.sql runs again", async () => {
     const admin = await db.admin();
     await admin.query(readFileSync(DATABASE_FILE, "utf8"));
     await expectError(app.query("SELECT pg_catalog.lo_create(0)"), INSUFFICIENT_PRIVILEGE, /permission denied for function/);
@@ -734,6 +874,13 @@ describe("the database roles", () => {
     await expectError(app.query("SELECT pg_catalog.pg_advisory_lock(1)"), INSUFFICIENT_PRIVILEGE, /permission denied for function/);
     await expectError(app.query("SELECT FROM pg_catalog.pg_locks"), INSUFFICIENT_PRIVILEGE, /permission denied for view pg_locks/);
     await expectError(app.query("SELECT FROM pg_catalog.pg_lock_status()"), INSUFFICIENT_PRIVILEGE, /permission denied for function pg_lock_status/);
+    await expectError(app.query("SELECT pg_catalog.pg_blocking_pids(1)"), INSUFFICIENT_PRIVILEGE, /permission denied for function pg_blocking_pids/);
+    await expectError(app.query("SELECT pg_catalog.pg_safe_snapshot_blocking_pids(1)"), INSUFFICIENT_PRIVILEGE, /permission denied for function pg_safe_snapshot_blocking_pids/);
+    await expectError(
+      app.query("SELECT pg_catalog.pg_isolation_test_session_is_blocked(1, '{}')"),
+      INSUFFICIENT_PRIVILEGE,
+      /permission denied for function pg_isolation_test_session_is_blocked/,
+    );
   });
 
   it("lets no role of ours connect to another database of the cluster once db/other-databases.sql has run in it, as an install's first start runs it in postgres and template1", async () => {
@@ -804,14 +951,12 @@ describe("the database roles", () => {
   /**
    * Removes the reader `role` by the steps that db/README.md gives: the
    * owner's statements, with the company and an actor set, then the
-   * superuser's, as `admin` in the ledger database.
+   * superuser's, as `admin` in the ledger database, and last the
+   * superuser's steps that clear the group's default privileges.
+   * `beforeGroupSteps`, if given, runs just before those last steps.
    */
-  async function removeReader(admin: Client, role: string): Promise<void> {
-    const readme = readFileSync(README_FILE, "utf8").replaceAll("\r\n", "\n");
-    const steps = /^To remove a reader,.*\n\n```sql\n([\s\S]*?)```/m.exec(readme)?.[1];
-    if (steps === undefined) {
-      throw new Error("db/README.md gives no steps to remove a reader.");
-    }
+  async function removeReader(admin: Client, role: string, beforeGroupSteps?: () => Promise<void>): Promise<void> {
+    const steps = readmeSql("To remove a reader,");
     const [asOwner = "", asSuperuser = ""] = steps.replaceAll("example_reader", role).split(/^-- then, as a superuser.*$/m);
     const statements = (sql: string): string[] =>
       sql
@@ -831,6 +976,8 @@ describe("the database roles", () => {
     for (const statement of statements(asSuperuser)) {
       await admin.query(statement);
     }
+    await beforeGroupSteps?.();
+    await admin.query(readmeSql("To clear the default privileges of the group `nortfox_reader`,"));
   }
 
   it("binds a reader role by its oid and its name: a role made again with the name, another role renamed to it, or the bound role renamed, reads nothing until the owner binds it", async () => {

@@ -23,8 +23,10 @@
 -- So no role of NortFox may run them: not the app, which reads and writes
 -- rows, not a reader, which writes nothing in the ledger, and not the owner.
 -- No privilege closes two more ways out: every role may set its own role
--- settings, which the cluster's catalog keeps, and its own default
--- privileges, which this database's catalog keeps (db/README.md).
+-- settings, for any database of the cluster, which the cluster's catalog
+-- keeps, and its own default privileges, which this database's catalog
+-- keeps. A reader may also set the default privileges of the group
+-- nortfox_reader, whose privileges it has (db/README.md).
 
 REVOKE EXECUTE ON FUNCTION
   pg_catalog.lo_creat(integer),
@@ -81,8 +83,19 @@ TO nortfox_owner;
 -- for a change of a voucher, or alone, for a change of a lock, a year, a
 -- series or an account, and the id of the transaction, whose end
 -- pg_xact_status() then tells. So a reader would see when each other company
--- books and changes its locks, and whether each change committed. No role of
--- NortFox reads them, the owner neither, so none may.
+-- books and changes its locks, and whether each change committed. Three more
+-- functions read the same locks, and show which backend waits for which:
+-- pg_blocking_pids(), pg_safe_snapshot_blocking_pids() and
+-- pg_isolation_test_session_is_blocked(). Waits come only inside one
+-- company, at its turn or on its rows. So with the ids of the transactions in
+-- pg_stat_activity, a reader would see which open transactions belong to one
+-- company, that a change took its turn alone, and whether that change
+-- committed. No role of NortFox reads them, the owner neither, so none may.
 
 REVOKE SELECT ON pg_catalog.pg_locks FROM PUBLIC;
-REVOKE EXECUTE ON FUNCTION pg_catalog.pg_lock_status() FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION
+  pg_catalog.pg_lock_status(),
+  pg_catalog.pg_blocking_pids(integer),
+  pg_catalog.pg_safe_snapshot_blocking_pids(integer),
+  pg_catalog.pg_isolation_test_session_is_blocked(integer, integer[])
+FROM PUBLIC;
