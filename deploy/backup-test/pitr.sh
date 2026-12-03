@@ -18,7 +18,8 @@
 #   applied every migration and owns every table, in ledger, audit, meta and
 #   access; our roles, a reader among
 #   them, connect to the database nortfox only, and in no database may any of
-#   them make a large object, write a WAL message or read pg_locks; the
+#   them make a large object, write a WAL message, read pg_locks or run the
+#   functions that show which backend waits for which; the
 #   first start took a full backup to each repository; pgBackRest holds a
 #   full backup and the WAL archive in both repositories;
 # - a made-up check value of the install secret in access.install_keys,
@@ -323,15 +324,18 @@ SELECT coalesce(string_agg(r.who || ' ' || r.fn, ', ' ORDER BY r.who, r.fn), 'no
 ) AS r
 SQL
 )" nothing
-  expect "what our roles may read in the database $database of the locks that show each company's turn" "$(sql_in postgres "$database" << 'SQL'
+  expect "what our roles may read in the database $database of the locks that show each company's turn, and of who waits for whom" "$(sql_in postgres "$database" << 'SQL'
 SELECT coalesce(string_agg(r.who || ' ' || r.what, ', ' ORDER BY r.who, r.what), 'nothing') FROM (
   SELECT who, 'pg_catalog.pg_locks' AS what
   FROM pg_catalog.unnest(ARRAY['nortfox_owner', 'nortfox_app', 'nortfox_reader']) AS who
   WHERE pg_catalog.has_table_privilege(who, 'pg_catalog.pg_locks', 'SELECT')
   UNION ALL
-  SELECT who, 'pg_catalog.pg_lock_status()'
-  FROM pg_catalog.unnest(ARRAY['nortfox_owner', 'nortfox_app', 'nortfox_reader']) AS who
-  WHERE pg_catalog.has_function_privilege(who, 'pg_catalog.pg_lock_status()', 'EXECUTE')
+  SELECT who, fn
+  FROM pg_catalog.unnest(ARRAY['nortfox_owner', 'nortfox_app', 'nortfox_reader']) AS who,
+    pg_catalog.unnest(ARRAY['pg_catalog.pg_lock_status()', 'pg_catalog.pg_blocking_pids(integer)',
+      'pg_catalog.pg_safe_snapshot_blocking_pids(integer)',
+      'pg_catalog.pg_isolation_test_session_is_blocked(integer, integer[])']) AS fn
+  WHERE pg_catalog.has_function_privilege(who, fn, 'EXECUTE')
 ) AS r
 SQL
 )" nothing

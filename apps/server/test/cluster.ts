@@ -162,14 +162,49 @@ export async function makeReaderRole(admin: Client, role: string): Promise<void>
   await admin.query(`GRANT nortfox_reader TO ${role} WITH INHERIT TRUE, SET FALSE`);
 }
 
-/** Drops every role that one test made and a stopped run left behind, by the prefix TEMPORARY_ROLE_PREFIX. */
-export async function dropTemporaryRoles(admin: Client): Promise<void> {
-  const found = await admin.query<{ name: string }>(
-    "SELECT rolname::text AS name FROM pg_catalog.pg_roles WHERE left(rolname, length($1)) = $1 ORDER BY 1",
-    [TEMPORARY_ROLE_PREFIX],
+/**
+ * Drops every role that one test made and a stopped run left behind, by the
+ * prefix TEMPORARY_ROLE_PREFIX, or a longer `prefix` that starts with it. A
+ * run that was killed during a test can leave such a role with entries in a
+ * database that the run left too, such as default privileges, and DROP ROLE
+ * refuses a role that an entry holds. So first, in each database that
+ * pg_shdepend names for the role and that takes connections, the superuser
+ * runs DROP OWNED BY, which drops what the role owns there and takes it out
+ * of every entry. A role that still cannot be dropped fails the setup, with
+ * PostgreSQL's detail, which names what holds it.
+ */
+export async function dropTemporaryRoles(admin: Client, prefix = TEMPORARY_ROLE_PREFIX): Promise<void> {
+  if (!prefix.startsWith(TEMPORARY_ROLE_PREFIX)) {
+    throw new Error(`The setup drops only the tests' temporary roles, not those that start with ${prefix}.`);
+  }
+  const found = await admin.query<{ name: string; databases: string[] }>(
+    `SELECT r.rolname::text AS name,
+       ARRAY(
+         SELECT DISTINCT d.datname::text
+         FROM pg_catalog.pg_shdepend AS s JOIN pg_catalog.pg_database AS d ON d.oid = s.dbid
+         WHERE s.refclassid = 'pg_catalog.pg_authid'::pg_catalog.regclass AND s.refobjid = r.oid AND d.datallowconn
+         ORDER BY 1
+       ) AS databases
+     FROM pg_catalog.pg_roles AS r WHERE left(r.rolname, length($1)) = $1 ORDER BY 1`,
+    [prefix],
   );
-  for (const { name } of found.rows) {
-    await admin.query(`DROP ROLE ${admin.escapeIdentifier(name)}`);
+  for (const { name, databases } of found.rows) {
+    const role = admin.escapeIdentifier(name);
+    for (const database of databases) {
+      const inDatabase = await adminClient(database);
+      try {
+        await inDatabase.query(`DROP OWNED BY ${role}`);
+      } finally {
+        await inDatabase.end();
+      }
+    }
+    try {
+      await admin.query(`DROP ROLE ${role}`);
+    } catch (error) {
+      const { message, code, detail } = error as { message?: unknown; code?: unknown; detail?: unknown };
+      const said = [`${String(message)} (${String(code)}).`, typeof detail === "string" ? detail : undefined].filter((part) => part !== undefined).join(" ");
+      throw new Error(`The setup could not drop the role ${name}, which a stopped run of the database tests left behind: ${said}`, { cause: error });
+    }
   }
 }
 
