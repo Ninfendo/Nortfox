@@ -100,7 +100,7 @@ describe("the key check at start", () => {
     await expect(app.query("UPDATE access.install_keys SET retired_at = now()")).rejects.toThrow(/permission denied/);
     await expect(app.query("DELETE FROM access.install_keys")).rejects.toThrow(/permission denied/);
     await expect(app.query("SELECT key_id FROM access.install_keys")).rejects.toThrow(/permission denied/);
-    // Nor to retire one: the rekey command runs as the owner, which alone runs its functions (migration 0015).
+    // Nor to retire one: the rekey command runs as the owner, which alone runs its functions (migration 0014).
     await expect(app.query("SELECT access.retire_install_key(1, 2, now())")).rejects.toThrow(/permission denied for function retire_install_key/);
   });
 });

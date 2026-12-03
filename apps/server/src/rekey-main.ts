@@ -5,7 +5,7 @@
 // any more, then prints what it did and exits (rekey.ts; deploy/README.md).
 // It connects as nortfox_owner, with the migrate step's NORTFOX_DATABASE_URL
 // and NORTFOX_DATABASE_PASSWORD_FILE, since no other role runs the functions
-// that list and move every person's sealed values (migration 0015), and
+// that list and move every person's sealed values (migration 0014), and
 // takes the server's keys: NORTFOX_SECRET_KEY_FILE and
 // NORTFOX_OLD_SECRET_KEY_FILES. deploy/README.md runs it in a container of
 // its own of the migrate step, with the key files for that run alone, so the

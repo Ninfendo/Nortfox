@@ -18,7 +18,7 @@
 // session from another sign-in gives the password only. A system
 // administrator cannot change another person's login data: no operation
 // takes it, and the database lets the app change only the person's own row.
-// The rekey command's functions are the owner's alone (migration 0015).
+// The rekey command's functions are the owner's alone (migration 0014).
 // A token, an API token or an MCP token, is refused every operation that
 // changes login data with 403 session-required, and so are the other
 // operations that need a browser session (T12's seventeen): createApiToken,
@@ -589,7 +589,7 @@ describe("a change of login data", () => {
     });
   });
 
-  it("a system administrator cannot change another person's login data: no operation takes it, and the database lets no one but the person change it, and the rekey functions are the owner's alone (migration 0015)", async () => {
+  it("a system administrator cannot change another person's login data: no operation takes it, and the database lets no one but the person change it, and the rekey functions are the owner's alone (migration 0014)", async () => {
     const before = await loginRows(member.person.id);
     // updateUser, the system administrator's change of a member, takes no field of the member's login data.
     for (const field of ["name", "email", "personalIdentityNumber", "mobile", "language", "twoStep", "password", "verification"]) {
@@ -608,7 +608,7 @@ describe("a change of login data", () => {
       expect(changed.rowCount).toBe(0);
       expect((await app.query("SELECT 1 FROM access.identities WHERE id = $1", [member.person.id])).rowCount).toBe(0);
     });
-    // The rekey command's functions, which list and move every person's sealed values, are the owner's alone since migration 0015
+    // The rekey command's functions, which list and move every person's sealed values, are the owner's alone since migration 0014
     // (issue 116), as the command runs as the owner: the app runs none of them, so not even the member's own sealed secret is in its reach.
     const sealed = await owner.query<{ row_id: string; sealed: Buffer }>("SELECT row_id, sealed FROM access.sealed_values_to_move(0) WHERE kind = 'totp-secret' AND identity_id = $1", [
       member.person.id,

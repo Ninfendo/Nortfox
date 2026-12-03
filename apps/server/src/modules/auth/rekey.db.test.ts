@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The rekey command (plan 2.5; part 7, step 4), on PostgreSQL as
-// nortfox_owner, the role the migrate step connects as: since migration 0015
+// nortfox_owner, the role the migrate step connects as: since migration 0014
 // the app runs none of its functions (issue 116), and the command refuses to
 // run as any other role. After a change of install secret, the server starts with the
 // new key and the old keys' files (NORTFOX_OLD_SECRET_KEY_FILES), so every
@@ -588,7 +588,7 @@ describe("the rekey command", () => {
     }
 
     // Decision 9: a lookup function of a secret table gives the one row its caller needs, and the app no more. The rekey command's
-    // listing gives the sealed values of every person, and its move writes one of any person's. So since migration 0015 they are the
+    // listing gives the sealed values of every person, and its move writes one of any person's. So since migration 0014 they are the
     // owner's alone, as the command's count of the rows that need each key and its retirement are (issue 116), and no text names an
     // exception for them.
     it("leaves the app none of the command's functions, and decision 9 and db/README.md name no exception for them", async () => {

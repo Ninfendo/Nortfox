@@ -7,7 +7,7 @@
 // nortfox_owner, the role that the migrate step connects as (rekey-main.ts):
 //
 // 0. stops at once, before it reads or writes anything, when it is
-//    connected as another role: since migration 0015 no other role runs
+//    connected as another role: since migration 0014 no other role runs
 //    the functions below, which list and move every person's sealed values
 //    (issue 116);
 // 1. runs the key check, as a start does (auth/install-key.ts): it stores

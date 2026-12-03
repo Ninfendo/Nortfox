@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 --
--- 0015 two fixes of slice 2c.
+-- 0014 two fixes of slice 2c.
 --
 -- The rekey command runs as the owner (issue 116). Migration 0013 gave the
 -- app the four functions that only the rekey command calls, since the

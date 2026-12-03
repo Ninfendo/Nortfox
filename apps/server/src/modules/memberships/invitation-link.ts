@@ -31,7 +31,7 @@
 //   address of an identity that never confirmed its TOTP secret and is a
 //   member of no company, as one whose acceptance answer was lost: it
 //   deletes that identity, so the new one takes its place (issue 115;
-//   migration 0015). A system administrator gets it there with a disconnect,
+//   migration 0014). A system administrator gets it there with a disconnect,
 //   or a removal and a new invitation. A person's second live
 //   membership in the company (already-member), which only a race can get
 //   past the server's check, is the memberships' unique key. The runner
