@@ -2,7 +2,8 @@
 
 // The server mounts /v1 from the registry, and beside it only the routes
 // that this file pins: the OAuth endpoints of the MCP login
-// (docs/decisions/0003-contract-first-rest-and-mcp.md; plan 2.12). The guard
+// (docs/decisions/0003-contract-first-rest-and-mcp.md; plan 2.12), and the
+// form POSTs of an OIDC provider's answer (plan 2.17). The guard
 // reads the finished app's routes and names each one that could serve a /v1
 // path but is neither a registry entry's method and path, nor the 405 answer
 // at a registry path, nor a pinned route. It runs where the app is served:
@@ -43,15 +44,23 @@ function endpoint(method: string, path: string): Route[] {
 
 /**
  * The routes under /v1 that are not the registry's: the OAuth endpoints of
- * the MCP login (plan 2.12; modules/oauth). They speak OAuth's own forms,
- * so no operation can describe them. Each is pinned here, by its exact
- * method and path, so a new one is a change of this list.
+ * the MCP login (plan 2.12; modules/oauth), and the form POSTs of an OIDC
+ * provider that answers by form, as Apple does (plan 2.17;
+ * oidc-callbacks.ts). They speak OAuth's own forms, so no operation can
+ * describe them. Each is pinned here, by its exact method and path, so a new
+ * one is a change of this list. The sign-in's form POST shares
+ * completeOidcLogin's path, whose 405 answer is the registry's; the link's
+ * has a path, and a 405 answer, of its own, and no preflight: a provider's
+ * page posts it as a form, which needs none.
  */
 export const PINNED_V1_ROUTES: readonly Route[] = [
   ...endpoint("GET", "/v1/oauth/authorize"),
   ...endpoint("POST", "/v1/oauth/token"),
   ...endpoint("POST", "/v1/oauth/register"),
   ...endpoint("POST", "/v1/oauth/revoke"),
+  { method: "POST", path: "/v1/auth/oidc/:provider/callback" },
+  { method: "POST", path: "/v1/me/oidc/apple/callback" },
+  { method: "ALL", path: "/v1/me/oidc/apple/callback" },
 ];
 
 /**

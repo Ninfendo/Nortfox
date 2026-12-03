@@ -7,8 +7,10 @@
 // access.events with the tried identity as the person (choice 7): Program
 // "Användare", Rubrik "Inloggning", with the method, the application, the IP
 // address and the outcome failed. At the authorization step of an MCP login,
-// where the browser holds the login cookie of a live request, the
-// application is the client's name, in the entries and in Kontoaktivitet. A
+// where the sign-in passes the id of a live request that the browser's login
+// cookie is bound to, the application is the client's name, in the entries
+// and in Kontoaktivitet. A wrong password at the first BankID login's
+// password step is a failed sign-in too, with the method bankid. A
 // burst writes at most one entry per identity, company and minute, with the
 // count of failed sign-ins of the last hour. One for an identifier that
 // names no identity is written nowhere. The person's Kontoaktivitet gets
@@ -21,6 +23,7 @@ import { appPool, type AppPool } from "../../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { addCompanyWithOwner } from "../../../test/ledger.ts";
 import { aCompany, addMembership, changeMembership, type Company } from "../../../test/memberships.ts";
+import { collectLogin, confirmLogin, startedLogin } from "../../../test/bankid.ts";
 import { authorizeOverHttp, registerOverHttp, someVerifier } from "../../../test/oauth.ts";
 import {
   MINUTE,
@@ -30,6 +33,7 @@ import {
   chooseCompany,
   expectNoSecretsAtRestFromSignInApps,
   expectNoTokensFromSignInApps,
+  jsonOf,
   passwordStep,
   signIn,
   signInApp,
@@ -262,15 +266,15 @@ describe("the behandlingshistorik of a failed sign-in", () => {
     const request = await authorizeOverHttp(server, clientId, someVerifier());
     const browser = { ipAddress: ADDRESS, cookies: { login: request.binding } };
     const client = { application: "mcp-client", clientId, clientName: "Kodassistenten" };
-    // A wrong password in the browser of the request.
-    expect((await passwordStep(server, person.email, "fel-lösenord-i-steget", browser)).status).toBe(422);
+    // A wrong password in the browser of the request, with the request's id.
+    expect((await passwordStep(server, person.email, "fel-lösenord-i-steget", browser, request.request)).status).toBe(422);
     const byPassword = await entriesOf(person);
     expect([...byPassword].sort((a, b) => a.company_id.localeCompare(b.company_id))).toEqual(
       [alfa, beta].sort().map((company) => failed(company, person, { method: "password-email", ...client, failuresInLastHour: 1 })),
     );
     // A wrong TOTP code there, past the minute of the first entries.
     server.clock.advance(MINUTE + SECOND);
-    const challenge = await challengeOf(await passwordStep(server, person.email, person.password, browser));
+    const challenge = await challengeOf(await passwordStep(server, person.email, person.password, browser, request.request));
     expect((await totpStep(server, challenge, wrongCodeOf(person, server.clock.now()), browser)).status).toBe(422);
     const byCode = (await entriesOf(person)).slice(2);
     expect(byCode.map((entry) => entry.company_id).sort()).toEqual([alfa, beta].sort());
@@ -286,10 +290,24 @@ describe("the behandlingshistorik of a failed sign-in", () => {
       ["failed", "mcp-client", clientId, "Kodassistenten"],
       ["failed", "mcp-client", clientId, "Kodassistenten"],
     ]);
-    // A login cookie whose request has ended names no client: the application is the web app's.
+    // The id of a request that has ended names no client: the application is the web app's.
     server.clock.advance(10 * MINUTE);
-    expect((await passwordStep(server, person.email, "fel-efter-slutet", browser)).status).toBe(422);
+    expect((await passwordStep(server, person.email, "fel-efter-slutet", browser, request.request)).status).toBe(422);
     expect((await entriesOf(person)).slice(4).map((entry) => entry.details["application"])).toEqual(["web", "web"]);
+  });
+
+  it("so is a wrong password at the first BankID login's password step, with the method bankid", async () => {
+    const { person, alfa, beta } = await memberOfTwo({ personalIdentityNumber: "19900101-2385" });
+    const order = await startedLogin(server, {}, { ipAddress: ADDRESS });
+    server.bankId.complete(order.autoStartToken, "19900101-2385");
+    expect(await jsonOf(await collectLogin(server, order.orderId, order.login))).toEqual({ status: "password-step" });
+    expect((await confirmLogin(server, order.orderId, "fel-lösenord-vid-steget", order.login, { ipAddress: ADDRESS })).status).toBe(422);
+    const entries = await entriesOf(person);
+    expect([...entries].sort((a, b) => a.company_id.localeCompare(b.company_id))).toEqual(
+      [alfa, beta].sort().map((company) => failed(company, person, { method: "bankid", failuresInLastHour: 1 })),
+    );
+    const account = await owner.query<{ details: Record<string, unknown> }>("SELECT details FROM access.account_events WHERE identity_id = $1 AND kind = 'sign-in'", [person.id]);
+    expect(account.rows).toEqual([{ details: { method: "bankid", application: "web", ipAddress: ADDRESS, outcome: "failed" } }]);
   });
 
   it("writes one for an unknown identifier nowhere", async () => {

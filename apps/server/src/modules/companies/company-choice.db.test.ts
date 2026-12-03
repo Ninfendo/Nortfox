@@ -185,7 +185,7 @@ describe("the company choice", () => {
   });
 
   it("works in no company before a choice", async () => {
-    expect(await jsonOf(await getAs(server, session, "/v1/session"))).toEqual({ user: { id: person.id, name: "Alva Berg", email: person.email, language: "sv" } });
+    expect(await jsonOf(await getAs(server, session, "/v1/session"))).toEqual({ user: { id: person.id, name: "Alva Berg", email: person.email, language: "sv" }, method: "password-email" });
     const me = await jsonOf(await getAs(server, session, "/v1/me"));
     expect(me["company"]).toBeUndefined();
     expect(me["membership"]).toBeUndefined();
@@ -197,7 +197,7 @@ describe("the company choice", () => {
     const before = await sessionsOf(person.id);
     const chose = await chooseCompany(server, session, alfa.id);
     expect(chose.headers.getSetCookie()).toEqual([]);
-    expect(await jsonOf(chose)).toEqual({ user: { id: person.id, name: "Alva Berg", email: person.email, language: "sv" }, company: await companyOf(alfa.id) });
+    expect(await jsonOf(chose)).toEqual({ user: { id: person.id, name: "Alva Berg", email: person.email, language: "sv" }, method: "password-email", company: await companyOf(alfa.id) });
     expect(await jsonOf(await getAs(server, session, "/v1/company"))).toEqual(await companyOf(alfa.id));
     expect((await jsonOf(await getAs(server, session, "/v1/session")))["company"]).toEqual(await companyOf(alfa.id));
     // Then Beta, in the same session.
@@ -219,6 +219,8 @@ describe("the company choice", () => {
     expect(me).toEqual({
       user: { id: person.id, name: "Alva Berg", email: person.email, language: "sv" },
       twoStep: "new_device_90_days",
+      // A browser session gets the person's OIDC links: none here.
+      oidcLinks: [],
       company: await companyOf(alfa.id),
       membership: { id: alfa.membership, companyId: alfa.id, userId: person.id, status: "active", adminLevel: "owner", idleTimeout: 120, roles: ["owner"], programs: [], programsAdministered: [] },
       // The owner is a system administrator there.

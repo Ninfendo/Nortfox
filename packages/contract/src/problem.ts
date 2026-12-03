@@ -154,6 +154,17 @@ export const PROBLEM_CODES = {
   "personal-identity-number-set": 422,
   "reset-link-invalid": 422,
   "recovery-failed": 422,
+  "bankid-not-configured": 422,
+  "bankid-unknown-person": 422,
+  "bankid-login-required": 422,
+  "password-verification-required": 422,
+  "bankid-session-not-allowed": 422,
+  "oidc-not-configured": 422,
+  "oidc-account-not-linked": 422,
+  "oidc-link-failed": 422,
+  "oidc-account-taken": 422,
+  "oidc-provider-linked": 422,
+  "oidc-link-not-found": 422,
   "too-many-attempts": 429,
   "too-many-requests": 429,
   "internal-error": 500,
@@ -324,6 +335,10 @@ function mapIssue(issue: Exclude<z.core.$ZodIssue, z.core.$ZodIssueUnrecognizedK
         data: { multipleOf: limitOf(issue.divisor) },
       };
     case "invalid_union":
+      // A field of several forms that is not there is missing, as a field of one form is.
+      if (issue.input === undefined) {
+        return { code: "missing-field", detail: `${field} is missing.`, data: {} };
+      }
       return { code: "invalid-value", detail: `${field} fits none of the forms it may take.`, data: {} };
     case "invalid_key":
       return { code: "invalid-value", detail: `${field} is not a name this object allows.`, data: {} };

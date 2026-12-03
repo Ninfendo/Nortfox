@@ -10,8 +10,9 @@
 // createApiToken: a token shown once, which the database keeps only as its
 // hash, and which no MCP token reaches (session-required); and through /v1
 // with approveAuthorizationRequest, whose redirect
-// back to the MCP client carries the code, and denyAuthorizationRequest,
-// whose redirect carries the client's state. The scan of the database at the
+// back to the MCP client carries the code, denyAuthorizationRequest,
+// whose redirect carries the client's state, and startBankIdVerification,
+// whose answer carries the BankID order's id. The scan of the database at the
 // end finds no token anywhere, the stored answers and the
 // behandlingshistorik included.
 
@@ -19,8 +20,10 @@ import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { appPool, callTool, mcpClient, type AppPool, type ProblemBody } from "../../test/api.ts";
+import { bankIdSignIn, collectVerification, startVerification, turnOnBankId } from "../../test/bankid.ts";
 import { freshDatabase, type TestDatabase } from "../../test/database.ts";
-import { approveRequest, authorizeOverHttp, denyRequest, exchangeCode, expectNoTokensButIssued, mcpLogin, redirectParams, registerOverHttp, someVerifier, tokensOf } from "../../test/oauth.ts";
+import { PERSONAL_IDENTITY_NUMBERS } from "../../test/identities.ts";
+import { approveRequest, authorizeOverHttp, denyRequest, exchangeCode, expectNoTokensButIssuedFromSignInApps, mcpLogin, redirectParams, registerOverHttp, someVerifier, tokensOf } from "../../test/oauth.ts";
 import { expectNoTokens, tokensIn } from "../../test/secrets.ts";
 import {
   TEST_ORIGIN,
@@ -186,13 +189,43 @@ describe("a write whose answer holds a secret", () => {
     expect(await jsonOf(await denyRequest(server, session, opened.request, { login: opened.binding, key: "deny-once" }), 409)).toEqual(shownOnceWith({}));
   });
 
+  it("keeps the answer of a BankID verification's start without the order's id, the auto-start token and the QR data, and refuses its repeat with answer-shown-once, starting no second order", async () => {
+    const person = await addSignInIdentity(owner, { personalIdentityNumber: PERSONAL_IDENTITY_NUMBERS[0] });
+    await turnOnBankId(owner, person.id);
+    const bankIdSession = await bankIdSignIn(server, server.bankId, { ...person, personalIdentityNumber: PERSONAL_IDENTITY_NUMBERS[0] });
+    const first = await jsonOf<{ orderId: string; autoStartToken: string; qrData: string }>(
+      await startVerification(server, bankIdSession, "updateMe", { name: "Alva Ny" }, "start-once"),
+      201,
+    );
+    expect(first.orderId).toMatch(/^nfb_[A-Za-z0-9_-]{43}$/);
+    const { started } = server.bankId.orderOf(first.autoStartToken);
+    expect(first.qrData).toContain(started.qrStartToken);
+    expect(await keptPersonAnswers("start-once")).toEqual([{}]);
+    const orders = server.bankId.orders.size;
+    const again = await jsonOf(await startVerification(server, bankIdSession, "updateMe", { name: "Alva Ny" }, "start-once"), 409);
+    expect(again).toEqual(shownOnceWith({}));
+    expect(JSON.stringify(again)).not.toContain(started.autoStartToken);
+    expect(JSON.stringify(again)).not.toContain(started.qrStartToken);
+    expect(server.bankId.orders.size).toBe(orders);
+    expect((await superuser.query("SELECT 1 FROM access.bankid_orders WHERE purpose = 'verification'")).rowCount).toBe(1);
+    expect(tokensIn(await keptPersonAnswers("start-once"))).toEqual([]);
+    // A pending collect gives fresh QR data once: its key keeps the status and the hint code alone.
+    const pending = await jsonOf<{ status: string; hintCode: string; qrData: string }>(await collectVerification(server, bankIdSession, first.orderId, "collect-once"));
+    expect(pending).toMatchObject({ status: "pending", hintCode: "outstandingTransaction" });
+    expect(pending.qrData).toContain(started.qrStartToken);
+    expect(await keptPersonAnswers("collect-once")).toEqual([{ status: "pending", hintCode: "outstandingTransaction" }]);
+    const repeated = await jsonOf(await collectVerification(server, bankIdSession, first.orderId, "collect-once"), 409);
+    expect(repeated).toEqual(shownOnceWith({ status: "pending", hintCode: "outstandingTransaction" }));
+    expect(JSON.stringify(await keptPersonAnswers("collect-once"))).not.toContain(started.qrStartToken);
+  });
+
   it("leaves no token in any answer but the first, nor in the database: the kept answers and the behandlingshistorik hold none", async () => {
     const histories = (await superuser.query<{ row: string }>("SELECT pg_catalog.to_jsonb(h)::text AS row FROM audit.history AS h WHERE company_id = $1", [companyId])).rows;
     expect(histories.length).toBeGreaterThan(0);
     expectNoTokens(histories.map((history) => history.row));
     expect(tokensIn(await keptAnswers("make-export"))).toEqual([]);
     expect(tokensIn(await keptAnswers("approve-once"))).toEqual([]);
-    expectNoTokensButIssued(server);
+    expectNoTokensButIssuedFromSignInApps();
     await expectNoSecretsAtRestFromSignInApps(db);
   });
 });

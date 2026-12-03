@@ -18,9 +18,10 @@ import { newToken } from "./auth/tokens.ts";
 import type { ServerConfig } from "./config.ts";
 import type { Channel, Database, LookupQueryable, LookupWork } from "./db/database.ts";
 import { smtpSettingsOf } from "./mail/smtp.ts";
+import type { BankIdProvider } from "./modules/auth/bankid/provider.ts";
 import { serverAppOptions } from "./server-options.ts";
 
-const CONFIG: ServerConfig = { publicOrigin: "https://nortfox.example", installKey: TEST_INSTALL_KEY, smtp: undefined, trustProxy: true };
+const CONFIG: ServerConfig = { publicOrigin: "https://nortfox.example", installKey: TEST_INSTALL_KEY, smtp: undefined, trustProxy: true, bankId: undefined, oidc: [] };
 
 /** A database whose every lookup finds nothing. It records each lookup's channel and the queries asked in it, and fails the test on anything else. */
 function emptyLookups(): { readonly database: Database; readonly asked: readonly string[] } {
@@ -98,6 +99,16 @@ describe("the options the server gives the app", () => {
     const mail = serverAppOptions({ ...CONFIG, smtp }, untouchedDatabase()).mail;
     expect(mail?.publicOrigin).toBe("https://nortfox.example");
     expect(typeof mail?.mailer.send).toBe("function");
+  });
+
+  it("give the app the install's BankID provider only when it has one, and none ships", () => {
+    expect(serverAppOptions(CONFIG, untouchedDatabase())).not.toHaveProperty("bankId");
+    const provider: BankIdProvider = {
+      start: () => Promise.reject(new Error("No BankID service is asked in this test.")),
+      collect: () => Promise.reject(new Error("No BankID service is asked in this test.")),
+      cancel: () => Promise.reject(new Error("No BankID service is asked in this test.")),
+    };
+    expect(serverAppOptions({ ...CONFIG, bankId: provider }, untouchedDatabase()).bankId).toBe(provider);
   });
 
   it("build the app, with the registry and the server's own handlers", () => {

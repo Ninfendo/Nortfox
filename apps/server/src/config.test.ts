@@ -11,13 +11,20 @@
 //   is the key id, a whole number from 1 to 255, and its second line the
 //   secret: at least 32 random bytes, in hexadecimal. No message ever holds
 //   the secret.
+// - NORTFOX_OLD_SECRET_KEY_FILES: after a change of install secret, the old
+//   keys' files, each of the same form.
 
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { generateKeyPairSync } from "node:crypto";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import { InstallKey } from "./auth/install-key.ts";
-import { serverConfig } from "./config.ts";
+import { installKeyOf, serverConfig } from "./config.ts";
 
 const SECRET = "4b6d8f0a2c4e6b8d0f1a3c5e7b9d1f3a5c7e9b0d2f4a6c8e0b1d3f5a7c9e1b3d";
 const FILE = "/run/secrets/install-key";
@@ -148,6 +155,109 @@ describe("the server does not start", () => {
   });
 });
 
+// The old key files (plan 2.5; part 7): after a change of install secret,
+// NORTFOX_OLD_SECRET_KEY_FILES lists the files of the install's old keys,
+// with a comma between two, each with its key id and its secret on two
+// lines as the install secret's file has them. The install secret carries
+// each by its key id, so a value sealed under an old key still opens, until
+// the rekey command has moved every value off it. The secrets are made up.
+describe("the old key files", () => {
+  const OLD_SECRET = "0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9";
+  const OLDER_SECRET = "f9e8d7c6b5a4938271605f4e3d2c1b0af9e8d7c6b5a4938271605f4e3d2c1b0a";
+  const OLD = "/run/secrets/old-install-key-6";
+  const OLDER = "/run/secrets/old-install-key-2";
+  const TABLE: Readonly<Record<string, string>> = { [FILE]: `7\n${SECRET}\n`, [OLD]: `6\n${OLD_SECRET}\n`, [OLDER]: `2\r\n${OLDER_SECRET}` };
+
+  function withFiles(table: Readonly<Record<string, string>>): (path: string) => string {
+    return (path) => {
+      const content = table[path];
+      if (content === undefined) {
+        throw new Error(`ENOENT: no such file, open '${path}'`);
+      }
+      return content;
+    };
+  }
+
+  /** The error that serverConfig throws with this environment and these files, after checking it never names a secret. */
+  function oldFailure(value: string, table: Readonly<Record<string, string>> = TABLE): string {
+    try {
+      serverConfig({ ...ENV, NORTFOX_OLD_SECRET_KEY_FILES: value }, withFiles(table));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      for (const secret of [SECRET, OLD_SECRET, OLDER_SECRET]) {
+        expect(message).not.toContain(secret);
+        expect(message).not.toContain(secret.slice(0, 16));
+      }
+      return message;
+    }
+    throw new Error("The server would start.");
+  }
+
+  it("are none while NORTFOX_OLD_SECRET_KEY_FILES is unset or empty", () => {
+    expect(serverConfig(ENV, withFiles(TABLE)).installKey.oldKeyIds).toEqual([]);
+    expect(serverConfig({ ...ENV, NORTFOX_OLD_SECRET_KEY_FILES: "" }, withFiles(TABLE)).installKey.oldKeyIds).toEqual([]);
+  });
+
+  it("are a list of files with a comma between two, each with its key id and its secret on two lines, which the install secret carries by key id", () => {
+    const key = serverConfig({ ...ENV, NORTFOX_OLD_SECRET_KEY_FILES: `${OLD}, ${OLDER}` }, withFiles(TABLE)).installKey;
+    expect(key.keyId).toBe(7);
+    expect(key.oldKeyIds).toEqual([2, 6]);
+    expect(key.keyOf(6)?.key("totp-secret v1")).toEqual(new InstallKey(6, Buffer.from(OLD_SECRET, "hex")).key("totp-secret v1"));
+    expect(key.keyOf(2)?.key("totp-secret v1")).toEqual(new InstallKey(2, Buffer.from(OLDER_SECRET, "hex")).key("totp-secret v1"));
+    expect(key.key("totp-secret v1")).toEqual(new InstallKey(7, Buffer.from(SECRET, "hex")).key("totp-secret v1"));
+    expect(serverConfig({ ...ENV, NORTFOX_OLD_SECRET_KEY_FILES: OLD }, withFiles(TABLE)).installKey.oldKeyIds).toEqual([6]);
+  });
+
+  it("are read by the rekey command with the install secret alone, without the server's other settings", () => {
+    const key = installKeyOf({ NORTFOX_SECRET_KEY_FILE: FILE, NORTFOX_OLD_SECRET_KEY_FILES: OLD }, withFiles(TABLE));
+    expect([key.keyId, ...key.oldKeyIds]).toEqual([7, 6]);
+    expect(() => installKeyOf({ NORTFOX_OLD_SECRET_KEY_FILES: OLD }, withFiles(TABLE))).toThrow(
+      "NORTFOX_SECRET_KEY_FILE is not set. Set it to the file of the install secret, as deploy/README.md says.",
+    );
+  });
+
+  it("stop the start with a file that cannot be read, and name it", () => {
+    expect(oldFailure(`${OLD},/run/secrets/no-such-key`)).toBe("The old key file /run/secrets/no-such-key cannot be read.");
+  });
+
+  it.each([
+    ["no key id", `${OLD_SECRET}\n`, "The first line of the old key file /run/secrets/old-install-key-6 must be its key id, a whole number from 1 to 255."],
+    ["the key id 0", `0\n${OLD_SECRET}\n`, "The first line of the old key file /run/secrets/old-install-key-6 must be its key id, a whole number from 1 to 255."],
+    [
+      "a short secret",
+      `6\n${OLD_SECRET.slice(2)}\n`,
+      "The second line of the old key file /run/secrets/old-install-key-6 must be the secret: at least 32 random bytes as 64 or more hexadecimal digits, an even number of them.",
+    ],
+    ["a third line", `6\n${OLD_SECRET}\n${OLD_SECRET}\n`, "The old key file /run/secrets/old-install-key-6 must hold two lines: the key id, and the secret."],
+  ])("stop the start with a file of %s, and name it", (_case, content, message) => {
+    expect(oldFailure(OLD, { ...TABLE, [OLD]: content })).toBe(message);
+  });
+
+  it.each([`${OLD},,${OLDER}`, `${OLD},`, `,${OLD}`, " ", `${OLD}, ,${OLDER}`])("stop the start with an empty file name in the list, as in %j", (value) => {
+    expect(oldFailure(value)).toBe(
+      "NORTFOX_OLD_SECRET_KEY_FILES lists an empty file name. List the old key files with a comma between two, such as /run/secrets/old-install-key-1,/run/secrets/old-install-key-2.",
+    );
+  });
+
+  it("stop the start with a key id given twice, and name both files", () => {
+    const twin = "/run/secrets/another-key-6";
+    expect(oldFailure(`${OLD},${OLDER},${twin}`, { ...TABLE, [twin]: `6\n${OLDER_SECRET}\n` })).toBe(
+      `The old key files ${OLD} and ${twin} both have key id 6. Each old key has a key id of its own.`,
+    );
+    // The same file twice gives its key id twice too.
+    expect(oldFailure(`${OLD},${OLD}`)).toBe(`The old key files ${OLD} and ${OLD} both have key id 6. Each old key has a key id of its own.`);
+  });
+
+  it("stop the start with the install secret's own key id among the old ones", () => {
+    const same = "/run/secrets/old-install-key-7";
+    expect(oldFailure(`${OLD},${same}`, { ...TABLE, [same]: `7\n${OLD_SECRET}\n` })).toBe(
+      `The old key file ${same} has key id 7, the install secret's own. An old key file holds a key that the install used before, under a key id of its own.`,
+    );
+    // The install secret's own file among the old ones, too.
+    expect(oldFailure(FILE)).toBe(`The old key file ${FILE} has key id 7, the install secret's own. An old key file holds a key that the install used before, under a key id of its own.`);
+  });
+});
+
 describe("NORTFOX_TRUST_PROXY", () => {
   const config = (value: string | undefined): boolean => serverConfig({ ...ENV, NORTFOX_TRUST_PROXY: value }, files(`7\n${SECRET}\n`)).trustProxy;
 
@@ -162,6 +272,216 @@ describe("NORTFOX_TRUST_PROXY", () => {
   it.each(["true", "yes", "2", " 1", "1 "])("stops the start with any other value, such as %j", (value) => {
     expect(failure({ ...ENV, NORTFOX_TRUST_PROXY: value }, `7\n${SECRET}\n`)).toBe(
       `NORTFOX_TRUST_PROXY must be 1 when a proxy that adds X-Forwarded-For, such as the stack's Caddy, stands in front of the server, and 0 or unset when none does; "${value}" is neither.`,
+    );
+  });
+});
+
+// F9's second half (the plan's 2c line on a missing provider): no BankID
+// provider ships before slice 2f, so an install has none, and every BankID
+// operation refuses with bankid-not-configured (modules/auth/bankid.db.test.ts).
+// The fake provider of the tests is test support only: no setting selects it,
+// no file of the build imports it, and the build that the server image
+// copies holds none of it.
+describe("the BankID provider", () => {
+  const SERVER = fileURLToPath(new URL("..", import.meta.url));
+  /** The names of the fake provider of the tests: its file, apps/server/test/bankid.ts, and its class. */
+  const FAKE_NAMES = /FakeBankId|test\/bankid/;
+
+  it("is none: an install has no BankID provider", () => {
+    expect(serverConfig(ENV, files(`7\n${SECRET}\n`)).bankId).toBeUndefined();
+    expect(serverConfig({ ...ENV, NORTFOX_BANKID_PROVIDER: "" }, files(`7\n${SECRET}\n`)).bankId).toBeUndefined();
+  });
+
+  it.each(["fake", "test", "FakeBankId", "../test/bankid.ts", "apps/server/test/bankid.ts", "mock", "1", "bankid"])(
+    "no configuration value selects the fake provider: NORTFOX_BANKID_PROVIDER=%s stops the start",
+    (value) => {
+      expect(failure({ ...ENV, NORTFOX_BANKID_PROVIDER: value }, `7\n${SECRET}\n`)).toBe(
+        "NORTFOX_BANKID_PROVIDER names a BankID provider, and this version of NortFox ships none: leave it unset. Without one, BankID does not work, and the other sign-ins do.",
+      );
+    },
+  );
+
+  it("is read from no other setting", () => {
+    const fakeEverywhere = Object.fromEntries(["NORTFOX_BANKID", "NORTFOX_BANKID_FAKE", "BANKID_PROVIDER", "NORTFOX_TEST_BANKID"].map((name) => [name, "fake"]));
+    expect(serverConfig({ ...ENV, ...fakeEverywhere }, files(`7\n${SECRET}\n`)).bankId).toBeUndefined();
+  });
+
+  it("no file of the build imports the fake: no file under apps/server/src but a test names apps/server/test/bankid.ts or the fake's class", () => {
+    const sources = readdirSync(join(SERVER, "src"), { recursive: true, encoding: "utf8" }).filter((path) => path.endsWith(".ts") && !path.endsWith(".test.ts"));
+    expect(sources.length).toBeGreaterThan(50);
+    const naming = sources.filter((path) => FAKE_NAMES.test(readFileSync(join(SERVER, "src", path), "utf8")));
+    expect(naming).toEqual([]);
+    // The tests that use the fake import it from apps/server/test, outside the build.
+    const tests = readdirSync(join(SERVER, "src"), { recursive: true, encoding: "utf8" }).filter((path) => path.endsWith(".test.ts"));
+    expect(tests.some((path) => /test\/bankid\.ts["']/.test(readFileSync(join(SERVER, "src", path), "utf8")))).toBe(true);
+  });
+
+  it("the build that the server image copies holds no fake: it compiles apps/server/src alone, without its tests, and a build made now names no fake", async () => {
+    const build = JSON.parse(readFileSync(join(SERVER, "tsconfig.build.json"), "utf8").replace(/^\s*\/\/.*$/gm, "")) as {
+      readonly compilerOptions: { readonly rootDir: string; readonly outDir: string };
+      readonly include: readonly string[];
+      readonly exclude: readonly string[];
+    };
+    expect(build.compilerOptions).toMatchObject({ rootDir: "src", outDir: "dist" });
+    expect(build.include).toEqual(["src"]);
+    expect(build.exclude).toEqual(["src/**/*.test.ts"]);
+    const dockerfile = readFileSync(join(SERVER, "..", "..", "deploy", "server", "Dockerfile"), "utf8");
+    expect(dockerfile).toContain("COPY --from=build /nortfox/apps/server/dist apps/server/dist");
+    expect(dockerfile).not.toMatch(/apps\/server\/test/);
+    // The build of the sources as they are now, with the build's own configuration, into a folder of the test's: the same files as
+    // apps/server/dist, also where no build ran before the tests, as in CI. pnpm typecheck and pnpm build check the types; this reads the output.
+    const out = mkdtempSync(join(tmpdir(), "nortfox-build-"));
+    try {
+      const typescript = createRequire(join(SERVER, "package.json")).resolve("typescript/package.json");
+      const tsc = join(dirname(typescript), (JSON.parse(readFileSync(typescript, "utf8")) as { readonly bin: { readonly tsc: string } }).bin.tsc);
+      await promisify(execFile)(process.execPath, [
+        tsc,
+        "-p",
+        join(SERVER, "tsconfig.build.json"),
+        "--outDir",
+        out,
+        "--noCheck",
+        "--declaration",
+        "false",
+        "--declarationMap",
+        "false",
+        "--sourceMap",
+        "false",
+      ]);
+      const built = readdirSync(out, { recursive: true, encoding: "utf8" }).filter((path) => path.endsWith(".js"));
+      expect(built).toContain("main.js");
+      expect(built.length).toBeGreaterThan(50);
+      for (const path of built) {
+        expect(path, path).not.toMatch(/(^|[\\/])test[\\/]/);
+        expect(readFileSync(join(out, path), "utf8"), path).not.toMatch(FAKE_NAMES);
+      }
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
+    // The compiler takes half a second alone, and longer while the other test files run beside it.
+  }, 60_000);
+});
+
+// The install's OIDC providers (plan 2.17; the owner's choice S): a JSON
+// list in the file that NORTFOX_OIDC_PROVIDERS_FILE names. An entry whose id
+// is google, microsoft or apple is a preset, which takes the client id and
+// its secret, Microsoft's its tenants, and Apple's its key; NortFox knows the
+// name and the issuer. Any other entry is a provider of the install's own,
+// with an issuer over https. The secrets and the key are made up.
+describe("the OIDC providers file", () => {
+  const PROVIDERS = "/run/secrets/oidc-providers.json";
+  const GOOGLE_SECRET = "made-up-google-client-secret";
+  const OWN_SECRET = "made-up-own-client-secret";
+  const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const APPLE_PEM = privateKey.export({ format: "pem", type: "pkcs8" }).toString();
+  const RSA_PEM = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ format: "pem", type: "pkcs8" }).toString();
+
+  /** The files of an install with a providers file holding `entries`, beside the install secret, and the secret and key files the entries name. */
+  function withProviders(entries: unknown, more: Readonly<Record<string, string>> = {}): (path: string) => string {
+    const known: Readonly<Record<string, string>> = {
+      [FILE]: `7\n${SECRET}\n`,
+      [PROVIDERS]: typeof entries === "string" ? entries : JSON.stringify(entries),
+      "/run/secrets/google": `${GOOGLE_SECRET}\n`,
+      "/run/secrets/own": `${OWN_SECRET}\r\n`,
+      "/run/secrets/microsoft": "made-up-microsoft-client-secret",
+      "/run/secrets/apple.p8": APPLE_PEM,
+      "/run/secrets/rsa.p8": RSA_PEM,
+      "/run/secrets/not-a-key": "no key at all",
+      "/run/secrets/empty": "\n",
+      "/run/secrets/two-lines": "one\ntwo\n",
+      ...more,
+    };
+    return (path) => {
+      const content = known[path];
+      if (content === undefined) {
+        throw new Error(`ENOENT: no such file, open '${path}'`);
+      }
+      return content;
+    };
+  }
+
+  const ENV_OIDC = { ...ENV, NORTFOX_OIDC_PROVIDERS_FILE: PROVIDERS };
+  const GOOGLE = { id: "google", clientId: "google-client.example", clientSecretFile: "/run/secrets/google" };
+  const MICROSOFT = { id: "microsoft", clientId: "microsoft-client", clientSecretFile: "/run/secrets/microsoft", tenants: ["0F1E2D3C-4B5A-4697-8A8B-9C0D1E2F3A4B"] };
+  const APPLE = { id: "apple", clientId: "example.nortfox.signin", keyFile: "/run/secrets/apple.p8", keyId: "TESTKEY123", teamId: "TESTTEAM12" };
+  const OWN = { id: "login-example", name: "Login Example", issuer: "https://login.example", clientId: "own-client", clientSecretFile: "/run/secrets/own" };
+
+  /** The message that stops the start with these entries, after checking it names no secret and no key. */
+  function oidcFailure(entries: unknown, more: Readonly<Record<string, string>> = {}): string {
+    try {
+      serverConfig(ENV_OIDC, withProviders(entries, more));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      for (const secret of [SECRET, GOOGLE_SECRET, OWN_SECRET, "made-up-microsoft-client-secret", "PRIVATE KEY", APPLE_PEM.slice(30, 60)]) {
+        expect(message).not.toContain(secret);
+      }
+      return message;
+    }
+    throw new Error("The server would start.");
+  }
+
+  it("is none while NORTFOX_OIDC_PROVIDERS_FILE is unset: an install without the file has no provider", () => {
+    expect(serverConfig(ENV, files(`7\n${SECRET}\n`)).oidc).toEqual([]);
+    expect(serverConfig({ ...ENV, NORTFOX_OIDC_PROVIDERS_FILE: "" }, files(`7\n${SECRET}\n`)).oidc).toEqual([]);
+  });
+
+  it("a preset takes only the client id and the secret file: google, and microsoft with its tenants, and apple its key", () => {
+    const config = serverConfig(ENV_OIDC, withProviders([GOOGLE, MICROSOFT, APPLE, OWN]));
+    const [google, microsoft, apple, own] = config.oidc;
+    expect(google).toEqual({ kind: "google", clientId: "google-client.example", clientSecret: GOOGLE_SECRET });
+    // A tenant id in any letter case, kept in lower case, as Microsoft's ID tokens write it.
+    expect(microsoft).toEqual({ kind: "microsoft", clientId: "microsoft-client", clientSecret: "made-up-microsoft-client-secret", tenants: ["0f1e2d3c-4b5a-4697-8a8b-9c0d1e2f3a4b"] });
+    expect(apple).toMatchObject({ kind: "apple", clientId: "example.nortfox.signin", keyId: "TESTKEY123", teamId: "TESTTEAM12" });
+    expect(apple?.kind === "apple" ? apple.key.asymmetricKeyDetails?.namedCurve : undefined).toBe("prime256v1");
+    expect(own).toEqual({ kind: "oidc", id: "login-example", name: "Login Example", issuer: "https://login.example", clientId: "own-client", clientSecret: OWN_SECRET });
+  });
+
+  it.each([
+    ["an issuer", { ...GOOGLE, issuer: "https://elsewhere.example" }, "the OIDC provider google takes id, clientId, clientSecretFile, and not issuer. A preset takes no issuer and no name: NortFox knows them."],
+    ["a name", { ...MICROSOFT, name: "Our Microsoft" }, "the OIDC provider microsoft takes id, clientId, clientSecretFile, tenants, and not name. A preset takes no issuer and no name: NortFox knows them."],
+    ["a client secret file", { ...APPLE, clientSecretFile: "/run/secrets/google" }, "the OIDC provider apple takes id, clientId, keyFile, keyId, teamId, and not clientSecretFile. A preset takes no issuer and no name: NortFox knows them."],
+  ])("a preset with %s stops the start", (_case, entry, message) => {
+    expect(oidcFailure([entry])).toBe(message);
+  });
+
+  it("the production configuration refuses an http issuer", () => {
+    expect(oidcFailure([{ ...OWN, issuer: "http://login.example" }])).toBe(
+      "the OIDC provider login-example needs an issuer over https, with no query and no fragment, such as https://login.example.",
+    );
+  });
+
+  it.each([
+    ["not JSON", "[{", "The OIDC providers file /run/secrets/oidc-providers.json cannot be read as JSON."],
+    ["no list", { providers: [] }, "The OIDC providers file /run/secrets/oidc-providers.json must hold a JSON list of providers."],
+    ["an entry that is no object", ["google"], "Entry 1 of the OIDC providers file is not an object."],
+    ["an entry without an id", [{ name: "No Id" }], "entry 1 of the OIDC providers file needs an id: lower-case letters and digits in words joined by hyphens, at most 64 characters, such as google or login-example."],
+    ["an id in capitals", [{ ...OWN, id: "Login" }], "entry 1 of the OIDC providers file needs an id: lower-case letters and digits in words joined by hyphens, at most 64 characters, such as google or login-example."],
+    ["an id of 65 characters", [{ ...OWN, id: "a".repeat(65) }], `the OIDC provider ${"a".repeat(65)} needs an id: lower-case letters and digits in words joined by hyphens, at most 64 characters, such as google or login-example.`],
+    ["a provider twice", [GOOGLE, OWN, GOOGLE], "The OIDC providers file /run/secrets/oidc-providers.json names the provider google twice."],
+    ["an unknown field", [{ ...OWN, scope: "openid" }], "the OIDC provider login-example takes id, name, issuer, clientId, clientSecretFile, and not scope."],
+    ["no client id", [{ ...OWN, clientId: "" }], "the OIDC provider login-example needs clientId: a text of 1 to 1024 characters on one line."],
+    ["a name on two lines", [{ ...OWN, name: "Login\nExample" }], "the OIDC provider login-example needs name: a text of 1 to 100 characters on one line."],
+    ["an issuer that is no URL", [{ ...OWN, issuer: "login.example" }], "the OIDC provider login-example needs an issuer over https, with no query and no fragment, such as https://login.example."],
+    ["an issuer with a query", [{ ...OWN, issuer: "https://login.example/?tenant=1" }], "the OIDC provider login-example needs an issuer over https, with no query and no fragment, such as https://login.example."],
+    ["an issuer with a user", [{ ...OWN, issuer: "https://someone@login.example" }], "the OIDC provider login-example needs an issuer over https, with no query and no fragment, such as https://login.example."],
+    ["a secret file that cannot be read", [{ ...GOOGLE, clientSecretFile: "/run/secrets/gone" }], "the OIDC provider google: its clientSecretFile /run/secrets/gone cannot be read."],
+    ["an empty secret file", [{ ...GOOGLE, clientSecretFile: "/run/secrets/empty" }], "the OIDC provider google: its clientSecretFile must hold the client secret on its one line."],
+    ["a secret file of two lines", [{ ...GOOGLE, clientSecretFile: "/run/secrets/two-lines" }], "the OIDC provider google: its clientSecretFile must hold the client secret on its one line."],
+    ["microsoft without tenants", [{ ...MICROSOFT, tenants: undefined }], "the OIDC provider microsoft needs tenants: a list of at least one tenant id, each a uuid, whose accounts may sign in."],
+    ["microsoft with no tenant", [{ ...MICROSOFT, tenants: [] }], "the OIDC provider microsoft needs tenants: a list of at least one tenant id, each a uuid, whose accounts may sign in."],
+    ["microsoft with a tenant that is no uuid", [{ ...MICROSOFT, tenants: ["common"] }], "the OIDC provider microsoft needs tenants: a list of at least one tenant id, each a uuid, whose accounts may sign in."],
+    ["apple with a key id of another form", [{ ...APPLE, keyId: "key-1" }], "the OIDC provider apple needs keyId and teamId as Apple gives them: ten capital letters and digits each."],
+    ["apple with a team id of another form", [{ ...APPLE, teamId: "team" }], "the OIDC provider apple needs keyId and teamId as Apple gives them: ten capital letters and digits each."],
+    ["apple with a key file that is no key", [{ ...APPLE, keyFile: "/run/secrets/not-a-key" }], "the OIDC provider apple: its keyFile must be the .p8 file that Apple gives, a private key in PEM."],
+    ["apple with an RSA key", [{ ...APPLE, keyFile: "/run/secrets/rsa.p8" }], "the OIDC provider apple: its keyFile must hold an EC key on P-256, as Apple's .p8 file does."],
+    ["apple with a key file that cannot be read", [{ ...APPLE, keyFile: "/run/secrets/gone.p8" }], "the OIDC provider apple: its keyFile /run/secrets/gone.p8 cannot be read."],
+  ])("a file with %s stops the start", (_case, entries, message) => {
+    expect(oidcFailure(entries)).toBe(message);
+  });
+
+  it("a providers file that cannot be read stops the start", () => {
+    expect(() => serverConfig({ ...ENV, NORTFOX_OIDC_PROVIDERS_FILE: "/run/secrets/gone.json" }, files(`7\n${SECRET}\n`))).toThrow(
+      "The OIDC providers file /run/secrets/gone.json cannot be read as JSON.",
     );
   });
 });

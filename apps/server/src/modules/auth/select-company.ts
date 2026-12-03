@@ -35,14 +35,14 @@
 //    the person identified, the personnummer when the method gives one, the
 //    application and the IP address of the request.
 //
-// It answers the session as getSession does. The answer names the person, so
+// It answers the session as getSession does, with its sign-in method. The answer names the person, so
 // its idempotency key is kept outside every company table.
 
 import { effectivePermissions, selectCompany } from "@nortfox/contract";
 import { sessionOf } from "../../api/context.ts";
 import { companyNotAvailable, credentialEnded, handlePerson, inputMembership, ok } from "../../api/operation.ts";
 import { permissionSnapshot } from "../../auth/resolver.ts";
-import { addEntry, signInEntryDetails } from "../audit/entries.ts";
+import { addEntry, givesPersonalIdentityNumber, signInEntryDetails } from "../audit/entries.ts";
 import { readCompany } from "../companies/get-company.ts";
 import { holdActive } from "../memberships/membership.ts";
 import { memberAccess, readPrograms } from "../memberships/programs.ts";
@@ -77,7 +77,7 @@ export const selectCompanyHandler = handlePerson(selectCompany, async ({ context
     [context.personId, membership.companyId, at],
   );
   const me = await readMe(tx, context.personId);
-  const personalIdentityNumber = credential.method === "password-personnummer" ? me.personalIdentityNumber : undefined;
+  const personalIdentityNumber = givesPersonalIdentityNumber(credential.method) ? me.personalIdentityNumber : undefined;
   await addEntry(tx, {
     program: "users",
     heading: "sign-in",
@@ -92,5 +92,5 @@ export const selectCompanyHandler = handlePerson(selectCompany, async ({ context
     }),
     at,
   });
-  return ok({ user: me.user, company: await readCompany(tx) });
+  return ok({ user: me.user, company: await readCompany(tx), method: credential.method });
 });

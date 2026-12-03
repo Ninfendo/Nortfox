@@ -22,7 +22,7 @@ export interface AccountEvent {
   /**
    * What happened, as a stable code: docs/api.md, Kontoaktivitet, names each kind and its details.
    */
-  readonly kind: "sign-in" | "sign-in-locked" | "verification-locked" | "recovery-locked" | "logout" | "password-changed" | "email-changed" | "mobile-changed" | "personal-identity-number-added" | "totp-changed" | "two-step-changed" | "recovery-code-made" | "recovery-code-used" | "password-reset" | "api-token-created" | "api-token-revoked" | "consent-given" | "consent-revoked" | "mcp-token-revoked" | "refresh-token-reused" | "company-created" | "company-left";
+  readonly kind: "sign-in" | "sign-in-locked" | "verification-locked" | "recovery-locked" | "logout" | "password-changed" | "email-changed" | "mobile-changed" | "personal-identity-number-added" | "totp-changed" | "two-step-changed" | "recovery-code-made" | "recovery-code-used" | "password-reset" | "oidc-linked" | "oidc-unlinked" | "api-token-created" | "api-token-revoked" | "consent-given" | "consent-revoked" | "mcp-token-revoked" | "refresh-token-reused" | "company-created" | "company-left";
   /**
    * When it happened, by the database's clock.
    */
@@ -35,7 +35,7 @@ export interface AccountEvent {
  */
 export interface AccountEventDetails {
   /**
-   * A sign-in's method, such as password-email or password-personnummer.
+   * A sign-in's method: password-email, password-personnummer, bankid or oidc.
    */
   readonly method?: string;
   /**
@@ -98,6 +98,14 @@ export interface AccountEventDetails {
    * The kind of MCP token that its client revoked.
    */
   readonly token?: "access" | "refresh";
+  /**
+   * The OIDC provider of an account linked or unlinked, or of a sign-in with it, by its id.
+   */
+  readonly provider?: string;
+  /**
+   * The label of the OIDC account linked or unlinked, or signed in with: its e-mail address or its username, as the link keeps it.
+   */
+  readonly accountLabel?: string;
 }
 
 /**
@@ -157,6 +165,75 @@ export interface AuthorizationRequest {
    */
   readonly companies: readonly CompanySummary[];
 }
+
+/**
+ * Where a BankID sign-in stands.
+ */
+export interface BankIdLoginStatus {
+  /**
+   * pending: the BankID app has not signed yet; collect again. failed: the order works no more. password-step: the identity's first BankID login, which confirmBankIdLogin ends with the identity's password. complete: the session cookie is set.
+   */
+  readonly status: "pending" | "failed" | "password-step" | "complete";
+  /**
+   * BankID's hint code, which tells the screen what to show: such as outstandingTransaction or userSign while the order waits, or userCancel or expiredTransaction in the answer of the collect that found the order failed at BankID. A later collect of a failed order gives none.
+   */
+  readonly hintCode?: string;
+  /**
+   * While the order is pending: the data of BankID's animated QR code now.
+   */
+  readonly qrData?: string;
+}
+
+/**
+ * A BankID order that waits for the person's BankID app.
+ */
+export interface BankIdOrder {
+  /**
+   * NortFox's id of the BankID order, for its collect. It works for 10 minutes, and no answer gives it again.
+   */
+  readonly orderId: string;
+  /**
+   * What starts the BankID app on the same device, in its link bankid:///?autostarttoken=<token>. No answer gives it again.
+   */
+  readonly autoStartToken: string;
+  /**
+   * The data of BankID's animated QR code now, for the BankID app on another device. Each collect gives fresh data.
+   */
+  readonly qrData: string;
+}
+
+/**
+ * Where a BankID verification stands.
+ */
+export interface BankIdVerificationStatus {
+  /**
+   * pending: the BankID app has not signed yet; collect again. failed: the order works no more. complete: the person signed, and the change may give the order as its verification.
+   */
+  readonly status: "pending" | "failed" | "complete";
+  /**
+   * BankID's hint code, which tells the screen what to show: such as outstandingTransaction or userSign while the order waits, or userCancel or expiredTransaction in the answer of the collect that found the order failed at BankID. A later collect of a failed order gives none.
+   */
+  readonly hintCode?: string;
+  /**
+   * While the order is pending: the data of BankID's animated QR code now.
+   */
+  readonly qrData?: string;
+}
+
+/**
+ * The verification of a change of login data that BankID may approve too: the person's current password, or, in a session from a BankID login, a BankID order started for exactly this change. It works for that change alone. A wrong one gets 422 verification-failed, and counts against the person: after 5 wrong ones in an hour each next one waits, and 100 stop them until the hour has passed. It counts in the identity's cap of 100 failed sign-ins in an hour too, and while that cap holds a verification gets 429. An order that is pending, failed, for another change, used, past its end or another person's gets 422 verification-failed, and counts as a wrong code does, never in the cap of the sign-in. In a session from another sign-in, an order gets 422 bankid-login-required.
+ */
+export type ChangeVerification = {
+  /**
+   * The person's current password.
+   */
+  readonly password: string;
+} | {
+  /**
+   * The id of a BankID order of the person's that startBankIdVerification started for exactly this change, and collectBankIdVerification collected as complete, in a session from a BankID login. It works once, for 10 minutes.
+   */
+  readonly bankIdOrderId: string;
+};
 
 /**
  * A company: its id, name, organisation number and tenant id, and its postal and visiting addresses and contact details when they are set.
@@ -375,6 +452,11 @@ export interface Me {
    * How often a password sign-in asks for a TOTP code: new_device_90_days on each new device and every 90 days on a known one, or every_login.
    */
   readonly twoStep: "new_device_90_days" | "every_login";
+  readonly emailChange?: EmailChange;
+  /**
+   * The accounts of OIDC providers linked to the person's NortFox ID, by provider: an empty list when none is. Absent through a token.
+   */
+  readonly oidcLinks?: readonly OidcLink[];
   readonly company?: Company;
   readonly membership?: Membership;
   /**
@@ -523,6 +605,42 @@ export interface OAuthClient {
    * The client's name, as it registered itself.
    */
   readonly clientName: string;
+}
+
+/**
+ * An account of an OIDC provider that is linked to the person's NortFox ID: the person signs in with it.
+ */
+export interface OidcLink {
+  /**
+   * The provider's id, as the install's providers file names it.
+   */
+  readonly provider: string;
+  /**
+   * The provider's name, such as Google. A provider that the install's providers file no longer names has its id as its name.
+   */
+  readonly name: string;
+  /**
+   * The kind of provider: google, microsoft or apple for a preset, and oidc for a provider of the install's own, or one that the providers file no longer names.
+   */
+  readonly kind: "google" | "microsoft" | "apple" | "oidc";
+  /**
+   * The linked account as the person knows it, when the link was made: the e-mail address, or else the preferred_username, of the ID token, or else of the provider's UserInfo; or else the subject. It never finds an account.
+   */
+  readonly accountLabel: string;
+  /**
+   * When the account was linked.
+   */
+  readonly linkedAt: string;
+}
+
+/**
+ * Where the browser goes to link an account of an OIDC provider.
+ */
+export interface OidcLinkStart {
+  /**
+   * The provider's address, which the browser goes to: it holds the request's state, and asks the person to pick the account where the provider offers that. It works for 10 minutes, and no answer gives it again.
+   */
+  readonly location: string;
 }
 
 /**
@@ -757,6 +875,16 @@ export interface RecoveryCode {
 }
 
 /**
+ * Where the browser goes next.
+ */
+export interface Redirect {
+  /**
+   * The URL the browser goes to next. REST sends it in the Location header too.
+   */
+  readonly location: string;
+}
+
+/**
  * A Rapporter or Register/Övrigt right of the catalogue, by its key, such as reports.vat (Momsrapport) or register.sie-export (Sie-export). A right of a program's own group, such as vouchers.view, is not one.
  */
 export type RightKey = "reports.balance-sheet" | "reports.deleted-vouchers" | "reports.general-ledger" | "reports.opening-balance" | "reports.account-analysis" | "reports.liquidity" | "reports.vat" | "reports.accruals" | "reports.periodic-summary" | "reports.project-accounting" | "reports.budget" | "reports.income-statement" | "reports.income-statement-12-months" | "reports.income-statement-advanced" | "reports.system-documentation" | "reports.voucher-list" | "reports.show-struck-rows" | "reports.processing-history" | "reports.supplier-invoices" | "reports.supplier-statistics" | "reports.supplier-ledger" | "reports.supplier-due-list" | "register.suppliers" | "register.chart-of-accounts" | "register.cost-centres" | "register.projects" | "register.sie-export" | "register.sie-import" | "register.export-files" | "register.anonymise-fiscal-year" | "register.removed-users" | "register.delete-processing-history";
@@ -785,11 +913,15 @@ export interface RoleDefinition {
 export type Scope = "companyinformation" | "profile" | "companies" | "users" | "tokens" | "bookkeeping" | "settings" | "costcenter" | "project" | "currency" | "supplier" | "supplierinvoice" | "payment" | "connectfile" | "inbox" | "archive" | "deletevoucher";
 
 /**
- * The browser's session: the person it signed in, and the company it works in once one is chosen.
+ * The browser's session: the person it signed in, how, and the company it works in once one is chosen.
  */
 export interface Session {
   readonly user: User;
   readonly company?: Company;
+  /**
+   * How the session signed in: password-email or password-personnummer, with the password and its second step; bankid, with BankID; or oidc, with an OIDC provider's account. Only a session whose method is bankid may give a BankID verification.
+   */
+  readonly method: "password-email" | "password-personnummer" | "bankid" | "oidc";
 }
 
 /**
@@ -852,13 +984,59 @@ export interface UserRights {
 }
 
 /**
- * The verification of a change of login data: the person's current password, sent with the change, which it works for alone. A wrong one gets 422 verification-failed, and counts against the person: after 5 wrong ones in an hour each next one waits, and 100 stop them until the hour has passed. It counts in the identity's cap of 100 failed sign-ins in an hour too, and while that cap holds a verification gets 429.
+ * The verification of a change of login data that only the password approves: the person's current password, sent with the change, which it works for alone. A wrong one gets 422 verification-failed, and counts against the person: after 5 wrong ones in an hour each next one waits, and 100 stop them until the hour has passed. It counts in the identity's cap of 100 failed sign-ins in an hour too, and while that cap holds a verification gets 429.
  */
 export interface Verification {
   /**
    * The person's current password.
    */
   readonly password: string;
+}
+
+/**
+ * The change that a BankID order is started for: the body that the change will send, without its verification, and for linkOidc and unlinkOidc the provider of the path. The order works only for exactly this change.
+ */
+export interface VerifiedChangeBody {
+  /**
+   * The person's name, on one line.
+   */
+  readonly name?: string;
+  /**
+   * A new personal e-mail address, which waits for the code that is sent to it. NortFox sends mail to it, so its local part, before the @, is in ASCII, and no character of it has a case fold other than its lower case, such as ß, ς or ſ.
+   */
+  readonly email?: string;
+  /**
+   * The person's mobile number, or null for none.
+   */
+  readonly mobile?: string | null;
+  /**
+   * Språk: sv (Svenska) or en (English). It applies in every company, and needs no verification.
+   */
+  readonly language?: "sv" | "en";
+  /**
+   * How often a password sign-in asks for a TOTP code: new_device_90_days on each new device and every 90 days on a known one, or every_login.
+   */
+  readonly twoStep?: "new_device_90_days" | "every_login";
+  /**
+   * true: the person confirms that the NortFox ID is to be deleted. Without it the call gets 400, and nothing changes.
+   */
+  readonly confirmation?: true;
+  /**
+   * The provider's authorization code, which came back to the web app's page /me/oidc/<provider>/callback.
+   */
+  readonly code?: string;
+  /**
+   * The state that came back with the code: the one in the address that startOidcLink gave.
+   */
+  readonly state?: string;
+  /**
+   * The provider's issuer, when it came back with the code: a provider that names itself in its answer (RFC 9207) needs it.
+   */
+  readonly iss?: string;
+  /**
+   * The OIDC provider's id, as the install's providers file names it: google, microsoft, apple, or a provider of the install's own.
+   */
+  readonly provider?: string;
 }
 
 export interface Operations {
@@ -905,7 +1083,7 @@ export interface Operations {
   /**
    * Create an API token
    *
-   * Makes an API token for the company the session works in, with a name and scopes. The token acts as the signed-in person, in that company, on /v1: it may do what its scopes and the person's permissions there both allow, and it works until it is revoked or the person's membership stops. The answer shows the token once; the server keeps only its hash. It needs a browser session, so a token never makes a token: a token is refused it with 403 session-required.
+   * Makes an API token for the company the session works in, with a name and scopes. The token acts as the signed-in person, in that company, on /v1: it may do what its scopes and the person's permissions there both allow, and it works until it is revoked or the person's membership stops. The answer shows the token once; the server keeps only its hash. It needs a browser session, so a token never makes a token: a token is refused it with 403 session-required. A session from a BankID login gets 422 bankid-session-not-allowed, and nothing changes.
    *
    * `POST /v1/api-tokens`
    *
@@ -955,6 +1133,78 @@ export interface Operations {
   ): Promise<void>;
 
   /**
+   * Start a BankID sign-in
+   *
+   * Starts a BankID order for a sign-in, bound to the browser's login cookie, which the answer sets for 10 minutes. The person signs in the BankID app: on the same device with autoStartToken, or on another with the QR code. collectBankIdLogin follows, about once a second. With no BankID provider set up for the install, it gets 422 bankid-not-configured.
+   *
+   * `POST /v1/auth/bankid`
+   *
+   * Needs no actor: anyone may call it, before signing in.
+   *
+   * Serves the browser's session: its MCP tool refuses every call.
+   *
+   * The answer holds a secret, which no other answer gives: `/orderId`, `/autoStartToken`, `/qrData`.
+   */
+  startBankIdLogin(
+    input: {
+      /**
+       * At an MCP client's authorization step: the id of its authorization request, which the page passes. The sign-in names the client as its application only while that request lives and this browser started it.
+       */
+      readonly authorizationRequestId?: string;
+    },
+    options?: CallOptions,
+  ): Promise<BankIdOrder>;
+
+  /**
+   * Collect a BankID sign-in
+   *
+   * Gives where a BankID sign-in stands, in the browser that started it: pending, with fresh QR data and BankID's hint code; failed, with BankID's hint code in the answer of the collect that found the failure, and alone in a later collect of the failed order, since BankID gives the hint code once; or complete, with the session cookie, for the active identity that holds the personnummer that signed, with no second step. At the identity's first BankID login it gives the password step, and confirmBankIdLogin follows. A personnummer that no identity has gets 422 bankid-unknown-person. An order that is unknown, used, past its 10 minutes or another browser's gets 422 sign-in-failed. With no BankID provider set up for the install, it gets 422 bankid-not-configured.
+   *
+   * `POST /v1/auth/bankid/{orderId}/collect`
+   *
+   * Needs no actor: anyone may call it, before signing in.
+   *
+   * Serves the browser's session: its MCP tool refuses every call.
+   *
+   * The answer holds a secret, which no other answer gives: `/qrData`.
+   */
+  collectBankIdLogin(
+    input: {
+      /**
+       * The order's id, which startBankIdLogin gave.
+       */
+      readonly orderId: string;
+    },
+    options?: CallOptions,
+  ): Promise<BankIdLoginStatus>;
+
+  /**
+   * Turn BankID on with your password
+   *
+   * Ends an identity's first BankID login with the identity's password, once, for an order that waits at the password step, in the browser that started it, within the order's 10 minutes. The right password turns BankID on and sets the session cookie, with no second step; later BankID logins need no password. Every failure gets 422 sign-in-failed. A wrong password counts as a wrong password by the personnummer at loginWithPassword: after 5 in an hour each attempt waits longer, and after 100 the sign-in waits until the hour has passed. With no BankID provider set up for the install, it gets 422 bankid-not-configured.
+   *
+   * `POST /v1/auth/bankid/{orderId}/confirm`
+   *
+   * Needs no actor: anyone may call it, before signing in.
+   *
+   * Serves the browser's session: its MCP tool refuses every call.
+   */
+  confirmBankIdLogin(
+    input: {
+      /**
+       * The order's id, which startBankIdLogin gave.
+       */
+      readonly orderId: string;
+    } & {
+      /**
+       * The identity's password.
+       */
+      readonly password: string;
+    },
+    options?: CallOptions,
+  ): Promise<void>;
+
+  /**
    * Sign out
    *
    * Ends the browser's session, so its cookie is refused from the next request, and clears the cookie.
@@ -968,6 +1218,72 @@ export interface Operations {
    * Serves the browser's session: its MCP tool refuses every call.
    */
   logout(options: WriteOptions): Promise<void>;
+
+  /**
+   * End a sign-in with an OIDC provider
+   *
+   * Where the OIDC provider brings the browser back: it checks the login cookie and the state, uses the request once, exchanges the code, and checks the ID token. The account's identity, found only by the provider and the account's subject, never by an e-mail address, gets the session cookie with no second step, and the browser goes to the install's start page with 303, or back to the MCP client's consent page while the request whose id the start took lives. An account that no NortFox ID has linked gets 422 oidc-account-not-linked. A state that is unknown, used, past its 10 minutes, of another provider or of another browser, and a code that the provider refuses, get 422 sign-in-failed. The query's other parameters, which a provider may add, are ignored. A provider that the install does not set up gets 422 oidc-not-configured. A HEAD request gets 405: the operation writes.
+   *
+   * `GET /v1/auth/oidc/{provider}/callback`
+   *
+   * Needs no actor: anyone may call it, before signing in.
+   *
+   * Serves the browser's session: its MCP tool refuses every call.
+   *
+   * The answer holds a secret, which no other answer gives: `/location`.
+   */
+  completeOidcLogin(
+    input: {
+      /**
+       * The OIDC provider's id, as the install's providers file names it: google, microsoft, apple, or a provider of the install's own.
+       */
+      readonly provider: string;
+      /**
+       * The provider's authorization code, when the person signed in there.
+       */
+      readonly code?: string;
+      /**
+       * The state that startOidcLogin sent to the provider, which comes back with the code.
+       */
+      readonly state: string;
+      /**
+       * The provider's issuer, when it names itself in its answer (RFC 9207).
+       */
+      readonly iss?: string;
+      /**
+       * The provider's error code in place of a code, such as access_denied when the person cancelled there.
+       */
+      readonly error?: string;
+    },
+    options?: CallOptions,
+  ): Promise<Redirect>;
+
+  /**
+   * Start a sign-in with an OIDC provider
+   *
+   * Sends the browser to the OIDC provider to sign in, with 303: the authorization code flow with PKCE (S256), a state and a nonce. The request is bound to the browser's login cookie, which the answer sets for 10 minutes, and the provider brings the browser back to completeOidcLogin within them. At an MCP client's authorization step the page passes the id of its request: while that request lives and this browser started it, the sign-in keeps its login cookie, names the client, and goes back to its consent page. A provider that the install does not set up gets 422 oidc-not-configured. A HEAD request gets 405: the operation writes.
+   *
+   * `GET /v1/auth/oidc/{provider}/start`
+   *
+   * Needs no actor: anyone may call it, before signing in.
+   *
+   * Serves the browser's session: its MCP tool refuses every call.
+   *
+   * The answer holds a secret, which no other answer gives: `/location`.
+   */
+  startOidcLogin(
+    input: {
+      /**
+       * The OIDC provider's id, as the install's providers file names it: google, microsoft, apple, or a provider of the install's own.
+       */
+      readonly provider: string;
+      /**
+       * At an MCP client's authorization step: the id of its authorization request, which the page passes. The sign-in names the client as its application only while that request lives and this browser started it.
+       */
+      readonly authorizationRequestId?: string;
+    },
+    options?: CallOptions,
+  ): Promise<Redirect>;
 
   /**
    * Sign in with a password
@@ -992,6 +1308,10 @@ export interface Operations {
        * The password.
        */
       readonly password: string;
+      /**
+       * At an MCP client's authorization step: the id of its authorization request, which the page passes. The sign-in names the client as its application only while that request lives and this browser started it.
+       */
+      readonly authorizationRequestId?: string;
     },
     options?: CallOptions,
   ): Promise<PasswordSignIn>;
@@ -1392,7 +1712,7 @@ export interface Operations {
   /**
    * Read yourself
    *
-   * Gives the signed-in person: their name, e-mail address and language, their personnummer and mobile number when set, and their two-step choice. When the request works in a company, it gives that company too, with the person's membership there, its roles, program grants and programs administered, and the permissions the request holds there. Through a token it gives no personnummer and no mobile number, even when they are set, and the permissions are its person's in the token's company now.
+   * Gives the signed-in person: their name, e-mail address and language, their personnummer and mobile number when set, and their two-step choice. In a browser session it gives the new personal e-mail address that waits for its code too, while one does, and the accounts of OIDC providers linked to the NortFox ID. When the request works in a company, it gives that company too, with the person's membership there, its roles, program grants and programs administered, and the permissions the request holds there. Through a token it gives no personnummer and no mobile number, even when they are set, and the permissions are its person's in the token's company now. Nor does it give a token the e-mail change or the linked accounts.
    *
    * `GET /v1/me`
    *
@@ -1402,7 +1722,7 @@ export interface Operations {
    *
    * Credential: the cookie `__Host-nortfox-session`, or a bearer token in `Authorization`, which the option `token` sends.
    *
-   * The answer holds personal data: `/user/name`, `/user/email`, `/personalIdentityNumber`, `/mobile`, `/membership/workEmail`, `/membership/workPhone`.
+   * The answer holds personal data: `/user/name`, `/user/email`, `/personalIdentityNumber`, `/mobile`, `/emailChange/email`, `/oidcLinks/*\/accountLabel`, `/membership/workEmail`, `/membership/workPhone`.
    */
   getMe(options?: CallOptions): Promise<Me>;
 
@@ -1427,7 +1747,7 @@ export interface Operations {
        * true: the person confirms that the NortFox ID is to be deleted. Without it the call gets 400, and nothing changes.
        */
       readonly confirmation: true;
-      readonly verification: Verification;
+      readonly verification: ChangeVerification;
     },
     options: WriteOptions,
   ): Promise<void>;
@@ -1435,7 +1755,7 @@ export interface Operations {
   /**
    * Change your NortFox ID
    *
-   * Changes the signed-in person's own name, personal e-mail address, mobile number and language (Språk). A field left out stays as it is, and null takes the mobile number away. Every field but the language needs a verification, the person's password, in verification: without one the change gets 422 verification-required, and nothing changes. The language alone needs none, and holds at once. A new personal e-mail address takes effect only with the code that is sent to it, which confirmPersonalEmail takes within 20 minutes; until then the answer gives it in emailChange. Whether another identity has the address is told only then. With no mail set up for the install, a call with email gets 422 mail-not-configured, also with the person's own address, and nothing changes. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.
+   * Changes the signed-in person's own name, personal e-mail address, mobile number and language (Språk). A field left out stays as it is, and null takes the mobile number away. Every field but the language needs a verification, in verification: without one the change gets 422 verification-required, and nothing changes. The password approves every change, and a BankID order the name and the mobile number; a new personal e-mail address needs the password, and an order for it gets 422 password-verification-required. The language alone needs none, and holds at once. A new personal e-mail address takes effect only with the code that is sent to it, which confirmPersonalEmail takes within 20 minutes; until then the answer gives it in emailChange. Whether another identity has the address is told only then. With no mail set up for the install, a call with email gets 422 mail-not-configured, also with the person's own address, and nothing changes. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.
    *
    * `PATCH /v1/me`
    *
@@ -1467,7 +1787,7 @@ export interface Operations {
        * Språk: sv (Svenska) or en (English). It applies in every company, and needs no verification.
        */
       readonly language?: "sv" | "en";
-      readonly verification?: Verification;
+      readonly verification?: ChangeVerification;
     },
     options: WriteOptions,
   ): Promise<Profile>;
@@ -1475,7 +1795,7 @@ export interface Operations {
   /**
    * Read your Kontoaktivitet
    *
-   * Gives the signed-in person's Kontoaktivitet: their own events across companies, the 100 latest, the newest first, such as each sign-in and failed sign-in, each change of their login data, each API token made or revoked, each consent given or revoked, and each company made or left. It gives only the person's own events. It tells of the person's other companies, so it needs a browser session: a token is refused it with 403 session-required.
+   * Gives the signed-in person's Kontoaktivitet: their own events across companies, the 100 latest, the newest first, such as each sign-in and failed sign-in, each change of their login data, each OIDC account linked or unlinked, each API token made or revoked, each consent given or revoked, and each company made or left. It gives only the person's own events. It tells of the person's other companies, so it needs a browser session: a token is refused it with 403 session-required.
    *
    * `GET /v1/me/activity`
    *
@@ -1484,6 +1804,8 @@ export interface Operations {
    * Credential: the cookie `__Host-nortfox-session`.
    *
    * Needs a browser session: a token is refused it with 403 `session-required`.
+   *
+   * The answer holds personal data: `/events/*\/details/accountLabel`.
    */
   listMyActivity(options?: CallOptions): Promise<AccountActivity>;
 
@@ -1589,6 +1911,97 @@ export interface Operations {
     },
     options: WriteOptions,
   ): Promise<Profile>;
+
+  /**
+   * Link an OIDC account
+   *
+   * Links the provider's account to the signed-in person's NortFox ID, with the code and the state that the provider gave the web app's page, and the password as the verification: a new way to sign in needs the password. The state must be of a link that startOidcLink started for this provider, in this session, within its 10 minutes, and not used: any other gets 422 oidc-link-failed, and so does a code that the provider refuses. A wrong password gets 422 verification-failed, and uses nothing: the right password then links with the same code and state. An account that another NortFox ID has linked gets 422 oidc-account-taken. A link of a provider that the person has an account of linked already, the same account too, gets 422 oidc-provider-linked. The link keeps the account's e-mail address, or else its username, from the ID token or else from the provider's UserInfo, or else its subject, as its label, which never finds an account. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.
+   *
+   * `POST /v1/me/oidc/{provider}`
+   *
+   * Needs a signed-in person, and works in no company.
+   *
+   * Credential: the cookie `__Host-nortfox-session`.
+   *
+   * Needs a browser session: a token is refused it with 403 `session-required`.
+   *
+   * Checks the person's password first, counted: too many attempts get 429 `too-many-attempts`, and a server that checks as many passwords as it can 503 `server-busy`, each with `Retry-After`.
+   */
+  linkOidc(
+    input: {
+      /**
+       * The OIDC provider's id, as the install's providers file names it: google, microsoft, apple, or a provider of the install's own.
+       */
+      readonly provider: string;
+    } & {
+      /**
+       * The provider's authorization code, which came back to the web app's page /me/oidc/<provider>/callback.
+       */
+      readonly code: string;
+      /**
+       * The state that came back with the code: the one in the address that startOidcLink gave.
+       */
+      readonly state: string;
+      /**
+       * The provider's issuer, when it came back with the code: a provider that names itself in its answer (RFC 9207) needs it.
+       */
+      readonly iss?: string;
+      readonly verification: Verification;
+    },
+    options: WriteOptions,
+  ): Promise<void>;
+
+  /**
+   * Unlink an OIDC account
+   *
+   * Unlinks the signed-in person's account of the provider from the NortFox ID, also of a provider that the install no longer sets up, with a verification: the password, or a BankID order for this unlink. A provider with no account linked gets 422 oidc-link-not-found. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.
+   *
+   * `DELETE /v1/me/oidc/{provider}`
+   *
+   * Needs a signed-in person, and works in no company.
+   *
+   * Credential: the cookie `__Host-nortfox-session`.
+   *
+   * Needs a browser session: a token is refused it with 403 `session-required`.
+   *
+   * Checks the person's password first, counted: too many attempts get 429 `too-many-attempts`, and a server that checks as many passwords as it can 503 `server-busy`, each with `Retry-After`.
+   */
+  unlinkOidc(
+    input: {
+      /**
+       * The OIDC provider's id, as the install's providers file names it: google, microsoft, apple, or a provider of the install's own.
+       */
+      readonly provider: string;
+    } & {
+      readonly verification: ChangeVerification;
+    },
+    options: WriteOptions,
+  ): Promise<void>;
+
+  /**
+   * Start linking an OIDC account
+   *
+   * Starts linking an account of the OIDC provider to the signed-in person's NortFox ID: the answer gives the provider's address, which the browser goes to. The provider brings the browser back to the web app's page /me/oidc/<provider>/callback with a code and the state, which linkOidc takes with the password, within 10 minutes, in this session. For Google, Microsoft and a provider whose discovery document offers it, the address asks the person to pick the account. The answer gives the address once: a repeat of the request gets 409 answer-shown-once. A provider that the install does not set up gets 422 oidc-not-configured. It needs a browser session: a token is refused it with 403 session-required.
+   *
+   * `POST /v1/me/oidc/{provider}/start`
+   *
+   * Needs a signed-in person, and works in no company.
+   *
+   * Credential: the cookie `__Host-nortfox-session`.
+   *
+   * Needs a browser session: a token is refused it with 403 `session-required`.
+   *
+   * The answer holds a secret, which no other answer gives: `/location`. A repeat with its idempotency key gets 409 `answer-shown-once`, without the secret.
+   */
+  startOidcLink(
+    input: {
+      /**
+       * The OIDC provider's id, as the install's providers file names it: google, microsoft, apple, or a provider of the install's own.
+       */
+      readonly provider: string;
+    },
+    options: WriteOptions,
+  ): Promise<OidcLinkStart>;
 
   /**
    * Change your password
@@ -1750,6 +2163,57 @@ export interface Operations {
   ): Promise<void>;
 
   /**
+   * Start a BankID verification
+   *
+   * Starts a BankID order for the signed-in person's personnummer, which approves one change of login data: operation names it, and change holds the body it will send, without its verification. It works only in a session from a BankID login: any other session gets 422 bankid-login-required, and the password is its verification. BankID approves only what gives out no other way to sign in: updateMe's name and mobile number, unlinkOidc and deleteMe. A new personal e-mail address, enrolTotp, updateTwoStep, createRecoveryCode and linkOidc get 422 password-verification-required. The answer gives the order's id once, and collectBankIdVerification follows. With no BankID provider set up for the install, it gets 422 bankid-not-configured. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.
+   *
+   * `POST /v1/me/verifications/bankid`
+   *
+   * Needs a signed-in person, and works in no company.
+   *
+   * Credential: the cookie `__Host-nortfox-session`.
+   *
+   * Needs a browser session: a token is refused it with 403 `session-required`.
+   *
+   * The answer holds a secret, which no other answer gives: `/orderId`, `/autoStartToken`, `/qrData`. A repeat with its idempotency key gets 409 `answer-shown-once`, without the secret.
+   */
+  startBankIdVerification(
+    input: {
+      /**
+       * The change of login data the order is for, by its operation's id.
+       */
+      readonly operation: "updateMe" | "enrolTotp" | "updateTwoStep" | "createRecoveryCode" | "deleteMe" | "linkOidc" | "unlinkOidc";
+      readonly change: VerifiedChangeBody;
+    },
+    options: WriteOptions,
+  ): Promise<BankIdOrder>;
+
+  /**
+   * Collect a BankID verification
+   *
+   * Gives where the signed-in person's BankID verification stands: pending, with fresh QR data and BankID's hint code; failed, with BankID's hint code in the answer of the collect that found the failure, and alone in a later collect of the failed order, since BankID gives the hint code once; or complete, once the person's own personnummer signed. A signature by another personnummer fails the order, with no hint code. An order that is unknown, used, past its 10 minutes or another person's gets 422 verification-failed. With no BankID provider set up for the install, it gets 422 bankid-not-configured. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.
+   *
+   * `POST /v1/me/verifications/bankid/{orderId}/collect`
+   *
+   * Needs a signed-in person, and works in no company.
+   *
+   * Credential: the cookie `__Host-nortfox-session`.
+   *
+   * Needs a browser session: a token is refused it with 403 `session-required`.
+   *
+   * The answer holds a secret, which no other answer gives: `/qrData`. A repeat with its idempotency key gets 409 `answer-shown-once`, without the secret.
+   */
+  collectBankIdVerification(
+    input: {
+      /**
+       * The order's id, which startBankIdVerification gave.
+       */
+      readonly orderId: string;
+    },
+    options: WriteOptions,
+  ): Promise<BankIdVerificationStatus>;
+
+  /**
    * Read an authorization request
    *
    * Gives an MCP client's authorization request, in the browser that started it: the client's name, the host of its redirect URI, the scopes it asks for, and the companies where the signed-in person is an active member. A request that is unknown, approved or denied already, past its 10 minutes, or started in another browser, whose login cookie this request does not carry, gets one answer, 422 authorization-request-invalid.
@@ -1775,7 +2239,7 @@ export interface Operations {
   /**
    * Approve an authorization request
    *
-   * Approves an MCP client's authorization request, in the browser that started it, once: the signed-in person gives the client a consent in the company that companyId names, where the person must be an active member, with the scopes given, which must be among those asked. The person's live consent for the same client and company is revoked, so its tokens are refused from the next request. The company's behandlingshistorik gets the consent and the sign-in, with the client's name as the application. The answer is the redirect back to the client with the code, which works once for 10 minutes, and is shown once. Any other company, also one that does not exist, gets 422 company-not-available, and a scope that the request does not ask for 422 scope-not-requested. A request that is unknown, approved or denied already, past its 10 minutes, or started in another browser, whose login cookie this request does not carry, gets one answer, 422 authorization-request-invalid.
+   * Approves an MCP client's authorization request, in the browser that started it, once: the signed-in person gives the client a consent in the company that companyId names, where the person must be an active member, with the scopes given, which must be among those asked. The person's live consent for the same client and company is revoked, so its tokens are refused from the next request. The company's behandlingshistorik gets the consent and the sign-in, with the client's name as the application. The answer is the redirect back to the client with the code, which works once for 10 minutes, and is shown once. Any other company, also one that does not exist, gets 422 company-not-available, and a scope that the request does not ask for 422 scope-not-requested. A session from a BankID login gets 422 bankid-session-not-allowed, and nothing changes. A request that is unknown, approved or denied already, past its 10 minutes, or started in another browser, whose login cookie this request does not carry, gets one answer, 422 authorization-request-invalid.
    *
    * `POST /v1/oauth/requests/{requestId}/approve`
    *
@@ -1849,7 +2313,7 @@ export interface Operations {
   /**
    * Read the session
    *
-   * Gives the browser's session: the person it signed in, and the company it works in once one is chosen.
+   * Gives the browser's session: the person it signed in, its sign-in method, and the company it works in once one is chosen.
    *
    * `GET /v1/session`
    *
@@ -2289,7 +2753,12 @@ export function createOperations(send: Send): Operations {
 },
     createApiToken: async (input, options) => (await send({ method: "POST", path: "/v1/api-tokens", body: true, key: true }, input, options)) as NewApiToken,
     revokeApiToken: async (input, options) => { await send({ method: "DELETE", path: "/v1/api-tokens/{tokenId}", params: ["tokenId"], key: true, answer: "none" }, input, options); },
+    startBankIdLogin: async (input, options) => (await send({ method: "POST", path: "/v1/auth/bankid", body: true }, input, options)) as BankIdOrder,
+    collectBankIdLogin: async (input, options) => (await send({ method: "POST", path: "/v1/auth/bankid/{orderId}/collect", params: ["orderId"] }, input, options)) as BankIdLoginStatus,
+    confirmBankIdLogin: async (input, options) => { await send({ method: "POST", path: "/v1/auth/bankid/{orderId}/confirm", params: ["orderId"], body: true, answer: "none" }, input, options); },
     logout: async (options) => { await send({ method: "POST", path: "/v1/auth/logout", key: true, answer: "none" }, undefined, options); },
+    completeOidcLogin: async (input, options) => (await send({ method: "GET", path: "/v1/auth/oidc/{provider}/callback", params: ["provider"], query: ["code", "state", "iss", "error"], answer: "redirect" }, input, options)) as Redirect,
+    startOidcLogin: async (input, options) => (await send({ method: "GET", path: "/v1/auth/oidc/{provider}/start", params: ["provider"], query: ["authorizationRequestId"], answer: "redirect" }, input, options)) as Redirect,
     loginWithPassword: async (input, options) => (await send({ method: "POST", path: "/v1/auth/password", body: true }, input, options)) as PasswordSignIn,
     requestPasswordReset: async (input, options) => { await send({ method: "POST", path: "/v1/auth/password/forgot", body: true, answer: "none" }, input, options); },
     resetPassword: async (input, options) => { await send({ method: "POST", path: "/v1/auth/password/reset", body: true, answer: "none" }, input, options); },
@@ -2338,12 +2807,17 @@ export function createOperations(send: Send): Operations {
     updateMyMembership: async (input, options) => (await send({ method: "PATCH", path: "/v1/me/companies/{companyId}", params: ["companyId"], body: true, key: true }, input, options)) as Membership,
     leaveCompany: async (input, options) => { await send({ method: "POST", path: "/v1/me/companies/{companyId}/leave", params: ["companyId"], key: true, answer: "none" }, input, options); },
     confirmPersonalEmail: async (input, options) => (await send({ method: "POST", path: "/v1/me/email/confirm", body: true, key: true }, input, options)) as Profile,
+    linkOidc: async (input, options) => { await send({ method: "POST", path: "/v1/me/oidc/{provider}", params: ["provider"], body: true, key: true, answer: "none" }, input, options); },
+    unlinkOidc: async (input, options) => { await send({ method: "DELETE", path: "/v1/me/oidc/{provider}", params: ["provider"], body: true, key: true, answer: "none" }, input, options); },
+    startOidcLink: async (input, options) => (await send({ method: "POST", path: "/v1/me/oidc/{provider}/start", params: ["provider"], key: true }, input, options)) as OidcLinkStart,
     changePassword: async (input, options) => { await send({ method: "POST", path: "/v1/me/password", body: true, key: true, answer: "none" }, input, options); },
     addPersonalIdentityNumber: async (input, options) => (await send({ method: "POST", path: "/v1/me/personal-identity-number", body: true, key: true }, input, options)) as Profile,
     createRecoveryCode: async (input, options) => (await send({ method: "POST", path: "/v1/me/recovery-code", body: true, key: true }, input, options)) as RecoveryCode,
     enrolTotp: async (input, options) => (await send({ method: "POST", path: "/v1/me/totp", body: true, key: true }, input, options)) as TotpEnrolment,
     confirmTotp: async (input, options) => { await send({ method: "POST", path: "/v1/me/totp/confirm", body: true, key: true, answer: "none" }, input, options); },
     updateTwoStep: async (input, options) => { await send({ method: "PUT", path: "/v1/me/two-step", body: true, key: true, answer: "none" }, input, options); },
+    startBankIdVerification: async (input, options) => (await send({ method: "POST", path: "/v1/me/verifications/bankid", body: true, key: true }, input, options)) as BankIdOrder,
+    collectBankIdVerification: async (input, options) => (await send({ method: "POST", path: "/v1/me/verifications/bankid/{orderId}/collect", params: ["orderId"], key: true }, input, options)) as BankIdVerificationStatus,
     getAuthorizationRequest: async (input, options) => (await send({ method: "GET", path: "/v1/oauth/requests/{requestId}", params: ["requestId"] }, input, options)) as AuthorizationRequest,
     approveAuthorizationRequest: async (input, options) => (await send({ method: "POST", path: "/v1/oauth/requests/{requestId}/approve", params: ["requestId"], body: true, key: true }, input, options)) as AuthorizationRedirect,
     denyAuthorizationRequest: async (input, options) => (await send({ method: "POST", path: "/v1/oauth/requests/{requestId}/deny", params: ["requestId"], key: true }, input, options)) as AuthorizationRedirect,

@@ -26,15 +26,15 @@
 // that it gave, and authorize refuses a principal whose company is anything
 // else.
 
-import type { Scope } from "@nortfox/contract";
+import type { Scope, SignInMethod } from "@nortfox/contract";
 import type { ActorKind, Channel, Via } from "../db/database.ts";
 import type { CompanyAccess } from "../modules/memberships/resolve.ts";
 
 /** The kinds of actor a credential can name. A session acts as its user (decision 2); the system user is never a request's actor. */
 export type PrincipalKind = Exclude<ActorKind, "system">;
 
-/** How a session signed in: the login methods of slice 2c. */
-export type SignInMethod = "password-email" | "password-personnummer" | "bankid" | "oidc";
+/** How a session signed in: the login methods of slice 2c, as the contract names them (SIGN_IN_METHODS) and access.sessions keeps them. */
+export type { SignInMethod };
 
 /** The second step of a password sign-in: a TOTP code, or a device the person knows inside its 90 days. */
 export type SecondStep = "totp" | "known-device";

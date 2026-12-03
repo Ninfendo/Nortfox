@@ -4,17 +4,22 @@
 // method, path, permission and whether the assistant may call it, each
 // problem code with its status, each field problem code, each scope with the
 // operations that name it, the operations that serve or need a browser
-// session, and the permissions that a member and an administrator hold by
-// being one, and the kinds of Kontoaktivitet with the facts each gives. This
-// test reads those tables and holds them to the contract, so a new
+// session, the permissions that a member and an administrator hold by being
+// one, the kinds of Kontoaktivitet with the facts each gives, and the
+// operations whose verification is the password alone, where a BankID order
+// gets 400, and the collect that alone gives a failed BankID order's hint
+// code. This test reads those places and holds them to the contract, so a new
 // operation, code, scope, permission, kind of event or fact changes
 // docs/api.md in the same change, and a stale row fails. The ledger's rules are not listed one by one
 // there: one row stands for them, and db/README.md lists every reason.
 
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import { MEMBER_PERMISSIONS, PROGRAM_ADMINISTRATOR_PERMISSIONS, SYSTEM_ADMINISTRATOR_PERMISSIONS } from "./access/permissions.ts";
-import { ACCOUNT_ACTIVITY_LENGTH, ACCOUNT_EVENT_KINDS, AccountEventDetails } from "./operations/me.ts";
+import { bodySchema, type Operation } from "./operation.ts";
+import { BankIdLoginStatus } from "./operations/auth.ts";
+import { ACCOUNT_ACTIVITY_LENGTH, ACCOUNT_EVENT_KINDS, AccountEventDetails, BankIdVerificationStatus, ChangeVerification, Verification } from "./operations/me.ts";
 import { FIELD_PROBLEM_CODES, LEDGER_RULES, PROBLEM_CODES } from "./problem.ts";
 import { REGISTRY } from "./registry.ts";
 import { SCOPES } from "./scopes.ts";
@@ -207,5 +212,83 @@ describe("docs/api.md's permissions in a company", () => {
   it("lists what every member, a system administrator and a program administrator hold by being one, in the contract's order", () => {
     const rows = table("## The companies", ["Who", "Holds"]);
     expect(rows.map((cells) => names(cells[1]))).toEqual([[...MEMBER_PERMISSIONS], [...SYSTEM_ADMINISTRATOR_PERMISSIONS], [...PROGRAM_ADMINISTRATOR_PERMISSIONS]]);
+  });
+});
+
+/** The kind of verification an operation's body takes: the password alone, or a change's verification, which takes a BankID order too; undefined for none. */
+function verificationKind(operation: Operation): "password" | "change" | undefined {
+  const shape: Readonly<Record<string, z.ZodType | undefined>> = bodySchema(operation)?.shape ?? {};
+  const field = shape["verification"];
+  const schema = field instanceof z.ZodOptional ? field.unwrap() : field;
+  return schema === Verification ? "password" : schema === ChangeVerification ? "change" : undefined;
+}
+
+/** The ids of the registry's operations whose verification is of `kind`. */
+function verifiedBy(kind: "password" | "change"): string[] {
+  return REGISTRY.filter((operation) => verificationKind(operation as Operation) === kind).map((operation) => operation.operationId);
+}
+
+describe("docs/api.md's BankID verification", () => {
+  const line = section("## The person's own login data").find((each) => each.startsWith("**A BankID verification**")) ?? "";
+
+  it("names exactly the operations whose verification is the password alone as getting 400 for a BankID order", () => {
+    const sentence = /((?:`[A-Za-z]+`(?:, | and ))*`[A-Za-z]+`) take the password alone, so a body that gives a BankID order gets 400 `invalid-request`/.exec(line);
+    expect(sentence, "docs/api.md's BankID verification does not say which operations take the password alone.").not.toBeNull();
+    expect(new Set(names(sentence?.[1]))).toEqual(new Set(verifiedBy("password")));
+  });
+
+  // startBankIdVerification refuses such a change at /operation or /change, and only a change whose verification takes an order gets it at /verification.
+  it("gives password-verification-required to an operation of the password alone only from startBankIdVerification, and at /verification only to one that takes an order", () => {
+    const row = table("### Codes", ["Status", "Code", "When"]).find((cells) => onlyName(cells[1]) === "password-verification-required");
+    const sentences = (row?.[2] ?? "").split(/\.\s+/);
+    const passwordOnly = verifiedBy("password");
+    const operations = new Set(REGISTRY.map((operation) => operation.operationId));
+    for (const name of passwordOnly) {
+      expect(sentences.filter((sentence) => names(sentence).includes(name)).length, `The row of password-verification-required does not name ${name}.`).toBeGreaterThan(0);
+    }
+    for (const sentence of sentences) {
+      const named = names(sentence);
+      if (named.some((name) => passwordOnly.includes(name))) {
+        expect(named, sentence).toContain("startBankIdVerification");
+        expect(named, sentence).not.toContain("/verification");
+      }
+      if (named.includes("/verification")) {
+        expect(named, sentence).not.toContain("startBankIdVerification");
+        for (const name of named.filter((each) => operations.has(each))) {
+          expect(verifiedBy("change"), `${name} answers a BankID order with 400, never at /verification.`).toContain(name);
+        }
+      }
+    }
+  });
+});
+
+// BankID gives the hint code of a failed order once, in the collect that
+// finds the failure, and the server keeps none: a later collect of the failed
+// order answers failed alone, and so does a verification that another
+// personnummer signed. The collects' descriptions, the hint code's field and
+// docs/api.md say so, and promise the hint code with no later collect.
+describe("the hint code of a failed BankID order", () => {
+  const FOUND = "in the answer of the collect that found the failure";
+  /** The description of a status's hint code. */
+  const hintOf = (schema: typeof BankIdLoginStatus | typeof BankIdVerificationStatus): string => String(schema.shape.hintCode.description);
+
+  it("is given only with the collect that finds the failure, in the collects' descriptions and the hint code's field", () => {
+    for (const operationId of ["collectBankIdLogin", "collectBankIdVerification"]) {
+      const description = REGISTRY.find((operation) => operation.operationId === operationId)?.description ?? "";
+      expect(description, operationId).not.toContain("failed, with the hint code;");
+      expect(description, operationId).toContain(FOUND);
+    }
+    for (const schema of [BankIdLoginStatus, BankIdVerificationStatus]) {
+      expect(hintOf(schema)).toContain("A later collect of a failed order gives none.");
+    }
+  });
+
+  it("is given only with the collect that finds the failure, in docs/api.md", () => {
+    const login = LINES.find((line) => line.startsWith("2. `collectBankIdLogin` takes the order id")) ?? "";
+    const verification = section("## The person's own login data").find((each) => each.startsWith("**A BankID verification**")) ?? "";
+    for (const line of [login, verification]) {
+      expect(line).not.toContain("`failed`, with the hint code;");
+      expect(line).toContain(FOUND);
+    }
   });
 });

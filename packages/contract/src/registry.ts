@@ -1,19 +1,37 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { completeSetup, loginWithPassword, logout, requestPasswordReset, resetPassword, useRecoveryCode, verifyTotp } from "./operations/auth.ts";
+import {
+  collectBankIdLogin,
+  completeOidcLogin,
+  completeSetup,
+  confirmBankIdLogin,
+  loginWithPassword,
+  logout,
+  requestPasswordReset,
+  resetPassword,
+  startBankIdLogin,
+  startOidcLogin,
+  useRecoveryCode,
+  verifyTotp,
+} from "./operations/auth.ts";
 import { createCompany, getCompany, leaveCompany, listCompanies, listRecentCompanies, updateCompany, updateMyMembership } from "./operations/companies.ts";
 import { listConsents, revokeConsent } from "./operations/consents.ts";
 import { acceptInvitation, getInvitation } from "./operations/invitations.ts";
 import {
   addPersonalIdentityNumber,
   changePassword,
+  collectBankIdVerification,
   confirmPersonalEmail,
   confirmTotp,
   createRecoveryCode,
   deleteMe,
   enrolTotp,
   getMe,
+  linkOidc,
   listMyActivity,
+  startBankIdVerification,
+  startOidcLink,
+  unlinkOidc,
   updateMe,
   updateTwoStep,
 } from "./operations/me.ts";
@@ -91,4 +109,14 @@ export const REGISTRY = [
   resetPassword,
   listMyActivity,
   deleteMe,
+  startBankIdVerification,
+  collectBankIdVerification,
+  startBankIdLogin,
+  collectBankIdLogin,
+  confirmBankIdLogin,
+  startOidcLogin,
+  completeOidcLogin,
+  startOidcLink,
+  linkOidc,
+  unlinkOidc,
 ] as const;

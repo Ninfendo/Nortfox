@@ -18,15 +18,18 @@
 // none, on its own idle time, also when the session chooses the other
 // company while the change runs. A member's lower idle time leaves another
 // member's session in the same company on that member's own idle time.
-// Every request of a burst after the idle time is refused. After logout the
-// cookie is refused: that half is in sessions.db.test.ts. The server's clock
-// is moved forwards.
+// Every request of a burst after the idle time is refused. A session from a
+// BankID login ends after the lower of the membership's idle time and 120
+// minutes, BankID's own limit (M15, the owner's choice E of 2026-12-01).
+// After logout the cookie is refused: that half is in sessions.db.test.ts.
+// The server's clock is moved forwards.
 
 import { setTimeout as delay } from "node:timers/promises";
 import type { Client, QueryResult, QueryResultRow } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appPool, appPoolHolding, gate, untilAtGate, type AppPool, type Gate, type ProblemBody } from "../../../test/api.ts";
 import { CHECK_VIOLATION, begin, expectError, freshDatabase, type TestDatabase } from "../../../test/database.ts";
+import { bankIdSignIn, freeNumber, turnOnBankId } from "../../../test/bankid.ts";
 import { aCompany, addMembership, asMember, type Company } from "../../../test/memberships.ts";
 import {
   MINUTE,
@@ -185,6 +188,56 @@ describe("idle logout", () => {
     expect(await endOf(session)).toEqual({ ended_at: server.clock.now(), end_reason: "idle" });
     // It stays ended.
     expect((await getAs(server, session, "/v1/session")).status).toBe(401);
+  });
+
+  describe("a session from a BankID login", () => {
+    /** A new person with a free personnummer and BankID on, signed in with BankID, whose session works in the company with `idle` minutes, or in none. */
+    async function bankIdSession(idle: number | undefined): Promise<string> {
+      const personalIdentityNumber = await freeNumber(owner);
+      const person = await addSignInIdentity(owner, { personalIdentityNumber });
+      await turnOnBankId(owner, person.id);
+      const session = await bankIdSignIn(server, server.bankId, { ...person, personalIdentityNumber });
+      if (idle !== undefined) {
+        await addMembership(app, owner, company, { user: person.id, idle });
+        expect((await chooseCompany(server, session, company.id)).status).toBe(200);
+      }
+      return session;
+    }
+
+    it("ends after the lower of the membership's idle time and 120 minutes: under 480 it lives at 119 idle minutes, and ends at 120 with the reason idle", async () => {
+      const session = await bankIdSession(480);
+      server.clock.advance(119 * MINUTE);
+      expect((await getAs(server, session, "/v1/company")).status).toBe(200);
+      server.clock.advance(119 * MINUTE);
+      expect((await getAs(server, session, "/v1/company")).status).toBe(200);
+      server.clock.advance(120 * MINUTE);
+      expect((await getAs(server, session, "/v1/company")).status).toBe(401);
+      expect(await endOf(session)).toEqual({ ended_at: server.clock.now(), end_reason: "idle" });
+    });
+
+    it("ends at 60 idle minutes under a membership of 60", async () => {
+      const session = await bankIdSession(60);
+      server.clock.advance(59 * MINUTE);
+      expect((await getAs(server, session, "/v1/company")).status).toBe(200);
+      server.clock.advance(60 * MINUTE);
+      expect((await getAs(server, session, "/v1/company")).status).toBe(401);
+      expect((await endOf(session))?.end_reason).toBe("idle");
+    });
+
+    it("ends at 120 idle minutes with no company", async () => {
+      const session = await bankIdSession(undefined);
+      server.clock.advance(119 * MINUTE);
+      expect((await getAs(server, session, "/v1/session")).status).toBe(200);
+      server.clock.advance(120 * MINUTE);
+      expect((await getAs(server, session, "/v1/session")).status).toBe(401);
+      expect((await endOf(session))?.end_reason).toBe("idle");
+    });
+
+    it("leaves a session from a password sign-in under 480 alive at 121 idle minutes", async () => {
+      const { session } = await memberInCompany(480);
+      server.clock.advance(121 * MINUTE);
+      expect((await getAs(server, session, "/v1/company")).status).toBe(200);
+    });
   });
 
   it("uses the membership's own idle time: 8 hours outlast the 2 hours of a session in no company", async () => {

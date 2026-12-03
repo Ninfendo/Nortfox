@@ -81,7 +81,23 @@ export type {
   Shape,
   SuccessStatus,
 } from "./operation.ts";
-export { PasswordSignIn, SetupResult, completeSetup, loginWithPassword, logout, requestPasswordReset, resetPassword, useRecoveryCode, verifyTotp } from "./operations/auth.ts";
+export {
+  BankIdLoginStatus,
+  PasswordSignIn,
+  SetupResult,
+  collectBankIdLogin,
+  completeOidcLogin,
+  completeSetup,
+  confirmBankIdLogin,
+  loginWithPassword,
+  logout,
+  requestPasswordReset,
+  resetPassword,
+  startBankIdLogin,
+  startOidcLogin,
+  useRecoveryCode,
+  verifyTotp,
+} from "./operations/auth.ts";
 export { Invitation, InvitationAcceptance, acceptInvitation, getInvitation } from "./operations/invitations.ts";
 export {
   Company,
@@ -113,28 +129,42 @@ export {
   AccountActivity,
   AccountEvent,
   AccountEventDetails,
+  BankIdOrder,
+  BankIdVerificationStatus,
+  ChangeVerification,
   EmailChange,
   LANGUAGES,
   Me,
+  OIDC_KINDS,
+  OIDC_PROVIDER_ID,
+  OidcLink,
+  OidcLinkStart,
   Profile,
   RecoveryCode,
   TWO_STEP_CHOICES,
   TotpEnrolment,
   User,
+  VERIFIED_CHANGES,
+  VERIFIED_CHANGE_BODIES,
   Verification,
   addPersonalIdentityNumber,
   changePassword,
+  collectBankIdVerification,
   confirmPersonalEmail,
   confirmTotp,
   createRecoveryCode,
   deleteMe,
   enrolTotp,
   getMe,
+  linkOidc,
   listMyActivity,
+  startBankIdVerification,
+  startOidcLink,
+  unlinkOidc,
   updateMe,
   updateTwoStep,
 } from "./operations/me.ts";
-export type { AccountEventKind } from "./operations/me.ts";
+export type { AccountEventKind, OidcKind, VerifiedChange } from "./operations/me.ts";
 export {
   PermissionCatalogue,
   PermissionEntry,
@@ -161,7 +191,8 @@ export {
   updateUser,
   updateUserRights,
 } from "./operations/users.ts";
-export { Session, getSession, selectCompany } from "./operations/session.ts";
+export { SIGN_IN_METHODS, Session, getSession, selectCompany } from "./operations/session.ts";
+export type { SignInMethod } from "./operations/session.ts";
 export { Health, getHealth } from "./operations/status.ts";
 export { ApiToken, NewApiToken, ScopeKey, createApiToken, listApiTokens, revokeApiToken } from "./operations/tokens.ts";
 export { AuthorizationRedirect, AuthorizationRequest, approveAuthorizationRequest, denyAuthorizationRequest, getAuthorizationRequest } from "./operations/oauth.ts";

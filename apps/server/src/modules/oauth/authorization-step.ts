@@ -20,7 +20,9 @@
 //   function. Reading uses nothing.
 // - approveAuthorizationRequest, in one transaction as the person, in the
 //   company that companyId names, which the runner entered from the one
-//   membership function (any other company is refused before this runs):
+//   membership function (any other company is refused before this runs). A
+//   session from a BankID login gets 422 bankid-session-not-allowed before
+//   anything, and the request stays unused (the owner's choice G):
 //   1. the membership is held until the commit (holdActive), so a
 //      deactivation, a removal, a leave or a disconnect that committed first
 //      gives no consent, and one that comes later waits for it. It is held
@@ -53,9 +55,10 @@ import { sessionOf } from "../../api/context.ts";
 import { companyNotAvailable, handlePerson, inputMembership, ok, refused, type RuleRefusal } from "../../api/operation.ts";
 import { newToken, tokenHash } from "../../auth/tokens.ts";
 import type { Queryable } from "../../db/database.ts";
-import { addEntry, signInEntryDetails } from "../audit/entries.ts";
+import { addEntry, givesPersonalIdentityNumber, signInEntryDetails } from "../audit/entries.ts";
 import { holdActive } from "../memberships/membership.ts";
 import { activeMemberships } from "../memberships/resolve.ts";
+import { BANKID_SESSION_NOT_ALLOWED, fromBankIdLogin } from "../auth/sign-in.ts";
 import { readMe } from "../users/identity.ts";
 import { LIFETIMES, withParams } from "./protocol.ts";
 
@@ -119,6 +122,10 @@ export const getAuthorizationRequestHandler = handlePerson(getAuthorizationReque
 });
 
 export const approveAuthorizationRequestHandler = handlePerson(approveAuthorizationRequest, async ({ context, tx, company, request, now, services }, { params, body }) => {
+  // Before the request is used: a session from a BankID login leaves it unused, for a sign-in with the password in the same browser.
+  if (fromBankIdLogin(context.credential)) {
+    return refused(BANKID_SESSION_NOT_ALLOWED);
+  }
   const membership = inputMembership(company);
   const at = now();
   if ((await holdActive(tx, membership.membershipId, membership.personId)) === undefined) {
@@ -159,7 +166,7 @@ export const approveAuthorizationRequestHandler = handlePerson(approveAuthorizat
     throw new Error(`The code of the authorization request ${found.request_id} was not issued.`);
   }
   const session = sessionOf(approveAuthorizationRequest.operationId, context.credential);
-  const personalIdentityNumber = session.method === "password-personnummer" ? (await readMe(tx, context.personId)).personalIdentityNumber : undefined;
+  const personalIdentityNumber = givesPersonalIdentityNumber(session.method) ? (await readMe(tx, context.personId)).personalIdentityNumber : undefined;
   await addEntry(tx, {
     program: "users",
     heading: "sign-in",

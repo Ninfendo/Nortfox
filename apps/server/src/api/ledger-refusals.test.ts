@@ -65,7 +65,7 @@ describe("the ledger's refusals", () => {
   it("are every ledger code that PROBLEM_CODES lists, and no other", () => {
     const listed = Object.entries(PROBLEM_CODES)
       // The surface's own 422, the sign-in's refusals, the company choice's, the user administration's, the invitations', the unique keys', the API tokens',
-      // the MCP login's step's, the consents', the person's own login data's, a reset link's and a recovery code's are no rule of the ledger.
+      // the MCP login's step's, the consents', the person's own login data's, a reset link's, a recovery code's, BankID's and OIDC's are no rule of the ledger.
       .filter(
         ([code, status]) =>
           status === 422 &&
@@ -99,6 +99,17 @@ describe("the ledger's refusals", () => {
             "personal-identity-number-set",
             "reset-link-invalid",
             "recovery-failed",
+            "bankid-not-configured",
+            "bankid-unknown-person",
+            "bankid-login-required",
+            "password-verification-required",
+            "bankid-session-not-allowed",
+            "oidc-not-configured",
+            "oidc-account-not-linked",
+            "oidc-link-failed",
+            "oidc-account-taken",
+            "oidc-provider-linked",
+            "oidc-link-not-found",
           ].includes(code),
       )
       .map(([code]) => code)
@@ -194,7 +205,7 @@ describe("the ledger's refusals", () => {
         expect(PROBLEM_CODES[rule?.code as keyof typeof PROBLEM_CODES], constraint).toBe(422);
         expect(JSON.stringify(rule)).not.toContain("karin.lund@example.com");
       }
-      expect([...UNIQUE_REFUSALS.keys()].sort()).toEqual(["identities_email_key", "identities_personal_identity_number_key", "memberships_one_live"]);
+      expect([...UNIQUE_REFUSALS.keys()].sort()).toEqual(["identities_email_key", "identities_personal_identity_number_key", "memberships_one_live", "oidc_links_account_key", "oidc_links_one_per_provider"]);
     });
 
     it("is a fault on any other key, or with no constraint's name", () => {

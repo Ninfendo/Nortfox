@@ -12,7 +12,11 @@
 // and the row the secret belongs to, such as the identity's id and the
 // secret row's id. So a sealed secret opens only with the same key, for the
 // same use, in the same row: one copied to another row, or opened with
-// another key, gives nothing.
+// another key, gives nothing. A new secret is always sealed under the
+// install secret's own key. After a change of install secret, a secret
+// sealed under an old key opens with that key's file, which the install
+// secret carries by the key id in the header, until the rekey command has
+// moved it to the current key (rekey.ts).
 
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import type { InstallKey, SealPurpose } from "./install-key.ts";
@@ -46,19 +50,22 @@ export function seal(key: InstallKey, purpose: SealPurpose, plaintext: Uint8Arra
 
 /**
  * The secret that `sealed` holds, or undefined when it does not open: not
- * this format, another key id, another key, another use or row, or a byte
- * changed.
+ * this format, a key id that the install secret carries no key for, another
+ * key, another use or row, or a byte changed. It opens with the key of the
+ * key id in its header: the install secret's own, or an old key's that the
+ * install secret carries after a change (install-key.ts).
  */
 export function open(key: InstallKey, purpose: SealPurpose, sealed: Uint8Array, context: readonly string[]): Buffer | undefined {
   const bytes = Buffer.from(sealed);
-  if (bytes.length < sealedLength(0) || bytes[0] !== SEALED_FORMAT_VERSION || bytes[1] !== key.keyId) {
+  const opener = bytes.length < sealedLength(0) || bytes[0] !== SEALED_FORMAT_VERSION ? undefined : key.keyOf(bytes.readUInt8(1));
+  if (opener === undefined) {
     return undefined;
   }
   const header = bytes.subarray(0, HEADER_BYTES);
   const nonce = bytes.subarray(HEADER_BYTES, HEADER_BYTES + NONCE_BYTES);
   const ciphertext = bytes.subarray(HEADER_BYTES + NONCE_BYTES, bytes.length - TAG_BYTES);
   const tag = bytes.subarray(bytes.length - TAG_BYTES);
-  const decipher = createDecipheriv(CIPHER, key.key(purpose), nonce, { authTagLength: TAG_BYTES });
+  const decipher = createDecipheriv(CIPHER, opener.key(purpose), nonce, { authTagLength: TAG_BYTES });
   decipher.setAAD(associatedData(header, purpose, context));
   decipher.setAuthTag(tag);
   try {

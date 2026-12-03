@@ -14,7 +14,9 @@
 //   removal, a leave or a disconnect that committed first makes no token,
 //   and one that comes later waits, and then finds the token. The answer
 //   holds the token, which the runner never keeps with the write's key: a
-//   repeat with the key gets answer-shown-once.
+//   repeat with the key gets answer-shown-once. A session from a BankID
+//   login makes none: 422 bankid-session-not-allowed, and nothing is written
+//   (the owner's choice G of 2026-12-01).
 // - listApiTokens: the company's live tokens, by when they were made: the
 //   actor's own, or every one with tokens:all, which a system administrator
 //   holds.
@@ -27,6 +29,7 @@ import { SCOPES, createApiToken, listApiTokens, revokeApiToken, type ApiToken } 
 import type { CompanyContext } from "../../api/context.ts";
 import { credentialEnded, handleData, handleList, ok, refused } from "../../api/operation.ts";
 import { newToken, tokenHash } from "../../auth/tokens.ts";
+import { BANKID_SESSION_NOT_ALLOWED, fromBankIdLogin } from "../auth/sign-in.ts";
 import { holdActive } from "../memberships/membership.ts";
 
 /** A token as the app reads it: never its hash. */
@@ -52,6 +55,9 @@ function ownerOf(context: CompanyContext): string | null {
 }
 
 export const createApiTokenHandler = handleData(createApiToken, async ({ context, tx }, { body }) => {
+  if (fromBankIdLogin(context.credential)) {
+    return refused(BANKID_SESSION_NOT_ALLOWED);
+  }
   const { company } = context;
   // The membership stays the person's active one until the commit, or the session that chose it has ended.
   if ((await holdActive(tx, company.membershipId, context.personId)) === undefined) {

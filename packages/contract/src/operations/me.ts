@@ -6,13 +6,14 @@
 // data, and only in a browser session: a token is refused each change with
 // 403 session-required, so a token with a password never replaces a factor
 // and a TOTP secret never reaches an MCP client. Each change needs a
-// verification given for it, the person's password sent with the change
-// (plan 2.18); a change of the language alone needs none. A new personal
-// e-mail address takes effect only with the code that is sent to it. An
-// identity without a personnummer makes a recovery code, Återställning,
-// with which the person changes the e-mail address or the mobile number
-// while signed out (useRecoveryCode, in auth.ts). The BankID kind of
-// verification comes with BankID (slice 2c, part 7).
+// verification given for it (plan 2.18): the person's password sent with the
+// change, or, for a change that BankID may approve and in a session from a
+// BankID login, a BankID order that startBankIdVerification started for
+// exactly that change; a change of the language alone needs none. A new
+// personal e-mail address takes effect only with the code that is sent to
+// it. An identity without a personnummer makes a recovery code,
+// Återställning, with which the person changes the e-mail address or the
+// mobile number while signed out (useRecoveryCode, in auth.ts).
 
 import { z } from "zod";
 import { invitedAddress } from "../address.ts";
@@ -119,6 +120,52 @@ export const User = z
 
 export type User = z.infer<typeof User>;
 
+export const EmailChange = z
+  .strictObject({
+    email: personal(z.string().meta({ description: "The new personal e-mail address, which the code was sent to." })),
+    expiresAt: z.iso.datetime().meta({ description: "When the code stops working: 20 minutes after it was sent." }),
+  })
+  .meta({
+    id: "EmailChange",
+    description: "A new personal e-mail address that waits for its code: it takes the place of the person's address only once confirmPersonalEmail takes the code.",
+  });
+
+export type EmailChange = z.infer<typeof EmailChange>;
+
+/** The kinds of OIDC provider: the presets google, microsoft and apple, and oidc for a provider of the install's own (plan 2.17). */
+export const OIDC_KINDS = ["google", "microsoft", "apple", "oidc"] as const;
+
+export type OidcKind = (typeof OIDC_KINDS)[number];
+
+/** An OIDC provider's id, as the install's providers file names it: google, microsoft and apple are the presets. */
+export const OIDC_PROVIDER_ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+/** An OIDC provider's id in a path. */
+export function oidcProvider(): z.ZodString {
+  return z.string().max(64).regex(OIDC_PROVIDER_ID).meta({
+    description: "The OIDC provider's id, as the install's providers file names it: google, microsoft, apple, or a provider of the install's own.",
+  });
+}
+
+export const OidcLink = z
+  .strictObject({
+    provider: z.string().meta({ description: "The provider's id, as the install's providers file names it." }),
+    name: z.string().meta({ description: "The provider's name, such as Google. A provider that the install's providers file no longer names has its id as its name." }),
+    kind: z.enum(OIDC_KINDS).meta({
+      description: "The kind of provider: google, microsoft or apple for a preset, and oidc for a provider of the install's own, or one that the providers file no longer names.",
+    }),
+    accountLabel: personal(
+      z.string().meta({
+        description:
+          "The linked account as the person knows it, when the link was made: the e-mail address, or else the preferred_username, of the ID token, or else of the provider's UserInfo; or else the subject. It never finds an account.",
+      }),
+    ),
+    linkedAt: z.iso.datetime().meta({ description: "When the account was linked." }),
+  })
+  .meta({ id: "OidcLink", description: "An account of an OIDC provider that is linked to the person's NortFox ID: the person signs in with it." });
+
+export type OidcLink = z.infer<typeof OidcLink>;
+
 export const Me = z
   .strictObject({
     user: User,
@@ -130,6 +177,11 @@ export const Me = z
     ).optional(),
     mobile: personal(z.string().meta({ description: "The person's mobile number. Absent when none is set, and always through a token." })).optional(),
     twoStep: TwoStep,
+    // A new personal e-mail address that waits for its code, while one does: absent when none waits, and always through a token.
+    emailChange: EmailChange.optional(),
+    oidcLinks: z.array(OidcLink).optional().meta({
+      description: "The accounts of OIDC providers linked to the person's NortFox ID, by provider: an empty list when none is. Absent through a token.",
+    }),
     // The company the request works in, and the person's membership there: absent when it works in none.
     company: Company.optional(),
     membership: Membership.optional(),
@@ -153,8 +205,10 @@ export const getMe = defineOperation({
   summary: "Read yourself",
   description:
     "Gives the signed-in person: their name, e-mail address and language, their personnummer and mobile number when set, and their two-step choice. " +
+    "In a browser session it gives the new personal e-mail address that waits for its code too, while one does, and the accounts of OIDC providers linked to the NortFox ID. " +
     "When the request works in a company, it gives that company too, with the person's membership there, its roles, program grants and programs administered, and the permissions the request holds there. " +
-    "Through a token it gives no personnummer and no mobile number, even when they are set, and the permissions are its person's in the token's company now.",
+    "Through a token it gives no personnummer and no mobile number, even when they are set, and the permissions are its person's in the token's company now. " +
+    "Nor does it give a token the e-mail change or the linked accounts.",
   output: Me,
   permission: "signed-in",
   scope: "profile",
@@ -177,36 +231,62 @@ export const TotpEnrolment = z
 
 export type TotpEnrolment = z.infer<typeof TotpEnrolment>;
 
-/**
- * The verification of a change of login data (plan 2.18): the person's
- * password, sent with the change. It works for that one change. Part 7 adds
- * the BankID kind.
- */
-export const Verification = z
-  .strictObject({
+/** What a wrong password of a verification costs: the same in both kinds of verification. */
+const PASSWORD_COUNTS =
+  "A wrong one gets 422 verification-failed, and counts against the person: after 5 wrong ones in an hour each next one waits, and 100 stop them until the hour has passed. " +
+  "It counts in the identity's cap of 100 failed sign-ins in an hour too, and while that cap holds a verification gets 429.";
+
+/** The person's current password, as a verification gives it. */
+function currentPassword(): z.ZodObject<{ password: z.ZodString }, z.core.$strict> {
+  return z.strictObject({
     password: z.string().min(1).meta({ description: "The person's current password." }),
-  })
-  .meta({
-    id: "Verification",
-    description:
-      "The verification of a change of login data: the person's current password, sent with the change, which it works for alone. " +
-      "A wrong one gets 422 verification-failed, and counts against the person: after 5 wrong ones in an hour each next one waits, and 100 stop them until the hour has passed. " +
-      "It counts in the identity's cap of 100 failed sign-ins in an hour too, and while that cap holds a verification gets 429.",
   });
+}
+
+/**
+ * The verification of a change of login data that only the password
+ * approves (plan 2.18; the owner's choice F of 2026-12-01): one that gives
+ * out another way to sign in, such as a new TOTP secret. It works for that
+ * one change.
+ */
+export const Verification = currentPassword().meta({
+  id: "Verification",
+  description: `The verification of a change of login data that only the password approves: the person's current password, sent with the change, which it works for alone. ${PASSWORD_COUNTS}`,
+});
 
 export type Verification = z.infer<typeof Verification>;
 
-export const EmailChange = z
-  .strictObject({
-    email: personal(z.string().meta({ description: "The new personal e-mail address, which the code was sent to." })),
-    expiresAt: z.iso.datetime().meta({ description: "When the code stops working: 20 minutes after it was sent." }),
-  })
+/** NortFox's id of a BankID order: nfb_ and 43 characters of base64url. */
+const BANKID_ORDER_ID = /^nfb_[A-Za-z0-9_-]{43}$/;
+
+/**
+ * The verification of a change that BankID may approve too (plan 2.18; the
+ * owner's choices D and F of 2026-12-01): the password, or, in a session from
+ * a BankID login, a BankID order of the person's that startBankIdVerification
+ * started for exactly this change and collectBankIdVerification collected as
+ * complete. A refused order counts as a wrong code does, never in the cap of
+ * the sign-in.
+ */
+export const ChangeVerification = z
+  .union([
+    currentPassword(),
+    z.strictObject({
+      bankIdOrderId: z.string().regex(BANKID_ORDER_ID).meta({
+        description:
+          "The id of a BankID order of the person's that startBankIdVerification started for exactly this change, and collectBankIdVerification collected as complete, in a session from a BankID login. It works once, for 10 minutes.",
+      }),
+    }),
+  ])
   .meta({
-    id: "EmailChange",
-    description: "A new personal e-mail address that waits for its code: it takes the place of the person's address only once confirmPersonalEmail takes the code.",
+    id: "ChangeVerification",
+    description:
+      "The verification of a change of login data that BankID may approve too: the person's current password, or, in a session from a BankID login, a BankID order started for exactly this change. " +
+      `It works for that change alone. ${PASSWORD_COUNTS} ` +
+      "An order that is pending, failed, for another change, used, past its end or another person's gets 422 verification-failed, and counts as a wrong code does, never in the cap of the sign-in. " +
+      "In a session from another sign-in, an order gets 422 bankid-login-required.",
   });
 
-export type EmailChange = z.infer<typeof EmailChange>;
+export type ChangeVerification = z.infer<typeof ChangeVerification>;
 
 export const Profile = z
   .strictObject({
@@ -231,6 +311,15 @@ const BROWSER_SESSION = "It needs a browser session, so this tool refuses a call
 /** What /v1 says of a token's call of an operation that changes login data. */
 const SESSION_ONLY = "It changes login data, so it needs a browser session: a token is refused it with 403 session-required.";
 
+/** updateMe's body: the fields it changes, and the verification. */
+const UpdateMeBody = z.strictObject({
+  name: z.string().min(1).max(200).check(noNul(), wellFormed(), singleLine()).optional().meta({ description: "The person's name, on one line." }),
+  email: newPersonalAddress().optional(),
+  mobile: mobileNumber().nullable().optional().meta({ description: "The person's mobile number, or null for none." }),
+  language: z.enum(LANGUAGES).optional().meta({ description: "Språk: sv (Svenska) or en (English). It applies in every company, and needs no verification." }),
+  verification: ChangeVerification.optional(),
+});
+
 /** Ändra uppgifter: the person's own name, personal e-mail address, mobile number and language. */
 export const updateMe = defineOperation({
   id: "updateMe",
@@ -240,18 +329,13 @@ export const updateMe = defineOperation({
   summary: "Change your NortFox ID",
   description:
     "Changes the signed-in person's own name, personal e-mail address, mobile number and language (Språk). A field left out stays as it is, and null takes the mobile number away. " +
-    "Every field but the language needs a verification, the person's password, in verification: without one the change gets 422 verification-required, and nothing changes. " +
+    "Every field but the language needs a verification, in verification: without one the change gets 422 verification-required, and nothing changes. " +
+    "The password approves every change, and a BankID order the name and the mobile number; a new personal e-mail address needs the password, and an order for it gets 422 password-verification-required. " +
     "The language alone needs none, and holds at once. " +
     "A new personal e-mail address takes effect only with the code that is sent to it, which confirmPersonalEmail takes within 20 minutes; until then the answer gives it in emailChange. " +
     "Whether another identity has the address is told only then. With no mail set up for the install, a call with email gets 422 mail-not-configured, also with the person's own address, and nothing changes. " +
     SESSION_ONLY,
-  body: z.strictObject({
-    name: z.string().min(1).max(200).check(noNul(), wellFormed(), singleLine()).optional().meta({ description: "The person's name, on one line." }),
-    email: newPersonalAddress().optional(),
-    mobile: mobileNumber().nullable().optional().meta({ description: "The person's mobile number, or null for none." }),
-    language: z.enum(LANGUAGES).optional().meta({ description: "Språk: sv (Svenska) or en (English). It applies in every company, and needs no verification." }),
-    verification: Verification.optional(),
-  }),
+  body: UpdateMeBody,
   output: Profile,
   permission: "signed-in",
   session: "only",
@@ -334,6 +418,9 @@ export const changePassword = defineOperation({
   writes: true,
 });
 
+/** enrolTotp's body: the verification alone. */
+const EnrolTotpBody = z.strictObject({ verification: Verification });
+
 /** Makes a new TOTP secret, which waits for confirmTotp (issue 12, The login identity 4 and 9). */
 export const enrolTotp = defineOperation({
   id: "enrolTotp",
@@ -345,7 +432,7 @@ export const enrolTotp = defineOperation({
     "Makes a new TOTP secret for the signed-in person, and gives it as an otpauth URI, once: no answer gives it again, and a repeat of the request gets 409 answer-shown-once. " +
     "It needs a verification. The new secret waits for confirmTotp, and the old one stays the person's until then. A new enrolment takes the place of one that waits. " +
     SESSION_ONLY,
-  body: z.strictObject({ verification: Verification }),
+  body: EnrolTotpBody,
   output: TotpEnrolment,
   status: 201,
   permission: "signed-in",
@@ -379,6 +466,9 @@ export const confirmTotp = defineOperation({
   writes: true,
 });
 
+/** updateTwoStep's body: the new choice, and the verification. */
+const UpdateTwoStepBody = z.strictObject({ twoStep: TwoStep, verification: Verification });
+
 /** Changes how often a password sign-in asks for a TOTP code (open point 15). */
 export const updateTwoStep = defineOperation({
   id: "updateTwoStep",
@@ -390,7 +480,7 @@ export const updateTwoStep = defineOperation({
     "Changes how often a password sign-in of the signed-in person asks for a TOTP code: new_device_90_days, on each new device and every 90 days on a known one, or every_login. " +
     "It needs a verification. The change ends every other session of the person, and keeps the one that made it. " +
     SESSION_ONLY,
-  body: z.strictObject({ twoStep: TwoStep, verification: Verification }),
+  body: UpdateTwoStepBody,
   output: NoBody,
   status: 204,
   permission: "signed-in",
@@ -418,7 +508,7 @@ export type RecoveryCode = z.infer<typeof RecoveryCode>;
 /**
  * The kinds of event in Kontoaktivitet, the person's own events across
  * companies (issue 12, The login identity 11; plan 2.10). The list is
- * NortFox's own: no help page names the events. Part 7 adds the OIDC links.
+ * NortFox's own: no help page names the events.
  */
 export const ACCOUNT_EVENT_KINDS = [
   "sign-in",
@@ -435,6 +525,8 @@ export const ACCOUNT_EVENT_KINDS = [
   "recovery-code-made",
   "recovery-code-used",
   "password-reset",
+  "oidc-linked",
+  "oidc-unlinked",
   "api-token-created",
   "api-token-revoked",
   "consent-given",
@@ -450,7 +542,7 @@ export type AccountEventKind = (typeof ACCOUNT_EVENT_KINDS)[number];
 /** The facts of an event of Kontoaktivitet, each where its kind has it (docs/api.md, Kontoaktivitet). */
 export const AccountEventDetails = z
   .strictObject({
-    method: z.string().optional().meta({ description: "A sign-in's method, such as password-email or password-personnummer." }),
+    method: z.string().optional().meta({ description: "A sign-in's method: password-email, password-personnummer, bankid or oidc." }),
     secondStep: z.string().optional().meta({ description: "A sign-in's second step, when it got that far: totp or known-device." }),
     application: z
       .enum(["web", "mcp-client"])
@@ -469,6 +561,10 @@ export const AccountEventDetails = z
     consentId: z.uuid().optional().meta({ description: "The consent's id." }),
     scopes: z.array(z.string()).optional().meta({ description: "The scopes of the API token or the consent." }),
     token: z.enum(["access", "refresh"]).optional().meta({ description: "The kind of MCP token that its client revoked." }),
+    provider: z.string().optional().meta({ description: "The OIDC provider of an account linked or unlinked, or of a sign-in with it, by its id." }),
+    accountLabel: personal(
+      z.string().meta({ description: "The label of the OIDC account linked or unlinked, or signed in with: its e-mail address or its username, as the link keeps it." }),
+    ).optional(),
   })
   .meta({ id: "AccountEventDetails", description: "The facts of an event of Kontoaktivitet: each kind has those that tell of it." });
 
@@ -504,13 +600,19 @@ export const listMyActivity = defineOperation({
   summary: "Read your Kontoaktivitet",
   description:
     "Gives the signed-in person's Kontoaktivitet: their own events across companies, the 100 latest, the newest first, such as each sign-in and failed sign-in, " +
-    "each change of their login data, each API token made or revoked, each consent given or revoked, and each company made or left. " +
+    "each change of their login data, each OIDC account linked or unlinked, each API token made or revoked, each consent given or revoked, and each company made or left. " +
     "It gives only the person's own events. It tells of the person's other companies, so it needs a browser session: a token is refused it with 403 session-required.",
   output: AccountActivity,
   permission: "signed-in",
   session: "only",
   tool: `Gives your Kontoaktivitet, your 100 latest events. ${BROWSER_SESSION}`,
   writes: false,
+});
+
+/** deleteMe's body: the confirmation, and the verification. */
+const DeleteMeBody = z.strictObject({
+  confirmation: z.literal(true).meta({ description: "true: the person confirms that the NortFox ID is to be deleted. Without it the call gets 400, and nothing changes." }),
+  verification: ChangeVerification,
 });
 
 /** Data och integritet: the person deletes their NortFox ID (issue 12, The login identity 13; plan 2.22). */
@@ -527,10 +629,7 @@ export const deleteMe = defineOperation({
     "and then the identity is deleted: every session ends, every token is refused, and the login and profile data that no entry needs are erased. " +
     "The person's id and name stay, so the person stays the actor on every entry they made. " +
     SESSION_ONLY,
-  body: z.strictObject({
-    confirmation: z.literal(true).meta({ description: "true: the person confirms that the NortFox ID is to be deleted. Without it the call gets 400, and nothing changes." }),
-    verification: Verification,
-  }),
+  body: DeleteMeBody,
   output: NoBody,
   status: 204,
   permission: "signed-in",
@@ -539,6 +638,28 @@ export const deleteMe = defineOperation({
   tool: `Deletes your NortFox ID. ${BROWSER_SESSION}`,
   writes: true,
 });
+
+/** The state of a request to an OIDC provider: nff_ and 43 characters of base64url, which the provider gives back with its code. */
+export const OIDC_STATE = /^nff_[A-Za-z0-9_-]{43}$/;
+
+/** linkOidc's body: the provider's code and state, and the password. */
+const LinkOidcBody = z.strictObject({
+  code: z.string().min(1).max(4096).meta({ description: "The provider's authorization code, which came back to the web app's page /me/oidc/<provider>/callback." }),
+  state: z.string().regex(OIDC_STATE).meta({ description: "The state that came back with the code: the one in the address that startOidcLink gave." }),
+  iss: z
+    .string()
+    .min(1)
+    .max(2048)
+    .optional()
+    .meta({ description: "The provider's issuer, when it came back with the code: a provider that names itself in its answer (RFC 9207) needs it." }),
+  verification: Verification,
+});
+
+/** unlinkOidc's body: the verification alone. */
+const UnlinkOidcBody = z.strictObject({ verification: ChangeVerification });
+
+/** createRecoveryCode's body: the verification alone. */
+const CreateRecoveryCodeBody = z.strictObject({ verification: Verification });
 
 /** Återställning: a recovery code for an identity without a personnummer (issue 12, The login identity 12). */
 export const createRecoveryCode = defineOperation({
@@ -552,12 +673,219 @@ export const createRecoveryCode = defineOperation({
     "With it the person changes the e-mail address or the mobile number while signed out, with useRecoveryCode. It needs a verification. " +
     "Only an identity without a personnummer makes one: an identity that has one gets 422 personal-identity-number-set. A new code takes the place of the old one, which works no more. " +
     SESSION_ONLY,
-  body: z.strictObject({ verification: Verification }),
+  body: CreateRecoveryCodeBody,
   output: RecoveryCode,
   status: 201,
   permission: "signed-in",
   session: "only",
   verifies: "password",
   tool: `Makes a recovery code for you. ${BROWSER_SESSION}`,
+  writes: true,
+});
+
+/** A BankID order that waits for the person's BankID app: NortFox's id of it, and what the app is started with. */
+export const BankIdOrder = z
+  .strictObject({
+    orderId: secret(
+      z.string().regex(BANKID_ORDER_ID).meta({
+        description: "NortFox's id of the BankID order, for its collect. It works for 10 minutes, and no answer gives it again.",
+      }),
+    ),
+    autoStartToken: secret(z.string().meta({ description: "What starts the BankID app on the same device, in its link bankid:///?autostarttoken=<token>. No answer gives it again." })),
+    qrData: secret(z.string().meta({ description: "The data of BankID's animated QR code now, for the BankID app on another device. Each collect gives fresh data." })),
+  })
+  .meta({ id: "BankIdOrder", description: "A BankID order that waits for the person's BankID app." });
+
+export type BankIdOrder = z.infer<typeof BankIdOrder>;
+
+/** What a hint code and fresh QR data say while an order waits. */
+const HINT_CODE = z.string().optional().meta({
+  description:
+    "BankID's hint code, which tells the screen what to show: such as outstandingTransaction or userSign while the order waits, " +
+    "or userCancel or expiredTransaction in the answer of the collect that found the order failed at BankID. A later collect of a failed order gives none.",
+});
+const FRESH_QR_DATA = secret(z.string().meta({ description: "While the order is pending: the data of BankID's animated QR code now." })).optional();
+
+export const BankIdVerificationStatus = z
+  .strictObject({
+    status: z.enum(["pending", "failed", "complete"]).meta({
+      description: "pending: the BankID app has not signed yet; collect again. failed: the order works no more. complete: the person signed, and the change may give the order as its verification.",
+    }),
+    hintCode: HINT_CODE,
+    qrData: FRESH_QR_DATA,
+  })
+  .meta({ id: "BankIdVerificationStatus", description: "Where a BankID verification stands." });
+
+export type BankIdVerificationStatus = z.infer<typeof BankIdVerificationStatus>;
+
+/**
+ * The changes of login data that take a verification in the field
+ * verification, by their operation's id: those a BankID verification may be
+ * started for, and those it is refused for.
+ */
+export const VERIFIED_CHANGES = ["updateMe", "enrolTotp", "updateTwoStep", "createRecoveryCode", "deleteMe", "linkOidc", "unlinkOidc"] as const;
+
+export type VerifiedChange = (typeof VERIFIED_CHANGES)[number];
+
+/**
+ * The body of each change of VERIFIED_CHANGES without its verification: the
+ * change that a BankID verification is started for, which the server parses
+ * the change by. linkOidc's and unlinkOidc's name the provider of their path
+ * too, so an order for one provider's unlink approves no other's.
+ */
+export const VERIFIED_CHANGE_BODIES = {
+  updateMe: UpdateMeBody.omit({ verification: true }),
+  enrolTotp: EnrolTotpBody.omit({ verification: true }),
+  updateTwoStep: UpdateTwoStepBody.omit({ verification: true }),
+  createRecoveryCode: CreateRecoveryCodeBody.omit({ verification: true }),
+  deleteMe: DeleteMeBody.omit({ verification: true }),
+  linkOidc: LinkOidcBody.omit({ verification: true }).extend({ provider: oidcProvider() }),
+  unlinkOidc: z.strictObject({ provider: oidcProvider() }),
+} as const satisfies Readonly<Record<VerifiedChange, z.ZodObject>>;
+
+/** Every field of the bodies of VERIFIED_CHANGES but the verification, each optional: what a change may hold. */
+const Change = z
+  .strictObject({
+    ...VERIFIED_CHANGE_BODIES.updateMe.shape,
+    ...VERIFIED_CHANGE_BODIES.updateTwoStep.partial().shape,
+    ...VERIFIED_CHANGE_BODIES.deleteMe.partial().shape,
+    ...VERIFIED_CHANGE_BODIES.linkOidc.partial().shape,
+  })
+  .meta({
+    id: "VerifiedChangeBody",
+    description:
+      "The change that a BankID order is started for: the body that the change will send, without its verification, and for linkOidc and unlinkOidc the provider of the path. The order works only for exactly this change.",
+  });
+
+/** startBankIdVerification: a BankID order that approves one change of login data (issue 12, The login identity 9; plan 2.16). */
+export const startBankIdVerification = defineOperation({
+  id: "startBankIdVerification",
+  method: "post",
+  path: "/v1/me/verifications/bankid",
+  tags: ["me"],
+  summary: "Start a BankID verification",
+  description:
+    "Starts a BankID order for the signed-in person's personnummer, which approves one change of login data: operation names it, and change holds the body it will send, without its verification. " +
+    "It works only in a session from a BankID login: any other session gets 422 bankid-login-required, and the password is its verification. " +
+    "BankID approves only what gives out no other way to sign in: updateMe's name and mobile number, unlinkOidc and deleteMe. " +
+    "A new personal e-mail address, enrolTotp, updateTwoStep, createRecoveryCode and linkOidc get 422 password-verification-required. " +
+    "The answer gives the order's id once, and collectBankIdVerification follows. With no BankID provider set up for the install, it gets 422 bankid-not-configured. " +
+    SESSION_ONLY,
+  body: z.strictObject({
+    operation: z.enum(VERIFIED_CHANGES).meta({ description: "The change of login data the order is for, by its operation's id." }),
+    change: Change,
+  }),
+  output: BankIdOrder,
+  status: 201,
+  permission: "signed-in",
+  session: "only",
+  tool: `Starts a BankID verification of a change of your login data. ${BROWSER_SESSION}`,
+  writes: true,
+});
+
+/** collectBankIdVerification: where a BankID verification stands. */
+export const collectBankIdVerification = defineOperation({
+  id: "collectBankIdVerification",
+  method: "post",
+  path: "/v1/me/verifications/bankid/{orderId}/collect",
+  tags: ["me"],
+  summary: "Collect a BankID verification",
+  description:
+    "Gives where the signed-in person's BankID verification stands: pending, with fresh QR data and BankID's hint code; " +
+    "failed, with BankID's hint code in the answer of the collect that found the failure, and alone in a later collect of the failed order, since BankID gives the hint code once; " +
+    "or complete, once the person's own personnummer signed. " +
+    "A signature by another personnummer fails the order, with no hint code. An order that is unknown, used, past its 10 minutes or another person's gets 422 verification-failed. " +
+    "With no BankID provider set up for the install, it gets 422 bankid-not-configured. " +
+    SESSION_ONLY,
+  params: z.strictObject({ orderId: z.string().regex(BANKID_ORDER_ID).meta({ description: "The order's id, which startBankIdVerification gave." }) }),
+  output: BankIdVerificationStatus,
+  permission: "signed-in",
+  session: "only",
+  tool: `Collects a BankID verification of a change of your login data. ${BROWSER_SESSION}`,
+  writes: true,
+});
+
+export const OidcLinkStart = z
+  .strictObject({
+    location: secret(
+      z.string().meta({
+        description:
+          "The provider's address, which the browser goes to: it holds the request's state, and asks the person to pick the account where the provider offers that. It works for 10 minutes, and no answer gives it again.",
+      }),
+    ),
+  })
+  .meta({ id: "OidcLinkStart", description: "Where the browser goes to link an account of an OIDC provider." });
+
+export type OidcLinkStart = z.infer<typeof OidcLinkStart>;
+
+/** The provider of a link's path. */
+const PROVIDER_PATH = z.strictObject({ provider: oidcProvider() });
+
+/** startOidcLink: the browser goes to the provider to link an account (plan 2.17; 2g's needs 1 and 2). */
+export const startOidcLink = defineOperation({
+  id: "startOidcLink",
+  method: "post",
+  path: "/v1/me/oidc/{provider}/start",
+  tags: ["me"],
+  summary: "Start linking an OIDC account",
+  description:
+    "Starts linking an account of the OIDC provider to the signed-in person's NortFox ID: the answer gives the provider's address, which the browser goes to. " +
+    "The provider brings the browser back to the web app's page /me/oidc/<provider>/callback with a code and the state, which linkOidc takes with the password, within 10 minutes, in this session. " +
+    "For Google, Microsoft and a provider whose discovery document offers it, the address asks the person to pick the account. " +
+    "The answer gives the address once: a repeat of the request gets 409 answer-shown-once. A provider that the install does not set up gets 422 oidc-not-configured. " +
+    "It needs a browser session: a token is refused it with 403 session-required.",
+  params: PROVIDER_PATH,
+  output: OidcLinkStart,
+  status: 201,
+  permission: "signed-in",
+  session: "only",
+  tool: `Starts linking an account of an OIDC provider to your NortFox ID. ${BROWSER_SESSION}`,
+  writes: true,
+});
+
+/** linkOidc: links the account of the provider's code to the person's NortFox ID, with the password (issue 12, The login identity 2 and 9; I15). */
+export const linkOidc = defineOperation({
+  id: "linkOidc",
+  method: "post",
+  path: "/v1/me/oidc/{provider}",
+  tags: ["me"],
+  summary: "Link an OIDC account",
+  description:
+    "Links the provider's account to the signed-in person's NortFox ID, with the code and the state that the provider gave the web app's page, and the password as the verification: a new way to sign in needs the password. " +
+    "The state must be of a link that startOidcLink started for this provider, in this session, within its 10 minutes, and not used: any other gets 422 oidc-link-failed, and so does a code that the provider refuses. " +
+    "A wrong password gets 422 verification-failed, and uses nothing: the right password then links with the same code and state. " +
+    "An account that another NortFox ID has linked gets 422 oidc-account-taken. A link of a provider that the person has an account of linked already, the same account too, gets 422 oidc-provider-linked. " +
+    "The link keeps the account's e-mail address, or else its username, from the ID token or else from the provider's UserInfo, or else its subject, as its label, which never finds an account. " +
+    SESSION_ONLY,
+  params: PROVIDER_PATH,
+  body: LinkOidcBody,
+  output: NoBody,
+  status: 204,
+  permission: "signed-in",
+  session: "only",
+  verifies: "password",
+  tool: `Links an account of an OIDC provider to your NortFox ID. ${BROWSER_SESSION}`,
+  writes: true,
+});
+
+/** unlinkOidc: unlinks the person's account of the provider, with a verification of either kind. */
+export const unlinkOidc = defineOperation({
+  id: "unlinkOidc",
+  method: "delete",
+  path: "/v1/me/oidc/{provider}",
+  tags: ["me"],
+  summary: "Unlink an OIDC account",
+  description:
+    "Unlinks the signed-in person's account of the provider from the NortFox ID, also of a provider that the install no longer sets up, with a verification: the password, or a BankID order for this unlink. " +
+    "A provider with no account linked gets 422 oidc-link-not-found. " +
+    SESSION_ONLY,
+  params: PROVIDER_PATH,
+  body: UnlinkOidcBody,
+  output: NoBody,
+  status: 204,
+  permission: "signed-in",
+  session: "only",
+  verifies: "password",
+  tool: `Unlinks your account of an OIDC provider from your NortFox ID. ${BROWSER_SESSION}`,
   writes: true,
 });

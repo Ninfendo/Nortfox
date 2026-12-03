@@ -15,8 +15,20 @@ import { expect } from "vitest";
 import { buildTestApp, gate, testPasswords, TEST_INSTALL_KEY, TEST_NOW, TEST_PASSWORD_COST, type Gate, type ProblemBody } from "./api.ts";
 import type { TestDatabase } from "./database.ts";
 import { addIdentity, addPassword, someEmail } from "./identities.ts";
+import { FakeBankId } from "./bankid.ts";
 import { FakeMailSink, testMail } from "./mail.ts";
-import { RECOVERY_CODE_SHOWN, expectNoSecretsAtRest, expectNoSecretsInAnswers, expectNoSecretsInMails, expectNoTokensButChallenges, keepVerifiersOf, type SecretsInClear } from "./secrets.ts";
+import {
+  RECOVERY_CODE_SHOWN,
+  expectNoBankIdTokensInAnswers,
+  expectNoSecretsAtRest,
+  expectNoSecretsInAnswers,
+  expectNoSecretsInMails,
+  expectNoTokensButChallenges,
+  keepProviderCode,
+  keepVerifiersOf,
+  keptProviderSecrets,
+  type SecretsInClear,
+} from "./secrets.ts";
 import type { AppOptions, ServerApp } from "../src/app.ts";
 import { credentialResolver } from "../src/auth/resolver.ts";
 import { seal } from "../src/auth/secret-box.ts";
@@ -58,6 +70,8 @@ export interface SignInApp {
   readonly clock: TestClock;
   /** The fake mail sink that the app's mail goes to: empty, and unused, for an app with no mail set up. */
   readonly mail: FakeMailSink;
+  /** The fake BankID provider of the app: unused for an app with no BankID provider set up. */
+  readonly bankId: FakeBankId;
   /** Every error the app reported, for the secret scan. */
   readonly reports: unknown[];
   /** The body of every answer that send gave, as text, for the secret scan. */
@@ -74,6 +88,8 @@ export interface SignInAppOptions {
   readonly options?: Partial<AppOptions>;
   /** The install's mail: a fake sink of its own by default, or none set up. */
   readonly mail?: "none";
+  /** The install's BankID provider: a fake of its own by default, or none set up. */
+  readonly bankId?: "none";
 }
 
 /** Every sign-in app that the test file made, for the secret scan at its end. */
@@ -108,14 +124,36 @@ export function expectNoTokensFromSignInApps(): void {
  * any otpauth URI, outside the one answer that gives it, and in a report.
  * And it fails on any of these, and on a token or a code that is not the
  * mail's own, in a mail that each app's fake mail sink kept
- * (expectNoSecretsInMails).
+ * (expectNoSecretsInMails). It fails on a secret of a test identity provider
+ * of the test file anywhere, an authorization code, an ID token or an access
+ * token that it gave among them, and on an OIDC request's nonce outside the
+ * start's answer that carries it (test/identity-provider.ts), and in any
+ * mail. It fails on an auto-start token or a QR start token of a fake
+ * BankID provider of the test file in an answer that does not need it
+ * (expectNoBankIdTokensInAnswers), and in any mail, as on a QR start secret
+ * and a PKCE verifier.
  */
 export function expectNoSecretsFromSignInApps(): void {
-  const secrets = { ...secretsOfSignInApps(), totpSecrets: [...madeTotpSecrets, ...givenTotpSecrets()] };
+  const providers = keptProviderSecrets();
+  const own = secretsOfSignInApps();
+  const bankIdTokens = bankIdTokensOfSignInApps();
+  const secrets = {
+    ...own,
+    passwords: [...own.passwords, ...providers.secrets],
+    totpSecrets: [...madeTotpSecrets, ...givenTotpSecrets()],
+    qrStartSecrets: qrStartSecretsOfSignInApps(),
+    nonces: providers.nonces,
+  };
   for (const server of made) {
     expectNoSecretsInAnswers(server.bodies, server.reports, secrets);
-    expectNoSecretsInMails(server.mail.messages, secrets);
+    expectNoSecretsInMails(server.mail.messages, { ...secrets, ...bankIdTokens });
+    expectNoBankIdTokensInAnswers(server.bodies, server.reports, bankIdTokens);
   }
+}
+
+/** Every auto-start token and QR start token that the fake BankID provider of a sign-in app of the test file gave. */
+function bankIdTokensOfSignInApps(): { readonly autoStartTokens: string[]; readonly qrStartTokens: string[] } {
+  return { autoStartTokens: made.flatMap((server) => server.bankId.autoStartTokens), qrStartTokens: made.flatMap((server) => server.bankId.qrStartTokens) };
 }
 
 /** Every recovery code that an answer of a sign-in app of the test file showed, as it was shown and without its hyphens. */
@@ -137,6 +175,11 @@ function secretsOfSignInApps(): { readonly passwords: string[]; readonly codes: 
 /** Every TOTP secret that addSignInIdentity made in the test file, for the secret scan at its end. */
 const madeTotpSecrets: Buffer[] = [];
 
+/** Every QR start secret that the fake BankID provider of a sign-in app of the test file gave. */
+function qrStartSecretsOfSignInApps(): string[] {
+  return made.flatMap((server) => server.bankId.qrStartSecrets);
+}
+
 /** Every password and TOTP code that the sign-in apps of the test file sent. */
 export function sentSecrets(): { readonly passwords: string[]; readonly codes: string[] } {
   return { passwords: made.flatMap((server) => server.sent.passwords), codes: made.flatMap((server) => server.sent.codes) };
@@ -154,15 +197,24 @@ function givenTotpSecrets(): Buffer[] {
  * the test names, every password and code, right or wrong, that a sign-in
  * app of the test file sent, every recovery code that an answer showed and
  * every code that a mail held, every TOTP secret that addSignInIdentity
- * made, and every one that an answer gave in its otpauth URI.
+ * made, and every one that an answer gave in its otpauth URI; every secret
+ * of a test identity provider of the test file, and every OIDC nonce outside
+ * its request's own row; every auto-start token of a fake BankID provider of
+ * the test file, and every QR start token outside its order's own row.
  */
 export async function expectNoSecretsAtRestFromSignInApps(db: TestDatabase, secrets: SecretsInClear = {}): Promise<void> {
   const sent = secretsOfSignInApps();
+  const providers = keptProviderSecrets();
+  const bankIdTokens = bankIdTokensOfSignInApps();
   await expectNoSecretsAtRest(db, {
     ...secrets,
-    passwords: [...(secrets.passwords ?? []), ...sent.passwords],
+    passwords: [...(secrets.passwords ?? []), ...sent.passwords, ...providers.secrets],
+    nonces: [...(secrets.nonces ?? []), ...providers.nonces],
     totpSecrets: [...(secrets.totpSecrets ?? []), ...madeTotpSecrets, ...givenTotpSecrets()],
     codes: [...(secrets.codes ?? []), ...sent.codes],
+    qrStartSecrets: [...(secrets.qrStartSecrets ?? []), ...qrStartSecretsOfSignInApps()],
+    autoStartTokens: [...(secrets.autoStartTokens ?? []), ...bankIdTokens.autoStartTokens],
+    qrStartTokens: [...(secrets.qrStartTokens ?? []), ...bankIdTokens.qrStartTokens],
   });
 }
 
@@ -214,6 +266,7 @@ export function signInApp(database: Database, options: SignInAppOptions = {}): S
   const bodies: string[] = [];
   const sent: SignInApp["sent"] = { passwords: [], codes: [] };
   const mail = new FakeMailSink();
+  const bankId = new FakeBankId();
   const app = buildTestApp({
     database,
     resolve: credentialResolver({ database, now: clock.now }),
@@ -222,18 +275,24 @@ export function signInApp(database: Database, options: SignInAppOptions = {}): S
     passwordHasher: options.passwords ?? testPasswords(),
     report: (error) => reports.push(error),
     ...(options.mail === "none" ? {} : { mail: testMail(mail) }),
+    ...(options.bankId === "none" ? {} : { bankId }),
     ...options.options,
   });
   const server: SignInApp = {
     app,
     clock,
     mail,
+    bankId,
     reports,
     bodies,
     sent,
     async send(path, init, bindings) {
       keepSecrets(init.body, sent);
       keepVerifiersOf(init.body);
+      // An OIDC provider's code comes to the sign-in's callback in the query of a GET.
+      if ((init.method ?? "GET").toUpperCase() === "GET" && /^\/v1\/auth\/oidc\/[^/?]+\/callback\?/.test(path)) {
+        keepProviderCode(new URL(path, TEST_ORIGIN).searchParams.get("code"));
+      }
       const response = await app.hono.request(path, init, bindings);
       // The answer keeps its own body: the scan reads a copy.
       bodies.push(await response.clone().text());
@@ -402,8 +461,9 @@ export function sendAsBrowser(app: SignInApp, method: string, path: string, brow
   return app.send(path, { method, headers: { origin: TEST_ORIGIN, ...cookieHeader(browser.cookies ?? {}), ...headers } }, addressOf(browser));
 }
 
-export function passwordStep(app: SignInApp, identifier: string, password: string, browser: Browser = {}): Promise<Response> {
-  return postAsBrowser(app, "/v1/auth/password", { identifier, password }, browser);
+/** loginWithPassword, as the web app sends it; at an MCP client's authorization step, with the id of the request that the step's page serves. */
+export function passwordStep(app: SignInApp, identifier: string, password: string, browser: Browser = {}, authorizationRequestId?: string): Promise<Response> {
+  return postAsBrowser(app, "/v1/auth/password", { identifier, password, ...(authorizationRequestId === undefined ? {} : { authorizationRequestId }) }, browser);
 }
 
 export function totpStep(app: SignInApp, challenge: string, code: string, browser: Browser = {}): Promise<Response> {

@@ -15,7 +15,7 @@
 
 import { createRoute, type RouteConfig } from "@hono/zod-openapi";
 import { z } from "zod";
-import { personalPointers, secretPointers } from "./fields.ts";
+import { personalPointers, secret, secretPointers } from "./fields.ts";
 import { IDEMPOTENCY_KEY_DESCRIPTION, IDEMPOTENCY_KEY_HEADER, SECRET_IDEMPOTENCY_KEY_DESCRIPTION } from "./idempotency-key.ts";
 import { Cursor, Limit, pageOf } from "./paging.ts";
 import { Problem } from "./problem.ts";
@@ -209,10 +209,14 @@ export type SuccessStatus = (typeof SUCCESS_STATUSES)[number];
  */
 export const NoBody = z.strictObject({}).meta({ description: "Nothing: REST answers with no body, MCP with an empty object." });
 
-/** The output of a redirect, 303: where the browser goes next. REST sends it in Location too. */
+/**
+ * The output of a redirect, 303: where the browser goes next. REST sends it in
+ * Location too. The address carries a state or a request id, such as an OIDC
+ * provider's address with its state, so secret() marks it.
+ */
 export const Redirect = z
   .strictObject({
-    location: z.string().meta({ description: "The URL the browser goes to next. REST sends it in the Location header too." }),
+    location: secret(z.string().meta({ description: "The URL the browser goes to next. REST sends it in the Location header too." })),
   })
   .meta({ id: "Redirect", description: "Where the browser goes next." });
 

@@ -27,7 +27,7 @@ import { appPool, callTool, mcpClient, type AppPool } from "../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../test/database.ts";
 import { someEmail } from "../../test/identities.ts";
 import { OPERATION_ARGUMENTS, type ArgumentsFixture } from "../../test/operation-arguments.ts";
-import { approveThroughStep, expectNoTokensButIssued, logInThroughStep, mcpLogin, refresh, tokensOf } from "../../test/oauth.ts";
+import { approveThroughStep, expectNoTokensButIssuedFromSignInApps, logInThroughStep, mcpLogin, refresh, tokensOf } from "../../test/oauth.ts";
 import { expectNoSecretsAtRestFromSignInApps, getAs, jsonOf, signInApp, testClock, writeAs, type SignInApp } from "../../test/sign-in.ts";
 import { asToken, callWithToken, makeApiToken } from "../../test/tokens.ts";
 import { apiCompany, calls, invite, joinWith, newMember, type ApiCompany } from "../../test/users.ts";
@@ -119,6 +119,13 @@ describe("a token stays in its company", () => {
       totpCodeOf: () => Promise.reject(new Error("No operation with a scope takes a code of a new TOTP secret.")),
       resetToken: () => Promise.reject(new Error("No operation with a scope takes a password reset link.")),
       recoveryCode: () => Promise.reject(new Error("No operation with a scope takes a recovery code.")),
+      bankIdLogin: () => Promise.reject(new Error("No operation with a scope takes a BankID login order.")),
+      bankIdFirstLogin: () => Promise.reject(new Error("No operation with a scope takes the first BankID login's order.")),
+      bankIdSessionOf: () => Promise.reject(new Error("No operation with a scope takes a session from a BankID login.")),
+      bankIdVerificationOf: () => Promise.reject(new Error("No operation with a scope takes a BankID verification order.")),
+      oidcLogin: () => Promise.reject(new Error("No operation with a scope takes an OIDC sign-in.")),
+      oidcLinkOf: () => Promise.reject(new Error("No operation with a scope takes an OIDC link.")),
+      oidcLinkedOf: () => Promise.reject(new Error("No operation with a scope takes an OIDC link.")),
     };
   }
 
@@ -317,7 +324,7 @@ describe("a token stays in its company", () => {
   });
 
   it("leaves no token in an answer but the codes of the consents, and no secret at rest", async () => {
-    expectNoTokensButIssued(server);
+    expectNoTokensButIssuedFromSignInApps();
     await expectNoSecretsAtRestFromSignInApps(db);
   });
 });

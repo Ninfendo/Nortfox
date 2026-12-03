@@ -10,12 +10,13 @@
 // wrong codes end a change, and each wrong code counts in the identity's
 // verification counter, so a person cannot guess the six digits across new
 // changes either. With no mail set up for the install, a new address is
-// refused with mail-not-configured, and nothing changes. The people and the
-// addresses are made up.
+// refused with mail-not-configured, and nothing changes. After a change of
+// install secret, a code is checked under the key of its change's key id,
+// which an old key file gives. The people and the addresses are made up.
 
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { appPool, appPoolHolding, untilAtGate, type AppPool } from "../../../test/api.ts";
+import { TEST_INSTALL_KEY, appPool, appPoolHolding, untilAtGate, type AppPool } from "../../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { openEmailChange, profile, verification } from "../../../test/profile.ts";
 import {
@@ -34,6 +35,7 @@ import {
   type SignInApp,
   type TestIdentity,
 } from "../../../test/sign-in.ts";
+import { InstallKey } from "../../auth/install-key.ts";
 
 /** The answer of a code that does not confirm a change: wrong, used, past its 20 minutes, or of no change. */
 const CODE_FAILED = {
@@ -183,6 +185,27 @@ describe("a new personal e-mail address", () => {
     }
     const counted = await superuser.query<{ failures: number }>("SELECT failures FROM access.attempt_counters WHERE subject = $1 AND kind = 'verification'", [person.id]);
     expect(counted.rows).toEqual([{ failures: 5 }]);
+  });
+
+  it("checks a code made under an old key under the change's key id while that old key's file is given, and fits it to no code without it", async () => {
+    // After a change of install secret: key id 10, with and without the old key file of key id 9, the test install key.
+    const secret = Buffer.from("the new made-up install secret of a test of e-mail codes, which no install holds", "utf8");
+    const rotated = signInApp(pool.database, { clock: server.clock, options: { installKey: new InstallKey(10, secret, [TEST_INSTALL_KEY]) } });
+    const withoutOld = signInApp(pool.database, { clock: server.clock, options: { installKey: new InstallKey(10, secret) } });
+    const { person, session } = await signedIn();
+    expect((await profile.updateMe(server, session, { email: "ines.ny@example.com", ...verification(person.password) })).status).toBe(200);
+    const code = server.mail.emailCodeTo("ines.ny@example.com");
+    const kept = await superuser.query<{ key_id: number }>("SELECT key_id FROM access.email_changes WHERE identity_id = $1", [person.id]);
+    expect(kept.rows).toEqual([{ key_id: 9 }]);
+    expect(await jsonOf(await profile.confirmPersonalEmail(withoutOld, session, code), 422)).toEqual(CODE_FAILED);
+    expect(await addressOf(person.id)).toBe(person.email);
+    expect(await jsonOf(await profile.confirmPersonalEmail(rotated, session, code))).toMatchObject({ user: { email: "ines.ny@example.com" } });
+    expect(await addressOf(person.id)).toBe("ines.ny@example.com");
+    // A new change under the new key is kept with key id 10, and its code checks without the old key's file.
+    expect((await profile.updateMe(rotated, session, { email: "ines.annan@example.com", ...verification(person.password) })).status).toBe(200);
+    const newer = rotated.mail.emailCodeTo("ines.annan@example.com");
+    expect((await superuser.query<{ key_id: number }>("SELECT key_id FROM access.email_changes WHERE identity_id = $1", [person.id])).rows).toEqual([{ key_id: 10 }]);
+    expect((await profile.confirmPersonalEmail(withoutOld, session, newer)).status).toBe(200);
   });
 
   it("updateMe answers an address that another identity has as a free one, and the confirmation then gives email-taken", async () => {

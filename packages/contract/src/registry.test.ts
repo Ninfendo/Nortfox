@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import { jsonSchemaOf } from "./json-schema.ts";
 import * as contract from "./index.ts";
 import { secretPointers } from "./fields.ts";
-import { PERMISSIONS, outputSchema } from "./operation.ts";
-import { Me } from "./operations/me.ts";
+import { PERMISSIONS, bodySchema, outputSchema, type Operation } from "./operation.ts";
+import { ChangeVerification, Me, Verification, createRecoveryCode, deleteMe, enrolTotp, linkOidc, unlinkOidc, updateMe, updateTwoStep } from "./operations/me.ts";
+import { fieldIssues } from "./problem.ts";
 import { REGISTRY } from "./registry.ts";
 import { registryProblems } from "./registry-guard.ts";
 
@@ -48,7 +50,16 @@ describe("REGISTRY", () => {
           list: false,
           session: null,
           company: "current",
-          personalOutput: ["/user/name", "/user/email", "/personalIdentityNumber", "/mobile", "/membership/workEmail", "/membership/workPhone"],
+          personalOutput: [
+            "/user/name",
+            "/user/email",
+            "/personalIdentityNumber",
+            "/mobile",
+            "/emailChange/email",
+            "/oidcLinks/*/accountLabel",
+            "/membership/workEmail",
+            "/membership/workPhone",
+          ],
         },
       ],
       ["createCompany", "POST /v1/companies", "signed-in", { assistant: false, writes: true, list: false, session: null, company: "new", personalOutput: [] }],
@@ -203,8 +214,33 @@ describe("REGISTRY", () => {
       ["useRecoveryCode", "POST /v1/auth/recovery", "none", { assistant: false, writes: true, list: false, session: "flow", company: "none", personalOutput: [] }],
       ["requestPasswordReset", "POST /v1/auth/password/forgot", "none", { assistant: false, writes: true, list: false, session: "flow", company: "none", personalOutput: [] }],
       ["resetPassword", "POST /v1/auth/password/reset", "none", { assistant: false, writes: true, list: false, session: "flow", company: "none", personalOutput: [] }],
-      ["listMyActivity", "GET /v1/me/activity", "signed-in", { assistant: false, writes: false, list: false, session: "only", company: "none", personalOutput: [] }],
+      [
+        "listMyActivity",
+        "GET /v1/me/activity",
+        "signed-in",
+        { assistant: false, writes: false, list: false, session: "only", company: "none", personalOutput: ["/events/*/details/accountLabel"] },
+      ],
       ["deleteMe", "DELETE /v1/me", "signed-in", { assistant: false, writes: true, list: false, session: "only", company: "none", personalOutput: [] }],
+      [
+        "startBankIdVerification",
+        "POST /v1/me/verifications/bankid",
+        "signed-in",
+        { assistant: false, writes: true, list: false, session: "only", company: "none", personalOutput: [] },
+      ],
+      [
+        "collectBankIdVerification",
+        "POST /v1/me/verifications/bankid/{orderId}/collect",
+        "signed-in",
+        { assistant: false, writes: true, list: false, session: "only", company: "none", personalOutput: [] },
+      ],
+      ["startBankIdLogin", "POST /v1/auth/bankid", "none", { assistant: false, writes: true, list: false, session: "flow", company: "none", personalOutput: [] }],
+      ["collectBankIdLogin", "POST /v1/auth/bankid/{orderId}/collect", "none", { assistant: false, writes: true, list: false, session: "flow", company: "none", personalOutput: [] }],
+      ["confirmBankIdLogin", "POST /v1/auth/bankid/{orderId}/confirm", "none", { assistant: false, writes: true, list: false, session: "flow", company: "none", personalOutput: [] }],
+      ["startOidcLogin", "GET /v1/auth/oidc/{provider}/start", "none", { assistant: false, writes: true, list: false, session: "flow", company: "none", personalOutput: [] }],
+      ["completeOidcLogin", "GET /v1/auth/oidc/{provider}/callback", "none", { assistant: false, writes: true, list: false, session: "flow", company: "none", personalOutput: [] }],
+      ["startOidcLink", "POST /v1/me/oidc/{provider}/start", "signed-in", { assistant: false, writes: true, list: false, session: "only", company: "none", personalOutput: [] }],
+      ["linkOidc", "POST /v1/me/oidc/{provider}", "signed-in", { assistant: false, writes: true, list: false, session: "only", company: "none", personalOutput: [] }],
+      ["unlinkOidc", "DELETE /v1/me/oidc/{provider}", "signed-in", { assistant: false, writes: true, list: false, session: "only", company: "none", personalOutput: [] }],
     ]);
   });
 
@@ -276,6 +312,18 @@ describe("REGISTRY", () => {
       resetPassword: "Sets a new password with a password reset link. It serves the browser's sign-in, so this tool refuses every call.",
       listMyActivity: "Gives your Kontoaktivitet, your 100 latest events. It needs a browser session, so this tool refuses a call that comes with a token.",
       deleteMe: "Deletes your NortFox ID. It needs a browser session, so this tool refuses a call that comes with a token.",
+      startBankIdVerification: "Starts a BankID verification of a change of your login data. It needs a browser session, so this tool refuses a call that comes with a token.",
+      collectBankIdVerification: "Collects a BankID verification of a change of your login data. It needs a browser session, so this tool refuses a call that comes with a token.",
+      startBankIdLogin: "Starts a browser's BankID sign-in. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
+      collectBankIdLogin: "Collects a browser's BankID sign-in. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
+      confirmBankIdLogin:
+        "Ends a browser's first BankID sign-in with the password. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
+      startOidcLogin: "Starts a browser's sign-in with an OIDC provider. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
+      completeOidcLogin:
+        "Ends a browser's sign-in with an OIDC provider. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
+      startOidcLink: "Starts linking an account of an OIDC provider to your NortFox ID. It needs a browser session, so this tool refuses a call that comes with a token.",
+      linkOidc: "Links an account of an OIDC provider to your NortFox ID. It needs a browser session, so this tool refuses a call that comes with a token.",
+      unlinkOidc: "Unlinks your account of an OIDC provider from your NortFox ID. It needs a browser session, so this tool refuses a call that comes with a token.",
     });
   });
 
@@ -301,6 +349,13 @@ describe("REGISTRY", () => {
     expect(me.properties["personalIdentityNumber"]?.description).toBe("The person's personnummer, in twelve digits with a hyphen. Absent until one is added, and always through a token.");
     expect(me.properties["mobile"]?.description).toBe("The person's mobile number. Absent when none is set, and always through a token.");
     expect(me.properties["permissions"]?.description).toContain("A token holds its person's there now, on every request.");
+  });
+
+  it("tells, in the description, that a session from a BankID login makes no API token and approves no MCP client (the owner's choice G)", () => {
+    const descriptions = Object.fromEntries(REGISTRY.map((entry) => [entry.operationId, entry.description]));
+    for (const id of ["createApiToken", "approveAuthorizationRequest"]) {
+      expect(descriptions[id], id).toContain("A session from a BankID login gets 422 bankid-session-not-allowed, and nothing changes.");
+    }
   });
 
   it("names each operation's scope, session mark and secret output", () => {
@@ -362,10 +417,20 @@ describe("REGISTRY", () => {
       resetPassword: { scope: null, session: "flow", secretOutput: [] },
       listMyActivity: { scope: null, session: "only", secretOutput: [] },
       deleteMe: { scope: null, session: "only", secretOutput: [] },
+      startBankIdVerification: { scope: null, session: "only", secretOutput: ["/orderId", "/autoStartToken", "/qrData"] },
+      collectBankIdVerification: { scope: null, session: "only", secretOutput: ["/qrData"] },
+      startBankIdLogin: { scope: null, session: "flow", secretOutput: ["/orderId", "/autoStartToken", "/qrData"] },
+      collectBankIdLogin: { scope: null, session: "flow", secretOutput: ["/qrData"] },
+      confirmBankIdLogin: { scope: null, session: "flow", secretOutput: [] },
+      startOidcLogin: { scope: null, session: "flow", secretOutput: ["/location"] },
+      completeOidcLogin: { scope: null, session: "flow", secretOutput: ["/location"] },
+      startOidcLink: { scope: null, session: "only", secretOutput: ["/location"] },
+      linkOidc: { scope: null, session: "only", secretOutput: [] },
+      unlinkOidc: { scope: null, session: "only", secretOutput: [] },
     });
   });
 
-  it("names what each of the nine operations that check a verification of the person's verifies, and none else", () => {
+  it("names what each of the eleven operations that check a verification of the person's verifies, and none else", () => {
     const verifying = REGISTRY.filter((entry) => entry["x-nortfox"].verifies !== null).map((entry) => [entry.operationId, entry["x-nortfox"].verifies]);
     expect(Object.fromEntries(verifying)).toEqual({
       updateMe: "password",
@@ -377,7 +442,47 @@ describe("REGISTRY", () => {
       updateTwoStep: "password",
       createRecoveryCode: "password",
       deleteMe: "password",
+      linkOidc: "password",
+      unlinkOidc: "password",
     });
+  });
+
+  // I18 (the owner's choice F of 2026-12-01): the schemas follow the list of
+  // what BankID may approve. Only updateMe, unlinkOidc and deleteMe take a
+  // BankID order as their verification; the others, linkOidc among them,
+  // take the password alone, so their schemas offer no bankIdOrderId, and
+  // one sent there gets 400 at /verification.
+  it("takes a BankID order as the verification only where BankID may approve the change, and the password alone elsewhere", () => {
+    const kinds = Object.fromEntries(
+      REGISTRY.flatMap((entry) => {
+        const body = bodySchema(entry as Operation);
+        const shape: Readonly<Record<string, z.ZodType | undefined>> = body?.shape ?? {};
+        const field = shape["verification"];
+        const schema = field instanceof z.ZodOptional ? field.unwrap() : field;
+        return schema === undefined ? [] : [[entry.operationId, schema === ChangeVerification ? "ChangeVerification" : schema === Verification ? "Verification" : "another"]];
+      }),
+    );
+    expect(kinds).toEqual({
+      updateMe: "ChangeVerification",
+      enrolTotp: "Verification",
+      updateTwoStep: "Verification",
+      deleteMe: "ChangeVerification",
+      createRecoveryCode: "Verification",
+      linkOidc: "Verification",
+      unlinkOidc: "ChangeVerification",
+    });
+    const orderId = `nfb_${"B".repeat(43)}`;
+    for (const operation of [enrolTotp, updateTwoStep, createRecoveryCode, linkOidc]) {
+      const parsed = bodySchema(operation)?.safeParse(
+        { twoStep: "every_login", code: "a-code-of-the-provider", state: `nff_${"S".repeat(43)}`, verification: { bankIdOrderId: orderId } },
+        { reportInput: true },
+      );
+      const pointers = parsed === undefined || parsed.success ? [] : fieldIssues(parsed.error.issues).map((issue) => issue.pointer);
+      expect(pointers.filter((pointer) => pointer.startsWith("/verification")), operation.operationId).toEqual(["/verification/password", "/verification/bankIdOrderId"]);
+    }
+    expect(bodySchema(updateMe)?.safeParse({ name: "Alva Ny", verification: { bankIdOrderId: orderId } }).success).toBe(true);
+    expect(bodySchema(deleteMe)?.safeParse({ confirmation: true, verification: { bankIdOrderId: orderId } }).success).toBe(true);
+    expect(bodySchema(unlinkOidc)?.safeParse({ verification: { bankIdOrderId: orderId } }).success).toBe(true);
   });
 
   it("lets a token call exactly the operations that name a scope: neither public, nor serving or needing a browser session", () => {

@@ -9,7 +9,10 @@
 // at the production cost (auth/password.ts), which this module's test pins:
 // a change here that lowers it fails there. Every error goes to the safe
 // report (api/report.ts). The install's mail goes through its SMTP server,
-// when it has one set up (mail/smtp.ts).
+// when it has one set up (mail/smtp.ts), its BankID sign-ins through its
+// BankID provider, when it has one (none ships yet: config.ts), and its OIDC
+// sign-ins through the providers of its providers file, with openid-client's
+// own fetch and https alone (modules/auth/oidc.ts).
 
 import { randomBytes } from "node:crypto";
 import { reportSafely } from "./api/report.ts";
@@ -19,6 +22,7 @@ import { credentialResolver } from "./auth/resolver.ts";
 import type { ServerConfig } from "./config.ts";
 import type { Database } from "./db/database.ts";
 import { smtpMailer } from "./mail/smtp.ts";
+import { OidcProviders } from "./modules/auth/oidc.ts";
 import { readServerVersion } from "./version.ts";
 
 /** The server's clock: the system's. */
@@ -41,5 +45,7 @@ export function serverAppOptions(config: ServerConfig, database: Database): AppO
     now: systemClock,
     report: reportSafely,
     ...(config.smtp === undefined ? {} : { mail: { mailer: smtpMailer(config.smtp), publicOrigin: config.publicOrigin } }),
+    ...(config.bankId === undefined ? {} : { bankId: config.bankId }),
+    oidc: new OidcProviders(config.oidc),
   };
 }

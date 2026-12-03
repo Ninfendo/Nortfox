@@ -7,20 +7,28 @@
 // every request, by its token's hash. logout ends the session, and its
 // cookie is refused from the next request (M11's last half). With no company
 // chosen, a session ends after 120 minutes without a request, and every
-// session ends 12 hours after it began. The server's clock is moved forwards.
+// session ends 12 hours after it began. getSession gives the session's sign-in
+// method (M16), for each method: the password by either identifier, BankID
+// and OIDC. The server's clock is moved forwards.
 
 import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appPool, bearer, buildTestApp, mcpClient, personOf, postMcp, problemIn, testResolver, type AppPool } from "../../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
+import { bankIdSignIn } from "../../../test/bankid.ts";
+import { TestIdentityProvider } from "../../../test/identity-provider.ts";
+import { linkAccount, oidcSession } from "../../../test/oidc.ts";
 import { PERSONAL_IDENTITY_NUMBERS, deleteIdentity } from "../../../test/identities.ts";
+import { addCompanyWithOwner } from "../../../test/ledger.ts";
 import {
   HOUR,
   MINUTE,
   SECOND,
+  TEST_ORIGIN,
   addSignInIdentity,
   challengeOf,
+  chooseCompany,
   codeOf,
   cookieHeader,
   expectNoSecretsAtRestFromSignInApps,
@@ -60,6 +68,8 @@ describe("a browser session", () => {
   let app: Client;
   let pool: AppPool;
   let server: SignInApp;
+  /** The test identity provider of the OIDC sign-in. */
+  let idp: TestIdentityProvider;
   const people: TestIdentity[] = [];
 
   beforeAll(async () => {
@@ -67,10 +77,12 @@ describe("a browser session", () => {
     owner = await db.connect("owner");
     app = await db.connect("app");
     pool = appPool(db, 4);
-    server = signInApp(pool.database, { clock: testClock() });
+    idp = await TestIdentityProvider.start(TEST_ORIGIN);
+    server = signInApp(pool.database, { clock: testClock(), options: { oidc: idp.providers() } });
   });
 
   afterAll(async () => {
+    await idp.close();
     await pool.pool.end();
     await db.close();
   });
@@ -124,17 +136,46 @@ describe("a browser session", () => {
     const { person, browser } = await signedInPerson({ personalIdentityNumber: PERSONAL_IDENTITY_NUMBERS[0] });
     const session = await getSession(browser.session);
     expect(session.status).toBe(200);
-    expect(await session.json()).toEqual({ user: { id: person.id, name: "Alva Berg", email: person.email, language: "sv" } });
+    expect(await session.json()).toEqual({ user: { id: person.id, name: "Alva Berg", email: person.email, language: "sv" }, method: "password-email" });
     const me = await sendAsBrowser(server, "GET", "/v1/me", { cookies: { session: browser.session } });
     expect(await me.json()).toEqual({
       user: { id: person.id, name: "Alva Berg", email: person.email, language: "sv" },
       personalIdentityNumber: PERSONAL_IDENTITY_NUMBERS[0],
       twoStep: "new_device_90_days",
+      oidcLinks: [],
       permissions: [],
     });
     await owner.query("UPDATE access.identities SET mobile = '070-174 06 07', language = 'en', two_step = 'every_login' WHERE id = $1", [person.id]);
     const changed = await sendAsBrowser(server, "GET", "/v1/me", { cookies: { session: browser.session } });
     expect(await changed.json()).toMatchObject({ user: { language: "en" }, mobile: "070-174 06 07", twoStep: "every_login" });
+  });
+
+  it("gives the session's sign-in method in getSession and in selectCompany's answer, for each method of a session", async () => {
+    // By the e-mail address and by the personnummer, each with its password.
+    const byEmail = await signedInPerson({ personalIdentityNumber: PERSONAL_IDENTITY_NUMBERS[1] });
+    expect(await jsonOf(await getSession(byEmail.browser.session))).toMatchObject({ method: "password-email" });
+    server.clock.advance(MINUTE);
+    const challenge = await challengeOf(await passwordStep(server, PERSONAL_IDENTITY_NUMBERS[1], byEmail.person.password));
+    const byNumber = setCookiesOf(await totpStep(server, challenge, codeOf(byEmail.person, server.clock.now())))["__Host-nortfox-session"]?.value ?? "";
+    expect(await jsonOf(await getSession(byNumber))).toEqual({ user: { id: byEmail.person.id, name: "Alva Berg", email: byEmail.person.email, language: "sv" }, method: "password-personnummer" });
+    // By BankID: at the first BankID login, through its password step, and at a later one, at the collect.
+    const first = await bankIdSignIn(server, server.bankId, { ...byEmail.person, personalIdentityNumber: PERSONAL_IDENTITY_NUMBERS[1] });
+    expect(await jsonOf(await getSession(first))).toMatchObject({ method: "bankid" });
+    const later = await bankIdSignIn(server, server.bankId, { ...byEmail.person, personalIdentityNumber: PERSONAL_IDENTITY_NUMBERS[1] });
+    expect(await jsonOf(await getSession(later))).toMatchObject({ method: "bankid" });
+    // By OIDC: an account of the test identity provider, which the person linked first, with the password.
+    const account = idp.addAccount("test-idp", { id: `account-${randomUUID()}`, email: "alva.berg@example.org" }).id;
+    await linkAccount(server, idp, byEmail.browser.session, "test-idp", account, byEmail.person.password);
+    server.clock.advance(MINUTE);
+    const byOidc = await oidcSession(server, idp, "test-idp", account);
+    expect(await jsonOf(await getSession(byOidc))).toEqual({ user: { id: byEmail.person.id, name: "Alva Berg", email: byEmail.person.email, language: "sv" }, method: "oidc" });
+    const methods = await owner.query<{ method: string }>("SELECT method FROM access.sessions WHERE identity_id = $1 ORDER BY started_at", [byEmail.person.id]);
+    expect(methods.rows.map((row) => row.method)).toEqual(["password-email", "password-personnummer", "bankid", "bankid", "oidc"]);
+    // selectCompany answers the session as getSession does, with its method.
+    const company = await addCompanyWithOwner(app, { actor: byEmail.person.id, kind: "user" }, { name: "Testbolaget Metod AB" });
+    const chosen = await jsonOf(await chooseCompany(server, later, company.row.company_id));
+    expect(chosen).toMatchObject({ method: "bankid", company: { id: company.row.company_id } });
+    expect(await jsonOf(await getSession(later))).toMatchObject({ method: "bankid", company: { id: company.row.company_id } });
   });
 
   it("logout ends the session, clears its cookie, and its cookie is refused from the next request", async () => {

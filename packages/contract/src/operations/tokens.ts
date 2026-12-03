@@ -60,7 +60,8 @@ export const createApiToken = defineOperation({
   description:
     "Makes an API token for the company the session works in, with a name and scopes. The token acts as the signed-in person, in that company, on /v1: " +
     "it may do what its scopes and the person's permissions there both allow, and it works until it is revoked or the person's membership stops. " +
-    "The answer shows the token once; the server keeps only its hash. It needs a browser session, so a token never makes a token: a token is refused it with 403 session-required.",
+    "The answer shows the token once; the server keeps only its hash. It needs a browser session, so a token never makes a token: a token is refused it with 403 session-required. " +
+    "A session from a BankID login gets 422 bankid-session-not-allowed, and nothing changes.",
   body: z.strictObject({
     name: z.string().min(1).max(100).check(noNul(), wellFormed(), singleLine()).meta({ description: "The token's name, on one line, so its maker knows it again." }),
     scopes: z

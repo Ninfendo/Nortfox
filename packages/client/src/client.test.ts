@@ -409,6 +409,85 @@ describe("createClient", () => {
     ]);
   });
 
+  it("sends each operation of BankID as its operation takes it: the sign-in's with no key, the verification's with one", async () => {
+    const orderId = `nfb_${"B".repeat(43)}`;
+    const order = { orderId, autoStartToken: "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d", qrData: "bankid.made-up.0.00" };
+    const answers: Response[] = [
+      Response.json(order),
+      Response.json({ status: "password-step" }),
+      new Response(null, { status: 204 }),
+      Response.json(order, { status: 201 }),
+      Response.json({ status: "complete" }),
+    ];
+    const calls: [string, RequestInit][] = [];
+    const client = createClient({
+      baseUrl: "https://nortfox.example",
+      fetch: (input, init) => {
+        calls.push([input, init]);
+        return Promise.resolve(answers.shift() ?? Response.json({}));
+      },
+    });
+    const requestId = `nfq_${"Q".repeat(43)}`;
+    await expect(client.startBankIdLogin({ authorizationRequestId: requestId })).resolves.toEqual(order);
+    await expect(client.collectBankIdLogin({ orderId })).resolves.toEqual({ status: "password-step" });
+    await expect(client.confirmBankIdLogin({ orderId, password: "mitt-lösenord-här" })).resolves.toBeUndefined();
+    await expect(client.startBankIdVerification({ operation: "deleteMe", change: { confirmation: true } }, { idempotencyKey: "bankid-1" })).resolves.toEqual(order);
+    await expect(client.collectBankIdVerification({ orderId }, { idempotencyKey: "bankid-2" })).resolves.toEqual({ status: "complete" });
+    const json = { accept: "application/json", "content-type": "application/json" };
+    expect(calls).toEqual([
+      ["https://nortfox.example/v1/auth/bankid", { method: "POST", headers: json, body: `{"authorizationRequestId":"${requestId}"}` }],
+      [`https://nortfox.example/v1/auth/bankid/${orderId}/collect`, { method: "POST", headers: { accept: "application/json" } }],
+      [`https://nortfox.example/v1/auth/bankid/${orderId}/confirm`, { method: "POST", headers: json, body: '{"password":"mitt-lösenord-här"}' }],
+      [
+        "https://nortfox.example/v1/me/verifications/bankid",
+        { method: "POST", headers: { ...json, "idempotency-key": "bankid-1" }, body: '{"operation":"deleteMe","change":{"confirmation":true}}' },
+      ],
+      [`https://nortfox.example/v1/me/verifications/bankid/${orderId}/collect`, { method: "POST", headers: { accept: "application/json", "idempotency-key": "bankid-2" } }],
+    ]);
+  });
+
+  it("sends each operation of OIDC as its operation takes it: the sign-in's as a GET that does not follow its 303, the link's with a key", async () => {
+    const provider = "google";
+    const state = `nff_${"F".repeat(43)}`;
+    const requestId = `nfq_${"Q".repeat(43)}`;
+    const authorize = "https://idp.example.com/authorize?client_id=made-up";
+    const back = "https://nortfox.example/";
+    const answers: Response[] = [
+      new Response(JSON.stringify({ location: authorize }), { status: 303, headers: { location: authorize, "content-type": "application/json" } }),
+      new Response(JSON.stringify({ location: back }), { status: 303, headers: { location: back, "content-type": "application/json" } }),
+      Response.json({ location: authorize }, { status: 201 }),
+      new Response(null, { status: 204 }),
+      new Response(null, { status: 204 }),
+    ];
+    const calls: [string, RequestInit][] = [];
+    const client = createClient({
+      baseUrl: "https://nortfox.example",
+      fetch: (input, init) => {
+        calls.push([input, init]);
+        return Promise.resolve(answers.shift() ?? Response.json({}));
+      },
+    });
+    await expect(client.startOidcLogin({ provider, authorizationRequestId: requestId })).resolves.toEqual({ location: authorize });
+    await expect(client.completeOidcLogin({ provider, code: "made-up-code", state, iss: "https://idp.example.com" })).resolves.toEqual({ location: back });
+    await expect(client.startOidcLink({ provider }, { idempotencyKey: "oidc-1" })).resolves.toEqual({ location: authorize });
+    await expect(client.linkOidc({ provider, code: "made-up-code", state, verification: { password: "mitt-lösenord-här" } }, { idempotencyKey: "oidc-2" })).resolves.toBeUndefined();
+    await expect(client.unlinkOidc({ provider, verification: { password: "mitt-lösenord-här" } }, { idempotencyKey: "oidc-3" })).resolves.toBeUndefined();
+    const json = { accept: "application/json", "content-type": "application/json" };
+    expect(calls).toEqual([
+      [`https://nortfox.example/v1/auth/oidc/google/start?authorizationRequestId=${requestId}`, { method: "GET", headers: { accept: "application/json" }, redirect: "manual" }],
+      [
+        `https://nortfox.example/v1/auth/oidc/google/callback?code=made-up-code&state=${state}&iss=https%3A%2F%2Fidp.example.com`,
+        { method: "GET", headers: { accept: "application/json" }, redirect: "manual" },
+      ],
+      ["https://nortfox.example/v1/me/oidc/google/start", { method: "POST", headers: { accept: "application/json", "idempotency-key": "oidc-1" } }],
+      [
+        "https://nortfox.example/v1/me/oidc/google",
+        { method: "POST", headers: { ...json, "idempotency-key": "oidc-2" }, body: `{"code":"made-up-code","state":"${state}","verification":{"password":"mitt-lösenord-här"}}` },
+      ],
+      ["https://nortfox.example/v1/me/oidc/google", { method: "DELETE", headers: { ...json, "idempotency-key": "oidc-3" }, body: '{"verification":{"password":"mitt-lösenord-här"}}' }],
+    ]);
+  });
+
   it("reads Kontoaktivitet, and sends a deletion of the identity with its confirmation, as their operations take them", async () => {
     const activity = {
       events: [{ kind: "company-left", at: "2090-03-15T10:00:00.000Z", details: { companyId: "0b7c9d2e-4f61-4a8b-9c3d-2e1f0a9b8c7d", name: "Testbolaget Alfa AB" } }],

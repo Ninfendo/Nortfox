@@ -18,12 +18,19 @@
 //   the login challenges, the sessions, the reset links, the recovery code,
 //   the pending e-mail change, the counts of failed attempts (also those of
 //   an identifier form of the identity), Kontoaktivitet, the recent
-//   companies, the idempotency keys of the person's writes, and the work
-//   e-mail and phone of every membership of the identity, the removed and
-//   left ones too; and it revokes every MCP access and refresh token of the
-//   person's consents. It keeps everything else: the identity's id and
-//   name, every membership as it was, the API tokens and the consents, the
-//   invitations, the entries and the behandlingshistorik.
+//   companies, the idempotency keys of the person's writes, the OIDC links
+//   with their labels, the requests to link one, the BankID orders that
+//   name the identity (its verifications, and a login that completed for
+//   it), and the work e-mail and phone of every membership of the identity,
+//   the removed and left ones too; and it revokes every MCP access and
+//   refresh token of the person's consents. The same update empties the
+//   time BankID was turned on. It keeps everything else: the identity's id
+//   and name, every membership as it was, the API tokens and the consents,
+//   the invitations, the entries and the behandlingshistorik.
+// - The erasure never waits for a row that another transaction holds, and
+//   leaves it to the purge. No row that it or the purge deletes is one that
+//   such a row points to: a session or an authorization request that a held
+//   row names is erased with no wait.
 // - Migration 0012 erases the same of each identity that was deleted before
 //   it, such as one that a setup link replaced.
 
@@ -57,7 +64,7 @@ import {
   tokenHash,
 } from "../../../test/identities.ts";
 import { aCompany, addMembership, asMember, changeMembership, type Company } from "../../../test/memberships.ts";
-import { logIn, registerClient } from "../../../test/oauth.ts";
+import { logIn, openRequest, registerClient } from "../../../test/oauth.ts";
 import { expectNoSecretsAtRest } from "../../../test/secrets.ts";
 import { addApiToken } from "../../../test/tokens.ts";
 import { migrate, readMigrations } from "../../db/migrate.ts";
@@ -119,6 +126,16 @@ function changes(before: Rows, after: Rows): Record<string, Change> {
 /** A made-up HMAC of a code: 32 bytes. */
 function someHmac(): Buffer {
   return randomBytes(32);
+}
+
+/** A made-up sealed value of `length` bytes: version 1, key id 1, then the nonce, the ciphertext and the tag. */
+function sealedOf(length: number): Buffer {
+  return Buffer.concat([Buffer.from([1, 1]), randomBytes(length - 2)]);
+}
+
+/** A nonce as the server makes one: 43 characters of base64url. */
+function someNonce(): string {
+  return randomBytes(32).toString("base64url");
 }
 
 /** Deletes `person`'s identity as the app, as the person, as deleteMe does. */
@@ -344,7 +361,36 @@ describe("deleting an identity", () => {
             [REQUEST_HASH],
           ),
         );
+        // BankID on, a login that completed for the person, a verification, an OIDC link with its label, and a request to link one.
+        const number = (await owner.query<{ number: string }>("SELECT personal_identity_number AS number FROM access.identities WHERE id = $1", [person])).rows[0]?.number;
+        await owner.query("UPDATE access.identities SET bankid_enabled_at = $2 WHERE id = $1", [person, T0]);
+        const [login] = await anonymously<{ id: string }>(app, "SELECT access.open_bankid_login($1, $2, NULL, $3, $4, $5, $6, $7) AS id", [
+          tokenHash(),
+          tokenHash(),
+          randomUUID(),
+          randomUUID(),
+          sealedOf(66),
+          T0,
+          later(T0, 10),
+        ]);
+        await anonymously(app, "SELECT * FROM access.complete_bankid_login($1, $2, $3)", [login?.id, number, later(T0, 1)]);
+        await asPerson(app, person, () =>
+          app.query("SELECT access.open_bankid_verification($1, 'unlinkOidc', $2, $3, $4, $5, $6, $7)", [tokenHash(), someHmac(), randomUUID(), randomUUID(), sealedOf(66), T0, later(T0, 10)]),
+        );
+        await owner.query("INSERT INTO access.oidc_links (identity_id, provider, subject, account_label, linked_at) VALUES ($1, 'google', $2, $3, $4)", [
+          person,
+          randomUUID(),
+          `${person === alva ? "alva" : "bodil"}.privat@example.com`,
+          T0,
+        ]);
+        const [session] = await anonymously<{ id: string }>(app, "SELECT access.open_session($1, $2, 'bankid', NULL, NULL, $3) AS id", [tokenHash(), person, T0]);
+        await asPerson(app, person, () =>
+          app.query("SELECT access.open_oidc_link($1, $2, $3, 'apple', $4, $5, $6)", [tokenHash(), someNonce(), sealedOf(73), session?.id, T0, later(T0, 10)]),
+        );
       }
+      // Rows that name no identity stay: a BankID login order still pending, and a request to sign in with OIDC.
+      await anonymously(app, "SELECT access.open_bankid_login($1, $2, NULL, $3, $4, $5, $6, $7)", [tokenHash(), tokenHash(), randomUUID(), randomUUID(), sealedOf(66), T0, later(T0, 10)]);
+      await anonymously(app, "SELECT access.open_oidc_login($1, $2, $3, 'google', $4, NULL, NULL, $5, $6)", [tokenHash(), someNonce(), sealedOf(73), tokenHash(), T0, later(T0, 10)]);
       // Alva leaves Alfa and is removed from Beta; the server revokes her token and consent when she goes, which this test leaves as they are.
       await leave(alfa, inAlfa, alva);
       await changeMembership(app, beta, inBeta, "status = 'removed'");
@@ -367,6 +413,9 @@ describe("deleting an identity", () => {
         "access.recent_companies": ofAlva("identity_id"),
         "access.idempotency_keys": ofAlva("actor_id"),
         "access.membership_contacts": (row) => row["membership_id"] === inAlfa || row["membership_id"] === inBeta,
+        "access.oidc_links": ofAlva("identity_id"),
+        "access.oidc_requests": ofAlva("identity_id"),
+        "access.bankid_orders": ofAlva("identity_id"),
       };
       expect(Object.keys(changed).sort()).toEqual([...Object.keys(erased), "access.identities", "access.oauth_access_tokens", "access.oauth_refresh_tokens"].sort());
       for (const [table, isAlvas] of Object.entries(erased)) {
@@ -379,15 +428,22 @@ describe("deleting an identity", () => {
       }
       expect(changed["access.attempt_counters"]?.removed).toHaveLength(5);
       expect(changed["access.idempotency_keys"]?.removed).toHaveLength(2);
-      // The identity keeps its id, its name and when it was made, and holds no e-mail address, personnummer or mobile number.
+      expect(changed["access.sessions"]?.removed).toHaveLength(2);
+      // Her login order that completed, and her verification; the order that names no one stays.
+      expect(changed["access.bankid_orders"]?.removed.map((row) => row["purpose"]).sort()).toEqual(["login", "verification"]);
+      expect(changed["access.oidc_requests"]?.removed.map((row) => row["purpose"])).toEqual(["link"]);
+      expect(changed["access.oidc_links"]?.removed.map((row) => row["account_label"])).toEqual(["alva.privat@example.com"]);
+      // The identity keeps its id, its name and when it was made, and holds no e-mail address, personnummer or mobile number, and BankID is off.
       const identity = changed["access.identities"];
       expect(identity?.removed).toHaveLength(1);
+      expect(identity?.removed[0]?.["bankid_enabled_at"]).toEqual(expect.any(String));
       expect(identity?.added).toEqual([
         {
           ...identity?.removed[0],
           email: null,
           personal_identity_number: null,
           mobile: null,
+          bankid_enabled_at: null,
           status: "deleted",
           deleted_at: expect.any(String) as unknown,
         },
@@ -498,6 +554,101 @@ describe("deleting an identity", () => {
         expect(await rows()).toEqual({ sessions: 0, devices: 0, changes: 0, codes: 0 });
       });
     }
+
+    // The rows of BankID and OIDC name a session or an authorization request
+    // by a plain id, with no foreign key (0013). So the deletion erases a
+    // session that a held link request names, and the purge an authorization
+    // request that a held BankID order or login challenge names, with no
+    // wait; each held row stays until the purge's next run.
+    it("never waits for a request to link an OIDC account that another transaction holds: erases the session it names, and leaves it to the purge", async () => {
+      const person = await addIdentity(owner, { name: "Åke Nord" });
+      const [session] = await anonymously<{ id: string }>(app, "SELECT access.open_session($1, $2, 'password-email', 'totp', NULL, $3) AS id", [tokenHash(), person, T0]);
+      const request = await asPerson(app, person, () =>
+        app.query<{ id: string }>("SELECT access.open_oidc_link($1, $2, $3, 'google', $4, $5, $6) AS id", [tokenHash(), someNonce(), sealedOf(73), session?.id, T0, later(T0, 10)]),
+      );
+      const rows = async (): Promise<Record<string, number>> =>
+        (
+          await owner.query<Record<string, number>>(
+            `SELECT (SELECT count(*)::int FROM access.sessions WHERE identity_id = $1) AS sessions,
+               (SELECT count(*)::int FROM access.oidc_requests WHERE identity_id = $1) AS requests`,
+            [person],
+          )
+        ).rows[0] ?? {};
+      const holder = await db.admin();
+      try {
+        await holder.query("BEGIN");
+        await holder.query("SELECT 1 FROM access.oidc_requests WHERE id = $1 FOR UPDATE", [request.rows[0]?.id]);
+        await inTransaction(app, { actor: person, kind: "user", channel: "rest" }, async () => {
+          await app.query("SET LOCAL lock_timeout = '2s'");
+          await app.query(DELETE_IDENTITY, [person]);
+        });
+      } finally {
+        await holder.query("COMMIT");
+        await holder.end();
+      }
+      expect(await identityOf(person)).toMatchObject({ status: "deleted" });
+      expect(await rows()).toEqual({ sessions: 0, requests: 1 });
+      await inTransaction(app, { channel: "rest" }, () => app.query("SELECT access.purge_expired($1)", [T0]));
+      expect(await rows()).toEqual({ sessions: 0, requests: 0 });
+    });
+
+    it("never waits for a BankID order or a login challenge that another transaction holds and that names an authorization request: the purge erases the request with no wait, and then them", async () => {
+      const person = await addIdentity(owner, { name: "Bror Viklund", personalIdentityNumber: PERSONAL_IDENTITY_NUMBERS[2] });
+      await owner.query("UPDATE access.identities SET bankid_enabled_at = $2 WHERE id = $1", [person, T0]);
+      const client = await registerClient(app, { at: T0 });
+      const request = await openRequest(app, client.id, { at: T0 });
+      const [order] = await anonymously<{ id: string }>(app, "SELECT access.open_bankid_login($1, $2, $3, $4, $5, $6, $7, $8) AS id", [
+        tokenHash(),
+        request.binding,
+        request.id,
+        randomUUID(),
+        randomUUID(),
+        sealedOf(66),
+        T0,
+        later(T0, 15),
+      ]);
+      await anonymously(app, "SELECT * FROM access.complete_bankid_login($1, $2, $3)", [order?.id, PERSONAL_IDENTITY_NUMBERS[2], later(T0, 1)]);
+      const [challenge] = await anonymously<{ id: string }>(app, "SELECT access.open_challenge($1, $2, 'password-personnummer', NULL, $3, $4, $5) AS id", [
+        tokenHash(),
+        person,
+        T0,
+        later(T0, 20),
+        request.id,
+      ]);
+      const rows = async (): Promise<Record<string, number>> =>
+        (
+          await owner.query<Record<string, number>>(
+            `SELECT (SELECT count(*)::int FROM access.bankid_orders WHERE id = $1) AS orders,
+               (SELECT count(*)::int FROM access.login_challenges WHERE id = $2) AS challenges,
+               (SELECT count(*)::int FROM access.oauth_requests WHERE id = $3) AS requests`,
+            [order?.id, challenge?.id, request.id],
+          )
+        ).rows[0] ?? {};
+      const purge = (at: Date): Promise<unknown> =>
+        inTransaction(app, { channel: "rest" }, async () => {
+          await app.query("SET LOCAL lock_timeout = '2s'");
+          await app.query("SELECT access.purge_expired($1)", [at]);
+        });
+      const holder = await db.admin();
+      try {
+        await holder.query("BEGIN");
+        await holder.query("SELECT 1 FROM access.bankid_orders WHERE id = $1 FOR UPDATE", [order?.id]);
+        await holder.query("SELECT 1 FROM access.login_challenges WHERE id = $1 FOR UPDATE", [challenge?.id]);
+        // The deletion and the purge would each fail on its lock timeout if it waited for a held row.
+        await inTransaction(app, { actor: person, kind: "user", channel: "rest" }, async () => {
+          await app.query("SET LOCAL lock_timeout = '2s'");
+          await app.query(DELETE_IDENTITY, [person]);
+        });
+        expect(await rows()).toEqual({ orders: 1, challenges: 1, requests: 1 });
+        await purge(later(T0, 10));
+        expect(await rows()).toEqual({ orders: 1, challenges: 1, requests: 0 });
+      } finally {
+        await holder.query("COMMIT");
+        await holder.end();
+      }
+      await purge(later(T0, 10));
+      expect(await rows()).toEqual({ orders: 0, challenges: 0, requests: 0 });
+    });
 
     it("waits for a work contact that another transaction holds, and then erases it: the purge never would", async () => {
       const person = await addIdentity(owner, { name: "Vera Strand" });

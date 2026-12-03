@@ -6,13 +6,27 @@
 // identity is ever deleted: a deleted identity keeps its row, its id and its
 // name, so it stays the actor on its entries, and holds no e-mail address,
 // personnummer or mobile number. The app works as the person, on the
-// person's own row. The owner stands for the database's own functions, which
-// make the identities.
+// person's own row, and never on the time BankID was turned on, which only
+// the first BankID login's password step sets, once. The owner stands for the
+// database's own functions, which make the identities.
 
+import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { CHECK_VIOLATION, INSUFFICIENT_PRIVILEGE, UNIQUE_VIOLATION, expectError, expectRefusal, freshDatabase, type TestDatabase } from "../../../test/database.ts";
-import { DELETE_IDENTITY, PERSONAL_IDENTITY_NUMBERS, addIdentity, asPerson, deleteIdentity, someEmail } from "../../../test/identities.ts";
+import {
+  DELETE_IDENTITY,
+  PERSONAL_IDENTITY_NUMBERS,
+  addIdentity,
+  anonymously,
+  asPerson,
+  deleteIdentity,
+  later,
+  phcString,
+  sealedSecret,
+  someEmail,
+  tokenHash,
+} from "../../../test/identities.ts";
 
 const [FIRST_NUMBER, SECOND_NUMBER, THIRD_NUMBER] = PERSONAL_IDENTITY_NUMBERS;
 
@@ -28,7 +42,11 @@ interface IdentityRow {
   readonly status: string;
   readonly created_at: string | null;
   readonly deleted_at: string | null;
+  readonly bankid_enabled_at: string | null;
 }
+
+/** The refusal of a write of the time BankID was turned on, other than its one set. */
+const BANKID_SET_ONCE = { field: "bankid_enabled_at", operation: "update" };
 
 describe("the login identities", () => {
   let db: TestDatabase;
@@ -54,7 +72,7 @@ describe("the login identities", () => {
 
   async function identityOf(id: string): Promise<IdentityRow | undefined> {
     const found = await owner.query<IdentityRow>(
-      "SELECT id, name, email, personal_identity_number, mobile, language, two_step, status, created_at::text, deleted_at::text FROM access.identities WHERE id = $1",
+      "SELECT id, name, email, personal_identity_number, mobile, language, two_step, status, created_at::text, deleted_at::text, bankid_enabled_at::text FROM access.identities WHERE id = $1",
       [id],
     );
     return found.rows[0];
@@ -190,5 +208,116 @@ describe("the login identities", () => {
     await expectError(update(person, "two_step = 'never'"), CHECK_VIOLATION, /identities_two_step_known/);
     await expectError(update(person, "status = 'paused'"), CHECK_VIOLATION, /identities_status_known/);
     await expectError(addIdentity(owner, { twoStep: "sometimes" }), CHECK_VIOLATION, /identities_two_step_known/);
+  });
+
+  // BankID is turned on by the first BankID login's password step (the
+  // owner's choice C of 2026-12-01), through the owner function that
+  // confirmBankIdLogin calls (bankid-oidc-tables.db.test.ts). The identities'
+  // trigger runs as the owner, so it cannot tell that function from the app:
+  // the app's UPDATE is granted by column, and leaves this one out.
+  describe("the time BankID was turned on", () => {
+    it("goes from none to a time once, only while a personnummer is set, and never changes or clears after", async () => {
+      const person = await addIdentity(owner);
+      const at = "2090-03-15 10:00:00+00";
+      await expectRefusal(owner.query("UPDATE access.identities SET bankid_enabled_at = $2 WHERE id = $1", [person, at]), "immutable_field", BANKID_SET_ONCE);
+      // Not together with a personnummer that comes in the same update either: the number comes first.
+      await expectRefusal(
+        owner.query("UPDATE access.identities SET personal_identity_number = $2, bankid_enabled_at = $3 WHERE id = $1", [person, FIRST_NUMBER, at]),
+        "immutable_field",
+        BANKID_SET_ONCE,
+      );
+      await owner.query("UPDATE access.identities SET personal_identity_number = $2 WHERE id = $1", [person, FIRST_NUMBER]);
+      expect((await identityOf(person))?.bankid_enabled_at).toBeNull();
+      await owner.query("UPDATE access.identities SET bankid_enabled_at = $2 WHERE id = $1", [person, at]);
+      const on = (await identityOf(person))?.bankid_enabled_at;
+      expect(on).not.toBeNull();
+      await expectRefusal(owner.query("UPDATE access.identities SET bankid_enabled_at = bankid_enabled_at + interval '1 second' WHERE id = $1", [person]), "immutable_field", BANKID_SET_ONCE);
+      await expectRefusal(owner.query("UPDATE access.identities SET bankid_enabled_at = NULL WHERE id = $1", [person]), "immutable_field", BANKID_SET_ONCE);
+      // The same time again is no change, and the row's other changes keep it.
+      await owner.query("UPDATE access.identities SET bankid_enabled_at = bankid_enabled_at, name = 'Alva Berg Holm' WHERE id = $1", [person]);
+      expect((await identityOf(person))?.bankid_enabled_at).toBe(on);
+      // An identity is never made with BankID on.
+      await expectRefusal(
+        owner.query("INSERT INTO access.identities (name, email, personal_identity_number, bankid_enabled_at) VALUES ('Cecilia Holm', $1, $2, $3)", [someEmail(), SECOND_NUMBER, at]),
+        "immutable_field",
+        { field: "bankid_enabled_at", operation: "create" },
+      );
+    });
+
+    it("is never the app's to set or clear: its UPDATE is granted on every other column", async () => {
+      const person = await addIdentity(owner, { personalIdentityNumber: FIRST_NUMBER });
+      await expectError(update(person, "bankid_enabled_at = pg_catalog.now()"), INSUFFICIENT_PRIVILEGE, /permission denied for table identities/);
+      await expectError(update(person, "bankid_enabled_at = NULL"), INSUFFICIENT_PRIVILEGE, /permission denied for table identities/);
+      expect((await identityOf(person))?.bankid_enabled_at).toBeNull();
+      // The person's own changes go on as before.
+      await update(person, "name = 'Alva Berg Holm', mobile = '070-174 06 22', language = 'en', two_step = 'every_login'");
+      expect(await identityOf(person)).toMatchObject({ name: "Alva Berg Holm", mobile: "070-174 06 22", language: "en", two_step: "every_login", bankid_enabled_at: null });
+      const granted = await owner.query<{ name: string }>(
+        `SELECT a.attname::text AS name FROM pg_catalog.pg_attribute AS a
+         WHERE a.attrelid = 'access.identities'::pg_catalog.regclass AND a.attnum > 0 AND NOT a.attisdropped
+           AND pg_catalog.has_column_privilege('nortfox_app', a.attrelid, a.attnum, 'UPDATE')
+         ORDER BY a.attnum`,
+      );
+      expect(granted.rows.map((row) => row.name)).toEqual(["id", "name", "email", "personal_identity_number", "mobile", "language", "two_step", "status", "created_at", "deleted_at"]);
+      const table = await owner.query<{ may: boolean }>("SELECT pg_catalog.has_table_privilege('nortfox_app', 'access.identities', 'UPDATE') AS may");
+      expect(table.rows).toEqual([{ may: false }]);
+    });
+
+    it("is emptied by the update that deletes the identity, which does not name it, as deleteMe and a setup link's replacement do", async () => {
+      const person = await addIdentity(owner, { personalIdentityNumber: SECOND_NUMBER });
+      await owner.query("UPDATE access.identities SET bankid_enabled_at = '2090-03-15 10:00:00+00' WHERE id = $1", [person]);
+      await deleteIdentity(app, person);
+      expect(await identityOf(person)).toMatchObject({ status: "deleted", personal_identity_number: null, bankid_enabled_at: null });
+      // The unfinished identity that a setup link replaces, on an install of its own.
+      const install = await freshDatabase();
+      try {
+        const installApp = await install.connect("app");
+        const installOwner = await install.connect("owner");
+        const T0 = new Date("2090-03-15T10:00:00.000Z");
+        const end = later(T0, 28 * 24 * 60);
+        const firstLink = tokenHash();
+        await anonymously(installApp, "SELECT access.create_setup_token($1, $2, $3)", [firstLink, T0, end]);
+        const unfinished = randomUUID();
+        await anonymously(installApp, "SELECT access.complete_setup($1, $2, $3, 'Alva Berg', $4, $5, $6, $7)", [firstLink, T0, unfinished, someEmail(), phcString(), randomUUID(), sealedSecret()]);
+        await installOwner.query("UPDATE access.identities SET personal_identity_number = $2 WHERE id = $1", [unfinished, THIRD_NUMBER]);
+        await installOwner.query("UPDATE access.identities SET bankid_enabled_at = $2 WHERE id = $1", [unfinished, T0]);
+        const secondLink = tokenHash();
+        await anonymously(installApp, "SELECT access.create_setup_token($1, $2, $3)", [secondLink, later(T0, 1), end]);
+        await anonymously(installApp, "SELECT access.complete_setup($1, $2, $3, 'Alva Berg', $4, $5, $6, $7)", [
+          secondLink,
+          later(T0, 2),
+          randomUUID(),
+          someEmail(),
+          phcString(),
+          randomUUID(),
+          sealedSecret(),
+        ]);
+        const replaced = await installOwner.query("SELECT status, personal_identity_number, bankid_enabled_at FROM access.identities WHERE id = $1", [unfinished]);
+        expect(replaced.rows).toEqual([{ status: "deleted", personal_identity_number: null, bankid_enabled_at: null }]);
+      } finally {
+        await install.close();
+      }
+    });
+
+    it("holds nothing on a deleted identity, also with the trigger off (identities_deleted_holds_nothing)", async () => {
+      const person = await addIdentity(owner, { personalIdentityNumber: THIRD_NUMBER });
+      await owner.query("UPDATE access.identities SET bankid_enabled_at = '2090-03-15 10:00:00+00' WHERE id = $1", [person]);
+      const admin = await db.admin();
+      try {
+        await admin.query("BEGIN");
+        await admin.query("SET LOCAL session_replication_role = replica");
+        await expectError(
+          admin.query(
+            "UPDATE access.identities SET status = 'deleted', email = NULL, personal_identity_number = NULL, mobile = NULL, deleted_at = pg_catalog.clock_timestamp() WHERE id = $1",
+            [person],
+          ),
+          CHECK_VIOLATION,
+          /identities_deleted_holds_nothing/,
+        );
+      } finally {
+        await admin.query("ROLLBACK");
+        await admin.end();
+      }
+    });
   });
 });

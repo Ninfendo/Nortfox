@@ -24,10 +24,12 @@
 // The table says which for every reason, so a new reason does not compile
 // until someone decides.
 //
-// A unique violation (23505) is a rule's refusal on three keys (plan 2.21):
-// the identities' e-mail address in any letter case (email-taken) and
-// personnummer (personal-identity-number-taken), and a person's one live
-// membership in a company (already-member). The e-mail key is the only check
+// A unique violation (23505) is a rule's refusal on five keys (plan 2.21 and
+// 2.17): the identities' e-mail address in any letter case (email-taken) and
+// personnummer (personal-identity-number-taken), a person's one live
+// membership in a company (already-member), and, which linkOidc meets, an
+// OIDC account that another identity has linked (oidc-account-taken) and an
+// identity's one link of a provider (oidc-provider-linked). The e-mail key is the only check
 // of a new identity's address in acceptInvitation, since the app reads no
 // other identity. Elsewhere a check of the server's comes first, and only a
 // race gets past it: completeSetup's of the install, for the e-mail key, and
@@ -94,6 +96,8 @@ export const UNIQUE_REFUSALS: ReadonlyMap<string, UniqueRefusal> = new Map<strin
   ["identities_email_key", { code: "email-taken", detail: "Another identity has this e-mail address, in any letter case.", field: "email" }],
   ["identities_personal_identity_number_key", { code: "personal-identity-number-taken", detail: "Another identity has this personnummer.", field: "personalIdentityNumber" }],
   ["memberships_one_live", { code: "already-member", detail: "The person is a member of the company already." }],
+  ["oidc_links_account_key", { code: "oidc-account-taken", detail: "Another NortFox ID has linked this account of the provider." }],
+  ["oidc_links_one_per_provider", { code: "oidc-provider-linked", detail: "Your NortFox ID has an account of this provider linked already: unlink it first." }],
 ]);
 
 /** PostgreSQL's SQLSTATE of a unique violation. */

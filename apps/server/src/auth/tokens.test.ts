@@ -28,6 +28,7 @@ describe("a token", () => {
       mcpAccess: "o",
       mcpRefresh: "r",
       bankidOrder: "b",
+      oidcState: "f",
     });
     expect(new Set(Object.values(TOKEN_LETTERS)).size).toBe(KINDS.length);
   });

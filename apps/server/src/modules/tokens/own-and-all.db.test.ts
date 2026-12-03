@@ -18,7 +18,7 @@ import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appPool, bearer, postMcp, type AppPool, type ProblemBody } from "../../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
-import { expectNoTokensButIssued, liveAccessToken, logInThroughStep, oauthErrorOf, refresh, tokensOf, type StepTokens } from "../../../test/oauth.ts";
+import { expectNoTokensButIssuedFromSignInApps, liveAccessToken, logInThroughStep, oauthErrorOf, refresh, tokensOf, type StepTokens } from "../../../test/oauth.ts";
 import { expectNoSecretsAtRestFromSignInApps, getAs, jsonOf, signInApp, testClock, writeAs, type SignInApp } from "../../../test/sign-in.ts";
 import { asToken, makeApiToken, type MadeApiToken } from "../../../test/tokens.ts";
 import { apiCompany, newMember, sessionIn, type ApiCompany } from "../../../test/users.ts";
@@ -298,7 +298,7 @@ describe("own and all API tokens", () => {
   });
 
   it("leaves no token in an answer but those the MCP login gave, and no secret at rest", async () => {
-    expectNoTokensButIssued(server);
+    expectNoTokensButIssuedFromSignInApps();
     await expectNoSecretsAtRestFromSignInApps(db);
   });
 });

@@ -72,7 +72,7 @@ import {
   type SignInApp,
   type TestIdentity,
 } from "../../test/sign-in.ts";
-import { approveThroughStep, expectNoTokensButIssued, mcpLogin } from "../../test/oauth.ts";
+import { approveThroughStep, expectNoTokensButIssuedFromSignInApps, mcpLogin } from "../../test/oauth.ts";
 import { makeApiToken } from "../../test/tokens.ts";
 import { apiCompany, calls, invite, newMember, sessionIn, type ApiCompany, type TestMember } from "../../test/users.ts";
 
@@ -253,6 +253,13 @@ describe("every operation and every role", () => {
     totpCodeOf: () => Promise.reject(new Error("No operation with a permission takes a code of a new TOTP secret.")),
     resetToken: () => Promise.reject(new Error("No operation with a permission takes a password reset link.")),
     recoveryCode: () => Promise.reject(new Error("No operation with a permission takes a recovery code.")),
+    bankIdLogin: () => Promise.reject(new Error("No operation with a permission takes a BankID login order.")),
+    bankIdFirstLogin: () => Promise.reject(new Error("No operation with a permission takes the first BankID login's order.")),
+    bankIdSessionOf: () => Promise.reject(new Error("No operation with a permission takes a session from a BankID login.")),
+    bankIdVerificationOf: () => Promise.reject(new Error("No operation with a permission takes a BankID verification order.")),
+    oidcLogin: () => Promise.reject(new Error("No operation with a permission takes an OIDC sign-in.")),
+    oidcLinkOf: () => Promise.reject(new Error("No operation with a permission takes an OIDC link.")),
+    oidcLinkedOf: () => Promise.reject(new Error("No operation with a permission takes an OIDC link.")),
   };
 
   /** Arguments of `operation` that succeed for a holder: the test-only reads take none. */
@@ -442,7 +449,7 @@ describe("every operation and every role", () => {
   });
 
   it("leaves no token in an answer but the code of the owner's consent, and no secret at rest", async () => {
-    expectNoTokensButIssued(server);
+    expectNoTokensButIssuedFromSignInApps();
     await expectNoSecretsAtRestFromSignInApps(db);
   });
 });

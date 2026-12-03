@@ -15,7 +15,9 @@
 // and the cap of the password step, the same for a known and an unknown
 // identifier, and Kontoaktivitet records the lock. With no mail set up for
 // the install, a new address is refused with mail-not-configured before
-// anything counts. The people, the numbers and the addresses are made up.
+// anything counts. After a change of install secret, a code is checked under
+// the key of its row's key id, which an old key file gives. The people, the
+// numbers and the addresses are made up.
 
 import type { Client, QueryResultRow } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -443,6 +445,37 @@ describe("the recovery code", () => {
       } finally {
         await held.pool.end();
       }
+    });
+
+    it("checks a code made under an old key under its row's key id while that old key's file is given, and fits it to no code without it", async () => {
+      // After a change of install secret: key id 10, with and without the old key file of key id 9, the test install key.
+      const secret = Buffer.from("the new made-up install secret of a test of recovery codes, which no install holds", "utf8");
+      const rotated = signInApp(pool.database, { clock: server.clock, options: { installKey: new InstallKey(10, secret, [TEST_INSTALL_KEY]) } });
+      const withoutOld = signInApp(pool.database, { clock: server.clock, options: { installKey: new InstallKey(10, secret) } });
+      const keyIdOf = async (person: string) =>
+        (await superuser.query<{ key_id: number }>("SELECT key_id FROM access.recovery_codes WHERE identity_id = $1", [person])).rows.map((row) => row.key_id);
+
+      const { person, code } = await withCode();
+      expect(await keyIdOf(person.id)).toEqual([9]);
+      expect(await jsonOf(await signedOut.useRecoveryCode(withoutOld, { identifier: person.email, recoveryCode: code, mobile: "070-174 06 33" }), 422)).toEqual(RECOVERY_FAILED);
+      expect(await jsonOf(await signedOut.useRecoveryCode(rotated, { identifier: person.email, recoveryCode: wrongCode(code), mobile: "070-174 06 33" }), 422)).toEqual(RECOVERY_FAILED);
+      expect(await codeUsedAt(person.id)).toEqual([null]);
+      expect((await signedOut.useRecoveryCode(rotated, { identifier: person.email, recoveryCode: code, mobile: "070-174 06 33" })).status).toBe(204);
+      expect((await identityOf(person.id)).mobile).toBe("070-174 06 33");
+
+      // The e-mail path: the change opens under key id 10 while it waits on a code of key id 9, and both check.
+      const other = await withCode();
+      expect((await signedOut.useRecoveryCode(rotated, { identifier: other.person.email, recoveryCode: other.code, email: "jonna.ny@example.com" })).status).toBe(204);
+      const emailCode = rotated.mail.emailCodeTo("jonna.ny@example.com");
+      expect((await superuser.query<{ key_id: number }>("SELECT key_id FROM access.email_changes WHERE identity_id = $1", [other.person.id])).rows).toEqual([{ key_id: 10 }]);
+      expect(await jsonOf(await signedOut.useRecoveryCode(withoutOld, { identifier: other.person.email, recoveryCode: other.code, emailCode }), 422)).toEqual(RECOVERY_FAILED);
+      expect((await signedOut.useRecoveryCode(rotated, { identifier: other.person.email, recoveryCode: other.code, emailCode })).status).toBe(204);
+      expect((await identityOf(other.person.id)).email).toBe("jonna.ny@example.com");
+
+      // A code made under the new key checks without the old key's file.
+      const third = await withCode(rotated);
+      expect(await keyIdOf(third.person.id)).toEqual([10]);
+      expect((await signedOut.useRecoveryCode(withoutOld, { identifier: third.person.email, recoveryCode: third.code, mobile: "070-174 06 34" })).status).toBe(204);
     });
 
     it("takes one change per call: a mobile number, an e-mail address or the e-mail code", async () => {

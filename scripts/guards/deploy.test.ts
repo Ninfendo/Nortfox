@@ -510,7 +510,7 @@ describe("the Caddyfile", () => {
       "log default {",
       "format filter {",
       "wrap json",
-      "request>uri regexp nf[a-z]_[A-Za-z0-9_-]+ REDACTED",
+      "request>uri regexp ([?&]code=)[^&]*|nf[a-z]_[A-Za-z0-9_-]+ ${1}REDACTED",
       "request>remote_ip delete",
       "request>client_ip delete",
       "request>headers>X-Forwarded-For delete",
@@ -531,9 +531,9 @@ describe("the Caddyfile", () => {
     "such as a 502 while the server restarts. With defer, such an error would go without them.";
   const GLOBAL =
     "deploy/caddy/Caddyfile: the global options must be exactly skip_install_trust, servers with protocols h1 h2 alone, " +
-    "and log default, whose format filter wraps json, has request>uri regexp nf[a-z]_[A-Za-z0-9_-]+ REDACTED, " +
+    "and log default, whose format filter wraps json, has request>uri regexp ([?&]code=)[^&]*|nf[a-z]_[A-Za-z0-9_-]+ ${1}REDACTED, " +
     "and deletes request>remote_ip, request>client_ip and request>headers>X-Forwarded-For, and nothing else. " +
-    "Caddy logs the URI and the addresses of a request that it cannot pass to the server: a setup link, an invitation or an authorization request travels in the URI, " +
+    "Caddy logs the URI and the addresses of a request that it cannot pass to the server: a setup link, an invitation, an authorization request or an OIDC provider's code travels in the URI, " +
     "and a client's address is personal data, which NortFox keeps only in a sign-in's entries.";
   const PATH_LINES = SERVER_PATHS.map((path) => `\t\tpath ${path}\n`).join("");
   const PROXY = "deploy/caddy/Caddyfile: handle @server must hold reverse_proxy server:4100 alone: the server, on its port in the stack.";
@@ -563,13 +563,15 @@ describe("the Caddyfile", () => {
     ["the headers set as the answer goes out, which skips Caddy's own errors", '\t\tX-Content-Type-Options "nosniff"\n', '\t\tX-Content-Type-Options "nosniff"\n\t\tdefer\n', HEADERS],
     [
       "no log filter",
-      "\tlog default {\n\t\tformat filter {\n\t\t\twrap json\n\t\t\trequest>uri regexp nf[a-z]_[A-Za-z0-9_-]+ REDACTED\n" +
+      "\tlog default {\n\t\tformat filter {\n\t\t\twrap json\n\t\t\trequest>uri regexp ([?&]code=)[^&]*|nf[a-z]_[A-Za-z0-9_-]+ ${1}REDACTED\n" +
         "\t\t\trequest>remote_ip delete\n\t\t\trequest>client_ip delete\n\t\t\trequest>headers>X-Forwarded-For delete\n\t\t}\n\t}\n",
       "",
       GLOBAL,
     ],
-    ["a log that keeps the tokens", "\t\t\trequest>uri regexp nf[a-z]_[A-Za-z0-9_-]+ REDACTED\n", "", GLOBAL],
-    ["a log filter of one token kind", "regexp nf[a-z]_", "regexp nfq_", GLOBAL],
+    ["a log that keeps the tokens", "\t\t\trequest>uri regexp ([?&]code=)[^&]*|nf[a-z]_[A-Za-z0-9_-]+ ${1}REDACTED\n", "", GLOBAL],
+    ["a log filter of one token kind", "|nf[a-z]_", "|nfq_", GLOBAL],
+    ["a log that keeps an OIDC provider's code", "regexp ([?&]code=)[^&]*|nf[a-z]_", "regexp nf[a-z]_", GLOBAL],
+    ["a log that drops the parameter's name with its code", "${1}REDACTED", "REDACTED", GLOBAL],
     ["a log that keeps the connection's address", "\t\t\trequest>remote_ip delete\n", "", GLOBAL],
     ["a log that keeps the client's address", "\t\t\trequest>client_ip delete\n", "", GLOBAL],
     ["a log that keeps the address of X-Forwarded-For", "\t\t\trequest>headers>X-Forwarded-For delete\n", "", GLOBAL],
@@ -660,6 +662,58 @@ describe("deploy/README.md's Caddy section", () => {
 
   it("lists exactly the five headers with their values, in the guard's order", () => {
     expect(table(["Header", "Value", "Why"]).map((cells) => [...names(cells[0]), ...names(cells[1])])).toEqual(BROWSER_HEADERS.map(([name, value]) => [name, value]));
+  });
+});
+
+// The containers run as other users than the operator, so each secret file
+// must have mode 0644 (deploy/README.md, The secrets). A file that cp or a
+// redirect makes takes its mode from the operator's umask, which a hardened
+// host sets to 077 or 027. So each shell block of the README that writes a
+// file under secrets/ gives it mode 0644 after, in the same block.
+describe("deploy/README.md's secret files", () => {
+  const README = file("deploy/README.md").replace(/\r\n/g, "\n");
+  const BLOCKS = [...README.matchAll(/```sh\n([\s\S]*?)```/g)].map((match) => String(match[1]));
+
+  /** The files under secrets/ that a block's lines write, by a redirect or as cp's target, each with its line. */
+  function writtenIn(lines: readonly string[]): { readonly path: string; readonly line: number }[] {
+    return lines.flatMap((text, line) => {
+      const found = />\s*"?(secrets\/[^\s"]+)"?/.exec(text) ?? /^cp\s+(?:-\S+\s+)*\S+\s+"?(secrets\/[^\s"]+)"?/.exec(text);
+      return found === null ? [] : [{ path: String(found[1]), line }];
+    });
+  }
+
+  /** The files that a block's lines give mode 0644 after `line`. */
+  function readableAfter(lines: readonly string[], line: number): string[] {
+    return lines.slice(line + 1).flatMap((text) => /^chmod 0644 (.+)$/.exec(text)?.[1]?.split(/\s+/) ?? []);
+  }
+
+  /** The writes of the blocks whose file no chmod 0644 after them covers, as "line: path". */
+  function unreadable(blocks: readonly string[]): string[] {
+    return blocks.flatMap((block) => {
+      const lines = block.split("\n");
+      return writtenIn(lines)
+        .filter(({ path, line }) => !readableAfter(lines, line).some((target) => target === path || target === "secrets/*"))
+        .map(({ path, line }) => `${String(line + 1)}: ${path}`);
+    });
+  }
+
+  it("holds shell blocks that write the secrets", () => {
+    expect(BLOCKS.map((block) => writtenIn(block.split("\n")).map(({ path }) => path)).filter((paths) => paths.length > 0)).toEqual([
+      ['secrets/$name', "secrets/install-key"],
+      ["secrets/install-key"],
+      ["secrets/old-install-key-1", "secrets/install-key"],
+    ]);
+  });
+
+  it("gives each file that a shell block writes under secrets/ mode 0644 in the same block", () => {
+    expect(BLOCKS.flatMap((block) => unreadable([block]))).toEqual([]);
+  });
+
+  it("fails a block that copies an old key file and makes it readable nowhere", () => {
+    expect(unreadable(["cp secrets/install-key secrets/old-install-key-1\n{ echo 2; openssl rand -hex 32; } > secrets/install-key\nchmod 0644 secrets/install-key\n"])).toEqual([
+      "1: secrets/old-install-key-1",
+    ]);
+    expect(unreadable(["chmod 0644 secrets/*\nopenssl rand -hex 32 > secrets/postgres-password\n"])).toEqual(["2: secrets/postgres-password"]);
   });
 });
 

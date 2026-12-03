@@ -2,14 +2,16 @@
 
 // docs/api.md states facts of the server that the registry does not hold, so
 // packages/contract's api-docs.test.ts cannot check them: the paths of the
-// MCP login's documents and endpoints, its lifetimes, the limit of each
+// MCP login's documents and endpoints, the routes under /v1 that the route
+// guard pins beside the registry, there and in decision 3, the MCP login's
+// lifetimes, the limit of each
 // address, the challenge of /mcp, the limits on guessing, and the lifetimes
 // and forms of the person's reset link, e-mail code and recovery code. This
 // test reads those places of the text and holds them to the code, so a
 // change of either changes both.
 
 import { readFileSync } from "node:fs";
-import { Verification } from "@nortfox/contract";
+import { ChangeVerification, Verification } from "@nortfox/contract";
 import { describe, expect, it } from "vitest";
 import { TOKEN_LETTERS } from "../auth/tokens.ts";
 import { EMAIL_CODE_MINUTES, RESET_LINK_MINUTES, RESET_PAGE, RESET_PASSWORD } from "../mail/texts.ts";
@@ -56,7 +58,9 @@ describe("docs/api.md's OAuth for MCP clients", () => {
   });
 
   it("names exactly the OAuth endpoints that the route guard pins, each with its method", () => {
-    const pinned = PINNED_V1_ROUTES.filter((route) => route.method !== "OPTIONS" && route.method !== "ALL").map((route) => `${route.method} ${route.path}`);
+    const pinned = PINNED_V1_ROUTES.filter((route) => route.method !== "OPTIONS" && route.method !== "ALL" && route.path.startsWith("/v1/oauth/")).map(
+      (route) => `${route.method} ${route.path}`,
+    );
     const named = names(oauth).filter((name) => /^[A-Z]+ \/v1\//.test(name));
     expect(new Set(named)).toEqual(new Set(pinned));
   });
@@ -72,6 +76,30 @@ describe("docs/api.md's OAuth for MCP clients", () => {
 
   it("gives the access token's expires_in", () => {
     expect(lineStarting(oauth, "A good grant answers")).toContain(`\`expires_in: ${String(LIFETIMES.accessTokenSeconds)}\``);
+  });
+});
+
+describe("docs/api.md's OIDC", () => {
+  it("names exactly the form POSTs of an OIDC provider's answer that the route guard pins, each with its method and its path as the registry writes one", () => {
+    const pinned = PINNED_V1_ROUTES.filter((route) => route.method === "POST" && !route.path.startsWith("/v1/oauth/")).map(
+      (route) => `${route.method} ${route.path.replace(/:([A-Za-z]+)/g, "{$1}")}`,
+    );
+    expect(pinned).toEqual(["POST /v1/auth/oidc/{provider}/callback", "POST /v1/me/oidc/apple/callback"]);
+    const named = names(section("### OIDC")).filter((name) => name.startsWith("POST /v1/"));
+    expect(new Set(named)).toEqual(new Set(pinned));
+  });
+
+  // The route guard pins two kinds of route under /v1 outside the registry: the OAuth endpoints and the form POSTs. Each place that says what it lets through names both.
+  it.each([
+    ["docs/api.md", LINES],
+    ["decision 3", readFileSync(new URL("../../../../docs/decisions/0003-contract-first-rest-and-mcp.md", import.meta.url), "utf8").split(/\r?\n/)],
+  ])("%s names the form POSTs beside the OAuth endpoints wherever it says what the route guard pins", (_name, lines) => {
+    const guarded = lines.filter((line) => line.includes("route guard"));
+    expect(guarded.length).toBeGreaterThan(0);
+    for (const line of guarded) {
+      expect(line).toContain("OAuth endpoints");
+      expect(line).toContain("form POST");
+    }
   });
 });
 
@@ -132,6 +160,18 @@ describe("docs/api.md's limits on guessing", () => {
     expect(Verification.meta()?.description).toContain(
       `after ${String(PASSWORD_FREE_FAILURES)} wrong ones in ${span(PASSWORD_WINDOW_MS)} each next one waits, and ${String(PASSWORD_CAP)} stop them until the hour has passed`,
     );
+  });
+
+  it("gives each kind of verification its count in the contract's descriptions: a password in the identity's cap, and a BankID order as a code, never in it", () => {
+    for (const schema of [Verification, ChangeVerification]) {
+      expect(schema.meta()?.description).toContain(
+        `after ${String(PASSWORD_FREE_FAILURES)} wrong ones in ${span(PASSWORD_WINDOW_MS)} each next one waits, and ${String(PASSWORD_CAP)} stop them until the hour has passed`,
+      );
+      expect(schema.meta()?.description).toContain(`It counts in the identity's cap of ${String(PASSWORD_CAP)} failed sign-ins in an hour too`);
+    }
+    expect(Verification.meta()?.description).toContain("only the password approves");
+    expect(Verification.meta()?.description).not.toContain("BankID");
+    expect(ChangeVerification.meta()?.description).toContain("counts as a wrong code does, never in the cap of the sign-in");
   });
 
   it("gives the recovery code's cap", () => {

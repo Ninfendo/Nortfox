@@ -7,9 +7,13 @@
 //   tool results and what the reporter received. It fails on any token of
 //   NortFox's (nf, a letter, an underscore and 43 characters) that the test
 //   did not expect there. A login challenge in the answer of
-//   loginWithPassword is expected, and an MCP login's code and tokens in the
-//   answer that issues each (test/oauth.ts), in that answer only; a
-//   session's token never is, since it comes only in a cookie. It also fails
+//   loginWithPassword is expected, a BankID order's id (nfb_) in the answer
+//   of the start that gives it, and an MCP login's code and tokens in the
+//   answer that issues each (test/oauth.ts), in that answer only; an OIDC
+//   request's state (nff_) in the address that a start gives, and an MCP
+//   client's request id (nfq_) in the consent page's address that an OIDC
+//   sign-in sends the browser back to, each in that answer only; a session's
+//   token never is, since it comes only in a cookie. It also fails
 //   on any PKCE verifier that the test file kept (below), in any answer.
 //   Beside it, expectNoSecretsInAnswers fails on any password, recovery code
 //   or code of six digits that the test sent, was shown or was mailed, in an
@@ -18,15 +22,35 @@
 //   ever shows a password or a code (test/sign-in.ts gathers them). It fails
 //   on a TOTP secret of the test, in base32 or in hexadecimal, or any
 //   otpauth URI, outside the otpauthUri of the one answer that gives it, and
-//   in what the reporter received.
+//   in what the reporter received; on a QR start secret that a BankID
+//   provider gave, in any answer and any report; and on an OIDC request's
+//   nonce in any report, and in any answer but the start's that gives the
+//   provider's address, which carries it. expectNoBankIdTokensInAnswers
+//   fails on a BankID auto-start token or QR start token in any report, and
+//   in any answer but the start's that gives them and, for the QR start
+//   token, a pending collect's QR data: so no stored answer that a repeat
+//   shows, and no problem, holds one.
 // - expectNoSecretsInMails reads every mail that the fake mail sink kept. A
 //   mail carries one secret, a link's token or a code on a line of its own,
 //   and holds no other: no password, recovery code or TOTP secret, no token
-//   or code but its own, and no link or code of another mail.
+//   or code but its own, no link or code of another mail, no OIDC nonce or
+//   PKCE verifier, and no BankID QR start secret, auto-start token or QR
+//   start token.
+//
+// The secrets of the test identity providers count as passwords in every
+// scan: NortFox's client secrets there, Apple's key and the client secrets
+// that NortFox signed, and each authorization code, ID token and access
+// token that a provider gave (test/identity-provider.ts), and each
+// provider's code that a sign-in app sent a callback (test/sign-in.ts).
 // - expectNoSecretsAtRest reads, as the cluster's superuser, every column of
 //   every table in ledger, audit and access, as text. It fails on any token,
-//   and on any password, TOTP secret, code or PKCE verifier that the test
-//   used, in clear. A password, a secret or a verifier counts anywhere in a
+//   and on any password, TOTP secret, code, PKCE verifier or BankID QR start
+//   secret that the test used, in clear; and on an OIDC request's nonce
+//   anywhere but in its own row's nonce column, which keeps it to check the
+//   ID token: a nonce is no credential, and the provider's ID token carries it
+//   back. It fails on a BankID auto-start token anywhere, and on a QR start
+//   token anywhere but in its order's own qr_start_token column, which each
+//   collect makes the QR data from. A password, a secret or a verifier counts anywhere in a
 //   row, in any letter case. A code of six digits counts as a whole JSON
 //   string, so the digits of a time or an id are no hit. Nor is a
 //   transaction id: to_jsonb writes an xid8 as a JSON string of digits, which
@@ -39,8 +63,10 @@
 // A PKCE verifier has no prefix to find it by, so the test file keeps each
 // one it uses: test/oauth.ts every one that someVerifier makes, and
 // test/sign-in.ts every code_verifier that a sign-in app sends, as a form or
-// as JSON, such as one that an MCP client's own library made. Both scans
-// look for every verifier kept, also when the test names none.
+// as JSON, such as one that an MCP client's own library made; and the test
+// identity provider every one that NortFox sent its token endpoint
+// (test/identity-provider.ts). Both scans look for every verifier kept, also
+// when the test names none.
 
 import { expect } from "vitest";
 import { base32Encode } from "../src/auth/totp.ts";
@@ -100,6 +126,49 @@ export function keptVerifiers(): readonly string[] {
   return [...verifiers];
 }
 
+/**
+ * The secrets of the test identity providers of the test file: NortFox's
+ * client secrets there, Apple's key and the client secrets that NortFox
+ * signed with it, and each authorization code, ID token and access token
+ * that a provider gave; and each provider's code that a sign-in app sent
+ * NortFox's callback.
+ */
+const providerSecrets = new Set<string>();
+
+/** The nonces of the OIDC requests that a test identity provider of the test file saw. */
+const nonces = new Set<string>();
+
+/** Keeps a secret of a test identity provider, which no answer, report, mail or row may hold. */
+export function keepProviderSecret(value: string): void {
+  if (value !== "") {
+    providerSecrets.add(value);
+  }
+}
+
+/**
+ * Keeps a provider's authorization code that a test sent NortFox, as a
+ * secret of the provider's. A short code, such as "c0de", which a test
+ * makes up on purpose, is not kept, since any text could hold it; nor is
+ * one longer than NortFox takes (4096 characters).
+ */
+export function keepProviderCode(value: string | null): void {
+  if (value !== null && value.length >= 20 && value.length <= 4096) {
+    providerSecrets.add(value);
+  }
+}
+
+/** Keeps the nonce of an OIDC request. */
+export function keepNonce(value: string): void {
+  if (value !== "") {
+    nonces.add(value);
+  }
+}
+
+/** The secrets of the test identity providers, and the codes and tokens they gave, and the nonces they saw, that the test file kept. */
+export function keptProviderSecrets(): { readonly secrets: readonly string[]; readonly nonces: readonly string[] } {
+  return { secrets: [...providerSecrets], nonces: [...nonces] };
+}
+
 /** A value as JSON, or undefined for a value that JSON has no form for, such as undefined, which JSON.stringify gives back so. */
 function jsonOf(value: unknown): string | undefined {
   return JSON.stringify(value);
@@ -147,18 +216,56 @@ function isChallengeAnswer(body: string): boolean {
 }
 
 /**
+ * Whether a body is the answer of startBankIdLogin or of
+ * startBankIdVerification, which gives a BankID order's id: the order id, the
+ * auto-start token and the QR data, and nothing else, with no other token.
+ */
+function isBankIdOrderAnswer(body: string): boolean {
+  const parsed = parsedBody(body);
+  if (typeof parsed !== "object" || parsed === null || Object.keys(parsed).sort().join() !== "autoStartToken,orderId,qrData") {
+    return false;
+  }
+  const { orderId, autoStartToken, qrData } = parsed as Readonly<Record<string, unknown>>;
+  return /^nfb_[A-Za-z0-9_-]{43}$/.test(String(orderId)) && tokensIn(`${String(autoStartToken)} ${String(qrData)}`).length === 0;
+}
+
+/**
+ * Whether a body is the answer of an OIDC start or callback that sends the
+ * browser on: its location alone, whose one token is the state (nff_) of the
+ * provider's address that startOidcLogin or startOidcLink gives, or the
+ * request id (nfq_) of the consent page's address that completeOidcLogin
+ * sends the browser back to.
+ */
+export function isOidcLocationAnswer(body: string): boolean {
+  const parsed = parsedBody(body);
+  if (typeof parsed !== "object" || parsed === null || Object.keys(parsed).join() !== "location") {
+    return false;
+  }
+  const { location } = parsed as { readonly location: unknown };
+  if (typeof location !== "string" || !URL.canParse(location)) {
+    return false;
+  }
+  const url = new URL(location);
+  const tokens = tokensIn(location);
+  const carried = url.pathname === "/oauth/authorize" ? url.searchParams.get("request") : url.searchParams.get("state");
+  const kind = url.pathname === "/oauth/authorize" ? /^nfq_/ : /^nff_/;
+  return tokens.length === 1 && carried !== null && tokens[0] === carried && kind.test(carried);
+}
+
+/**
  * Fails on any token in the answers' bodies but the challenge in the answer
- * of loginWithPassword that gives it, and the tokens of an answer that
- * `issuing` takes as one that gives them, such as the MCP login's token
- * answer (test/oauth.ts); and on any token at all in what the reporter
- * received. Each is let through only in the answer that gives it, so a
- * challenge or a token that comes back in a later answer, a problem or a
+ * of loginWithPassword that gives it, a BankID order's id in the answer of
+ * the start that gives it, and the tokens of an answer that `issuing` takes
+ * as one that gives them, such as the MCP login's token answer
+ * (test/oauth.ts); and on any token at all in what the reporter received.
+ * Each is let through only in the answer that gives it, so a challenge, an
+ * order's id or a token that comes back in a later answer, a problem or a
  * report fails too. A PKCE verifier that the test file kept fails in any
  * answer, one that issues tokens too.
  */
 export function expectNoTokensButChallenges(bodies: readonly string[], reports: readonly unknown[], issuing: (body: string) => boolean = () => false): void {
   expectNoVerifiers(bodies);
-  expectNoTokens(bodies.filter((body) => !isChallengeAnswer(body) && !issuing(body)));
+  expectNoTokens(bodies.filter((body) => !isChallengeAnswer(body) && !isBankIdOrderAnswer(body) && !isOidcLocationAnswer(body) && !issuing(body)));
   expectNoTokens(reports);
 }
 
@@ -176,10 +283,10 @@ export function isRecoveryCodeAnswer(body: string): boolean {
   );
 }
 
-/** Whether a text, such as a report's message and stack, holds a password anywhere, in any letter case, or a code as six digits with no digit beside them. */
+/** Whether a text, such as a report's message and stack, holds a password, a BankID QR start secret or an OIDC nonce anywhere, in any letter case, or a code as six digits with no digit beside them. */
 function textHoldsSecret(text: string, secrets: SecretsInClear): boolean {
   const folded = text.toLowerCase();
-  const passwords = (secrets.passwords ?? []).filter((password) => password !== "");
+  const passwords = [...(secrets.passwords ?? []), ...(secrets.qrStartSecrets ?? []), ...(secrets.nonces ?? [])].filter((password) => password !== "");
   const codes = (secrets.codes ?? []).filter((code) => code !== "");
   const holdsCode = (code: string): boolean => (/^[0-9]+$/.test(code) ? new RegExp(`(?<![0-9])${code}(?![0-9])`).test(text) : text.includes(code));
   return passwords.some((password) => folded.includes(password.toLowerCase())) || codes.some(holdsCode);
@@ -230,9 +337,12 @@ function withoutOtpauthUris(value: unknown): unknown {
  * it fails.
  */
 export function expectNoSecretsInAnswers(bodies: readonly string[], reports: readonly unknown[], secrets: SecretsInClear): void {
-  const sought: SecretsInClear = { passwords: secrets.passwords ?? [], codes: (secrets.codes ?? []).filter((code) => code !== "") };
+  const sought: SecretsInClear = { passwords: secrets.passwords ?? [], qrStartSecrets: secrets.qrStartSecrets ?? [], codes: (secrets.codes ?? []).filter((code) => code !== "") };
   const inAnswers = bodies.filter((body) => !isRecoveryCodeAnswer(body) && holdsSecret(body, sought));
   expect(inAnswers.length, "A password or a code reached an answer.").toBe(0);
+  const nonces = (secrets.nonces ?? []).filter((nonce) => nonce !== "");
+  const withNonce = bodies.filter((body) => !isOidcLocationAnswer(body) && nonces.some((nonce) => body.includes(nonce)));
+  expect(withNonce.length, "An OIDC nonce reached an answer other than the start that gives it.").toBe(0);
   const inReports = reports.map(textOf).filter((text) => textHoldsSecret(text, secrets));
   expect(inReports.length, "A password or a code reached a report.").toBe(0);
   const totp = totpTexts(secrets);
@@ -258,7 +368,9 @@ const CODE_LINE = /^[0-9]{6}$/;
  * of its own; and each in one mail only. Its subject and the rest of its
  * text hold no token and no code of six digits that the test used or that a
  * mail carries, and no mail holds a password, a recovery code, a TOTP secret
- * or an otpauth URI. The expectation tells how many mails, never the
+ * or an otpauth URI, an OIDC nonce, a PKCE verifier (those of `secrets` and
+ * every one that the test file kept), a BankID QR start secret, auto-start
+ * token or QR start token. The expectation tells how many mails, never the
  * secrets.
  */
 export function expectNoSecretsInMails(messages: readonly MailMessage[], secrets: SecretsInClear): void {
@@ -275,12 +387,21 @@ export function expectNoSecretsInMails(messages: readonly MailMessage[], secrets
   const codes = [...(secrets.codes ?? []), ...carried.flatMap((mail) => mail.codes)].filter((code) => /^[0-9]+$/.test(code));
   const totp = totpTexts(secrets);
   const passwords = (secrets.passwords ?? []).filter((password) => password !== "").map((password) => password.toLowerCase());
+  const others = [
+    ...(secrets.nonces ?? []),
+    ...(secrets.verifiers ?? []),
+    ...keptVerifiers(),
+    ...(secrets.qrStartSecrets ?? []),
+    ...(secrets.autoStartTokens ?? []),
+    ...(secrets.qrStartTokens ?? []),
+  ].filter((secret) => secret !== "");
   const leaks = carried.filter(
     (mail) =>
       mail.tokens.length + mail.codes.length > 1 ||
       tokensIn(mail.rest).length > 0 ||
       codes.some((code) => new RegExp(`(?<![0-9])${code}(?![0-9])`).test(mail.rest)) ||
       passwords.some((password) => mail.text.toLowerCase().includes(password)) ||
+      others.some((secret) => mail.text.includes(secret)) ||
       holdsTotp(mail.text, totp),
   );
   expect(leaks.length + allCarried.length - new Set(allCarried).size, "A secret reached a mail that does not carry it.").toBe(0);
@@ -292,6 +413,34 @@ export interface SecretsInClear {
   readonly totpSecrets?: readonly Uint8Array[];
   readonly codes?: readonly string[];
   readonly verifiers?: readonly string[];
+  /** The QR start secrets that a BankID provider gave: the server keeps each sealed, and no answer or report holds one. */
+  readonly qrStartSecrets?: readonly string[];
+  /** The nonces of OIDC requests: only the start's answer, and the request's own row, hold one. */
+  readonly nonces?: readonly string[];
+  /** The auto-start tokens that a BankID provider gave: only the start's answer holds one, and no row. */
+  readonly autoStartTokens?: readonly string[];
+  /** The QR start tokens that a BankID provider gave: only the QR data of a start's answer and of a pending collect's hold one, and the order's own row, to make that data. */
+  readonly qrStartTokens?: readonly string[];
+}
+
+/** Whether a body is a pending collect's answer of a BankID order: its status, its hint code and its fresh QR data, and nothing else. */
+function isPendingCollectAnswer(body: string): boolean {
+  const parsed = parsedBody(body);
+  return isObject(parsed) && parsed["status"] === "pending" && Object.keys(parsed).every((key) => ["status", "hintCode", "qrData"].includes(key));
+}
+
+/**
+ * Fails on a BankID auto-start token or QR start token of `secrets` in an
+ * answer that does not need it: the start's answer gives both, and a pending
+ * collect's QR data the QR start token; no other answer, a problem among
+ * them, and no report holds either.
+ */
+export function expectNoBankIdTokensInAnswers(bodies: readonly string[], reports: readonly unknown[], secrets: SecretsInClear): void {
+  const tokens = [...(secrets.autoStartTokens ?? []), ...(secrets.qrStartTokens ?? [])].filter((token) => token !== "");
+  const holds = (text: string): boolean => tokens.some((token) => text.includes(token));
+  const inAnswers = bodies.filter((body) => !isBankIdOrderAnswer(body) && !isPendingCollectAnswer(body) && holds(body));
+  expect(inAnswers.length, "A BankID auto-start token or QR start token reached an answer that does not need it.").toBe(0);
+  expect(reports.map(textOf).filter(holds).length, "A BankID auto-start token or QR start token reached a report.").toBe(0);
 }
 
 /** The schemas whose every table the scan reads. */
@@ -345,6 +494,7 @@ export function holdsSecret(row: string, secrets: SecretsInClear, ids?: Transact
     ...(secrets.passwords ?? []).filter((password) => password !== ""),
     ...(secrets.totpSecrets ?? []).flatMap((secret) => [Buffer.from(secret).toString("hex"), base32Encode(secret)]),
     ...(secrets.verifiers ?? []).flatMap((verifier) => [verifier, Buffer.from(verifier, "ascii").toString("hex")]),
+    ...(secrets.qrStartSecrets ?? []).filter((secret) => secret !== "").flatMap((secret) => [secret, Buffer.from(secret, "utf8").toString("hex")]),
   ];
   const codes = secrets.codes ?? [];
   const coded = codes.length === 0 || ids === undefined ? row : withoutTransactionIds(row, ids);
@@ -378,6 +528,9 @@ export async function expectNoSecretsAtRest(db: TestDatabase, named: SecretsInCl
     const clashes = columns.rows.filter((column) => !column.xid8 && xids.includes(column.name)).map((column) => `${column.relation}.${column.name}`);
     expect(clashes, "A column of another type has the name of an xid8 column, whose value the scan takes for a transaction id.").toEqual([]);
     const found: string[] = [];
+    const nonces = (secrets.nonces ?? []).filter((nonce) => nonce !== "");
+    const autoStartTokens = (secrets.autoStartTokens ?? []).filter((token) => token !== "");
+    const qrStartTokens = (secrets.qrStartTokens ?? []).filter((token) => token !== "");
     for (const { schema, name } of tables.rows) {
       const rows = await admin.query<{ row: string }>(`SELECT pg_catalog.to_jsonb(t)::text AS row FROM ${admin.escapeIdentifier(schema)}.${admin.escapeIdentifier(name)} AS t`);
       for (const { row } of rows.rows) {
@@ -386,6 +539,26 @@ export async function expectNoSecretsAtRest(db: TestDatabase, named: SecretsInCl
         }
         if (holdsSecret(row, secrets, { table: `${schema}.${name}`, columns: xids })) {
           found.push(`${schema}.${name} holds a secret in clear`);
+        }
+        // A request's own row keeps its nonce, in clear, to check the ID token: nowhere else.
+        const parsed = JSON.parse(row) as Record<string, unknown>;
+        if (`${schema}.${name}` === "access.oidc_requests") {
+          delete parsed["nonce"];
+        }
+        const rest = JSON.stringify(parsed);
+        if (nonces.some((nonce) => rest.includes(nonce))) {
+          found.push(`${schema}.${name} holds an OIDC nonce outside its request's row`);
+        }
+        if (autoStartTokens.some((token) => row.includes(token))) {
+          found.push(`${schema}.${name} holds a BankID auto-start token`);
+        }
+        // An order's own row keeps its QR start token, in clear, to make each collect's QR data: nowhere else.
+        if (`${schema}.${name}` === "access.bankid_orders") {
+          delete parsed["qr_start_token"];
+        }
+        const outsideOrder = JSON.stringify(parsed);
+        if (qrStartTokens.some((token) => outsideOrder.includes(token))) {
+          found.push(`${schema}.${name} holds a BankID QR start token outside its order's row`);
         }
       }
     }

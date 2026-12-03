@@ -27,10 +27,12 @@
 # 6797, 7.2), and a redirect has no page to frame or sniff. The browser gets
 # them with the HTTPS answer it goes to.
 #
-# Caddy's log replaces every NortFox token in a request's URI, and keeps no
-# address of the client: Caddy logs the URI and the addresses of a request
-# that it cannot pass to the server. A setup link, an invitation and an
-# authorization request travel in a path. A client's address is personal
+# Caddy's log replaces every NortFox token in a request's URI, and the value
+# of every code parameter, and keeps no address of the client: Caddy logs
+# the URI and the addresses of a request that it cannot pass to the server.
+# A setup link, an invitation and an authorization request travel in a
+# path, and an OIDC provider brings the browser back with its authorization
+# code in the query (completeOidcLogin). A client's address is personal
 # data, which NortFox keeps only in a sign-in's entries, so the log drops
 # the connection's address, the client's, and an X-Forwarded-For that the
 # client or a proxy before Caddy sent.
@@ -49,7 +51,7 @@
 	log default {
 		format filter {
 			wrap json
-			request>uri regexp nf[a-z]_[A-Za-z0-9_-]+ REDACTED
+			request>uri regexp ([?&]code=)[^&]*|nf[a-z]_[A-Za-z0-9_-]+ ${1}REDACTED
 			request>remote_ip delete
 			request>client_ip delete
 			request>headers>X-Forwarded-For delete

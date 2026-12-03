@@ -82,6 +82,63 @@ describe("an install key", () => {
   });
 });
 
+describe("an install key with old keys", () => {
+  const OLD_SECRET = Buffer.from("0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9", "hex");
+  const OLDER_SECRET = Buffer.from("f9e8d7c6b5a4938271605f4e3d2c1b0af9e8d7c6b5a4938271605f4e3d2c1b0a", "hex");
+
+  it("carries each old key by its key id, gives none for another key id, and keeps its own keys for every new value", () => {
+    const old = new InstallKey(4, OLD_SECRET);
+    const older = new InstallKey(1, OLDER_SECRET);
+    const key = new InstallKey(7, SECRET, [old, older]);
+    expect(key.keyOf(7)).toBe(key);
+    expect(key.keyOf(4)).toBe(old);
+    expect(key.keyOf(1)).toBe(older);
+    for (const keyId of [0, 2, 3, 5, 255, 1.5]) {
+      expect(key.keyOf(keyId)).toBeUndefined();
+    }
+    expect(key.oldKeyIds).toEqual([1, 4]);
+    expect(KEY.oldKeyIds).toEqual([]);
+    expect(KEY.keyOf(7)).toBe(KEY);
+    expect(KEY.keyOf(4)).toBeUndefined();
+    // Its own keys are the install secret's, as without old keys.
+    expect(key.keyId).toBe(7);
+    for (const use of [...SEAL_PURPOSES, ...MAC_PURPOSES]) {
+      expect(key.key(use)).toEqual(KEY.key(use));
+    }
+    expect(key.mac("identifier v1", "anna.lind@example.com")).toBe(KEY.mac("identifier v1", "anna.lind@example.com"));
+    // An old key carries no old keys of its own.
+    expect(old.keyOf(4)).toBe(old);
+    expect(old.keyOf(1)).toBeUndefined();
+  });
+
+  it("refuses an old key of its own key id, two old keys of one key id, and an old key that carries old keys", () => {
+    expect(() => new InstallKey(7, SECRET, [new InstallKey(7, OLD_SECRET)])).toThrow("An old key has key id 7, the install secret's own. An old key has a key id of its own.");
+    expect(() => new InstallKey(7, SECRET, [new InstallKey(4, OLD_SECRET), new InstallKey(4, OLDER_SECRET)])).toThrow("Two old keys have key id 4. Each old key has a key id of its own.");
+    expect(() => new InstallKey(7, SECRET, [new InstallKey(4, OLD_SECRET, [new InstallKey(1, OLDER_SECRET)])])).toThrow(
+      "The old key of key id 4 carries old keys of its own. Give every old key to the install secret itself.",
+    );
+  });
+
+  it("never shows a secret or a derived key of an old key: inspected, it names only the key ids", () => {
+    const old = new InstallKey(4, OLD_SECRET);
+    const key = new InstallKey(7, SECRET, [old]);
+    const shown = [inspect(key), inspect({ nested: { key } }, { depth: 5 }), JSON.stringify(key), String(key)];
+    for (const text of shown) {
+      for (const secret of [SECRET, OLD_SECRET]) {
+        expect(text).not.toContain(secret.toString("hex"));
+        expect(text).not.toContain(secret.toString("base64"));
+      }
+      for (const use of [...SEAL_PURPOSES, ...MAC_PURPOSES]) {
+        expect(text).not.toContain(old.key(use).toString("hex"));
+        expect(text).not.toContain(key.key(use).toString("hex"));
+      }
+    }
+    expect(inspect(key)).toBe("InstallKey { keyId: 7, oldKeyIds: [ 4 ] }");
+    expect(JSON.stringify(key)).toBe('{"keyId":7}');
+    expect(String(key)).toBe("InstallKey 7");
+  });
+});
+
 describe("the key check value", () => {
   it("opens with the key that made it", () => {
     expect(opensCheckValue(KEY, checkValue(KEY))).toBe(true);
@@ -96,6 +153,15 @@ describe("the key check value", () => {
   it("does not open when it is not a sealed value", () => {
     expect(opensCheckValue(KEY, Buffer.alloc(0))).toBe(false);
     expect(opensCheckValue(KEY, Buffer.alloc(60, 1))).toBe(false);
+  });
+
+  it("of an old key opens with that old key alone: the install secret that carries it opens no check value but its own", () => {
+    const old = new InstallKey(4, Buffer.alloc(32, 4));
+    const key = new InstallKey(7, SECRET, [old]);
+    expect(opensCheckValue(old, checkValue(old))).toBe(true);
+    expect(opensCheckValue(key, checkValue(old))).toBe(false);
+    expect(opensCheckValue(key, checkValue(KEY))).toBe(true);
+    expect([...checkValue(key).subarray(0, 2)]).toEqual([1, 7]);
   });
 
   it("is sealed, with the key's id in it, and holds no secret", () => {

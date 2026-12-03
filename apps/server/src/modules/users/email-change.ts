@@ -70,6 +70,8 @@ export async function openEmailChange(tx: Queryable, mail: InstallMail, installK
 export interface LiveChange {
   readonly changeId: string;
   readonly email: string;
+  /** The id of the key that its code's HMAC was taken under. */
+  readonly keyId: number;
   readonly codeHmac: Buffer;
 }
 
@@ -79,20 +81,25 @@ export interface LiveChange {
  * statement; undefined when there is none, or no attempt is left.
  */
 export async function claimEmailChange(tx: Queryable, at: Date, recoveryCode: string | null = null): Promise<LiveChange | undefined> {
-  const found = await tx.query<{ change_id: string; email: string; code_hmac: Buffer }>(
-    `SELECT c.change_id, c.email, c.code_hmac FROM access.email_change_for($2, $1) AS c
+  const found = await tx.query<{ change_id: string; email: string; key_id: number; code_hmac: Buffer }>(
+    `SELECT c.change_id, c.email, c.key_id, c.code_hmac FROM access.email_change_for($2, $1) AS c
      WHERE access.claim_email_change_attempt(c.change_id, $1) IS NOT NULL`,
     [at, recoveryCode],
   );
   const [change] = found.rows;
-  return change === undefined ? undefined : { changeId: change.change_id, email: change.email, codeHmac: change.code_hmac };
+  return change === undefined ? undefined : { changeId: change.change_id, email: change.email, keyId: change.key_id, codeHmac: change.code_hmac };
 }
 
 /**
- * Whether `code` is the change's, compared in constant time. The install
- * has one key until part 7 brings old key files, so the code's HMAC is taken
- * under the install's key; a kept HMAC under another key fits no code.
+ * Whether `code` is the change's, compared in constant time, under the key
+ * of the change's key id: the install secret's own, or after a change of
+ * install secret an old key that it carries (auth/install-key.ts). A kept
+ * HMAC under a key id that the install secret carries no key for fits no
+ * code: the HMAC is then taken under the install secret's own key, so the
+ * work is the same, and the answer is no.
  */
 export function codeMatches(installKey: InstallKey, person: string, change: LiveChange, code: string): boolean {
-  return timingSafeEqual(emailCodeHmac(installKey, person, change.email, code), change.codeHmac);
+  const key = installKey.keyOf(change.keyId);
+  const same = timingSafeEqual(emailCodeHmac(key ?? installKey, person, change.email, code), change.codeHmac);
+  return same && key !== undefined;
 }

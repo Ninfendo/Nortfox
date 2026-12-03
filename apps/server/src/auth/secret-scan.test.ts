@@ -16,7 +16,16 @@ import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { challengeOf, expectNoTokensButIssued, someVerifier } from "../../test/oauth.ts";
 import { MAIL_ORIGIN } from "../../test/mail.ts";
-import { expectNoSecretsInAnswers, expectNoSecretsInMails, expectNoTokens, expectNoTokensButChallenges, holdsSecret, keepVerifiersOf, keptVerifiers } from "../../test/secrets.ts";
+import {
+  expectNoBankIdTokensInAnswers,
+  expectNoSecretsInAnswers,
+  expectNoSecretsInMails,
+  expectNoTokens,
+  expectNoTokensButChallenges,
+  holdsSecret,
+  keepVerifiersOf,
+  keptVerifiers,
+} from "../../test/secrets.ts";
 import type { MailMessage } from "../mail/mailer.ts";
 import { emailCodeMail, invitationLink, invitationMail, resetLink, resetMail } from "../mail/texts.ts";
 import { base32Encode, newTotpSecret, otpauthUri } from "./totp.ts";
@@ -157,6 +166,73 @@ describe("the scan of answers and reports", () => {
   });
 });
 
+describe("the scan of a BankID order's answers", () => {
+  const orderId = newToken("bankidOrder");
+  const started = JSON.stringify({ orderId, autoStartToken: "a-made-up-auto-start-token", qrData: "bankid.a-made-up-token.0.00" });
+  const qrStartSecret = "a-made-up-qr-start-secret";
+
+  it("lets an order's id through only in the answer of the start that gives it", () => {
+    expect(() => {
+      expectNoTokensButChallenges([started, JSON.stringify({ status: "pending", hintCode: "outstandingTransaction", qrData: "bankid.a-made-up-token.1.00" })], []);
+    }).not.toThrow();
+  });
+
+  it("fails on the order's id in a later answer, a problem, an answer with more fields or another token, and a report", () => {
+    const leaks: [string[], unknown[]][] = [
+      [[started, JSON.stringify({ status: "complete", orderId })], []],
+      [[started, JSON.stringify({ code: "verification-failed", detail: `No ${orderId}.` })], []],
+      [[JSON.stringify({ orderId, autoStartToken: "a", qrData: "b", extra: true })], []],
+      [[JSON.stringify({ orderId, autoStartToken: newToken("login"), qrData: "b" })], []],
+      [[JSON.stringify({ orderId: newToken("challenge"), autoStartToken: "a", qrData: "b" })], []],
+      [[started], [new Error(`It failed for ${orderId}.`)]],
+    ];
+    for (const [bodies, reports] of leaks) {
+      expect(() => {
+        expectNoTokensButChallenges(bodies, reports);
+      }).toThrow("A token reached an answer, a tool result or a report.");
+    }
+  });
+
+  it("fails on a QR start secret in an answer, in a report and in a row", () => {
+    const secrets = { qrStartSecrets: [qrStartSecret] };
+    expect(() => {
+      expectNoSecretsInAnswers([started], [new Error("A fault.")], secrets);
+    }).not.toThrow();
+    expect(() => {
+      expectNoSecretsInAnswers([JSON.stringify({ qrData: qrStartSecret })], [], secrets);
+    }).toThrow("A password or a code reached an answer.");
+    expect(() => {
+      expectNoSecretsInAnswers([], [new Error(`The QR start secret ${qrStartSecret.toUpperCase()} failed.`)], secrets);
+    }).toThrow("A password or a code reached a report.");
+    expect(holdsSecret(JSON.stringify({ qr_start_secret: qrStartSecret }), secrets)).toBe(true);
+    expect(holdsSecret(JSON.stringify({ qr_start_secret: `\\x${Buffer.from(qrStartSecret).toString("hex")}` }), secrets)).toBe(true);
+    expect(holdsSecret(JSON.stringify({ qr_start_secret: "\\x0109aa" }), secrets)).toBe(false);
+  });
+
+  it("lets the auto-start token and the QR start token through only in the start's answer, and the QR start token in a pending collect's QR data", () => {
+    const tokens = { autoStartTokens: ["a-made-up-auto-start-token"], qrStartTokens: ["a-made-up-token"] };
+    const pending = JSON.stringify({ status: "pending", hintCode: "userSign", qrData: "bankid.a-made-up-token.2.00" });
+    expect(() => {
+      expectNoBankIdTokensInAnswers([started, pending, JSON.stringify({ status: "complete" })], [new Error("A fault.")], tokens);
+    }).not.toThrow();
+    const leaks: [string[], unknown[]][] = [
+      // A repeat's 409, whose answer is the stored one.
+      [[JSON.stringify({ code: "answer-shown-once", answer: { autoStartToken: "a-made-up-auto-start-token" } })], []],
+      [[JSON.stringify({ code: "answer-shown-once", answer: { qrData: "bankid.a-made-up-token.0.00" } })], []],
+      [[JSON.stringify({ status: "failed", qrData: "bankid.a-made-up-token.2.00" })], []],
+      [[JSON.stringify({ status: "pending", qrData: "bankid.a-made-up-token.2.00", autoStartToken: "a-made-up-auto-start-token" })], []],
+    ];
+    for (const [bodies, reports] of leaks) {
+      expect(() => {
+        expectNoBankIdTokensInAnswers(bodies, reports, tokens);
+      }).toThrow("A BankID auto-start token or QR start token reached an answer that does not need it.");
+    }
+    expect(() => {
+      expectNoBankIdTokensInAnswers([], [new Error("The start a-made-up-auto-start-token failed.")], tokens);
+    }).toThrow("A BankID auto-start token or QR start token reached a report.");
+  });
+});
+
 describe("the scan of answers and reports for passwords and codes", () => {
   const password = "ett-lösenord-i-klartext";
   const recoveryCode = "ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ";
@@ -265,6 +341,25 @@ describe("the scan of mails", () => {
     for (const name of [`Alva ${password}`, `Alva ${recoveryCode}`, `Alva ${recoveryCode.replaceAll("-", "").toLowerCase()}`, `Alva ${base32Encode(totp)}`, "otpauth://totp/x"]) {
       expect(() => {
         expectNoSecretsInMails([emailCodeMail({ to: "alva.ny@example.com", name, code })], secrets);
+      }).toThrow("A secret reached a mail that does not carry it.");
+    }
+  });
+
+  it("fails on an OIDC nonce, a PKCE verifier, a BankID QR start secret, an auto-start token or a QR start token in a mail", () => {
+    const nonce = randomBytes(32).toString("base64url");
+    // A verifier that the test file kept, which the scan finds though the test names none, and one that the test names.
+    const kept = someVerifier();
+    const named = randomBytes(48).toString("base64url");
+    const qrStartSecret = randomBytes(16).toString("hex");
+    const autoStartToken = randomBytes(16).toString("hex");
+    const qrStartToken = randomBytes(16).toString("hex");
+    const all = { ...secrets, nonces: [nonce], verifiers: [named], qrStartSecrets: [qrStartSecret], autoStartTokens: [autoStartToken], qrStartTokens: [qrStartToken] };
+    expect(() => {
+      expectNoSecretsInMails(mails(), all);
+    }).not.toThrow();
+    for (const leak of [nonce, kept, named, qrStartSecret, autoStartToken, qrStartToken]) {
+      expect(() => {
+        expectNoSecretsInMails([emailCodeMail({ to: "alva.ny@example.com", name: `Alva ${leak}`, code })], all);
       }).toThrow("A secret reached a mail that does not carry it.");
     }
   });

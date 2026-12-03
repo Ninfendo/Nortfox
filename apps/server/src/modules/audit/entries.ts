@@ -72,6 +72,11 @@ export const ENTRY_WORDS = {
   applications: { web: "Webb", "mcp-client": "MCP-klient" },
 } as const;
 
+/** Whether a sign-in method gives the personnummer, which a sign-in's entry then holds: a password sign-in by the personnummer, and BankID. */
+export function givesPersonalIdentityNumber(method: SignInMethod): boolean {
+  return method === "password-personnummer" || method === "bankid";
+}
+
 /** The facts of an entry. */
 export type EntryDetails = Readonly<Record<string, string | number>>;
 

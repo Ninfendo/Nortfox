@@ -851,11 +851,12 @@ describe("registryProblems", () => {
 
     it("fails a 303 whose output is not the location alone, and one without a Location header", () => {
       const redirect = startRedirect.responses[303] ?? {};
-      const extra = { ...redirect, content: { "application/json": { schema: z.strictObject({ location: z.string(), state: z.string() }) } } };
+      // The location stays secret, as Redirect marks it, so the output's shape is the one problem.
+      const extra = { ...redirect, content: { "application/json": { schema: z.strictObject({ location: secret(z.string()), state: z.string() }) } } };
       expect(problemsOf(changed(startRedirect, { responses: { 303: extra } }))).toEqual([
         "startRedirect answers 303, so its output is the location alone, a string.",
       ]);
-      const numbered = { ...redirect, content: { "application/json": { schema: z.strictObject({ location: z.int() }) } } };
+      const numbered = { ...redirect, content: { "application/json": { schema: z.strictObject({ location: secret(z.int()) }) } } };
       expect(problemsOf(changed(startRedirect, { responses: { 303: numbered } }))).toEqual([
         "startRedirect answers 303, so its output is the location alone, a string.",
       ]);
@@ -866,7 +867,8 @@ describe("registryProblems", () => {
 
     it("fails a GET that writes without answering 303", () => {
       const responses = { 200: { description: "Started.", content: { "application/json": { schema: z.strictObject({ step: z.string() }) } } } };
-      expect(problemsOf(changed(startRedirect, { responses }))).toEqual([
+      // An output with no location has no secret field, so the entry marks none either.
+      expect(problemsOf(withMeta(changed(startRedirect, { responses }), { secretOutput: [] }))).toEqual([
         "startRedirect is a GET that writes. Only a GET that runs before sign-in and answers 303 may write.",
       ]);
       expect(problemsOf(withMeta(readThing, { writes: true }))).toEqual([

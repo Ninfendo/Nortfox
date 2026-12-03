@@ -116,9 +116,10 @@ export const createRecoveryCodeHandler = handlePerson<typeof createRecoveryCode,
   { check: (call, { body }) => checkPassword(call, body.verification.password, "/verification") },
 );
 
-/** The live recovery code of an identity, as access.recovery_code_for gives it: its id, and its HMAC. */
+/** The live recovery code of an identity, as access.recovery_code_for gives it: its id, the id of the key its HMAC was taken under, and its HMAC. */
 interface StoredCode {
   readonly code_id: string;
+  readonly key_id: number;
   readonly code_hmac: Buffer;
 }
 
@@ -132,13 +133,17 @@ interface Attempt {
 
 /**
  * Whether `code` is the stored one of `attempt`'s person, compared in
- * constant time; against a dummy, and false, when there is none. The install
- * has one key until part 7 brings old key files, so a code is taken under
- * the install's key, and a kept HMAC under another key fits no code.
+ * constant time; against a dummy, and false, when there is none. The HMAC
+ * is taken under the key of the stored code's key id: the install secret's
+ * own, or after a change of install secret an old key that it carries
+ * (auth/install-key.ts). A stored code under a key id that the install
+ * secret carries no key for fits no code: the HMAC is then taken under the
+ * install secret's own key, as for no code, and the answer is no.
  */
 function codeIsRight(installKey: InstallKey, attempt: Attempt, code: string): boolean {
-  const same = timingSafeEqual(recoveryCodeHmac(installKey, attempt.person ?? "", code), attempt.stored?.code_hmac ?? DUMMY_HMAC);
-  return same && attempt.stored !== undefined;
+  const key = attempt.stored === undefined ? installKey : installKey.keyOf(attempt.stored.key_id);
+  const same = timingSafeEqual(recoveryCodeHmac(key ?? installKey, attempt.person ?? "", code), attempt.stored?.code_hmac ?? DUMMY_HMAC);
+  return same && attempt.stored !== undefined && key !== undefined;
 }
 
 /**
@@ -186,7 +191,7 @@ export const useRecoveryCodeHandler = handleNone(useRecoveryCode, async (call, {
       return rollBack({ wait });
     }
     // The same statement for a known and an unknown identifier: an unknown one has no code.
-    const found = await tx.query<StoredCode>("SELECT code_id, code_hmac FROM access.recovery_code_for($1)", [person ?? null]);
+    const found = await tx.query<StoredCode>("SELECT code_id, key_id, code_hmac FROM access.recovery_code_for($1)", [person ?? null]);
     return commit({ person, subject, counted, stored: found.rows[0] });
   });
   if ("wait" in claim) {

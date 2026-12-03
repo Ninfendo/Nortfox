@@ -27,12 +27,13 @@
 # - Caddy's HTTP port redirects each path to HTTPS, and never sends HTTPS
 #   only (Strict-Transport-Security) over plain HTTP (RFC 6797, 7.2);
 # - the server refuses to start with another, made-up install key, and says
-#   that the key does not open the check value that the install stored at
-#   its first start;
+#   that the key does not open the check value that the install stored for
+#   the key's id;
 # - while the server is stopped, Caddy's own 502 carries the five browser
-#   headers, and Caddy's log of such a request holds no token of its path
-#   and no address of the client, neither its own nor an X-Forwarded-For it
-#   sent; with its own key the server starts again.
+#   headers, and Caddy's log of such a request holds no token of its path,
+#   no OIDC provider's code of its query, and no address of the client,
+#   neither its own nor an X-Forwarded-For it sent; with its own key the
+#   server starts again.
 #
 # The containers, the volumes, the images it built and the secrets go when
 # the test ends, also when it fails. Run it with `pnpm compose:test`. It needs
@@ -285,7 +286,7 @@ if refused=$(timeout 300 docker compose "${compose_args[@]}" run --rm --no-deps 
   --volume "$(native "$work/wrong-key"):/run/wrong-key:ro" --env NORTFOX_SECRET_KEY_FILE=/run/wrong-key server 2>&1); then
   fail "the server started with another install key."
 fi
-grep --quiet "The install secret does not open the check value that this install stored for key id 1 at its first start." <<< "$refused" ||
+grep --quiet "The install secret does not open the check value that this install stored for key id 1. It is not the key that the install used under that key id." <<< "$refused" ||
   fail "the server did not refuse another install key for the key check: $refused"
 step "ok, the server refuses to start with another install key, for the key check."
 
@@ -296,19 +297,26 @@ expect "the status of /v1/health while the server is stopped" "$(head -n 1 <<< "
 expect_browser_headers "Caddy's 502" "$answer"
 request_id=$(made_up_token q)
 setup_token=$(made_up_token u)
+oidc_state=$(made_up_token f)
+# A made-up authorization code of an OIDC provider, as one brings the
+# browser back with it to completeOidcLogin.
+provider_code="made-up-provider-code-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
 # A made-up address of a documentation range (RFC 5737), as a proxy before
 # Caddy would send it.
 forwarded="203.0.113.$((RANDOM % 200 + 20))"
-for path in "/v1/oauth/requests/$request_id/approve" "/v1/setup/$setup_token" "/v1/oauth/authorize?request=$request_id"; do
+for path in "/v1/oauth/requests/$request_id/approve" "/v1/setup/$setup_token" "/v1/oauth/authorize?request=$request_id" \
+  "/v1/auth/oidc/google/callback?code=$provider_code&state=$oidc_state"; do
   expect "the status of a made-up token's path while the server is stopped" "$(raw_get "$path" "$forwarded" | head -n 1)" 502
 done
 logs=$(compose logs --no-color caddy)
 grep --quiet --fixed-strings '"uri":"/v1/oauth/requests/REDACTED/approve"' <<< "$logs" ||
   fail "Caddy's log holds no line of the request that it could not pass to the server."
-if grep --quiet --fixed-strings -e "$request_id" -e "$setup_token" <<< "$logs"; then
-  fail "Caddy's log holds a token of a request's URI."
+grep --quiet --fixed-strings '"uri":"/v1/auth/oidc/google/callback?code=REDACTED&state=REDACTED"' <<< "$logs" ||
+  fail "Caddy's log holds no line of the OIDC callback that it could not pass to the server, with its code and state replaced."
+if grep --quiet --fixed-strings -e "$request_id" -e "$setup_token" -e "$oidc_state" -e "$provider_code" <<< "$logs"; then
+  fail "Caddy's log holds a token or a provider's code of a request's URI."
 fi
-step "ok, Caddy's log replaces the tokens of a request's URI."
+step "ok, Caddy's log replaces the tokens and a provider's code of a request's URI."
 errors=$(grep --fixed-strings '"logger":"http.log.error"' <<< "$logs" || true)
 [[ -n "$errors" ]] || fail "Caddy's log holds no error line of the requests that it could not pass to the server."
 if grep --quiet --extended-regexp '"(remote_ip|client_ip)"' <<< "$errors"; then
