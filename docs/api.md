@@ -120,6 +120,11 @@ The server serves only what the registry holds, and beside it two kinds of route
 | `startOidcLink` | `POST /v1/me/oidc/{provider}/start` | `OidcLinkStart` (201): `location`, the provider's address, shown once | `signed-in` | no |
 | `linkOidc` | `POST /v1/me/oidc/{provider}` | none (204) | `signed-in` | no |
 | `unlinkOidc` | `DELETE /v1/me/oidc/{provider}` | none (204) | `signed-in` | no |
+| `getMyAppearance` | `GET /v1/me/appearance` | `MyAppearance`: `source` (`company` or `own`) and `values`, an `AppearanceValues` | `signed-in` | no |
+| `updateMyAppearance` | `PUT /v1/me/appearance` | `MyAppearance` | `signed-in` | no |
+| `resetMyAppearance` | `DELETE /v1/me/appearance` | none (204) | `signed-in` | no |
+| `getAppearanceCatalogue` | `GET /v1/appearance/catalogue` | `AppearanceCatalogue`: each setting's values with their names, and `locks` | `signed-in` | no |
+| `getLoginMethods` | `GET /v1/auth/methods` | `LoginMethods`: `bankId` and `oidcProviders`, each with `id`, `name` and `kind` | `public` | no |
 
 `User` is a person: `id`, `name`, `email` and `language` (`sv` or `en`).
 
@@ -150,7 +155,7 @@ Each operation that a token may call names one scope. The established API's scop
 | Scope | Operations |
 | --- | --- |
 | `companyinformation` | `getCompany` |
-| `profile` | `getMe` |
+| `profile` | `getMe`, `getMyAppearance`, `updateMyAppearance`, `resetMyAppearance`, `getAppearanceCatalogue` |
 | `companies` | `createCompany`, `listCompanies`, `updateMyMembership`, `updateCompany`, `leaveCompany` |
 | `users` | `listPermissions`, `listUsers`, `getUser`, `updateUser`, `removeUser`, `assignProgram`, `removeProgram`, `moveProgram`, `updateUserRights`, `inviteUser`, `resendInvitation`, `disconnectUserIdentity` |
 | `tokens` | `listApiTokens`, `revokeApiToken`, `listConsents`, `revokeConsent` |
@@ -187,6 +192,8 @@ The install's own origin is the one it is set up with, `NORTFOX_PUBLIC_ORIGIN` (
 ## Signing in
 
 A browser signs in with a password in two steps, with BankID, or with an account of an OIDC provider that the person linked (BankID and OIDC, below). Each step serves the browser's session, so its MCP tool refuses every call.
+
+The login page learns the methods from `getLoginMethods`, which anyone may call, also before sign-in and through MCP. Every install has the password. The answer, `LoginMethods`, gives `bankId`, whether the install has a BankID provider, which none has until slice 2f; and `oidcProviders`, each OIDC provider of the providers file in the file's order, with its `id`, which `startOidcLogin` takes, its `name`, and its `kind`: `google`, `microsoft` or `apple` for a provider set up from NortFox's preset, so the page shows that brand's button, and `oidc` for a provider of the install's own. It gives nothing secret: no issuer, client id, client secret, key, key id, team id or tenant.
 
 1. `loginWithPassword` takes an identifier and the password. The identifier is the e-mail address, in any letter case, or the personnummer: in 12 digits, with or without the hyphen, or in 10, `YYMMDD-NNNN`, with `+` in place of `-` from the year the person turns 100. A right password gives `{ "outcome": "totp-required", "challenge": "..." }`. The challenge works for 20 minutes and for five codes.
 2. `verifyTotp` takes the challenge and the six digits of the person's authenticator app (RFC 6238). A right code answers 204, sets the session cookie, and makes the browser a known device. A code works once, also when it is sent twice at once. The browser keeps its device cookie only when it names a device that the person knows already. Otherwise the answer sets a new one: a device token that the server did not give the person, such as one that someone else put in the browser, never becomes the person's known device. So one browser is a known device of one person at a time.
@@ -415,6 +422,19 @@ Kontoaktivitet holds the person's own events across companies. `listMyActivity` 
 
 The events of a token and a consent are the person's, whoever made or revoked it. The database writes them, in the same transaction as the token's or the consent's entry in the company's behandlingshistorik. A deleted identity gets no event, and the deletion erases its Kontoaktivitet.
 
+## The appearance
+
+Utseende is the person's own look: the style, the base colour, the theme colour, the chart colours, the mode, the corners, the menu's colour and accent, the fonts, the tables, and Talformat ([docs/design/theming.md](design/theming.md)). It holds in every company, and a session and a token with the scope `profile` read and change it.
+
+- `getMyAppearance` gives `MyAppearance`: the `values`, an `AppearanceValues`, and their `source`. A person who has saved none gets `company` and the company style's values, which are NortFox's default until slice 4g gives a company a style: Nova, Neutral, Inter with headings inherited, light, compact, and Talformat `browser`. A person who has saved values gets `own` and them.
+- `updateMyAppearance` takes every value, each an id of the catalogue: one per field, never CSS. Any other value gets 400 `invalid-value` at its field's pointer, Talformat's `/numberFormat` too, and a missing or an extra field gets 400. The server resolves the values with their locks, makes the AA adjustment of theming.md, and checks each contrast pair of the modes the values use: light, dark, or both for `system`. A pair below its minimum, unrounded, refuses the whole save with 422 `contrast-too-low`, and `data.pairs` gives each failing pair: its `mode`, `foreground`, `background`, `ratio` and `minimum`. Nothing is saved then. With NortFox's own colours every combination holds. A save answers the values as the person's own. Of two saves at once, both answer, and one of them stays whole.
+- `resetMyAppearance`, Återställ, deletes the saved values, so the person gets the company style's again.
+- `getAppearanceCatalogue` gives `AppearanceCatalogue`: each setting's values in their order, each with its name in the person's language; for a theme colour and a chart colour whether it is a base colour's grey (`grey`), since a base offers its own grey and the 17 hues; for a font whether it has tabular digits (`tabularDigits`); and the `locks`, each with the setting it holds and its reason. Talformat's fixed forms are named by their example, -1 234,50 and -1,234.50.
+
+A lock overrides a value when the values are used, never when they are saved, so a saved value comes back when its lock goes: Lyra and Sera have no radius, Rhea's large radius gives the default, an inverted menu shows as the default one in dark mode, a menu of glass has the subtle accent, and with a body font that has no tabular digits amounts in columns show in Inter. A grey theme colour or chart colour of another base gives the base's own grey. Talformat has no lock and no company layer.
+
+The writes take an idempotency key, which `access.idempotency_keys` keeps for 24 hours, as for every person's own write. The values live in `access.appearances`, one row per person ([db/README.md](../db/README.md)), and deleting the NortFox ID erases them.
+
 ## Answers on `/v1`
 
 These answers are those of the operations of the registry. The OAuth endpoints under `/v1/oauth` answer in OAuth's own forms (OAuth for MCP clients, below): the authorization endpoint sends the browser on with 303 and `Location` alone, with no body, and the revocation endpoint answers 200 with no body.
@@ -538,6 +558,7 @@ The registry keeps the names apart, so a pointer is never ambiguous. The same re
 | 422 | `oidc-account-taken` | `linkOidc`: another NortFox ID has linked the provider's account. |
 | 422 | `oidc-provider-linked` | `linkOidc`: the person has an account of the provider linked already, the same account or another. |
 | 422 | `oidc-link-not-found` | `unlinkOidc`: the person has no account of the provider linked. |
+| 422 | `contrast-too-low` | `updateMyAppearance`: a contrast pair of the values' colours is below its minimum after the AA adjustment. `data.pairs` lists each failing pair: `mode`, `foreground`, `background`, `ratio` and `minimum`. Nothing is saved. |
 | 422 | `recovery-failed` | `useRecoveryCode` failed: an unknown identifier, an identity with a personnummer, and a wrong or used recovery code get this one answer. |
 | 422 | `api-token-not-found` | `revokeApiToken` named no live API token of the company that the actor may revoke: the same answer for a revoked token, another member's for a member, one of another company and an id that is not there. `pointer` names the field. |
 | 422 | `authorization-request-invalid` | An operation of the person's step of the MCP login named an authorization request that does not work: unknown, approved or denied already, past its 10 minutes, or started in another browser, whose login cookie the request does not carry. The same answer for each. |

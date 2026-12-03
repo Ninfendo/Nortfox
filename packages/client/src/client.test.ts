@@ -516,6 +516,54 @@ describe("createClient", () => {
     ]);
   });
 
+  it("reads, saves and resets the appearance, reads its catalogue and the sign-in methods, as their operations take them", async () => {
+    const values = {
+      style: "nova",
+      base: "neutral",
+      accent: "blue",
+      chart: "blue",
+      mode: "dark",
+      radius: "default",
+      menu: "default",
+      menuAccent: "subtle",
+      body: "inter",
+      heading: "inherit",
+      density: "compact",
+      rowTint: "action",
+      numberFormat: "comma-point",
+    } as const;
+    const methods = { bankId: false, oidcProviders: [{ id: "google", name: "Google", kind: "google" }] };
+    const answers: Response[] = [
+      Response.json({ source: "company", values }),
+      Response.json({ source: "own", values }),
+      new Response(null, { status: 204 }),
+      Response.json({ style: [], locks: [] }),
+      Response.json(methods),
+    ];
+    const calls: [string, RequestInit][] = [];
+    const client = createClient({
+      baseUrl: "https://nortfox.example",
+      fetch: (input, init) => {
+        calls.push([input, init]);
+        return Promise.resolve(answers.shift() ?? Response.json({}));
+      },
+    });
+    await expect(client.getMyAppearance()).resolves.toEqual({ source: "company", values });
+    await expect(client.updateMyAppearance(values, { idempotencyKey: "look-1" })).resolves.toEqual({ source: "own", values });
+    await expect(client.resetMyAppearance({ idempotencyKey: "look-2" })).resolves.toBeUndefined();
+    await expect(client.getAppearanceCatalogue()).resolves.toEqual({ style: [], locks: [] });
+    await expect(client.getLoginMethods()).resolves.toEqual(methods);
+    expect(calls).toEqual([
+      ["https://nortfox.example/v1/me/appearance", { method: "GET", headers: { accept: "application/json" } }],
+      [
+        "https://nortfox.example/v1/me/appearance",
+        { method: "PUT", headers: { accept: "application/json", "content-type": "application/json", "idempotency-key": "look-1" }, body: JSON.stringify(values) },
+      ],
+      ["https://nortfox.example/v1/me/appearance", { method: "DELETE", headers: { accept: "application/json", "idempotency-key": "look-2" } }],
+      ["https://nortfox.example/v1/appearance/catalogue", { method: "GET", headers: { accept: "application/json" } }],
+      ["https://nortfox.example/v1/auth/methods", { method: "GET", headers: { accept: "application/json" } }],
+    ]);
+  });
   it("sends an API token as a bearer token with every call, when the options give one", async () => {
     const calls: [string, RequestInit][] = [];
     const client = createClient({

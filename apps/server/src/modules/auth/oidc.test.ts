@@ -57,6 +57,13 @@ describe("the install's OIDC providers", () => {
     });
   });
 
+  it("list every provider as info names it, in the providers file's order", () => {
+    const providers = new OidcProviders(ENTRIES);
+    expect(providers.list()).toEqual(["login-example", "google", "microsoft", "apple"].map((id) => providers.info(id)));
+    expect(new OidcProviders([...ENTRIES].reverse()).list().map((provider) => provider.id)).toEqual(["apple", "microsoft", "google", "login-example"]);
+    expect(new OidcProviders([]).list()).toEqual([]);
+  });
+
   it("refuses two entries of one id", () => {
     expect(() => new OidcProviders([...ENTRIES, { kind: "google", clientId: "another-client", clientSecret: "another-made-up-secret" }])).toThrow("Two OIDC providers have the same id.");
   });

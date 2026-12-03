@@ -20,6 +20,7 @@ import {
   StreamableHTTPClientTransport,
 } from "@modelcontextprotocol/client";
 import { CATALOGUE_PERMISSIONS, INVITED_PATTERN, MAILBOX_PATTERN } from "@nortfox/contract";
+import { APPEARANCE_SETTINGS, BASE_COLOURS, FONT_IDS, HEADING_FONTS, LOCKS, MENU_ACCENTS, MENU_COLOURS, MODES, NUMBER_FORMATS, RADII, ROW_TINTS, STYLES, THEME_COLOURS } from "@nortfox/engine";
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
@@ -1985,6 +1986,181 @@ const BANKID_TOOLS = [
   },
 ];
 
+/** Each appearance setting's description, as the contract writes it. */
+const APPEARANCE_DESCRIPTIONS: Readonly<Record<keyof typeof APPEARANCE_SETTINGS, string>> = {
+  style: "The style: one of shadcn's styles, which shapes every component. Lyra and Sera have no radius, and Rhea no large one.",
+  base: "The base colour, which tints the neutral scale.",
+  accent: "The theme colour: the base colour's own grey or one of the 17 hues. A grey of another base gives the base's own grey.",
+  chart: "The chart colours: five shades of the base colour's grey or of one of the 17 hues. A grey of another base gives the base's own grey.",
+  mode: "Ljust, Mörkt, or System, which follows the device.",
+  radius: "The corners: the style's own (default), none, small, medium or large.",
+  menu: "The menu's colour: the default or the inverted menu, solid or of glass. In dark mode an inverted menu shows as the default one.",
+  menuAccent: "How the menu marks its current entry. A menu of glass always has the subtle accent.",
+  body: "The body font. With one that has no tabular digits, amounts in columns show in Inter.",
+  heading: "The heading font, or inherit for the body font.",
+  density: "The table rows' height: compact or standard.",
+  rowTint: "Which table rows show their status's tint: none, those with a warning or an error, or every row with a status.",
+  numberFormat:
+    "Talformat: how amounts look on screen and how the amount input reads them. browser follows the browser's languages: the first that is Swedish or English decides, and the Swedish form holds with neither. " +
+    "space-comma is the Swedish form, -1 234,50, and comma-point the English, -1,234.50. Files and exports keep their fixed formats.",
+};
+
+/** The appearance's values, one property per setting with every value it takes. */
+const APPEARANCE_PROPERTIES = Object.fromEntries(
+  Object.entries(APPEARANCE_SETTINGS).map(([setting, values]) => [setting, { type: "string", enum: [...values], description: APPEARANCE_DESCRIPTIONS[setting as keyof typeof APPEARANCE_SETTINGS] }]),
+);
+
+const MY_APPEARANCE = {
+  type: "object",
+  description: "The values a person's screens use, and whether they are the person's own.",
+  properties: {
+    source: {
+      type: "string",
+      enum: ["company", "own"],
+      description: "own when the person has saved values; company when they have none, and the values are the company style's, which is NortFox's default until a company can set a style.",
+    },
+    values: {
+      type: "object",
+      description: "A person's appearance: one id of the catalogue for each setting. Never CSS.",
+      properties: APPEARANCE_PROPERTIES,
+      required: Object.keys(APPEARANCE_SETTINGS),
+      additionalProperties: false,
+    },
+  },
+  required: ["source", "values"],
+  additionalProperties: false,
+};
+
+/** A list of a setting's options: each its id and its name, and the fields of `extra`. */
+function optionsOf(values: readonly string[], extra: Readonly<Record<string, object>> = {}) {
+  return {
+    type: "array",
+    items: {
+      type: "object",
+      properties: {
+        id: { type: "string", enum: [...values], description: "The value's id, which the values take." },
+        name: { type: "string", description: "The value's name in the person's language." },
+        ...extra,
+      },
+      required: ["id", "name", ...Object.keys(extra)],
+      additionalProperties: false,
+    },
+  };
+}
+
+const GREY = { grey: { type: "boolean", description: "Whether it is a base colour's own grey: each base offers its own grey and the 17 hues." } };
+
+const APPEARANCE_ANY_COMPANY = "The appearance is the person's own, and holds in every company.";
+
+/** The tools of the appearance and the login methods (slice 2d). */
+const APPEARANCE_TOOLS = [
+  {
+    name: "getMyAppearance",
+    title: "Read your appearance",
+    description: `Gives your appearance values, Talformat among them, and whether they are your own or the company style's. ${APPEARANCE_ANY_COMPANY}`,
+    inputSchema: NO_INPUT,
+    outputSchema: MY_APPEARANCE,
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "updateMyAppearance",
+    title: "Change your appearance",
+    description: `Saves your appearance values, every one, after a contrast check of the colours they give. A value outside the catalogue is refused. ${APPEARANCE_ANY_COMPANY}`,
+    inputSchema: {
+      type: "object",
+      properties: { ...APPEARANCE_PROPERTIES, idempotencyKey: IDEMPOTENCY_KEY },
+      required: [...Object.keys(APPEARANCE_SETTINGS), "idempotencyKey"],
+      additionalProperties: false,
+    },
+    outputSchema: MY_APPEARANCE,
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: "resetMyAppearance",
+    title: "Go back to the company style",
+    description: `Deletes your saved appearance, so you get the company style's again, which is NortFox's default until a company can set a style. ${APPEARANCE_ANY_COMPANY}`,
+    inputSchema: { type: "object", properties: { idempotencyKey: IDEMPOTENCY_KEY }, required: ["idempotencyKey"], additionalProperties: false },
+    outputSchema: NO_OUTPUT,
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: "getAppearanceCatalogue",
+    title: "Read the appearance's catalogue",
+    description: "Gives every appearance setting's values with their names in your language, which fonts have tabular digits, and the locks with their reasons.",
+    inputSchema: NO_INPUT,
+    outputSchema: {
+      type: "object",
+      description: "Every setting's values in their order, each with its name in the person's language, and the locks, so every client offers the same options.",
+      properties: {
+        style: optionsOf(STYLES),
+        base: optionsOf(BASE_COLOURS),
+        accent: optionsOf(THEME_COLOURS, GREY),
+        chart: optionsOf(THEME_COLOURS, GREY),
+        mode: optionsOf(MODES),
+        radius: optionsOf(RADII),
+        menu: optionsOf(MENU_COLOURS),
+        menuAccent: optionsOf(MENU_ACCENTS),
+        body: optionsOf(FONT_IDS, { tabularDigits: { type: "boolean", description: "Whether the font has tabular digits. Amounts in columns use Inter with a body font that has none." } }),
+        heading: optionsOf(HEADING_FONTS),
+        density: optionsOf(["compact", "standard"]),
+        rowTint: optionsOf(ROW_TINTS),
+        numberFormat: optionsOf(NUMBER_FORMATS),
+        locks: {
+          type: "array",
+          description: "The locks: a value that another one overrides when the values are used, never when they are saved, so a saved value comes back when its lock goes.",
+          items: {
+            type: "object",
+            properties: {
+              id: { type: "string", enum: LOCKS.map((lock) => lock.id), description: "The lock's id." },
+              setting: { type: "string", enum: Object.keys(APPEARANCE_SETTINGS), description: "The setting that the lock holds." },
+              reason: { type: "string", description: "Why, in the person's language, as the switcher shows it under the setting." },
+            },
+            required: ["id", "setting", "reason"],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: [...Object.keys(APPEARANCE_SETTINGS), "locks"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "getLoginMethods",
+    title: "List the sign-in methods",
+    description: "Gives the sign-in methods the install offers beside the password: whether it has BankID, and its OIDC providers, each with its id, name and kind.",
+    inputSchema: NO_INPUT,
+    outputSchema: {
+      type: "object",
+      description: "The sign-in methods the install has beside the password, which every install has.",
+      properties: {
+        bankId: { type: "boolean", description: "Whether the install has a BankID provider, so the login page offers BankID." },
+        oidcProviders: {
+          type: "array",
+          description: "The install's OIDC providers, in the order of its providers file.",
+          items: {
+            type: "object",
+            properties: {
+              id: { type: "string", description: "The provider's id, which startOidcLogin takes in its path." },
+              name: { type: "string", description: "The provider's name: a preset's own, such as Google, or the name the providers file gives one of the install's own." },
+              kind: {
+                type: "string",
+                enum: ["google", "microsoft", "apple", "oidc"],
+                description: "google, microsoft or apple for a provider set up from NortFox's preset for it, so the login page shows that brand's button; oidc for one of the install's own.",
+              },
+            },
+            required: ["id", "name", "kind"],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["bankId", "oidcProviders"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+  },
+];
+
 /** The tools of the test app, as tools/list gives them: the registry's, then the test-only write and list. */
 const TOOLS = [
   {
@@ -2026,6 +2202,7 @@ const TOOLS = [
   ...ACTIVITY_TOOLS,
   ...BANKID_TOOLS,
   ...OIDC_TOOLS,
+  ...APPEARANCE_TOOLS,
   {
     name: "testBookVoucher",
     title: "Book a voucher",
@@ -2488,7 +2665,7 @@ describe("/mcp on the real server", () => {
         era === "2025" ? {} : { versionNegotiation: { mode: { pin: "2026-07-28" } } },
       );
       await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${String(server.port)}/mcp`), { requestInit: { headers: bearer("reader") } }));
-      expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(["getHealth", "getCompany", ...[...SIGN_IN_TOOLS, ...COMPANY_TOOLS, ...USER_TOOLS, ...INVITATION_TOOLS, ...TOKEN_TOOLS, ...AUTHORIZATION_STEP_TOOLS, ...CONSENT_TOOLS, ...PROFILE_TOOLS, ...SIGNED_OUT_TOOLS, ...ACTIVITY_TOOLS, ...BANKID_TOOLS, ...OIDC_TOOLS].map((tool) => tool.name)]);
+      expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(["getHealth", "getCompany", ...[...SIGN_IN_TOOLS, ...COMPANY_TOOLS, ...USER_TOOLS, ...INVITATION_TOOLS, ...TOKEN_TOOLS, ...AUTHORIZATION_STEP_TOOLS, ...CONSENT_TOOLS, ...PROFILE_TOOLS, ...SIGNED_OUT_TOOLS, ...ACTIVITY_TOOLS, ...BANKID_TOOLS, ...OIDC_TOOLS, ...APPEARANCE_TOOLS].map((tool) => tool.name)]);
       expect(await callTool(client, "getHealth")).toEqual({ isError: false, structured: { status: "ok", version: TEST_VERSION } });
       await client.close();
     } finally {

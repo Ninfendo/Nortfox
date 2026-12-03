@@ -329,6 +329,9 @@ importers:
       '@nortfox/contract':
         specifier: workspace:*
         version: link:../../packages/contract
+      '@nortfox/engine':
+        specifier: workspace:*
+        version: link:../../packages/engine
       '@nortfox/i18n':
         specifier: workspace:*
         version: link:../../packages/i18n

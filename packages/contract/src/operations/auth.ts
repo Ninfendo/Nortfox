@@ -4,7 +4,8 @@
 // signed-out person does: Glömt ditt lösenord?, a password reset link, and
 // Återställning, a recovery code. Each of these operations serves the
 // browser's session, so its MCP tool refuses every call: an MCP client signs
-// in through OAuth. No answer body holds a session's token: the session and
+// in through OAuth. getLoginMethods alone is public: it tells any client
+// which sign-in methods the install has. No answer body holds a session's token: the session and
 // the known device come in cookies. A TOTP secret and a login challenge work
 // as credentials, so secret() marks them.
 
@@ -14,7 +15,7 @@ import { secret } from "../fields.ts";
 import { NoBody, Redirect, defineOperation } from "../operation.ts";
 import { newPassword } from "../password.ts";
 import { noNul, singleLine, wellFormed } from "../text.ts";
-import { BankIdOrder, SIX_DIGITS, TotpEnrolment, User, mobileNumber, newPersonalAddress, oidcProvider } from "./me.ts";
+import { BankIdOrder, OIDC_KINDS, SIX_DIGITS, TotpEnrolment, User, mobileNumber, newPersonalAddress, oidcProvider } from "./me.ts";
 
 /** A token's form: nf, its kind's letter, an underscore and 43 characters of base64url. */
 export function token(letter: string, description: string): z.ZodString {
@@ -361,6 +362,41 @@ const OIDC_PROVIDER_PATH = z.strictObject({ provider: oidcProvider() });
 export const OIDC_LOGIN_REFUSALS = ["oidc-not-configured", "sign-in-failed", "oidc-account-not-linked"] as const;
 
 export type OidcLoginRefusal = (typeof OIDC_LOGIN_REFUSALS)[number];
+
+export const LoginMethods = z
+  .strictObject({
+    bankId: z.boolean().meta({ description: "Whether the install has a BankID provider, so the login page offers BankID." }),
+    oidcProviders: z
+      .array(
+        z.strictObject({
+          id: z.string().meta({ description: "The provider's id, which startOidcLogin takes in its path." }),
+          name: z.string().meta({ description: "The provider's name: a preset's own, such as Google, or the name the providers file gives one of the install's own." }),
+          kind: z.enum(OIDC_KINDS).meta({
+            description: "google, microsoft or apple for a provider set up from NortFox's preset for it, so the login page shows that brand's button; oidc for one of the install's own.",
+          }),
+        }),
+      )
+      .meta({ description: "The install's OIDC providers, in the order of its providers file." }),
+  })
+  .meta({ id: "LoginMethods", description: "The sign-in methods the install has beside the password, which every install has." });
+
+export type LoginMethods = z.infer<typeof LoginMethods>;
+
+/** The sign-in methods the install has, for the login page (issue #13, the login; plan D15). */
+export const getLoginMethods = defineOperation({
+  id: "getLoginMethods",
+  method: "get",
+  path: "/v1/auth/methods",
+  tags: ["auth"],
+  summary: "List the sign-in methods",
+  description:
+    "Gives the sign-in methods the install has beside the password, which every install has: whether it has a BankID provider, and each OIDC provider of its providers file, in the file's order, " +
+    "with its id, its name and its kind. It gives nothing secret: no issuer, client id, client secret, key or tenant. Anyone may call it, also before sign-in.",
+  output: LoginMethods,
+  permission: "public",
+  tool: "Gives the sign-in methods the install offers beside the password: whether it has BankID, and its OIDC providers, each with its id, name and kind.",
+  writes: false,
+});
 
 /** startOidcLogin: the browser goes to the OIDC provider to sign in (issue 12, The login identity 2; plan 2.17). */
 export const startOidcLogin = defineOperation({
