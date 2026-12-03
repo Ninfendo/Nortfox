@@ -460,49 +460,69 @@ describe("the JSX text rule follows a const name, a member, a named spread and a
     expect(found.some(({ message }) => message.includes(SCREEN_TEXT)), JSON.stringify(found)).toBe(true);
   });
 
+  /** Values that no screen shows as text, which the rule lets through. */
+  const NO_SCREEN_TEXT = [
+    // A const object, text or function that no screen shows.
+    'export const menu = { save: "Spara" };\nexport const x = <p>{t("app.name")}</p>;',
+    'export const saveText = "Spara";\nexport const x = <p>{count}</p>;',
+    'export const props = { title: "Spara" };\nexport const x = <p className="text-sm" />;',
+    'export const render = () => "Spara";\nexport const x = <p>{t("app.name")}</p>;',
+    // A member that shows a value of its object that holds no text.
+    'const menu = { save: "Spara", size: 2 };\nexport const x = <p>{menu.size}</p>;',
+    'const menu = { file: { save: "Spara" }, size: 2 };\nexport const x = <p>{menu.size}</p>;',
+    'const menu = { save: t("app.name"), size: 2 };\nexport const x = <p>{menu.save}</p>;',
+    // Codes, ids and class names, which no screen shows as text.
+    'const code = "SEK";\nexport const x = <p>{label(count, code)}</p>;',
+    'const id = "save-button";\nexport const x = <button id={id} aria-label={t("app.name")} />;',
+    'const classes = { box: "text-sm font-semibold" };\nexport const x = <p className={classes.box} />;',
+    'const state = busy ? "open" : "closed";\nexport const x = <p data-state={state} />;',
+    'const style = { fontWeight: "bold" };\nexport const x = <p style={style} />;',
+    'const languages = ["sv", "en"];\nexport const x = <ul>{languages.map((code) => <li key={code} lang={code}>{t("app.name")}</li>)}</ul>;',
+    // A named spread of the attributes that the rule allows, of a text from the catalogue, and of a handler.
+    'const box = { id: "box", className: "text-sm", role: "alert", "data-state": "open" };\nexport const x = <p {...box} />;',
+    'const props = { title: t("app.name"), className: "text-sm" };\nexport const x = <p {...props} />;',
+    'const base = { id: "box" };\nconst props = { ...base, className: "text-sm" };\nexport const x = <p {...props} />;',
+    'const handlers = { onClick: () => "Spara" };\nexport const x = <button {...handlers} />;',
+    // A const function whose result is no text, called by its name, and a handler.
+    'const unit = (): string => t("app.name");\nexport const x = <p>{unit()}</p>;',
+    'const onSave = () => "Spara";\nexport const x = <button onClick={onSave} />;',
+    // createElement's type and the attributes of its props that show no text, and document.createElement's tag.
+    'import { createElement } from "react";\nexport const x = createElement("p", { className: "text-sm", id: "x" }, t("app.name"));',
+    'export const x = document.createElement("div");',
+    // A title that is not the document's, and a text from the catalogue, or no text, set outside JSX.
+    'export const page = { title: "" };\npage.title = "Spara";',
+    'document.title = t("app.name");',
+    'const el = document.createElement("p");\nel.textContent = t("app.name");\nel.className = "text-sm";\nel.innerText = "";',
+    // A cycle of names, which the rule leaves without looping.
+    "const a: string = b;\nconst b: string = a;\nexport const x = <p>{a}</p>;\nexport const y = b;",
+    "const a: object = { ...b };\nconst b: object = { ...a };\nexport const x = <p {...a} />;\nexport const y = b;",
+    "const a: string = a.x;\nexport const x = <p>{a}</p>;",
+  ];
+
+  /**
+   * Whether a probe makes an element by hand. In packages/ui only
+   * theme/apply.ts may (plan 2.12), so a guard of its own refuses every
+   * createElement there, and those probes run on packages/ui below.
+   */
+  const makesAnElement = (code: string): boolean => code.includes("createElement");
+
   it.each(
     SCREENS.flatMap((path) =>
-      [
-        // A const object, text or function that no screen shows.
-        'export const menu = { save: "Spara" };\nexport const x = <p>{t("app.name")}</p>;',
-        'export const saveText = "Spara";\nexport const x = <p>{count}</p>;',
-        'export const props = { title: "Spara" };\nexport const x = <p className="text-sm" />;',
-        'export const render = () => "Spara";\nexport const x = <p>{t("app.name")}</p>;',
-        // A member that shows a value of its object that holds no text.
-        'const menu = { save: "Spara", size: 2 };\nexport const x = <p>{menu.size}</p>;',
-        'const menu = { file: { save: "Spara" }, size: 2 };\nexport const x = <p>{menu.size}</p>;',
-        'const menu = { save: t("app.name"), size: 2 };\nexport const x = <p>{menu.save}</p>;',
-        // Codes, ids and class names, which no screen shows as text.
-        'const code = "SEK";\nexport const x = <p>{label(count, code)}</p>;',
-        'const id = "save-button";\nexport const x = <button id={id} aria-label={t("app.name")} />;',
-        'const classes = { box: "text-sm font-semibold" };\nexport const x = <p className={classes.box} />;',
-        'const state = busy ? "open" : "closed";\nexport const x = <p data-state={state} />;',
-        'const style = { fontWeight: "bold" };\nexport const x = <p style={style} />;',
-        'const languages = ["sv", "en"];\nexport const x = <ul>{languages.map((code) => <li key={code} lang={code}>{t("app.name")}</li>)}</ul>;',
-        // A named spread of the attributes that the rule allows, of a text from the catalogue, and of a handler.
-        'const box = { id: "box", className: "text-sm", role: "alert", "data-state": "open" };\nexport const x = <p {...box} />;',
-        'const props = { title: t("app.name"), className: "text-sm" };\nexport const x = <p {...props} />;',
-        'const base = { id: "box" };\nconst props = { ...base, className: "text-sm" };\nexport const x = <p {...props} />;',
-        'const handlers = { onClick: () => "Spara" };\nexport const x = <button {...handlers} />;',
-        // A const function whose result is no text, called by its name, and a handler.
-        'const unit = (): string => t("app.name");\nexport const x = <p>{unit()}</p>;',
-        'const onSave = () => "Spara";\nexport const x = <button onClick={onSave} />;',
-        // createElement's type and the attributes of its props that show no text, and document.createElement's tag.
-        'import { createElement } from "react";\nexport const x = createElement("p", { className: "text-sm", id: "x" }, t("app.name"));',
-        'export const x = document.createElement("div");',
-        // A title that is not the document's, and a text from the catalogue, or no text, set outside JSX.
-        'export const page = { title: "" };\npage.title = "Spara";',
-        'document.title = t("app.name");',
-        'const el = document.createElement("p");\nel.textContent = t("app.name");\nel.className = "text-sm";\nel.innerText = "";',
-        // A cycle of names, which the rule leaves without looping.
-        "const a: string = b;\nconst b: string = a;\nexport const x = <p>{a}</p>;\nexport const y = b;",
-        "const a: object = { ...b };\nconst b: object = { ...a };\nexport const x = <p {...a} />;\nexport const y = b;",
-        "const a: string = a.x;\nexport const x = <p>{a}</p>;",
-      ].map((code) => [path, code] as const),
+      NO_SCREEN_TEXT.filter((code) => !(path.startsWith("packages/ui/") && makesAnElement(code))).map((code) => [path, code] as const),
     ),
   )("lets a value that no screen shows as text through in %s: %s", async (path, code) => {
     expect(await screenMessages(path, code)).toEqual([]);
   });
+
+  it.each(NO_SCREEN_TEXT.filter(makesAnElement))(
+    "lets an element made by hand through in packages/ui too, where only the guard of plan 2.12 refuses it: %s",
+    async (code) => {
+      const found = await screenMessages("packages/ui/src/probe.tsx", code);
+      expect([...new Set(found.map(({ message }) => message))]).toEqual([
+        "Only packages/ui/src/theme/apply.ts makes an element that loads a file, with an address from a ?url import (plan 2.12). Render elements with JSX.",
+      ]);
+    },
+  );
 
   it("reports a text once, where it is written, also when it reaches a screen in three ways", async () => {
     const found = await screenMessages("apps/web/src/probe.tsx", 'const saveText = "Spara";\nexport const x = <p title={saveText}>{saveText}</p>;\ndocument.title = saveText;');
