@@ -137,6 +137,10 @@ describe("no actor", () => {
       "startOidcLink",
       "linkOidc",
       "unlinkOidc",
+      "getMyAppearance",
+      "updateMyAppearance",
+      "resetMyAppearance",
+      "getAppearanceCatalogue",
       "testBookVoucher",
       "testListAccounts",
     ]);
@@ -205,6 +209,8 @@ describe("no actor", () => {
       ...writeLabels("/v1/me/oidc/{provider}/start"),
       ...writeLabels("/v1/me/oidc/{provider}"),
       ...writeLabels("/v1/me/oidc/{provider}", "DELETE"),
+      ...writeLabels("/v1/me/appearance", "PUT"),
+      ...writeLabels("/v1/me/appearance", "DELETE"),
       ...writeLabels("/v1/test-vouchers"),
     ]);
   });
@@ -382,6 +388,10 @@ describe("no actor by MCP", () => {
       "startOidcLink",
       "linkOidc",
       "unlinkOidc",
+      "getMyAppearance",
+      "updateMyAppearance",
+      "resetMyAppearance",
+      "getAppearanceCatalogue",
       "testBookVoucher",
       "testListAccounts",
     ]);

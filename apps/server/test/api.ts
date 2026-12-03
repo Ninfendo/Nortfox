@@ -15,6 +15,7 @@ import {
   StreamableHTTPClientTransport,
 } from "@modelcontextprotocol/client";
 import { Money, PERMISSIONS, REGISTRY, SCOPES, defineListOperation, defineOperation, moneyToOre, oreToMoney, type AdminLevel, type Operation, type Scope } from "@nortfox/contract";
+import { SHADCN_THEMES } from "@nortfox/engine";
 import { message, type Language } from "@nortfox/i18n";
 import type { Client, QueryResult, QueryResultRow } from "pg";
 import { Pool } from "pg";
@@ -254,9 +255,9 @@ export function testHandlers(controls: BookingControls = bookingControls(), vers
   return [...serverHandlers(version), testBookVoucherHandler(controls), testListAccountsHandler];
 }
 
-/** The services of a handler that a test calls directly: the passwords at the tests' small cost, the test install key, no mail, no BankID provider, no OIDC provider, and the test's public origin. */
+/** The services of a handler that a test calls directly: the passwords at the tests' small cost, the test install key, no mail, no BankID provider, no OIDC provider, the test's public origin, and shadcn's theme values. */
 export function testServices(): Services {
-  return { passwords: testPasswords(), installKey: TEST_INSTALL_KEY, mail: undefined, bankId: undefined, oidc: new OidcProviders([]), publicOrigin: TEST_PUBLIC_ORIGIN };
+  return { passwords: testPasswords(), installKey: TEST_INSTALL_KEY, mail: undefined, bankId: undefined, oidc: new OidcProviders([]), publicOrigin: TEST_PUBLIC_ORIGIN, appearance: SHADCN_THEMES };
 }
 
 /** The clock of the runner in a test that calls it directly. */

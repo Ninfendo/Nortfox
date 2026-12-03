@@ -81,6 +81,11 @@ const SCHEMAS: Readonly<Record<string, readonly string[]>> = {
   // Slice 2c, part 7: OIDC.
   OidcLink: ["provider", "name", "kind", "accountLabel", "linkedAt"],
   OidcLinkStart: ["location"],
+  // Slice 2d, part 2: the appearance and the login methods.
+  AppearanceValues: ["style", "base", "accent", "chart", "mode", "radius", "menu", "menuAccent", "body", "heading", "density", "rowTint", "numberFormat"],
+  MyAppearance: ["source", "values"],
+  AppearanceCatalogue: ["style", "base", "accent", "chart", "mode", "radius", "menu", "menuAccent", "body", "heading", "density", "rowTint", "numberFormat", "locks"],
+  LoginMethods: ["bankId", "oidcProviders"],
 };
 
 /**
@@ -148,6 +153,9 @@ const VALUES: Readonly<Record<string, readonly (string | number)[]>> = {
   "BankIdLoginStatus.status": ["pending", "failed", "password-step", "complete"],
   "BankIdVerificationStatus.status": ["pending", "failed", "complete"],
   "OidcLink.kind": ["google", "microsoft", "apple", "oidc"],
+  // Slice 2d, part 2.
+  "AppearanceValues.numberFormat": ["browser", "space-comma", "comma-point"],
+  "MyAppearance.source": ["company", "own"],
 };
 
 /** The fields that hold a schema that a term names, as Schema.field, each with that schema. */
@@ -174,6 +182,8 @@ const REFERENCES: Readonly<Record<string, string>> = {
   "Profile.emailChange": "EmailChange",
   // Slice 2c, part 7.
   "Me.emailChange": "EmailChange",
+  // Slice 2d, part 2.
+  "MyAppearance.values": "AppearanceValues",
 };
 
 /** The fields that hold a list of a schema that a term names, as Schema.field, each with the schema of its items. */
@@ -273,6 +283,9 @@ const TERMS: readonly (readonly [string, readonly string[]])[] = [
   ],
   ["(no screen word) / scope", ["Scope", "ApiToken.scopes", "Consent.scopes", "AuthorizationRequest.scopes"]],
   ["(no screen word) / MCP client", ["OAuthClient", "OAuthClient.clientId", "OAuthClient.clientName", "Consent.client"]],
+  ["Utseende, Mitt utseende / appearance", ["MyAppearance", "MyAppearance.source", "MyAppearance.values", "AppearanceValues", "AppearanceCatalogue", "AppearanceCatalogue.locks"]],
+  ["Talformat / number format", ["AppearanceValues.numberFormat"]],
+  ["(no screen word) / sign-in methods", ["LoginMethods", "LoginMethods.bankId", "LoginMethods.oidcProviders"]],
   [
     "(no screen word) / consent",
     [

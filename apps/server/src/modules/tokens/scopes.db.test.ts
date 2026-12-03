@@ -109,6 +109,7 @@ describe("a token without the operation's scope", () => {
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.consents AS t),
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.idempotency_keys AS t),
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM ledger.idempotency_keys AS t),
+         (SELECT pg_catalog.jsonb_agg(t ORDER BY t.identity_id) FROM access.appearances AS t),
          (SELECT pg_catalog.count(*) FROM audit.history)
        )::text AS rows`,
     );
@@ -140,6 +141,10 @@ describe("a token without the operation's scope", () => {
       ["revokeApiToken", "tokens"],
       ["listConsents", "tokens"],
       ["revokeConsent", "tokens"],
+      ["getMyAppearance", "profile"],
+      ["updateMyAppearance", "profile"],
+      ["resetMyAppearance", "profile"],
+      ["getAppearanceCatalogue", "profile"],
     ]);
   });
 

@@ -23,7 +23,7 @@ Amounts follow the person's **Talformat** ([theming.md](theming.md#talformat)): 
 | Time | `14:05` | 24 hours. Relative time only as an addition to the exact time |
 | Voucher number | `A142` | Series and number, no space. Before booking the number is a preview with an asterisk: `A143*` |
 
-**Tabular digits.** Amount, date and number cells use `font-variant-numeric: tabular-nums` and the `--font-num` family. DM Sans, Instrument Serif, Playfair Display, Raleway and Roboto Slab have no tabular digits; when the body font is one of them, `--font-num` resolves to Inter automatically. Screens never pick the number font themselves.
+**Tabular digits.** Amount, date and number cells use `font-variant-numeric: tabular-nums` and the `--font-num` family. DM Sans, Instrument Serif, Raleway and Roboto Slab have no tabular digits; when the body font is one of them, `--font-num` resolves to Inter automatically. Screens never pick the number font themselves.
 
 **Input parsing** happens when the field loses focus:
 - Dates: `2026-11-01`. Whether a date field also accepts shorthands such as `20261101`, `261101` and `1101` follows the screen spec. The voucher screens accept ISO dates only.

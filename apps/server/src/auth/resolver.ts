@@ -50,14 +50,15 @@
 // idle time, one ends the session and every other finds it ended and gives
 // nothing; a request that another request moved on, or moved to another
 // company, is judged as it is now. A session runs as its user (decision 2).
-// Last, the lookup acts as the person, if it does not yet, and reads the
-// person's language with the identity (auth/language.ts).
+// The lookup functions give the identity's language with the session
+// (migration 0015, issue #126), the language of the request's texts, so the
+// lookup runs no query of its own for it, and a session in no company never
+// sets its person in the lookup.
 
 import { PROGRAMS, type Program } from "@nortfox/contract";
 import type { ContextResolver, Principal, SecondStep, SessionCredential, SignInMethod } from "../api/context.ts";
 import { commit, type Database, type LookupQueryable, type Queryable } from "../db/database.ts";
-import { apiTokenPrincipal, bearerToken } from "./api-token.ts";
-import { personLanguage } from "./language.ts";
+import { apiTokenPrincipal, bearerToken, lookedUpLanguage } from "./api-token.ts";
 import { resolveActive, type CompanyAccess } from "../modules/memberships/resolve.ts";
 import { SESSION_COOKIE, readCookie } from "./cookies.ts";
 import { mcpTokenPrincipal } from "./mcp-token.ts";
@@ -110,6 +111,8 @@ type SessionRow = {
   readonly last_seen_at: Date;
   /** The idle time the session was last seen under. */
   readonly idle_timeout_minutes: number;
+  /** The identity's language, which the lookup function gives with the session. */
+  readonly language: string;
 } & (
   | { readonly current_company_id: null; readonly current_membership_id: null; readonly permissions: null }
   | { readonly current_company_id: string; readonly current_membership_id: string; readonly permissions: PermissionSnapshot }
@@ -179,7 +182,7 @@ export async function seeOwnSession(tx: Queryable, session: SessionCredential, a
 
 /** The columns of a session, from either lookup function. */
 const SESSION_COLUMNS =
-  "session_id, identity_id, status, method, second_step, started_at, last_seen_at, idle_timeout_minutes, current_company_id, current_membership_id, permissions";
+  "session_id, identity_id, status, method, second_step, started_at, last_seen_at, idle_timeout_minutes, current_company_id, current_membership_id, permissions, language";
 
 /** A session read as it is, and one locked until the lookup ends. */
 const READ_SESSION = {
@@ -275,9 +278,6 @@ function sessionResolver(options: SessionResolverOptions): (request: Request) =>
           await seeSession(tx, session.session_id, at, verdict.idleMinutes, verdict.company?.membershipId ?? null);
         }
       }
-      // The person's language: the lookup acts as the person to read their own identity.
-      await actAs(session.identity_id);
-      const language = await personLanguage(tx, session.identity_id);
       const principal: Principal = {
         personId: session.identity_id,
         actorKind: "user",
@@ -290,7 +290,7 @@ function sessionResolver(options: SessionResolverOptions): (request: Request) =>
           identifiedAt: session.started_at,
         },
         ...(verdict.company === undefined ? {} : { company: verdict.company }),
-        language,
+        language: lookedUpLanguage(session.language),
       };
       return commit(principal);
     });

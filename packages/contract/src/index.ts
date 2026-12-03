@@ -82,7 +82,18 @@ export type {
   SuccessStatus,
 } from "./operation.ts";
 export {
+  APPEARANCE_SOURCES,
+  AppearanceCatalogue,
+  AppearanceValues,
+  MyAppearance,
+  getAppearanceCatalogue,
+  getMyAppearance,
+  resetMyAppearance,
+  updateMyAppearance,
+} from "./operations/appearance.ts";
+export {
   BankIdLoginStatus,
+  LoginMethods,
   OIDC_LOGIN_REFUSALS,
   PasswordSignIn,
   SetupResult,
@@ -90,6 +101,7 @@ export {
   completeOidcLogin,
   completeSetup,
   confirmBankIdLogin,
+  getLoginMethods,
   loginWithPassword,
   logout,
   requestPasswordReset,

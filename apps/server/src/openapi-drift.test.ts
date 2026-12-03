@@ -189,6 +189,11 @@ describe("the credentials in the API description", () => {
       startOidcLink: [{ sessionCookie: [] }],
       linkOidc: [{ sessionCookie: [] }],
       unlinkOidc: [{ sessionCookie: [] }],
+      getMyAppearance: [{ sessionCookie: [] }, { bearer: [] }],
+      updateMyAppearance: [{ sessionCookie: [] }, { bearer: [] }],
+      resetMyAppearance: [{ sessionCookie: [] }, { bearer: [] }],
+      getAppearanceCatalogue: [{ sessionCookie: [] }, { bearer: [] }],
+      getLoginMethods: undefined,
     });
   });
 

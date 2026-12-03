@@ -135,6 +135,229 @@ export interface ApiToken {
 }
 
 /**
+ * Every setting's values in their order, each with its name in the person's language, and the locks, so every client offers the same options.
+ */
+export interface AppearanceCatalogue {
+  readonly style: readonly ({
+    /**
+     * The value's id, which the values take.
+     */
+    readonly id: "vega" | "nova" | "maia" | "lyra" | "mira" | "luma" | "sera" | "rhea";
+    /**
+     * The value's name in the person's language.
+     */
+    readonly name: string;
+  })[];
+  readonly base: readonly ({
+    /**
+     * The value's id, which the values take.
+     */
+    readonly id: "neutral" | "stone" | "zinc" | "mauve" | "olive" | "mist" | "taupe";
+    /**
+     * The value's name in the person's language.
+     */
+    readonly name: string;
+  })[];
+  readonly accent: readonly ({
+    /**
+     * The value's id, which the values take.
+     */
+    readonly id: "neutral" | "stone" | "zinc" | "mauve" | "olive" | "mist" | "taupe" | "red" | "orange" | "amber" | "yellow" | "lime" | "green" | "emerald" | "teal" | "cyan" | "sky" | "blue" | "indigo" | "violet" | "purple" | "fuchsia" | "pink" | "rose";
+    /**
+     * The value's name in the person's language.
+     */
+    readonly name: string;
+    /**
+     * Whether it is a base colour's own grey: each base offers its own grey and the 17 hues.
+     */
+    readonly grey: boolean;
+  })[];
+  readonly chart: readonly ({
+    /**
+     * The value's id, which the values take.
+     */
+    readonly id: "neutral" | "stone" | "zinc" | "mauve" | "olive" | "mist" | "taupe" | "red" | "orange" | "amber" | "yellow" | "lime" | "green" | "emerald" | "teal" | "cyan" | "sky" | "blue" | "indigo" | "violet" | "purple" | "fuchsia" | "pink" | "rose";
+    /**
+     * The value's name in the person's language.
+     */
+    readonly name: string;
+    /**
+     * Whether it is a base colour's own grey: each base offers its own grey and the 17 hues.
+     */
+    readonly grey: boolean;
+  })[];
+  readonly mode: readonly ({
+    /**
+     * The value's id, which the values take.
+     */
+    readonly id: "light" | "dark" | "system";
+    /**
+     * The value's name in the person's language.
+     */
+    readonly name: string;
+  })[];
+  readonly radius: readonly ({
+    /**
+     * The value's id, which the values take.
+     */
+    readonly id: "default" | "none" | "small" | "medium" | "large";
+    /**
+     * The value's name in the person's language.
+     */
+    readonly name: string;
+  })[];
+  readonly menu: readonly ({
+    /**
+     * The value's id, which the values take.
+     */
+    readonly id: "default" | "inverted" | "default-translucent" | "inverted-translucent";
+    /**
+     * The value's name in the person's language.
+     */
+    readonly name: string;
+  })[];
+  readonly menuAccent: readonly ({
+    /**
+     * The value's id, which the values take.
+     */
+    readonly id: "subtle" | "bold";
+    /**
+     * The value's name in the person's language.
+     */
+    readonly name: string;
+  })[];
+  readonly body: readonly ({
+    /**
+     * The value's id, which the values take.
+     */
+    readonly id: "inter" | "noto-sans" | "nunito-sans" | "figtree" | "roboto" | "raleway" | "dm-sans" | "public-sans" | "outfit" | "jetbrains-mono" | "geist" | "geist-mono" | "lora" | "merriweather" | "playfair-display" | "noto-serif" | "roboto-slab" | "oxanium" | "manrope" | "space-grotesk" | "montserrat" | "ibm-plex-sans" | "source-sans-3" | "instrument-sans" | "eb-garamond" | "instrument-serif";
+    /**
+     * The value's name in the person's language.
+     */
+    readonly name: string;
+    /**
+     * Whether the font has tabular digits. Amounts in columns use Inter with a body font that has none.
+     */
+    readonly tabularDigits: boolean;
+  })[];
+  readonly heading: readonly ({
+    /**
+     * The value's id, which the values take.
+     */
+    readonly id: "inherit" | "inter" | "noto-sans" | "nunito-sans" | "figtree" | "roboto" | "raleway" | "dm-sans" | "public-sans" | "outfit" | "jetbrains-mono" | "geist" | "geist-mono" | "lora" | "merriweather" | "playfair-display" | "noto-serif" | "roboto-slab" | "oxanium" | "manrope" | "space-grotesk" | "montserrat" | "ibm-plex-sans" | "source-sans-3" | "instrument-sans" | "eb-garamond" | "instrument-serif";
+    /**
+     * The value's name in the person's language.
+     */
+    readonly name: string;
+  })[];
+  readonly density: readonly ({
+    /**
+     * The value's id, which the values take.
+     */
+    readonly id: "compact" | "standard";
+    /**
+     * The value's name in the person's language.
+     */
+    readonly name: string;
+  })[];
+  readonly rowTint: readonly ({
+    /**
+     * The value's id, which the values take.
+     */
+    readonly id: "off" | "action" | "all";
+    /**
+     * The value's name in the person's language.
+     */
+    readonly name: string;
+  })[];
+  readonly numberFormat: readonly ({
+    /**
+     * The value's id, which the values take.
+     */
+    readonly id: "browser" | "space-comma" | "comma-point";
+    /**
+     * The value's name in the person's language.
+     */
+    readonly name: string;
+  })[];
+  /**
+   * The locks: a value that another one overrides when the values are used, never when they are saved, so a saved value comes back when its lock goes.
+   */
+  readonly locks: readonly ({
+    /**
+     * The lock's id.
+     */
+    readonly id: "lyra-square-corners" | "sera-square-corners" | "rhea-large-radius" | "dark-inverted-menu" | "translucent-menu-accent" | "numbers-in-inter";
+    /**
+     * The setting that the lock holds.
+     */
+    readonly setting: "style" | "base" | "accent" | "chart" | "mode" | "radius" | "menu" | "menuAccent" | "body" | "heading" | "density" | "rowTint" | "numberFormat";
+    /**
+     * Why, in the person's language, as the switcher shows it under the setting.
+     */
+    readonly reason: string;
+  })[];
+}
+
+/**
+ * A person's appearance: one id of the catalogue for each setting. Never CSS.
+ */
+export interface AppearanceValues {
+  /**
+   * The style: one of shadcn's styles, which shapes every component. Lyra and Sera have no radius, and Rhea no large one.
+   */
+  readonly style: "vega" | "nova" | "maia" | "lyra" | "mira" | "luma" | "sera" | "rhea";
+  /**
+   * The base colour, which tints the neutral scale.
+   */
+  readonly base: "neutral" | "stone" | "zinc" | "mauve" | "olive" | "mist" | "taupe";
+  /**
+   * The theme colour: the base colour's own grey or one of the 17 hues. A grey of another base gives the base's own grey.
+   */
+  readonly accent: "neutral" | "stone" | "zinc" | "mauve" | "olive" | "mist" | "taupe" | "red" | "orange" | "amber" | "yellow" | "lime" | "green" | "emerald" | "teal" | "cyan" | "sky" | "blue" | "indigo" | "violet" | "purple" | "fuchsia" | "pink" | "rose";
+  /**
+   * The chart colours: five shades of the base colour's grey or of one of the 17 hues. A grey of another base gives the base's own grey.
+   */
+  readonly chart: "neutral" | "stone" | "zinc" | "mauve" | "olive" | "mist" | "taupe" | "red" | "orange" | "amber" | "yellow" | "lime" | "green" | "emerald" | "teal" | "cyan" | "sky" | "blue" | "indigo" | "violet" | "purple" | "fuchsia" | "pink" | "rose";
+  /**
+   * Ljust, Mörkt, or System, which follows the device.
+   */
+  readonly mode: "light" | "dark" | "system";
+  /**
+   * The corners: the style's own (default), none, small, medium or large.
+   */
+  readonly radius: "default" | "none" | "small" | "medium" | "large";
+  /**
+   * The menu's colour: the default or the inverted menu, solid or of glass. In dark mode an inverted menu shows as the default one.
+   */
+  readonly menu: "default" | "inverted" | "default-translucent" | "inverted-translucent";
+  /**
+   * How the menu marks its current entry. A menu of glass always has the subtle accent.
+   */
+  readonly menuAccent: "subtle" | "bold";
+  /**
+   * The body font. With one that has no tabular digits, amounts in columns show in Inter.
+   */
+  readonly body: "inter" | "noto-sans" | "nunito-sans" | "figtree" | "roboto" | "raleway" | "dm-sans" | "public-sans" | "outfit" | "jetbrains-mono" | "geist" | "geist-mono" | "lora" | "merriweather" | "playfair-display" | "noto-serif" | "roboto-slab" | "oxanium" | "manrope" | "space-grotesk" | "montserrat" | "ibm-plex-sans" | "source-sans-3" | "instrument-sans" | "eb-garamond" | "instrument-serif";
+  /**
+   * The heading font, or inherit for the body font.
+   */
+  readonly heading: "inherit" | "inter" | "noto-sans" | "nunito-sans" | "figtree" | "roboto" | "raleway" | "dm-sans" | "public-sans" | "outfit" | "jetbrains-mono" | "geist" | "geist-mono" | "lora" | "merriweather" | "playfair-display" | "noto-serif" | "roboto-slab" | "oxanium" | "manrope" | "space-grotesk" | "montserrat" | "ibm-plex-sans" | "source-sans-3" | "instrument-sans" | "eb-garamond" | "instrument-serif";
+  /**
+   * The table rows' height: compact or standard.
+   */
+  readonly density: "compact" | "standard";
+  /**
+   * Which table rows show their status's tint: none, those with a warning or an error, or every row with a status.
+   */
+  readonly rowTint: "off" | "action" | "all";
+  /**
+   * Talformat: how amounts look on screen and how the amount input reads them. browser follows the browser's languages: the first that is Swedish or English decides, and the Swedish form holds with neither. space-comma is the Swedish form, -1 234,50, and comma-point the English, -1,234.50. Files and exports keep their fixed formats.
+   */
+  readonly numberFormat: "browser" | "space-comma" | "comma-point";
+}
+
+/**
  * Where the browser goes back to the MCP client, with the answer to its authorization request.
  */
 export interface AuthorizationRedirect {
@@ -436,6 +659,33 @@ export interface InvitationAcceptance {
 }
 
 /**
+ * The sign-in methods the install has beside the password, which every install has.
+ */
+export interface LoginMethods {
+  /**
+   * Whether the install has a BankID provider, so the login page offers BankID.
+   */
+  readonly bankId: boolean;
+  /**
+   * The install's OIDC providers, in the order of its providers file.
+   */
+  readonly oidcProviders: readonly ({
+    /**
+     * The provider's id, which startOidcLogin takes in its path.
+     */
+    readonly id: string;
+    /**
+     * The provider's name: a preset's own, such as Google, or the name the providers file gives one of the install's own.
+     */
+    readonly name: string;
+    /**
+     * google, microsoft or apple for a provider set up from NortFox's preset for it, so the login page shows that brand's button; oidc for one of the install's own.
+     */
+    readonly kind: "google" | "microsoft" | "apple" | "oidc";
+  })[];
+}
+
+/**
  * The signed-in person, with their own login data, and the company the request works in with the person's membership and permissions there.
  */
 export interface Me {
@@ -561,6 +811,17 @@ export interface Membership {
    * The programs the member administers, in the catalogue's order.
    */
   readonly programsAdministered: readonly ProgramAdmin[];
+}
+
+/**
+ * The values a person's screens use, and whether they are the person's own.
+ */
+export interface MyAppearance {
+  /**
+   * own when the person has saved values; company when they have none, and the values are the company style's, which is NortFox's default until a company can set a style.
+   */
+  readonly source: "company" | "own";
+  readonly values: AppearanceValues;
 }
 
 /**
@@ -1137,6 +1398,21 @@ export interface Operations {
   ): Promise<void>;
 
   /**
+   * Read the appearance's catalogue
+   *
+   * Gives every appearance setting's values in their order, each with its name in the signed-in person's language, Talformat's among them; which fonts have tabular digits; and the locks with their reasons. So every client offers the same options.
+   *
+   * `GET /v1/appearance/catalogue`
+   *
+   * Needs a signed-in person, and works in no company.
+   *
+   * A token needs the scope `profile`.
+   *
+   * Credential: the cookie `__Host-nortfox-session`, or a bearer token in `Authorization`, which the option `token` sends.
+   */
+  getAppearanceCatalogue(options?: CallOptions): Promise<AppearanceCatalogue>;
+
+  /**
    * Start a BankID sign-in
    *
    * Starts a BankID order for a sign-in, bound to the browser's login cookie, which the answer sets for 10 minutes. The person signs in the BankID app: on the same device with autoStartToken, or on another with the QR code. collectBankIdLogin follows, about once a second. With no BankID provider set up for the install, it gets 422 bankid-not-configured.
@@ -1222,6 +1498,17 @@ export interface Operations {
    * Serves the browser's session: its MCP tool refuses every call.
    */
   logout(options: WriteOptions): Promise<void>;
+
+  /**
+   * List the sign-in methods
+   *
+   * Gives the sign-in methods the install has beside the password, which every install has: whether it has a BankID provider, and each OIDC provider of its providers file, in the file's order, with its id, its name and its kind. It gives nothing secret: no issuer, client id, client secret, key or tenant. Anyone may call it, also before sign-in.
+   *
+   * `GET /v1/auth/methods`
+   *
+   * Needs no permission: it reads no data.
+   */
+  getLoginMethods(options?: CallOptions): Promise<LoginMethods>;
 
   /**
    * End a sign-in with an OIDC provider
@@ -1812,6 +2099,107 @@ export interface Operations {
    * The answer holds personal data: `/events/*\/details/accountLabel`.
    */
   listMyActivity(options?: CallOptions): Promise<AccountActivity>;
+
+  /**
+   * Read your appearance
+   *
+   * Gives the signed-in person's appearance values, Utseende, with Talformat among them, and whether they are the person's own. A person who has saved none gets the company style's values, which are NortFox's default until a company can set a style. The appearance is the person's own, and holds in every company.
+   *
+   * `GET /v1/me/appearance`
+   *
+   * Needs a signed-in person, and works in the company that the credential names, or in none.
+   *
+   * A token needs the scope `profile`.
+   *
+   * Credential: the cookie `__Host-nortfox-session`, or a bearer token in `Authorization`, which the option `token` sends.
+   */
+  getMyAppearance(options?: CallOptions): Promise<MyAppearance>;
+
+  /**
+   * Change your appearance
+   *
+   * Saves the signed-in person's appearance values, every one of them, and answers them as the person's own. Each value is an id of the catalogue: any other value, CSS text among them, gets 400 invalid-value at its field. The values are resolved with their locks and the AA adjustment of the colours, and each contrast pair of the modes they use is checked: a pair below its minimum refuses the save with 422 contrast-too-low, with each failing pair in data.pairs, and nothing is saved. The appearance is the person's own, and holds in every company.
+   *
+   * `PUT /v1/me/appearance`
+   *
+   * Needs a signed-in person, and works in no company.
+   *
+   * A token needs the scope `profile`.
+   *
+   * Credential: the cookie `__Host-nortfox-session`, or a bearer token in `Authorization`, which the option `token` sends.
+   */
+  updateMyAppearance(
+    input: {
+      /**
+       * The style: one of shadcn's styles, which shapes every component. Lyra and Sera have no radius, and Rhea no large one.
+       */
+      readonly style: "vega" | "nova" | "maia" | "lyra" | "mira" | "luma" | "sera" | "rhea";
+      /**
+       * The base colour, which tints the neutral scale.
+       */
+      readonly base: "neutral" | "stone" | "zinc" | "mauve" | "olive" | "mist" | "taupe";
+      /**
+       * The theme colour: the base colour's own grey or one of the 17 hues. A grey of another base gives the base's own grey.
+       */
+      readonly accent: "neutral" | "stone" | "zinc" | "mauve" | "olive" | "mist" | "taupe" | "red" | "orange" | "amber" | "yellow" | "lime" | "green" | "emerald" | "teal" | "cyan" | "sky" | "blue" | "indigo" | "violet" | "purple" | "fuchsia" | "pink" | "rose";
+      /**
+       * The chart colours: five shades of the base colour's grey or of one of the 17 hues. A grey of another base gives the base's own grey.
+       */
+      readonly chart: "neutral" | "stone" | "zinc" | "mauve" | "olive" | "mist" | "taupe" | "red" | "orange" | "amber" | "yellow" | "lime" | "green" | "emerald" | "teal" | "cyan" | "sky" | "blue" | "indigo" | "violet" | "purple" | "fuchsia" | "pink" | "rose";
+      /**
+       * Ljust, Mörkt, or System, which follows the device.
+       */
+      readonly mode: "light" | "dark" | "system";
+      /**
+       * The corners: the style's own (default), none, small, medium or large.
+       */
+      readonly radius: "default" | "none" | "small" | "medium" | "large";
+      /**
+       * The menu's colour: the default or the inverted menu, solid or of glass. In dark mode an inverted menu shows as the default one.
+       */
+      readonly menu: "default" | "inverted" | "default-translucent" | "inverted-translucent";
+      /**
+       * How the menu marks its current entry. A menu of glass always has the subtle accent.
+       */
+      readonly menuAccent: "subtle" | "bold";
+      /**
+       * The body font. With one that has no tabular digits, amounts in columns show in Inter.
+       */
+      readonly body: "inter" | "noto-sans" | "nunito-sans" | "figtree" | "roboto" | "raleway" | "dm-sans" | "public-sans" | "outfit" | "jetbrains-mono" | "geist" | "geist-mono" | "lora" | "merriweather" | "playfair-display" | "noto-serif" | "roboto-slab" | "oxanium" | "manrope" | "space-grotesk" | "montserrat" | "ibm-plex-sans" | "source-sans-3" | "instrument-sans" | "eb-garamond" | "instrument-serif";
+      /**
+       * The heading font, or inherit for the body font.
+       */
+      readonly heading: "inherit" | "inter" | "noto-sans" | "nunito-sans" | "figtree" | "roboto" | "raleway" | "dm-sans" | "public-sans" | "outfit" | "jetbrains-mono" | "geist" | "geist-mono" | "lora" | "merriweather" | "playfair-display" | "noto-serif" | "roboto-slab" | "oxanium" | "manrope" | "space-grotesk" | "montserrat" | "ibm-plex-sans" | "source-sans-3" | "instrument-sans" | "eb-garamond" | "instrument-serif";
+      /**
+       * The table rows' height: compact or standard.
+       */
+      readonly density: "compact" | "standard";
+      /**
+       * Which table rows show their status's tint: none, those with a warning or an error, or every row with a status.
+       */
+      readonly rowTint: "off" | "action" | "all";
+      /**
+       * Talformat: how amounts look on screen and how the amount input reads them. browser follows the browser's languages: the first that is Swedish or English decides, and the Swedish form holds with neither. space-comma is the Swedish form, -1 234,50, and comma-point the English, -1,234.50. Files and exports keep their fixed formats.
+       */
+      readonly numberFormat: "browser" | "space-comma" | "comma-point";
+    },
+    options: WriteOptions,
+  ): Promise<MyAppearance>;
+
+  /**
+   * Go back to the company style
+   *
+   * Återställ: deletes the signed-in person's saved appearance values, so the person gets the company style's values again, Talformat browser among them. The appearance is the person's own, and holds in every company.
+   *
+   * `DELETE /v1/me/appearance`
+   *
+   * Needs a signed-in person, and works in no company.
+   *
+   * A token needs the scope `profile`.
+   *
+   * Credential: the cookie `__Host-nortfox-session`, or a bearer token in `Authorization`, which the option `token` sends.
+   */
+  resetMyAppearance(options: WriteOptions): Promise<void>;
 
   /**
    * List your recent companies
@@ -2757,10 +3145,12 @@ export function createOperations(send: Send): Operations {
 },
     createApiToken: async (input, options) => (await send({ method: "POST", path: "/v1/api-tokens", body: true, key: true }, input, options)) as NewApiToken,
     revokeApiToken: async (input, options) => { await send({ method: "DELETE", path: "/v1/api-tokens/{tokenId}", params: ["tokenId"], key: true, answer: "none" }, input, options); },
+    getAppearanceCatalogue: async (options) => (await send({ method: "GET", path: "/v1/appearance/catalogue" }, undefined, options)) as AppearanceCatalogue,
     startBankIdLogin: async (input, options) => (await send({ method: "POST", path: "/v1/auth/bankid", body: true }, input, options)) as BankIdOrder,
     collectBankIdLogin: async (input, options) => (await send({ method: "POST", path: "/v1/auth/bankid/{orderId}/collect", params: ["orderId"] }, input, options)) as BankIdLoginStatus,
     confirmBankIdLogin: async (input, options) => { await send({ method: "POST", path: "/v1/auth/bankid/{orderId}/confirm", params: ["orderId"], body: true, answer: "none" }, input, options); },
     logout: async (options) => { await send({ method: "POST", path: "/v1/auth/logout", key: true, answer: "none" }, undefined, options); },
+    getLoginMethods: async (options) => (await send({ method: "GET", path: "/v1/auth/methods" }, undefined, options)) as LoginMethods,
     completeOidcLogin: async (input, options) => (await send({ method: "GET", path: "/v1/auth/oidc/{provider}/callback", params: ["provider"], query: ["code", "state", "iss", "error"], answer: "redirect" }, input, options)) as Redirect,
     startOidcLogin: async (input, options) => (await send({ method: "GET", path: "/v1/auth/oidc/{provider}/start", params: ["provider"], query: ["authorizationRequestId"], answer: "redirect" }, input, options)) as Redirect,
     loginWithPassword: async (input, options) => (await send({ method: "POST", path: "/v1/auth/password", body: true }, input, options)) as PasswordSignIn,
@@ -2807,6 +3197,9 @@ export function createOperations(send: Send): Operations {
     deleteMe: async (input, options) => { await send({ method: "DELETE", path: "/v1/me", body: true, key: true, answer: "none" }, input, options); },
     updateMe: async (input, options) => (await send({ method: "PATCH", path: "/v1/me", body: true, key: true }, input, options)) as Profile,
     listMyActivity: async (options) => (await send({ method: "GET", path: "/v1/me/activity" }, undefined, options)) as AccountActivity,
+    getMyAppearance: async (options) => (await send({ method: "GET", path: "/v1/me/appearance" }, undefined, options)) as MyAppearance,
+    updateMyAppearance: async (input, options) => (await send({ method: "PUT", path: "/v1/me/appearance", body: true, key: true }, input, options)) as MyAppearance,
+    resetMyAppearance: async (options) => { await send({ method: "DELETE", path: "/v1/me/appearance", key: true, answer: "none" }, undefined, options); },
     listRecentCompanies: async (options) => (await send({ method: "GET", path: "/v1/me/companies/recent" }, undefined, options)) as RecentCompanies,
     updateMyMembership: async (input, options) => (await send({ method: "PATCH", path: "/v1/me/companies/{companyId}", params: ["companyId"], body: true, key: true }, input, options)) as Membership,
     leaveCompany: async (input, options) => { await send({ method: "POST", path: "/v1/me/companies/{companyId}/leave", params: ["companyId"], key: true, answer: "none" }, input, options); },
