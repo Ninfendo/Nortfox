@@ -32,10 +32,11 @@ import { tokenHash } from "../../auth/tokens.ts";
 import { commit, rollBack } from "../../db/database.ts";
 import { readMe } from "../users/identity.ts";
 import { asPerson } from "./account-events.ts";
+import { message } from "@nortfox/i18n";
 
 const SETUP_LINK_INVALID: RuleRefusal = {
   code: "setup-link-invalid",
-  detail: "The setup link does not work: it is unknown, used, stopped by a newer link, or past its end.",
+  detail: message("problem.setup-link-invalid"),
 };
 
 export const completeSetupHandler = handleNone(completeSetup, async ({ database, services, channel, now }, { params, body }) => {

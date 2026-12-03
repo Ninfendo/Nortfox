@@ -3,7 +3,8 @@
 /**
  * Money is a whole number of öre, held as a bigint, and never a JavaScript
  * number (docs/decisions/0005-money.md). On the wire an amount is a decimal
- * string such as "1234.50". On a Swedish screen it reads "1 234,50".
+ * string such as "1234.50". The engine keeps only that form: the forms on
+ * screen, such as "1 234,50", live in packages/i18n.
  */
 
 declare const oreBrand: unique symbol;
@@ -34,19 +35,6 @@ const DECIMALS = 2;
 /** "1234.50", "-0.05", "12": no sign but "-", no leading zeros, no spaces. */
 const WIRE = /^(-?)(0|[1-9][0-9]*)(?:\.([0-9]+))?$/;
 
-/**
- * "1 234,50", "1234,50", "-12 345 678,9": groups of three digits split by a
- * space, a no-break space or a narrow no-break space, or no groups at all. The
- * minus sign may be "-" or "\u2212".
- */
-const SWEDISH =
-  /^([-\u2212]?)(0|[1-9][0-9]{0,2}(?:[ \u00A0\u202F][0-9]{3})+|[1-9][0-9]*)(?:,([0-9]+))?$/;
-
-const GROUP_SEPARATORS = /[ \u00A0\u202F]/g;
-
-/** The separator `formatSwedish` puts between groups: a no-break space. */
-export const SWEDISH_GROUP_SEPARATOR = "\u00A0";
-
 function assertOre(value: unknown): asserts value is Ore {
   if (typeof value !== "bigint") {
     throw new MoneyError(
@@ -73,7 +61,7 @@ export function ore(value: unknown): Ore {
 }
 
 /**
- * Both patterns have three groups. The sign and the digits always take part in
+ * The pattern has three groups. The sign and the digits always take part in
  * a match (the sign may be empty); only the decimals are optional.
  */
 function groups(match: RegExpExecArray): [string, string, string, string | undefined] {
@@ -111,20 +99,6 @@ export function parseWire(text: string): Ore {
   return fromParts(sign, whole, fraction);
 }
 
-/** Reads a Swedish amount such as "1 234,50" or "-12,5". */
-export function parseSwedish(text: string): Ore {
-  assertString(text);
-  const match = SWEDISH.exec(text);
-  if (match === null) {
-    throw new MoneyError(
-      "bad-format",
-      'A Swedish amount looks like "1 234,50": groups of three digits, then a comma and at most two decimals.',
-    );
-  }
-  const [, sign, grouped, fraction] = groups(match);
-  return fromParts(sign, grouped.replace(GROUP_SEPARATORS, ""), fraction);
-}
-
 interface Parts {
   readonly negative: boolean;
   readonly whole: string;
@@ -147,16 +121,6 @@ function split(amount: Ore): Parts {
 export function formatWire(amount: Ore): string {
   const { negative, whole, fraction } = split(amount);
   return `${negative ? "-" : ""}${whole}.${fraction}`;
-}
-
-/**
- * Writes an amount the Swedish way, always with two decimals: "1 234,50".
- * Groups are split by a no-break space, so a line never breaks inside one.
- */
-export function formatSwedish(amount: Ore): string {
-  const { negative, whole, fraction } = split(amount);
-  const grouped = whole.replace(/\B(?=(?:[0-9]{3})+$)/g, SWEDISH_GROUP_SEPARATOR);
-  return `${negative ? "-" : ""}${grouped},${fraction}`;
 }
 
 /** a + b, exactly. */

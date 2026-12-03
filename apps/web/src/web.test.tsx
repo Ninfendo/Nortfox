@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { ApiError, type Health } from "@nortfox/client";
+import { message } from "@nortfox/i18n";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { App } from "./app.tsx";
 import { HealthStatus } from "./health-status.tsx";
 import { loadHealth, watchHealth, type HealthState } from "./health.ts";
+import page from "../index.html?raw";
 
 function client(answer: () => Promise<Health>) {
   return { getHealth: answer };
@@ -23,7 +25,7 @@ describe("loadHealth", () => {
     const refusing = client(() => Promise.reject(new ApiError(503, "GET /v1/health answered 503.")));
     await expect(loadHealth(refusing, signal)).resolves.toEqual({
       kind: "down",
-      reason: "The server answered with status 503.",
+      reason: message("health.answered", { status: 503 }),
     });
   });
 
@@ -31,7 +33,7 @@ describe("loadHealth", () => {
     const gone = client(() => Promise.reject(new TypeError("fetch failed")));
     await expect(loadHealth(gone, signal)).resolves.toEqual({
       kind: "down",
-      reason: "The server could not be reached.",
+      reason: message("health.unreachable"),
     });
   });
 });
@@ -67,14 +69,14 @@ describe("watchHealth", () => {
 describe("HealthStatus", () => {
   it("shows each state", () => {
     expect(renderToStaticMarkup(<HealthStatus state={{ kind: "checking" }} />)).toContain(
-      "Checking the server…",
+      "Kontrollerar servern…",
     );
     expect(renderToStaticMarkup(<HealthStatus state={{ kind: "up", version: "1.2.3" }} />)).toContain(
-      "<p>The server is up. Version 1.2.3.</p>",
+      "<p>Servern är uppe. Version 1.2.3.</p>",
     );
     expect(
-      renderToStaticMarkup(<HealthStatus state={{ kind: "down", reason: "It is down." }} />),
-    ).toContain('role="alert"');
+      renderToStaticMarkup(<HealthStatus state={{ kind: "down", reason: message("health.unreachable") }} />),
+    ).toContain('<p role="alert" class="text-red-700 dark:text-red-400">Servern gick inte att nå.</p>');
   });
 });
 
@@ -84,6 +86,12 @@ describe("App", () => {
       <App client={client(() => Promise.resolve({ status: "ok", version: "1.2.3" }))} />,
     );
     expect(html).toContain("NortFox");
-    expect(html).toContain("Checking the server…");
+    expect(html).toContain("Kontrollerar servern…");
+  });
+});
+
+describe("the page", () => {
+  it("says that it is Swedish, the language of its texts before sign-in (D8)", () => {
+    expect(page).toMatch(/<html lang="sv">/u);
   });
 });

@@ -34,6 +34,10 @@ export default defineConfig({
       },
       {
         extends: true,
+        test: { name: "i18n", include: ["packages/i18n/src/**/*.test.ts"] },
+      },
+      {
+        extends: true,
         test: { name: "client", include: ["packages/client/{src,scripts}/**/*.test.ts"] },
       },
       {
@@ -91,6 +95,7 @@ export default defineConfig({
       thresholds: {
         "packages/engine/src/**": { 100: true },
         "packages/contract/src/**": { 100: true },
+        "packages/i18n/src/**": { 100: true },
         "packages/client/**": { statements: 100, branches: 100, functions: 100, lines: 100 },
         "apps/server/src/**": { statements: 100, branches: 100, functions: 100, lines: 100 },
         "apps/web/src/**": { statements: 95, branches: 100, functions: 85, lines: 100 },

@@ -31,6 +31,7 @@ import { credentialEnded, handleData, handleList, ok, refused } from "../../api/
 import { newToken, tokenHash } from "../../auth/tokens.ts";
 import { BANKID_SESSION_NOT_ALLOWED, fromBankIdLogin } from "../auth/sign-in.ts";
 import { holdActive } from "../memberships/membership.ts";
+import { message } from "@nortfox/i18n";
 
 /** A token as the app reads it: never its hash. */
 interface TokenRow {
@@ -99,7 +100,7 @@ export const revokeApiTokenHandler = handleData(revokeApiToken, async ({ context
   if (revoked.rows.length === 0) {
     return refused({
       code: "api-token-not-found",
-      detail: "The company has no live API token with the id that tokenId names that the actor may revoke.",
+      detail: message("problem.api-token-not-found"),
       pointer: "/tokenId",
     });
   }

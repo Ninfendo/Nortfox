@@ -188,8 +188,7 @@ export const assignProgram = defineOperation({
           code: "custom",
           input: check.value,
           path: ["full"],
-          message: "is missing: give full: true for Full behörighet, or a list of permissions.",
-          params: { code: "missing-field", data: {} },
+          params: { text: "permissions-missing", data: {} },
         });
       }
       if (full !== undefined && permissions !== undefined) {
@@ -197,8 +196,7 @@ export const assignProgram = defineOperation({
           code: "custom",
           input: check.value,
           path: ["permissions"],
-          message: "cannot come with full: true. Give one of the two.",
-          params: { code: "invalid-value", data: {} },
+          params: { text: "permissions-with-full", data: {} },
         });
       }
     }),

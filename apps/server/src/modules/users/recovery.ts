@@ -59,6 +59,7 @@ import { findLogin } from "../auth/login.ts";
 import { claimEmailChange, codeMatches, openEmailChange } from "./email-change.ts";
 import { readMe } from "./identity.ts";
 import { CODE_FAILED, checkPassword, whileActive, type PasswordChecked } from "./verification.ts";
+import { message } from "@nortfox/i18n";
 
 /** The random bytes of a recovery code: 128 bits. */
 export const RECOVERY_CODE_BYTES = 16;
@@ -87,11 +88,11 @@ const DUMMY_HMAC = Buffer.alloc(32);
 /** The refusal of a personnummer's identity: it makes no recovery code. */
 const NUMBER_SET: RuleRefusal = {
   code: "personal-identity-number-set",
-  detail: "The identity has a personnummer, and only an identity without one makes a recovery code.",
+  detail: message("problem.personal-identity-number-set.recovery"),
 };
 
 /** The one refusal of every recovery that fails. */
-const RECOVERY_FAILED: RuleRefusal = { code: "recovery-failed", detail: "The recovery failed: the identifier or the recovery code is wrong." };
+const RECOVERY_FAILED: RuleRefusal = { code: "recovery-failed", detail: message("problem.recovery-failed") };
 
 /** The refusal of an e-mail code of the second call that confirms no change: wrong, used, past its end, or of no change. */
 const EMAIL_CODE_FAILED: RuleRefusal = { ...CODE_FAILED, pointer: "/emailCode" };
@@ -223,7 +224,8 @@ export const useRecoveryCodeHandler = handleNone(useRecoveryCode, async (call, {
     const { email } = body;
     const opened = await database.write(settings, async (tx): Promise<Ending<boolean>> => {
       const { user } = await readMe(tx, person);
-      if (!(await openEmailChange(tx, mail, services.installKey, { person, name: user.name, email }, at, stored.code_id))) {
+      // A recovery comes before sign-in, so its code mail is in Swedish (plan D9).
+      if (!(await openEmailChange(tx, mail, services.installKey, { person, name: user.name, email, language: "sv" }, at, stored.code_id))) {
         return rollBack(false);
       }
       await giveBackFailure(tx, claim.subject, "recovery", claim.counted);

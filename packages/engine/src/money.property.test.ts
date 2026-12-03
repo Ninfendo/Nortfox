@@ -5,10 +5,8 @@ import { describe, expect, it } from "vitest";
 import {
   MoneyError,
   add,
-  formatSwedish,
   formatWire,
   ore,
-  parseSwedish,
   parseWire,
   subtract,
 } from "./money.ts";
@@ -24,31 +22,10 @@ describe("money properties", () => {
     );
   });
 
-  it("a Swedish amount reads back to the same öre", () => {
-    fc.assert(
-      fc.property(amount, (value) => {
-        expect(parseSwedish(formatSwedish(value))).toBe(value);
-      }),
-    );
-  });
-
   it("every written amount has exactly two decimals", () => {
     fc.assert(
       fc.property(amount, (value) => {
         expect(formatWire(value)).toMatch(/^-?(0|[1-9][0-9]*)\.[0-9]{2}$/);
-        expect(formatSwedish(value)).toMatch(
-          /^-?(0|[1-9][0-9]{0,2}(\u00A0[0-9]{3})*),[0-9]{2}$/,
-        );
-      }),
-    );
-  });
-
-  it("any space a person types between groups reads the same", () => {
-    const separator = fc.constantFrom(" ", "\u00A0", "\u202F");
-    fc.assert(
-      fc.property(amount, separator, (value, typed) => {
-        const text = formatSwedish(value).replaceAll("\u00A0", typed);
-        expect(parseSwedish(text)).toBe(value);
       }),
     );
   });
@@ -77,9 +54,6 @@ describe("money properties", () => {
         expect(() => parseWire(`${sign}${whole.toString()}.${digits}`)).toThrow(
           expect.objectContaining({ code: "fraction-of-ore" }),
         );
-        expect(() => parseSwedish(`${sign}${whole.toString()},${digits}`)).toThrow(
-          expect.objectContaining({ code: "fraction-of-ore" }),
-        );
       }),
     );
   });
@@ -98,7 +72,7 @@ describe("money properties", () => {
   it("any text either reads as an amount or is refused with a MoneyError", () => {
     fc.assert(
       fc.property(fc.string(), (text) => {
-        for (const parse of [parseWire, parseSwedish]) {
+        for (const parse of [parseWire]) {
           try {
             expect(typeof parse(text)).toBe("bigint");
           } catch (error) {

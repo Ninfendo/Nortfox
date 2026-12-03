@@ -28,7 +28,7 @@ describe("completeSetup's handler", () => {
       ok: false,
       refusal: {
         kind: "invalid",
-        problems: [{ code: "too-short", detail: "The field /password must be at least 12 characters long.", pointer: "/password", data: { minimum: 12 } }],
+        problems: [{ code: "too-short", text: "too-short-characters", pointer: "/password", data: { minimum: 12 } }],
       },
     });
     expect(database.asked).toEqual([]);

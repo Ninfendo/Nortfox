@@ -149,7 +149,8 @@ export function mountOAuth(app: Hono<V1Env>, deps: OAuthDeps): void {
   });
 
   app.post(OAUTH_ENDPOINTS.register, crossOrigin, limit, limitBody, async (c) => {
-    const read = await readBody(c.req.raw);
+    // The OAuth endpoints know no person: a refusal of the body is OAuth's own JSON.
+    const read = await readBody(c.req.raw, "sv");
     return responseOf(read.ok ? await registerClient(oauth, read.value) : notClientMetadata());
   });
 

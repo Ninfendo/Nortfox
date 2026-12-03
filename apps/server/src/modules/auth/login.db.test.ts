@@ -355,7 +355,7 @@ describe("the password sign-in", () => {
       const response = await passwordStep(watched, identifier, "fel-lösenord-här");
       expect(response.status).toBe(400);
       expect((await problemIn(response)).errors?.map((error) => [error.code, error.pointer, error.detail])).toEqual([
-        ["invalid-value", "/identifier", "The field /identifier holds the character U+0000, which no text may hold."],
+        ["invalid-value", "/identifier", "Fältet /identifier innehåller tecknet U+0000, som ingen text får innehålla."],
       ]);
     }
     expect(watched.reports).toEqual([]);
@@ -367,7 +367,7 @@ describe("the password sign-in", () => {
       const response = await passwordStep(watched, identifier, "fel-lösenord-här");
       expect(response.status).toBe(400);
       expect((await problemIn(response)).errors?.map((error) => [error.code, error.pointer, error.detail])).toEqual([
-        ["invalid-value", "/identifier", "The field /identifier holds a lone surrogate, which is not a character."],
+        ["invalid-value", "/identifier", "Fältet /identifier innehåller ett ensamt surrogat, som inte är något tecken."],
       ]);
     }
     expect(watched.reports).toEqual([]);

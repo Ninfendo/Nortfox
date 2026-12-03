@@ -665,7 +665,7 @@ export function signInFailed(detail: string): ProblemBody {
 }
 
 /** The detail of a failed password step. */
-export const PASSWORD_FAILED = "The sign-in failed: the identifier or the password is wrong.";
+export const PASSWORD_FAILED = "Inloggningen misslyckades: e-postadressen, personnumret eller lösenordet är fel.";
 
 /** The detail of a failed TOTP step. */
-export const CODE_FAILED = "The sign-in failed: the code is wrong, or the sign-in has ended. Start again with the password when it has ended.";
+export const CODE_FAILED = "Inloggningen misslyckades: koden är fel, eller så har inloggningen tagit slut. Börja om med lösenordet om den har tagit slut.";

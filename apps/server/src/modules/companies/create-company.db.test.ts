@@ -161,7 +161,7 @@ describe("createCompany", () => {
 
   it("refuses a company without its name or organisation number, or with a number of another form", async () => {
     const problem = async (body: unknown): Promise<ProblemBody> => jsonOf<ProblemBody>(await create(body), 400);
-    expect((await problem({ organizationNumber: "556000-0167" })).errors).toEqual([{ code: "missing-field", detail: "The field /name is missing.", pointer: "/name", data: { expected: "string" } }]);
+    expect((await problem({ organizationNumber: "556000-0167" })).errors).toEqual([{ code: "missing-field", detail: "Fältet /name saknas.", pointer: "/name", data: { expected: "string" } }]);
     expect((await problem({ name: "", organizationNumber: "556000-0167" })).errors?.[0]?.code).toBe("too-short");
     expect((await problem({ name: "Testbolaget Eta AB" })).errors?.[0]?.pointer).toBe("/organizationNumber");
     for (const organizationNumber of ["5560000167", "556000-016", "55600-00167", "556000-0167 "]) {
@@ -177,8 +177,8 @@ describe("createCompany", () => {
     const companies = async (): Promise<number> => Number((await superuser.query<{ n: string }>("SELECT count(*) AS n FROM ledger.companies")).rows[0]?.n);
     const before = await companies();
     const reports = server.reports.length;
-    const lone = "The field /name holds a lone surrogate, which is not a character.";
-    const nul = "The field /name holds the character U+0000, which no text may hold.";
+    const lone = "Fältet /name innehåller ett ensamt surrogat, som inte är något tecken.";
+    const nul = "Fältet /name innehåller tecknet U+0000, som ingen text får innehålla.";
     for (const [name, detail] of [
       ["Testbolaget \uD800 AB", lone],
       ["Testbolaget AB \uDC00", lone],

@@ -3,10 +3,13 @@
 // Every access check goes through the one membership function (issue 12,
 // "Companies and members"; db/README.md, the schema access). This is the
 // guard's half that reads as text the code the server runs: its own source
-// and that of the workspace packages it may import, packages/contract and
-// packages/engine, in every code file's extension, outside their tests:
-// the *.test.ts files, which vitest runs and each package's build leaves
-// out. A file of another extension named like a test ships, so it is read.
+// and that of the workspace packages it runs, packages/contract,
+// packages/engine and packages/i18n, in every code file's extension,
+// outside their tests: the *.test.ts files, which vitest runs and each
+// package's build leaves out. A file of another extension named like a test
+// ships, so it is read. The catalogues of packages/i18n are read too, so no
+// text there starts with the word Set or Reset: the guard cannot tell such a
+// text from a statement.
 // In that code:
 //
 // - Only modules/memberships/resolve.ts names access.active_membership, the
@@ -92,8 +95,8 @@ export const DELETE_ME = "apps/server/src/modules/users/delete-me.ts";
 /** The one file that may call the invitation's entry: the acceptance. */
 export const INVITATION_LINK = "apps/server/src/modules/memberships/invitation-link.ts";
 
-/** The code the server runs: its own source, and the workspace packages it may import. */
-export const SCANNED = ["apps/server/src/", "packages/contract/src/", "packages/engine/src/"] as const;
+/** The code the server runs: its own source, and the workspace packages it runs, its dependencies and theirs. */
+export const SCANNED = ["apps/server/src/", "packages/contract/src/", "packages/engine/src/", "packages/i18n/src/"] as const;
 
 /** The manifests of those packages, which say what a name of the package or a # import loads. */
 export const MANIFESTS = SCANNED.map((root) => root.replace(/src\/$/, "package.json"));

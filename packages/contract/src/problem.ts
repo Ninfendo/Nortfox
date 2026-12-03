@@ -3,7 +3,8 @@
 /**
  * Every /v1 error is problem details (RFC 9457): application/problem+json
  * with `type`, `title`, `status`, `detail` and a stable `code`. Clients rely
- * on the code; the texts are English until packages/i18n comes (slice 2d).
+ * on the code. The server writes `detail` from packages/i18n, in the language
+ * of the request's person, and in Swedish when the request names none.
  *
  * A request that does not fit its operation gets one problem with a field
  * problem per field. Each field problem has a JSON Pointer (RFC 6901) into
@@ -23,19 +24,118 @@ export type JsonValue =
   | readonly JsonValue[]
   | { readonly [key: string]: JsonValue };
 
+/** Every code a field problem can have. */
+export const FIELD_PROBLEM_CODES = [
+  "unknown-parameter",
+  "repeated-parameter",
+  "unknown-field",
+  "missing-field",
+  "invalid-type",
+  "invalid-value",
+  "too-short",
+  "too-long",
+  "not-an-integer",
+  "bad-format",
+  "fraction-of-ore",
+  "unknown-currency",
+  "out-of-range",
+  "cursor-invalid",
+  "idempotency-key-missing",
+  "idempotency-key-invalid",
+] as const;
+
+export type FieldProblemCode = (typeof FIELD_PROBLEM_CODES)[number];
+
+/** A text of a field problem: its code, and the facts its words may use beside the field. */
+interface FieldTextEntry {
+  readonly code: FieldProblemCode;
+  readonly facts: readonly string[];
+}
+
 /**
- * What is wrong with one field of a request. `data` holds the facts that a
- * second surface needs for its own message: `expected` (the JSON type the
- * field takes), `minimum`, `maximum`, `allowed`, and `value`, the value
- * received when it is a JSON scalar. The /v1 and MCP answers leave `value`
- * out, so a field problem never echoes its input. A rule's refusal is not a
- * field problem: its facts may name the value the rule refused.
+ * The texts of the field problems, by their id. Each has the code of its
+ * problems, and the facts of its `data` that its words may use beside the
+ * field. packages/i18n holds the words of each, as field.<id>, in Swedish
+ * and English, and the server writes a field problem's detail from them in
+ * the request's language: the type check fails on a text that the
+ * catalogues lack. A text whose words count, such as too-short-characters,
+ * counts its first fact. A check of NortFox's own names its text in its
+ * params, and its code follows from it.
+ */
+export const FIELD_TEXTS = {
+  "unknown-field": { code: "unknown-field", facts: [] },
+  "unknown-parameter": { code: "unknown-parameter", facts: [] },
+  "repeated-parameter": { code: "repeated-parameter", facts: [] },
+  missing: { code: "missing-field", facts: [] },
+  type: { code: "invalid-type", facts: ["expected"] },
+  "wrong-type": { code: "invalid-type", facts: [] },
+  "too-short-characters": { code: "too-short", facts: ["minimum"] },
+  "too-long-characters": { code: "too-long", facts: ["maximum"] },
+  "too-few-items": { code: "too-short", facts: ["minimum"] },
+  "too-many-items": { code: "too-long", facts: ["maximum"] },
+  "more-than": { code: "out-of-range", facts: ["exclusiveMinimum"] },
+  "less-than": { code: "out-of-range", facts: ["exclusiveMaximum"] },
+  "at-least": { code: "out-of-range", facts: ["minimum"] },
+  "at-most": { code: "out-of-range", facts: ["maximum"] },
+  "one-of": { code: "invalid-value", facts: ["allowed"] },
+  format: { code: "bad-format", facts: ["format"] },
+  "multiple-of": { code: "invalid-value", facts: ["multipleOf"] },
+  "no-form": { code: "invalid-value", facts: [] },
+  "key-not-allowed": { code: "invalid-value", facts: [] },
+  "element-not-allowed": { code: "invalid-value", facts: [] },
+  "not-valid": { code: "invalid-value", facts: [] },
+  nul: { code: "invalid-value", facts: [] },
+  "lone-surrogate": { code: "invalid-value", facts: [] },
+  "control-character": { code: "invalid-value", facts: [] },
+  "password-marks": { code: "invalid-value", facts: [] },
+  "email-stored-length": { code: "too-long", facts: ["maximum"] },
+  "email-mailbox": { code: "bad-format", facts: [] },
+  "email-domain": { code: "bad-format", facts: [] },
+  "email-local-ascii": { code: "bad-format", facts: [] },
+  "email-case-fold": { code: "bad-format", facts: [] },
+  personnummer: { code: "bad-format", facts: [] },
+  "amount-form": { code: "bad-format", facts: [] },
+  "amount-decimals": { code: "fraction-of-ore", facts: ["maximum"] },
+  "amount-range": { code: "out-of-range", facts: ["minimum", "maximum"] },
+  currency: { code: "unknown-currency", facts: ["allowed"] },
+  "whole-number": { code: "not-an-integer", facts: [] },
+  "permissions-missing": { code: "missing-field", facts: [] },
+  "permissions-with-full": { code: "invalid-value", facts: [] },
+  "recovery-change-missing": { code: "missing-field", facts: [] },
+  "recovery-change-several": { code: "invalid-value", facts: [] },
+  cursor: { code: "cursor-invalid", facts: [] },
+  "idempotency-key-missing": { code: "idempotency-key-missing", facts: [] },
+  "idempotency-key-form": { code: "idempotency-key-invalid", facts: [] },
+  "not-a-form": { code: "invalid-type", facts: [] },
+} as const satisfies Readonly<Record<string, FieldTextEntry>>;
+
+/** The id of a field problem's text. */
+export type FieldText = keyof typeof FIELD_TEXTS;
+
+/** Whether `value` is the id of a field problem's text. */
+function isFieldText(value: unknown): value is FieldText {
+  return typeof value === "string" && Object.hasOwn(FIELD_TEXTS, value);
+}
+
+/**
+ * What is wrong with one field of a request: its code, its text, its
+ * pointer and its facts. `data` holds the facts that the text's words use,
+ * and that a second surface needs for its own message: `expected` (the JSON
+ * type the field takes), `minimum`, `maximum`, `allowed`, and `value`, the
+ * value received when it is a JSON scalar. The /v1 and MCP answers leave
+ * `value` out, so a field problem never echoes its input. A rule's refusal
+ * is not a field problem: its facts may name the value the rule refused.
  */
 export interface FieldIssue {
   readonly code: string;
-  readonly detail: string;
+  readonly text: FieldText;
   readonly pointer: string;
   readonly data: Readonly<Record<string, JsonValue>>;
+}
+
+/** A field problem of `text` at `pointer`, with its facts: the code follows from the text. */
+export function fieldIssue(text: FieldText, pointer: string, data: Readonly<Record<string, JsonValue>> = {}): FieldIssue {
+  return { code: FIELD_TEXTS[text].code, text, pointer, data };
 }
 
 const Facts = z.record(z.string(), z.unknown());
@@ -43,7 +143,7 @@ const Facts = z.record(z.string(), z.unknown());
 export const FieldProblem = z
   .strictObject({
     code: z.string().meta({ description: "What is wrong with the field, as a stable kebab-case code." }),
-    detail: z.string().meta({ description: "The same in an English sentence." }),
+    detail: z.string().meta({ description: "The same in a sentence, in the language of the request's person, or in Swedish when the request names none." }),
     pointer: z.string().meta({
       description:
         "A JSON Pointer to the field in the operation's input: the path parameters, the query parameters, the body's fields and, for a write, idempotencyKey. An empty pointer is the whole input.",
@@ -62,7 +162,9 @@ export const Problem = z
     type: z.string().meta({ description: "A URI for the kind of problem. NortFox sends about:blank, and the code says what went wrong." }),
     title: z.string().meta({ description: "The status in words, such as Bad Request." }),
     status: z.int().meta({ description: "The HTTP status." }),
-    detail: z.string().meta({ description: "What went wrong, in an English sentence." }),
+    detail: z.string().meta({
+      description: "What went wrong, in a sentence in the language of the request's person: sv or en, and Swedish when the request names no person.",
+    }),
     code: z.string().meta({ description: "What went wrong, as a stable kebab-case code. Clients rely on this." }),
     errors: z.array(FieldProblem).optional().meta({ description: "For invalid-request: what is wrong with each field." }),
     permission: z.string().optional().meta({ description: "For permission-missing: the permission the operation needs." }),
@@ -72,6 +174,9 @@ export const Problem = z
     }),
     pointer: z.string().optional().meta({ description: "For a rule's refusal that concerns one field: that field's JSON Pointer." }),
     data: Facts.optional().meta({ description: "For a rule's refusal: the facts behind it." }),
+    errorId: z.uuid().optional().meta({
+      description: "For internal-error: the error's id, which the server's log of the error holds too, so the install's operator can find it.",
+    }),
   })
   .meta({ id: "Problem", description: "Problem details (RFC 9457) with a stable code." });
 
@@ -173,27 +278,6 @@ export const PROBLEM_CODES = {
 
 export type ProblemCode = keyof typeof PROBLEM_CODES;
 
-/** Every code a field problem can have. */
-export const FIELD_PROBLEM_CODES = [
-  "unknown-parameter",
-  "repeated-parameter",
-  "unknown-field",
-  "missing-field",
-  "invalid-type",
-  "invalid-value",
-  "too-short",
-  "too-long",
-  "not-an-integer",
-  "bad-format",
-  "fraction-of-ore",
-  "unknown-currency",
-  "out-of-range",
-  "cursor-invalid",
-  "idempotency-key-missing",
-  "idempotency-key-invalid",
-] as const;
-
-export type FieldProblemCode = (typeof FIELD_PROBLEM_CODES)[number];
 
 /** A path as a JSON Pointer in RFC 6901's string form: "/rows/0/debit". The root is "". */
 export function jsonPointer(path: readonly PropertyKey[]): string {
@@ -242,117 +326,68 @@ const JSON_TYPES: Readonly<Record<string, string>> = {
   tuple: "array",
 };
 
-const ARTICLES: Readonly<Record<string, string>> = {
-  string: "a string",
-  number: "a number",
-  integer: "an integer",
-  boolean: "a boolean",
-  null: "null",
-  object: "an object",
-  array: "an array",
-};
-
-/** The start of every detail: the field, or the whole input at the root. */
-function subject(pointer: string): string {
-  return pointer === "" ? "The input" : `The field ${pointer}`;
-}
-
-/** "1 character", "200 characters". */
-function count(value: number | bigint, unit: string): string {
-  return `${String(value)} ${unit}${value === 1 ? "" : "s"}`;
-}
-
 interface Mapped {
-  readonly code: string;
-  readonly detail: string;
+  readonly text: FieldText;
   readonly data: Readonly<Record<string, JsonValue>>;
 }
 
-/** What a length or a size counts, for a bound's detail. */
-const UNITS: Readonly<Record<string, string>> = { string: "character", array: "item", set: "item" };
+/** The texts of a length's bound, by what the length counts. */
+const LENGTH_TEXTS: Readonly<Record<string, { readonly minimum: FieldText; readonly maximum: FieldText }>> = {
+  string: { minimum: "too-short-characters", maximum: "too-long-characters" },
+  array: { minimum: "too-few-items", maximum: "too-many-items" },
+  set: { minimum: "too-few-items", maximum: "too-many-items" },
+};
 
-function bound(
-  side: "minimum" | "maximum",
-  issue: { readonly origin: string; readonly inclusive?: boolean },
-  limit: number | bigint,
-  field: string,
-): Mapped {
-  const unit = UNITS[issue.origin];
+function bound(side: "minimum" | "maximum", issue: { readonly origin: string; readonly inclusive?: boolean }, limit: number | bigint): Mapped {
   const low = side === "minimum";
-  if (unit !== undefined) {
-    const text = unit === "character" ? `must be ${low ? "at least" : "at most"} ${count(limit, unit)} long` : `must hold ${low ? "at least" : "at most"} ${count(limit, unit)}`;
-    return { code: low ? "too-short" : "too-long", detail: `${field} ${text}.`, data: { [side]: limitOf(limit) } };
+  const length = LENGTH_TEXTS[issue.origin];
+  if (length !== undefined) {
+    return { text: length[side], data: { [side]: limitOf(limit) } };
   }
   if (issue.inclusive === false) {
-    return {
-      code: "out-of-range",
-      detail: `${field} must be ${low ? "more" : "less"} than ${String(limit)}.`,
-      data: { [low ? "exclusiveMinimum" : "exclusiveMaximum"]: limitOf(limit) },
-    };
+    return { text: low ? "more-than" : "less-than", data: { [low ? "exclusiveMinimum" : "exclusiveMaximum"]: limitOf(limit) } };
   }
-  return {
-    code: "out-of-range",
-    detail: `${field} must be ${low ? "at least" : "at most"} ${String(limit)}.`,
-    data: { [side]: limitOf(limit) },
-  };
+  return { text: low ? "at-least" : "at-most", data: { [side]: limitOf(limit) } };
 }
 
 function isFacts(value: unknown): value is Readonly<Record<string, JsonValue>> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** One zod issue, but unrecognized_keys, as a code, a detail and its data. */
-function mapIssue(issue: Exclude<z.core.$ZodIssue, z.core.$ZodIssueUnrecognizedKeys>, field: string): Mapped {
+/** One zod issue, but unrecognized_keys, as a text and its data. */
+function mapIssue(issue: Exclude<z.core.$ZodIssue, z.core.$ZodIssueUnrecognizedKeys>): Mapped {
   switch (issue.code) {
     case "invalid_type": {
       const expected = JSON_TYPES[issue.expected];
       const data = expected === undefined ? {} : { expected };
       if (issue.input === undefined) {
-        return { code: "missing-field", detail: `${field} is missing.`, data };
+        return { text: "missing", data };
       }
-      const detail = expected === undefined ? `${field} has the wrong type.` : `${field} must be ${String(ARTICLES[expected])}.`;
-      return { code: "invalid-type", detail, data };
+      return { text: expected === undefined ? "wrong-type" : "type", data };
     }
     case "too_small":
-      return bound("minimum", issue, issue.minimum, field);
+      return bound("minimum", issue, issue.minimum);
     case "too_big":
-      return bound("maximum", issue, issue.maximum, field);
-    case "invalid_value": {
-      const allowed = issue.values.map(jsonScalar).filter((value) => value !== undefined);
-      return {
-        code: "invalid-value",
-        detail: `${field} must be one of: ${allowed.map((value) => JSON.stringify(value)).join(", ")}.`,
-        data: { allowed },
-      };
-    }
+      return bound("maximum", issue, issue.maximum);
+    case "invalid_value":
+      return { text: "one-of", data: { allowed: issue.values.map(jsonScalar).filter((value) => value !== undefined) } };
     case "invalid_format":
-      return { code: "bad-format", detail: `${field} does not have the format ${issue.format}.`, data: { format: issue.format } };
+      return { text: "format", data: { format: issue.format } };
     case "not_multiple_of":
-      return {
-        code: "invalid-value",
-        detail: `${field} must be a multiple of ${String(issue.divisor)}.`,
-        data: { multipleOf: limitOf(issue.divisor) },
-      };
+      return { text: "multiple-of", data: { multipleOf: limitOf(issue.divisor) } };
     case "invalid_union":
       // A field of several forms that is not there is missing, as a field of one form is.
-      if (issue.input === undefined) {
-        return { code: "missing-field", detail: `${field} is missing.`, data: {} };
-      }
-      return { code: "invalid-value", detail: `${field} fits none of the forms it may take.`, data: {} };
+      return { text: issue.input === undefined ? "missing" : "no-form", data: {} };
     case "invalid_key":
-      return { code: "invalid-value", detail: `${field} is not a name this object allows.`, data: {} };
+      return { text: "key-not-allowed", data: {} };
     case "invalid_element":
-      return { code: "invalid-value", detail: `${field} holds a value that is not allowed.`, data: {} };
+      return { text: "element-not-allowed", data: {} };
     case "custom": {
-      // A check of NortFox's own gives its code and facts in params, and a
-      // message that goes on from "The field /x".
+      // A check of NortFox's own names its text and its facts in params; any other is not-valid.
       const params: Readonly<Record<string, unknown>> = issue.params ?? {};
-      const code = params["code"];
-      if (typeof code !== "string") {
-        return { code: "invalid-value", detail: `${field} is not valid.`, data: {} };
-      }
+      const text = params["text"];
       const facts = params["data"];
-      return { code, detail: `${field} ${issue.message}`, data: isFacts(facts) ? facts : {} };
+      return isFieldText(text) ? { text, data: isFacts(facts) ? facts : {} } : { text: "not-valid", data: {} };
     }
   }
 }
@@ -360,21 +395,17 @@ function mapIssue(issue: Exclude<z.core.$ZodIssue, z.core.$ZodIssueUnrecognizedK
 /**
  * The field issues of a failed parse, one per field, in zod's order. Parse
  * with `reportInput: true`: a field issue then holds the value received, and
- * a missing field is told from one of the wrong type. Each detail names the
- * field by its pointer and no surface, so the same input gives the same text
- * by REST and by MCP.
+ * a missing field is told from one of the wrong type. A field issue names
+ * its field by its pointer and its text by its id, and no surface, so the
+ * same input gives the same problem by REST and by MCP.
  */
 export function fieldIssues(issues: readonly z.core.$ZodIssue[]): FieldIssue[] {
   return issues.flatMap((issue): FieldIssue[] => {
     if (issue.code === "unrecognized_keys") {
-      return issue.keys.map((key) => {
-        const pointer = jsonPointer([...issue.path, key]);
-        return { code: "unknown-field", detail: `${subject(pointer)} is not part of this operation.`, pointer, data: {} };
-      });
+      return issue.keys.map((key) => fieldIssue("unknown-field", jsonPointer([...issue.path, key])));
     }
-    const pointer = jsonPointer(issue.path);
-    const { code, detail, data } = mapIssue(issue, subject(pointer));
+    const { text, data } = mapIssue(issue);
     const value = jsonScalar(issue.input);
-    return [{ code, detail, pointer, data: value === undefined ? data : { ...data, value } }];
+    return [fieldIssue(text, jsonPointer(issue.path), value === undefined ? data : { ...data, value })];
   });
 }

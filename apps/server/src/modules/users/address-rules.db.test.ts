@@ -67,7 +67,7 @@ const SYMBOL_LOCAL_PARTS = ["\u{1F600}@example.com", "anna☃berg@example.com", 
 
 /** The one field problem of an address that the rules refuse. */
 function badFormatAt(pointer: string): unknown {
-  return [{ code: "bad-format", detail: expect.stringContaining(`The field ${pointer} does not have the format email`) as unknown, pointer, data: { format: "email" } }];
+  return [{ code: "bad-format", detail: expect.stringContaining(`Fältet ${pointer} har inte formatet email`) as unknown, pointer, data: { format: "email" } }];
 }
 
 /**
@@ -84,7 +84,7 @@ const NOT_MAILABLE: ProblemBody = {
   title: "Unprocessable Content",
   status: 422,
   detail:
-    "The member's work e-mail address is not one that NortFox sends an invitation to: one mailbox, with its local part, before the @, in ASCII. Set another work e-mail address with updateUser first.",
+    "Användarens e-postadress i arbetet är ingen som NortFox skickar en inbjudan till: en enda brevlåda, med den lokala delen, före @, i ASCII. Ange först en annan e-postadress i arbetet med updateUser.",
   code: "work-email-not-mailable",
   pointer: "/memberId",
 };

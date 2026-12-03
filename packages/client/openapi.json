@@ -66,7 +66,7 @@
           },
           "detail": {
             "type": "string",
-            "description": "What went wrong, in an English sentence."
+            "description": "What went wrong, in a sentence in the language of the request's person: sv or en, and Swedish when the request names no person."
           },
           "code": {
             "type": "string",
@@ -100,6 +100,11 @@
             "type": "object",
             "additionalProperties": {},
             "description": "For a rule's refusal: the facts behind it."
+          },
+          "errorId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "For internal-error: the error's id, which the server's log of the error holds too, so the install's operator can find it."
           }
         },
         "required": [
@@ -121,7 +126,7 @@
           },
           "detail": {
             "type": "string",
-            "description": "The same in an English sentence."
+            "description": "The same in a sentence, in the language of the request's person, or in Swedish when the request names none."
           },
           "pointer": {
             "type": "string",

@@ -98,7 +98,7 @@ describe("the body of a write on /v1", () => {
       for (const amount of [125.5, 125, 0]) {
         const response = await postVoucher(server.hono, "writer", randomUUID(), { description: "Kontorsmaterial", amount: { amount, currency: "SEK" } });
         expect(await fieldProblems(response)).toEqual([
-          { code: "invalid-type", detail: "The field /amount/amount must be a string.", pointer: "/amount/amount", data: { expected: "string" } },
+          { code: "invalid-type", detail: "Fältet /amount/amount måste vara en sträng.", pointer: "/amount/amount", data: { expected: "string" } },
         ]);
       }
     });
@@ -106,7 +106,7 @@ describe("the body of a write on /v1", () => {
     it("refuses a JSON number in place of the whole amount with 400 at /amount", async () => {
       const response = await postVoucher(server.hono, "writer", randomUUID(), { description: "Kontorsmaterial", amount: 125.5 });
       expect(await fieldProblems(response)).toEqual([
-        { code: "invalid-type", detail: "The field /amount must be an object.", pointer: "/amount", data: { expected: "object" } },
+        { code: "invalid-type", detail: "Fältet /amount måste vara ett objekt.", pointer: "/amount", data: { expected: "object" } },
       ]);
     });
 
@@ -116,7 +116,7 @@ describe("the body of a write on /v1", () => {
         expect(await fieldProblems(response)).toEqual([
           {
             code: "fraction-of-ore",
-            detail: "The field /amount/amount has more decimals than its currency has. SEK has 2.",
+            detail: "Fältet /amount/amount har fler decimaler än valutan har: högst 2.",
             pointer: "/amount/amount",
             data: { maximum: 2 },
           },
@@ -130,7 +130,7 @@ describe("the body of a write on /v1", () => {
         expect(await fieldProblems(response)).toEqual([
           {
             code: "unknown-currency",
-            detail: "The field /amount/currency is not a currency this install knows. It knows SEK.",
+            detail: 'Fältet /amount/currency är ingen valuta som installationen känner. Den känner "SEK".',
             pointer: "/amount/currency",
             data: { allowed: ["SEK"] },
           },
@@ -144,7 +144,7 @@ describe("the body of a write on /v1", () => {
         expect(await fieldProblems(response)).toEqual([
           {
             code: "bad-format",
-            detail: 'The field /amount/amount is not a decimal amount such as "1234.50": digits, then a point and the decimals.',
+            detail: 'Fältet /amount/amount är inget decimalbelopp som "1234.50": siffror, sedan en punkt och decimalerna.',
             pointer: "/amount/amount",
           },
         ]);
@@ -157,7 +157,7 @@ describe("the body of a write on /v1", () => {
         expect(await fieldProblems(response)).toEqual([
           {
             code: "out-of-range",
-            detail: "The field /amount/amount is outside the range of an amount, -92233720368547758.08 to 92233720368547758.07.",
+            detail: "Fältet /amount/amount ligger utanför ett beloppsintervall, -92233720368547758.08 till 92233720368547758.07.",
             pointer: "/amount/amount",
             data: RANGE,
           },
@@ -175,36 +175,36 @@ describe("the body of a write on /v1", () => {
         "a/b~c": 1,
       });
       expect(await fieldProblems(response)).toEqual([
-        { code: "unknown-field", detail: "The field /amount/Currency is not part of this operation.", pointer: "/amount/Currency" },
-        { code: "unknown-field", detail: "The field /note is not part of this operation.", pointer: "/note" },
-        { code: "unknown-field", detail: "The field /a~1b~0c is not part of this operation.", pointer: "/a~1b~0c" },
+        { code: "unknown-field", detail: "Fältet /amount/Currency hör inte till den här åtgärden.", pointer: "/amount/Currency" },
+        { code: "unknown-field", detail: "Fältet /note hör inte till den här åtgärden.", pointer: "/note" },
+        { code: "unknown-field", detail: "Fältet /a~1b~0c hör inte till den här åtgärden.", pointer: "/a~1b~0c" },
       ]);
     });
 
     it("points a wrong type to its field, with the type it takes", async () => {
       const response = await postVoucher(server.hono, "writer", randomUUID(), { description: 5, amount: { amount: "125.00", currency: "SEK" } });
       expect(await fieldProblems(response)).toEqual([
-        { code: "invalid-type", detail: "The field /description must be a string.", pointer: "/description", data: { expected: "string" } },
+        { code: "invalid-type", detail: "Fältet /description måste vara en sträng.", pointer: "/description", data: { expected: "string" } },
       ]);
     });
 
     it("names each missing field, and a description that is too short or too long", async () => {
       expect(await fieldProblems(await postVoucher(server.hono, "writer", randomUUID(), {}))).toEqual([
-        { code: "missing-field", detail: "The field /description is missing.", pointer: "/description", data: { expected: "string" } },
-        { code: "missing-field", detail: "The field /amount is missing.", pointer: "/amount", data: { expected: "object" } },
+        { code: "missing-field", detail: "Fältet /description saknas.", pointer: "/description", data: { expected: "string" } },
+        { code: "missing-field", detail: "Fältet /amount saknas.", pointer: "/amount", data: { expected: "object" } },
       ]);
       expect(await fieldProblems(await postVoucher(server.hono, "writer", randomUUID(), voucherBody("1.00", "")))).toEqual([
-        { code: "too-short", detail: "The field /description must be at least 1 character long.", pointer: "/description", data: { minimum: 1 } },
+        { code: "too-short", detail: "Fältet /description måste vara minst 1 tecken långt.", pointer: "/description", data: { minimum: 1 } },
       ]);
       expect(await fieldProblems(await postVoucher(server.hono, "writer", randomUUID(), voucherBody("1.00", "x".repeat(201))))).toEqual([
-        { code: "too-long", detail: "The field /description must be at most 200 characters long.", pointer: "/description", data: { maximum: 200 } },
+        { code: "too-long", detail: "Fältet /description får vara högst 200 tecken långt.", pointer: "/description", data: { maximum: 200 } },
       ]);
     });
 
     it("puts a body that is not a JSON object at the root pointer", async () => {
       for (const body of ["[]", "5", "null", '"text"', "true"]) {
         expect(await fieldProblems(await postText(body)), body).toEqual([
-          { code: "invalid-type", detail: "The input must be an object.", pointer: "", data: { expected: "object" } },
+          { code: "invalid-type", detail: "Indata måste vara ett objekt.", pointer: "", data: { expected: "object" } },
         ]);
       }
     });
@@ -212,11 +212,11 @@ describe("the body of a write on /v1", () => {
     it("gives the body's problems and the key's in one answer", async () => {
       const response = await postVoucher(server.hono, "writer", undefined, { description: 5, amount: { amount: 1, currency: "SEK" } });
       expect(await fieldProblems(response)).toEqual([
-        { code: "invalid-type", detail: "The field /description must be a string.", pointer: "/description", data: { expected: "string" } },
-        { code: "invalid-type", detail: "The field /amount/amount must be a string.", pointer: "/amount/amount", data: { expected: "string" } },
+        { code: "invalid-type", detail: "Fältet /description måste vara en sträng.", pointer: "/description", data: { expected: "string" } },
+        { code: "invalid-type", detail: "Fältet /amount/amount måste vara en sträng.", pointer: "/amount/amount", data: { expected: "string" } },
         {
           code: "idempotency-key-missing",
-          detail: "The field /idempotencyKey is missing. A write takes an idempotency key.",
+          detail: "Fältet /idempotencyKey saknas. En skrivning tar en idempotensnyckel.",
           pointer: "/idempotencyKey",
           data: { expected: "string" },
         },
@@ -225,7 +225,7 @@ describe("the body of a write on /v1", () => {
   });
 
   describe("the body as a whole", () => {
-    const MALFORMED = { type: "about:blank", title: "Bad Request", status: 400, detail: "The body is not valid JSON in UTF-8.", code: "malformed-json" };
+    const MALFORMED = { type: "about:blank", title: "Bad Request", status: 400, detail: "Innehållet är inte giltig JSON i UTF-8.", code: "malformed-json" };
 
     it("refuses a body that is not JSON with 400 malformed-json", async () => {
       for (const text of ['{"description": ', "", "{'description': 'x'}", "{} {}", "NaN"]) {
@@ -249,7 +249,7 @@ describe("the body of a write on /v1", () => {
         type: "about:blank",
         title: "Unsupported Media Type",
         status: 415,
-        detail: "The body must be application/json.",
+        detail: "Innehållet måste vara application/json.",
         code: "unsupported-media-type",
       };
       for (const type of ["text/plain", "application/xml", "application/json-seq", "application/problem+json", "multipart/form-data", undefined]) {
@@ -286,7 +286,7 @@ describe("the body of a write on /v1", () => {
         type: "about:blank",
         title: "Content Too Large",
         status: 413,
-        detail: "The body is larger than 1 MiB.",
+        detail: "Innehållet är större än 1 MiB.",
         code: "payload-too-large",
       };
       const json = JSON.stringify(voucherBody("2.00"));
@@ -325,7 +325,7 @@ describe("the body of a write on /v1", () => {
           type: "about:blank",
           title: "Unprocessable Content",
           status: 422,
-          detail: "The field /amount must be more than zero.",
+          detail: "/amount måste vara mer än 0.00.",
           code: "amount-not-positive",
           pointer: "/amount",
           data: { amount: { amount: stated, currency: "SEK" } },
@@ -348,7 +348,7 @@ describe("the body of a write on /v1", () => {
         type: "about:blank",
         title: "Unprocessable Content",
         status: 422,
-        detail: "The date is in a locked period.",
+        detail: "Datumet ligger i en låst period.",
         code: "period-locked-manual",
         data: { endDate: "2090-12-31", source: "integration", userId: null, setBy: setter.actor, setByKind: "user", setAt: lock?.set_at },
       });
@@ -391,7 +391,8 @@ describe("the body of a write on /v1", () => {
       expect(problem.type).toBe("about:blank");
       expect(problem.status).toBe(response.status);
       expect(problem.title).toMatch(/^[A-Z][A-Za-z ]+$/);
-      expect(problem.detail).toMatch(/^[A-Z].*\.$/);
+      // A sentence, in Swedish here: the test's own rule names its field first, /amount.
+      expect(problem.detail).toMatch(/^[A-ZÅÄÖ/].*\.$/u);
       expect(problem.code).toMatch(/^[a-z]+(-[a-z]+)*$/);
       if (problem.code !== "amount-not-positive") {
         expect(PROBLEM_CODES[problem.code as keyof typeof PROBLEM_CODES]).toBe(response.status);
@@ -445,7 +446,7 @@ describe("the body of a write on /v1", () => {
     it("names a bad path parameter at its pointer, and writes nothing", async () => {
       const response = await remove("not-a-uuid", randomUUID());
       expect(await fieldProblems(response)).toEqual([
-        { code: "bad-format", detail: "The field /thingId does not have the format uuid.", pointer: "/thingId", data: { format: "uuid" } },
+        { code: "bad-format", detail: "Fältet /thingId har inte formatet uuid.", pointer: "/thingId", data: { format: "uuid" } },
       ]);
     });
 

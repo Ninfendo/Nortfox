@@ -49,13 +49,13 @@ const BAD_FORMAT: ProblemBody = {
   type: "about:blank",
   title: "Bad Request",
   status: 400,
-  detail: "The request does not fit the operation. Each field problem names its field.",
+  detail: "Begäran passar inte åtgärden. Varje fältfel anger sitt fält.",
   code: "invalid-request",
   errors: [
     {
       code: "bad-format",
       detail:
-        "The field /personalIdentityNumber does not have the format of a personnummer: its date, or a coordination number's day less 60, is no date from 1800 to 2099, or its last digit is not the check digit.",
+        "Fältet /personalIdentityNumber har inte formatet för ett personnummer: dess datum, eller ett samordningsnummers dag minus 60, är inget datum från 1800 till 2099, eller så är dess sista siffra inte kontrollsiffran.",
       pointer: "/personalIdentityNumber",
       data: { format: "personnummer" },
     },
@@ -66,7 +66,7 @@ const TAKEN = {
   type: "about:blank",
   title: "Unprocessable Content",
   status: 422,
-  detail: "Another identity has this personnummer.",
+  detail: "En annan identitet har det här personnumret.",
   code: "personal-identity-number-taken",
   pointer: "/personalIdentityNumber",
 };
@@ -187,7 +187,7 @@ describe("adding a personnummer", () => {
         type: "about:blank",
         title: "Unprocessable Content",
         status: 422,
-        detail: "The identity has a personnummer already. It is added once, and never changed.",
+        detail: "Identiteten har redan ett personnummer. Det läggs till en gång och ändras aldrig.",
         code: "personal-identity-number-set",
         pointer: "/personalIdentityNumber",
       });

@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Every problem code and every field problem has its text in Swedish and in
+// English, in packages/i18n (issue #13, S1; plan D8). A problem's text is
+// problem.<code>, and problem.<code>.<cause> where one code has several
+// causes; its placeholders are the facts that its refusals give, and the
+// type check holds each refusal to them. A field problem's text is
+// field.<text>, one for each text of the contract's FIELD_TEXTS, and goes on
+// from {field}; its other placeholders are the text's facts. A refused OIDC
+// sign-in comes back to a page by its code alone, with no detail, so its
+// text is oidc-login-refusal.<code>, one for each code of the contract's
+// OIDC_LOGIN_REFUSALS, for that page.
+
+import { FIELD_PROBLEM_CODES, FIELD_TEXTS, OIDC_LOGIN_REFUSALS, PROBLEM_CODES, fieldIssue, type FieldText, type JsonValue } from "@nortfox/contract";
+import { LANGUAGES, catalogueProblems, sv } from "@nortfox/i18n";
+import { en } from "@nortfox/i18n/en";
+import { describe, expect, it } from "vitest";
+import { fieldProblemOf } from "./problem.ts";
+
+const CATALOGUES = { sv, en } as const;
+const PLACEHOLDER = /\{([A-Za-z][A-Za-z0-9]*)\}/gu;
+
+/** The placeholders of a text, sorted, each once. */
+function placeholdersOf(text: unknown): string[] {
+  const forms = typeof text === "string" ? [text] : Object.values(text as Readonly<Record<string, string>>);
+  return [...new Set(forms.flatMap((form) => [...form.matchAll(PLACEHOLDER)].map((match) => String(match[1]))))].sort();
+}
+
+/** The keys of a catalogue that start with `prefix`. */
+function keysOf(prefix: string): string[] {
+  return Object.keys(sv).filter((key) => key.startsWith(prefix));
+}
+
+/** The facts that the refusals of each problem text give, which its placeholders are. */
+const PROBLEM_FACTS: Readonly<Record<string, readonly string[]>> = {
+  "problem.scope-missing": ["scope"],
+  "problem.permission-missing": ["permission"],
+  "problem.method-not-allowed": ["methods"],
+  "problem.company-not-available": ["field"],
+  "problem.user-not-found": ["field"],
+  "problem.scope-not-requested": ["pointer"],
+  "problem.reset-link-invalid": ["minutes"],
+};
+
+describe("the texts of the problem codes", () => {
+  it("are whole in both catalogues", () => {
+    expect(catalogueProblems(sv, en)).toEqual([]);
+  });
+
+  it.each(Object.keys(PROBLEM_CODES))("give %s a Swedish and an English text", (code) => {
+    for (const catalogue of Object.values(CATALOGUES)) {
+      expect(catalogue).toHaveProperty([`problem.${code}`]);
+    }
+  });
+
+  it("name only problem codes, each with one cause at most", () => {
+    for (const key of keysOf("problem.")) {
+      const [code = "", ...causes] = key.slice("problem.".length).split(".");
+      expect(Object.keys(PROBLEM_CODES), key).toContain(code);
+      expect(causes.length, key).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it("use as placeholders only the facts that their refusals give", () => {
+    for (const key of keysOf("problem.")) {
+      for (const catalogue of Object.values(CATALOGUES)) {
+        expect(placeholdersOf((catalogue as Readonly<Record<string, unknown>>)[key]), key).toEqual(PROBLEM_FACTS[key] ?? []);
+      }
+    }
+    for (const key of Object.keys(PROBLEM_FACTS)) {
+      expect(sv).toHaveProperty([key]);
+    }
+  });
+});
+
+describe("the texts of a refused OIDC sign-in", () => {
+  // The login page and the consent page get the code alone in error (docs/api.md, Signing in, OIDC): each code's text is here (issue #13, I3).
+  it("are exactly the contract's OIDC_LOGIN_REFUSALS, in its order, in both languages, with no placeholder", () => {
+    for (const catalogue of Object.values(CATALOGUES)) {
+      const keys = Object.keys(catalogue).filter((key) => key.startsWith("oidc-login-refusal."));
+      expect(keys.map((key) => key.slice("oidc-login-refusal.".length))).toEqual([...OIDC_LOGIN_REFUSALS]);
+      for (const key of keys) {
+        expect(placeholdersOf((catalogue as Readonly<Record<string, unknown>>)[key]), key).toEqual([]);
+      }
+    }
+  });
+});
+
+/** A made-up value for each fact that a field text may use. */
+const SAMPLE_FACTS: Readonly<Record<string, JsonValue>> = {
+  expected: "string",
+  minimum: 12,
+  maximum: 200,
+  exclusiveMinimum: 0,
+  exclusiveMaximum: 10,
+  allowed: ["short", "long"],
+  format: "uuid",
+  multipleOf: 5,
+};
+
+describe("the texts of the field problems", () => {
+  it.each(FIELD_PROBLEM_CODES)("give the code %s a text", (code) => {
+    expect(Object.values(FIELD_TEXTS).map((entry) => entry.code)).toContain(code);
+  });
+
+  it.each(Object.keys(FIELD_TEXTS) as FieldText[])("give the text %s its words in both languages, with the field and its facts as placeholders", (text) => {
+    const { facts } = FIELD_TEXTS[text];
+    for (const catalogue of Object.values(CATALOGUES)) {
+      const words: unknown = (catalogue as Readonly<Record<string, unknown>>)[`field.${text}`];
+      expect(words, text).toBeDefined();
+      const allowed = new Set(["field", ...facts, ...(typeof words === "string" ? [] : ["count"])]);
+      for (const placeholder of placeholdersOf(words)) {
+        expect(allowed.has(placeholder), `${text}: {${placeholder}}`).toBe(true);
+      }
+      expect(placeholdersOf(words), text).toContain("field");
+    }
+  });
+
+  it("name only texts of FIELD_TEXTS, and the field\x27s own words", () => {
+    for (const key of keysOf("field.")) {
+      const text = key.slice("field.".length);
+      expect(["subject", "subject-input", ...Object.keys(FIELD_TEXTS)], key).toContain(text);
+    }
+  });
+
+  it.each(LANGUAGES.flatMap((language) => (Object.keys(FIELD_TEXTS) as FieldText[]).map((text) => [language, text] as const)))(
+    "write the %s detail of %s from its facts, with nothing left out",
+    (language, text) => {
+      const data = Object.fromEntries(FIELD_TEXTS[text].facts.map((fact) => [fact, SAMPLE_FACTS[fact] ?? 1]));
+      for (const pointer of ["/x", ""]) {
+        const { detail } = fieldProblemOf(fieldIssue(text, pointer, data), language);
+        expect(detail.length).toBeGreaterThan(0);
+        expect(detail).not.toMatch(/[{}]/u);
+        expect(detail).toMatch(pointer === "" ? /^(Indata|The input) /u : /^(Fältet|The field) \/x /u);
+      }
+    },
+  );
+
+  it("name no surface in English, so REST and MCP give the same problem", () => {
+    for (const key of keysOf("field.")) {
+      expect(JSON.stringify((en as Readonly<Record<string, unknown>>)[key]), key).not.toMatch(
+        /query|header|\bbody\b|parameter|argument|\btool\b|\brest\b|\bmcp\b|http/iu,
+      );
+    }
+  });
+});

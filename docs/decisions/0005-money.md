@@ -1,6 +1,6 @@
 # 5. Money
 
-Status: accepted, 2026-11-01. Amended 2026-11-02: the compatible API takes amounts and exchange rates in the established API's forms. Amended 2026-11-02 by the owner, in slice 2a: a voucher row stores its debit and its credit separately, as the established API keeps them.
+Status: accepted, 2026-11-01. Amended 2026-11-02: the compatible API takes amounts and exchange rates in the established API's forms. Amended 2026-11-02 by the owner, in slice 2a: a voucher row stores its debit and its credit separately, as the established API keeps them. Amended 2026-12-03, in slice 2d: the forms of an amount on screen moved to `packages/i18n`, and follow the person's Talformat.
 
 ## Context
 
@@ -29,4 +29,4 @@ A JavaScript number is a binary float: `0.1 + 0.2` is not `0.3`. In accounting, 
 - An amount on the native API fits a `bigint` of the minor unit: for SEK, -92233720368547758.08 to 92233720368547758.07. A larger one is refused with 400 `out-of-range`, as the caller's own input, before it reaches the database.
 - The compatible API cannot use a plain JSON parser on a request with money or an exchange rate in it, because that parser turns every number into a float. It reads the raw request text.
 - TypeScript refuses to mix `bigint` and `number`, and the lint rule `restrict-plus-operands` catches an amount glued to a string.
-- Display formats such as `1 234,50 kr` come from `packages/i18n`. Until `packages/i18n` exists ([plan, slice 2d](../plan.md#step-2-the-foundation)), the Swedish form of an amount (`formatSwedish` and `parseSwedish`) sits in `packages/engine`. The slice that adds `packages/i18n` moves it there, and the engine then keeps only the wire form.
+- The forms of an amount on screen come from `packages/i18n` (slice 2d): `formatAmount` writes a `bigint` of a currency's minor unit, and `parseAmount` reads one, in the person's Talformat, `-1 234,50` (space and comma) or `-1,234.50` (comma and point), with the hyphen-minus in both forms, never U+2212 ([design rules, section 1](../design/rules.md#1-numbers-and-dates)). On a screen the gap between thousands of the Swedish form comes from the layout, with no character, so a copied amount pastes as a number; texts outside the screens write the plain space U+0020 (the owner's choice of 2026-12-03). The digits are NortFox's own string work on the `bigint`, never the output of `Intl.NumberFormat`. `packages/engine` keeps only the wire form. Files and exports (SIE, reports, PDFs, the archive) keep their own fixed formats, whatever the person's Talformat.

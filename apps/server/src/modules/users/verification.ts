@@ -79,21 +79,22 @@ import { commit, rollBack, type Ending, type Queryable } from "../../db/database
 import { addAccountEvent, asPerson } from "../auth/account-events.ts";
 import { PASSWORD_CAP, PASSWORD_WINDOW_MS, countFailure, giveBackFailure, lockAttempts, passwordCapWait, passwordLockEnd, passwordWait, type Counted } from "../auth/limits.ts";
 import { fromBankIdLogin } from "../auth/sign-in.ts";
+import { message } from "@nortfox/i18n";
 
 /** The refusal of a change of login data that came with no verification. */
 export const VERIFICATION_REQUIRED: RuleRefusal = {
   code: "verification-required",
-  detail: "A change of login data needs a verification: the person's password, sent with the change.",
+  detail: message("problem.verification-required"),
   pointer: "/verification",
 };
 
 /** The refusal of a wrong password, at its field. */
 export function passwordFailed(pointer: string): RuleRefusal {
-  return { code: "verification-failed", detail: "The verification failed: the password is wrong.", pointer };
+  return { code: "verification-failed", detail: message("problem.verification-failed"), pointer };
 }
 
 /** The refusal of a code that confirms no change: wrong, used, past its end, or of no change. */
-export const CODE_FAILED: RuleRefusal = { code: "verification-failed", detail: "The verification failed: the code is wrong, or it has ended.", pointer: "/code" };
+export const CODE_FAILED: RuleRefusal = { code: "verification-failed", detail: message("problem.verification-failed.code"), pointer: "/code" };
 
 /** A password that a check verified: the hash it was checked against, which the change compares with the person's when it runs, and the field it came in. */
 export interface PasswordChecked {
@@ -394,14 +395,14 @@ export const BANKID_VERIFIABLE: Readonly<Partial<Record<VerifiedChange, BankIdAp
 /** The refusal of a BankID verification in a session that did not come from a BankID login (the owner's choice D of 2026-12-01). */
 export const BANKID_LOGIN_REQUIRED: RuleRefusal = {
   code: "bankid-login-required",
-  detail: "A BankID verification needs a session from a BankID login. Give the password as the verification instead.",
+  detail: message("problem.bankid-login-required"),
 };
 
 /** The refusal of a BankID verification of a change that only the password approves, at `pointer`. */
 export function passwordVerificationRequired(pointer: string): RuleRefusal {
   return {
     code: "password-verification-required",
-    detail: "BankID may not approve this change: a change that gives out another way to sign in needs the password.",
+    detail: message("problem.password-verification-required"),
     pointer,
   };
 }
@@ -428,7 +429,7 @@ export function changeHashOf(body: unknown): Buffer {
 /** The refusal of a BankID order that does not count for the change. */
 export const BANKID_FAILED: RuleRefusal = {
   code: "verification-failed",
-  detail: "The verification failed: the BankID order is not complete for this change, or it is used, past its end or another person's.",
+  detail: message("problem.verification-failed.bankid"),
   pointer: "/verification",
 };
 

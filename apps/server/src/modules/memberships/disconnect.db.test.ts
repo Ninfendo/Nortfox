@@ -331,7 +331,7 @@ describe("disconnecting a member's identity", () => {
       type: "about:blank",
       title: "Unprocessable Content",
       status: 422,
-      detail: "The member has not accepted the invitation yet, so no identity is connected.",
+      detail: "Användaren har inte accepterat inbjudan än, så ingen identitet är kopplad.",
       code: "user-invited",
       pointer: "/memberId",
     });
@@ -343,7 +343,7 @@ describe("disconnecting a member's identity", () => {
       type: "about:blank",
       title: "Unprocessable Content",
       status: 422,
-      detail: "A company needs at least one active system administrator.",
+      detail: "Ett företag behöver minst en aktiv systemadministratör.",
       code: "last-system-administrator",
       data: { companyId: alone.id },
     });

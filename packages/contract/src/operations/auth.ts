@@ -196,8 +196,7 @@ export const useRecoveryCode = defineOperation({
           code: "custom",
           input: check.value,
           path: ["mobile"],
-          message: "is missing: give mobile, email, or emailCode with the code that was sent to the new address.",
-          params: { code: "missing-field", data: {} },
+          params: { text: "recovery-change-missing", data: {} },
         });
       }
       for (const field of more) {
@@ -205,8 +204,7 @@ export const useRecoveryCode = defineOperation({
           code: "custom",
           input: check.value,
           path: [field],
-          message: `cannot come with ${String(first)}. Give one of mobile, email and emailCode in each call.`,
-          params: { code: "invalid-value", data: {} },
+          params: { text: "recovery-change-several", data: {} },
         });
       }
     }),

@@ -82,7 +82,7 @@ describe("a program administrator", () => {
     type: "about:blank",
     title: "Unprocessable Content",
     status: 422,
-    detail: "A program administrator grants only the programs they administer.",
+    detail: "En programadministratör tilldelar bara de program som hen administrerar.",
     code: "program-not-administered",
     pointer: "/program",
     data: { program: "auditor" },

@@ -37,6 +37,7 @@ import type { Principal, TokenCredential } from "../api/context.ts";
 import { commit, type Database, type LookupQueryable, type Via } from "../db/database.ts";
 import { memberAccess, readPrograms } from "../modules/memberships/programs.ts";
 import { resolveActive } from "../modules/memberships/resolve.ts";
+import { personLanguage } from "./language.ts";
 import { tokenHash, tokenKind } from "./tokens.ts";
 
 /** A bearer token in Authorization (RFC 6750, 2.1): the scheme in any letter case, one or more spaces, and the token. */
@@ -93,6 +94,7 @@ export async function boundPrincipal(tx: LookupQueryable, binding: TokenBinding,
     via: binding.via,
     credential: binding.credential,
     company: membership.access(permissions.keys(), programs.administered),
+    language: await personLanguage(tx, binding.personId),
   };
 }
 

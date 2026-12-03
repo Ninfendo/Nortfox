@@ -95,7 +95,7 @@ import type { Hono } from "hono";
 import { WELL_KNOWN, resourceOf } from "../modules/oauth/metadata.ts";
 import type { Principal, RequestContext } from "./context.ts";
 import { authorize, runOperation, type Handler, type Outcome, type Refusal } from "./operation.ts";
-import { browserOnly, internalError, mcpAuthenticationRequired, originNotAllowed, problemOf, problemResponse } from "./problem.ts";
+import { browserOnly, mcpAuthenticationRequired, originNotAllowed, problemOf, problemResponse, serverFailed } from "./problem.ts";
 import { BODY_LIMIT, parseJsonBytes, type V1Deps, type V1Env } from "./v1.ts";
 
 /** Where the app serves MCP. */
@@ -235,19 +235,19 @@ function toolAnswer(structured: object, isError: boolean): CallToolResult {
  */
 async function callTool(served: ServedTool, principal: Principal, args: Readonly<Record<string, unknown>>, deps: McpDeps): Promise<CallToolResult> {
   const { handler } = served;
+  const { language } = principal;
   if (served.browserOnly) {
-    return toolAnswer(browserOnly().body, true);
+    return toolAnswer(browserOnly(language).body, true);
   }
   let denied: Refusal | undefined;
   try {
     denied = authorize(handler.operation, principal);
   } catch (error) {
     // A principal whose company access the one membership function did not give: a fault of the server.
-    deps.report(error);
-    return toolAnswer(internalError().body, true);
+    return toolAnswer(serverFailed(deps.report, error, language).body, true);
   }
   if (denied !== undefined) {
-    return toolAnswer(problemOf(denied).body, true);
+    return toolAnswer(problemOf(denied, language).body, true);
   }
   const { params, query, body, key } = splitArguments(served, args);
   const context: RequestContext = { ...principal, channel: "mcp" };
@@ -258,10 +258,9 @@ async function callTool(served: ServedTool, principal: Principal, args: Readonly
       const idempotency = served.writes ? { key } : "none";
       outcome = await runOperation(handler, { context, input: { params, query, body }, idempotency, later: batch.later }, deps);
     } catch (error) {
-      deps.report(error);
-      return toolAnswer(internalError().body, true);
+      return toolAnswer(serverFailed(deps.report, error, language).body, true);
     }
-    return outcome.ok ? toolAnswer(outcome.output as object, false) : toolAnswer(problemOf(outcome.refusal).body, true);
+    return outcome.ok ? toolAnswer(outcome.output as object, false) : toolAnswer(problemOf(outcome.refusal, language).body, true);
   } finally {
     batch.release();
   }

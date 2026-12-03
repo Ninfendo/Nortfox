@@ -49,15 +49,16 @@ import { holdMember, holdMembers, reaches } from "../memberships/members.ts";
 import { deleteGrant, grantOutput, grantsOf, insertGrant, moveGrant, readPrograms, setGrantRights, type HeldGrant } from "../memberships/programs.ts";
 import { reachOf } from "./reach.ts";
 import { userNotFound } from "./users.ts";
+import { message } from "@nortfox/i18n";
 
 /** The refusal of a program that the program administrator does not administer. */
 function notAdministered(program: Program): Answer<never> {
-  return refused({ code: "program-not-administered", detail: "A program administrator grants only the programs they administer.", pointer: "/program", data: { program } });
+  return refused({ code: "program-not-administered", detail: message("problem.program-not-administered"), pointer: "/program", data: { program } });
 }
 
 /** The refusal of a program that the member does not hold. */
 function notGranted(): Answer<never> {
-  return refused({ code: "program-not-granted", detail: "The member holds no grant of the program.", pointer: "/program" });
+  return refused({ code: "program-not-granted", detail: message("problem.program-not-granted"), pointer: "/program" });
 }
 
 /**
@@ -145,14 +146,14 @@ export const moveProgramHandler = handleData(moveProgram, async ({ context, tx, 
   }
   const targetGrant = (await grantsOf(tx, target.id)).find((each) => each.program === program);
   if (targetGrant !== undefined && grantHolds(targetGrant, at)) {
-    return refused({ code: "program-already-granted", detail: "The member that targetMemberId names holds the program already.", pointer: "/targetMemberId" });
+    return refused({ code: "program-already-granted", detail: message("problem.program-already-granted"), pointer: "/targetMemberId" });
   }
   const permissions = (body.permissions ?? grant.permissions) as readonly CataloguePermissionKey[];
   for (const [index, permission] of permissions.entries()) {
     if (!grant.permissions.includes(permission)) {
       return refused({
         code: "not-in-grant",
-        detail: "The grant does not hold that right, so a move cannot give it.",
+        detail: message("problem.not-in-grant"),
         pointer: `/permissions/${String(index)}`,
         data: { permission },
       });
@@ -196,7 +197,7 @@ export const updateUserRightsHandler = handleData(updateUserRights, async ({ con
   const grants = (await grantsOf(tx, member.id)).filter((grant) => reaches(reach, grant.program) && grantHolds(grant, at));
   for (const [index, permission] of permissions.entries()) {
     if (!grants.some((grant) => programPermissions(grant.program).includes(permission))) {
-      return refused({ code: "right-not-covered", detail: "No program that the member holds covers the right.", pointer: `/permissions/${String(index)}`, data: { permission } });
+      return refused({ code: "right-not-covered", detail: message("problem.right-not-covered"), pointer: `/permissions/${String(index)}`, data: { permission } });
     }
   }
   for (const grant of grants) {

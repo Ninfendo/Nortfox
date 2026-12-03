@@ -45,6 +45,7 @@ import { MAIL_NOT_CONFIGURED_FOR_CODE } from "../../mail/mailer.ts";
 import { addAccountEvent, changeDetails } from "../auth/account-events.ts";
 import { claimEmailChange, codeMatches, openEmailChange } from "./email-change.ts";
 import { readMe } from "./identity.ts";
+import { message } from "@nortfox/i18n";
 import {
   CODE_FAILED,
   VERIFICATION_REQUIRED,
@@ -87,7 +88,8 @@ export const updateMeHandler = handlePerson<typeof updateMe, Verified | undefine
     }
     // The check refused a new address on an install with no mail set up.
     if (body.email !== undefined && body.email !== before.user.email && services.mail !== undefined) {
-      await openEmailChange(tx, services.mail, services.installKey, { person, name, email: body.email }, at);
+      // The code mail is in the person's language, as this change leaves it (plan D9).
+      await openEmailChange(tx, services.mail, services.installKey, { person, name, email: body.email, language: body.language ?? before.user.language }, at);
     }
     return ok(await readProfile(tx, person, at));
   }, passwordOf),
@@ -136,7 +138,7 @@ export const confirmPersonalEmailHandler = handlePerson<typeof confirmPersonalEm
 /** The refusal of a personnummer for an identity that has one. */
 const NUMBER_SET: RuleRefusal = {
   code: "personal-identity-number-set",
-  detail: "The identity has a personnummer already. It is added once, and never changed.",
+  detail: message("problem.personal-identity-number-set"),
   pointer: "/personalIdentityNumber",
 };
 

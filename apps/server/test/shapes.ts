@@ -19,6 +19,7 @@
 //   per person, answers 204 and clears the session cookie.
 
 import { NoBody, Redirect, defineOperation, type Operation } from "@nortfox/contract";
+import { message } from "@nortfox/i18n";
 import type { QueryResult, QueryResultRow } from "pg";
 import { z } from "zod";
 import type { Principal } from "../src/api/context.ts";
@@ -185,7 +186,7 @@ export function shapeHandlers(log: ShapeLog): Handler[] {
     handleNone(testSignIn, ({ principal, request, now }, { body }) => {
       log.calls.push({ operationId: "testSignIn", principal, request, now: now() });
       if (body.email === "nobody@example.com") {
-        return Promise.resolve(refused({ code: "test-sign-in-refused", detail: "The test refused the sign-in.", pointer: "/email" }));
+        return Promise.resolve(refused({ code: "test-sign-in-refused", detail: message("problem.sign-in-failed"), pointer: "/email" }));
       }
       return Promise.resolve(
         ok({ email: body.email, signedIn: principal !== undefined }, [

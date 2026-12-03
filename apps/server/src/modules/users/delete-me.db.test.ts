@@ -401,7 +401,7 @@ describe("deleting an identity", () => {
     const session = await freshSession(server, person);
     const before = [await identityOf(person.id), await heldOf(person.id)];
     // The confirmation is the literal true: a call without it, and one with false, get the same field problem.
-    const notConfirmed = [{ code: "invalid-value", detail: "The field /confirmation must be one of: true.", pointer: "/confirmation", data: { allowed: [true] } }];
+    const notConfirmed = [{ code: "invalid-value", detail: "Fältet /confirmation måste vara ett av: true.", pointer: "/confirmation", data: { allowed: [true] } }];
     const without = await jsonOf<ProblemBody>(await deleteMe(server, session, verification(person.password)), 400);
     expect(without).toMatchObject({ code: "invalid-request", errors: notConfirmed });
     const refused = await jsonOf<ProblemBody>(await deleteMe(server, session, { confirmation: false, ...verification(person.password) }), 400);
@@ -426,7 +426,7 @@ describe("deleting an identity", () => {
       type: "about:blank",
       title: "Unprocessable Content",
       status: 422,
-      detail: "A company needs at least one active system administrator.",
+      detail: "Ett företag behöver minst en aktiv systemadministratör.",
       code: "last-system-administrator",
       data: { companyId: own.id },
     });
@@ -499,7 +499,7 @@ describe("deleting an identity", () => {
       type: "about:blank",
       title: "Unprocessable Content",
       status: 422,
-      detail: "An identity is not deleted while it holds an active or an inactive membership, and a deleted identity becomes no member.",
+      detail: "En identitet tas inte bort så länge den är aktiv eller inaktiv användare i ett företag, och en borttagen identitet blir ingen användare.",
       code: "identity-has-memberships",
     });
     // The person left the first company, and stays, with the new membership.

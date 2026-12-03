@@ -10,6 +10,7 @@
 
 import { MoneyError, formatWire, ore, parseWire, type Ore } from "@nortfox/engine";
 import { z } from "zod";
+import type { FieldText } from "./problem.ts";
 
 /** The currencies this install knows, with their minor units (ISO 4217). */
 export const CURRENCIES = { SEK: { minorUnits: 2 } } as const;
@@ -42,8 +43,8 @@ function isCurrency(code: string): code is Currency {
  */
 const TOO_MANY_DIGITS = /^-?[1-9][0-9]{17,}(?:\.[0-9]{1,2})?$/;
 
-/** Why an amount is not one, or undefined when it is. The texts go on from "The field /x". */
-function amountProblem(amount: string, currency: Currency): { code: string; message: string; data: Record<string, unknown> } | undefined {
+/** Why an amount is not one, as the text of its field problem and its facts, or undefined when it is. */
+function amountProblem(amount: string, currency: Currency): { text: FieldText; data: Record<string, unknown> } | undefined {
   if (TOO_MANY_DIGITS.test(amount)) {
     return outOfRange();
   }
@@ -53,17 +54,9 @@ function amountProblem(amount: string, currency: Currency): { code: string; mess
   } catch (error) {
     if (error instanceof MoneyError && error.code === "fraction-of-ore") {
       const decimals = CURRENCIES[currency].minorUnits;
-      return {
-        code: "fraction-of-ore",
-        message: `has more decimals than its currency has. ${currency} has ${String(decimals)}.`,
-        data: { maximum: decimals },
-      };
+      return { text: "amount-decimals", data: { maximum: decimals } };
     }
-    return {
-      code: "bad-format",
-      message: 'is not a decimal amount such as "1234.50": digits, then a point and the decimals.',
-      data: {},
-    };
+    return { text: "amount-form", data: {} };
   }
   if (value < ORE_MIN || value > ORE_MAX) {
     return outOfRange();
@@ -71,12 +64,8 @@ function amountProblem(amount: string, currency: Currency): { code: string; mess
   return undefined;
 }
 
-function outOfRange(): { code: string; message: string; data: Record<string, unknown> } {
-  return {
-    code: "out-of-range",
-    message: `is outside the range of an amount, ${MINIMUM} to ${MAXIMUM}.`,
-    data: { minimum: MINIMUM, maximum: MAXIMUM },
-  };
+function outOfRange(): { text: FieldText; data: Record<string, unknown> } {
+  return { text: "amount-range", data: { minimum: MINIMUM, maximum: MAXIMUM } };
 }
 
 export const Money = z
@@ -99,8 +88,7 @@ export const Money = z
         code: "custom",
         path: ["currency"],
         input: money.currency,
-        message: `is not a currency this install knows. It knows ${Object.keys(CURRENCIES).join(", ")}.`,
-        params: { code: "unknown-currency", data: { allowed: Object.keys(CURRENCIES) } },
+        params: { text: "currency", data: { allowed: Object.keys(CURRENCIES) } },
       });
       return;
     }
@@ -110,8 +98,7 @@ export const Money = z
         code: "custom",
         path: ["amount"],
         input: money.amount,
-        message: problem.message,
-        params: { code: problem.code, data: problem.data },
+        params: { text: problem.text, data: problem.data },
       });
     }
   })

@@ -326,6 +326,9 @@ importers:
       '@nortfox/contract':
         specifier: workspace:*
         version: link:../../packages/contract
+      '@nortfox/i18n':
+        specifier: workspace:*
+        version: link:../../packages/i18n
       hono:
         specifier: 'catalog:'
         version: 4.13.20
@@ -372,6 +375,9 @@ importers:
       '@nortfox/client':
         specifier: workspace:*
         version: link:../../packages/client
+      '@nortfox/i18n':
+        specifier: workspace:*
+        version: link:../../packages/i18n
       react:
         specifier: 'catalog:'
         version: 19.3.1
@@ -445,6 +451,21 @@ importers:
         version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(vite@8.3.8(@types/node@24.19.2)(jiti@2.7.0)(yaml@2.9.1))
 
   packages/engine:
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.19.2
+      fast-check:
+        specifier: 'catalog:'
+        version: 4.11.0
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.1(@types/node@24.19.2)(@vitest/coverage-v8@5.1.1)(vite@8.3.8(@types/node@24.19.2)(jiti@2.7.0)(yaml@2.9.1))
+
+  packages/i18n:
     devDependencies:
       '@types/node':
         specifier: 'catalog:'

@@ -43,7 +43,7 @@ const EMAIL_TAKEN = {
   type: "about:blank",
   title: "Unprocessable Content",
   status: 422,
-  detail: "Another identity has this e-mail address, in any letter case.",
+  detail: "En annan identitet har den här e-postadressen, oavsett stora och små bokstäver.",
   code: "email-taken",
 };
 
@@ -121,7 +121,7 @@ describe("unique violations a request can meet", () => {
         type: "about:blank",
         title: "Unprocessable Content",
         status: 422,
-        detail: "The person is a member of the company already.",
+        detail: "Personen är redan användare i företaget.",
         code: "already-member",
       });
       const live = await superuser.query("SELECT 1 FROM access.memberships WHERE company_id = $1 AND live_user_id = $2", [company.id, person.id]);
@@ -164,7 +164,7 @@ describe("unique violations a request can meet", () => {
       type: "about:blank",
       title: "Unprocessable Content",
       status: 422,
-      detail: "Another identity has this personnummer.",
+      detail: "En annan identitet har det här personnumret.",
       code: "personal-identity-number-taken",
       pointer: "/personalIdentityNumber",
     });

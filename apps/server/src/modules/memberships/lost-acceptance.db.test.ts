@@ -68,7 +68,7 @@ const LINK_INVALID: ProblemBody = {
   type: "about:blank",
   title: "Unprocessable Content",
   status: 422,
-  detail: "The invitation's link does not work: it is unknown, used, stopped by a newer invitation, or past its end.",
+  detail: "Inbjudans länk fungerar inte: den är okänd, använd, ersatt av en nyare inbjudan eller har gått ut.",
   code: "invitation-link-invalid",
 };
 
@@ -77,7 +77,7 @@ const EMAIL_TAKEN: ProblemBody = {
   type: "about:blank",
   title: "Unprocessable Content",
   status: 422,
-  detail: "Another identity has this e-mail address, in any letter case.",
+  detail: "En annan identitet har den här e-postadressen, oavsett stora och små bokstäver.",
   code: "email-taken",
 };
 

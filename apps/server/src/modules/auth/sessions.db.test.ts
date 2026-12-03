@@ -58,7 +58,7 @@ const UNAUTHORIZED = {
   type: "about:blank",
   title: "Unauthorized",
   status: 401,
-  detail: "The request names no actor. Sign in first: a browser sends its session cookie, and a program its token in the Authorization header.",
+  detail: "Begäran anger ingen aktör. Logga in först: en webbläsare skickar sin sessionscookie och ett program sin token i huvudet Authorization.",
   code: "authentication-required",
 };
 

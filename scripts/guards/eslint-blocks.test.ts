@@ -169,7 +169,7 @@ describe("the engine is pure, also through re-exports and the global object", ()
   });
 
   it.each([
-    'export { formatSwedish } from "./money.ts";',
+    'export { formatWire } from "./money.ts";',
     'export * from "./money.ts";',
     'export * from "fsevents";',
     "export const x = Math.max(1, 2);",
@@ -343,4 +343,46 @@ describe("the compose test calls the stack from outside, and imports the client 
     const found = await hits(composeTest, code);
     expect(found.map((hit) => hit.rule)).toContain(rule);
   });
+});
+
+describe("packages/i18n: who may import it, and what it may import (plan 2.12)", () => {
+  it.each([
+    ["apps/server/src/probe.ts", 'import { translator } from "@nortfox/i18n";\nexport const x = translator;'],
+    ["apps/server/src/probe.ts", 'import { en } from "@nortfox/i18n/en";\nexport const x = en;'],
+    ["apps/server/src/probe.test.ts", 'import { sv } from "@nortfox/i18n";\nexport const x = sv;'],
+    ["apps/server/test/probe.ts", 'import { sv } from "@nortfox/i18n";\nexport const x = sv;'],
+    ["apps/web/src/probe.ts", 'import { sv } from "@nortfox/i18n";\nexport const x = sv;'],
+    ["apps/web/src/probe.ts", 'export const x = import("@nortfox/i18n/en");'],
+    ["packages/ui/src/probe.ts", 'import { sv } from "@nortfox/i18n";\nexport const x = sv;'],
+    ["packages/ui/src/probe.ts", 'import { parseWire } from "@nortfox/engine";\nexport const x = parseWire;'],
+    ["packages/i18n/src/probe.ts", 'import { sv } from "./catalogue/sv.ts";\nexport const x = sv;'],
+  ])("lets %s: %s through", async (path, code) => {
+    expect(await hits(path, code)).toEqual([]);
+  });
+
+  it.each([
+    ["scripts/probe.ts", 'import { sv } from "@nortfox/i18n";\nexport const x = sv;', "no-restricted-imports"],
+    ["scripts/probe.ts", 'export const x = import("@nortfox/i18n/en");', "no-restricted-syntax"],
+    ["packages/contract/src/probe.ts", 'import { sv } from "@nortfox/i18n";\nexport const x = sv;', "no-restricted-imports"],
+    ["packages/engine/src/probe.ts", 'import { sv } from "@nortfox/i18n";\nexport const x = sv;', "no-restricted-imports"],
+    ["packages/client/src/probe.ts", 'import { sv } from "@nortfox/i18n";\nexport const x = sv;', "no-restricted-imports"],
+    ["packages/i18n/src/probe.ts", 'import { parseWire } from "@nortfox/engine";\nexport const x = parseWire;', "no-restricted-imports"],
+    ["packages/i18n/src/probe.ts", 'export * from "@nortfox/contract";', "no-restricted-imports"],
+    ["packages/i18n/src/probe.ts", 'export const x = import("@nortfox/engine");', "no-restricted-syntax"],
+    ["packages/i18n/src/probe.ts", 'import { x } from "../../../packages/engine/src/money.ts";\nexport const y = x;', "no-restricted-imports"],
+    ["packages/i18n/src/probe.ts", 'export * from "node:fs";', "no-restricted-syntax"],
+    ["packages/ui/src/probe.ts", 'import { createClient } from "@nortfox/client";\nexport const x = createClient;', "no-restricted-imports"],
+    ["packages/ui/src/probe.ts", 'import { x } from "@nortfox/contract";\nexport const y = x;', "no-restricted-imports"],
+  ])("refuses %s: %s", async (path, code, rule) => {
+    const found = await hits(path, code);
+    expect(found.map((hit) => hit.rule), JSON.stringify(found)).toContain(rule);
+  });
+
+  it.each(["packages/i18n/src/probe.ts", "packages/i18n/src/probe.test.ts", "packages/ui/src/probe.tsx"].flatMap((path) => networkCalls.map((code) => [path, code] as const)))(
+    "keeps the network ban in %s: %s",
+    async (path, code) => {
+      const found = await hits(path, code);
+      expect(found.some((hit) => hit.message.includes(CALL_SERVER)), JSON.stringify(found)).toBe(true);
+    },
+  );
 });

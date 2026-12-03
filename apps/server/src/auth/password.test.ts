@@ -125,7 +125,7 @@ describe("a new password", () => {
     const { hasher } = watched();
     expect(await hasher.hash("elva-tecken", "/password")).toEqual({
       ok: false,
-      issue: { code: "too-short", detail: "The field /password must be at least 12 characters long.", pointer: "/password", data: { minimum: 12 } },
+      issue: { code: "too-short", text: "too-short-characters", pointer: "/password", data: { minimum: 12 } },
     });
     const twelve = await hasher.hash("tolv-tecken!", "/password");
     expect(twelve.ok).toBe(true);
@@ -137,7 +137,7 @@ describe("a new password", () => {
     expect([PASSWORD_MIN_LENGTH, PASSWORD_MAX_LENGTH]).toEqual([12, 1024]);
     expect(await hasher.hash("a".repeat(1025), "/newPassword")).toEqual({
       ok: false,
-      issue: { code: "too-long", detail: "The field /newPassword must be at most 1024 characters long.", pointer: "/newPassword", data: { maximum: 1024 } },
+      issue: { code: "too-long", text: "too-long-characters", pointer: "/newPassword", data: { maximum: 1024 } },
     });
     expect((await hasher.hash("a".repeat(1024), "/newPassword")).ok).toBe(true);
   });
@@ -234,7 +234,7 @@ describe("a new password", () => {
     expect(newPasswordIssue(thirty, pointer)).toBeUndefined();
     expect(newPasswordIssue(thirtyOne, pointer)).toEqual({
       code: "invalid-value",
-      detail: "The field /password holds more than 30 combining marks in a row.",
+      text: "password-marks",
       pointer,
       data: {},
     });
@@ -267,7 +267,7 @@ describe("a new password", () => {
     const lone = "Lösenordet-ok-\uD800\uD801\uD802";
     expect(newPasswordIssue(lone, pointer)).toEqual({
       code: "invalid-value",
-      detail: "The field /password holds a lone surrogate, which is not a character.",
+      text: "lone-surrogate",
       pointer,
       data: {},
     });

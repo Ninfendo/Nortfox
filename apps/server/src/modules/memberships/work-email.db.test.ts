@@ -81,7 +81,7 @@ describe("the work e-mail address", () => {
     expect((await jsonOf<{ workPhone?: string }>(await writeAs(server, company.session, "PATCH", path, { workPhone: "070-174 06 07" }))).workPhone).toBe("070-174 06 07");
     const before = await historyCount();
     const problem = await jsonOf<ProblemBody>(await writeAs(server, company.session, "PATCH", path, { workEmail: null }), 400);
-    expect(problem.errors).toEqual([{ code: "invalid-type", detail: "The field /workEmail must be a string.", pointer: "/workEmail", data: { expected: "string" } }]);
+    expect(problem.errors).toEqual([{ code: "invalid-type", detail: "Fältet /workEmail måste vara en sträng.", pointer: "/workEmail", data: { expected: "string" } }]);
     expect(await contactsOf(company.membership)).toEqual([{ work_email: company.creator.email, work_phone: "070-174 06 07" }]);
     const cleared = await jsonOf<{ workEmail?: string; workPhone?: string }>(await writeAs(server, company.session, "PATCH", path, { workPhone: null }));
     expect(cleared).toMatchObject({ workEmail: company.creator.email });
@@ -101,7 +101,7 @@ describe("the work e-mail address", () => {
     expect(set).toMatchObject({ workEmail: "gunnar.arbete@example.com", workPhone: "070-174 06 11" });
     const before = await historyCount();
     const problem = await jsonOf<ProblemBody>(await calls.updateUser(server, company.session, member.id, { workEmail: null, workPhone: null }), 400);
-    expect(problem.errors).toEqual([{ code: "invalid-type", detail: "The field /workEmail must be a string.", pointer: "/workEmail", data: { expected: "string" } }]);
+    expect(problem.errors).toEqual([{ code: "invalid-type", detail: "Fältet /workEmail måste vara en sträng.", pointer: "/workEmail", data: { expected: "string" } }]);
     expect(await contactsOf(member.id)).toEqual([{ work_email: "gunnar.arbete@example.com", work_phone: "070-174 06 11" }]);
     const cleared = await jsonOf<{ workEmail?: string; workPhone?: string }>(await calls.updateUser(server, company.session, member.id, { workPhone: null }));
     expect(cleared.workEmail).toBe("gunnar.arbete@example.com");

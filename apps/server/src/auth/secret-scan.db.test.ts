@@ -189,7 +189,7 @@ describe("the scan of the database after sign-ins", () => {
           expectNoSecretsFromSignInApps();
         }).toThrow("A password or a code reached an answer.");
         server.bodies.pop();
-        server.mail.messages.push(emailCodeMail({ to: "signe.ny@example.com", name: `Signe ${leak}`, code: "604213" }));
+        server.mail.messages.push(emailCodeMail({ to: "signe.ny@example.com", name: `Signe ${leak}`, code: "604213" }, "sv"));
         expect(() => {
           expectNoSecretsFromSignInApps();
         }).toThrow("A secret reached a mail that does not carry it.");

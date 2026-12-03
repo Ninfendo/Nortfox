@@ -135,6 +135,9 @@ describe("the files the guard reads", () => {
     ["packages/contract/src/operation.ts", true],
     ["packages/contract/src/operations/companies.ts", true],
     ["packages/engine/src/money.ts", true],
+    ["packages/i18n/src/amount.ts", true],
+    ["packages/i18n/src/catalogue/en.ts", true],
+    ["packages/i18n/src/amount.property.test.ts", false],
     ["apps/server/src/api/operation.test.ts", false],
     ["apps/server/src/later/page.test.tsx", true],
     ["apps/server/src/modules/companies/enter-any.test.mts", true],
@@ -211,7 +214,34 @@ describe("the files the guard reads", () => {
       `${helper}:2: ${SETS_SETTINGS}`,
     ]);
     expect(problemsWith("packages/engine/src/members.ts", "SELECT * FROM access.memberships")).toEqual([`packages/engine/src/members.ts:1: ${readsTable("access.memberships")}`]);
+    expect(problemsWith("packages/i18n/src/members.ts", 'export const q = "SELECT * FROM access.memberships";')).toEqual([
+      `packages/i18n/src/members.ts:1: ${readsTable("access.memberships")}`,
+    ]);
     expect(problemsWith("apps/server/src/later/page.tsx", "const access = <CompanyAccess>plain;")).toEqual([`apps/server/src/later/page.tsx:1: ${builtByHand("CompanyAccess")}`]);
+  });
+
+  it("reads every workspace package that the server runs: the server's dependencies, and theirs", () => {
+    const packages = new Map(
+      tracked
+        .filter((path) => /^(?:apps|packages)\/[^/]+\/package\.json$/.test(path))
+        .map((path) => {
+          const manifest = JSON.parse(readFileSync(`${ROOT}/${path}`, "utf8")) as { readonly name: string; readonly dependencies?: Readonly<Record<string, string>> };
+          return [manifest.name, { source: path.replace(/package\.json$/, "src/"), dependencies: Object.keys(manifest.dependencies ?? {}) }] as const;
+        }),
+    );
+    const runs = new Set<string>();
+    const visit = (name: string): void => {
+      const found = packages.get(name);
+      if (found !== undefined && !runs.has(found.source)) {
+        runs.add(found.source);
+        for (const dependency of found.dependencies) {
+          visit(dependency);
+        }
+      }
+    };
+    visit("@nortfox/server");
+    expect(runs).toContain("packages/engine/src/");
+    expect([...SCANNED].sort()).toEqual([...runs].sort());
   });
 });
 

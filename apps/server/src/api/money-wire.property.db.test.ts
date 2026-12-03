@@ -74,7 +74,7 @@ describe("money on the wire", () => {
           expect((await problemIn(response)).errors).toEqual([
             {
               code: "out-of-range",
-              detail: "The field /amount/amount is outside the range of an amount, -92233720368547758.08 to 92233720368547758.07.",
+              detail: "Fältet /amount/amount ligger utanför ett beloppsintervall, -92233720368547758.08 till 92233720368547758.07.",
               pointer: "/amount/amount",
               data: { minimum: "-92233720368547758.08", maximum: "92233720368547758.07" },
             },

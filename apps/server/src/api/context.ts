@@ -9,8 +9,9 @@
 // person is an active member, or one it makes (api/operation.ts).
 //
 // A resolver reads the credential from the request's headers and gives the
-// principal: the person, the actor's kind, the credential, and the company
-// with the permissions held there when the credential names one. It gives
+// principal: the person, the actor's kind, the credential, the company
+// with the permissions held there when the credential names one, and the
+// person's language. It gives
 // nothing when the request names no actor. It never reads the body. The
 // surface tells the resolver which surface asks, and adds the channel to the
 // principal. The server's resolver (auth/resolver.ts) reads an API token or
@@ -27,6 +28,7 @@
 // else.
 
 import type { Scope, SignInMethod } from "@nortfox/contract";
+import type { Language } from "@nortfox/i18n";
 import type { ActorKind, Channel, Via } from "../db/database.ts";
 import type { CompanyAccess } from "../modules/memberships/resolve.ts";
 
@@ -141,6 +143,11 @@ export interface Principal {
   readonly credential: Credential;
   /** The company the credential works in, when it names one. */
   readonly company?: CompanyAccess;
+  /**
+   * The person's Språk, which the resolver reads with the identity: the
+   * language of the request's texts, such as a problem's detail (plan D8).
+   */
+  readonly language: Language;
 }
 
 /** The actor that a principal's transaction sets: the person, its kind, and an integration's via. */

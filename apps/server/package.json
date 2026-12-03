@@ -19,6 +19,7 @@
     "@hono/zod-openapi": "catalog:",
     "@modelcontextprotocol/server": "catalog:",
     "@nortfox/contract": "workspace:*",
+    "@nortfox/i18n": "workspace:*",
     "hono": "catalog:",
     "nodemailer": "catalog:",
     "openid-client": "catalog:",

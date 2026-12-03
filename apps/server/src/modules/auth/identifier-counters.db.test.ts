@@ -125,7 +125,7 @@ describe("the counters of an identity's two identifier forms", () => {
       await attempt(number);
       answers.push(here);
     }
-    const failed = { status: 422, retryAfter: null, problem: { type: "about:blank", title: "Unprocessable Content", status: 422, detail: "The sign-in failed: the identifier or the password is wrong.", code: "sign-in-failed" } };
+    const failed = { status: 422, retryAfter: null, problem: { type: "about:blank", title: "Unprocessable Content", status: 422, detail: "Inloggningen misslyckades: e-postadressen, personnumret eller lösenordet är fel.", code: "sign-in-failed" } };
     const waits = {
       status: 429,
       retryAfter: "1",
@@ -133,7 +133,7 @@ describe("the counters of an identity's two identifier forms", () => {
         type: "about:blank",
         title: "Too Many Requests",
         status: 429,
-        detail: "Too many failed attempts. Wait the seconds that Retry-After gives before the next one.",
+        detail: "För många misslyckade försök. Vänta så många sekunder som Retry-After anger innan nästa.",
         code: "too-many-attempts",
       },
     };

@@ -25,7 +25,7 @@ describe("changePassword's check", () => {
       ok: false,
       refusal: {
         kind: "invalid",
-        problems: [{ code: "too-short", detail: "The field /newPassword must be at least 12 characters long.", pointer: "/newPassword", data: { minimum: 12 } }],
+        problems: [{ code: "too-short", text: "too-short-characters", pointer: "/newPassword", data: { minimum: 12 } }],
       },
     });
     expect(database.asked).toEqual([]);

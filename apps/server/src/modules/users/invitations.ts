@@ -55,29 +55,29 @@ import { invitationLink, invitationMail } from "../../mail/texts.ts";
 import { INVITATIONS_TURN, addInvitation, addInvitedMember, addressInCompany, resentTo, takeInvitationsTurn, type InvitationTo } from "../memberships/invitations.ts";
 import { ADMINISTRATORS_TURN, disconnectMember, hasOtherAdministrator, heldMemberNow, holdMember, invitedAgain, lastAdministrator, takesAdministrator } from "../memberships/members.ts";
 import { userNotFound } from "./users.ts";
+import { message } from "@nortfox/i18n";
 
 const ALREADY_MEMBER: RuleRefusal = {
   code: "already-member",
-  detail: "A member of the company, or an open invitation of it, has this e-mail address already.",
+  detail: message("problem.already-member.invitation"),
   pointer: "/email",
 };
 
 const NOT_INVITED: RuleRefusal = {
   code: "user-not-invited",
-  detail: "The member is not invited, so there is no invitation to send again.",
+  detail: message("problem.user-not-invited"),
   pointer: "/memberId",
 };
 
 const NO_IDENTITY: RuleRefusal = {
   code: "user-invited",
-  detail: "The member has not accepted the invitation yet, so no identity is connected.",
+  detail: message("problem.user-invited"),
   pointer: "/memberId",
 };
 
 const WORK_EMAIL_NOT_MAILABLE: RuleRefusal = {
   code: "work-email-not-mailable",
-  detail:
-    "The member's work e-mail address is not one that NortFox sends an invitation to: one mailbox, with its local part, before the @, in ASCII. Set another work e-mail address with updateUser first.",
+  detail: message("problem.work-email-not-mailable"),
   pointer: "/memberId",
 };
 

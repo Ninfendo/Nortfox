@@ -11,8 +11,11 @@
 // address is not asked here, so the answer tells nobody whether an address
 // is in use: the confirmation asks it, after the right code. A change that
 // a recovery code opened, while the person is signed out, waits on that code,
-// and only its own second call finds it (recovery.ts).
+// and only its own second call finds it (recovery.ts). The mail is in the
+// language that the change gives: the person's for a signed-in change, and
+// Swedish for a recovery, which comes before sign-in (plan D9).
 
+import type { Language } from "@nortfox/i18n";
 import { randomInt, timingSafeEqual } from "node:crypto";
 import type { InstallKey } from "../../auth/install-key.ts";
 import type { Queryable } from "../../db/database.ts";
@@ -37,6 +40,8 @@ export interface NewAddress {
   readonly person: string;
   readonly name: string;
   readonly email: string;
+  /** The language of the mail that carries the code. */
+  readonly language: Language;
 }
 
 /**
@@ -62,7 +67,7 @@ export async function openEmailChange(tx: Queryable, mail: InstallMail, installK
   if ((opened.rows as [{ readonly id: string | null }])[0].id === null) {
     return false;
   }
-  await mail.mailer.send(emailCodeMail({ to: address.email, name: address.name, code }));
+  await mail.mailer.send(emailCodeMail({ to: address.email, name: address.name, code }, address.language));
   return true;
 }
 

@@ -32,7 +32,7 @@ describe("Money", () => {
     expect(issuesOf({ amount: "1.00", currency })).toEqual([
       {
         code: "unknown-currency",
-        detail: "The field /currency is not a currency this install knows. It knows SEK.",
+        text: "currency",
         pointer: "/currency",
         data: { allowed: ["SEK"], value: currency },
       },
@@ -45,7 +45,7 @@ describe("Money", () => {
       expect(issuesOf({ amount, currency: "SEK" })).toEqual([
         {
           code: "bad-format",
-          detail: 'The field /amount is not a decimal amount such as "1234.50": digits, then a point and the decimals.',
+          text: "amount-form",
           pointer: "/amount",
           data: { value: amount },
         },
@@ -57,7 +57,7 @@ describe("Money", () => {
     expect(issuesOf({ amount, currency: "SEK" })).toEqual([
       {
         code: "fraction-of-ore",
-        detail: "The field /amount has more decimals than its currency has. SEK has 2.",
+        text: "amount-decimals",
         pointer: "/amount",
         data: { maximum: 2, value: amount },
       },
@@ -80,7 +80,7 @@ describe("Money", () => {
         expect(issuesOf({ amount, currency: "SEK" })).toEqual([
           {
             code: "out-of-range",
-            detail: "The field /amount is outside the range of an amount, -92233720368547758.08 to 92233720368547758.07.",
+            text: "amount-range",
             pointer: "/amount",
             data: { minimum: "-92233720368547758.08", maximum: "92233720368547758.07", value: amount },
           },
@@ -97,7 +97,7 @@ describe("Money", () => {
           expect(issuesOf({ amount, currency: "SEK" })).toEqual([
             {
               code: "out-of-range",
-              detail: "The field /amount is outside the range of an amount, -92233720368547758.08 to 92233720368547758.07.",
+              text: "amount-range",
               pointer: "/amount",
               data: { minimum: "-92233720368547758.08", maximum: "92233720368547758.07", value: amount },
             },
@@ -122,7 +122,7 @@ describe("Money", () => {
     expect(issuesOf({ amount: 1234.5, currency: "SEK" })).toEqual([
       {
         code: "invalid-type",
-        detail: "The field /amount must be a string.",
+        text: "type",
         pointer: "/amount",
         data: { expected: "string", value: 1234.5 },
       },
@@ -133,7 +133,7 @@ describe("Money", () => {
     expect(issuesOf(1234.5)).toEqual([
       {
         code: "invalid-type",
-        detail: "The input must be an object.",
+        text: "type",
         pointer: "",
         data: { expected: "object", value: 1234.5 },
       },
@@ -144,13 +144,13 @@ describe("Money", () => {
     expect(issuesOf({ amount: "1.00", rate: "1" })).toEqual([
       {
         code: "missing-field",
-        detail: "The field /currency is missing.",
+        text: "missing",
         pointer: "/currency",
         data: { expected: "string" },
       },
       {
         code: "unknown-field",
-        detail: "The field /rate is not part of this operation.",
+        text: "unknown-field",
         pointer: "/rate",
         data: {},
       },

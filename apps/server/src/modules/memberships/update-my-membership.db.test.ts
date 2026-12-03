@@ -146,7 +146,7 @@ describe("updateMyMembership", () => {
       type: "about:blank",
       title: "Unprocessable Content",
       status: 422,
-      detail: "The person is no active member of the company that companyId names, or it does not exist.",
+      detail: "Personen är ingen aktiv användare i företaget som companyId anger, eller så finns det inte.",
       code: "company-not-available",
       pointer: "/companyId",
     });
@@ -239,7 +239,7 @@ describe("updateMyMembership", () => {
       const field = Object.keys(body)[0] ?? "";
       const problem = await jsonOf<ProblemBody>(await change(beta.id, body), 400);
       expect(problem.errors?.map((error) => [error.code, error.pointer, error.detail])).toEqual([
-        ["invalid-value", `/${field}`, `The field /${field} holds a lone surrogate, which is not a character.`],
+        ["invalid-value", `/${field}`, `Fältet /${field} innehåller ett ensamt surrogat, som inte är något tecken.`],
       ]);
     }
     for (const body of [{ workPhone: "070-174 06 07\u0000" }, { workEmail: "a\u0000@example.com" }]) {
@@ -247,8 +247,8 @@ describe("updateMyMembership", () => {
       const problem = await jsonOf<ProblemBody>(await change(beta.id, body), 400);
       expect(problem.errors?.map((error) => [error.code, error.pointer, error.detail])).toEqual([
         // A control character is not in an address's form either.
-        ...(field === "workEmail" ? [["bad-format", "/workEmail", "The field /workEmail does not have the format email."]] : []),
-        ["invalid-value", `/${field}`, `The field /${field} holds the character U+0000, which no text may hold.`],
+        ...(field === "workEmail" ? [["bad-format", "/workEmail", "Fältet /workEmail har inte formatet email."]] : []),
+        ["invalid-value", `/${field}`, `Fältet /${field} innehåller tecknet U+0000, som ingen text får innehålla.`],
       ]);
     }
     expect(await contactsOf(beta.id)).toEqual([{ work_email: "alva.berg@example.com", work_phone: "070-174 06 07" }]);

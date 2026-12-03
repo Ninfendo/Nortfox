@@ -73,7 +73,7 @@ const LINK_INVALID = {
   type: "about:blank",
   title: "Unprocessable Content",
   status: 422,
-  detail: "The setup link does not work: it is unknown, used, stopped by a newer link, or past its end.",
+  detail: "Installationslänken fungerar inte: den är okänd, använd, ersatt av en nyare länk eller har gått ut.",
   code: "setup-link-invalid",
 };
 
@@ -189,9 +189,9 @@ describe("completeSetup's password", () => {
         type: "about:blank",
         title: "Bad Request",
         status: 400,
-        detail: "The request does not fit the operation. Each field problem names its field.",
+        detail: "Begäran passar inte åtgärden. Varje fältfel anger sitt fält.",
         code: "invalid-request",
-        errors: [{ code: "too-short", detail: "The field /password must be at least 12 characters long.", pointer: "/password", data: { minimum: 12 } }],
+        errors: [{ code: "too-short", detail: "Fältet /password måste vara minst 12 tecken långt.", pointer: "/password", data: { minimum: 12 } }],
       });
     }
     // The refusals left the link as it was.
@@ -204,7 +204,7 @@ describe("completeSetup's password", () => {
     const token = await setupToken(install);
     const tooLong = await complete(install, token, { password: "å".repeat(1025) });
     expect((await problemIn(tooLong)).errors).toEqual([
-      { code: "too-long", detail: "The field /password must be at most 1024 characters long.", pointer: "/password", data: { maximum: 1024 } },
+      { code: "too-long", detail: "Fältet /password får vara högst 1024 tecken långt.", pointer: "/password", data: { maximum: 1024 } },
     ]);
     const badFields = await complete(install, token, { name: "", email: "inte en adress" });
     expect((await problemIn(badFields)).errors?.map((error) => [error.code, error.pointer])).toEqual([
@@ -214,8 +214,8 @@ describe("completeSetup's password", () => {
     // A bad name and a password of 11 characters: both problems in one answer.
     const both = await complete(install, token, { name: "", password: "elva-tecken" });
     expect((await problemIn(both)).errors).toEqual([
-      { code: "too-short", detail: "The field /name must be at least 1 character long.", pointer: "/name", data: { minimum: 1 } },
-      { code: "too-short", detail: "The field /password must be at least 12 characters long.", pointer: "/password", data: { minimum: 12 } },
+      { code: "too-short", detail: "Fältet /name måste vara minst 1 tecken långt.", pointer: "/name", data: { minimum: 1 } },
+      { code: "too-short", detail: "Fältet /password måste vara minst 12 tecken långt.", pointer: "/password", data: { minimum: 12 } },
     ]);
     expect(await identitiesOf(install.owner)).toEqual([]);
   });
@@ -226,16 +226,16 @@ describe("completeSetup's password", () => {
     const nul = await complete(install, token, { name: "Alva\u0000Berg", email: "alva\u0000berg@example.com" });
     expect(nul.status).toBe(400);
     expect((await problemIn(nul)).errors?.map((error) => [error.code, error.pointer, error.detail])).toEqual([
-      ["invalid-value", "/name", "The field /name holds the character U+0000, which no text may hold."],
+      ["invalid-value", "/name", "Fältet /name innehåller tecknet U+0000, som ingen text får innehålla."],
       // A control character is not in an address's form either.
-      ["bad-format", "/email", "The field /email does not have the format email."],
-      ["invalid-value", "/email", "The field /email holds the character U+0000, which no text may hold."],
+      ["bad-format", "/email", "Fältet /email har inte formatet email."],
+      ["invalid-value", "/email", "Fältet /email innehåller tecknet U+0000, som ingen text får innehålla."],
     ]);
     // JSON carries a lone surrogate as an escape.
     const lone = await complete(install, token, { password: "första-lösenordet-\uD800" });
     expect(lone.status).toBe(400);
     expect((await problemIn(lone)).errors?.map((error) => [error.code, error.pointer, error.detail])).toEqual([
-      ["invalid-value", "/password", "The field /password holds a lone surrogate, which is not a character."],
+      ["invalid-value", "/password", "Fältet /password innehåller ett ensamt surrogat, som inte är något tecken."],
     ]);
     expect(install.server.reports).toEqual([]);
     expect(await identitiesOf(install.owner)).toEqual([]);

@@ -67,7 +67,7 @@ const ORDER_FAILED: ProblemBody = {
   type: "about:blank",
   title: "Unprocessable Content",
   status: 422,
-  detail: "The sign-in failed: the BankID order is unknown, used, past its end, or started in another browser.",
+  detail: "Inloggningen misslyckades: BankID-ordern är okänd, använd, har gått ut eller startades i en annan webbläsare.",
   code: "sign-in-failed",
 };
 
@@ -76,7 +76,7 @@ const STEP_FAILED: ProblemBody = {
   type: "about:blank",
   title: "Unprocessable Content",
   status: 422,
-  detail: "The sign-in failed: the password is wrong, or the BankID order waits for no password: it is unknown, used, past its end, or started in another browser.",
+  detail: "Inloggningen misslyckades: lösenordet är fel, eller så väntar BankID-ordern inte på något lösenord: den är okänd, använd, har gått ut eller startades i en annan webbläsare.",
   code: "sign-in-failed",
 };
 
@@ -84,7 +84,7 @@ const UNKNOWN_PERSON: ProblemBody = {
   type: "about:blank",
   title: "Unprocessable Content",
   status: 422,
-  detail: "No NortFox ID has the personnummer that signed in the BankID app. Add your personnummer to your NortFox ID first, signed in another way.",
+  detail: "Inget NortFox ID har personnumret som loggade in i BankID-appen. Lägg först till ditt personnummer i ditt NortFox ID, inloggad på ett annat sätt.",
   code: "bankid-unknown-person",
 };
 
@@ -92,7 +92,7 @@ const NOT_CONFIGURED: ProblemBody = {
   type: "about:blank",
   title: "Unprocessable Content",
   status: 422,
-  detail: "This install has no BankID provider set up, so BankID does not work here.",
+  detail: "Den här installationen har ingen BankID-leverantör, så BankID fungerar inte här.",
   code: "bankid-not-configured",
 };
 

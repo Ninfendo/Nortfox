@@ -5,12 +5,15 @@ import { z } from "zod";
 import { OIDC_LOGIN_REFUSALS } from "./operations/auth.ts";
 import {
   FIELD_PROBLEM_CODES,
+  FIELD_TEXTS,
   FieldProblem,
   PROBLEM_CODES,
   Problem,
+  fieldIssue,
   fieldIssues,
   jsonPointer,
   type FieldIssue,
+  type FieldText,
 } from "./problem.ts";
 
 /** The field issues a schema finds in an input, parsed as the runner parses. */
@@ -93,26 +96,26 @@ describe("fieldIssues", () => {
   it("names a field that is missing, with the type it takes", () => {
     expect(onlyIssue(z.strictObject({ name: z.string() }), {})).toEqual({
       code: "missing-field",
-      detail: "The field /name is missing.",
+      text: "missing",
       pointer: "/name",
       data: { expected: "string" },
     });
   });
 
   it.each([
-    [z.string(), 5, "string", "a string"],
-    [z.number(), "5", "number", "a number"],
-    [z.int(), 1.5, "integer", "an integer"],
-    [z.boolean(), "yes", "boolean", "a boolean"],
-    [z.strictObject({}), "x", "object", "an object"],
-    [z.record(z.string(), z.string()), 1, "object", "an object"],
-    [z.array(z.string()), "x", "array", "an array"],
-    [z.tuple([z.string()]), "x", "array", "an array"],
-    [z.null(), false, "null", "null"],
-  ] as const)("gives invalid-type with the JSON type the field takes: %#", (schema, value, expected, phrase) => {
+    [z.string(), 5, "string"],
+    [z.number(), "5", "number"],
+    [z.int(), 1.5, "integer"],
+    [z.boolean(), "yes", "boolean"],
+    [z.strictObject({}), "x", "object"],
+    [z.record(z.string(), z.string()), 1, "object"],
+    [z.array(z.string()), "x", "array"],
+    [z.tuple([z.string()]), "x", "array"],
+    [z.null(), false, "null"],
+  ] as const)("gives invalid-type with the JSON type the field takes: %#", (schema, value, expected) => {
     expect(onlyIssue(z.strictObject({ x: schema }), { x: value })).toEqual({
       code: "invalid-type",
-      detail: `The field /x must be ${phrase}.`,
+      text: "type",
       pointer: "/x",
       data: { expected, value },
     });
@@ -121,7 +124,7 @@ describe("fieldIssues", () => {
   it("leaves out the expected type when it is not a JSON type", () => {
     expect(onlyIssue(z.strictObject({ x: z.date() }), { x: "2026-11-03" })).toEqual({
       code: "invalid-type",
-      detail: "The field /x has the wrong type.",
+      text: "wrong-type",
       pointer: "/x",
       data: { value: "2026-11-03" },
     });
@@ -130,7 +133,7 @@ describe("fieldIssues", () => {
   it("points to the root for an input that is not an object", () => {
     expect(onlyIssue(z.strictObject({}), [1])).toEqual({
       code: "invalid-type",
-      detail: "The input must be an object.",
+      text: "type",
       pointer: "",
       data: { expected: "object" },
     });
@@ -139,34 +142,29 @@ describe("fieldIssues", () => {
   it("names each unknown field at its own pointer, nested too", () => {
     const schema = z.strictObject({ amount: z.strictObject({ amount: z.string() }) });
     expect(issuesOf(schema, { amount: { amount: "1", "a/b": 1 }, zz: true, "m~n": null })).toEqual([
-      {
-        code: "unknown-field",
-        detail: "The field /amount/a~1b is not part of this operation.",
-        pointer: "/amount/a~1b",
-        data: {},
-      },
-      { code: "unknown-field", detail: "The field /zz is not part of this operation.", pointer: "/zz", data: {} },
-      { code: "unknown-field", detail: "The field /m~0n is not part of this operation.", pointer: "/m~0n", data: {} },
+      { code: "unknown-field", text: "unknown-field", pointer: "/amount/a~1b", data: {} },
+      { code: "unknown-field", text: "unknown-field", pointer: "/zz", data: {} },
+      { code: "unknown-field", text: "unknown-field", pointer: "/m~0n", data: {} },
     ]);
   });
 
   it.each([
-    [z.string().min(1), "", "too-short", "The field /x must be at least 1 character long.", { minimum: 1 }],
-    [z.string().min(3), "ab", "too-short", "The field /x must be at least 3 characters long.", { minimum: 3 }],
-    [z.string().max(1), "ab", "too-long", "The field /x must be at most 1 character long.", { maximum: 1 }],
-    [z.string().max(200), "a".repeat(201), "too-long", "The field /x must be at most 200 characters long.", { maximum: 200 }],
-    [z.array(z.string()).min(1), [], "too-short", "The field /x must hold at least 1 item.", { minimum: 1 }],
-    [z.array(z.string()).max(2), ["a", "b", "c"], "too-long", "The field /x must hold at most 2 items.", { maximum: 2 }],
-    [z.number().min(1), 0, "out-of-range", "The field /x must be at least 1.", { minimum: 1 }],
-    [z.number().max(500), 501, "out-of-range", "The field /x must be at most 500.", { maximum: 500 }],
-    [z.number().gt(0), 0, "out-of-range", "The field /x must be more than 0.", { exclusiveMinimum: 0 }],
-    [z.number().lt(10), 10, "out-of-range", "The field /x must be less than 10.", { exclusiveMaximum: 10 }],
-  ] as const)("gives a bound and its limit: %#", (schema, value, code, detail, data) => {
+    [z.string().min(1), "", "too-short", "too-short-characters", { minimum: 1 }],
+    [z.string().min(3), "ab", "too-short", "too-short-characters", { minimum: 3 }],
+    [z.string().max(1), "ab", "too-long", "too-long-characters", { maximum: 1 }],
+    [z.string().max(200), "a".repeat(201), "too-long", "too-long-characters", { maximum: 200 }],
+    [z.array(z.string()).min(1), [], "too-short", "too-few-items", { minimum: 1 }],
+    [z.array(z.string()).max(2), ["a", "b", "c"], "too-long", "too-many-items", { maximum: 2 }],
+    [z.number().min(1), 0, "out-of-range", "at-least", { minimum: 1 }],
+    [z.number().max(500), 501, "out-of-range", "at-most", { maximum: 500 }],
+    [z.number().gt(0), 0, "out-of-range", "more-than", { exclusiveMinimum: 0 }],
+    [z.number().lt(10), 10, "out-of-range", "less-than", { exclusiveMaximum: 10 }],
+  ] as const)("gives a bound and its limit: %#", (schema, value, code, text, data) => {
     const input = { x: value };
     const issue = onlyIssue(z.strictObject({ x: schema }), input);
     expect(issue).toEqual({
       code,
-      detail,
+      text,
       pointer: "/x",
       data: typeof value === "object" ? data : { ...data, value },
     });
@@ -180,13 +178,13 @@ describe("fieldIssues", () => {
   it("gives invalid-value with the allowed values", () => {
     expect(onlyIssue(z.strictObject({ k: z.enum(["a", "b"]) }), { k: "c" })).toEqual({
       code: "invalid-value",
-      detail: 'The field /k must be one of: "a", "b".',
+      text: "one-of",
       pointer: "/k",
       data: { allowed: ["a", "b"], value: "c" },
     });
     expect(onlyIssue(z.strictObject({ k: z.literal(7) }), { k: 8 })).toEqual({
       code: "invalid-value",
-      detail: "The field /k must be one of: 7.",
+      text: "one-of",
       pointer: "/k",
       data: { allowed: [7], value: 8 },
     });
@@ -199,7 +197,7 @@ describe("fieldIssues", () => {
   it("gives bad-format with the format", () => {
     expect(onlyIssue(z.strictObject({ id: z.uuid() }), { id: "x" })).toEqual({
       code: "bad-format",
-      detail: "The field /id does not have the format uuid.",
+      text: "format",
       pointer: "/id",
       data: { format: "uuid", value: "x" },
     });
@@ -209,68 +207,75 @@ describe("fieldIssues", () => {
   it("gives invalid-value for a number that is not a multiple, a union no branch takes, and a bad key or element", () => {
     expect(onlyIssue(z.number().multipleOf(5), 7)).toEqual({
       code: "invalid-value",
-      detail: "The input must be a multiple of 5.",
+      text: "multiple-of",
       pointer: "",
       data: { multipleOf: 5, value: 7 },
     });
     expect(onlyIssue(z.bigint().multipleOf(5n), 7n).data).toEqual({ multipleOf: "5", value: "7" });
     expect(onlyIssue(z.strictObject({ u: z.union([z.string(), z.number()]) }), { u: true })).toEqual({
       code: "invalid-value",
-      detail: "The field /u fits none of the forms it may take.",
+      text: "no-form",
       pointer: "/u",
       data: { value: true },
     });
     // A field of several forms that is not there is missing, as a field of one form is: a verification of the password or a BankID order.
     expect(onlyIssue(z.strictObject({ u: z.union([z.strictObject({ a: z.string() }), z.strictObject({ b: z.string() })]) }), {})).toEqual({
       code: "missing-field",
-      detail: "The field /u is missing.",
+      text: "missing",
       pointer: "/u",
       data: {},
     });
     expect(onlyIssue(z.record(z.string().max(1), z.string()), { bb: "x" })).toEqual({
       code: "invalid-value",
-      detail: "The field /bb is not a name this object allows.",
+      text: "key-not-allowed",
       pointer: "/bb",
       data: { value: "bb" },
     });
     expect(onlyIssue(z.map(z.strictObject({}), z.number()), new Map([[{}, "x"]]))).toEqual({
       code: "invalid-value",
-      detail: "The input holds a value that is not allowed.",
+      text: "element-not-allowed",
       pointer: "",
       data: {},
     });
   });
 
-  it("gives a check's own code, detail and data", () => {
+  it("gives a check's own text, with the code that its text has, and its data", () => {
     const schema = z.strictObject({
       amount: z.string().superRefine((value, context) => {
         context.addIssue({
           code: "custom",
-          message: "is not positive.",
           input: value,
-          params: { code: "amount-not-positive", data: { minimum: "0.01" } },
+          params: { text: "amount-range", data: { minimum: "-1.00", maximum: "1.00" } },
         });
       }),
     });
-    expect(onlyIssue(schema, { amount: "0.00" })).toEqual({
-      code: "amount-not-positive",
-      detail: "The field /amount is not positive.",
+    expect(onlyIssue(schema, { amount: "2.00" })).toEqual({
+      code: "out-of-range",
+      text: "amount-range",
       pointer: "/amount",
-      data: { minimum: "0.01", value: "0.00" },
+      data: { minimum: "-1.00", maximum: "1.00", value: "2.00" },
     });
   });
 
-  it("gives invalid-value for a check without a code of its own", () => {
+  it("gives invalid-value and not-valid for a check without a text of FIELD_TEXTS", () => {
     expect(onlyIssue(z.strictObject({ x: z.string().refine(() => false) }), { x: "a" })).toEqual({
       code: "invalid-value",
-      detail: "The field /x is not valid.",
+      text: "not-valid",
       pointer: "/x",
       data: { value: "a" },
     });
-    const withoutData = z.string().superRefine((_value, context) => {
-      context.addIssue({ code: "custom", message: "is odd.", params: { code: "odd", data: "not an object" } });
+    const unknownText = z.string().superRefine((_value, context) => {
+      context.addIssue({ code: "custom", params: { text: "odd", data: { minimum: 1 } } });
     });
-    expect(onlyIssue(withoutData, "a")).toEqual({ code: "odd", detail: "The input is odd.", pointer: "", data: { value: "a" } });
+    expect(onlyIssue(unknownText, "a")).toEqual({ code: "invalid-value", text: "not-valid", pointer: "", data: { value: "a" } });
+    const inherited = z.string().superRefine((_value, context) => {
+      context.addIssue({ code: "custom", params: { text: "toString" } });
+    });
+    expect(onlyIssue(inherited, "a").text).toBe("not-valid");
+    const withoutData = z.string().superRefine((_value, context) => {
+      context.addIssue({ code: "custom", params: { text: "nul", data: "not an object" } });
+    });
+    expect(onlyIssue(withoutData, "a")).toEqual({ code: "invalid-value", text: "nul", pointer: "", data: { value: "a" } });
   });
 
   it("keeps the received value only when it is a JSON scalar", () => {
@@ -281,7 +286,7 @@ describe("fieldIssues", () => {
     expect(onlyIssue(z.string(), Symbol("s")).data).toEqual({ expected: "string" });
   });
 
-  it("writes texts that name no surface, so REST and MCP give the same problem", () => {
+  it("names each problem by a text of FIELD_TEXTS with its code and no surface, so REST and MCP give the same problem", () => {
     const schema = z.strictObject({
       a: z.string().min(2),
       b: z.int(),
@@ -299,8 +304,8 @@ describe("fieldIssues", () => {
       "unknown-field",
     ]);
     for (const issue of found) {
-      expect(issue.detail).toMatch(/^The (field \/[a-z]+|input) /);
-      expect(issue.detail).not.toMatch(/query|header|body|parameter|argument|tool|rest\b|mcp|http/i);
+      expect(issue.code).toBe(FIELD_TEXTS[issue.text].code);
+      expect(issue).not.toHaveProperty("detail");
     }
   });
 });
@@ -490,5 +495,70 @@ describe("Problem and FieldProblem", () => {
     const withoutCode = Object.fromEntries(Object.entries(forbidden).filter(([key]) => key !== "code"));
     expect(Problem.safeParse(withoutCode).success).toBe(false);
     expect(FieldProblem.safeParse({ code: "x", detail: "y", pointer: "/z", value: 1 }).success).toBe(false);
+  });
+});
+
+describe("the field problems' texts", () => {
+  it("give each text a code that a field problem can have", () => {
+    for (const [text, { code, facts }] of Object.entries(FIELD_TEXTS)) {
+      expect(FIELD_PROBLEM_CODES, text).toContain(code);
+      expect(text).toMatch(/^[a-z]+(-[a-z]+)*$/);
+      for (const fact of facts) {
+        expect(fact).toMatch(/^[a-z][A-Za-z]*$/);
+      }
+    }
+  });
+
+  it("have a text for every code a field problem can have", () => {
+    const covered = new Set(Object.values(FIELD_TEXTS).map((entry) => entry.code));
+    expect(FIELD_PROBLEM_CODES.filter((code) => !covered.has(code))).toEqual([]);
+  });
+
+  it("make a field problem from its text: the code follows from the text", () => {
+    expect(fieldIssue("cursor", "/cursor")).toEqual({ code: "cursor-invalid", text: "cursor", pointer: "/cursor", data: {} });
+    expect(fieldIssue("too-long-characters", "/state", { maximum: 4096 })).toEqual({
+      code: "too-long",
+      text: "too-long-characters",
+      pointer: "/state",
+      data: { maximum: 4096 },
+    });
+  });
+
+  it("are given with every fact that a text names, by every check of the contract's own", () => {
+    const schema = z.strictObject({
+      name: z.string().min(1).max(3),
+      list: z.array(z.string()).min(1).max(1),
+      count: z.number().min(1).max(2),
+      above: z.number().gt(0),
+      below: z.number().lt(0),
+      kind: z.enum(["a"]),
+      id: z.uuid(),
+      step: z.number().multipleOf(2),
+      type: z.string(),
+    });
+    const found = issuesOf(schema, { name: "abcd", list: [], count: 3, above: 0, below: 0, kind: "b", id: "x", step: 3, type: 1 });
+    expect(found.map((issue) => issue.text)).toEqual(["too-long-characters", "too-few-items", "at-most", "more-than", "less-than", "one-of", "format", "multiple-of", "type"]);
+    for (const issue of found) {
+      for (const fact of FIELD_TEXTS[issue.text].facts) {
+        expect(issue.data, `${issue.text} ${fact}`).toHaveProperty([fact]);
+      }
+    }
+  });
+
+  it("type the text of a field problem", () => {
+    const text: FieldText = "missing";
+    expect(FIELD_TEXTS[text].code).toBe("missing-field");
+  });
+});
+
+describe("the error id", () => {
+  const failed = { type: "about:blank", title: "Internal Server Error", status: 500, detail: "x", code: "internal-error" };
+
+  it("is optional, and only a uuid", () => {
+    expect(Problem.parse(failed)).toEqual(failed);
+    const withId = { ...failed, errorId: "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b" };
+    expect(Problem.parse(withId)).toEqual(withId);
+    expect(Problem.safeParse({ ...failed, errorId: "not-a-uuid" }).success).toBe(false);
+    expect(Problem.safeParse({ ...failed, errorId: 12 }).success).toBe(false);
   });
 });

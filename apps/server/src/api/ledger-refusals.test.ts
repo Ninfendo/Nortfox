@@ -9,6 +9,7 @@
 // other.
 
 import { PROBLEM_CODES } from "@nortfox/contract";
+import { message } from "@nortfox/i18n";
 import { describe, expect, it } from "vitest";
 import { REFUSALS, codeOf, type RefusalReason } from "../db/refusals.ts";
 import { LEDGER_REFUSALS, UNIQUE_REFUSALS, ledgerRule } from "./ledger-refusals.ts";
@@ -52,11 +53,11 @@ describe("the ledger's refusals", () => {
     expect(RULES.map(codeOf)).toEqual([...Array.from({ length: 25 }, (_unused, index) => `NF${String(index + 1).padStart(3, "0")}`), "NF056", "NF057"]);
   });
 
-  it.each(RULES)("answer %s with its code in kebab-case, which PROBLEM_CODES lists at 422, and a sentence", (reason) => {
+  it.each(RULES)("answer %s with its code in kebab-case, which PROBLEM_CODES lists at 422, and the code's text", (reason) => {
     const rule = ledgerRule(refusal(reason));
     const code = reason.replaceAll("_", "-");
     expect(rule?.code).toBe(code);
-    expect(rule?.detail).toMatch(/^[A-Z].*\.$/);
+    expect(rule?.detail).toEqual({ key: `problem.${code}` });
     expect(rule?.data).toEqual({});
     expect(Object.keys(rule ?? {}).sort()).toEqual(["code", "data", "detail"]);
     expect(PROBLEM_CODES[code as keyof typeof PROBLEM_CODES]).toBe(422);
@@ -130,7 +131,7 @@ describe("the ledger's refusals", () => {
       ),
     ).toEqual({
       code: "period-locked-manual",
-      detail: "The date is in a locked period.",
+      detail: message("problem.period-locked-manual"),
       data: {
         endDate: "2090-06-30",
         source: "integration",
@@ -154,7 +155,7 @@ describe("the ledger's refusals", () => {
   it("give the amounts of unbalanced as Money, from the database's strings of öre", () => {
     expect(ledgerRule(refusal("unbalanced", { debit: "12550", credit: "-5" }))).toEqual({
       code: "unbalanced",
-      detail: "The voucher's debit and credit differ.",
+      detail: message("problem.unbalanced"),
       data: { debit: { amount: "125.50", currency: "SEK" }, credit: { amount: "-0.05", currency: "SEK" } },
     });
     expect(ledgerRule(refusal("unbalanced", { debit: "92233720368547758070", credit: "0" }))?.data).toEqual({
@@ -176,26 +177,26 @@ describe("the ledger's refusals", () => {
     it("is email-taken on the identities' e-mail index, with the pointer when the operation has the field", () => {
       expect(ledgerRule(duplicate("identities_email_key"), ["token", "name", "email", "password"])).toEqual({
         code: "email-taken",
-        detail: "Another identity has this e-mail address, in any letter case.",
+        detail: message("problem.email-taken"),
         pointer: "/email",
       });
       expect(ledgerRule(duplicate("identities_email_key"), ["token", "newIdentity"])).toEqual({
         code: "email-taken",
-        detail: "Another identity has this e-mail address, in any letter case.",
+        detail: message("problem.email-taken"),
       });
-      expect(ledgerRule(duplicate("identities_email_key"))).toEqual({ code: "email-taken", detail: "Another identity has this e-mail address, in any letter case." });
+      expect(ledgerRule(duplicate("identities_email_key"))).toEqual({ code: "email-taken", detail: message("problem.email-taken") });
     });
 
     it("is personal-identity-number-taken on the personnummer's key", () => {
       expect(ledgerRule(duplicate("identities_personal_identity_number_key"), ["personalIdentityNumber", "password"])).toEqual({
         code: "personal-identity-number-taken",
-        detail: "Another identity has this personnummer.",
+        detail: message("problem.personal-identity-number-taken"),
         pointer: "/personalIdentityNumber",
       });
     });
 
     it("is already-member on a person's one live membership in a company, which no field names", () => {
-      expect(ledgerRule(duplicate("memberships_one_live"), ["token"])).toEqual({ code: "already-member", detail: "The person is a member of the company already." });
+      expect(ledgerRule(duplicate("memberships_one_live"), ["token"])).toEqual({ code: "already-member", detail: message("problem.already-member") });
     });
 
     it("gives each code at 422, and never the database's detail", () => {

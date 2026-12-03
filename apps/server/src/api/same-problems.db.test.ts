@@ -31,15 +31,15 @@ const INVALID = {
   type: "about:blank",
   title: "Bad Request",
   status: 400,
-  detail: "The request does not fit the operation. Each field problem names its field.",
+  detail: "Begäran passar inte åtgärden. Varje fältfel anger sitt fält.",
   code: "invalid-request",
 };
 
-const UNKNOWN_FIELD = { code: "unknown-field", detail: "The field /note is not part of this operation.", pointer: "/note" };
-const WRONG_TYPE = { code: "invalid-type", detail: "The field /description must be a string.", pointer: "/description", data: { expected: "string" } };
+const UNKNOWN_FIELD = { code: "unknown-field", detail: "Fältet /note hör inte till den här åtgärden.", pointer: "/note" };
+const WRONG_TYPE = { code: "invalid-type", detail: "Fältet /description måste vara en sträng.", pointer: "/description", data: { expected: "string" } };
 const MISSING_KEY = {
   code: "idempotency-key-missing",
-  detail: "The field /idempotencyKey is missing. A write takes an idempotency key.",
+  detail: "Fältet /idempotencyKey saknas. En skrivning tar en idempotensnyckel.",
   pointer: "/idempotencyKey",
   data: { expected: "string" },
 };
@@ -100,7 +100,7 @@ describe("the same problem details by REST and by MCP", () => {
     const { rest, mcp } = await bothWays({ description: "Kontorsmaterial", amount: { amount: 125, currency: "SEK" } }, randomUUID());
     expect(rest).toEqual({
       ...INVALID,
-      errors: [{ code: "invalid-type", detail: "The field /amount/amount must be a string.", pointer: "/amount/amount", data: { expected: "string" } }],
+      errors: [{ code: "invalid-type", detail: "Fältet /amount/amount måste vara en sträng.", pointer: "/amount/amount", data: { expected: "string" } }],
     });
     expect(mcp).toEqual(rest);
   });
@@ -111,7 +111,7 @@ describe("the same problem details by REST and by MCP", () => {
       type: "about:blank",
       title: "Unprocessable Content",
       status: 422,
-      detail: "The field /amount must be more than zero.",
+      detail: "/amount måste vara mer än 0.00.",
       code: "amount-not-positive",
       pointer: "/amount",
       data: { amount: { amount: "0.00", currency: "SEK" } },

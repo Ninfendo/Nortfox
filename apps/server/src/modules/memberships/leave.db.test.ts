@@ -217,7 +217,7 @@ describe("leaving a company", () => {
       type: "about:blank",
       title: "Unprocessable Content",
       status: 422,
-      detail: "A company needs at least one active system administrator.",
+      detail: "Ett företag behöver minst en aktiv systemadministratör.",
       code: "last-system-administrator",
       data: { companyId: alone.id },
     });

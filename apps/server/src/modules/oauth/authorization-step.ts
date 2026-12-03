@@ -61,6 +61,7 @@ import { activeMemberships } from "../memberships/resolve.ts";
 import { BANKID_SESSION_NOT_ALLOWED, fromBankIdLogin } from "../auth/sign-in.ts";
 import { readMe } from "../users/identity.ts";
 import { LIFETIMES, withParams } from "./protocol.ts";
+import { message } from "@nortfox/i18n";
 
 /** A live request, as access.oauth_request_by_token and access.use_oauth_request give it. */
 interface RequestRow {
@@ -76,7 +77,7 @@ interface RequestRow {
 /** The step's one refusal of a request that does not work, whatever the reason. */
 const REQUEST_INVALID: RuleRefusal = {
   code: "authorization-request-invalid",
-  detail: "The authorization request does not work: it is unknown, approved or denied already, past its 10 minutes, or started in another browser.",
+  detail: message("problem.authorization-request-invalid"),
 };
 
 /**
@@ -140,7 +141,7 @@ export const approveAuthorizationRequestHandler = handlePerson(approveAuthorizat
     const pointer = jsonPointer(["scopes", body.scopes.indexOf(notAsked)]);
     return refused({
       code: "scope-not-requested",
-      detail: `The client did not ask for the scope that ${pointer} names: approve only scopes that the request asks for.`,
+      detail: message("problem.scope-not-requested", { pointer }),
       pointer,
       data: { scope: notAsked },
     });

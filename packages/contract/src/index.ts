@@ -212,8 +212,8 @@ export {
 export { isPersonal, isSecret, personal, personalPointers, secret, secretPointers } from "./fields.ts";
 export { NOT_IN_A_NAME } from "./text.ts";
 export { ATEXT, ATEXT_END, EMAIL_MAX, INVITED_PATTERN, MAILBOX, MAILBOX_PATTERN, WIDE, emailAddress, foldsAsLowerCase, identityAddress, invitedAddress, localPartInAscii } from "./address.ts";
-export { FIELD_PROBLEM_CODES, FieldProblem, PROBLEM_CODES, Problem, fieldIssues, jsonPointer } from "./problem.ts";
-export type { FieldIssue, FieldProblemCode, JsonValue, ProblemCode } from "./problem.ts";
+export { FIELD_PROBLEM_CODES, FIELD_TEXTS, FieldProblem, PROBLEM_CODES, Problem, fieldIssue, fieldIssues, jsonPointer } from "./problem.ts";
+export type { FieldIssue, FieldProblemCode, FieldText, JsonValue, ProblemCode } from "./problem.ts";
 export { REGISTRY } from "./registry.ts";
 export { SCOPES } from "./scopes.ts";
 export type { Scope } from "./scopes.ts";

@@ -66,6 +66,7 @@ import { commit, rollBack, type Ending } from "../../db/database.ts";
 import { addAccountEvent, servedRequest, signInApplication, signInDetails } from "./account-events.ts";
 import { redirectUriOf } from "./oidc.ts";
 import { openSession } from "./sign-in.ts";
+import { message } from "@nortfox/i18n";
 
 /** A request to a provider works this long: as long as the login cookie (auth/cookies.ts). */
 export const OIDC_REQUEST_MS = 10 * 60 * 1000;
@@ -73,7 +74,7 @@ export const OIDC_REQUEST_MS = 10 * 60 * 1000;
 /** The refusal of every OIDC link operation for a provider that the install does not set up; a sign-in sends its code to the login page. */
 export const OIDC_NOT_CONFIGURED: RuleRefusal = {
   code: "oidc-not-configured",
-  detail: "This install has no OIDC provider of that id set up, so a sign-in or a link with it does not work here.",
+  detail: message("problem.oidc-not-configured"),
 };
 
 /** The web app's login page, which shows a refused sign-in by its code. */

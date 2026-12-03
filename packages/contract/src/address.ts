@@ -64,6 +64,7 @@
 
 import { domainToASCII, domainToUnicode } from "node:url";
 import { z } from "zod";
+import type { FieldText } from "./problem.ts";
 import { noNul, wellFormed } from "./text.ts";
 
 /** A character in the pattern: \xHH up to U+00FF, which every dialect reads, and any other as itself. */
@@ -188,8 +189,7 @@ function domainOf(address: string): string {
 /** The check of an address's length in the form the server stores, NFC: at most 254 characters. One that is longer as it is sent has the length's own problem alone. */
 function storedFits(): z.core.$ZodCheck<string> {
   return z.refine((address: string) => address.length > EMAIL_MAX || address.normalize("NFC").length <= EMAIL_MAX, {
-    message: `must be at most ${String(EMAIL_MAX)} characters long, also in NFC, the form the server stores.`,
-    params: { code: "too-long", data: { maximum: EMAIL_MAX } },
+    params: { text: "email-stored-length", data: { maximum: EMAIL_MAX } },
   });
 }
 
@@ -212,10 +212,10 @@ export function foldsAsLowerCase(address: string): boolean {
   return Array.from(address.normalize("NFC")).every((character) => !CHANGES_WHEN_CASEFOLDED.test(character.toLowerCase()));
 }
 
-/** A rule of an address's form beyond MAILBOX: whether an address keeps it, and what its problem says when it does not. */
+/** A rule of an address's form beyond MAILBOX: whether an address keeps it, and the text of its problem when it does not. */
 interface FormRule {
   readonly holds: (address: string) => boolean;
-  readonly message: string;
+  readonly text: FieldText;
 }
 
 /** The address in NFC, the form the server stores, is one mailbox still, with a local part of at most 64 characters. */
@@ -224,27 +224,25 @@ const STORED_AS_MAILBOX: FormRule = {
     const stored = address.normalize("NFC");
     return MAILBOX.test(stored) && Array.from(stored.slice(0, stored.lastIndexOf("@"))).length <= LOCAL_PART_MAX;
   },
-  message: `does not have the format email: its local part holds at most ${String(LOCAL_PART_MAX)} characters, and it is one mailbox, also in NFC, the form the server stores.`,
+  text: "email-mailbox",
 };
 
 /** The domain is written as it is mailed (writtenAsMailed). */
 const MAILED_AS_WRITTEN: FormRule = {
   holds: (address) => writtenAsMailed(domainOf(address)),
-  message: "does not have the format email: a mail would reach its domain under another name, so its domain must be written as it is mailed, in Unicode or in ASCII, and not end in a number.",
+  text: "email-domain",
 };
 
 /** The local part is in ASCII (INVITED_PATTERN): the owner's rule of 2026-11-09 for an address that NortFox sends mail to. */
 const LOCAL_PART_IN_ASCII: FormRule = {
   holds: localPartInAscii,
-  message:
-    "does not have the format email: NortFox sends mail to it, so its local part, before the @, is in ASCII, which a mail server takes also without SMTPUTF8. Its domain may be in Unicode.",
+  text: "email-local-ascii",
 };
 
 /** Every character folds as its lower case does (foldsAsLowerCase): the owner's rule of 2026-11-09 for an address that can become an identity's. */
 const FOLDS_AS_LOWER_CASE: FormRule = {
   holds: foldsAsLowerCase,
-  message:
-    "does not have the format email: it holds a character whose case fold is not its lower case, such as ß, ς, ſ, µ or a ligature, so NortFox would take it for another address, which a mail reaches as another mailbox.",
+  text: "email-case-fold",
 };
 
 /**
@@ -257,10 +255,7 @@ function formChecks(rules: readonly FormRule[]): z.core.$ZodCheck<string>[] {
   return rules.map((rule, index) =>
     z.refine(
       (address: string) => !MAILBOX.test(address) || !address.isWellFormed() || rules.slice(0, index).some((earlier) => !earlier.holds(address)) || rule.holds(address),
-      {
-        message: rule.message,
-        params: { code: "bad-format", data: { format: "email" } },
-      },
+      { params: { text: rule.text, data: { format: "email" } } },
     ),
   );
 }

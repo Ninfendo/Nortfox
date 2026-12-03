@@ -85,7 +85,7 @@ async function expectRefused(response: Response): Promise<void> {
   const problem = await problemIn(response);
   expect(problem.code).toBe("origin-not-allowed");
   expect(problem.detail).toBe(
-    "The request's Origin is not the install's own site. A browser's write with the session cookie, and a sign-in, come only from there.",
+    "Begärans Origin är inte installationens egen webbplats. En webbläsares skrivning med sessionscookien, och en inloggning, kommer bara därifrån.",
   );
 }
 

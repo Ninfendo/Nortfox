@@ -77,9 +77,7 @@ function newPersonalIdentityNumber(): z.ZodString {
     .regex(PERSONAL_IDENTITY_NUMBER)
     .check(
       z.refine(canBePersonalIdentityNumber, {
-        message:
-          "does not have the format of a personnummer: its date, or a coordination number's day less 60, is no date from 1800 to 2099, or its last digit is not the check digit.",
-        params: { code: "bad-format", data: { format: "personnummer" } },
+        params: { text: "personnummer", data: { format: "personnummer" } },
       }),
     );
 }

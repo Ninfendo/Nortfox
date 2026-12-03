@@ -224,6 +224,8 @@ const TERMS: readonly (readonly [string, readonly string[]])[] = [
       "Member.name",
     ],
   ],
+  // Slice 2d, part 1: the language of the screens and of the server's texts.
+  ["Språk / language", ["User.language"]],
   ["NortFox ID / login identity", ["User", "Me", "Me.emailChange", "Profile", "Profile.emailChange", "EmailChange", "EmailChange.email", "EmailChange.expiresAt"]],
   ["(no screen word) / verification", ["Verification", "Verification.password", "ChangeVerification"]],
   [

@@ -82,7 +82,7 @@ const SESSION_REQUIRED: ProblemBody = {
   type: "about:blank",
   title: "Forbidden",
   status: 403,
-  detail: "The operation needs a browser session, and the request came with a token. Sign in with a browser to call it.",
+  detail: "Åtgärden kräver en webbläsarsession, och begäran kom med en token. Logga in med en webbläsare för att anropa den.",
   code: "session-required",
 };
 
@@ -305,7 +305,7 @@ describe("a change of login data", () => {
         type: "about:blank",
         title: "Unprocessable Content",
         status: 422,
-        detail: "A change of login data needs a verification: the person's password, sent with the change.",
+        detail: "En ändring av inloggningsuppgifter kräver en verifiering: personens lösenord, skickat med ändringen.",
         code: "verification-required",
         pointer: "/verification",
       });
@@ -315,7 +315,7 @@ describe("a change of login data", () => {
       type: "about:blank",
       title: "Unprocessable Content",
       status: 422,
-      detail: "The verification failed: the password is wrong.",
+      detail: "Verifieringen misslyckades: lösenordet är fel.",
       code: "verification-failed",
       pointer: each.pointer,
     });
@@ -335,7 +335,7 @@ describe("a change of login data", () => {
         type: "about:blank",
         title: "Unprocessable Content",
         status: 422,
-        detail: "A change of login data needs a verification: the person's password, sent with the change.",
+        detail: "En ändring av inloggningsuppgifter kräver en verifiering: personens lösenord, skickat med ändringen.",
         code: "verification-required",
         pointer: "/verification",
       });
@@ -641,7 +641,7 @@ describe("a change of login data", () => {
       type: "about:blank",
       title: "Unprocessable Content",
       status: 422,
-      detail: "The verification failed: the BankID order is not complete for this change, or it is used, past its end or another person's.",
+      detail: "Verifieringen misslyckades: BankID-ordern är inte klar för den här ändringen, eller så är den använd, har gått ut eller hör till en annan person.",
       code: "verification-failed",
       pointer: "/verification",
     };
@@ -650,7 +650,7 @@ describe("a change of login data", () => {
       type: "about:blank",
       title: "Unprocessable Content",
       status: 422,
-      detail: "A BankID verification needs a session from a BankID login. Give the password as the verification instead.",
+      detail: "En verifiering med BankID kräver en session från en inloggning med BankID. Ange lösenordet som verifiering i stället.",
       code: "bankid-login-required",
     };
 
@@ -846,7 +846,7 @@ describe("a change of login data", () => {
       const { session } = await bankIdSigned();
       const orders = await ordersNow();
       const unknown = await jsonOf<ProblemBody>(await startVerification(server, session, "deleteMe", { confirmation: true, name: "Alva Fel" }), 400);
-      expect(unknown).toMatchObject({ code: "invalid-request", errors: [{ code: "unknown-field", pointer: "/change/name", detail: "The field /change/name is not part of this operation." }] });
+      expect(unknown).toMatchObject({ code: "invalid-request", errors: [{ code: "unknown-field", pointer: "/change/name", detail: "Fältet /change/name hör inte till den här åtgärden." }] });
       const missing = await jsonOf<ProblemBody>(await startVerification(server, session, "deleteMe", {}), 400);
       expect(missing).toMatchObject({ code: "invalid-request", errors: [{ code: "invalid-value", pointer: "/change/confirmation" }] });
       expect(await ordersNow()).toEqual(orders);
@@ -869,7 +869,7 @@ describe("a change of login data", () => {
         type: "about:blank",
         title: "Unprocessable Content",
         status: 422,
-        detail: "The verification failed: the BankID order is unknown, used, past its end, or another person's.",
+        detail: "Verifieringen misslyckades: BankID-ordern är okänd, använd, har gått ut eller hör till en annan person.",
         code: "verification-failed",
         pointer: "/orderId",
       };
@@ -901,7 +901,7 @@ describe("a change of login data", () => {
         type: "about:blank",
         title: "Unprocessable Content",
         status: 422,
-        detail: "BankID may not approve this change: a change that gives out another way to sign in needs the password.",
+        detail: "BankID får inte godkänna den här ändringen: en ändring som ger ut ett annat sätt att logga in kräver lösenordet.",
         code: "password-verification-required",
         pointer,
       });

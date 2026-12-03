@@ -10,6 +10,7 @@
 // before it commits; a refusal of the ledger is a rule's refusal or a fault.
 
 import { CHALLENGES, NoBody, defineListOperation, defineOperation, getCompany, getHealth, personal, secret, type FieldIssue } from "@nortfox/contract";
+import { message } from "@nortfox/i18n";
 import type { QueryResult, QueryResultRow } from "pg";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -140,7 +141,10 @@ function listRecording(result: PageResult<{ id: string; number: number; descript
   return { pages, handler };
 }
 
-const UNKNOWN: FieldIssue = { code: "unknown-parameter", detail: "The field /x is not part of this operation.", pointer: "/x", data: { value: "1" } };
+/** The text of a rule's refusal in these tests: the runner passes it on as it is. */
+const RULE_TEXT = message("problem.immutable-field");
+
+const UNKNOWN: FieldIssue = { code: "unknown-parameter", text: "unknown-field", pointer: "/x", data: { value: "1" } };
 
 describe("authorize", () => {
   it("lets anyone call a public operation", () => {
@@ -204,7 +208,7 @@ describe("authorize", () => {
 
 describe("the handlers' kinds", () => {
   it("refuses a handler whose kind does not fit its operation", () => {
-    const answer = () => Promise.resolve(refused({ code: "x", detail: "x" }));
+    const answer = () => Promise.resolve(refused({ code: "x", detail: RULE_TEXT }));
     expect(() => handlePublic(getCompany, answer)).toThrow("getCompany needs a permission, so it takes a data handler.");
     expect(() => handleData(getHealth, answer)).toThrow("getHealth is public, so it takes a public handler.");
     expect(() => handleData(testListAccounts, answer)).toThrow("testListAccounts is a list, so it takes a list handler.");
@@ -233,7 +237,7 @@ describe("the handlers' kinds", () => {
         company,
         tool: "Lists mine.",
       });
-    const answer = () => Promise.resolve(refused({ code: "x", detail: "x" }));
+    const answer = () => Promise.resolve(refused({ code: "x", detail: RULE_TEXT }));
     expect(handlePersonList(listMine("none"), answer).kind).toBe("person-list");
     expect(() => handlePerson(listMine("none"), answer)).toThrow("testListMine is a list of a signed-in person, so it takes a person-list handler.");
     expect(() => handleList(listMine("none"), answer)).toThrow("testListMine is a list of a signed-in person, so it takes a person-list handler.");
@@ -264,17 +268,17 @@ describe("runOperation", () => {
       ok: false,
       refusal: {
         kind: "invalid",
-        problems: [UNKNOWN, { code: "unknown-field", detail: "The field /y is not part of this operation.", pointer: "/y", data: {} }],
+        problems: [UNKNOWN, { code: "unknown-field", text: "unknown-field", pointer: "/y", data: {} }],
       },
     });
   });
 
   it("gives a public handler's refusal as a rule's refusal, and throws on its bad output", async () => {
     const { database } = recordingDatabase();
-    const refusing = handlePublic(getHealth, () => Promise.resolve(refused({ code: "down", detail: "Down." })));
+    const refusing = handlePublic(getHealth, () => Promise.resolve(refused({ code: "down", detail: RULE_TEXT })));
     expect(await runOperation(refusing, call(undefined), runnerDeps(database))).toEqual({
       ok: false,
-      refusal: { kind: "rule", refusal: { code: "down", detail: "Down." } },
+      refusal: { kind: "rule", refusal: { code: "down", detail: RULE_TEXT } },
     });
     const bad = handlePublic(getHealth, () => Promise.resolve(ok({ status: "ok", version: 1 } as unknown as { status: "ok"; version: string })));
     await expect(runOperation(bad, call(undefined), runnerDeps(database))).rejects.toThrow(
@@ -306,8 +310,8 @@ describe("runOperation", () => {
         kind: "invalid",
         problems: [
           UNKNOWN,
-          { code: "invalid-type", detail: "The field /limit must be a number.", pointer: "/limit", data: { expected: "number", value: "abc" } },
-          { code: "invalid-type", detail: "The field /cursor must be a string.", pointer: "/cursor", data: { expected: "string", value: 5 } },
+          { code: "invalid-type", text: "type", pointer: "/limit", data: { expected: "number", value: "abc" } },
+          { code: "invalid-type", text: "type", pointer: "/cursor", data: { expected: "string", value: 5 } },
         ],
       },
     });
@@ -321,7 +325,7 @@ describe("runOperation", () => {
       ok: false,
       refusal: {
         kind: "invalid",
-        problems: [{ code: "not-an-integer", detail: "The field /limit must be a whole number.", pointer: "/limit", data: { expected: "integer", value: 1.5 } }],
+        problems: [{ code: "not-an-integer", text: "whole-number", pointer: "/limit", data: { expected: "integer", value: 1.5 } }],
       },
     });
   });
@@ -354,7 +358,7 @@ describe("runOperation", () => {
         problems: [
           {
             code: "cursor-invalid",
-            detail: "The field /cursor is not a cursor that this server made for this list. Start the list again without it.",
+            text: "cursor",
             pointer: "/cursor",
             data: { value: foreign },
           },
@@ -397,7 +401,7 @@ describe("runOperation", () => {
 
   it("rolls back a handler's refusal and gives it as a rule's refusal", async () => {
     const { database, transactions } = recordingDatabase();
-    const refusal = { code: "company-closed", detail: "The company is closed.", pointer: "/name", data: { name: "x" } };
+    const refusal = { code: "company-closed", detail: RULE_TEXT, pointer: "/name", data: { name: "x" } };
     const handler = handleData(getCompany, () => Promise.resolve(refused(refusal)));
     expect(await runOperation(handler, call(CONTEXT), runnerDeps(database))).toEqual({ ok: false, refusal: { kind: "rule", refusal } });
     expect(transactions.map((transaction) => transaction.ended)).toEqual(["rollback"]);
@@ -421,7 +425,7 @@ describe("runOperation", () => {
 
   it("rolls back a list handler's refusal and gives it as a rule's refusal", async () => {
     const { database, transactions } = recordingDatabase();
-    const refusal = { code: "list-closed", detail: "The list is closed." };
+    const refusal = { code: "list-closed", detail: RULE_TEXT };
     const handler = handleList(testListAccounts, () => Promise.resolve(refused(refusal)));
     expect(await runOperation(handler, call(CONTEXT), runnerDeps(database))).toEqual({ ok: false, refusal: { kind: "rule", refusal } });
     expect(transactions.map((transaction) => transaction.ended)).toEqual(["rollback"]);
@@ -514,7 +518,7 @@ describe("runOperation", () => {
 
     const MISSING_KEY: FieldIssue = {
       code: "idempotency-key-missing",
-      detail: "The field /idempotencyKey is missing. A write takes an idempotency key.",
+      text: "idempotency-key-missing",
       pointer: "/idempotencyKey",
       data: { expected: "string" },
     };
@@ -527,9 +531,9 @@ describe("runOperation", () => {
         refusal: {
           kind: "invalid",
           problems: [
-            { code: "unknown-field", detail: "The field /x is not part of this operation.", pointer: "/x", data: {} },
-            { code: "invalid-type", detail: "The field /name must be a string.", pointer: "/name", data: { expected: "string", value: 5 } },
-            { code: "unknown-field", detail: "The field /other is not part of this operation.", pointer: "/other", data: {} },
+            { code: "unknown-field", text: "unknown-field", pointer: "/x", data: {} },
+            { code: "invalid-type", text: "type", pointer: "/name", data: { expected: "string", value: 5 } },
+            { code: "unknown-field", text: "unknown-field", pointer: "/other", data: {} },
             MISSING_KEY,
           ],
         },
@@ -552,7 +556,7 @@ describe("runOperation", () => {
           problems: [
             {
               code: "idempotency-key-invalid",
-              detail: 'The field /idempotencyKey must be 1 to 255 characters of visible ASCII without " and \\.',
+              text: "idempotency-key-form",
               pointer: "/idempotencyKey",
               data: { expected: "string", value: "two words" },
             },
@@ -635,7 +639,7 @@ describe("runOperation", () => {
 
     it("stores no key for a handler's refusal, and rolls back", async () => {
       const { database, transactions, queries } = recordingDatabase(keyAnswers([[]]));
-      const refusal = { code: "name-taken", detail: "The name is taken.", pointer: "/name" };
+      const refusal = { code: "name-taken", detail: RULE_TEXT, pointer: "/name" };
       const { handler } = writer(() => Promise.resolve(refused(refusal)));
       expect(await runOperation(handler, writing({ name: "Kassa" }), runnerDeps(database))).toEqual({ ok: false, refusal: { kind: "rule", refusal } });
       expect(transactions.map((transaction) => transaction.ended)).toEqual(["rollback"]);
@@ -663,7 +667,7 @@ describe("runOperation", () => {
         kind: "rule",
         refusal: {
           code: "period-locked-manual",
-          detail: "The date is in a locked period.",
+          detail: message("problem.period-locked-manual"),
           data: {
             endDate: "2090-06-30",
             source: "all",
@@ -723,7 +727,7 @@ describe("runOperation", () => {
       const deps = runnerDeps(database);
       const answers = [
         () => Promise.resolve(ok({ name: "Kassa" })),
-        () => Promise.resolve(refused({ code: "name-taken", detail: "The name is taken." })),
+        () => Promise.resolve(refused({ code: "name-taken", detail: RULE_TEXT })),
         () => Promise.reject(new Error("The handler failed.")),
       ];
       for (const answer of answers) {
@@ -892,7 +896,7 @@ describe("runOperation for an operation that runs before sign-in", () => {
 
   it("gives its handler's own field problems as one 400, and its refusal of an attempt that comes too soon as 429 with the seconds to wait", async () => {
     const { database } = recordingDatabase();
-    const problem: FieldIssue = { code: "too-short", detail: "The field /password must be at least 12 characters long.", pointer: "/password", data: { minimum: 12 } };
+    const problem: FieldIssue = { code: "too-short", text: "too-short-characters", pointer: "/password", data: { minimum: 12 } };
     expect(await runOperation(recording(() => Promise.resolve(invalidInput([problem]))).handler, signingIn(undefined), runnerDeps(database))).toEqual({
       ok: false,
       refusal: { kind: "invalid", problems: [problem] },
@@ -943,7 +947,7 @@ describe("runOperation for an operation that runs before sign-in", () => {
       ok: false,
       refusal: {
         kind: "invalid",
-        problems: [UNKNOWN, { code: "too-short", detail: "The field /email must be at least 1 character long.", pointer: "/email", data: { minimum: 1, value: "" } }],
+        problems: [UNKNOWN, { code: "too-short", text: "too-short-characters", pointer: "/email", data: { minimum: 1, value: "" } }],
       },
     });
     expect(seen).toEqual([]);
@@ -951,7 +955,7 @@ describe("runOperation for an operation that runs before sign-in", () => {
 
   it("gives its handler's refusal, and a refusal of the ledger from a transaction of its own, as a rule's refusal", async () => {
     const { database } = recordingDatabase();
-    const refusal = { code: "test-sign-in-refused", detail: "The test refused the sign-in." };
+    const refusal = { code: "test-sign-in-refused", detail: RULE_TEXT };
     expect(await runOperation(recording(() => Promise.resolve(refused(refusal))).handler, signingIn(undefined), runnerDeps(database))).toEqual({
       ok: false,
       refusal: { kind: "rule", refusal },
@@ -1115,8 +1119,8 @@ describe("runOperation for a signed-in person's operation", () => {
 
   it("rolls back its handler's refusal", async () => {
     const { database, transactions } = recordingDatabase();
-    const handler = handlePerson(testGetPerson, () => Promise.resolve(refused({ code: "person-gone", detail: "Gone." })));
-    expect(await runOperation(handler, call(PERSON), runnerDeps(database))).toEqual({ ok: false, refusal: { kind: "rule", refusal: { code: "person-gone", detail: "Gone." } } });
+    const handler = handlePerson(testGetPerson, () => Promise.resolve(refused({ code: "person-gone", detail: RULE_TEXT })));
+    expect(await runOperation(handler, call(PERSON), runnerDeps(database))).toEqual({ ok: false, refusal: { kind: "rule", refusal: { code: "person-gone", detail: RULE_TEXT } } });
     expect(transactions.map((transaction) => transaction.ended)).toEqual(["rollback"]);
   });
 
@@ -1162,11 +1166,11 @@ describe("runOperation for a signed-in person's operation", () => {
           runs += 1;
           return ending();
         },
-        { check: () => Promise.resolve(refused({ code: "verification-failed", detail: "Wrong.", pointer: "/verification" })) },
+        { check: () => Promise.resolve(refused({ code: "verification-failed", detail: message("problem.verification-failed"), pointer: "/verification" })) },
       );
       expect(await runOperation(handler, keyed("k-2"), runnerDeps(database))).toEqual({
         ok: false,
-        refusal: { kind: "rule", refusal: { code: "verification-failed", detail: "Wrong.", pointer: "/verification" } },
+        refusal: { kind: "rule", refusal: { code: "verification-failed", detail: message("problem.verification-failed"), pointer: "/verification" } },
       });
       expect(runs).toBe(0);
       expect(transactions).toEqual([{ mode: "read", settings: PERSON_SETTINGS, ended: "commit" }]);
@@ -1232,7 +1236,7 @@ describe("runOperation for a signed-in person's operation", () => {
   // transaction of its own that commits before the answer.
   describe("with a hook after a refusal", () => {
     const keyed = (key: string): OperationCall => ({ context: PERSON, input: { query: {}, body: undefined }, idempotency: { key }, request: { ipAddress: "192.0.2.7" }, later: () => undefined });
-    const TAKEN: RuleRefusal = { code: "personal-identity-number-taken", detail: "Another identity has this personnummer." };
+    const TAKEN: RuleRefusal = { code: "personal-identity-number-taken", detail: message("problem.personal-identity-number-taken") };
 
     /** A hook that writes in a transaction of its own, and notes what it saw and how many transactions were open then. */
     function noting(transactions: readonly { readonly ended?: string }[], seen: unknown[]): NonNullable<PersonOptions<unknown, unknown>["afterRefusal"]> {
@@ -1316,7 +1320,7 @@ describe("runOperation for a signed-in person's operation", () => {
   });
 
   it("rolls back a keyed write's refusal of fields or of an attempt, stores no key, and answers server-busy from inside its transaction", async () => {
-    const problem: FieldIssue = { code: "too-short", detail: "The field /password must be at least 12 characters long.", pointer: "/password", data: { minimum: 12 } };
+    const problem: FieldIssue = { code: "too-short", text: "too-short-characters", pointer: "/password", data: { minimum: 12 } };
     const answers: [() => Promise<Answer<Record<string, never>>>, unknown][] = [
       [() => Promise.resolve(invalidInput([problem])), { kind: "invalid", problems: [problem] }],
       [() => Promise.resolve(tooManyAttempts(4)), { kind: "too-many-attempts", retryAfterSeconds: 4 }],
@@ -1526,7 +1530,7 @@ describe("runOperation and a signed-in person's company", () => {
       kind: "rule",
       refusal: {
         code: "company-not-available",
-        detail: "The person is no active member of the company that companyId names, or it does not exist.",
+        detail: message("problem.company-not-available", { field: "companyId" }),
         pointer: "/companyId",
       },
     },
@@ -1691,9 +1695,9 @@ describe("runOperation for a signed-in person's list", () => {
   });
 
   it("rolls back its handler's refusal", async () => {
-    const handler = handlePersonList(listMine, () => Promise.resolve(refused({ code: "x", detail: "No." })));
+    const handler = handlePersonList(listMine, () => Promise.resolve(refused({ code: "x", detail: RULE_TEXT })));
     const { database, transactions } = recordingDatabase();
-    expect(await runOperation(handler, call({ ...personOf(), channel: "rest" }), runnerDeps(database))).toEqual({ ok: false, refusal: { kind: "rule", refusal: { code: "x", detail: "No." } } });
+    expect(await runOperation(handler, call({ ...personOf(), channel: "rest" }), runnerDeps(database))).toEqual({ ok: false, refusal: { kind: "rule", refusal: { code: "x", detail: RULE_TEXT } } });
     expect(transactions.map((transaction) => transaction.ended)).toEqual(["rollback"]);
   });
 });
@@ -1726,14 +1730,14 @@ describe("runOperation with path parameters", () => {
         kind: "invalid",
         problems: [
           UNKNOWN,
-          { code: "bad-format", detail: "The field /thingId does not have the format uuid.", pointer: "/thingId", data: { format: "uuid", value: "abc" } },
+          { code: "bad-format", text: "format", pointer: "/thingId", data: { format: "uuid", value: "abc" } },
           {
             code: "invalid-value",
-            detail: 'The field /view must be one of: "short", "long".',
+            text: "one-of",
             pointer: "/view",
             data: { allowed: ["short", "long"], value: "wide" },
           },
-          { code: "unknown-field", detail: "The field /x is not part of this operation.", pointer: "/x", data: {} },
+          { code: "unknown-field", text: "unknown-field", pointer: "/x", data: {} },
         ],
       },
     });
@@ -1744,11 +1748,11 @@ describe("runOperation with path parameters", () => {
     const { database } = recordingDatabase();
     expect(await runOperation(handler, getting({}), runnerDeps(database))).toEqual({
       ok: false,
-      refusal: { kind: "invalid", problems: [{ code: "missing-field", detail: "The field /thingId is missing.", pointer: "/thingId", data: { expected: "string" } }] },
+      refusal: { kind: "invalid", problems: [{ code: "missing-field", text: "missing", pointer: "/thingId", data: { expected: "string" } }] },
     });
     expect(await runOperation(getCompanyHandler, getting({ thingId: THING }), runnerDeps(database))).toEqual({
       ok: false,
-      refusal: { kind: "invalid", problems: [{ code: "unknown-field", detail: "The field /thingId is not part of this operation.", pointer: "/thingId", data: {} }] },
+      refusal: { kind: "invalid", problems: [{ code: "unknown-field", text: "unknown-field", pointer: "/thingId", data: {} }] },
     });
   });
 });

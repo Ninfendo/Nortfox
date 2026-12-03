@@ -20,7 +20,7 @@
 // wrapper checks the same rule again before it hashes.
 
 import { z } from "zod";
-import type { FieldIssue, JsonValue } from "./problem.ts";
+import { fieldIssue, type FieldIssue, type FieldText, type JsonValue } from "./problem.ts";
 
 export const PASSWORD_MIN_LENGTH = 12;
 export const PASSWORD_MAX_LENGTH = 1024;
@@ -60,29 +60,28 @@ export function passwordLength(password: string): number {
   return unfitness(password) === undefined ? Array.from(password.normalize("NFC")).length : Number.POSITIVE_INFINITY;
 }
 
-/** What is wrong with a new password: a field problem's code, its detail after "The field /x ", and its facts. */
+/** What is wrong with a new password: the text of its field problem, and its facts. */
 interface PasswordProblem {
-  readonly code: string;
-  readonly rest: string;
+  readonly text: FieldText;
   readonly data: Readonly<Record<string, JsonValue>>;
 }
 
-const TOO_LONG: PasswordProblem = { code: "too-long", rest: `must be at most ${String(PASSWORD_MAX_LENGTH)} characters long.`, data: { maximum: PASSWORD_MAX_LENGTH } };
+const TOO_LONG: PasswordProblem = { text: "too-long-characters", data: { maximum: PASSWORD_MAX_LENGTH } };
 
 function passwordProblem(password: string): PasswordProblem | undefined {
   switch (unfitness(password)) {
     case "too-long":
       return TOO_LONG;
     case "lone-surrogate":
-      return { code: "invalid-value", rest: "holds a lone surrogate, which is not a character.", data: {} };
+      return { text: "lone-surrogate", data: {} };
     case "mark-run":
-      return { code: "invalid-value", rest: `holds more than ${String(PASSWORD_MAX_MARK_RUN)} combining marks in a row.`, data: {} };
+      return { text: "password-marks", data: {} };
     case undefined:
       break;
   }
   const length = passwordLength(password);
   if (length < PASSWORD_MIN_LENGTH) {
-    return { code: "too-short", rest: `must be at least ${String(PASSWORD_MIN_LENGTH)} characters long.`, data: { minimum: PASSWORD_MIN_LENGTH } };
+    return { text: "too-short-characters", data: { minimum: PASSWORD_MIN_LENGTH } };
   }
   return length > PASSWORD_MAX_LENGTH ? TOO_LONG : undefined;
 }
@@ -90,7 +89,7 @@ function passwordProblem(password: string): PasswordProblem | undefined {
 /** What is wrong with a new password, as a field problem at `pointer`; undefined when nothing is. It never holds the password. */
 export function newPasswordIssue(password: string, pointer: string): FieldIssue | undefined {
   const problem = passwordProblem(password);
-  return problem === undefined ? undefined : { code: problem.code, detail: `The field ${pointer} ${problem.rest}`, pointer, data: problem.data };
+  return problem === undefined ? undefined : fieldIssue(problem.text, pointer, problem.data);
 }
 
 /**
@@ -102,7 +101,7 @@ export function newPassword(): z.core.$ZodCheck<string> {
   return z.check<string>((payload) => {
     const problem = passwordProblem(payload.value);
     if (problem !== undefined) {
-      payload.issues.push({ code: "custom", message: problem.rest, params: { code: problem.code, data: problem.data }, input: undefined, path: [] });
+      payload.issues.push({ code: "custom", params: { text: problem.text, data: problem.data }, input: undefined, path: [] });
     }
   });
 }

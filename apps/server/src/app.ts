@@ -21,9 +21,10 @@
 // every password, at most as many at once as the host has cores. The
 // install's mail, when it has one set up, sends the invitations.
 //
-// An error that the server did not expect goes to the reporter. The default
-// one logs only what api/report.ts lets through: never a database error's
-// detail, a token, a personnummer or an e-mail address.
+// An error that the server did not expect goes to the reporter, with the
+// error id that its 500 carries. The default one logs only what
+// api/report.ts lets through: never a database error's detail, a token, a
+// personnummer or an e-mail address.
 
 import { PERMISSIONS, REGISTRY, registryProblems, type Operation } from "@nortfox/contract";
 import { Hono } from "hono";
@@ -34,7 +35,7 @@ import { CompanyTurns } from "./api/turns.ts";
 import type { Handler } from "./api/operation.ts";
 import { mountMcp } from "./api/mcp.ts";
 import { mountOAuth } from "./api/oauth.ts";
-import { internalError, notFound, problemResponse } from "./api/problem.ts";
+import { languageOf, notFound, problemResponse, serverFailed, type Reporter } from "./api/problem.ts";
 import { RequestLimiter, addressLimit } from "./api/rate-limit.ts";
 import { reportSafely } from "./api/report.ts";
 import { mountV1, type V1Env } from "./api/v1.ts";
@@ -65,8 +66,8 @@ export interface AppOptions {
   readonly handlers?: readonly Handler[];
   /** The permissions an operation may need besides "public". By default the contract's. */
   readonly permissions?: readonly string[];
-  /** Told of every error that answers 500, and of work after an answer that fails. By default the safe report on console.error (api/report.ts). */
-  readonly report?: (error: unknown) => void;
+  /** Told of every error that answers 500, with the id that its answer carries, and of work after an answer that fails. By default the safe report on console.error (api/report.ts). */
+  readonly report?: Reporter;
   /** The server's clock. By default the system's. */
   readonly now?: () => Date;
   /**
@@ -212,9 +213,8 @@ export function createApp(options: AppOptions): ServerApp {
   const description = JSON.stringify(openApiDocument(registry, options.version));
   hono.get("/openapi.json", () => new Response(description, { headers: { "Content-Type": "application/json" } }));
   hono.notFound(() => problemResponse(notFound()));
-  hono.onError((error) => {
-    report(error);
-    return problemResponse(internalError());
-  });
+  // An error that reaches the app's own handler: in the language of the person, once /v1 knows who acts, and in
+  // Swedish when it came before that, such as a resolver that failed.
+  hono.onError((error, c) => problemResponse(serverFailed(report, error, languageOf(c.get("principal")))));
   return { hono, registry, afterAnswer };
 }

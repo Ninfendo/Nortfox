@@ -215,7 +215,7 @@ function permissionMissing(permission: string): Record<string, unknown> {
     type: "about:blank",
     title: "Forbidden",
     status: 403,
-    detail: `The actor lacks the permission ${permission}, which this operation needs.`,
+    detail: `Aktören saknar behörigheten ${permission}, som den här åtgärden kräver.`,
     code: "permission-missing",
     permission,
   };
