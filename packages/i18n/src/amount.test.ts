@@ -244,6 +244,16 @@ describe("parseAmount in both forms", () => {
     ["space-comma", "1,5", "JPY"],
     ["comma-point", "1.5", "JPY"],
     ["space-comma", "1,2345", "KWD"],
+    // Extra decimals that are zeros are extra decimals too: 1,500 in SEK is never 1,50.
+    ["space-comma", "1,500", "SEK"],
+    ["space-comma", "1.500", "SEK"],
+    ["comma-point", "1.500", "SEK"],
+    ["space-comma", "1,2340", "KWD"],
+    ["space-comma", "1.2340", "KWD"],
+    ["comma-point", "1.2340", "KWD"],
+    ["space-comma", "1,0", "JPY"],
+    ["space-comma", "1.0", "JPY"],
+    ["comma-point", "1.0", "JPY"],
   ] as const)("%s refuses %j in %s, more decimals than the currency has", (form, text, currency) => {
     expect(codeOf(() => parseAmount(text, currency, form))).toBe("too-many-decimals");
   });

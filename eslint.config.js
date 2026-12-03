@@ -284,24 +284,24 @@ const textFromCatalogue = {
   ],
 };
 
-/** A function written as a value, whose returns are its value. */
+/** A function written as a value, whose returns, or a generator's yields, are its value. */
 const FUNCTION_VALUE = new Set(["ArrowFunctionExpression", "FunctionExpression"]);
 
 /**
- * The values that the return statements under `node` give, not those of a
- * function nested in it, which are that function's own.
+ * The values that the return statements and the yields under `node` give,
+ * with yield and yield* alike, not those of a function nested in it, which
+ * are that function's own. React renders what a generator child yields. A
+ * yield can stand inside a return or another yield, so the search goes on
+ * into what each gives.
  */
-function* returnsOf(node, keys) {
-  if (node.type === "ReturnStatement") {
-    if (node.argument !== null) {
-      yield node.argument;
-    }
-    return;
+function* resultsOf(node, keys) {
+  if ((node.type === "ReturnStatement" || node.type === "YieldExpression") && node.argument !== null) {
+    yield node.argument;
   }
   for (const key of keys[node.type] ?? []) {
     for (const child of [node[key]].flat()) {
       if (typeof child?.type === "string" && !FUNCTION_VALUE.has(child.type) && child.type !== "FunctionDeclaration") {
-        yield* returnsOf(child, keys);
+        yield* resultsOf(child, keys);
       }
     }
   }
@@ -316,10 +316,11 @@ function* returnsOf(node, keys) {
  * sequence's last value, what an assignment assigns, with = or a compound
  * operator such as ||= or ??= (not its target), a template literal's values,
  * a tagged template's text and values, such as String.raw`Spara`, and an
- * optional chain's value. A function's value is what it returns: a
- * render-function child such as a select's value, children={fn} or
- * render={fn}. A call carries on the function it calls, when that is written
- * there (an IIFE), and the functions that it takes, such as .map's callback.
+ * optional chain's value. A function's value is what it returns, and what
+ * it yields if it is a generator (resultsOf): a render-function child such
+ * as a select's value, children={fn} or render={fn}. A call carries on the
+ * function it calls, when that is written there (an IIFE), and the functions
+ * that it takes, such as .map's callback.
  * A call's other arguments do not, so t("key") and a code that a formatter
  * takes are let through, nor does the object whose method it calls:
  * ["sv", "en"].map(fn) holds codes, and a method's result is its own, so
@@ -331,9 +332,9 @@ function* returnsOf(node, keys) {
 function valueFields(node, keys) {
   switch (node.type) {
     case "ArrowFunctionExpression":
-      return node.expression ? [node.body] : [...returnsOf(node.body, keys)];
+      return node.expression ? [node.body] : [...resultsOf(node.body, keys)];
     case "FunctionExpression":
-      return [...returnsOf(node.body, keys)];
+      return [...resultsOf(node.body, keys)];
     case "CallExpression":
       return [node.callee, ...node.arguments].filter((part) => FUNCTION_VALUE.has(part.type));
     case "ChainExpression":
@@ -405,6 +406,7 @@ function holdsText(node) {
  * <p>{a ? null : b ? "Fel" : null}</p>, <p>{"Totalt: " + n}</p>,
  * <p>{"Spara" as string}</p>, <p>{(v) => v ?? "Välj"}</p>,
  * <p>{["Nej", "Ja"][i]}</p>, <p>{(shown ||= "Okänd")}</p>,
+ * <p>{(function* () { yield "Spara"; })()}</p>,
  * <p>{String.raw`Spara`}</p> and <p>{...["Spara"]}</p> alike. An object
  * literal's values are read too, so an object of settings in a text
  * attribute, such as label={{ position: "top" }}, is refused: name it as a

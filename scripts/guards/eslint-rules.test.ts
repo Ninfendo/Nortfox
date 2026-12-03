@@ -174,6 +174,13 @@ describe("every screen text comes from packages/i18n (issue #13; plan 2.13)", ()
         'export const x = <p>{[1].map(function () { return "Spara"; })}</p>;',
         'export const x = <p>{[1]?.map(() => "Spara")}</p>;',
         'export const x = <p>{[1].map((n) => (n > 0 ? "Spara" : null))}</p>;',
+        // What a generator yields, which React renders as a child, with yield and yield*, also a yield inside another.
+        'export const x = <p>{(function* () { yield "Spara"; })()}</p>;',
+        'export const x = <p>{[1].map(function* () { yield "Spara"; })}</p>;',
+        'export const x = <p>{(function* () { yield* ["Spara"]; })()}</p>;',
+        'export const x = <p>{(function* () { yield String(yield "Spara"); })()}</p>;',
+        'export const x = <p>{(function* () { return yield "Spara"; })()}</p>;',
+        'export const x = <p>{(function* () { yield busy ? "Sparar" : "Spara"; })()}</p>;',
         // A spread child, which is no expression container.
         'export const x = <p>{...["Spara"]}</p>;',
         'export const x = <>{...["Spara"]}</>;',
@@ -238,6 +245,9 @@ describe("every screen text comes from packages/i18n (issue #13; plan 2.13)", ()
         'export const x = <p>{[1].map((n) => { const unit = (): string => { return "kr"; }; void unit; return n; })}</p>;',
         'export const x = <p>{[1].map((n) => { function unit(): string { return "kr"; } void unit; return n; })}</p>;',
         'export const x = <button onClick={() => "Spara"} />;',
+        // A generator's yields from the catalogue, and a nested generator's yield, which is its own.
+        'export const x = <p>{(function* () { yield t("app.name"); yield* [t("health.checking")]; })()}</p>;',
+        'export const x = <p>{(function* () { const unit = function* () { yield "kr"; }; void unit; yield count; })()}</p>;',
         // A spread child and a member of a literal that hold no text, and an object literal in an attribute that shows none.
         "export const x = <p>{...[count, total]}</p>;",
         'export const x = <p>{[t("app.name"), t("health.checking")][count]}</p>;',

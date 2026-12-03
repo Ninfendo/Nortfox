@@ -23,8 +23,21 @@ describe("catalogueProblems", () => {
     expect(catalogueProblems({ a: "Ett" }, { a: "One", c: "Three" })).toEqual(['"c" is in en only.']);
   });
 
-  it("names the languages it is given", () => {
-    expect(catalogueProblems({ a: "Ett" }, {}, { source: "sv", target: "xx" })).toEqual(['"a" is in sv only.']);
+  it("names the languages it is given, in each problem", () => {
+    expect(
+      catalogueProblems(
+        { a: "Ett", c: "Hej {name}.", d: { one: "{count} rad", other: "{count} rader" }, e: 1 },
+        { b: "Two", c: "", d: "{count} rows", e: "Five" },
+        { source: "xx", target: "yy" },
+      ),
+    ).toEqual([
+      '"a" is in xx only.',
+      '"b" is in yy only.',
+      '"c" has the placeholders {name} in xx and none in yy.',
+      '"c" in yy is empty.',
+      '"d" is a count text in xx and a plain text in yy.',
+      '"e" in xx is neither a text nor a count text with exactly one and other.',
+    ]);
   });
 
   it("finds other placeholders", () => {

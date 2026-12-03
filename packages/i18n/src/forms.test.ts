@@ -128,6 +128,15 @@ describe("a time and an instant", () => {
     expect(formatInstant("2026-01-01T23:59:59+23:59")).toBe("2026-01-01 01:00");
   });
 
+  // The server writes every instant with toISOString, so with milliseconds.
+  it("reads an instant as the API writes it, with milliseconds", () => {
+    const written = new Date("2026-11-01T13:05:00.123Z").toISOString();
+    expect(written).toBe("2026-11-01T13:05:00.123Z");
+    expect(formatInstant(written)).toBe("2026-11-01 14:05");
+    expect(formatTime(written)).toBe("14:05");
+    expect(formatInstant("2026-11-01T13:05:00.1+01:00")).toBe("2026-11-01 13:05");
+  });
+
   it.each([
     "",
     "today",
@@ -145,6 +154,8 @@ describe("a time and an instant", () => {
     "2026-01-01T10:00:60Z",
     "2026-01-01T10:00+24:00",
     "2026-01-01T10:00+23:60",
+    // A second has at most three decimals, as toISOString writes them.
+    "2026-11-01T13:05:00.1234Z",
   ])("refuses %j, which is no instant", (instant) => {
     expect(() => formatTime(instant)).toThrow(FormError);
     expect(() => formatInstant(instant)).toThrow(FormError);

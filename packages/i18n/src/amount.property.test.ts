@@ -4,7 +4,8 @@
 // (issue #13), for both forms of Talformat: every amount reads back as it
 // was, but a text that the two forms read as two amounts, which waits for
 // the owner (below); a written amount holds no dash and no typographic
-// minus; and no text means two amounts (D48).
+// minus; no text means two amounts (D48); and a fraction of the currency's
+// minor unit is always refused, also when its extra digits are zeros.
 
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
@@ -63,6 +64,14 @@ const groupedLike = fc
     const whole = [String(head), ...groups.map((value) => String(value).padStart(3, "0"))].join(group);
     return `${negative ? "-" : ""}${whole}${decimal}${decimal === "" ? "" : fraction}`;
   });
+
+/** Each form with each decimal sign that it reads. */
+const formAndDecimalSign = fc.constantFrom<[NumberForm, string]>(["space-comma", ","], ["space-comma", "."], ["comma-point", "."]);
+
+const digit = fc.integer({ min: 0, max: 9 }).map(String);
+
+/** One to nine digits past a currency's decimals, all of them zeros as often as not. */
+const extraDigits = fc.oneof(fc.string({ unit: fc.constant("0"), minLength: 1, maxLength: 9 }), fc.string({ unit: digit, minLength: 1, maxLength: 9 }));
 
 /** The amounts on either side of a thousand and of a million, in a three-decimal currency, in each form. */
 const BOUNDS: [bigint, "KWD", NumberForm][] = [999n, 1000n, 1234n, 999999n, 1000000n].flatMap((magnitude) =>
@@ -128,6 +137,23 @@ describe("amount form properties", () => {
         const text = formatAmount(minor, "SEK", "space-comma", { allSek: true }).replaceAll(" ", typed);
         expect(parseAmount(text, "SEK", "space-comma")).toBe(minor);
       }),
+    );
+  });
+
+  it("a fraction of the currency's minor unit is always refused, also when its extra digits are zeros", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom("", "-", "\u2212"),
+        fc.bigInt({ min: 0n }),
+        currency,
+        formAndDecimalSign,
+        fc.string({ unit: digit, minLength: 3, maxLength: 3 }),
+        extraDigits,
+        (sign, whole, code, [of, decimalSign], own, extra) => {
+          const text = `${sign}${whole.toString()}${decimalSign}${own.slice(0, minorUnits(code))}${extra}`;
+          expect(outcome(text, code, of)).toBe("too-many-decimals");
+        },
+      ),
     );
   });
 
