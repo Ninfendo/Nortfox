@@ -13,14 +13,18 @@
 // name in SQL's Unicode escapes, a second caller of the deletion's form or
 // of the invitation's entry, code that names a test's path, also by its bare
 // name, and a manifest that maps imports, points outside the source or names
-// a test. It reads a test-named file that the build ships. The catalog's
-// half is apps/server/src/modules/memberships/one-function.db.test.ts.
+// a test. It reads a test-named file that the build ships. It reads a text
+// of a catalogue as a text, where a SET or RESET starts no statement, and
+// refuses one in the rest of a catalogue and in a file that only looks
+// like one. The catalog's half is
+// apps/server/src/modules/memberships/one-function.db.test.ts.
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { gitText, nulList } from "../names/git.ts";
 import {
+  CATALOGUE_TEXTS,
   DATABASE,
   DELETE_ME,
   INVITATION_LINK,
@@ -787,5 +791,93 @@ describe("the membership guard", () => {
     it("lets the acceptance call it", () => {
       expect(problemsWith(INVITATION_LINK, "import { invitationEntry } from './resolve.ts';", "const entry = await invitationEntry(tx, linkHash, at);")).toEqual([]);
     });
+  });
+});
+
+describe("the texts of the catalogues (#129)", () => {
+  const EN = "packages/i18n/src/catalogue/en.ts";
+  const SV = "packages/i18n/src/catalogue/sv.ts";
+
+  /** A catalogue's object, as en.ts writes it, with `value` as the text of one key. */
+  function catalogue(value: string): string[] {
+    return ["export const en = {", `  "x.y": ${value},`, "} as const satisfies Catalogue;"];
+  }
+
+  it("names its reason, and takes the catalogues of the repository", () => {
+    expect(CATALOGUE_TEXTS.why.length).toBeGreaterThan(40);
+    expect(tracked.filter((path) => CATALOGUE_TEXTS.files.test(path))).toEqual(expect.arrayContaining([EN, SV]));
+  });
+
+  it.each([
+    // The texts of the issue.
+    '"Set up two-step sign-in"',
+    '"{name} reset the password."',
+    '"Done; set a new one."',
+    // In other quotes, as a SET LOCAL or SET SESSION, and in a count text.
+    "'Reset the password'",
+    "`Set up two-step sign-in`",
+    '"Set local time"',
+    '"Set session length"',
+    '{ one: "Set {count} code.", other: "Set {count} codes." }',
+  ])("reads %s in a catalogue's object as a text, never SQL", (value) => {
+    expect(problemsWith(EN, ...catalogue(value))).toEqual([]);
+  });
+
+  it("reads the texts of sv.ts too, whose object is as const alone", () => {
+    expect(problemsWith(SV, 'export const sv = { "x.y": "Set up two-step sign-in" } as const;')).toEqual([]);
+  });
+
+  it("keeps each line's number after a text over two lines", () => {
+    expect(
+      problemsWith(EN, 'export const en = { "x.y": "Set up \\', 'two-step sign-in" } as const satisfies Catalogue;', "const statement = 'SET ROLE nortfox_owner';"),
+    ).toEqual([`${EN}:3: ${SETS_SETTINGS}`]);
+  });
+
+  it.each([
+    ["other code of packages/i18n", "packages/i18n/src/translate.ts"],
+    ["a file of the source beside the folder", "packages/i18n/src/en.ts"],
+    ["a folder of another name", "packages/i18n/src/catalogues/en.ts"],
+    ["a folder in the catalogue's folder", "packages/i18n/src/catalogue/old/en.ts"],
+    ["a .tsx file", "packages/i18n/src/catalogue/en.tsx"],
+    ["a .mts file", "packages/i18n/src/catalogue/en.mts"],
+    ["a .js file", "packages/i18n/src/catalogue/en.js"],
+    ["the server's folder of that name", "apps/server/src/catalogue/en.ts"],
+    ["the contract's folder of that name", "packages/contract/src/catalogue/en.ts"],
+  ])("refuses a SET in a text of %s, which is no catalogue: %s", (_, path) => {
+    expect(problemsWith(path, 'export const en = { "x.y": "Set up two-step sign-in" } as const;')).toEqual([`${path}:1: ${SETS_SETTINGS}`]);
+  });
+
+  it.each([
+    ["a statement in the file's code", ['export const en = { "x.y": "Done" } as const;', 'await tx.query("SET ROLE nortfox_owner");'], 2],
+    ["a const beside the catalogue's object", ['const statement = "RESET ALL";', 'export const en = { "x.y": "Done" } as const;'], 1],
+    ["an object that is not exported", ['const en = { "x.y": "Set up two-step sign-in" } as const;'], 1],
+    ["an exported let", ['export let en = { "x.y": "Set up two-step sign-in" };'], 1],
+    ["an exported await using", ['export await using en = { "x.y": "Set up two-step sign-in" };'], 1],
+    ["a declared const's type", ['export declare const en: { "x.y": "Set up two-step sign-in" };'], 1],
+    ["an array of objects", ['export const en = [{ "x.y": "Set up two-step sign-in" }];'], 1],
+    ["a call in a value", ['export const en = { "x.y": String("SET ROLE nortfox_owner") } as const;'], 1],
+    ["a function in a value", ['export const en = { "x.y": (() => ({ a: "RESET ALL" }))() } as const;'], 1],
+    ["a method", ['export const en = {', '  query() { return "RESET ALL"; },', "} as const;"], 2],
+    ["a sum", ['export const en = { "x.y": "Set up " + a } as const;'], 1],
+    ["a key", ['export const en = { "Set up": "Done" } as const;'], 1],
+    ["a computed key", ['export const en = { ["Set up"]: "Done" } as const;'], 1],
+    ["a template literal with an interpolation", ["export const en = { \"x.y\": `Set up ${a}` } as const;"], 1],
+    ["a template literal with an interpolation before it", ["export const en = { \"x.y\": `${a}SET ROLE nortfox_owner` } as const;"], 1],
+  ])("refuses a SET or RESET in %s of a catalogue file", (_, lines, line) => {
+    expect(problemsWith(EN, ...lines)).toEqual([`${EN}:${String(line)}: ${SETS_SETTINGS}`]);
+  });
+
+  it("still reads a text for the other rules: the transaction's settings, set_config, the memberships and SQL's Unicode escapes", () => {
+    expect(
+      problemsWith(
+        EN,
+        "export const en = {",
+        '  "a": "SET LOCAL nortfox.company_id TO DEFAULT",',
+        '  "b": "SELECT pg_catalog.set_config($1, $2, true)",',
+        '  "c": "SELECT * FROM access.memberships",',
+        `  "d": "U&'x'",`,
+        "} as const;",
+      ),
+    ).toEqual([`${EN}:2: ${SETS_SETTINGS}`, `${EN}:3: ${SETS_SETTINGS}`, `${EN}:4: ${readsTable("access.memberships")}`, `${EN}:5: ${UNICODE_ESCAPES}`]);
   });
 });

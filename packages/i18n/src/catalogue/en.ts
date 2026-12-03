@@ -5,8 +5,9 @@
 // (types.ts), and check.ts the rest. The English screen words are
 // provisional until the established English words are known (issue #13,
 // open point 7). The server runs this file, so the membership guard reads
-// it, and it cannot tell a text that starts with the word Set or Reset from
-// a SQL statement (scripts/guards/membership.ts): no text here starts so.
+// it. It reads each text of the object as a text, never SQL, so a text may
+// start with the word Set or Reset (scripts/guards/membership.ts). The rest
+// of the file it reads as code.
 
 import type { Catalogue } from "../types.ts";
 

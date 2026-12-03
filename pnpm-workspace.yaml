@@ -55,6 +55,7 @@ catalog:
 catalogs:
   # typescript-eslint drives the compiler through its API, which TypeScript 7
   # does not ship yet. It gets TypeScript 6 under the name "typescript"; every
-  # tsc run uses TypeScript 7.
+  # tsc run uses TypeScript 7. The membership guard parses the catalogues of
+  # packages/i18n with the same API (scripts/guards/membership.ts).
   ts-api:
     typescript: npm:@typescript/typescript6@6.0.2

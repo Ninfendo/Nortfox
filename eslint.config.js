@@ -254,10 +254,11 @@ const HTML_NAME = '"dangerouslySetInnerHTML"';
 /**
  * Every text on a screen comes from packages/i18n (issue #13; plan 2.13): no
  * JSX text with a letter (here), and no string or template literal with a
- * letter in the expression written as a JSX child, a spread child or a text
- * attribute's value (the local rule screen-text, below, which says what it
- * follows and what it does not). A key in t() is a plain string, so the type
- * check sees every key.
+ * letter in what a JSX child, a spread child, a text attribute or a spread
+ * attribute shows, through a const's name too, or in what createElement,
+ * document.title, textContent or innerText takes (the local rule
+ * screen-text, below, which says what it follows and what it does not). A
+ * key in t() is a plain string, so the type check sees every key.
  * No dangerouslySetInnerHTML, as an attribute, a key of an object or a
  * property; a type or a destructuring that names it to keep it out is let
  * through. No dash that the texts never use, and no character reference,
@@ -307,87 +308,252 @@ function* resultsOf(node, keys) {
   }
 }
 
+/** A key that is not written where it is read, as in labels[i]: it may be any item's or value's. */
+const ANY_KEY = Symbol("any key");
+
+/** The key that a member reads: its name after a dot, or a string or a number in brackets. */
+function memberKey(member) {
+  if (member.computed) {
+    return member.property.type === "Literal" ? String(member.property.value) : ANY_KEY;
+  }
+  return member.property.type === "Identifier" ? member.property.name : ANY_KEY;
+}
+
+/** The key of an object literal's property: its name, or a string or a number, also in brackets. */
+function propertyKey(property) {
+  if (property.key.type === "Literal") {
+    return String(property.key.value);
+  }
+  return !property.computed && property.key.type === "Identifier" ? property.key.name : ANY_KEY;
+}
+
+/** No argument of a method in OWN_RESULT puts text in its result. */
+const NO_ARGUMENT = Infinity;
+
 /**
- * The fields of a node that carry its value on to what a screen shows: both
+ * The methods whose result is made of the object they are called on, an
+ * array or a string: one of its items, some of them, or its own text. Each
+ * has the index of its first argument that puts items or text in the result
+ * too, such as concat's, join's separator, padStart's fill or replace's
+ * replacement, or NO_ARGUMENT. map, flatMap, reduce and the other methods
+ * whose result comes from a callback are not here: a call carries on the
+ * functions it takes, so ["sv", "en"].map(fn) reads fn and not its codes.
+ */
+const OWN_RESULT = new Map([
+  // An array's and a string's.
+  ["at", NO_ARGUMENT],
+  ["slice", NO_ARGUMENT],
+  ["concat", 0],
+  ["toString", NO_ARGUMENT],
+  ["valueOf", NO_ARGUMENT],
+  ["toLocaleString", NO_ARGUMENT],
+  // An array's.
+  ["find", NO_ARGUMENT],
+  ["findLast", NO_ARGUMENT],
+  ["filter", NO_ARGUMENT],
+  ["flat", NO_ARGUMENT],
+  ["join", 0],
+  ["fill", 0],
+  ["pop", NO_ARGUMENT],
+  ["shift", NO_ARGUMENT],
+  ["splice", NO_ARGUMENT],
+  ["toSpliced", 2],
+  ["with", 1],
+  ["reverse", NO_ARGUMENT],
+  ["toReversed", NO_ARGUMENT],
+  ["sort", NO_ARGUMENT],
+  ["toSorted", NO_ARGUMENT],
+  ["values", NO_ARGUMENT],
+  // A string's.
+  ["charAt", NO_ARGUMENT],
+  ["substring", NO_ARGUMENT],
+  ["substr", NO_ARGUMENT],
+  ["split", NO_ARGUMENT],
+  ["toUpperCase", NO_ARGUMENT],
+  ["toLowerCase", NO_ARGUMENT],
+  ["toLocaleUpperCase", NO_ARGUMENT],
+  ["toLocaleLowerCase", NO_ARGUMENT],
+  ["trim", NO_ARGUMENT],
+  ["trimStart", NO_ARGUMENT],
+  ["trimEnd", NO_ARGUMENT],
+  ["trimLeft", NO_ARGUMENT],
+  ["trimRight", NO_ARGUMENT],
+  ["padStart", 1],
+  ["padEnd", 1],
+  ["repeat", NO_ARGUMENT],
+  ["replace", 1],
+  ["replaceAll", 1],
+  ["normalize", NO_ARGUMENT],
+  ["toWellFormed", NO_ARGUMENT],
+]);
+
+/**
+ * The initializer of the const that `name` names, in the same file, as in
+ * const label = "Spara"; or undefined. A let or a var, which code may set
+ * again, a parameter, an import, a function's declaration and a name taken
+ * from a pattern are not followed.
+ */
+function constValue(sourceCode, name) {
+  for (let scope = sourceCode.getScope(name); scope !== null; scope = scope.upper) {
+    const variable = scope.set.get(name.name);
+    if (variable !== undefined) {
+      const definition = variable.defs.find((def) => def.type === "Variable");
+      return definition?.parent.kind === "const" && definition.node.id === definition.name ? (definition.node.init ?? undefined) : undefined;
+    }
+  }
+  return undefined;
+}
+
+/** Follows no name: the guard of a spread attribute reads only what is written there. */
+const noConst = () => undefined;
+
+/** Whether `part` is a function written there, or a const's name that `constOf` follows to one. */
+function isFunctionValue(part, constOf) {
+  const seen = new Set();
+  let value = part;
+  while (value?.type === "Identifier" && !seen.has(value)) {
+    seen.add(value);
+    value = constOf(value);
+  }
+  return value !== undefined && FUNCTION_VALUE.has(value.type);
+}
+
+/**
+ * The parts of a call that carry its value on: the function it calls and
+ * the functions it takes, written there or bound to a const; and for a
+ * method of OWN_RESULT, the object it is called on and the arguments that
+ * put text in its result.
+ */
+function callFields(call, constOf) {
+  const parts = [call.callee, ...call.arguments].filter((part) => isFunctionValue(part, constOf));
+  const from = call.callee.type === "MemberExpression" ? OWN_RESULT.get(memberKey(call.callee)) : undefined;
+  return from === undefined ? parts : [...parts, call.callee.object, ...call.arguments.slice(from)];
+}
+
+/**
+ * The fields of a node that carry its value on to what a screen shows, each
+ * with the keys still to read from it (`path`, whose last key is read
+ * first): both
  * branches of a conditional (not its test), both sides of a logical and of a
  * +, what a type assertion wraps, an array's items, an object literal's
- * values (not its keys), the object of a member, so ["Nej", "Ja"][i] and
- * { sv: "Svenska" }[code] are read (not the member's name or index), a
- * sequence's last value, what an assignment assigns, with = or a compound
- * operator such as ||= or ??= (not its target), a template literal's values,
- * a tagged template's text and values, such as String.raw`Spara`, and an
- * optional chain's value. A function's value is what it returns, and what
- * it yields if it is a generator (resultsOf): a render-function child such
- * as a select's value, children={fn} or render={fn}. A call carries on the
- * function it calls, when that is written there (an IIFE), and the functions
- * that it takes, such as .map's callback.
- * A call's other arguments do not, so t("key") and a code that a formatter
- * takes are let through, nor does the object whose method it calls:
- * ["sv", "en"].map(fn) holds codes, and a method's result is its own, so
- * ["Nej", "Ja"].at(i) and "Nej".toUpperCase() are not read. A tagged template
- * is a call to its tag too, but its text is written in the JSX as a template
- * literal's is, and t() takes its key as a plain string, so its text is read.
- * A name is not followed, nor what a named function returns.
+ * values (not its keys), a member's object, a sequence's last value, what an
+ * assignment assigns, with = or a compound operator such as ||= or ??= (not
+ * its target), a template literal's values, a tagged template's text and
+ * values, such as String.raw`Spara`, an optional chain's value, and a
+ * const's value (constOf), so a name bound to a text, an array or an object
+ * in the same file is read. A member reads its object with its key: an
+ * object literal then gives only the value of that key, and of a key that
+ * is not written, so menu.save reads "Spara" in const menu = { save: "Spara",
+ * size: 2 } and menu.size does not. A key that the member does not write,
+ * as in labels[i], reads every value, and an array gives every item. The
+ * keys go on through a conditional, a logical, a type assertion, a spread,
+ * a sequence, an assignment, an optional chain and a name. A node that makes
+ * a new value, such as a call, a + or a template literal, reads its parts
+ * whole.
+ * A function's value is what it returns, and what it yields if it is a
+ * generator (resultsOf): a render-function child such as a select's value,
+ * children={fn} or render={fn}. A call carries on the parts of callFields:
+ * an IIFE, .map's callback, a const function called or passed by its name,
+ * and the object of a method of OWN_RESULT, so ["Nej", "Ja"].at(i) and
+ * "Nej".toUpperCase() are read. A call's other arguments do not, so
+ * t("key") and a code that a formatter takes are let through, nor does the
+ * object of another method: ["sv", "en"].map(fn) holds codes. A tagged
+ * template is a call to its tag too, but its text is written in the JSX as a
+ * template literal's is, and t() takes its key as a plain string, so its
+ * text is read.
  */
-function valueFields(node, keys) {
+function valueFields(node, path, keys, constOf) {
+  const fresh = (nodes) => nodes.map((child) => [child, []]);
+  const same = (nodes) => nodes.map((child) => [child, path]);
+  const rest = path.slice(0, -1);
   switch (node.type) {
+    case "Identifier": {
+      const value = constOf(node);
+      return value === undefined ? [] : same([value]);
+    }
     case "ArrowFunctionExpression":
-      return node.expression ? [node.body] : [...resultsOf(node.body, keys)];
+      return fresh(node.expression ? [node.body] : [...resultsOf(node.body, keys)]);
     case "FunctionExpression":
-      return [...resultsOf(node.body, keys)];
+      return fresh([...resultsOf(node.body, keys)]);
     case "CallExpression":
-      return [node.callee, ...node.arguments].filter((part) => FUNCTION_VALUE.has(part.type));
+      return fresh(callFields(node, constOf));
     case "ChainExpression":
-      return [node.expression];
+    case "JSXExpressionContainer":
+      return same([node.expression]);
     case "ConditionalExpression":
-      return [node.consequent, node.alternate];
+      return same([node.consequent, node.alternate]);
     case "LogicalExpression":
-      return [node.left, node.right];
+      return same([node.left, node.right]);
     case "BinaryExpression":
-      return node.operator === "+" ? [node.left, node.right] : [];
+      return node.operator === "+" ? fresh([node.left, node.right]) : [];
     case "TSAsExpression":
     case "TSSatisfiesExpression":
     case "TSNonNullExpression":
     case "TSTypeAssertion":
     case "SpreadElement":
-      return [node.expression ?? node.argument];
+      return same([node.expression ?? node.argument]);
     case "ArrayExpression":
-      return node.elements.filter((element) => element !== null);
-    case "ObjectExpression":
-      return node.properties.map((property) => (property.type === "Property" ? property.value : property));
+      return node.elements.filter((element) => element !== null).map((element) => [element, element.type === "SpreadElement" ? path : rest]);
+    case "ObjectExpression": {
+      const key = path.at(-1) ?? ANY_KEY;
+      return node.properties.flatMap((property) => {
+        if (property.type !== "Property") {
+          return [[property, path]];
+        }
+        const own = propertyKey(property);
+        return key === ANY_KEY || own === ANY_KEY || own === key ? [[property.value, rest]] : [];
+      });
+    }
     case "MemberExpression":
-      return [node.object];
+      return [[node.object, [...path, memberKey(node)]]];
     case "SequenceExpression":
-      return [node.expressions.at(-1)];
+      return same([node.expressions.at(-1)]);
     case "AssignmentExpression":
-      return [node.right];
+      return same([node.right]);
     case "TemplateLiteral":
-      return node.expressions;
+      return fresh(node.expressions);
     case "TaggedTemplateExpression":
-      return [node.quasi];
-    case "JSXExpressionContainer":
-      return [node.expression];
+      return fresh([node.quasi]);
     default:
       return [];
   }
 }
 
 /**
- * `node` and every node that its value comes from, to any depth, but not
- * past a node for which `stop` holds. `keys` are the parser's visitor keys.
+ * `node` and every node that its value comes from, to any depth, each with
+ * the keys still to read from it (valueFields), but not past a node for
+ * which `stop` holds. `keys` are the parser's visitor keys, and `constOf`
+ * gives a const's value. A node comes once for each path of keys, and a
+ * cycle of names ends where it comes back.
  */
-function* valuesOf(node, keys, stop = () => false) {
-  yield node;
-  if (stop(node)) {
-    return;
+function* valuesOf(node, keys, constOf, stop = () => false) {
+  const seen = new Map();
+  const open = new Set();
+  function* walk(value, path) {
+    const id = JSON.stringify(path.map((key) => (key === ANY_KEY ? null : key)));
+    const paths = seen.get(value) ?? new Set();
+    if (paths.has(id) || open.has(value)) {
+      return;
+    }
+    seen.set(value, paths.add(id));
+    yield [value, path];
+    if (stop(value, path)) {
+      return;
+    }
+    open.add(value);
+    for (const [field, fieldPath] of valueFields(value, path, keys, constOf)) {
+      yield* walk(field, fieldPath);
+    }
+    open.delete(value);
   }
-  for (const field of valueFields(node, keys)) {
-    yield* valuesOf(field, keys, stop);
-  }
+  yield* walk(node, []);
 }
 
 /** An object literal, which a spread attribute must not be: the guard stops at the first. */
 const isObjectLiteral = (node) => node.type === "ObjectExpression";
+
+/** An object literal as a whole, not one that a member reads a key of: the attributes of a spread or of createElement's props. */
+const isAttributes = (node, path) => isObjectLiteral(node) && path.length === 0;
 
 /** A string literal, or a template literal, with a letter in its own text. */
 function holdsText(node) {
@@ -397,35 +563,82 @@ function holdsText(node) {
   return node.type === "TemplateLiteral" && node.quasis.some((quasi) => LETTER_PATTERN.test(quasi.value.cooked ?? quasi.value.raw));
 }
 
+/** The name of a call to createElement: React's, also as React.createElement, and the document's. */
+const CREATE_ELEMENT = "createElement";
+
+/** A member that sets what a screen shows as text: textContent and innerText, and the document's title. */
+function setsText(member) {
+  const key = memberKey(member);
+  const { object } = member;
+  const isDocument = (object.type === "Identifier" && object.name === "document") || (object.type === "MemberExpression" && memberKey(object) === "document");
+  return key === "textContent" || key === "innerText" || (key === "title" && isDocument);
+}
+
 /**
  * A selector cannot follow a value to any depth, so this local rule does
  * (issue #13; plan 2.13). It refuses a string or a template literal with a
- * letter in the expression written as a JSX child, or as the value of an
- * attribute whose text a screen shows (isTextAttribute), or as a spread
- * child, along the fields of valueFields to any depth:
+ * letter in what a screen shows, along the fields of valueFields to any
+ * depth: the expression written as a JSX child or a spread child, or as the
+ * value of an attribute whose text a screen shows (isTextAttribute):
  * <p>{a ? null : b ? "Fel" : null}</p>, <p>{"Totalt: " + n}</p>,
  * <p>{"Spara" as string}</p>, <p>{(v) => v ?? "Välj"}</p>,
  * <p>{["Nej", "Ja"][i]}</p>, <p>{(shown ||= "Okänd")}</p>,
  * <p>{(function* () { yield "Spara"; })()}</p>,
- * <p>{String.raw`Spara`}</p> and <p>{...["Spara"]}</p> alike. An object
- * literal's values are read too, so an object of settings in a text
- * attribute, such as label={{ position: "top" }}, is refused: name it as a
- * const. It refuses a spread attribute of an object literal, which would
- * hide the attributes written in it: write each attribute itself. That
- * guard stops at the object, so it reports it once. The rule reads only what
- * is written in the JSX. It does not follow a name, so a text bound to a
- * const, a spread of a named object, and a text set outside JSX, such as
- * through React's createElement or an assignment to document.title, are not
- * seen. Nor does it read the object whose method a call calls (valueFields).
+ * <p>{String.raw`Spara`}</p>, <p>{...["Spara"]}</p> and
+ * <p>{["Nej", "Ja"].at(i)}</p> alike. It follows a const's name to its
+ * value in the same file, so const label = "Spara" and <p>{label}</p> is
+ * refused, as is <p>{menu.save}</p> with const menu = { save: "Spara" }.
+ * An object literal's values are read too, so an object of settings in a
+ * text attribute, such as label={{ position: "top" }}, is refused, also
+ * through a const: pass it under a name that is no text attribute's, such
+ * as labelPosition. A spread attribute of a name, or of
+ * anything else that is no object literal, is read through names to the
+ * object literals it gives: the value of each text attribute in them, and
+ * of a key that is not written, and the objects that they spread. So
+ * <p {...props} /> with const props = { title: "Spara" } is refused, and a
+ * spread of an id, a class name or a handler is let through. A spread
+ * attribute of an object literal, which would hide the attributes written
+ * in it, is refused: write each attribute itself. That guard stops at the
+ * object and follows no name, so it reports it once. Outside JSX, it reads
+ * createElement's children and the text attributes of its props, but not
+ * its type, and the value assigned to document.title, textContent or
+ * innerText. Each text is reported once, where it is written.
+ * It does not follow a let, a var, a parameter, an import, a function's
+ * declaration or a name taken from a pattern, nor a call's other arguments,
+ * so String("Spara") is not read, nor a text set in other ways outside
+ * JSX, such as through innerHTML, setAttribute, a text node or
+ * Object.assign, or through createElement under another name.
  */
 const screenTextRule = {
   meta: { type: "problem", schema: [], messages: { text: textMessage, spread: spreadMessage } },
   create(context) {
-    const keys = context.sourceCode.visitorKeys;
+    const { sourceCode } = context;
+    const keys = sourceCode.visitorKeys;
+    const constOf = (name) => constValue(sourceCode, name);
+    const reported = new Set();
     const check = (value) => {
-      for (const node of valuesOf(value, keys)) {
-        if (holdsText(node)) {
+      for (const [node] of valuesOf(value, keys, constOf)) {
+        if (holdsText(node) && !reported.has(node)) {
+          reported.add(node);
           context.report({ node, messageId: "text" });
+        }
+      }
+    };
+    // The text attributes of the objects that `value` gives as attributes, not of an object in `done`.
+    const checkAttributes = (value, done) => {
+      for (const [node, path] of valuesOf(value, keys, constOf, isAttributes)) {
+        if (isAttributes(node, path) && !done.has(node)) {
+          done.add(node);
+          for (const property of node.properties) {
+            if (property.type === "SpreadElement") {
+              checkAttributes(property.argument, done);
+            } else {
+              const key = propertyKey(property);
+              if (key === ANY_KEY || isTextAttribute(key)) {
+                check(property.value);
+              }
+            }
+          }
         }
       }
     };
@@ -439,10 +652,29 @@ const screenTextRule = {
         }
       },
       JSXSpreadAttribute(node) {
-        for (const value of valuesOf(node.argument, keys, isObjectLiteral)) {
-          if (isObjectLiteral(value)) {
+        const written = new Set();
+        for (const [value] of valuesOf(node.argument, keys, noConst, isObjectLiteral)) {
+          if (isObjectLiteral(value) && !written.has(value)) {
+            written.add(value);
             context.report({ node: value, messageId: "spread" });
           }
+        }
+        checkAttributes(node.argument, written);
+      },
+      CallExpression(node) {
+        const { callee } = node;
+        const name = callee.type === "MemberExpression" ? memberKey(callee) : callee.type === "Identifier" ? callee.name : undefined;
+        if (name === CREATE_ELEMENT) {
+          const [, props, ...children] = node.arguments;
+          if (props !== undefined) {
+            checkAttributes(props, new Set());
+          }
+          children.forEach(check);
+        }
+      },
+      AssignmentExpression(node) {
+        if (node.left.type === "MemberExpression" && setsText(node.left)) {
+          check(node.right);
         }
       },
     };

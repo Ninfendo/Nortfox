@@ -7,9 +7,11 @@
 // packages/engine and packages/i18n, in every code file's extension,
 // outside their tests: the *.test.ts files, which vitest runs and each
 // package's build leaves out. A file of another extension named like a test
-// ships, so it is read. The catalogues of packages/i18n are read too, so no
-// text there starts with the word Set or Reset: the guard cannot tell such a
-// text from a statement.
+// ships, so it is read. The catalogues of packages/i18n are read too, each
+// .ts file right in its folder catalogue/. A string value of a catalogue's
+// object is a text, never SQL, so the guard reads it as a text: a SET or
+// RESET in it starts no statement (CATALOGUE_TEXTS). Every other rule
+// reads the texts, and every other part of a catalogue is read as code.
 // In that code:
 //
 // - Only modules/memberships/resolve.ts names access.active_membership, the
@@ -37,9 +39,10 @@
 //   interpolation, as DO'…' or DO${…}, which runs statements that a text
 //   cannot read. SET CONSTRAINTS and SET TRANSACTION set no setting, and an
 //   UPDATE names its table as it is, not through an interpolation, so its
-//   SET starts no statement. The migration runner pins its own search path
-//   with set_config, for its reason. A transaction in a company takes its
-//   company only as a company access (db/database.ts), which only
+//   SET starts no statement, nor does a SET or RESET in a catalogue's text,
+//   such as "Set up two-step sign-in". The migration runner pins its own
+//   search path with set_config, for its reason. A transaction in a company
+//   takes its company only as a company access (db/database.ts), which only
 //   resolve.ts makes.
 // - No file writes a name or a text in SQL's Unicode escapes (U&"…" or
 //   U&'…'), which the server never needs.
@@ -73,6 +76,8 @@
 // read in full before it merges (AGENTS.md). A test file is not read: the
 // tests read and write the table and set the settings by hand to prove the
 // database's rules, and build their principals through resolve.ts.
+
+import ts from "typescript";
 
 /** The one file that calls the one function and makes its objects. */
 export const RESOLVE = "apps/server/src/modules/memberships/resolve.ts";
@@ -123,6 +128,21 @@ export const TABLE_EXCEPTIONS: Readonly<Record<string, TableException>> = {
     why: "The table guard pins the policies of each company table as the catalog prints them, and the owner's policy by person on the companies names the memberships. It reads the catalog, never a row.",
   },
 };
+
+/**
+ * The catalogues of packages/i18n: each .ts file right in its folder
+ * catalogue/, whose texts the patterns of a SET or RESET statement do not
+ * read, and why. A text is a string value of the catalogue's object: a
+ * string or a template literal with no interpolation, as the value of a
+ * property of the object that the file exports as a const, or of an object
+ * in it, such as a count text's. A key, a template literal with an
+ * interpolation, and every other part of the file are no text, so they are
+ * read. A file of another path or extension is no catalogue.
+ */
+export const CATALOGUE_TEXTS = {
+  files: /^packages\/i18n\/src\/catalogue\/[^/]+\.ts$/,
+  why: "A text of a catalogue is a value that translate() fills in, and that a screen, a problem detail or a mail shows. It is never SQL, so a SET or RESET in it starts no statement, and an English text may hold the word Set or Reset where a statement could start, as in \"Set up two-step sign-in\". Code that ran a text as SQL would be code written to hide what it runs, which no text guard sees. Every other rule still reads the texts.",
+} as const;
 
 /** One file of the code the guard reads, by its path in the repository. */
 export interface SourceFile {
@@ -216,6 +236,55 @@ function unescaped(source: string): ReadText {
   return { text, joins, breaks };
 }
 
+/** An expression without the parentheses, `as` and `satisfies` around it. */
+function unwrapped(node: ts.Expression): ts.Expression {
+  return ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node) ? unwrapped(node.expression) : node;
+}
+
+/** Where the texts of `object` are in `file`, as [start, end], also those of an object in it. */
+function textsIn(object: ts.ObjectLiteralExpression, file: ts.SourceFile): (readonly [number, number])[] {
+  return object.properties.flatMap((property) => {
+    if (!ts.isPropertyAssignment(property)) {
+      return [];
+    }
+    const value = property.initializer;
+    if (ts.isStringLiteral(value) || ts.isNoSubstitutionTemplateLiteral(value)) {
+      return [[value.getStart(file), value.end] as const];
+    }
+    return ts.isObjectLiteralExpression(value) ? textsIn(value, file) : [];
+  });
+}
+
+/**
+ * A catalogue's source with each of its texts (CATALOGUE_TEXTS) blanked to
+ * spaces, but for its line breaks, so every line keeps its number: the
+ * string values of each object that the file exports as a const, as
+ * TypeScript parses them.
+ */
+function withoutTexts(source: string): string {
+  const file = ts.createSourceFile("catalogue.ts", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const texts = file.statements.flatMap((statement) => {
+    if (
+      !ts.isVariableStatement(statement) ||
+      statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword) !== true ||
+      // A const: not a let or a var, and not an await using, whose flags hold Const beside Using.
+      (statement.declarationList.flags & ts.NodeFlags.Const) === 0 ||
+      (statement.declarationList.flags & ts.NodeFlags.Using) !== 0
+    ) {
+      return [];
+    }
+    return statement.declarationList.declarations.flatMap((declaration) => {
+      const value = declaration.initializer === undefined ? undefined : unwrapped(declaration.initializer);
+      return value !== undefined && ts.isObjectLiteralExpression(value) ? textsIn(value, file) : [];
+    });
+  });
+  let blanked = source;
+  for (const [start, end] of texts) {
+    blanked = blanked.slice(0, start) + blanked.slice(start, end).replace(/[^\n\r\u2028\u2029]/g, " ") + blanked.slice(end);
+  }
+  return blanked;
+}
+
 /** The one function, by its bare name, in any case: a schema in front, quoted or not, does not hide it. */
 const THE_FUNCTION = new RegExp(`${NOT_AN_IDENTIFIER_BEFORE}active_membership${NOT_AN_IDENTIFIER_AFTER}`, "gi");
 
@@ -253,6 +322,15 @@ const SET_CONFIG = new RegExp(`${NOT_AN_IDENTIFIER_BEFORE}set_config${NOT_AN_IDE
  */
 const GLUED = '(?:\\\\?"(?=[\\w$\\u0080-\\uffff])|\\$\\{)';
 
+/** SET LOCAL and SET SESSION, anywhere. */
+const SET_LOCAL_OR_SESSION = new RegExp(`${NOT_AN_IDENTIFIER_BEFORE}set${SQL_SPACE}+(?:local|session)${NOT_AN_IDENTIFIER_AFTER}`, "gi");
+
+/** A SET or a RESET that starts a statement (SETTINGS). */
+const SET_OR_RESET = new RegExp(
+  `(?<=(?:[;'\`}]|(?<![\\w$\\\\])")${SQL_SPACE}*)(?:re)?set(?=${SQL_SPACE}|${GLUED})(?!${SQL_SPACE}*(?:[=(]|(?:constraints|transaction)${NOT_AN_IDENTIFIER_AFTER}|[\\w$#]+\\s*\\())`,
+  "gi",
+);
+
 /**
  * The transaction's settings, in any case; and the ways to set a setting by
  * a name from elsewhere, in any case: SET LOCAL and SET SESSION anywhere; a
@@ -265,15 +343,14 @@ const GLUED = '(?:\\\\?"(?=[\\w$\\u0080-\\uffff])|\\$\\{)';
  * a letter, a digit or a backslash closes a SQL name, as in UPDATE
  * "access"."x" SET, so it starts no statement. So an UPDATE names its table
  * as it is, not through an interpolation. PostgreSQL reads DO glued to a
- * dollar quote or to E' as one name, so neither is a DO block.
+ * dollar quote or to E' as one name, so neither is a DO block. A text of a
+ * catalogue holds no statement (CATALOGUE_TEXTS), so the two patterns of a
+ * SET or RESET statement read a catalogue without its texts.
  */
 const SETTINGS: readonly RegExp[] = [
   new RegExp(dotted("nortfox", "(?:company_id|actor_id|actor_kind|channel)"), "gi"),
-  new RegExp(`${NOT_AN_IDENTIFIER_BEFORE}set${SQL_SPACE}+(?:local|session)${NOT_AN_IDENTIFIER_AFTER}`, "gi"),
-  new RegExp(
-    `(?<=(?:[;'\`}]|(?<![\\w$\\\\])")${SQL_SPACE}*)(?:re)?set(?=${SQL_SPACE}|${GLUED})(?!${SQL_SPACE}*(?:[=(]|(?:constraints|transaction)${NOT_AN_IDENTIFIER_AFTER}|[\\w$#]+\\s*\\())`,
-    "gi",
-  ),
+  SET_LOCAL_OR_SESSION,
+  SET_OR_RESET,
   new RegExp(`${NOT_AN_IDENTIFIER_BEFORE}pg_settings${NOT_AN_IDENTIFIER_AFTER}`, "gi"),
   new RegExp(
     `${NOT_AN_IDENTIFIER_BEFORE}do(?:${SQL_SPACE}*'|\\$\\{|${SQL_SPACE}+(?:\\$|e'|language(?:${SQL_SPACE}+|(?=["']))\\S+?${SQL_SPACE}*(?:\\$|e?')))`,
@@ -366,10 +443,12 @@ function lineAt(read: ReadText, index: number): number {
 function fileProblems(file: SourceFile): string[] {
   const found: { readonly line: number; readonly rule: number; readonly problem: string }[] = [];
   const read = unescaped(file.text);
+  const statements = CATALOGUE_TEXTS.files.test(file.path) ? unescaped(withoutTexts(file.text)) : read;
   RULES.forEach((rule, index) => {
     for (const pattern of rule.patterns(file.path)) {
-      for (const match of read.text.matchAll(pattern)) {
-        const line = lineAt(read, match.index);
+      const text = pattern === SET_LOCAL_OR_SESSION || pattern === SET_OR_RESET ? statements : read;
+      for (const match of text.text.matchAll(pattern)) {
+        const line = lineAt(text, match.index);
         if (!found.some((seen) => seen.line === line && seen.rule === index)) {
           found.push({ line, rule: index, problem: rule.problem(match) });
         }

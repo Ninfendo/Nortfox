@@ -376,6 +376,244 @@ describe("every screen text comes from packages/i18n (issue #13; plan 2.13)", ()
   });
 });
 
+/** The screen paths, where nortfox/screen-text holds. */
+const SCREENS = ["apps/web/src/probe.tsx", "packages/ui/src/probe.tsx", "apps/web/src/probe.test.tsx"];
+
+/** The message of nortfox/screen-text on a text. */
+const SCREEN_TEXT = "Screen text comes from packages/i18n";
+
+/** The names that the probes below use: t() and a formatter, a count and a flag. */
+const SCREEN_NAMES =
+  "const t = (key: string): string => key;\nconst label = (n: number, c: string): string => c + String(n);\nconst count = 1;\nconst busy = true;\nconst version = \"1\";\nvoid t; void label; void count; void busy; void version;\n";
+
+/** The messages of every rule, with their lines, for `code` after SCREEN_NAMES in a file at `path`. */
+async function screenMessages(path: string, code: string): Promise<{ readonly line: number; readonly message: string }[]> {
+  const [result] = await eslint.lintText(`${SCREEN_NAMES}${code}`, { filePath: path });
+  return (result?.messages ?? []).map(({ line, message }) => ({ line, message }));
+}
+
+describe("the JSX text rule follows a const name, a member, a named spread and a text set outside JSX (#127)", () => {
+  it.each(
+    SCREENS.flatMap((path) =>
+      [
+        // A const name, followed to its initializer, also through another name, a conditional, a type assertion or a function's scope.
+        'const saveText = "Spara";\nexport const x = <p>{saveText}</p>;',
+        "const saveText = `Spara`;\nexport const x = <p>{saveText}</p>;",
+        'const saveText = "Spara";\nconst shown = saveText;\nexport const x = <p>{shown}</p>;',
+        'const saveText = busy ? "Sparar" : "Spara";\nexport const x = <p>{saveText}</p>;',
+        'const saveText = "Spara" as const;\nexport const x = <p>{saveText}</p>;',
+        'const answers = ["Nej", "Ja"];\nexport const x = <p>{answers[count]}</p>;',
+        'const closeText = "Stäng";\nexport const x = <button aria-label={closeText} />;',
+        'const closeText = "Stäng";\nexport const x = <p>{busy ? closeText : null}</p>;',
+        'const saveText = "Spara";\nexport const x = <p>{...[saveText]}</p>;',
+        'export function X() {\n  const saveText = "Spara";\n  return <p>{saveText}</p>;\n}',
+        // A member of a const object literal: by its name, in brackets, nested, through a spread in it, or with a key that is not written.
+        'const menu = { save: "Spara" };\nexport const x = <p>{menu.save}</p>;',
+        'const menu = { save: "Spara" } as const;\nexport const x = <p>{menu.save}</p>;',
+        'const menu = { save: "Spara" };\nexport const x = <p>{menu["save"]}</p>;',
+        'const menu = { "save-as": "Spara som" };\nexport const x = <p>{menu["save-as"]}</p>;',
+        'const menu = { file: { save: "Spara" } };\nexport const x = <p>{menu.file.save}</p>;',
+        'const base = { save: "Spara" };\nconst menu = { ...base, size: 2 };\nexport const x = <p>{menu.save}</p>;',
+        'const menu = { save: "Spara", open: "Öppna" };\nexport const x = <p>{menu[busy ? "save" : "open"]}</p>;',
+        'const menu = { save: "Spara" };\nexport const x = <p>{menu?.save}</p>;',
+        'const menus = [{ save: "Spara" }];\nexport const x = <p>{menus[0]?.save}</p>;',
+        'const menu = { get save() { return "Spara"; } };\nexport const x = <p>{menu.save}</p>;',
+        'const menu = { save: "Spara" };\nexport const x = <button aria-label={menu.save} />;',
+        // A named spread's object: the values of its text attributes, also through a name, a spread in it, a conditional or a member.
+        'const props = { title: "Spara" };\nexport const x = <p {...props} />;',
+        'const props = { children: "Spara" };\nexport const x = <p {...props} />;',
+        'const props = { "aria-label": "Stäng" };\nexport const x = <button {...props} />;',
+        'const props = { errorText: "Fel" };\nexport const x = <Field {...props} />;',
+        'const closeText = "Stäng";\nconst props = { title: closeText };\nexport const x = <p {...props} />;',
+        'const base = { title: "Spara" };\nconst props = { ...base, id: "x" };\nexport const x = <p {...props} />;',
+        'const props = { title: "Spara" };\nexport const x = <p {...(busy ? props : undefined)} />;',
+        'const props = { title: "Spara" } as const;\nexport const x = <p {...props} />;',
+        'const menu = { props: { title: "Spara" } };\nexport const x = <p {...menu.props} />;',
+        // A const function, called or passed by its name.
+        'const saveText = () => "Spara";\nexport const x = <p>{saveText()}</p>;',
+        'const render = () => "Spara";\nexport const x = <p>{[1].map(render)}</p>;',
+        'const render = () => "Spara";\nexport const x = <Foo render={render} />;',
+        'const props = () => ({ title: "Spara" });\nexport const x = <p {...props()} />;',
+        // createElement: its children, and the text attributes of its props.
+        'import { createElement } from "react";\nexport const x = createElement("p", null, "Spara");',
+        'import * as React from "react";\nexport const x = React.createElement("p", null, "Spara");',
+        'import { createElement } from "react";\nexport const x = createElement("p", { title: "Stäng" });',
+        'import { createElement } from "react";\nexport const x = createElement("p", { children: "Spara" });',
+        'import { createElement } from "react";\nconst saveText = "Spara";\nexport const x = createElement("p", null, busy ? saveText : null);',
+        'import { createElement } from "react";\nconst props = { "aria-label": "Stäng" };\nexport const x = createElement("button", props);',
+        'import { createElement } from "react";\nexport const x = createElement("p", null, ...["Spara"]);',
+        // A text assigned to document.title, textContent or innerText.
+        'document.title = "Spara";',
+        'window.document.title = "Spara";',
+        'const saveText = "Spara";\ndocument.title = saveText;',
+        "document.title = `Spara ${String(count)}`;",
+        'const el = document.createElement("p");\nel.textContent = "Spara";',
+        'const el = document.createElement("p");\nel.innerText = "Spara";',
+        'const el = document.createElement("p");\nel["textContent"] = "Spara";',
+        'const el = document.createElement("p");\nel.textContent += " kr";',
+        'const el = document.createElement("p");\nel.textContent = busy ? "Sparar" : "Spara";',
+        'document.querySelector("p")!.textContent = "Spara";',
+      ].map((code) => [path, code] as const),
+    ),
+  )("refuses literal text in %s: %s", async (path, code) => {
+    const found = await screenMessages(path, code);
+    expect(found.some(({ message }) => message.includes(SCREEN_TEXT)), JSON.stringify(found)).toBe(true);
+  });
+
+  it.each(
+    SCREENS.flatMap((path) =>
+      [
+        // A const object, text or function that no screen shows.
+        'export const menu = { save: "Spara" };\nexport const x = <p>{t("app.name")}</p>;',
+        'export const saveText = "Spara";\nexport const x = <p>{count}</p>;',
+        'export const props = { title: "Spara" };\nexport const x = <p className="text-sm" />;',
+        'export const render = () => "Spara";\nexport const x = <p>{t("app.name")}</p>;',
+        // A member that shows a value of its object that holds no text.
+        'const menu = { save: "Spara", size: 2 };\nexport const x = <p>{menu.size}</p>;',
+        'const menu = { file: { save: "Spara" }, size: 2 };\nexport const x = <p>{menu.size}</p>;',
+        'const menu = { save: t("app.name"), size: 2 };\nexport const x = <p>{menu.save}</p>;',
+        // Codes, ids and class names, which no screen shows as text.
+        'const code = "SEK";\nexport const x = <p>{label(count, code)}</p>;',
+        'const id = "save-button";\nexport const x = <button id={id} aria-label={t("app.name")} />;',
+        'const classes = { box: "text-sm font-semibold" };\nexport const x = <p className={classes.box} />;',
+        'const state = busy ? "open" : "closed";\nexport const x = <p data-state={state} />;',
+        'const style = { fontWeight: "bold" };\nexport const x = <p style={style} />;',
+        'const languages = ["sv", "en"];\nexport const x = <ul>{languages.map((code) => <li key={code} lang={code}>{t("app.name")}</li>)}</ul>;',
+        // A named spread of the attributes that the rule allows, of a text from the catalogue, and of a handler.
+        'const box = { id: "box", className: "text-sm", role: "alert", "data-state": "open" };\nexport const x = <p {...box} />;',
+        'const props = { title: t("app.name"), className: "text-sm" };\nexport const x = <p {...props} />;',
+        'const base = { id: "box" };\nconst props = { ...base, className: "text-sm" };\nexport const x = <p {...props} />;',
+        'const handlers = { onClick: () => "Spara" };\nexport const x = <button {...handlers} />;',
+        // A const function whose result is no text, called by its name, and a handler.
+        'const unit = (): string => t("app.name");\nexport const x = <p>{unit()}</p>;',
+        'const onSave = () => "Spara";\nexport const x = <button onClick={onSave} />;',
+        // createElement's type and the attributes of its props that show no text, and document.createElement's tag.
+        'import { createElement } from "react";\nexport const x = createElement("p", { className: "text-sm", id: "x" }, t("app.name"));',
+        'export const x = document.createElement("div");',
+        // A title that is not the document's, and a text from the catalogue, or no text, set outside JSX.
+        'export const page = { title: "" };\npage.title = "Spara";',
+        'document.title = t("app.name");',
+        'const el = document.createElement("p");\nel.textContent = t("app.name");\nel.className = "text-sm";\nel.innerText = "";',
+        // A cycle of names, which the rule leaves without looping.
+        "const a: string = b;\nconst b: string = a;\nexport const x = <p>{a}</p>;\nexport const y = b;",
+        "const a: object = { ...b };\nconst b: object = { ...a };\nexport const x = <p {...a} />;\nexport const y = b;",
+        "const a: string = a.x;\nexport const x = <p>{a}</p>;",
+      ].map((code) => [path, code] as const),
+    ),
+  )("lets a value that no screen shows as text through in %s: %s", async (path, code) => {
+    expect(await screenMessages(path, code)).toEqual([]);
+  });
+
+  it("reports a text once, where it is written, also when it reaches a screen in three ways", async () => {
+    const found = await screenMessages("apps/web/src/probe.tsx", 'const saveText = "Spara";\nexport const x = <p title={saveText}>{saveText}</p>;\ndocument.title = saveText;');
+    const texts = found.filter(({ message }) => message.includes(SCREEN_TEXT));
+    expect(texts.map(({ line }) => line), JSON.stringify(found)).toEqual([SCREEN_NAMES.split("\n").length]);
+  });
+});
+
+describe("the JSX text rule reads the object of a method that gives back its items or its own text (#130)", () => {
+  it.each(
+    SCREENS.flatMap((path) =>
+      [
+        // The methods of the issue.
+        'export const x = (i: number) => <p>{["Nej", "Ja"].at(i)}</p>;',
+        'export const x = <p>{["Nej", "Ja"].find((word) => word.length > count)}</p>;',
+        'export const x = <p>{["Nej", "Ja"].findLast((word) => word.length > count)}</p>;',
+        'export const x = <p>{["Nej"].concat([t("app.name")])}</p>;',
+        'export const x = <p>{["Nej", "Ja"].join(", ")}</p>;',
+        'export const x = <p>{["Nej", "Ja"].slice(1)}</p>;',
+        'export const x = <p>{"Nej".toUpperCase()}</p>;',
+        'export const x = <p>{"Nej".toLowerCase()}</p>;',
+        'export const x = <p>{" Nej ".trim()}</p>;',
+        'export const x = <p>{" Nej".trimStart()}</p>;',
+        'export const x = <p>{"Nej ".trimEnd()}</p>;',
+        // And the like, of an array and of a string.
+        'export const x = <p>{"Nej".at(0)}</p>;',
+        'export const x = <p>{"Nej".charAt(0)}</p>;',
+        'export const x = <p>{"Nej".slice(1)}</p>;',
+        'export const x = <p>{"Nej".substring(1)}</p>;',
+        'export const x = <p>{"Nej".substr(1)}</p>;',
+        'export const x = <p>{"Nej".concat(t("app.name"))}</p>;',
+        'export const x = <p>{"Nej".toLocaleUpperCase("sv")}</p>;',
+        'export const x = <p>{"Nej".toLocaleLowerCase("sv")}</p>;',
+        'export const x = <p>{" Nej".trimLeft()}</p>;',
+        'export const x = <p>{"Nej ".trimRight()}</p>;',
+        'export const x = <p>{"Nej".padStart(5)}</p>;',
+        'export const x = <p>{"Nej".padEnd(5)}</p>;',
+        'export const x = <p>{"Nej".repeat(2)}</p>;',
+        'export const x = <p>{"Nej".replace("N", "n")}</p>;',
+        'export const x = <p>{"Nej".replaceAll("N", "n")}</p>;',
+        'export const x = <p>{"Nej".normalize()}</p>;',
+        'export const x = <p>{"Nej".toWellFormed()}</p>;',
+        'export const x = <p>{"Nej, Ja".split(", ")}</p>;',
+        'export const x = <p>{"Nej".toString()}</p>;',
+        'export const x = <p>{"Nej".valueOf()}</p>;',
+        'export const x = <p>{["Nej", "Ja"].filter((word) => word.length > count)}</p>;',
+        'export const x = <p>{[["Nej"], ["Ja"]].flat()}</p>;',
+        'export const x = <p>{["Nej", "Ja"].reverse()}</p>;',
+        'export const x = <p>{["Nej", "Ja"].toReversed()}</p>;',
+        'export const x = <p>{["Nej", "Ja"].sort()}</p>;',
+        'export const x = <p>{["Nej", "Ja"].toSorted()}</p>;',
+        'export const x = <p>{["Nej", "Ja"].toSpliced(0, 1)}</p>;',
+        'export const x = <p>{["Nej", "Ja"].splice(0, 1)}</p>;',
+        'export const x = <p>{["Nej", "Ja"].with(0, t("app.name"))}</p>;',
+        'export const x = <p>{["Nej", "Ja"].values()}</p>;',
+        'export const x = <p>{["Nej", "Ja"].pop()}</p>;',
+        'export const x = <p>{["Nej", "Ja"].shift()}</p>;',
+        'export const x = <p>{["Nej", "Ja"].toString()}</p>;',
+        'export const x = <p>{["Nej", "Ja"].toLocaleString()}</p>;',
+        // An argument that puts text in the result: concat's, join's separator, a fill, a replacement, an item put in.
+        'export const x = <p>{t("app.name").concat(" kr")}</p>;',
+        'export const x = <p>{[t("app.name")].concat(["Ja"])}</p>;',
+        'export const x = <p>{[t("app.name"), t("health.up")].join(" och ")}</p>;',
+        'export const x = <p>{t("app.name").padStart(9, "Nej")}</p>;',
+        'export const x = <p>{t("app.name").padEnd(9, "Nej")}</p>;',
+        'export const x = <p>{t("app.name").replace("x", "Nej")}</p>;',
+        'export const x = <p>{t("app.name").replaceAll("x", "Nej")}</p>;',
+        'export const x = <p>{[t("app.name")].with(0, "Nej")}</p>;',
+        'export const x = <p>{[t("app.name")].toSpliced(0, 0, "Nej")}</p>;',
+        'export const x = <p>{[t("app.name")].fill("Nej")}</p>;',
+        // An optional call, a key in brackets, a const name, and a text attribute.
+        'export const x = <p>{["Nej", "Ja"]?.at(count)}</p>;',
+        'export const x = <p>{["Nej", "Ja"].at?.(count)}</p>;',
+        'export const x = <p>{["Nej", "Ja"]["at"](count)}</p>;',
+        'const answers = ["Nej", "Ja"];\nexport const x = <p>{answers.at(count)}</p>;',
+        'export const x = <button aria-label={"Stäng".toUpperCase()} />;',
+      ].map((code) => [path, code] as const),
+    ),
+  )("refuses literal text in %s: %s", async (path, code) => {
+    const found = await screenMessages(path, code);
+    expect(found.some(({ message }) => message.includes(SCREEN_TEXT)), JSON.stringify(found)).toBe(true);
+  });
+
+  it.each(
+    SCREENS.flatMap((path) =>
+      [
+        // map's result comes from its callback, so its object of codes is not read.
+        'const fn = (code: string) => <option key={code} value={code}>{t("app.name")}</option>;\nexport const x = <select>{["sv", "en"].map(fn)}</select>;',
+        'export const x = <select>{["sv", "en"].map((code) => <option key={code} value={code}>{t("app.name")}</option>)}</select>;',
+        // A method whose result is no item of its object, and an argument that puts no text in the result.
+        'export const x = <p>{["sv", "en"].indexOf(version)}</p>;',
+        'export const x = <p>{["sv", "en"].includes(version) ? t("app.name") : null}</p>;',
+        'export const x = <p>{count.toLocaleString("sv-SE")}</p>;',
+        'export const x = <p>{String(count).padStart(4, "0")}</p>;',
+        // The methods on a text from the catalogue, or on items that hold no text.
+        'export const x = <p>{t("app.name").toUpperCase()}</p>;',
+        'export const x = <p>{[t("app.name"), t("health.checking")].join(", ")}</p>;',
+        "export const x = <p>{[1, 2].at(count)}</p>;",
+      ].map((code) => [path, code] as const),
+    ),
+  )("lets codes and text from the catalogue through in %s: %s", async (path, code) => {
+    expect(await screenMessages(path, code)).toEqual([]);
+  });
+});
+
+describe("the JSX text rule reads what an assignment assigns, not its target (#133)", () => {
+  it.each(SCREENS)("lets a target that holds a literal through in %s", async (path) => {
+    expect(await screenMessages(path, 'export const x = (name: string) => <p>{(["Spara"][0] = name)}</p>;')).toEqual([]);
+  });
+});
+
 describe("packages/i18n imports nothing from the repository", () => {
   it.each(["@nortfox/client", "@nortfox/contract", "@nortfox/engine", "@nortfox/server", "@nortfox/web", "@nortfox/ui"])(
     "refuses an import of %s",
