@@ -396,3 +396,63 @@ describe("packages/i18n imports nothing from the repository", () => {
     expect(await rulesHit("packages/i18n/src/probe.test.ts", 'import { readFileSync } from "node:fs";\nexport const x = readFileSync;')).toEqual([]);
   });
 });
+
+describe("packages/ui: Lucide by name, no console, and one module that makes a <link> (plan 2.2, 2.12)", () => {
+  const LUCIDE = "Import each Lucide icon by name from lucide-react";
+  const CONSOLE = "Unexpected console statement";
+  const NO_CONSOLE = "packages/ui writes nothing to the console";
+  const LINK = "Only packages/ui/src/theme/apply.ts makes an element";
+
+  /** The messages of every rule that `code` breaks in a file at `path`. */
+  async function messages(path: string, code: string): Promise<string[]> {
+    const [result] = await eslint.lintText(code, { filePath: path });
+    return (result?.messages ?? []).map((message) => message.message);
+  }
+
+  it.each([
+    'import { DynamicIcon } from "lucide-react/dynamic";\nexport const x = DynamicIcon;',
+    'import { DynamicIcon } from "lucide-react/dynamic.js";\nexport const x = DynamicIcon;',
+    'export { default } from "lucide-react/icons/check";',
+    'export * from "lucide-react/dist/esm/lucide-react.mjs";',
+    'export const x = import("lucide-react/dynamic");',
+  ])("refuses a Lucide path but the package itself: %s", async (code) => {
+    for (const path of ["packages/ui/src/probe.tsx", "packages/ui/src/probe.browser.test.tsx", "packages/ui/scripts/probe.ts"]) {
+      expect((await messages(path, code)).some((message) => message.includes(LUCIDE)), path).toBe(true);
+    }
+  });
+
+  it("lets an icon in by name", async () => {
+    expect(await messages("packages/ui/src/probe.tsx", 'import { CheckIcon } from "lucide-react";\nexport const x = CheckIcon;')).toEqual([]);
+  });
+
+  it.each(["console.log(1);", "console.error(1);", "console.warn(1);", "console.info(1);", "globalThis.console.log(1);"])(
+    "refuses the console: %s",
+    async (code) => {
+      for (const path of ["packages/ui/src/probe.ts", "packages/ui/src/theme/apply.ts", "packages/ui/scripts/probe.ts"]) {
+        const found = await messages(path, code);
+        expect(found.some((message) => message.includes(CONSOLE) || message.includes(NO_CONSOLE)), `${path}: ${JSON.stringify(found)}`).toBe(true);
+      }
+    },
+  );
+
+  it.each([
+    'export const x = document.createElement("link");',
+    'export const x = window.document.createElement("style");',
+    'export const x = document.createElementNS("http://www.w3.org/1999/xhtml", "link");',
+    'import { createElement } from "react";\nexport const x = createElement("link", { rel: "stylesheet" });',
+    'export const x = <link rel="stylesheet" href="/x.css" />;',
+    'export const x = <style>{".x{}"}</style>;',
+  ])("refuses an element made outside theme/apply.ts: %s", async (code) => {
+    for (const path of ["packages/ui/src/probe.tsx", "packages/ui/src/theme/probe.tsx", "packages/ui/src/apply.tsx"]) {
+      expect((await messages(path, code)).some((message) => message.includes(LINK)), path).toBe(true);
+    }
+  });
+
+  it("lets theme/apply.ts make its <link>, and holds it to every other rule", async () => {
+    const apply = "packages/ui/src/theme/apply.ts";
+    expect(await messages(apply, 'export const x = document.createElement("link");')).toEqual([]);
+    expect((await messages(apply, 'void fetch("/v1/health");')).some((message) => message.includes("Call the server through @nortfox/client"))).toBe(true);
+    expect((await messages(apply, 'import { x } from "@nortfox/contract";\nexport const y = x;')).some((message) => message.includes("packages/ui may import"))).toBe(true);
+    expect((await messages(apply, 'export { DynamicIcon } from "lucide-react/dynamic";')).some((message) => message.includes(LUCIDE))).toBe(true);
+  });
+});

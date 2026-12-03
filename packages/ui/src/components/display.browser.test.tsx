@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { describe, expect, it } from "vitest";
+import { page } from "vitest/browser";
+import { render } from "vitest-browser-react";
+import "../theme/theme.css";
+import { Alert, AlertAction, AlertDescription, AlertTitle, Badge, ScrollArea, ScrollBar, Separator, Skeleton } from "./display.tsx";
+import { Initials, initialsOf } from "./initials.tsx";
+import { UiProvider } from "./provider.tsx";
+
+const TITLE = "Servern svarade inte";
+const TEXT = "Inget sparades.";
+const RETRY = "Försök igen";
+const ADMIN = "Systemadministratör";
+const ROWS = Array.from({ length: 40 }, (_, index) => `Rad ${String(index + 1)}`);
+
+describe("Alert", () => {
+  it("is read aloud with its title, its text and its action", async () => {
+    await render(
+      <Alert variant="destructive" className="max-w-md">
+        <AlertTitle>{TITLE}</AlertTitle>
+        <AlertDescription>{TEXT}</AlertDescription>
+        <AlertAction>
+          <button type="button">{RETRY}</button>
+        </AlertAction>
+      </Alert>,
+    );
+    const alert = page.getByRole("alert");
+    await expect.element(alert).toHaveTextContent(`${TITLE}${TEXT}${RETRY}`);
+    await expect.element(alert).toHaveClass("cn-alert", "cn-alert-variant-destructive", "max-w-md");
+  });
+
+  it("has the plain look by default", async () => {
+    await render(<Alert>{TEXT}</Alert>);
+    await expect.element(page.getByRole("alert")).toHaveClass("cn-alert-variant-default");
+  });
+});
+
+describe("Badge, Separator and Skeleton", () => {
+  it("show what they are", async () => {
+    const screen = await render(
+      <>
+        <Badge variant="secondary" className="ml-2">
+          {ADMIN}
+        </Badge>
+        <Badge>{ADMIN}</Badge>
+        <Separator orientation="vertical" className="h-4" />
+        <Separator />
+        <Skeleton className="h-4 w-24" />
+      </>,
+    );
+    const badges = screen.container.querySelectorAll("[data-slot=badge]");
+    expect(badges[0]?.className).toContain("cn-badge-variant-secondary");
+    expect(badges[1]?.className).toContain("cn-badge-variant-default");
+    const separators = screen.container.querySelectorAll("[data-slot=separator]");
+    expect(separators[0]?.getAttribute("aria-orientation")).toBe("vertical");
+    expect(separators[0]?.className).toContain("h-4");
+    expect(separators[1]?.getAttribute("data-orientation")).toBe("horizontal");
+    const skeleton = screen.container.querySelector("[data-slot=skeleton]");
+    expect(skeleton?.getAttribute("aria-hidden")).toBe("true");
+    expect(skeleton?.className).toContain("animate-pulse");
+  });
+});
+
+describe("ScrollArea under UiProvider", () => {
+  it("puts no <style> element on the page, and theme.css hides the native scroll bar", async () => {
+    const before = document.querySelectorAll("style").length;
+    const screen = await render(
+      <UiProvider>
+        <ScrollArea className="h-32 w-48">
+          {ROWS.map((row) => (
+            <p key={row}>{row}</p>
+          ))}
+          <ScrollBar orientation="horizontal" className="h-2" />
+        </ScrollArea>
+      </UiProvider>,
+    );
+    const viewport = screen.container.querySelector<HTMLElement>("[data-slot=scroll-area-viewport]");
+    expect(viewport).not.toBeNull();
+    expect(document.querySelectorAll("style").length).toBe(before);
+    await expect.poll(() => (viewport === null ? "" : getComputedStyle(viewport).scrollbarWidth)).toBe("none");
+  });
+
+  it("would put one there without it, so the provider is what keeps it off", async () => {
+    const before = document.querySelectorAll("style").length;
+    await render(
+      <ScrollArea>
+        <p>{TEXT}</p>
+      </ScrollArea>,
+    );
+    await expect.poll(() => document.querySelectorAll("style").length).toBeGreaterThan(before);
+  });
+});
+
+describe("Initials", () => {
+  it.each([
+    ["Elin Sten Kilvant", "EK"],
+    ["åsa öberg", "ÅÖ"],
+    ["  Zorbex  ", "Z"],
+    ["Åsa Berg", "ÅB"],
+    ["", ""],
+  ])("of %j are %j", (name, initials) => {
+    expect(initialsOf(name)).toBe(initials);
+  });
+
+  it("are skipped by a screen reader, since the name is on the screen", async () => {
+    const screen = await render(<Initials name="Elin Kilvant" size="sm" className="size-6" />);
+    const avatar = screen.container.querySelector("[data-slot=avatar]");
+    expect(avatar?.getAttribute("aria-hidden")).toBe("true");
+    expect(avatar?.getAttribute("data-size")).toBe("sm");
+    expect(avatar?.className).toContain("size-6");
+    expect(avatar?.textContent).toBe("EK");
+  });
+
+  it("have the default size by default", async () => {
+    const screen = await render(<Initials name="Elin Kilvant" />);
+    expect(screen.container.querySelector("[data-slot=avatar]")?.getAttribute("data-size")).toBe("default");
+  });
+});

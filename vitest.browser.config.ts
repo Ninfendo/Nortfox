@@ -24,7 +24,11 @@ export default defineConfig({
     projects: [
       {
         extends: true,
-        test: { name: "ui", include: ["packages/ui/src/**/*.browser.test.{ts,tsx}"] },
+        test: {
+          name: "ui",
+          include: ["packages/ui/src/**/*.browser.test.{ts,tsx}"],
+          setupFiles: ["packages/ui/test/setup.ts"],
+        },
       },
     ],
     browser: {

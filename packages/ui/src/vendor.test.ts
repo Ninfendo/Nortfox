@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// shadcn's files are vendored unchanged (D25): each file in vendor/shadcn is
+// on the table of its SOURCE.md, with its size and SHA-256, and nothing else
+// is in the folder.
+
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+
+const FOLDER = new URL("../vendor/shadcn/", import.meta.url);
+
+interface Row {
+  readonly file: string;
+  readonly bytes: number;
+  readonly sha256: string;
+}
+
+/** The rows of SOURCE.md's table of files. */
+function rows(source: string): Row[] {
+  return [...source.matchAll(/^\| `([^`]+)` \| `[^`]+` \| (\d+) \| `([0-9a-f]{64})` \|$/gm)].map(([, file, bytes, sha256]) => ({
+    file: file ?? "",
+    bytes: Number(bytes),
+    sha256: sha256 ?? "",
+  }));
+}
+
+describe("the vendored shadcn files", () => {
+  const table = rows(readFileSync(new URL("SOURCE.md", FOLDER), "utf8"));
+
+  it("are the eight styles, shadcn's utilities and the licence", () => {
+    expect(table.map((row) => row.file)).toEqual([
+      "style-vega.css",
+      "style-nova.css",
+      "style-maia.css",
+      "style-lyra.css",
+      "style-mira.css",
+      "style-luma.css",
+      "style-sera.css",
+      "style-rhea.css",
+      "tailwind.css",
+      "LICENSE",
+    ]);
+    expect(readdirSync(FOLDER).sort()).toEqual([...table.map((row) => row.file), "SOURCE.md"].sort());
+  });
+
+  it.each(table)("$file has the size and the SHA-256 of SOURCE.md", ({ file, bytes, sha256 }) => {
+    const data = readFileSync(new URL(file, FOLDER));
+    expect(data.length).toBe(bytes);
+    expect(createHash("sha256").update(data).digest("hex")).toBe(sha256);
+  });
+
+  it("are under the MIT licence", () => {
+    expect(readFileSync(new URL("LICENSE", FOLDER), "utf8")).toMatch(/^MIT License\n/u);
+  });
+});

@@ -1,0 +1,178 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { Component, type ReactNode } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { page } from "vitest/browser";
+import { render } from "vitest-browser-react";
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarGroupLabel,
+  SidebarHeader,
+  SidebarInset,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarProvider,
+  SidebarTrigger,
+  useSidebar,
+} from "./sidebar.tsx";
+
+const MENU = "Meny";
+const MAIN = "Huvudmeny";
+const HOME = "Startsida";
+const SETTINGS = "Inställningar";
+const APPEARANCE = "Mitt utseende";
+
+/** The frame's parts, with the given sidebar's options. */
+function Frame({ collapsible }: { readonly collapsible?: "offcanvas" | "icon" | "none" }) {
+  return (
+    <>
+      <Sidebar label={MAIN} collapsible={collapsible} className="border-r">
+        <SidebarHeader />
+        <SidebarContent>
+          <SidebarGroup>
+            <SidebarGroupLabel>{SETTINGS}</SidebarGroupLabel>
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton isActive render={<a href="#start" aria-current="page" />}>
+                  {HOME}
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton size="sm">{APPEARANCE}</SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarGroup>
+        </SidebarContent>
+        <SidebarFooter />
+      </Sidebar>
+      <SidebarInset>
+        <SidebarTrigger label={MENU} />
+      </SidebarInset>
+    </>
+  );
+}
+
+/** Shows the message of an error that its children throw while they render. */
+class Catch extends Component<{ readonly children: ReactNode }, { readonly message?: string }> {
+  override state: { readonly message?: string } = {};
+
+  static getDerivedStateFromError(error: Error): { readonly message: string } {
+    return { message: error.message };
+  }
+
+  override render(): ReactNode {
+    return this.state.message === undefined ? this.props.children : <p role="alert">{this.state.message}</p>;
+  }
+}
+
+const NEVER_NARROW = "(max-width: 1px)";
+const ALWAYS_NARROW = "(min-width: 1px)";
+
+afterEach(async () => {
+  await page.viewport(1280, 800);
+});
+
+describe("Sidebar", () => {
+  it("is open on a wide screen, and its trigger collapses it to its icons", async () => {
+    const changed = vi.fn();
+    const screen = await render(
+      <SidebarProvider narrowQuery={NEVER_NARROW} onOpenChange={changed} className="bg-background">
+        <Frame />
+      </SidebarProvider>,
+    );
+    const sidebar = screen.container.querySelector("[data-slot=sidebar]");
+    expect(sidebar?.getAttribute("data-state")).toBe("expanded");
+    expect(sidebar?.getAttribute("data-collapsible")).toBe("");
+    const trigger = page.getByRole("button", { name: MENU });
+    await expect.element(trigger).toHaveAttribute("aria-expanded", "true");
+    await trigger.click();
+    expect(sidebar?.getAttribute("data-state")).toBe("collapsed");
+    expect(sidebar?.getAttribute("data-collapsible")).toBe("icon");
+    await expect.element(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(changed).toHaveBeenLastCalledWith(false);
+    const wrapper = screen.container.querySelector<HTMLElement>("[data-slot=sidebar-wrapper]");
+    expect(wrapper?.style.getPropertyValue("--sidebar-width")).toBe("16rem");
+    expect(wrapper?.style.getPropertyValue("--sidebar-width-icon")).toBe("3.5rem");
+  });
+
+  it("marks the current entry, and renders an entry as the link it is given", async () => {
+    await render(
+      <SidebarProvider narrowQuery={NEVER_NARROW}>
+        <Frame />
+      </SidebarProvider>,
+    );
+    const home = page.getByRole("link", { name: HOME });
+    await expect.element(home).toHaveAttribute("aria-current", "page");
+    await expect.element(home).toHaveAttribute("data-active");
+    const appearance = page.getByRole("button", { name: APPEARANCE });
+    await expect.element(appearance).not.toHaveAttribute("data-active");
+    await expect.element(appearance).toHaveAttribute("data-size", "sm");
+  });
+
+  it("follows the open state that the caller holds", async () => {
+    const screen = await render(
+      <SidebarProvider narrowQuery={NEVER_NARROW} open={false} style={{ minHeight: "10rem" }}>
+        <Frame collapsible="offcanvas" />
+      </SidebarProvider>,
+    );
+    const sidebar = screen.container.querySelector("[data-slot=sidebar]");
+    expect(sidebar?.getAttribute("data-state")).toBe("collapsed");
+    expect(sidebar?.getAttribute("data-collapsible")).toBe("offcanvas");
+    expect(screen.container.querySelector<HTMLElement>("[data-slot=sidebar-wrapper]")?.style.minHeight).toBe("10rem");
+  });
+
+  it("can stay put", async () => {
+    const screen = await render(
+      <SidebarProvider>
+        <Frame collapsible="none" />
+      </SidebarProvider>,
+    );
+    expect(screen.container.querySelector("[data-slot=sidebar]")?.getAttribute("data-state")).toBeNull();
+  });
+
+  it("is a sheet over the content on a narrow screen, named for a screen reader", async () => {
+    await render(
+      <SidebarProvider narrowQuery={ALWAYS_NARROW}>
+        <Frame />
+      </SidebarProvider>,
+    );
+    const trigger = page.getByRole("button", { name: MENU });
+    await expect.element(trigger).toHaveAttribute("aria-expanded", "false");
+    await trigger.click();
+    const sheet = page.getByRole("dialog", { name: MAIN });
+    await expect.element(sheet).toHaveAttribute("data-mobile", "true");
+    await expect.element(page.getByRole("link", { name: HOME })).toBeVisible();
+  });
+
+  it("turns into a sheet when the screen gets narrow, and back", async () => {
+    const screen = await render(
+      <SidebarProvider narrowQuery="(max-width: 599px)">
+        <Frame />
+      </SidebarProvider>,
+    );
+    expect(screen.container.querySelector("[data-slot=sidebar-container]")).not.toBeNull();
+    await page.viewport(500, 800);
+    await expect.poll(() => screen.container.querySelector("[data-slot=sidebar-container]")).toBeNull();
+    await page.viewport(1280, 800);
+    await expect.poll(() => screen.container.querySelector("[data-slot=sidebar-container]")).not.toBeNull();
+  });
+
+  it("needs its provider", async () => {
+    const Probe = () => {
+      useSidebar();
+      return null;
+    };
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await render(
+      <Catch>
+        <Probe />
+      </Catch>,
+    );
+    await expect.element(page.getByRole("alert")).toHaveTextContent("useSidebar must be used within a SidebarProvider.");
+    logged.mockRestore();
+  });
+});

@@ -1,0 +1,7 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+/* The style Nova: shadcn's file, unchanged, compiled against the theme and
+   loaded alone, when a person picks it (theme/apply.ts). */
+
+@reference "../theme.css";
+@import "../../../vendor/shadcn/style-nova.css" layer(base);

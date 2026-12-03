@@ -13,3 +13,10 @@ import { twMerge } from "tailwind-merge";
 export function cn(...inputs: ClassValue[]): string {
   return twMerge(clsx(inputs));
 }
+
+/**
+ * A Base UI part's props, with className as plain text, which cn() takes.
+ * Base UI also takes a function of the part's state, which NortFox's
+ * components do not pass on.
+ */
+export type WithClassName<P> = Omit<P, "className"> & { readonly className?: string | undefined };

@@ -40,6 +40,16 @@ export default defineConfig({
         test: { name: "i18n", include: ["packages/i18n/src/**/*.test.ts"] },
       },
       {
+        // The tests of packages/ui that read its files, and of its build
+        // plugin. Its components' tests run in the browser run.
+        extends: true,
+        test: {
+          name: "ui",
+          include: ["packages/ui/{src,scripts}/**/*.test.ts"],
+          exclude: [...configDefaults.exclude, "**/*.browser.test.*"],
+        },
+      },
+      {
         extends: true,
         test: { name: "client", include: ["packages/client/{src,scripts}/**/*.test.ts"] },
       },

@@ -465,6 +465,36 @@ function guards(...parts) {
 
 const engineImports = onlyImports([], "The engine imports nothing from the repository.");
 
+const uiImports = onlyImports(["@nortfox/engine", "@nortfox/i18n"], "packages/ui may import i18n and the engine.");
+
+const lucideMessage =
+  "Import each Lucide icon by name from lucide-react. lucide-react/dynamic makes a chunk per icon, and its other paths are its own (plan 2.2).";
+
+/** Lucide's icons come by name from the package itself, never through a path inside it. */
+const lucideByName = {
+  imports: [{ regex: "^lucide-react/", message: lucideMessage }],
+  syntax: dynamicImportsOf("^lucide-react/", lucideMessage),
+};
+
+const consoleMessage = "packages/ui writes nothing to the console, so no token from an address reaches it (plan 2.12).";
+
+/** No console, also through the global object; the rule no-console sees the bare name. */
+const noConsole = {
+  properties: globalObjects.map((object) => ({ object, property: "console", message: consoleMessage })),
+};
+
+const elementMessage =
+  "Only packages/ui/src/theme/apply.ts makes an element that loads a file, with an address from a ?url import (plan 2.12). Render elements with JSX.";
+
+/** No element made by hand, nor a <link>, <style> or <script> in JSX: theme/apply.ts makes the one <link>. */
+const elementsOnlyInApply = {
+  syntax: [
+    { selector: "CallExpression:matches([callee.name=/^createElement(NS)?$/], [callee.property.name=/^createElement(NS)?$/])", message: elementMessage },
+    { selector: "MemberExpression[property.value=/^createElement(NS)?$/]", message: elementMessage },
+    { selector: "JSXOpeningElement[name.name=/^(link|style|script)$/]", message: elementMessage },
+  ],
+};
+
 export default defineConfig(
   globalIgnores(["**/dist/", "**/coverage/", "**/.turbo/", "**/node_modules/"]),
 
@@ -539,9 +569,18 @@ export default defineConfig(
     // web app passes in, with texts from packages/i18n.
     files: ["packages/ui/**"],
     rules: {
-      ...guards(callsNoServer, onlyImports(["@nortfox/engine", "@nortfox/i18n"], "packages/ui may import i18n and the engine."), textFromCatalogue),
+      ...guards(callsNoServer, uiImports, textFromCatalogue, lucideByName, noConsole, elementsOnlyInApply),
       "nortfox/screen-text": "error",
+      // The options too: a severity alone would keep the base block's allow list.
+      "no-console": ["error", {}],
     },
+  },
+  {
+    // The theme runtime makes the one <link>, for a style's file and a
+    // font's CSS, with addresses from ?url imports (plan 2.12). Every other
+    // rule of packages/ui holds.
+    files: ["packages/ui/src/theme/apply.ts"],
+    rules: guards(callsNoServer, uiImports, textFromCatalogue, lucideByName, noConsole),
   },
   {
     files: ["apps/server/**"],

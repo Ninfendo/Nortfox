@@ -386,3 +386,25 @@ describe("packages/i18n: who may import it, and what it may import (plan 2.12)",
     },
   );
 });
+
+describe("packages/ui: what it may import, in every file of it (plan 2.12)", () => {
+  const UI_FILES = ["packages/ui/src/probe.tsx", "packages/ui/src/probe.browser.test.tsx", "packages/ui/src/theme/apply.ts", "packages/ui/scripts/probe.ts"];
+
+  it.each(
+    UI_FILES.flatMap((path) =>
+      ["@nortfox/client", "@nortfox/contract", "@nortfox/server", "@nortfox/web", "@nortfox/client/openapi.json"].map((from) => [path, from] as const),
+    ),
+  )("refuses %s importing %s", async (path, from) => {
+    const found = await hits(path, `import { x } from "${from}";\nexport const y = x;`);
+    expect(found.map((hit) => hit.rule), JSON.stringify(found)).toContain("no-restricted-imports");
+  });
+
+  it.each(UI_FILES)("lets %s import i18n and the engine", async (path) => {
+    expect(await hits(path, 'import { sv } from "@nortfox/i18n";\nimport { parseWire } from "@nortfox/engine";\nexport const x = [sv, parseWire];')).toEqual([]);
+  });
+
+  it.each(UI_FILES.flatMap((path) => networkCalls.map((code) => [path, code] as const)))("keeps the network ban in %s: %s", async (path, code) => {
+    const found = await hits(path, code);
+    expect(found.some((hit) => hit.message.includes(CALL_SERVER)), JSON.stringify(found)).toBe(true);
+  });
+});
