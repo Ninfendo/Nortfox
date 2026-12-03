@@ -343,6 +343,12 @@ describe("the OIDC sign-in and links", () => {
         const before = await written();
         await expectRefusedTo((await oidcSignIn(broken, idp, "test-idp", id)).answer, "sign-in-failed");
         expect(await written()).toEqual(before);
+        // Begun at an MCP client's consent page, the refusal goes back to it. The request is in the same database, so the broken app finds it.
+        const request = await authorizeOverHttp(server, await registerOverHttp(server), someVerifier());
+        const beforeRequest = await written();
+        const { answer } = await oidcSignIn(broken, idp, "test-idp", id, { login: request.binding, authorizationRequestId: request.request });
+        await expectRefusedTo(answer, "sign-in-failed", request.request);
+        expect(await written()).toEqual(beforeRequest);
       } finally {
         await rewriting.pool.end();
       }
