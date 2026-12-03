@@ -5,6 +5,7 @@
 // (slice 2d's part 2), and the test that they give the default look is part
 // 5's, which passes them in.
 
+import { sv, translator } from "@nortfox/i18n";
 import { afterEach, describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
@@ -13,7 +14,9 @@ import { FONTS, fontStack, type FontId } from "../fonts/fonts.ts";
 import { applyLook, STYLE_FILES, type Look } from "./apply.ts";
 import "./theme.css";
 
-const LABEL = "Spara";
+// The button's label comes from the catalogue, as a screen's does.
+const { t } = translator("sv", sv);
+const LABEL = t("permission.supplier-invoices.save");
 
 const TOKENS = [
   { name: "--background", value: "oklch(0.99 0 0)" },

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { sv, translator } from "@nortfox/i18n";
 import { Component, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
@@ -20,11 +21,14 @@ import {
   useSidebar,
 } from "./sidebar.tsx";
 
-const MENU = "Meny";
-const MAIN = "Huvudmeny";
-const HOME = "Startsida";
-const SETTINGS = "Inställningar";
-const APPEARANCE = "Mitt utseende";
+// The texts come from the catalogue, as a screen's do. A test needs some
+// text, not a particular one, so each is a key whose text suits its part.
+const { t } = translator("sv", sv);
+const MENU = t("frame.menu");
+const MAIN = t("app.name");
+const CURRENT = t("permission.vouchers.view");
+const GROUP = t("scope.bookkeeping");
+const ENTRY = t("permission.register.chart-of-accounts");
 
 /** The frame's parts, with the given sidebar's options. */
 function Frame({ collapsible }: { readonly collapsible?: "offcanvas" | "icon" | "none" }) {
@@ -34,15 +38,15 @@ function Frame({ collapsible }: { readonly collapsible?: "offcanvas" | "icon" | 
         <SidebarHeader />
         <SidebarContent>
           <SidebarGroup>
-            <SidebarGroupLabel>{SETTINGS}</SidebarGroupLabel>
+            <SidebarGroupLabel>{GROUP}</SidebarGroupLabel>
             <SidebarMenu>
               <SidebarMenuItem>
                 <SidebarMenuButton isActive render={<a href="#start" aria-current="page" />}>
-                  {HOME}
+                  {CURRENT}
                 </SidebarMenuButton>
               </SidebarMenuItem>
               <SidebarMenuItem>
-                <SidebarMenuButton size="sm">{APPEARANCE}</SidebarMenuButton>
+                <SidebarMenuButton size="sm">{ENTRY}</SidebarMenuButton>
               </SidebarMenuItem>
             </SidebarMenu>
           </SidebarGroup>
@@ -110,12 +114,12 @@ describe("Sidebar", () => {
         <Frame />
       </SidebarProvider>,
     );
-    const home = page.getByRole("link", { name: HOME });
-    await expect.element(home).toHaveAttribute("aria-current", "page");
-    await expect.element(home).toHaveAttribute("data-active");
-    const appearance = page.getByRole("button", { name: APPEARANCE });
-    await expect.element(appearance).not.toHaveAttribute("data-active");
-    await expect.element(appearance).toHaveAttribute("data-size", "sm");
+    const current = page.getByRole("link", { name: CURRENT });
+    await expect.element(current).toHaveAttribute("aria-current", "page");
+    await expect.element(current).toHaveAttribute("data-active");
+    const entry = page.getByRole("button", { name: ENTRY });
+    await expect.element(entry).not.toHaveAttribute("data-active");
+    await expect.element(entry).toHaveAttribute("data-size", "sm");
   });
 
   it("follows the open state that the caller holds", async () => {
@@ -150,7 +154,7 @@ describe("Sidebar", () => {
     await trigger.click();
     const sheet = page.getByRole("dialog", { name: MAIN });
     await expect.element(sheet).toHaveAttribute("data-mobile", "true");
-    await expect.element(page.getByRole("link", { name: HOME })).toBeVisible();
+    await expect.element(page.getByRole("link", { name: CURRENT })).toBeVisible();
   });
 
   it("names no element without a role on a wide screen, and passes its other props on in both modes", async () => {

@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { sv, translator } from "@nortfox/i18n";
 import { describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { Checkbox, RadioGroup, RadioGroupItem } from "./choice.tsx";
 
-const MODE = "Läge";
-const LIGHT = "Ljust";
-const DARK = "Mörkt";
-const SYSTEM = "System";
-const KEYS = "Kortkommandon med en tangent";
+// The texts come from the catalogue, as a screen's do. A test needs some
+// text, not a particular one, so each is a key whose text suits its part.
+const { t } = translator("sv", sv);
+const MODE = t("appearance.setting.mode");
+const LIGHT = t("appearance.mode.light");
+const DARK = t("appearance.mode.dark");
+const SYSTEM = t("appearance.mode.system");
+const SCOPE = t("scope.bookkeeping");
 
 describe("RadioGroup", () => {
   it("says aria-checked on each item, and moves and chooses with the arrow keys", async () => {
@@ -43,10 +47,10 @@ describe("Checkbox", () => {
     await render(
       <label>
         <Checkbox className="size-5" />
-        {KEYS}
+        {SCOPE}
       </label>,
     );
-    const box = page.getByRole("checkbox", { name: KEYS });
+    const box = page.getByRole("checkbox", { name: SCOPE });
     await expect.element(box).toHaveAttribute("aria-checked", "false");
     await expect.element(box).toHaveClass("cn-checkbox", "size-5");
     await box.click();

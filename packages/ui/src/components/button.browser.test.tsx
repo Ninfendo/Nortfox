@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { sv, translator } from "@nortfox/i18n";
 import { describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { Button } from "./button.tsx";
 import { Spinner } from "./spinner.tsx";
 
-const LABEL = "Spara";
-const REASON = "Kräver anslutning";
-const LOADING = "Laddar";
-const HINT = "Sparar utkastet";
+// The texts come from the catalogue, as a screen's do. A test needs some
+// text, not a particular one, so each is a key whose text suits its part.
+const { t } = translator("sv", sv);
+const LABEL = t("permission.supplier-invoices.save");
+const REASON = t("health.unreachable");
+const LOADING = t("health.checking");
+const HINT = t("appearance.lock.numbers-in-inter");
 
 describe("Button", () => {
   it("runs its action on a click", async () => {

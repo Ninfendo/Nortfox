@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { sv, translator } from "@nortfox/i18n";
 import { describe, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet, Input, Label } from "./field.tsx";
 
-const LABEL = "E-postadress";
-const HINT = "Den du loggar in med.";
-const ERROR = "Adressen har fel form.";
-const LEGEND = "Inloggning";
+// The texts come from the catalogue, as a screen's do. A test needs some
+// text, not a particular one, so each is a key whose text suits its part.
+const { t } = translator("sv", sv);
+const LABEL = t("scope.users");
+const HINT = t("problem.last-system-administrator");
+const ERROR = t("problem.email-taken");
+const LEGEND = t("scope.profile");
 
 describe("Field", () => {
   it("gives its input a label, a description and an error that is read aloud", async () => {

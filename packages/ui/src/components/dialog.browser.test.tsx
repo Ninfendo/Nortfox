@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { sv, translator } from "@nortfox/i18n";
 import { describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
@@ -19,12 +20,15 @@ import {
   SheetTitle,
 } from "./dialog.tsx";
 
-const OPEN = "Kortkommandon";
-const TITLE = "Kortkommandon på sidan";
-const TEXT = "Tangenterna som sidan tar emot.";
-const CLOSE = "Stäng";
-const DONE = "Klar";
-const BEHIND = "Bakom";
+// The texts come from the catalogue, as a screen's do. A test needs some
+// text, not a particular one, so each is a key whose text suits its part.
+const { t } = translator("sv", sv);
+const OPEN = t("mail.reset.link");
+const TITLE = t("mail.reset.subject");
+const TEXT = t("mail.reset.body");
+const CLOSE = t("dialog.close");
+const DONE = t("permission.supplier-invoices.save");
+const BEHIND = t("permission.vouchers.book");
 
 describe("Dialog", () => {
   it("is named by its title, closes with its close button, and gives focus back to its opener", async () => {

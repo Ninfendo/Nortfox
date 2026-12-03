@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { sv, translator } from "@nortfox/i18n";
 import { describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
@@ -8,10 +9,13 @@ import { Alert, AlertAction, AlertDescription, AlertTitle, Badge, ScrollArea, Sc
 import { Initials, initialsOf } from "./initials.tsx";
 import { UiProvider } from "./provider.tsx";
 
-const TITLE = "Servern svarade inte";
-const TEXT = "Inget sparades.";
-const RETRY = "Försök igen";
-const ADMIN = "Systemadministratör";
+// The texts come from the catalogue, as a screen's do. A test needs some
+// text, not a particular one, so each is a key whose text suits its part.
+const { t } = translator("sv", sv);
+const TITLE = t("health.unreachable");
+const TEXT = t("problem.internal-error");
+const ACTION = t("permission.supplier-invoices.save");
+const ROLE = t("scope.users");
 const ROWS = Array.from({ length: 40 }, (_, index) => `Rad ${String(index + 1)}`);
 
 describe("Alert", () => {
@@ -21,12 +25,12 @@ describe("Alert", () => {
         <AlertTitle>{TITLE}</AlertTitle>
         <AlertDescription>{TEXT}</AlertDescription>
         <AlertAction>
-          <button type="button">{RETRY}</button>
+          <button type="button">{ACTION}</button>
         </AlertAction>
       </Alert>,
     );
     const alert = page.getByRole("alert");
-    await expect.element(alert).toHaveTextContent(`${TITLE}${TEXT}${RETRY}`);
+    await expect.element(alert).toHaveTextContent(`${TITLE}${TEXT}${ACTION}`);
     await expect.element(alert).toHaveClass("cn-alert", "cn-alert-variant-destructive", "max-w-md");
   });
 
@@ -41,9 +45,9 @@ describe("Badge, Separator and Skeleton", () => {
     const screen = await render(
       <>
         <Badge variant="secondary" className="ml-2">
-          {ADMIN}
+          {ROLE}
         </Badge>
-        <Badge>{ADMIN}</Badge>
+        <Badge>{ROLE}</Badge>
         <Separator orientation="vertical" className="h-4" />
         <Separator />
         <Skeleton className="h-4 w-24" />
