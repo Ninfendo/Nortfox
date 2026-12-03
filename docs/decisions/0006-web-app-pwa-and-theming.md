@@ -14,6 +14,7 @@ People use NortFox at a desk and on a phone. Two apps would double the work. A c
 - Theming happens at runtime. A theme is a set of values: style, base colour, theme colour, chart colours, light or dark, radius, menu colour, menu accent and font. The app turns the values into CSS variables while it runs, without a rebuild.
 - Company admins get a style builder. It stores values only, never raw CSS. Each value must come from an allowed list or range, and the server checks the colour contrast.
 - Fonts are self-hosted. The app makes no request to another site.
+- Amended 2026-12-03 (slice 2d): the theme's values are ids of one catalogue in `packages/engine`, and so are the resolution of the values to the tokens of each mode, the AA adjustment and the contrast check. The server and the web app both use it, so the API refuses a theme that fails a contrast pair, not just the screen, and both see the same tokens. A person's own values are the same set, with Talformat, how amounts look on screen.
 
 ## Consequences
 

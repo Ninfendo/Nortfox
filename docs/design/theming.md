@@ -54,7 +54,7 @@ Appearance is a set of values. Never CSS.
   "style": "nova",          // vega | nova | maia | lyra | mira | luma | sera | rhea
   "base": "neutral",        // neutral | stone | zinc | mauve | olive | mist | taupe (gray is not selectable)
   "accent": "neutral",      // the base colour's own grey or one of the 17 hues; "custom" in the builder only
-  "chart": "standard",      // standard | one of the 17 hues
+  "chart": "neutral",       // the base colour's own grey or one of the 17 hues, as shadcn's switcher offers them
   "mode": "light",          // light | dark | system
   "radius": "default",      // default (0.625rem, same as medium) | none | small | medium | large
   "menu": "default",        // default | inverted | default-translucent | inverted-translucent
@@ -106,7 +106,7 @@ A locked setting is shown read-only with its reason, never hidden:
 
 - **Base colours (7):** `neutral` Neutral, `stone` Sten, `zinc` Zink, `mauve` Malva, `olive` Oliv, `mist` Dimma, `taupe` Gråbrun. They tint the neutral scale. `gray` exists upstream but is not selectable.
 - **Theme colours (24 in total):** the 7 base-colour greys plus 17 hues: Röd, Orange, Bärnsten, Gul, Lime, Grön, Smaragd, Blågrön, Cyan, Himmelsblå, Blå, Indigo, Violett, Lila, Fuchsia, Rosa, Ros. **Each base colour offers 18:** the 17 hues plus its own grey. Changing base colour while its grey is the theme colour moves the theme colour to the new base's grey. The text colour on the primary is chosen automatically for contrast.
-- **Chart colours:** Standard (five hues) or five shades of one hue.
+- **Chart colours:** five shades of the base colour's own grey, the default, or of one of the 17 hues: the list of shadcn's switcher at the pinned commit, which has no chart of five hues.
 - **Fonts (26, self-hosted), ids in shadcn's switcher order:** `inter`, `noto-sans`, `nunito-sans`, `figtree`, `roboto`, `raleway`\*, `dm-sans`\*, `public-sans`, `outfit`, `jetbrains-mono`, `geist`, `geist-mono`, `lora`, `merriweather`, `playfair-display`, `noto-serif`, `roboto-slab`\*, `oxanium`, `manrope`, `space-grotesk`, `montserrat`, `ibm-plex-sans`, `source-sans-3`, `instrument-sans`, `eb-garamond`, `instrument-serif`\*. The heading font can also be `inherit` (shown as `Samma som brödtext`). \* = no tabular digits; amount columns fall back to Inter and the switcher says so.
 
 ## The switcher (per user)
@@ -130,7 +130,7 @@ Under 768 px the side panel opens as a full-screen sheet: the header with `Stän
 - **Meny, Färg:** Standard, Inverterad, Glas, Inverterat glas (`default`, `inverted`, `default-translucent`, `inverted-translucent`). Two locks, each shown read-only with its reason under the control: an inverted menu in dark mode gives the standard menu, `I mörkt läge visas menyn i standardfärg.`; the two glass menus always use the subtle accent, `En meny av glas har alltid diskret markering.` (the Accent control then shows Diskret, read-only).
 - **Meny, Accent:** Diskret, Tydlig.
 - **Temafärg:** the base colour's own grey, then the hues in [Colours and fonts](#colours-and-fonts).
-- **Diagramfärger:** Standard, or one of the hues by the same names.
+- **Diagramfärger:** the base colour's own grey, then the hues by the same names.
 - **Typsnitt:** Brödtext, Rubriker (`Samma som brödtext` or a font). When the body font has no tabular digits, a note under the control: `Raleway saknar tabellsiffror. Belopp i kolumner visas i Inter.`
 - **Talformat:** below.
 
