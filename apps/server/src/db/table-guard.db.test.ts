@@ -63,6 +63,7 @@ describe("the table guard", () => {
     expect(await guardedRelations(owner)).toEqual([
       "access.account_events",
       "access.api_tokens",
+      "access.appearances",
       "access.attempt_counters",
       "access.bankid_orders",
       "access.catalogue_groups",
@@ -611,6 +612,7 @@ describe("the table guard", () => {
       expect([...INSTALL_TABLES.keys()].sort()).toEqual([
         "access.account_events",
         "access.api_tokens",
+        "access.appearances",
         "access.attempt_counters",
         "access.bankid_orders",
         "access.catalogue_groups",
@@ -664,6 +666,8 @@ describe("the table guard", () => {
       expect(INSTALL_TABLES.get("access.account_events")).toMatchObject({ class: "person", column: "identity_id", commands: ["SELECT", "INSERT"] });
       expect(INSTALL_TABLES.get("access.idempotency_keys")).toMatchObject({ class: "person", column: "actor_id", commands: ["SELECT", "INSERT"] });
       expect(INSTALL_TABLES.get("access.recent_companies")).toMatchObject({ class: "person", column: "identity_id", commands: ["SELECT", "INSERT", "UPDATE"] });
+      // A person's look: resetMyAppearance deletes the row.
+      expect(INSTALL_TABLES.get("access.appearances")).toMatchObject({ class: "person", column: "identity_id", commands: ["SELECT", "INSERT", "UPDATE", "DELETE"] });
       expect(INSTALL_TABLES.get("access.membership_contacts")).toMatchObject({
         class: "company",
         column: "contact_company_id",

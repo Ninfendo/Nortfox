@@ -27,6 +27,7 @@
 // personnummer or an e-mail address.
 
 import { PERMISSIONS, REGISTRY, registryProblems, type Operation } from "@nortfox/contract";
+import { SHADCN_THEMES, type ThemeData } from "@nortfox/engine";
 import { Hono } from "hono";
 import { AfterAnswerQueue } from "./api/after-answer.ts";
 import type { ContextResolver } from "./api/context.ts";
@@ -111,6 +112,13 @@ export interface AppOptions {
    */
   readonly publicOrigin: string;
   /**
+   * The token values of the appearance's colours, which a save of a
+   * person's appearance resolves and checks for contrast. By default
+   * shadcn's, which the engine ships. A test passes values that fail a pair
+   * (issue #13, I6).
+   */
+  readonly appearanceThemes?: ThemeData;
+  /**
    * Whether a proxy that adds X-Forwarded-For, such as the stack's Caddy,
    * stands in front of the server (NORTFOX_TRUST_PROXY). Then the server
    * reads a request's address from the proxy's hop of that header, for the
@@ -162,11 +170,28 @@ function systemClock(): Date {
   return new Date();
 }
 
+/**
+ * The registry guard's problems, by registry and by the permissions it is
+ * checked against. The guard is pure and walks every operation's schemas,
+ * so each registry is checked once in a process: the tests build many apps
+ * of one registry.
+ */
+const registryChecks = new WeakMap<readonly Operation[], Map<string, readonly string[]>>();
+
+function problemsOf(registry: readonly Operation[], permissions: readonly string[]): readonly string[] {
+  const byPermissions = registryChecks.get(registry) ?? new Map<string, readonly string[]>();
+  registryChecks.set(registry, byPermissions);
+  const key = permissions.join(" ");
+  const problems = byPermissions.get(key) ?? registryProblems(registry, permissions);
+  byPermissions.set(key, problems);
+  return problems;
+}
+
 /** Builds the app with every route. */
 export function createApp(options: AppOptions): ServerApp {
   const registry = options.registry ?? REGISTRY;
   const report = options.report ?? reportSafely;
-  const problems = registryProblems(registry, options.permissions ?? Object.keys(PERMISSIONS));
+  const problems = problemsOf(registry, options.permissions ?? Object.keys(PERMISSIONS));
   if (problems.length > 0) {
     throw new Error(listed("The registry has problems:", problems));
   }
@@ -197,6 +222,7 @@ export function createApp(options: AppOptions): ServerApp {
       bankId: options.bankId === undefined ? undefined : guardedBankId(options.bankId),
       oidc: options.oidc ?? new OidcProviders([]),
       publicOrigin: options.publicOrigin,
+      appearance: options.appearanceThemes ?? SHADCN_THEMES,
     },
     report,
     afterAnswer,

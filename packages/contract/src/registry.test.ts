@@ -16,7 +16,7 @@ describe("REGISTRY", () => {
     expect(registryProblems(REGISTRY, Object.keys(PERMISSIONS))).toEqual([]);
   });
 
-  it("holds getHealth and getCompany, the browser's sign-in, the person's own operations, the companies, the catalogue, the users and their programs, the invitations, the API tokens, the MCP login's step, the consents, the changes of the person's own login data, the recovery code, the password reset, Kontoaktivitet and the deletion of the identity", () => {
+  it("holds getHealth and getCompany, the browser's sign-in, the person's own operations, the companies, the catalogue, the users and their programs, the invitations, the API tokens, the MCP login's step, the consents, the changes of the person's own login data, the recovery code, the password reset, Kontoaktivitet, the deletion of the identity, the appearance and the login methods", () => {
     expect(
       REGISTRY.map((entry) => {
         const { permission, assistant, writes, list, session, company, personalOutput } = entry["x-nortfox"];
@@ -241,6 +241,13 @@ describe("REGISTRY", () => {
       ["startOidcLink", "POST /v1/me/oidc/{provider}/start", "signed-in", { assistant: false, writes: true, list: false, session: "only", company: "none", personalOutput: [] }],
       ["linkOidc", "POST /v1/me/oidc/{provider}", "signed-in", { assistant: false, writes: true, list: false, session: "only", company: "none", personalOutput: [] }],
       ["unlinkOidc", "DELETE /v1/me/oidc/{provider}", "signed-in", { assistant: false, writes: true, list: false, session: "only", company: "none", personalOutput: [] }],
+      // The appearance (slice 2d, plan D10): signed-in, scope profile, closed to the assistant; the read works in the current company, for slice 4g's company style.
+      ["getMyAppearance", "GET /v1/me/appearance", "signed-in", { assistant: false, writes: false, list: false, session: null, company: "current", personalOutput: [] }],
+      ["updateMyAppearance", "PUT /v1/me/appearance", "signed-in", { assistant: false, writes: true, list: false, session: null, company: "none", personalOutput: [] }],
+      ["resetMyAppearance", "DELETE /v1/me/appearance", "signed-in", { assistant: false, writes: true, list: false, session: null, company: "none", personalOutput: [] }],
+      ["getAppearanceCatalogue", "GET /v1/appearance/catalogue", "signed-in", { assistant: false, writes: false, list: false, session: null, company: "none", personalOutput: [] }],
+      // The login page's methods (plan D15): public, with no scope.
+      ["getLoginMethods", "GET /v1/auth/methods", "public", { assistant: false, writes: false, list: false, session: null, company: "none", personalOutput: [] }],
     ]);
   });
 
@@ -324,6 +331,14 @@ describe("REGISTRY", () => {
       startOidcLink: "Starts linking an account of an OIDC provider to your NortFox ID. It needs a browser session, so this tool refuses a call that comes with a token.",
       linkOidc: "Links an account of an OIDC provider to your NortFox ID. It needs a browser session, so this tool refuses a call that comes with a token.",
       unlinkOidc: "Unlinks your account of an OIDC provider from your NortFox ID. It needs a browser session, so this tool refuses a call that comes with a token.",
+      getMyAppearance:
+        "Gives your appearance values, Talformat among them, and whether they are your own or the company style's. The appearance is the person's own, and holds in every company.",
+      updateMyAppearance:
+        "Saves your appearance values, every one, after a contrast check of the colours they give. A value outside the catalogue is refused. The appearance is the person's own, and holds in every company.",
+      resetMyAppearance:
+        "Deletes your saved appearance, so you get the company style's again, which is NortFox's default until a company can set a style. The appearance is the person's own, and holds in every company.",
+      getAppearanceCatalogue: "Gives every appearance setting's values with their names in your language, which fonts have tabular digits, and the locks with their reasons.",
+      getLoginMethods: "Gives the sign-in methods the install offers beside the password: whether it has BankID, and its OIDC providers, each with its id, name and kind.",
     });
   });
 
@@ -427,6 +442,11 @@ describe("REGISTRY", () => {
       startOidcLink: { scope: null, session: "only", secretOutput: ["/location"] },
       linkOidc: { scope: null, session: "only", secretOutput: [] },
       unlinkOidc: { scope: null, session: "only", secretOutput: [] },
+      getMyAppearance: { scope: "profile", session: null, secretOutput: [] },
+      updateMyAppearance: { scope: "profile", session: null, secretOutput: [] },
+      resetMyAppearance: { scope: "profile", session: null, secretOutput: [] },
+      getAppearanceCatalogue: { scope: "profile", session: null, secretOutput: [] },
+      getLoginMethods: { scope: null, session: null, secretOutput: [] },
     });
   });
 

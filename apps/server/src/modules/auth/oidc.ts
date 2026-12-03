@@ -279,6 +279,11 @@ function idOf(entry: OidcProviderEntry): string {
   return entry.kind === "oidc" ? entry.id : entry.kind;
 }
 
+/** An entry as the server names its provider: a preset by NortFox's name and its kind, a provider of the install's own by its own name and the kind oidc. */
+function infoOf(id: string, entry: OidcProviderEntry): OidcProviderInfo {
+  return entry.kind === "oidc" ? { id, name: entry.name, kind: "oidc" } : { id, name: OIDC_PRESETS[entry.kind].name, kind: entry.kind };
+}
+
 /** The install's OIDC providers. */
 export class OidcProviders {
   readonly #entries: ReadonlyMap<string, OidcProviderEntry>;
@@ -296,13 +301,15 @@ export class OidcProviders {
     this.#now = now;
   }
 
+  /** Every provider as info names it, in the order of the providers file: what getLoginMethods gives, with nothing secret. */
+  list(): OidcProviderInfo[] {
+    return [...this.#entries].map(([id, entry]) => infoOf(id, entry));
+  }
+
   /** The provider of `id` as the server names it, or undefined when the install does not set it up. */
   info(id: string): OidcProviderInfo | undefined {
     const entry = this.#entries.get(id);
-    if (entry === undefined) {
-      return undefined;
-    }
-    return entry.kind === "oidc" ? { id, name: entry.name, kind: "oidc" } : { id, name: OIDC_PRESETS[entry.kind].name, kind: entry.kind };
+    return entry === undefined ? undefined : infoOf(id, entry);
   }
 
   /** The client's authentication at the provider's token endpoint: at a provider of the install's own as its discovery document lists, the secret in the form at Google and Microsoft, and for Apple the JWT of the moment there. */

@@ -269,6 +269,7 @@ export const PROBLEM_CODES = {
   "oidc-account-taken": 422,
   "oidc-provider-linked": 422,
   "oidc-link-not-found": 422,
+  "contrast-too-low": 422,
   "too-many-attempts": 429,
   "too-many-requests": 429,
   "internal-error": 500,

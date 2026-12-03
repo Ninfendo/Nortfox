@@ -978,6 +978,8 @@ describe("the lookup functions", () => {
         current_company_id: null,
         current_membership_id: null,
         permissions: null,
+        // Since migration 0015, the identity's language.
+        language: "sv",
       };
       expect(await sessionOf(hash)).toEqual([live]);
       expect(await sessionOf(tokenHash())).toEqual([]);

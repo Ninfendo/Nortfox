@@ -58,6 +58,7 @@ catalog:
   "@vitest/coverage-v8": 5.1.1
   class-variance-authority: 0.7.1
   clsx: 2.1.1
+  colorjs.io: 0.7.1
   eslint: 10.15.0
   fast-check: 4.11.0
   globals: 17.14.0

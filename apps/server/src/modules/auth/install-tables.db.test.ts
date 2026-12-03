@@ -25,6 +25,7 @@ const PERSON_TABLES = {
   "access.idempotency_keys": "actor_id",
   "access.recent_companies": "identity_id",
   "access.oidc_links": "identity_id",
+  "access.appearances": "identity_id",
 } as const;
 
 describe("the install-wide tables", () => {
@@ -51,6 +52,13 @@ describe("the install-wide tables", () => {
         );
         await app.query("INSERT INTO access.recent_companies (identity_id, chosen_company_id, chosen_at) VALUES ($1, $2, '2030-05-15 08:30:00+00')", [person, company]);
       });
+      await asPerson(app, person, () =>
+        app.query(
+          `INSERT INTO access.appearances (identity_id, style, base, accent, chart, mode, radius, menu, menu_accent, body, heading, density, row_tint, number_format, updated_at)
+           VALUES ($1, 'nova', 'neutral', 'neutral', 'neutral', 'light', 'default', 'default', 'subtle', 'inter', 'inherit', 'compact', 'action', 'browser', '2030-05-15 08:30:00+00')`,
+          [person],
+        ),
+      );
       // Only the database's own function links an account, as the owner.
       await owner.query("INSERT INTO access.oidc_links (identity_id, provider, subject, account_label, linked_at) VALUES ($1, 'google', $2, 'konto@example.com', '2030-05-15 08:30:00+00')", [
         person,
@@ -71,10 +79,11 @@ describe("the install-wide tables", () => {
     );
   }
 
-  it("is the list the guard pins: five person tables, three company tables, five public tables and eighteen secret tables", () => {
+  it("is the list the guard pins: six person tables, three company tables, five public tables and eighteen secret tables", () => {
     expect(Object.fromEntries([...INSTALL_TABLES].map(([table, entry]) => [table, entry.class]))).toEqual({
       "access.account_events": "person",
       "access.api_tokens": "company",
+      "access.appearances": "person",
       "access.attempt_counters": "secret",
       "access.bankid_orders": "secret",
       "access.catalogue_groups": "public",

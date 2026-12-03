@@ -37,6 +37,7 @@ import { guardedRelations } from "../../db/table-guard.ts";
 const APP_PRIVILEGES: Readonly<Record<string, readonly string[]>> = {
   "access.account_events": ["INSERT", "SELECT"],
   "access.api_tokens": ["INSERT", "SELECT", "UPDATE"],
+  "access.appearances": ["DELETE", "INSERT", "SELECT", "UPDATE"],
   "access.attempt_counters": [],
   "access.bankid_orders": [],
   "access.catalogue_groups": ["SELECT"],
@@ -99,6 +100,7 @@ const IDENTITY_UPDATE_COLUMNS = ["id", "name", "email", "personal_identity_numbe
 const READER_PRIVILEGES: Readonly<Record<string, readonly string[]>> = {
   "access.account_events": [],
   "access.api_tokens": [],
+  "access.appearances": [],
   "access.attempt_counters": [],
   "access.bankid_orders": [],
   "access.catalogue_groups": [],

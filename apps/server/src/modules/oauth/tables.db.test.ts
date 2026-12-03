@@ -91,6 +91,8 @@ interface AccessTokenRow {
   readonly client_id: string;
   readonly client_name: string;
   readonly scopes: string[];
+  /** The identity's language, since migration 0015. */
+  readonly language: string;
 }
 
 /** A row of access.revoke_oauth_token. */
@@ -1211,6 +1213,7 @@ describe("the tables of the MCP login", () => {
         client_id: client.clientId,
         client_name: "Kodassistenten",
         scopes: ["profile", "companyinformation"],
+        language: "sv",
       };
       expect(await tokenOf(login.tokens.accessHash)).toEqual([live]);
       expect(await tokenOf(login.tokens.accessHash, later(T0, 61))).toEqual([live]);
