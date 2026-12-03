@@ -12,7 +12,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { Client } from "pg";
 import { describe, expect, it } from "vitest";
 import { RUN_LOCK, adminClient, holdCluster } from "../../test/cluster.ts";
-import { MOST_CONNECTIONS, backendPid, emptyDatabase } from "../../test/database.ts";
+import { MOST_CONNECTIONS, backendPid, emptyDatabase, failureOf } from "../../test/database.ts";
 
 /** A key of this file's own, so that its holds never meet the run's. */
 const KEY = RUN_LOCK + 1;
@@ -84,19 +84,92 @@ describe("the test cluster", () => {
 
 // Three test files run at once (vitest.config.ts), so a test database refuses
 // a connection past MOST_CONNECTIONS, and the three busiest files fit the test
-// cluster's limit (scripts/guards/database-workers.test.ts). This test holds
-// all MOST_CONNECTIONS at once, the most of any file.
+// cluster's limit (scripts/guards/database-workers.test.ts). The test of that
+// limit holds all MOST_CONNECTIONS at once, the most of any file. Its counts
+// take only the client backends, and wait for those of ended connections to
+// go, so that a backend that is not one of its connections never counts.
 describe("a test database", () => {
-  /** The backends connected to `name`. */
-  async function backendsIn(name: string): Promise<number> {
+  /**
+   * The client backends in the database `name`: one for each open
+   * connection. PostgreSQL's own backends in it, such as an autovacuum worker
+   * or a parallel worker, are no connection's, so they are left out.
+   */
+  async function clientBackends(admin: Client, name: string): Promise<number> {
+    const found = await admin.query<{ count: number }>(
+      "SELECT count(*)::int AS count FROM pg_catalog.pg_stat_activity WHERE datname = $1 AND backend_type = 'client backend'",
+      [name],
+    );
+    return found.rows[0]?.count ?? 0;
+  }
+
+  /** The client backends in the database `name`, read once. */
+  async function clientBackendsIn(name: string): Promise<number> {
     const admin = await adminClient("postgres");
     try {
-      const found = await admin.query<{ count: number }>("SELECT count(*)::int AS count FROM pg_catalog.pg_stat_activity WHERE datname = $1", [name]);
-      return found.rows[0]?.count ?? 0;
+      return await clientBackends(admin, name);
     } finally {
       await admin.end();
     }
   }
+
+  /**
+   * The client backends in the database `name`, once those of ended
+   * connections have gone. A backend can run on after its connection ended,
+   * so a count read right after an end can still show it. This reads again
+   * while the count is above `wanted`, for at most ten seconds, and gives the
+   * last count. A connection that is still open keeps the count above.
+   */
+  async function settledBackendsIn(name: string, wanted: number): Promise<number> {
+    const admin = await adminClient("postgres");
+    try {
+      const deadline = Date.now() + 10_000;
+      let count = await clientBackends(admin, name);
+      while (count > wanted && Date.now() < deadline) {
+        await delay(10);
+        count = await clientBackends(admin, name);
+      }
+      return count;
+    } finally {
+      await admin.end();
+    }
+  }
+
+  /** Waits until a backend of `type` runs in the database `name`. */
+  async function untilBackendIn(name: string, type: string): Promise<void> {
+    const admin = await adminClient("postgres");
+    try {
+      const deadline = Date.now() + 10_000;
+      while (Date.now() < deadline) {
+        const found = await admin.query("SELECT 1 FROM pg_catalog.pg_stat_activity WHERE datname = $1 AND backend_type = $2", [name, type]);
+        if ((found.rowCount ?? 0) > 0) {
+          return;
+        }
+        await delay(10);
+      }
+    } finally {
+      await admin.end();
+    }
+    throw new Error(`No ${type} ever ran in ${name}.`);
+  }
+
+  it("counts only the client backends of its connections, once an ended connection's backend has gone", async () => {
+    const db = await emptyDatabase();
+    try {
+      const [ending, staying] = await Promise.all([db.connect("owner"), db.connect("owner")]);
+      // A parallel worker runs in the database but is no client's backend, as an autovacuum worker is.
+      await ending.query("SET debug_parallel_query = on");
+      const sleeping = failureOf(ending.query("SELECT pg_catalog.pg_sleep(2)"));
+      await untilBackendIn(db.name, "parallel worker");
+      expect(await clientBackendsIn(db.name)).toBe(2);
+      // A connection that ends while its query runs is gone at once. Its backend runs on until the query is done.
+      await ending.end();
+      expect(await sleeping).toEqual(new Error("Connection terminated"));
+      expect(await settledBackendsIn(db.name, 1)).toBe(1);
+      expect((await staying.query<{ one: number }>("SELECT 1 AS one")).rows).toEqual([{ one: 1 }]);
+    } finally {
+      await db.close();
+    }
+  });
 
   it(`refuses a connection past ${String(MOST_CONNECTIONS)} open at once, before it connects, and opens one again once another ended`, async () => {
     const db = await emptyDatabase();
@@ -105,20 +178,20 @@ describe("a test database", () => {
       expect(tries.map((tried) => tried.status)).toEqual([...Array.from({ length: MOST_CONNECTIONS }, () => "fulfilled"), "rejected"]);
       const refusal = `The test database ${db.name} holds ${String(MOST_CONNECTIONS)} connections open already, the most that one test file may hold at once (MOST_CONNECTIONS in apps/server/test/database.ts). End those that a test no longer needs, for example with endAllBut in an afterEach.`;
       expect(tries.at(-1)).toEqual({ status: "rejected", reason: new Error(refusal) });
-      expect(await backendsIn(db.name)).toBe(MOST_CONNECTIONS);
+      expect(await clientBackendsIn(db.name)).toBe(MOST_CONNECTIONS);
       await expect(db.connect("app")).rejects.toThrow(refusal);
       const opened = tries.flatMap((tried) => (tried.status === "fulfilled" ? [tried.value] : []));
       await opened[1]?.end();
       const again = await db.connect("owner");
       await expect(db.admin()).rejects.toThrow(refusal);
       await db.endAllBut(again, opened[2]);
-      expect(await backendsIn(db.name)).toBe(2);
+      expect(await settledBackendsIn(db.name, 2)).toBe(2);
       expect((await again.query<{ one: number }>("SELECT 1 AS one")).rows).toEqual([{ one: 1 }]);
       await Promise.all(Array.from({ length: MOST_CONNECTIONS - 2 }, () => db.connect("owner")));
       await expect(db.connect("owner")).rejects.toThrow(refusal);
     } finally {
       await db.close();
     }
-    expect(await backendsIn(db.name)).toBe(0);
+    expect(await clientBackendsIn(db.name)).toBe(0);
   });
 });
