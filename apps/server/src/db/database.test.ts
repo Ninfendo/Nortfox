@@ -49,7 +49,10 @@ function poolOf(connection: FakeConnection): Pool {
   return pool as unknown as Pool;
 }
 
-const failing = (statement: string, error: Error) => (text: string) => (text.startsWith(statement) ? Promise.reject(error) : Promise.resolve({ rows: [] }));
+/** A sound answer, as pg gives it: no rows, and the statement's command tag, such as COMMIT. */
+const answered = (text: string): Promise<unknown> => Promise.resolve({ rows: [], command: text.split(" ")[0] ?? "" });
+
+const failing = (statement: string, error: Error) => (text: string) => (text.startsWith(statement) ? Promise.reject(error) : answered(text));
 
 describe("handing a connection back", () => {
   it("releases a connection whose rollback failed as broken, so the pool destroys it, and throws the work's error", async () => {
@@ -71,7 +74,7 @@ describe("handing a connection back", () => {
   });
 
   it("releases a connection that failed while the request held it as broken, and tells of the error", async () => {
-    const connection = new FakeConnection(() => Promise.resolve({ rows: [] }));
+    const connection = new FakeConnection(answered);
     const told: Error[] = [];
     const lost = new Error("the connection was lost");
     const database = databaseOver(poolOf(connection), (error) => told.push(error));
@@ -88,7 +91,7 @@ describe("handing a connection back", () => {
   });
 
   it("releases a sound connection as sound", async () => {
-    const connection = new FakeConnection(() => Promise.resolve({ rows: [] }));
+    const connection = new FakeConnection(answered);
     const database = databaseOver(poolOf(connection), () => undefined);
     expect(await database.read(SETTINGS, () => Promise.resolve(commit(1)))).toBe(1);
     expect(connection.sent).toEqual(["BEGIN", "SELECT", "COMMIT"]);
@@ -102,7 +105,7 @@ describe("handing a connection back", () => {
 // PostgreSQL.
 describe("entering a company in a lookup", () => {
   it("refuses a plain object with a membership's fields, and sends no statement for it", async () => {
-    const connection = new FakeConnection(() => Promise.resolve({ rows: [] }));
+    const connection = new FakeConnection(answered);
     const database = databaseOver(poolOf(connection), () => undefined);
     const plain = { personId: "an actor", membershipId: "a membership", companyId: "a company", adminLevel: null, idleTimeoutMinutes: 120 };
     const refused = await database.lookup("rest", async (tx) => {
@@ -126,7 +129,7 @@ describe("a transaction in a company", () => {
 
   it("refuses a company id, or a plain object with an access's fields, and sends no statement", async () => {
     for (const company of [COMPANY, { companyId: COMPANY, membershipId: "a membership", personId: ACTOR, adminLevel: null, permissions: new Set<string>() }]) {
-      const connection = new FakeConnection(() => Promise.resolve({ rows: [] }));
+      const connection = new FakeConnection(answered);
       const database = databaseOver(poolOf(connection), () => undefined);
       const settings = { company, actorId: ACTOR, actorKind: "user", channel: "rest" } as unknown as TransactionSettings;
       await expect(database.read(settings, () => Promise.resolve(commit(1)))).rejects.toEqual(NOT_AN_ACCESS);
@@ -136,7 +139,7 @@ describe("a transaction in a company", () => {
   });
 
   it("refuses an access of another person than the actor, and sends no statement", async () => {
-    const connection = new FakeConnection(() => Promise.resolve({ rows: [] }));
+    const connection = new FakeConnection(answered);
     const database = databaseOver(poolOf(connection), () => undefined);
     const access = (await testMembership(COMPANY, ACTOR)).access([]);
     const settings: TransactionSettings = { company: access, actorId: "7a6b5c4d-3e2f-4a1b-8c9d-0e1f2a3b4c5d", actorKind: "user", channel: "rest" };
@@ -146,7 +149,7 @@ describe("a transaction in a company", () => {
 
   it("sets the company of an access of its actor", async () => {
     const values: unknown[][] = [];
-    const connection = new FakeConnection(() => Promise.resolve({ rows: [] }));
+    const connection = new FakeConnection(answered);
     const query = connection.query.bind(connection);
     connection.query = (text: string, sent?: unknown[]) => {
       values.push(sent ?? []);
@@ -171,7 +174,7 @@ describe("the via of a transaction", () => {
   /** The values that each statement got, beside the fake connection. */
   function recording(): { connection: FakeConnection; values: unknown[][] } {
     const values: unknown[][] = [];
-    const connection = new FakeConnection(() => Promise.resolve({ rows: [] }));
+    const connection = new FakeConnection(answered);
     const query = connection.query.bind(connection);
     connection.query = (text: string, sent?: unknown[]) => {
       values.push(sent ?? []);
@@ -203,7 +206,7 @@ describe("the via of a transaction", () => {
       [{ actorId: ACTOR, actorKind: "system", via, channel: "mcp" }, VIA_NOT_ITS],
       [{ channel: "rest", via }, VIA_NOT_ITS],
     ] as const) {
-      const connection = new FakeConnection(() => Promise.resolve({ rows: [] }));
+      const connection = new FakeConnection(answered);
       const database = databaseOver(poolOf(connection), () => undefined);
       const given = settings as unknown as TransactionSettings & PersonSettings;
       await expect(database.read(given, () => Promise.resolve(commit(1)))).rejects.toEqual(refusal);

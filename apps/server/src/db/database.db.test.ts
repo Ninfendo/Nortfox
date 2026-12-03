@@ -57,6 +57,8 @@ const UNSET = { company: "", actor: "", kind: "", channel: "", viaKind: "", viaI
 
 const ENDED = new Error("The transaction has ended. A query after its end would run outside it.");
 
+const ABORTED = new Error("A statement of the transaction failed, so PostgreSQL rolled it back at COMMIT and kept nothing.");
+
 async function seenBy(tx: Queryable): Promise<Seen> {
   const found = await tx.query<Seen>(SEEN);
   const [row] = found.rows;
@@ -238,7 +240,7 @@ describe("one transaction per request", () => {
     expect(await holds(account)).toBe(false);
   });
 
-  it("keeps the work's writes on a commit, and none on a rollback, a throw, a refused statement or a failed commit, and the one pooled connection carries no setting after each", async () => {
+  it("keeps the work's writes on a commit, and none on a rollback, a throw, a refused statement, one that the work catches, or a failed commit, and the one pooled connection carries no setting after each", async () => {
     const { pool, database } = poolOf(1);
     const first = await seenBy(pool);
     expect(first).toMatchObject(UNSET);
@@ -290,6 +292,21 @@ describe("one transaction per request", () => {
     expect(await holds(refused)).toBe(false);
     await expectEmpty();
 
+    // A work that catches a refused statement and still commits. PostgreSQL
+    // raises no error on that COMMIT: it rolls the transaction back and
+    // answers ROLLBACK. So the write throws, and keeps nothing.
+    const caught = anAccount();
+    const aborted = await failureOf(
+      database.write(settings, async (tx) => {
+        await tx.query(INSERT_ACCOUNT, [books.company, books.year.id, caught]);
+        await tx.query(INSERT_ACCOUNT, [books.company, books.year.id, caught]).catch(() => undefined);
+        return commit("done");
+      }),
+    );
+    expect(aborted).toEqual(ABORTED);
+    expect(await holds(caught)).toBe(false);
+    await expectEmpty();
+
     // A voucher out of balance passes each statement, and its check at commit refuses it.
     const unbalanced = await failureOf(
       database.write(settings, async (tx) => {
@@ -311,6 +328,15 @@ describe("one transaction per request", () => {
     expect(await database.read(settings, () => Promise.resolve(rollBack("nothing to keep")))).toBe("nothing to keep");
     await expectEmpty();
     expect(await failureOf(database.read(settings, () => Promise.reject(madeUp)))).toBe(madeUp);
+    await expectEmpty();
+    expect(
+      await failureOf(
+        database.read(settings, async (tx) => {
+          await tx.query("SELECT 1 / 0").catch(() => undefined);
+          return commit("done");
+        }),
+      ),
+    ).toEqual(ABORTED);
     await expectEmpty();
   });
 

@@ -53,7 +53,9 @@
 //   that work runs and unset after it.
 // - The work ends the transaction with commit(value) or rollBack(value). A
 //   throw rolls it back and is thrown again, and so is a COMMIT that fails,
-//   such as the ledger's checks at commit. The work's queries run only while
+//   such as the ledger's checks at commit. A COMMIT that PostgreSQL turns
+//   into a ROLLBACK throws too: after a statement failed, which the work
+//   caught, the transaction keeps nothing. The work's queries run only while
 //   the transaction is open: a query after its end is refused, so it can
 //   never run in the next request's transaction on the same connection.
 // - A connection that breaks, or whose rollback fails, leaves the pool, so it
@@ -251,6 +253,8 @@ function viaSettings(kind: ActorKind | undefined, via: Via | undefined): [string
 
 const ENDED = "The transaction has ended. A query after its end would run outside it.";
 
+const ABORTED = "A statement of the transaction failed, so PostgreSQL rolled it back at COMMIT and kept nothing.";
+
 const SET_COMPANY = "SELECT pg_catalog.set_config('nortfox.company_id', $1, true)";
 
 const PERSON_SET = "The lookup has set its person already. A lookup sets the person once.";
@@ -396,7 +400,12 @@ async function runInTransaction<T, Q extends Queryable>(
       await client.query(SETTINGS, [company, settings.actorId ?? "", settings.actorKind ?? "", settings.channel, viaKind, viaId]);
       ending = await work(over(tx));
       open = false;
-      await client.query(ending.commit ? "COMMIT" : "ROLLBACK");
+      const ended = await client.query(ending.commit ? "COMMIT" : "ROLLBACK");
+      // PostgreSQL ends a transaction in which a statement failed with a
+      // ROLLBACK, also on COMMIT, and raises no error: its answer says so.
+      if (ending.commit && ended.command !== "COMMIT") {
+        throw new Error(ABORTED);
+      }
     } catch (error) {
       open = false;
       // After a failed COMMIT, PostgreSQL has rolled back already, and this only warns.

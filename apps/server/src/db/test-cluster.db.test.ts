@@ -8,11 +8,12 @@
 // to its teardown (apps/server/test/cluster.ts). A second run on the same
 // cluster says so, and waits until the first ends.
 
+import { randomBytes } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Client } from "pg";
-import { describe, expect, it } from "vitest";
-import { RUN_LOCK, adminClient, holdCluster } from "../../test/cluster.ts";
-import { MOST_CONNECTIONS, backendPid, emptyDatabase, failureOf } from "../../test/database.ts";
+import { describe, expect, inject, it } from "vitest";
+import { PREFIX, RUN_LOCK, TEMPORARY_ROLE_PREFIX, adminClient, dropTemporaryRoles, holdCluster } from "../../test/cluster.ts";
+import { MOST_CONNECTIONS, backendPid, emptyDatabase, expectError, failureOf } from "../../test/database.ts";
 
 /** A key of this file's own, so that its holds never meet the run's. */
 const KEY = RUN_LOCK + 1;
@@ -193,5 +194,71 @@ describe("a test database", () => {
       await db.close();
     }
     expect(await clientBackendsIn(db.name)).toBe(0);
+  });
+});
+
+// A test that makes a role names it by TEMPORARY_ROLE_PREFIX, and drops it
+// again. A run that is killed in the middle of such a test leaves the role,
+// and the next run's setup drops it (dropTemporaryRoles). Such a role can
+// hold entries in a database of the run that was killed, such as default
+// privileges, which keep DROP ROLE from dropping it. So the setup first
+// takes the role out of every database that holds such an entry. Each test
+// here passes a prefix of its own, so it never drops a role that another
+// test file uses.
+describe("the setup's drop of the temporary roles", () => {
+  /** Whether the role exists. */
+  async function exists(admin: Client, role: string): Promise<boolean> {
+    const found = await admin.query("SELECT FROM pg_catalog.pg_roles WHERE rolname = $1", [role]);
+    return found.rows.length > 0;
+  }
+
+  it("drops a role that a killed run left with default privileges in a database that the run left too", async () => {
+    const admin = await adminClient("postgres");
+    const prefix = `${TEMPORARY_ROLE_PREFIX}${randomBytes(4).toString("hex")}`;
+    const role = `${prefix}_left`;
+    // A database of this run, so that its teardown drops it if this test fails.
+    const left = `${PREFIX}${inject("nortfoxRun")}_left_${randomBytes(4).toString("hex")}`;
+    try {
+      await admin.query(`CREATE ROLE ${role}`);
+      await admin.query(`CREATE DATABASE ${left}`);
+      const inLeft = await adminClient(left);
+      try {
+        // What a run killed during the default-privileges test of roles.db.test.ts leaves.
+        await inLeft.query(`ALTER DEFAULT PRIVILEGES FOR ROLE ${role} GRANT SELECT ON TABLES TO nortfox_app`);
+        await inLeft.query(`ALTER DEFAULT PRIVILEGES FOR ROLE nortfox_reader GRANT SELECT ON TABLES TO ${role}`);
+      } finally {
+        await inLeft.end();
+      }
+      await expectError(admin.query(`DROP ROLE ${role}`), "2BP01");
+      await dropTemporaryRoles(admin, prefix);
+      expect(await exists(admin, role)).toBe(false);
+    } finally {
+      await admin.query(`DROP DATABASE IF EXISTS ${left} WITH (FORCE)`);
+      await admin.query(`DROP ROLE IF EXISTS ${role}`);
+      await admin.end();
+    }
+  });
+
+  it("says which role it could not drop, with PostgreSQL's detail", async () => {
+    const admin = await adminClient("postgres");
+    const prefix = `${TEMPORARY_ROLE_PREFIX}${randomBytes(4).toString("hex")}`;
+    const role = `${prefix}_kept`;
+    const db = await emptyDatabase();
+    try {
+      // The app may not drop a role, and PostgreSQL's detail says who may.
+      const app = await db.connect("app");
+      await admin.query(`CREATE ROLE ${role}`);
+      const failure = await failureOf(dropTemporaryRoles(app, prefix));
+      expect(failure).toBeInstanceOf(Error);
+      expect((failure as Error).message).toBe(
+        `The setup could not drop the role ${role}, which a stopped run of the database tests left behind: permission denied to drop role (42501). ` +
+          "Only roles with the CREATEROLE attribute and the ADMIN option on the target roles may drop roles.",
+      );
+      expect(await exists(admin, role)).toBe(true);
+    } finally {
+      await db.close();
+      await admin.query(`DROP ROLE IF EXISTS ${role}`);
+      await admin.end();
+    }
   });
 });
