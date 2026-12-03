@@ -16,7 +16,8 @@ A version is installed only after it has been public for three days (`minimumRel
 ```sh
 pnpm install   # also points git at the hooks in .githooks
 pnpm db:test   # starts the test database in Docker
-pnpm check     # what CI runs: the names check, the fixture guard, lint, type check, tests with coverage, build
+pnpm exec playwright install --only-shell chromium   # once: the browser that the browser tests run in
+pnpm check     # what CI runs: the names check, the fixture guard, lint, type check, tests with coverage, browser tests with coverage, build
 ```
 
 Other commands:
@@ -27,7 +28,8 @@ Other commands:
 | `pnpm --filter @nortfox/server setup-link` | Prints the setup link that makes the first identity of an empty install, or a new one when the first answer was lost. It reads the database and `NORTFOX_PUBLIC_ORIGIN` as `dev` does ([deploy/README.md](deploy/README.md)). |
 | `pnpm --filter @nortfox/server rekey` | After a change of install secret, moves every sealed secret to the new key and retires each old key id that nothing needs any more. It connects as the owner role, `nortfox_owner`, as the migrate step does: give it the owner's `NORTFOX_DATABASE_URL` and `NORTFOX_DATABASE_PASSWORD_FILE`. It reads the install secret and `NORTFOX_OLD_SECRET_KEY_FILES` as `dev` does ([deploy/README.md](deploy/README.md), Changing the install secret). |
 | `pnpm --filter @nortfox/web dev` | Runs the web app. It passes `/v1` to the server on port 4100. |
-| `pnpm test` | Runs every test suite once, the database tests too. `pnpm test:coverage` also checks the coverage floors. |
+| `pnpm test` | Runs every test suite that runs in Node once, the database tests too. `pnpm test:coverage` also checks the coverage floors. |
+| `pnpm test:browser` | Runs the browser tests, the `*.browser.test.ts` and `*.browser.test.tsx` files, in Chromium's headless shell through Playwright, and checks their coverage floors (`vitest.browser.config.ts`). Install the shell once with `pnpm exec playwright install --only-shell chromium`; Playwright picks the build that fits the lockfile's one Playwright. `vitest.floors.ts` says which run measures each part of the repository, and its floor. CI runs them in the job `browser`. |
 | `pnpm db:test` | Starts the test database: PostgreSQL in Docker, on 127.0.0.1:55433, with its data in memory. `pnpm db:test:stop` stops it. |
 | `pnpm backup:test` | Runs the point-in-time restore test: the compose file of an install in Docker, restored from each backup repository ([deploy/README.md](deploy/README.md)). It needs bash and Docker. Its project is `nortfox-backup-test`, or the name in `NORTFOX_BACKUP_PROJECT`. CI runs it in the job `backup`. |
 | `pnpm compose:test` | Runs the compose test: the whole compose file of an install in Docker, with Caddy in front of the server on two free ports, and an MCP client's discovery, login and tool call through Caddy ([deploy/README.md](deploy/README.md)). It needs bash, Docker and Node. Its project is `nortfox_probe_<random>`, or the name in `NORTFOX_COMPOSE_PROJECT`. CI runs it in the job `compose`. |
@@ -108,7 +110,7 @@ The owner merges a pull request from an outside contributor by hand, after readi
 
 ## Licence of contributions
 
-NortFox is under the GNU Affero General Public License v3.0 only, and so are contributions to it. Each source file starts with one `SPDX-License-Identifier` line: exactly `AGPL-3.0-only`, or exactly `MIT` in `packages/client`.
+NortFox is under the GNU Affero General Public License v3.0 only, and so are contributions to it. Each source file starts with one `SPDX-License-Identifier` line: exactly `AGPL-3.0-only`, or exactly `MIT` in `packages/client`. A file of a third party that is kept unchanged, such as shadcn/ui's style files in `packages/ui/vendor/shadcn`, keeps its own licence instead: it carries no such line, sits beside its source's licence and a `SOURCE.md`, and the licence check pins it by its SHA-256 ([decision 4](docs/decisions/0004-licences.md)). Code adapted from such a source names it in its second line.
 
 The API client in `packages/client` and the API description `packages/client/openapi.json` are under the MIT licence, so that any program can use them ([decision 4](docs/decisions/0004-licences.md)). They are generated from the operation registry in `packages/contract`. A contribution to `packages/contract` is therefore also offered under the MIT licence for those generated files.
 

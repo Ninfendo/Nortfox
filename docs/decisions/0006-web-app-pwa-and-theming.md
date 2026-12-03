@@ -18,6 +18,7 @@ People use NortFox at a desk and on a phone. Two apps would double the work. A c
 ## Consequences
 
 - One code base serves desk and phone, so every layout must work at phone width.
+- Self-hosted fonts come from two places (added 2026-12-03, slice 2d). The 20 fonts without a reserved font name come from Fontsource's packages at build time, as their latin and latin-ext subsets only. The six with a reserved font name are their projects' own files, unchanged, in `packages/ui/fonts`, since cutting such a font into subsets would change it under its reserved name. Each font ships with its licence.
 - A theme is data, so it can be set through the API and MCP like everything else.
 - No field takes CSS, so a theme cannot inject CSS.
 - Booking needs the server, also in the PWA, because the database gives the numbers.
