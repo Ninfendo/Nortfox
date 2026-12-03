@@ -9,8 +9,9 @@
 // (Database.lookup):
 //
 // 1. access.api_token_by_token gives the token, if it is not revoked, with
-//    its person, the identity's status, its company, its membership and its
-//    scopes. A token whose identity is not active names no actor.
+//    its person, the identity's status and language, its company, its
+//    membership and its scopes. A token whose identity is not active names
+//    no actor. The language is the request's (migration 0015, issue #126).
 // 2. The lookup acts as the token's person, an integration through the
 //    token (decision 2), and asks the one membership function for the
 //    person's active membership in the token's company. A token is bound to
@@ -37,7 +38,7 @@ import type { Principal, TokenCredential } from "../api/context.ts";
 import { commit, type Database, type LookupQueryable, type Via } from "../db/database.ts";
 import { memberAccess, readPrograms } from "../modules/memberships/programs.ts";
 import { resolveActive } from "../modules/memberships/resolve.ts";
-import { personLanguage } from "./language.ts";
+import { isLanguage, type Language } from "@nortfox/i18n";
 import { tokenHash, tokenKind } from "./tokens.ts";
 
 /** A bearer token in Authorization (RFC 6750, 2.1): the scheme in any letter case, one or more spaces, and the token. */
@@ -56,6 +57,19 @@ interface TokenRow {
   readonly token_company_id: string;
   readonly membership_id: string;
   readonly scopes: readonly string[];
+  readonly language: string;
+}
+
+/**
+ * The person's language as a lookup function gives it with the identity,
+ * the language of the request's texts (plan D8). The identities hold only a
+ * language of NortFox's, so any other is a fault of the server.
+ */
+export function lookedUpLanguage(language: string): Language {
+  if (!isLanguage(language)) {
+    throw new Error("A lookup function gave a language that is no language of NortFox's.");
+  }
+  return language;
 }
 
 /** The scopes of SCOPES that a token's row names. The database holds only names in the form of a scope; a name that SCOPES no longer holds gives nothing. */
@@ -63,9 +77,10 @@ export function knownScopes(names: readonly string[]): ReadonlySet<Scope> {
   return new Set(SCOPES.filter((scope) => names.includes(scope)));
 }
 
-/** What binds a token to its person's membership: the person, the company and the membership it works with, what it acts through, and the credential. */
+/** What binds a token to its person's membership: the person and their language, the company and the membership it works with, what it acts through, and the credential. */
 export interface TokenBinding {
   readonly personId: string;
+  readonly language: Language;
   readonly companyId: string;
   readonly membershipId: string;
   readonly via: Via;
@@ -94,7 +109,7 @@ export async function boundPrincipal(tx: LookupQueryable, binding: TokenBinding,
     via: binding.via,
     credential: binding.credential,
     company: membership.access(permissions.keys(), programs.administered),
-    language: await personLanguage(tx, binding.personId),
+    language: binding.language,
   };
 }
 
@@ -110,7 +125,7 @@ export async function apiTokenPrincipal(database: Database, token: string, at: D
   }
   const hash = tokenHash(token);
   return database.lookup("rest", async (tx) => {
-    const found = await tx.query<TokenRow>("SELECT token_id, identity_id, status, token_company_id, membership_id, scopes FROM access.api_token_by_token($1)", [hash]);
+    const found = await tx.query<TokenRow>("SELECT token_id, identity_id, status, token_company_id, membership_id, scopes, language FROM access.api_token_by_token($1)", [hash]);
     const [row] = found.rows;
     if (row?.status !== "active") {
       return commit(undefined);
@@ -119,6 +134,7 @@ export async function apiTokenPrincipal(database: Database, token: string, at: D
       tx,
       {
         personId: row.identity_id,
+        language: lookedUpLanguage(row.language),
         companyId: row.token_company_id,
         membershipId: row.membership_id,
         via: { kind: "api-token", id: row.token_id },

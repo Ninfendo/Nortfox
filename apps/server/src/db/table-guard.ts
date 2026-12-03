@@ -258,6 +258,15 @@ export const INSTALL_TABLES: ReadonlyMap<string, InstallTable> = new Map<string,
     },
   ],
   [
+    "access.appearances",
+    {
+      class: "person",
+      column: "identity_id",
+      commands: ["SELECT", "INSERT", "UPDATE", "DELETE"],
+      why: "A person's own appearance values, for every company. The app reads, saves and resets only the person's own.",
+    },
+  ],
+  [
     "access.membership_contacts",
     {
       class: "company",
