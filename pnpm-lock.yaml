@@ -206,6 +206,9 @@ catalogs:
     '@vitest/coverage-v8':
       specifier: 5.1.1
       version: 5.1.1
+    colorjs.io:
+      specifier: 0.7.1
+      version: 0.7.1
     eslint:
       specifier: 10.15.0
       version: 10.15.0
@@ -326,6 +329,9 @@ importers:
       '@nortfox/contract':
         specifier: workspace:*
         version: link:../../packages/contract
+      '@nortfox/engine':
+        specifier: workspace:*
+        version: link:../../packages/engine
       '@nortfox/i18n':
         specifier: workspace:*
         version: link:../../packages/i18n
@@ -455,6 +461,9 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 24.19.2
+      colorjs.io:
+        specifier: 'catalog:'
+        version: 0.7.1
       fast-check:
         specifier: 'catalog:'
         version: 4.11.0
@@ -1271,6 +1280,9 @@ packages:
   chai@6.3.0:
     resolution: {integrity: sha512-XWAtwJ6OHO+tj0EKCs0Y2UamnyOxseZWltU4x2U2wh8g4AigdjwvtUjvLP2tqkA/avxHEtzxNaqGq/YGNwckKg==}
     engines: {node: '>=18'}
+
+  colorjs.io@0.7.1:
+    resolution: {integrity: sha512-LY7OHnJZxHwT5UlzNa9bbhHHDbzB6yE5+3MIPwJEQKRvSCt/T4G7epsj+9j2BExUIIfXFIJGsIXUKdfrK9Q5tA==}
 
   content-disposition@1.0.1:
     resolution: {integrity: sha512-oIXISMynqSqm241k6kcQ5UwttDILMK4BiurCfGEREw6+X9jkkpEe5T9FZaApyLGGOnFuyMWZpdolTXMtvEJ08Q==}
@@ -2803,6 +2815,8 @@ snapshots:
       qified: 0.10.1
 
   chai@6.3.0: {}
+
+  colorjs.io@0.7.1: {}
 
   content-disposition@1.0.1: {}
 

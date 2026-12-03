@@ -12,6 +12,7 @@
 // such as a setup link or a login challenge, and the fixture makes it then.
 
 import { bodySchema, paramsSchema, querySchema, takesIdempotencyKey, type Operation } from "@nortfox/contract";
+import { DEFAULT_APPEARANCE } from "@nortfox/engine";
 import type { TestIdentity } from "./sign-in.ts";
 
 /** What the arguments of an operation need from the test's install, made when they are asked for. */
@@ -188,6 +189,11 @@ export const OPERATION_ARGUMENTS: Readonly<Record<string, ArgumentsOf>> = {
     verification: { password: actorOf(actor).password },
     idempotencyKey: "unlink-my-account",
   }),
+  getMyAppearance: none,
+  updateMyAppearance: () => Promise.resolve({ ...DEFAULT_APPEARANCE, base: "olive", accent: "teal", mode: "dark", numberFormat: "comma-point", idempotencyKey: "change-my-appearance" }),
+  resetMyAppearance: () => Promise.resolve({ idempotencyKey: "reset-my-appearance" }),
+  getAppearanceCatalogue: none,
+  getLoginMethods: none,
 };
 
 /** A REST request of `operation` from its flat input: the path parameters in the path, the query, the body and the key. */

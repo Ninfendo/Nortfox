@@ -10,9 +10,9 @@
 //
 // 1. access.oauth_access_token_by_token gives the token, if it is not
 //    revoked, before its end at the server's clock, and of a consent that is
-//    not revoked, with the consent's person and the identity's status, the
-//    consent, its company and membership, the client, and the token's
-//    scopes. A token whose identity is not active names no actor.
+//    not revoked, with the consent's person and the identity's status and
+//    language, the consent, its company and membership, the client, and the
+//    token's scopes. A token whose identity is not active names no actor.
 // 2. As for an API token (auth/api-token.ts): the lookup acts as the
 //    consent's person, an integration through the MCP client (decision 2),
 //    and the token names an actor only while the one membership function
@@ -33,7 +33,7 @@
 
 import type { Principal } from "../api/context.ts";
 import { commit, type Database } from "../db/database.ts";
-import { boundPrincipal, knownScopes } from "./api-token.ts";
+import { boundPrincipal, knownScopes, lookedUpLanguage } from "./api-token.ts";
 import { tokenHash, tokenKind } from "./tokens.ts";
 
 /** A live MCP access token as access.oauth_access_token_by_token gives it. */
@@ -48,6 +48,7 @@ interface AccessTokenRow {
   readonly client_id: string;
   readonly client_name: string;
   readonly scopes: readonly string[];
+  readonly language: string;
 }
 
 /**
@@ -64,7 +65,7 @@ export async function mcpTokenPrincipal(database: Database, token: string, at: D
   const hash = tokenHash(token);
   return database.lookup("mcp", async (tx) => {
     const found = await tx.query<AccessTokenRow>(
-      `SELECT token_id, identity_id, status, consent_id, consent_company_id, membership_id, oauth_client_id, client_id, client_name, scopes
+      `SELECT token_id, identity_id, status, consent_id, consent_company_id, membership_id, oauth_client_id, client_id, client_name, scopes, language
        FROM access.oauth_access_token_by_token($1, $2)`,
       [hash, at],
     );
@@ -76,6 +77,7 @@ export async function mcpTokenPrincipal(database: Database, token: string, at: D
       tx,
       {
         personId: row.identity_id,
+        language: lookedUpLanguage(row.language),
         companyId: row.consent_company_id,
         membershipId: row.membership_id,
         via: { kind: "mcp-client", id: row.oauth_client_id },

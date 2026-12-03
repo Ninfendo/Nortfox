@@ -180,6 +180,7 @@ import type { CompanyTurns, Turn } from "./turns.ts";
 import type { InstallMail } from "../mail/mailer.ts";
 import type { BankIdProvider } from "../modules/auth/bankid/provider.ts";
 import type { OidcProviders } from "../modules/auth/oidc.ts";
+import type { ThemeData } from "@nortfox/engine";
 
 /**
  * A handler's refusal by a rule: a stable code, its text, and the field and
@@ -297,7 +298,7 @@ export interface RequestFacts {
   readonly login?: string;
 }
 
-/** What the server's own handlers use besides the database: the password wrapper, the install secret, the install's mail, its BankID and OIDC providers, and its public origin. */
+/** What the server's own handlers use besides the database: the password wrapper, the install secret, the install's mail, its BankID and OIDC providers, its public origin, and the appearance's theme data. */
 export interface Services {
   /** The one wrapper of passwords (auth/password.ts). */
   readonly passwords: PasswordHasher;
@@ -321,6 +322,17 @@ export interface Services {
   readonly oidc: OidcProviders;
   /** The origin people open NortFox at: the issuer of the MCP login, which each redirect back to an MCP client names. */
   readonly publicOrigin: string;
+  /**
+   * The token values of the appearance's colours, which a save of a person's
+   * appearance resolves and checks for contrast (modules/appearance): shadcn's,
+   * which the engine ships, but in a test that gives a failing one.
+   */
+  readonly appearance: ThemeData;
+}
+
+/** What a handler of a public operation gets besides its input: the services, and no context and no database. */
+export interface PublicCall {
+  readonly services: Services;
 }
 
 /** What a handler of an operation that runs before sign-in gets besides its input. It opens its own transactions. */
@@ -454,11 +466,11 @@ export interface PageResult<Item> {
 
 type AnyInput = Input<Readonly<Record<string, unknown>>, Readonly<Record<string, unknown>>, unknown>;
 
-/** The handler of a public operation: it gets its input, and no context and no database. */
+/** The handler of a public operation: it gets its input and the services, and no context and no database. */
 export interface PublicHandler {
   readonly kind: "public";
   readonly operation: Operation;
-  readonly run: (input: AnyInput) => Promise<Answer<unknown>>;
+  readonly run: (input: AnyInput, call: PublicCall) => Promise<Answer<unknown>>;
 }
 
 /** The handler of an operation that runs before sign-in. */
@@ -584,7 +596,7 @@ function expectKind(operation: Operation, kind: Handler["kind"]): void {
 // parsed, so each helper keeps the handler's own types at its definition.
 
 /** The handler of a public operation. */
-export function handlePublic<Op extends Operation>(operation: Op, run: (input: InputOf<Op>) => Promise<Answer<OutputOf<Op>>>): PublicHandler {
+export function handlePublic<Op extends Operation>(operation: Op, run: (input: InputOf<Op>, call: PublicCall) => Promise<Answer<OutputOf<Op>>>): PublicHandler {
   expectKind(operation, "public");
   return { kind: "public", operation, run: run as unknown as PublicHandler["run"] };
 }
@@ -1421,7 +1433,7 @@ export async function runOperation(handler: Handler, call: OperationCall, deps: 
   const { operation } = handler;
   if (handler.kind === "public") {
     const read = readCall(operation, call);
-    return read.ok ? ending(operation, await handler.run(read.value.input)).value : refuse({ kind: "invalid", problems: read.problems });
+    return read.ok ? ending(operation, await handler.run(read.value.input, { services: deps.services })).value : refuse({ kind: "invalid", problems: read.problems });
   }
   const { context } = call;
   const denied = authorize(operation, context);

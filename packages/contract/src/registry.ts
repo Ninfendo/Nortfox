@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { getAppearanceCatalogue, getMyAppearance, resetMyAppearance, updateMyAppearance } from "./operations/appearance.ts";
 import {
   collectBankIdLogin,
   completeOidcLogin,
   completeSetup,
   confirmBankIdLogin,
+  getLoginMethods,
   loginWithPassword,
   logout,
   requestPasswordReset,
@@ -119,4 +121,9 @@ export const REGISTRY = [
   startOidcLink,
   linkOidc,
   unlinkOidc,
+  getMyAppearance,
+  updateMyAppearance,
+  resetMyAppearance,
+  getAppearanceCatalogue,
+  getLoginMethods,
 ] as const;

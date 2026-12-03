@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { describe, expect, it } from "vitest";
+import * as appearanceEntry from "./appearance/index.ts";
 import * as engine from "./index.ts";
 import {
   MoneyError,
@@ -132,7 +133,9 @@ describe("add and subtract", () => {
 
 describe("the package entry", () => {
   it("exports the wire form and the sums, and no screen form: those live in packages/i18n", () => {
-    expect(Object.keys(engine).sort()).toEqual(["MoneyError", "add", "formatWire", "ore", "parseWire", "subtract"]);
+    // Beside the money, the entry holds the appearance (appearance/*), which has no amount form.
+    const appearance = new Set(Object.keys(appearanceEntry));
+    expect(Object.keys(engine).filter((name) => !appearance.has(name)).sort()).toEqual(["MoneyError", "add", "formatWire", "ore", "parseWire", "subtract"]);
     for (const moved of ["formatSwedish", "parseSwedish", "SWEDISH_GROUP_SEPARATOR"]) {
       expect(engine).not.toHaveProperty(moved);
     }

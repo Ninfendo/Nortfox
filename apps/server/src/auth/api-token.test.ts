@@ -12,7 +12,7 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { untouchedDatabase } from "../../test/api.ts";
 import type { Channel, Database, LookupQueryable, LookupWork } from "../db/database.ts";
-import { apiTokenPrincipal, bearerToken } from "./api-token.ts";
+import { apiTokenPrincipal, bearerToken, lookedUpLanguage } from "./api-token.ts";
 import { credentialResolver } from "./resolver.ts";
 import { newToken } from "./tokens.ts";
 
@@ -81,7 +81,7 @@ describe("the resolver with a bearer token", () => {
     const resolve = credentialResolver({ database, now: () => NOW });
     const request = requestWith({ authorization: `Bearer ${newToken("apiToken")}`, cookie: `__Host-nortfox-session=${newToken("session")}` });
     expect(await resolve(request, "rest")).toBeUndefined();
-    expect(lookups).toEqual(["SELECT token_id, identity_id, status, token_company_id, membership_id, scopes FROM access.api_token_by_token($1)"]);
+    expect(lookups).toEqual(["SELECT token_id, identity_id, status, token_company_id, membership_id, scopes, language FROM access.api_token_by_token($1)"]);
   });
 });
 
@@ -90,7 +90,7 @@ describe("apiTokenPrincipal", () => {
   // "locked" stands for any status that is not active, such as one a later release adds.
   it.each([["deleted"], ["locked"]])("names no actor when the token's identity is %s, and goes no further than the lookup", async (status) => {
     const asked: string[] = [];
-    const row = { token_id: randomUUID(), identity_id: randomUUID(), status, token_company_id: randomUUID(), membership_id: randomUUID(), scopes: ["profile"] };
+    const row = { token_id: randomUUID(), identity_id: randomUUID(), status, token_company_id: randomUUID(), membership_id: randomUUID(), scopes: ["profile"], language: "sv" };
     const tx = {
       query: (text: string) => {
         asked.push(text);
@@ -110,6 +110,16 @@ describe("apiTokenPrincipal", () => {
       lookup: async <T>(_channel: Channel, work: LookupWork<T>): Promise<T> => (await work(tx)).value,
     };
     expect(await apiTokenPrincipal(database, newToken("apiToken"), NOW)).toBeUndefined();
-    expect(asked).toEqual(["SELECT token_id, identity_id, status, token_company_id, membership_id, scopes FROM access.api_token_by_token($1)"]);
+    expect(asked).toEqual(["SELECT token_id, identity_id, status, token_company_id, membership_id, scopes, language FROM access.api_token_by_token($1)"]);
+  });
+});
+
+describe("lookedUpLanguage", () => {
+  it.each(["sv", "en"] as const)("takes the language %s, which a lookup function gives with the identity", (language) => {
+    expect(lookedUpLanguage(language)).toBe(language);
+  });
+
+  it.each(["de", "", "SV"])("takes a language that is no language of NortFox's, %j, as a fault of the server", (language) => {
+    expect(() => lookedUpLanguage(language)).toThrow("A lookup function gave a language that is no language of NortFox's.");
   });
 });

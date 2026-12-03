@@ -72,6 +72,9 @@ const BANKID_REFUSALS = ["bankid-not-configured", "bankid-unknown-person", "bank
  */
 const OIDC_REFUSALS = ["oidc-not-configured", "oidc-link-failed", "oidc-account-taken", "oidc-provider-linked", "oidc-link-not-found"] as const;
 
+/** The refusal of the appearance: a theme whose contrast pairs fail after the AA adjustment (slice 2d, I6). */
+const APPEARANCE_REFUSALS = ["contrast-too-low"] as const;
+
 describe("jsonPointer", () => {
   it.each([
     [[], ""],
@@ -380,7 +383,7 @@ describe("the problem codes", () => {
       "fiscal-year-strands-rows",
     ];
     expect(Object.entries(PROBLEM_CODES).filter(([, status]) => status === 422).map(([code]) => code).sort()).toEqual(
-      [...rules, "idempotency-key-reused", "sign-in-failed", "setup-link-invalid", "company-not-available", ...USER_REFUSALS, ...INVITATION_REFUSALS, ...TOKEN_REFUSALS, ...PROFILE_REFUSALS, ...BANKID_REFUSALS, ...OIDC_REFUSALS].sort(),
+      [...rules, "idempotency-key-reused", "sign-in-failed", "setup-link-invalid", "company-not-available", ...USER_REFUSALS, ...INVITATION_REFUSALS, ...TOKEN_REFUSALS, ...PROFILE_REFUSALS, ...BANKID_REFUSALS, ...OIDC_REFUSALS, ...APPEARANCE_REFUSALS].sort(),
     );
   });
 
@@ -410,6 +413,10 @@ describe("the problem codes", () => {
       "oidc-provider-linked": 422,
       "oidc-link-not-found": 422,
     });
+  });
+
+  it("list the refusal of the appearance, at 422", () => {
+    expect(Object.fromEntries(APPEARANCE_REFUSALS.map((code) => [code, PROBLEM_CODES[code]]))).toEqual({ "contrast-too-low": 422 });
   });
 
   // A refused OIDC sign-in sends the browser to a page with its code (issue 117): oidc-account-not-linked comes in no problem, and the other two are problems of other operations.

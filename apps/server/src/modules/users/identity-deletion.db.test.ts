@@ -351,6 +351,11 @@ describe("deleting an identity", () => {
           await app.query("INSERT INTO access.account_events (identity_id, kind, details) VALUES ($1, 'sign-in', '{\"ipAddress\": \"192.0.2.10\"}')", [person]);
           await app.query("INSERT INTO access.recent_companies (identity_id, chosen_company_id, chosen_at) VALUES ($1, $2, $3)", [person, company.id, T0]);
           await app.query(
+            `INSERT INTO access.appearances (identity_id, style, base, accent, chart, mode, radius, menu, menu_accent, body, heading, density, row_tint, number_format, updated_at)
+             VALUES ($1, 'nova', 'stone', 'blue', 'blue', 'dark', 'default', 'default', 'subtle', 'inter', 'inherit', 'compact', 'action', 'comma-point', $2)`,
+            [person, T0],
+          );
+          await app.query(
             "INSERT INTO access.idempotency_keys (idempotency_key, operation_id, request_hash, response_status, response_body) VALUES ('k-1', 'logout', $1, 204, '{}')",
             [REQUEST_HASH],
           );
@@ -411,6 +416,7 @@ describe("deleting an identity", () => {
         "access.attempt_counters": (row) => row["subject"] === alva || row["identity_id"] === alva,
         "access.account_events": ofAlva("identity_id"),
         "access.recent_companies": ofAlva("identity_id"),
+        "access.appearances": ofAlva("identity_id"),
         "access.idempotency_keys": ofAlva("actor_id"),
         "access.membership_contacts": (row) => row["membership_id"] === inAlfa || row["membership_id"] === inBeta,
         "access.oidc_links": ofAlva("identity_id"),
