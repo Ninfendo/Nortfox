@@ -16,10 +16,12 @@
 //   page /me/oidc/apple/callback, which takes no POST behind Caddy, and
 //   which sends linkOidc the code and the state.
 //
-// Every other field of the form is read nowhere and kept nowhere: Apple's
-// user, which holds the person's name at the first consent, reaches no
-// address, log or row. A body that is not a form in UTF-8, a field that
-// comes twice and one of more than 4096 characters get 400. Both routes run
+// A body that is not a form in UTF-8 gets 400, and so does a code, an error
+// or a state that comes twice or holds more than 4096 characters. Every
+// other field of the form is read nowhere and kept nowhere, so it is not
+// checked either: it may come twice or be of any length. Apple's user,
+// which holds the person's name at the first consent, reaches no address,
+// log or row. Both routes run
 // under the limit of the request's address, as the OAuth endpoints do
 // (rate-limit.ts), and are pinned beside them (route-guard.ts).
 
@@ -42,11 +44,11 @@ export const LOGIN_FORM_PATH = "/v1/auth/oidc/:provider/callback";
 /** The path of Apple's link's form POST. */
 export const LINK_FORM_PATH = "/v1/me/oidc/apple/callback";
 
-/** The fields of the form that the 303 carries on, in this order. */
-const FORWARDED = ["code", "error", "state"] as const;
+/** The fields of the form that the 303 carries on, in this order: the only ones that the routes read and check. */
+export const FORWARDED = ["code", "error", "state"] as const;
 
-/** The longest field that the 303 carries on. */
-const FIELD_MAX = 4096;
+/** The longest field that the 303 carries on. A field that it does not carry on may be longer. */
+export const FIELD_MAX = 4096;
 
 /** A form as these routes take it: application/x-www-form-urlencoded, with any parameters, in any case. */
 const FORM_MEDIA_TYPE = /^application\/x-www-form-urlencoded[ \t]*(;|$)/i;

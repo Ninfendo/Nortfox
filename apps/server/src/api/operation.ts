@@ -310,7 +310,7 @@ export interface Services {
   /**
    * The install's OIDC providers, from its providers file
    * (modules/auth/oidc.ts): none without one, and then every OIDC operation
-   * refuses with 422 oidc-not-configured.
+   * refuses with oidc-not-configured.
    */
   readonly oidc: OidcProviders;
   /** The origin people open NortFox at: the issuer of the MCP login, which each redirect back to an MCP client names. */

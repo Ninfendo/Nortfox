@@ -160,7 +160,6 @@ export const PROBLEM_CODES = {
   "password-verification-required": 422,
   "bankid-session-not-allowed": 422,
   "oidc-not-configured": 422,
-  "oidc-account-not-linked": 422,
   "oidc-link-failed": 422,
   "oidc-account-taken": 422,
   "oidc-provider-linked": 422,

@@ -14,7 +14,9 @@
 // BankID login order, which the fake BankID provider completed, or of an OIDC
 // sign-in, which the test identity provider sent back: the call changes
 // nothing, and the same arguments then succeed by REST, with the operation's
-// success status, a 303 for the OIDC sign-in's start and callback.
+// success status. A refused OIDC sign-in answers 303 too, so the start must
+// go to the provider, and the callback to the start page with a session,
+// with no error in either address.
 // completeSetup's setup link works only on an install with no identity,
 // where no MCP token can exist: there /mcp refuses its call with 401 before
 // it reads it, and once the setup has made a person, a token's call of the
@@ -41,7 +43,7 @@ import { makeRecoveryCode, resetTokenFor } from "../../test/profile.ts";
 import { apiCompany } from "../../test/users.ts";
 import { collectLogin, freeNumber, startedLogin, turnOnBankId } from "../../test/bankid.ts";
 import { TestIdentityProvider } from "../../test/identity-provider.ts";
-import { oidcLoginOf } from "../../test/oidc.ts";
+import { expectSignedIn, oidcLoginOf } from "../../test/oidc.ts";
 import { expectNoSecretsInAnswers, expectNoTokens } from "../../test/secrets.ts";
 import {
   MINUTE,
@@ -333,6 +335,18 @@ describe("the session operations on /mcp", () => {
       const { path, init } = restRequestOf(operation, args);
       const response = await server.send(path, { ...init, headers: { ...(init.headers as Record<string, string>), ...cookie, origin: TEST_ORIGIN } });
       expect(response.status, await response.clone().text()).toBe(successStatus(operation));
+      // A refused OIDC sign-in answers 303 too, to a page with its code in error: so a 303 counts only at a success's address.
+      if (successStatus(operation) === 303) {
+        const location = new URL(String(response.headers.get("location")));
+        expect(location.searchParams.get("error"), location.href).toBeNull();
+      }
+      if (operation.operationId === "startOidcLogin") {
+        const location = new URL(String(response.headers.get("location")));
+        expect(`${location.origin}${location.pathname}`).toBe(`${idp.issuerOf("test-idp")}/auth`);
+      }
+      if (operation.operationId === "completeOidcLogin") {
+        await expectSignedIn(response);
+      }
       if (emptyInstall) {
         // Once the install has a person, an MCP client's token reaches the tool, which refuses the call and changes nothing.
         const later = await callerToken();
