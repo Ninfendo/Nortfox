@@ -105,7 +105,6 @@ describe("the ledger's refusals", () => {
             "password-verification-required",
             "bankid-session-not-allowed",
             "oidc-not-configured",
-            "oidc-account-not-linked",
             "oidc-link-failed",
             "oidc-account-taken",
             "oidc-provider-linked",

@@ -221,7 +221,7 @@ export function serverConfig(env: Environment, readFile: (path: string) => strin
 }
 
 /** The fields of each kind of entry of the providers file, in the order the messages name them. */
-const ENTRY_FIELDS = {
+export const ENTRY_FIELDS = {
   google: ["id", "clientId", "clientSecretFile"],
   microsoft: ["id", "clientId", "clientSecretFile", "tenants"],
   apple: ["id", "clientId", "keyFile", "keyId", "teamId"],

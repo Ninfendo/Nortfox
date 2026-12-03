@@ -17,11 +17,11 @@
 import { createPublicKey, generateKeyPairSync, randomUUID, verify } from "node:crypto";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { appPool, problemIn, type AppPool, type ProblemBody } from "../../../test/api.ts";
+import { appPool, problemIn, type AppPool } from "../../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { APPLE_KEY_ID, APPLE_TEAM_ID, TENANTS, TEST_CLIENT_ID, TestIdentityProvider, type IdpProvider, type TestAccount } from "../../../test/identity-provider.ts";
 import { expectNoTokensButIssuedFromSignInApps } from "../../../test/oauth.ts";
-import { backAt, callbackOidc, linkAccount, linkCodeOf, linkFields, linkOidcWith, oidcSignIn, postForm, startLink, startOidc } from "../../../test/oidc.ts";
+import { backAt, callbackOidc, expectRefusedTo, linkAccount, linkCodeOf, linkFields, linkOidcWith, oidcSignIn, postForm, startLink, startOidc } from "../../../test/oidc.ts";
 import {
   MINUTE,
   TEST_ORIGIN,
@@ -35,22 +35,6 @@ import {
   type SignInApp,
   type TestIdentity,
 } from "../../../test/sign-in.ts";
-
-const SIGN_IN_FAILED: ProblemBody = {
-  type: "about:blank",
-  title: "Unprocessable Content",
-  status: 422,
-  detail: "The sign-in failed: the provider's answer is unknown, used, past its end, of another provider, started in another browser, or refused by the provider.",
-  code: "sign-in-failed",
-};
-
-const NOT_LINKED: ProblemBody = {
-  type: "about:blank",
-  title: "Unprocessable Content",
-  status: 422,
-  detail: "No NortFox ID has linked this account of the provider. Sign in another way, and link the account under your NortFox ID first.",
-  code: "oidc-account-not-linked",
-};
 
 const LINK_FAILED = "oidc-link-failed";
 
@@ -169,7 +153,7 @@ describe("the presets", () => {
     it("refuses an ID token from a tenant off the list", async () => {
       const { person, session } = await signedIn();
       const id = account("microsoft", { tenant: TENANTS.off });
-      expect(await problemIn((await oidcSignIn(server, idp, "microsoft", id)).answer)).toEqual(SIGN_IN_FAILED);
+      await expectRefusedTo((await oidcSignIn(server, idp, "microsoft", id)).answer, "sign-in-failed");
       const code = linkFields(await linkCodeOf(server, idp, session, "microsoft", id));
       expect(await problemIn(await linkOidcWith(server, session, "microsoft", { ...code, verification: { password: person.password } }))).toMatchObject({ code: LINK_FAILED });
       expect(await linksOf(person.id)).toEqual([]);
@@ -179,7 +163,7 @@ describe("the presets", () => {
       const { person, session } = await signedIn();
       // Issued by the first tenant's provider, and claiming the second tenant, which is on the list.
       const id = account("microsoft", { tenant: TENANTS.first, tid: TENANTS.second });
-      expect(await problemIn((await oidcSignIn(server, idp, "microsoft", id)).answer)).toEqual(SIGN_IN_FAILED);
+      await expectRefusedTo((await oidcSignIn(server, idp, "microsoft", id)).answer, "sign-in-failed");
       const code = linkFields(await linkCodeOf(server, idp, session, "microsoft", id));
       expect(await problemIn(await linkOidcWith(server, session, "microsoft", { ...code, verification: { password: person.password } }))).toMatchObject({ code: LINK_FAILED });
       expect(await linksOf(person.id)).toEqual([]);
@@ -257,8 +241,20 @@ describe("the presets", () => {
       // An error of Apple's in place of a code goes on as it came, with the state.
       const cancelled = await postForm(server, "/v1/auth/oidc/apple/callback", { error: "user_cancelled_authorize", state });
       expect(cancelled.headers.get("location")).toBe(`${TEST_ORIGIN}/v1/auth/oidc/apple/callback?error=user_cancelled_authorize&state=${state}`);
-      // The GET then checks the state and the login cookie, unchanged: no cookie, no sign-in.
-      expect(await problemIn(await callbackOidc(server, "apple", `?code=c0de-of-apple&state=${state}`, undefined))).toEqual(SIGN_IN_FAILED);
+      // The GET then checks the state and the login cookie, unchanged: no cookie, no sign-in, and the browser goes to the login page.
+      await expectRefusedTo(await callbackOidc(server, "apple", `?code=c0de-of-apple&state=${state}`, undefined), "sign-in-failed");
+    });
+
+    // Only the code, the error and the state go on, so only they are checked: every other field is read nowhere (issue 114).
+    it("the form POST answers 303 whatever Apple's other fields hold, given twice or longer than 4096 characters", async () => {
+      const state = `nff_${"S".repeat(43)}`;
+      for (const path of ["/v1/auth/oidc/apple/callback", "/v1/me/oidc/apple/callback"]) {
+        for (const body of [`code=c&state=${state}&user=a&user=b`, `code=c&state=${state}&user=${"u".repeat(10_000)}`, `code=c&state=${state}&id_token=x&id_token=y`]) {
+          const answer = await server.send(path, { method: "POST", headers: { origin: "https://appleid.apple.com", "content-type": "application/x-www-form-urlencoded" }, body });
+          expect(answer.status, `${path} ${body.slice(0, 80)}`).toBe(303);
+          expect(new URL(String(answer.headers.get("location"))).search).toBe(`?code=c&state=${state}`);
+        }
+      }
     });
 
     it("a link comes back by form POST to the link page", async () => {
@@ -287,7 +283,7 @@ describe("the presets", () => {
       const plain = await signedIn();
       for (const email of [relay.person.email, plain.person.email]) {
         const id = account("apple", { email });
-        expect(await problemIn((await oidcSignIn(server, idp, "apple", id)).answer)).toEqual(NOT_LINKED);
+        await expectRefusedTo((await oidcSignIn(server, idp, "apple", id)).answer, "oidc-account-not-linked");
       }
     });
 

@@ -436,7 +436,7 @@ export function idempotencyKeyDescription(operation: Pick<Operation, "x-nortfox"
 /**
  * The refusals an operation can give. They depend on who may call it, whether
  * it writes and takes a key, whether it takes a body, where its company comes
- * from, what it verifies, and, for a 403, its method (forbiddenCauses). An
+ * from, what it verifies, and, for a 403 and a 422, its method (forbiddenCauses). An
  * operation that runs before sign-in can be refused by a rule even when it
  * only reads, such as a link that has ended. It can also be refused for too
  * many attempts, or because the server checks as many passwords as it can at
@@ -444,18 +444,23 @@ export function idempotencyKeyDescription(operation: Pick<Operation, "x-nortfox"
  * checks a code for too many attempts. An
  * operation whose input names its company is refused by a rule when the
  * person is no active member there, and a read that names a thing in its
- * path, such as a member, when the company holds none.
+ * path, such as a member, when the company holds none. A GET that writes,
+ * which only an operation that runs before sign-in and answers 303 may be
+ * (the registry guard), is a browser's top-level navigation, such as the
+ * OIDC sign-in's start and callback: its handler sends the browser with 303
+ * to a page that shows a refusal by a rule, so it never answers 422.
  */
-function refusals(meta: OperationMeta, hasBody: boolean, hasParams: boolean, forbidden: readonly string[]): RefusalStatus[] {
+function refusals(meta: OperationMeta, method: Method, hasBody: boolean, hasParams: boolean, forbidden: readonly string[]): RefusalStatus[] {
   const { permission, writes, verifies } = meta;
   const anyone = permission === PUBLIC || permission === NONE;
   const key = writes && permission !== NONE;
+  const navigation = method === "get" && writes;
   return [
     400,
     ...(anyone ? [] : ([401] as const)),
     ...(forbidden.length > 0 ? ([403] as const) : []),
     ...(key ? ([409] as const) : []),
-    ...(writes || permission === NONE || isCompanyInput(meta.company) || hasParams ? ([422] as const) : []),
+    ...(!navigation && (writes || permission === NONE || isCompanyInput(meta.company) || hasParams) ? ([422] as const) : []),
     ...(hasBody ? ([413, 415] as const) : []),
     ...(permission === NONE || verifies !== null ? ([429] as const) : []),
     500,
@@ -555,7 +560,7 @@ function build<Query extends Shape | undefined, Body extends Shape | undefined, 
     bearer: meta.scope !== null,
     secret: showsAnswerOnce({ "x-nortfox": meta }),
   };
-  for (const code of refusals(meta, body !== undefined, params !== undefined, texts.forbidden)) {
+  for (const code of refusals(meta, definition.method, body !== undefined, params !== undefined, texts.forbidden)) {
     responses[code] = refusal(code, texts);
   }
   const security = securityOf(permission, meta.scope);

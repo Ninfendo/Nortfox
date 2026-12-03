@@ -3,11 +3,16 @@
 // The install's OIDC providers (issue 12, The login identity 2; plan 2.17;
 // the owner's choice S of 2026-12-01). The providers file
 // (NORTFOX_OIDC_PROVIDERS_FILE, config.ts) names each one: a provider of the
-// install's own, with its name, its issuer, its client id and secret, or one
-// of the presets google, microsoft and apple, whose name, issuer and rules
-// NortFox knows, with only the client id and the secret. Only the providers
-// in the file are set up: any other id in a path gets 422
-// oidc-not-configured, and an install without the file has none.
+// install's own, with {id, name, issuer, clientId, clientSecretFile}, or one
+// of the presets, whose name, issuer and rules NortFox knows, so that an
+// entry of one takes no name and no issuer: google with {id, clientId,
+// clientSecretFile}; microsoft with {id, clientId, clientSecretFile,
+// tenants}, the tenants whose accounts may sign in; and apple with {id,
+// clientId, keyFile, keyId, teamId}, the .p8 key that signs its client
+// secret, and no secret file. Only the providers in the file are set up: any
+// other id in a path gets oidc-not-configured, which a link answers with
+// 422 and a sign-in on the login page (oidc-login.ts), and an install
+// without the file has none.
 //
 // The client is openid-client, an OpenID Certified relying party: discovery,
 // the authorization code flow with PKCE (S256), a state and a nonce, and the

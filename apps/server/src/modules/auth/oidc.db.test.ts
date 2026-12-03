@@ -8,7 +8,11 @@
 // sends the browser to the provider; completeOidcLogin checks the cookie and
 // the state, uses the request once, exchanges the code, and gives the active
 // identity that linked the account a session, found by the provider and the
-// subject alone. startOidcLink, linkOidc and unlinkOidc link and unlink an
+// subject alone. Each refusal of the two sends the browser to a page that
+// shows it, with the refusal's code alone (issue 117): the consent page of
+// the authorization request that the login request kept, while it lives
+// and the login cookie is bound to it, and the login page otherwise.
+// startOidcLink, linkOidc and unlinkOidc link and unlink an
 // account in a browser session, with the password for a link. No answer,
 // report or row holds a secret of the provider's, a nonce outside the start
 // that gives it, or a PKCE verifier. The people and the accounts are made up.
@@ -22,7 +26,23 @@ import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { deleteIdentity } from "../../../test/identities.ts";
 import { TestIdentityProvider, codeAndState, type IdpProvider } from "../../../test/identity-provider.ts";
 import { approveRequest, authorizeOverHttp, expectNoTokensButIssuedFromSignInApps, redirectParams, registerOverHttp, someVerifier } from "../../../test/oauth.ts";
-import { backAt, callbackOidc, linkAccount, linkCodeOf, linkFields, linkOidcWith, oidcSession, oidcSignIn, readAs, startLink, startOidc, unlinkOidcWith, type LinkCode } from "../../../test/oidc.ts";
+import {
+  backAt,
+  callbackOidc,
+  expectRefusedTo,
+  expectSignedIn,
+  linkAccount,
+  linkCodeOf,
+  linkFields,
+  linkOidcWith,
+  oidcSession,
+  oidcSignIn,
+  readAs,
+  startLink,
+  startOidc,
+  unlinkOidcWith,
+  type LinkCode,
+} from "../../../test/oidc.ts";
 import { profile } from "../../../test/profile.ts";
 import {
   MINUTE,
@@ -43,23 +63,6 @@ import {
 import { InstallKey } from "../../auth/install-key.ts";
 import { tokenHash } from "../../auth/tokens.ts";
 import { OidcProviders } from "./oidc.ts";
-
-/** The one answer of a callback that does not work here. */
-const SIGN_IN_FAILED: ProblemBody = {
-  type: "about:blank",
-  title: "Unprocessable Content",
-  status: 422,
-  detail: "The sign-in failed: the provider's answer is unknown, used, past its end, of another provider, started in another browser, or refused by the provider.",
-  code: "sign-in-failed",
-};
-
-const NOT_LINKED: ProblemBody = {
-  type: "about:blank",
-  title: "Unprocessable Content",
-  status: 422,
-  detail: "No NortFox ID has linked this account of the provider. Sign in another way, and link the account under your NortFox ID first.",
-  code: "oidc-account-not-linked",
-};
 
 const LINK_FAILED: ProblemBody = {
   type: "about:blank",
@@ -227,24 +230,22 @@ describe("the OIDC sign-in and links", () => {
         kind: "sign-in",
         details: { method: "oidc", application: "web", ipAddress: "192.0.2.41", outcome: "succeeded", provider: "test-idp", accountLabel: "elsa.lind@example.org" },
       });
-      // The request works once.
-      expect(await problemIn(await callbackOidc(server, "test-idp", back.search, started.login))).toEqual(SIGN_IN_FAILED);
+      // The request works once: the browser goes to the login page, with the refusal's code.
+      await expectRefusedTo(await callbackOidc(server, "test-idp", back.search, started.login), "sign-in-failed");
     });
 
     it("ignores what a provider adds to its answer, such as Google's scope and authuser", async () => {
       const { account: id } = await linked();
       const started = await startOidc(server, "test-idp");
       const back = await backAt(server, await idp.browse(started.location, id));
-      const done = await callbackOidc(server, "test-idp", `${back.search}&scope=openid&authuser=0&session_state=abc`, started.login);
-      expect(done.status).toBe(303);
+      await expectSignedIn(await callbackOidc(server, "test-idp", `${back.search}&scope=openid&authuser=0&session_state=abc`, started.login));
     });
 
-    it("refuses an account that no identity has linked", async () => {
-      const id = account("test-idp");
+    it("refuses an account that no identity has linked: the browser goes to the login page with the code alone, and nothing is written", async () => {
+      const id = account("test-idp", { email: "inte.kopplad@example.org" });
       const before = await written();
       const { answer } = await oidcSignIn(server, idp, "test-idp", id);
-      expect(await problemIn(answer)).toEqual(NOT_LINKED);
-      expect(setCookiesOf(answer)["__Host-nortfox-session"]).toBeUndefined();
+      await expectRefusedTo(answer, "oidc-account-not-linked");
       expect(await written()).toEqual(before);
     });
 
@@ -254,8 +255,7 @@ describe("the OIDC sign-in and links", () => {
       idp.addAccount("plain-idp", { id, email: `${randomUUID().slice(0, 8)}@example.org` });
       const before = await written();
       const { answer } = await oidcSignIn(server, idp, "plain-idp", id);
-      expect(await problemIn(answer)).toEqual(NOT_LINKED);
-      expect(setCookiesOf(answer)["__Host-nortfox-session"]).toBeUndefined();
+      await expectRefusedTo(answer, "oidc-account-not-linked");
       expect(await written()).toEqual(before);
     });
 
@@ -266,7 +266,7 @@ describe("the OIDC sign-in and links", () => {
       const byIdentity = account("test-idp", { email: person.email });
       const before = await written();
       for (const id of [byLabel, byUsername, byIdentity]) {
-        expect(await problemIn((await oidcSignIn(server, idp, "test-idp", id)).answer)).toEqual(NOT_LINKED);
+        await expectRefusedTo((await oidcSignIn(server, idp, "test-idp", id)).answer, "oidc-account-not-linked");
       }
       expect(await written()).toEqual(before);
     });
@@ -276,12 +276,14 @@ describe("the OIDC sign-in and links", () => {
       // A link request's state, brought to the sign-in's callback with the browser's login cookie.
       const link = await linkCodeOf(server, idp, session, "test-idp", id);
       const started = await startOidc(server, "test-idp");
-      expect(await problemIn(await callbackOidc(server, "test-idp", `?code=${link.code}&state=${link.state}`, started.login))).toEqual(SIGN_IN_FAILED);
+      await expectRefusedTo(await callbackOidc(server, "test-idp", `?code=${link.code}&state=${link.state}`, started.login), "sign-in-failed");
       // A sign-in request of test-idp, brought to plain-idp's callback.
       const back = await backAt(server, await idp.browse(started.location, id));
-      expect(await problemIn(await callbackOidc(server, "plain-idp", back.search, started.login))).toEqual(SIGN_IN_FAILED);
+      await expectRefusedTo(await callbackOidc(server, "plain-idp", back.search, started.login), "sign-in-failed");
       // Neither used the request: its own callback still works, once.
-      expect((await callbackOidc(server, "test-idp", back.search, started.login)).status).toBe(303);
+      expect((await requestOf(String(back.searchParams.get("state"))))?.used).toBe(false);
+      await expectSignedIn(await callbackOidc(server, "test-idp", back.search, started.login));
+      await expectRefusedTo(await callbackOidc(server, "test-idp", back.search, started.login), "sign-in-failed");
       // The link request is still unused too.
       expect((await requestOf(link.state))?.used).toBe(false);
     });
@@ -292,10 +294,11 @@ describe("the OIDC sign-in and links", () => {
       const back = await backAt(server, await idp.browse(started.location, id));
       const other = await startOidc(server, "test-idp");
       const before = await written();
-      expect(await problemIn(await callbackOidc(server, "test-idp", back.search, other.login))).toEqual(SIGN_IN_FAILED);
-      expect(await problemIn(await callbackOidc(server, "test-idp", back.search, undefined))).toEqual(SIGN_IN_FAILED);
+      await expectRefusedTo(await callbackOidc(server, "test-idp", back.search, other.login), "sign-in-failed");
+      await expectRefusedTo(await callbackOidc(server, "test-idp", back.search, undefined), "sign-in-failed");
       expect(await written()).toEqual(before);
-      expect((await callbackOidc(server, "test-idp", back.search, started.login)).status).toBe(303);
+      expect((await requestOf(String(back.searchParams.get("state"))))?.used).toBe(false);
+      await expectSignedIn(await callbackOidc(server, "test-idp", back.search, started.login));
     });
 
     it("refuses a request past its 10 minutes", async () => {
@@ -303,14 +306,15 @@ describe("the OIDC sign-in and links", () => {
       const started = await startOidc(server, "test-idp");
       const back = await backAt(server, await idp.browse(started.location, id));
       server.clock.advance(10 * MINUTE);
-      expect(await problemIn(await callbackOidc(server, "test-idp", back.search, started.login))).toEqual(SIGN_IN_FAILED);
+      await expectRefusedTo(await callbackOidc(server, "test-idp", back.search, started.login), "sign-in-failed");
     });
 
-    it("refuses a provider's error in place of a code, with its issuer or without, and uses the request", async () => {
+    it("refuses a provider's error in place of a code, with its issuer or without, uses the request, and takes none of the provider's words to the page", async () => {
       for (const iss of [`&iss=${encodeURIComponent(idp.issuerOf("test-idp"))}`, ""]) {
         const started = await startOidc(server, "test-idp");
         const state = String(new URL(started.location).searchParams.get("state"));
-        expect(await problemIn(await callbackOidc(server, "test-idp", `?error=access_denied&state=${state}${iss}`, started.login))).toEqual(SIGN_IN_FAILED);
+        const cancelled = `?error=access_denied&error_description=${encodeURIComponent("The person cancelled.")}&state=${state}${iss}`;
+        await expectRefusedTo(await callbackOidc(server, "test-idp", cancelled, started.login), "sign-in-failed");
         expect((await requestOf(state))?.used).toBe(true);
       }
     });
@@ -318,7 +322,7 @@ describe("the OIDC sign-in and links", () => {
     it("refuses an account whose subject NortFox cannot keep, and links it nowhere", async () => {
       const { person, session } = await signedIn();
       const id = idp.addAccount("test-idp", { id: `émile-${randomUUID()}`, email: "emile@example.org" }).id;
-      expect(await problemIn((await oidcSignIn(server, idp, "test-idp", id)).answer)).toEqual(SIGN_IN_FAILED);
+      await expectRefusedTo((await oidcSignIn(server, idp, "test-idp", id)).answer, "sign-in-failed");
       const code = await linkCodeOf(server, idp, session, "test-idp", id);
       expect(await problemIn(await linkOidcWith(server, session, "test-idp", { code: code.code, state: code.state, iss: code.iss, verification: { password: person.password } }))).toEqual(LINK_FAILED);
       expect(await linksOf(person.id)).toEqual([]);
@@ -327,7 +331,7 @@ describe("the OIDC sign-in and links", () => {
     it("gives a deleted identity's link no session", async () => {
       const { person, account: id } = await linked();
       await deleteIdentity(app, person.id);
-      expect(await problemIn((await oidcSignIn(server, idp, "test-idp", id)).answer)).toEqual(NOT_LINKED);
+      await expectRefusedTo((await oidcSignIn(server, idp, "test-idp", id)).answer, "oidc-account-not-linked");
       expect((await superuser.query("SELECT 1 FROM access.oidc_links WHERE identity_id = $1", [person.id])).rowCount).toBe(0);
     });
 
@@ -337,8 +341,14 @@ describe("the OIDC sign-in and links", () => {
       const broken = signInApp(rewriting.database, { clock: server.clock, options: { oidc: idp.providers() } });
       try {
         const before = await written();
-        expect(await problemIn((await oidcSignIn(broken, idp, "test-idp", id)).answer)).toEqual(SIGN_IN_FAILED);
+        await expectRefusedTo((await oidcSignIn(broken, idp, "test-idp", id)).answer, "sign-in-failed");
         expect(await written()).toEqual(before);
+        // Begun at an MCP client's consent page, the refusal goes back to it. The request is in the same database, so the broken app finds it.
+        const request = await authorizeOverHttp(server, await registerOverHttp(server), someVerifier());
+        const beforeRequest = await written();
+        const { answer } = await oidcSignIn(broken, idp, "test-idp", id, { login: request.binding, authorizationRequestId: request.request });
+        await expectRefusedTo(answer, "sign-in-failed", request.request);
+        expect(await written()).toEqual(beforeRequest);
       } finally {
         await rewriting.pool.end();
       }
@@ -444,6 +454,43 @@ describe("the OIDC sign-in and links", () => {
       expect(login).not.toBe(request.binding);
       expect(answer.headers.get("location")).toBe(`${TEST_ORIGIN}/`);
       expect((await eventsOf(person.id)).at(-1)?.details).toMatchObject({ application: "web" });
+    });
+
+    it("sends a refused sign-in back to the request's consent page with the refusal's code alone, and the request stays open", async () => {
+      const request = await opened();
+      const before = await written();
+      // An account that no identity has linked.
+      const unlinked = account("test-idp", { email: "ingen.koppling@example.org" });
+      const notLinked = await oidcSignIn(server, idp, "test-idp", unlinked, { login: request.binding, authorizationRequestId: request.request });
+      expect(notLinked.login).toBe(request.binding);
+      await expectRefusedTo(notLinked.answer, "oidc-account-not-linked", request.request);
+      // A cancel at the provider, with its own words beside its code.
+      const started = await startOidc(server, "test-idp", { login: request.binding, authorizationRequestId: request.request });
+      const state = String(new URL(started.location).searchParams.get("state"));
+      const cancelled = await callbackOidc(server, "test-idp", `?error=access_denied&error_description=${encodeURIComponent("The person cancelled.")}&state=${state}`, started.login);
+      await expectRefusedTo(cancelled, "sign-in-failed", request.request);
+      expect(await written()).toEqual(before);
+      // The request is still open in this browser: a linked account's sign-in goes back to its page.
+      const { account: id } = await linked();
+      const { answer } = await oidcSignIn(server, idp, "test-idp", id, { login: request.binding, authorizationRequestId: request.request });
+      expect(answer.headers.get("location")).toBe(`${TEST_ORIGIN}/oauth/authorize?request=${request.request}`);
+    });
+
+    it("sends a refused sign-in to the login page when the start took no id, when the request ended before the callback, and when the start itself is refused", async () => {
+      const unlinked = account("test-idp");
+      // Without the id, with the login cookie of a live request.
+      const request = await opened();
+      await expectRefusedTo((await oidcSignIn(server, idp, "test-idp", unlinked, { login: request.binding })).answer, "oidc-account-not-linked");
+      // With the id, and the request ended between the start and the callback: it lived 10 minutes from its own start.
+      const ending = await opened();
+      server.clock.advance(5 * MINUTE);
+      const started = await startOidc(server, "test-idp", { login: ending.binding, authorizationRequestId: ending.request });
+      const back = await backAt(server, await idp.browse(started.location, unlinked));
+      server.clock.advance(6 * MINUTE);
+      await expectRefusedTo(await callbackOidc(server, "test-idp", back.search, started.login), "oidc-account-not-linked");
+      // A start that is refused has kept no login request, so the server knows no request of this browser: it takes no page from the query.
+      const live = await opened();
+      await expectRefusedTo((await startOidc(server, "nowhere", { login: live.binding, authorizationRequestId: live.request })).response, "oidc-not-configured");
     });
   });
 
@@ -660,7 +707,7 @@ describe("the OIDC sign-in and links", () => {
       expect((await unlinkOidcWith(server, session, "test-idp", { verification: { password: person.password } })).status).toBe(204);
       expect(await linksOf(person.id)).toEqual([]);
       // No sign-in with the account after it.
-      expect(await problemIn((await oidcSignIn(server, idp, "test-idp", id)).answer)).toEqual(NOT_LINKED);
+      await expectRefusedTo((await oidcSignIn(server, idp, "test-idp", id)).answer, "oidc-account-not-linked");
       // An unlink of a provider with no account linked.
       expect(await problemIn(await unlinkOidcWith(server, session, "test-idp", { verification: { password: person.password } }))).toEqual({
         type: "about:blank",
@@ -831,8 +878,7 @@ describe("the OIDC sign-in and links", () => {
       const { account: id } = await linked();
       const before = await written();
       const signingIn = await oidcSignIn(expired, idp, "test-idp", id);
-      expect(await problemIn(signingIn.answer)).toEqual(SIGN_IN_FAILED);
-      expect(setCookiesOf(signingIn.answer)["__Host-nortfox-session"]).toBeUndefined();
+      await expectRefusedTo(signingIn.answer, "sign-in-failed");
       expect(await written()).toEqual(before);
       const { person, session } = await signedIn();
       const code = linkFields(await linkCodeOf(server, idp, session, "test-idp", account("test-idp")));
@@ -848,24 +894,24 @@ describe("the OIDC sign-in and links", () => {
       expect(answer.status).toBe(303);
       expect(setCookiesOf(answer)["__Host-nortfox-session"]?.value).toMatch(/^nfs_/);
       const elsewhere = rewritingIdTokens(({ header, claims }, signed) => signed(header, { ...claims, aud: "another-client" }));
-      expect(await problemIn((await oidcSignIn(elsewhere, idp, "test-idp", id)).answer)).toEqual(SIGN_IN_FAILED);
+      await expectRefusedTo((await oidcSignIn(elsewhere, idp, "test-idp", id)).answer, "sign-in-failed");
       expect([...unsigned.reports, ...elsewhere.reports]).toEqual([]);
     });
   });
 
   describe("an install's providers", () => {
-    it("refuses each OIDC operation for a provider that the install does not set up, and writes nothing", async () => {
+    it("refuses each OIDC operation for a provider that the install does not set up, and writes nothing: the sign-in's send the browser to the login page", async () => {
       const { person, session } = await signedIn();
       const before = await written();
       const state = `nff_${"S".repeat(43)}`;
-      expect(await problemIn((await startOidc(server, "nowhere")).response)).toEqual(NOT_CONFIGURED);
-      expect(await problemIn(await callbackOidc(server, "nowhere", `?code=c0de&state=${state}`, undefined))).toEqual(NOT_CONFIGURED);
+      await expectRefusedTo((await startOidc(server, "nowhere")).response, "oidc-not-configured");
+      await expectRefusedTo(await callbackOidc(server, "nowhere", `?code=c0de&state=${state}`, undefined), "oidc-not-configured");
       expect(await problemIn(await startLink(server, session, "nowhere"))).toEqual(NOT_CONFIGURED);
       expect(await problemIn(await linkOidcWith(server, session, "nowhere", { code: "c0de", state, verification: { password: person.password } }))).toEqual(NOT_CONFIGURED);
       expect(await written()).toEqual(before);
       // An install with no providers file has none.
       const none = signInApp(pool.database, { clock: server.clock });
-      expect(await problemIn((await startOidc(none, "google")).response)).toEqual(NOT_CONFIGURED);
+      await expectRefusedTo((await startOidc(none, "google")).response, "oidc-not-configured");
     });
 
     it("the production configuration refuses an http issuer", async () => {

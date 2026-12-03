@@ -35,7 +35,7 @@ import { freshDatabase, inTransaction, type TestDatabase } from "../../../test/d
 import { bankIdSignIn, collectLogin, confirmLogin, freeNumber, startVerification, startedLogin, turnOnBankId, verifiedOrder, type FakeBankId } from "../../../test/bankid.ts";
 import { PERSONAL_IDENTITY_NUMBERS } from "../../../test/identities.ts";
 import { TestIdentityProvider } from "../../../test/identity-provider.ts";
-import { backAt, callbackOidc, linkAccount, linkCodeOf, linkFields, linkOidcWith, startLink, startOidc } from "../../../test/oidc.ts";
+import { backAt, callbackOidc, expectRefusedTo, linkAccount, linkCodeOf, linkFields, linkOidcWith, startLink, startOidc } from "../../../test/oidc.ts";
 import { expectNoTokensButIssuedFromSignInApps, mcpLogin, oauthErrorOf, refresh, type StepTokens } from "../../../test/oauth.ts";
 import { makeRecoveryCode, openEmailChange, profile, resetTokenFor, verification } from "../../../test/profile.ts";
 import {
@@ -371,8 +371,7 @@ describe("deleting an identity", () => {
       expect(inHistory.rowCount).toBe(0);
       // completeOidcLogin with the account the person linked: the link is gone, so no account is found.
       const byOidc = await callbackOidc(server, "test-idp", oidcBack.search, oidcBack.login);
-      expect(await jsonOf(byOidc, 422)).toMatchObject({ code: "oidc-account-not-linked" });
-      expect(setCookiesOf(byOidc)["__Host-nortfox-session"]).toBeUndefined();
+      await expectRefusedTo(byOidc, "oidc-account-not-linked");
       // collectBankIdLogin with the old personnummer, of an order started before the deletion and of one started after: no identity holds it.
       const later = await startedLogin(server);
       for (const order of [bankIdOrder, later]) {
@@ -700,8 +699,7 @@ describe("deleting an identity", () => {
       const back = await backAt(racing, await idp.browse(started.location, account));
       const answer = await callbackOidc(racing, "test-idp", back.search, started.login);
       expect(armed).toBe(false);
-      expect(await jsonOf(answer, 422)).toMatchObject({ code: "oidc-account-not-linked" });
-      expect(setCookiesOf(answer)["__Host-nortfox-session"]).toBeUndefined();
+      await expectRefusedTo(answer, "oidc-account-not-linked");
       await racing.app.afterAnswer.idle();
       expect(await signInWritesOf(person.id)).toEqual({ status: "deleted", sessions: 0, events: 0, entries: 0, bankid_on: false });
       await purge();
@@ -798,8 +796,7 @@ describe("deleting an identity", () => {
       });
       expect(answer.status).toBe(204);
       const signedIn = await (signingIn ?? Promise.reject(new Error("No sign-in was sent.")));
-      expect(await jsonOf(signedIn, 422)).toMatchObject({ code: "oidc-account-not-linked" });
-      expect(setCookiesOf(signedIn)["__Host-nortfox-session"]).toBeUndefined();
+      await expectRefusedTo(signedIn, "oidc-account-not-linked");
       await purge();
       expect(await heldOf(person.id)).toEqual(NOTHING_HELD);
     });

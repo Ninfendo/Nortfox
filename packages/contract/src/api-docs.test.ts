@@ -18,7 +18,7 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { MEMBER_PERMISSIONS, PROGRAM_ADMINISTRATOR_PERMISSIONS, SYSTEM_ADMINISTRATOR_PERMISSIONS } from "./access/permissions.ts";
 import { bodySchema, type Operation } from "./operation.ts";
-import { BankIdLoginStatus } from "./operations/auth.ts";
+import { BankIdLoginStatus, OIDC_LOGIN_REFUSALS } from "./operations/auth.ts";
 import { ACCOUNT_ACTIVITY_LENGTH, ACCOUNT_EVENT_KINDS, AccountEventDetails, BankIdVerificationStatus, ChangeVerification, Verification } from "./operations/me.ts";
 import { FIELD_PROBLEM_CODES, LEDGER_RULES, PROBLEM_CODES } from "./problem.ts";
 import { REGISTRY } from "./registry.ts";
@@ -257,6 +257,45 @@ describe("docs/api.md's BankID verification", () => {
         for (const name of named.filter((each) => operations.has(each))) {
           expect(verifiedBy("change"), `${name} answers a BankID order with 400, never at /verification.`).toContain(name);
         }
+      }
+    }
+  });
+});
+
+// A refused OIDC sign-in sends the browser to a page that shows it, with
+// the refusal's code alone (issue 117). docs/api.md names each code, so the
+// pages of the web app know them.
+describe("docs/api.md's refused OIDC sign-in", () => {
+  it("names exactly the codes that a refused OIDC sign-in carries to its page, and the pages it goes to", () => {
+    const line = section("### OIDC").find((each) => each.startsWith("**A refused sign-in.**")) ?? "";
+    expect(line, "docs/api.md's OIDC has no paragraph on a refused sign-in.").not.toBe("");
+    expect(names(line).filter((name) => /^[a-z]+(-[a-z]+)+$/.test(name))).toEqual([...OIDC_LOGIN_REFUSALS]);
+    expect(names(line)).toEqual(expect.arrayContaining(["<origin>/oauth/authorize?request=<id>&error=<code>", "<origin>/login?error=<code>"]));
+  });
+
+  it("says in each sign-in operation's description that a refusal goes to a page, and never that it gets 422", () => {
+    for (const operationId of ["startOidcLogin", "completeOidcLogin"]) {
+      const description = REGISTRY.find((operation) => operation.operationId === operationId)?.description ?? "";
+      expect(description, operationId).not.toContain("422");
+      expect(description, operationId).toContain("/login?error=");
+    }
+  });
+
+  // A field problem of the address, 403 origin-not-allowed, 429, 500 and 503 come before any rule or from none, so they stay problem details.
+  it("sends only a refusal by a rule to a page, and says that every other refusal stays problem details", () => {
+    const lines = section("### OIDC");
+    const refused = lines.find((each) => each.startsWith("**A refused sign-in.**")) ?? "";
+    expect(refused).toContain("a refusal by a rule of either is no problem details");
+    expect(refused).not.toMatch(/every refusal of|a refusal of either/);
+    const others = lines.find((each) => each.startsWith("Only a refusal by a rule goes to a page.")) ?? "";
+    expect(others, "docs/api.md's OIDC does not say which refusals stay problem details.").toContain("400 problem details");
+    expect(names(others)).toEqual(expect.arrayContaining(["state", "origin-not-allowed", "too-many-requests"]));
+    for (const operationId of ["startOidcLogin", "completeOidcLogin"]) {
+      const description = REGISTRY.find((operation) => operation.operationId === operationId)?.description ?? "";
+      expect(description, operationId).toContain("by a rule");
+      expect(description, operationId).not.toMatch(/(^|\. )A refusal sends/);
+      for (const status of ["400 problem details", "403 origin-not-allowed", "429 too-many-requests", "500 and 503"]) {
+        expect(description, operationId).toContain(status);
       }
     }
   });
