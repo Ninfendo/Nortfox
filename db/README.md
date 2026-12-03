@@ -682,7 +682,7 @@ The database tests are `apps/server/src/**/*.db.test.ts`. They run against real 
 
 ```sh
 pnpm db:test        # starts a test cluster: PostgreSQL in Docker, on 127.0.0.1:55433, data in memory
-pnpm test           # every suite, the database tests too
+pnpm test           # every suite that runs in Node, the database tests too
 pnpm db:test:stop   # stops it
 ```
 

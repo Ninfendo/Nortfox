@@ -8,8 +8,9 @@
     "lib": ["es2024", "dom", "dom.iterable"],
     "jsx": "react-jsx",
     // Vite's types for ?url imports and CSS. The Node types are for the tests
-    // that read the vendored and font files, and for the build's plugin in
-    // scripts; ESLint keeps Node's modules out of the components.
+    // that run in Node and read the vendored and font files, and for the
+    // build's plugin in scripts. ESLint refuses an import of a Node module in
+    // the rest of src, which runs in the browser (eslint.config.js).
     "types": ["vite/client", "node"],
     "allowImportingTsExtensions": true
   },

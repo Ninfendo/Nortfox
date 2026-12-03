@@ -408,3 +408,56 @@ describe("packages/ui: what it may import, in every file of it (plan 2.12)", () 
     expect(found.some((hit) => hit.message.includes(CALL_SERVER)), JSON.stringify(found)).toBe(true);
   });
 });
+
+describe("packages/ui runs in the browser: its source imports no Node module", () => {
+  const NODE = "packages/ui runs in the browser";
+
+  /** The files of packages/ui that run in the browser: its source and its browser tests. */
+  const BROWSER_FILES = [
+    "packages/ui/src/probe.ts",
+    "packages/ui/src/components/probe.tsx",
+    "packages/ui/src/theme/apply.ts",
+    "packages/ui/src/probe.browser.test.ts",
+    "packages/ui/src/components/probe.browser.test.tsx",
+  ];
+
+  const nodeImports = [
+    'import { readFileSync } from "node:fs";\nexport const x = readFileSync;',
+    'import process from "node:process";\nexport const x = process.env;',
+    'import { join } from "path";\nexport const x = join;',
+    'import { readFile } from "fs/promises";\nexport const x = readFile;',
+    'export { readFileSync } from "node:fs";',
+    'export * from "os";',
+    'export const x = import("node:fs");',
+    'export const fs = require("node:fs");',
+    'export type Fs = typeof import("node:fs");',
+  ];
+
+  it.each(BROWSER_FILES.flatMap((path) => nodeImports.map((code) => [path, code] as const)))("refuses %s: %s", async (path, code) => {
+    const found = await hits(path, code);
+    expect(found.some((hit) => hit.message.includes(NODE)), JSON.stringify(found)).toBe(true);
+  });
+
+  it.each([
+    "packages/ui/src/probe.test.ts",
+    "packages/ui/src/vendor.test.ts",
+    "packages/ui/src/fonts/fonts.test.ts",
+    "packages/ui/src/theme/build.test.ts",
+    "packages/ui/scripts/probe.ts",
+    "packages/ui/scripts/probe.test.ts",
+  ])("lets %s, which runs in Node, use Node", async (path) => {
+    expect(await hits(path, 'import { readFileSync } from "node:fs";\nexport const x = readFileSync;')).toEqual([]);
+  });
+
+  it("lets an npm package that only starts like a Node module through", async () => {
+    expect(await hits("packages/ui/src/probe.ts", 'export * from "fsevents";')).toEqual([]);
+  });
+
+  it.each(BROWSER_FILES)("keeps packages/ui's other rules in %s", async (path) => {
+    const found = await hits(path, 'import { x } from "@nortfox/contract";\nimport { DynamicIcon } from "lucide-react/dynamic";\nexport const y = [x, DynamicIcon];\nvoid fetch("/v1/health");');
+    const messages = found.map((hit) => hit.message).join("\n");
+    expect(messages).toContain("packages/ui may import i18n and the engine.");
+    expect(messages).toContain("Import each Lucide icon by name from lucide-react");
+    expect(messages).toContain(CALL_SERVER);
+  });
+});

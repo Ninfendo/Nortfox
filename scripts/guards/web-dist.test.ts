@@ -145,7 +145,12 @@ describe("the web app's build guard", () => {
     ["with a slash at its end", (folder: string) => `${folder}/`],
     ["by a relative path that starts with ./", (folder: string) => `./${relative(process.cwd(), folder)}`],
   ])("reads a dist folder named %s", (_case, name) => {
-    const folder = mkdtempSync(join(tmpdir(), "nortfox-dist-"));
+    // Under the working directory, in a folder that git ignores, so the path
+    // from it is relative on any machine. On Windows, path.relative gives the
+    // absolute path when the temporary folder is on another drive.
+    const cache = join(process.cwd(), "node_modules", ".cache");
+    mkdirSync(cache, { recursive: true });
+    const folder = mkdtempSync(join(cache, "nortfox-dist-"));
     try {
       mkdirSync(join(folder, "assets"));
       writeFileSync(join(folder, "index.html"), HTML);

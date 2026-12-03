@@ -476,6 +476,18 @@ const lucideByName = {
   syntax: dynamicImportsOf("^lucide-react/", lucideMessage),
 };
 
+/**
+ * packages/ui's source and its browser tests run in the browser, so they
+ * import no Node module. Its tests that run in Node and the build's plugin
+ * in scripts/ read files, and may.
+ */
+const uiRunsInBrowser = {
+  syntax: everyImportOf(
+    `^(node:|(${nodeModuleNames.join("|")})(/|$))`,
+    "packages/ui runs in the browser: its source imports no Node module. Only its tests that run in Node, *.test.ts, and its scripts may.",
+  ),
+};
+
 const consoleMessage = "packages/ui writes nothing to the console, so no token from an address reaches it (plan 2.12).";
 
 /** No console, also through the global object; the rule no-console sees the bare name. */
@@ -601,11 +613,18 @@ export default defineConfig(
     },
   },
   {
+    // What runs in the browser imports no Node module: the source and the
+    // browser tests, but not the tests that run in Node (vitest.config.ts).
+    files: ["packages/ui/src/**"],
+    ignores: ["**/*.test.ts", "!**/*.browser.test.ts"],
+    rules: guards(callsNoServer, uiImports, textFromCatalogue, lucideByName, noConsole, elementsOnlyInApply, uiRunsInBrowser),
+  },
+  {
     // The theme runtime makes the one <link>, for a style's file and a
     // font's CSS, with addresses from ?url imports (plan 2.12). Every other
     // rule of packages/ui holds.
     files: ["packages/ui/src/theme/apply.ts"],
-    rules: guards(callsNoServer, uiImports, textFromCatalogue, lucideByName, noConsole),
+    rules: guards(callsNoServer, uiImports, textFromCatalogue, lucideByName, noConsole, uiRunsInBrowser),
   },
   {
     files: ["apps/server/**"],

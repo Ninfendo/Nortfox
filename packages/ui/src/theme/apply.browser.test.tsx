@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { Button } from "../components/button.tsx";
-import { FONTS, type FontId } from "../fonts/fonts.ts";
+import { FONTS, fontStack, type FontId } from "../fonts/fonts.ts";
 import { applyLook, STYLE_FILES, type Look } from "./apply.ts";
 import "./theme.css";
 
@@ -159,6 +159,18 @@ describe("applyLook", () => {
     expect(styleClasses()).toEqual(["style-vega"]);
   });
 
+  it("keeps one style file when the last look's file does not load while an earlier look's file still loads", async () => {
+    await applyLook(look({ style: "nova" }));
+    const first = applyLook(look({ style: "lyra" }));
+    const second = applyLook(look({ style: "vega" }));
+    styleLink("vega")?.dispatchEvent(new Event("error"));
+    await expect(second).rejects.toThrow(`The file did not load: ${STYLE_FILES.vega}.`);
+    styleLink("lyra")?.dispatchEvent(new Event("load"));
+    expect(await settles(first)).toBe("settled");
+    expect(styleLinks().map((link) => link.getAttribute("href"))).toEqual([STYLE_FILES.nova]);
+    expect(styleClasses()).toEqual(["style-nova"]);
+  });
+
   it("settles a look that a later look takes the place of, and shows the later one", async () => {
     await applyLook(look({ style: "nova" }));
     const first = applyLook(look({ style: "mira" }));
@@ -247,6 +259,21 @@ describe("applyLook's fonts", () => {
     expect(await settles(second)).toBe("settled");
     expect(await settles(first)).toBe("settled");
     expect(fontLinks()).toEqual([["inter", FONTS.inter.css]]);
+  });
+
+  it("keeps the last look's fonts when an earlier look's fonts load after them", async () => {
+    await applyLook(look());
+    const first = applyLook(look({ fonts: { ...INTER, body: "oxanium" } }));
+    const second = applyLook(look({ fonts: { ...INTER, body: "geist" } }));
+    document.head.querySelector('link[data-nortfox-font="geist"]')?.dispatchEvent(new Event("load"));
+    await second;
+    document.head.querySelector('link[data-nortfox-font="oxanium"]')?.dispatchEvent(new Event("load"));
+    expect(await settles(first)).toBe("settled");
+    expect(fontLinks()).toEqual([
+      ["geist", FONTS.geist.css],
+      ["inter", FONTS.inter.css],
+    ]);
+    expect(root.style.getPropertyValue("--font-sans")).toBe(fontStack("geist"));
   });
 
   it("rejects when a font's CSS does not load, and takes its link away", async () => {
