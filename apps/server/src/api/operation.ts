@@ -137,6 +137,7 @@ import {
   bodySchema,
   challengeOf,
   effectiveLimit,
+  fieldIssue,
   fieldIssues,
   isCompanyInput,
   jsonPointer,
@@ -150,6 +151,7 @@ import {
   type Operation,
   type Shape,
 } from "@nortfox/contract";
+import { message, type Message } from "@nortfox/i18n";
 import { z } from "zod";
 import type { CookieEffect } from "../auth/cookies.ts";
 import type { InstallKey } from "../auth/install-key.ts";
@@ -179,10 +181,14 @@ import type { InstallMail } from "../mail/mailer.ts";
 import type { BankIdProvider } from "../modules/auth/bankid/provider.ts";
 import type { OidcProviders } from "../modules/auth/oidc.ts";
 
-/** A handler's refusal by a rule: a stable code, a sentence, and the field and facts when it has them. */
+/**
+ * A handler's refusal by a rule: a stable code, its text, and the field and
+ * facts when it has them. The text is a message of packages/i18n, its key
+ * and its values, which the surface writes in the request's language.
+ */
 export interface RuleRefusal {
   readonly code: string;
-  readonly detail: string;
+  readonly detail: Message;
   /** The field the refusal is about, as a JSON Pointer into the operation's input, so a screen can show it there. */
   readonly pointer?: string;
   /** The facts behind it: the value, the limit, the lock. */
@@ -823,12 +829,7 @@ function pageRequest(query: AnyInput["query"], scope: CursorScope, key: Uint8Arr
     return {
       ok: false,
       problems: [
-        {
-          code: "cursor-invalid",
-          detail: "The field /cursor is not a cursor that this server made for this list. Start the list again without it.",
-          pointer: "/cursor",
-          data: { value: cursor },
-        },
+        fieldIssue("cursor", "/cursor", { value: cursor }),
       ],
     };
   }
@@ -1232,7 +1233,7 @@ function inputValue(input: AnyInput, field: string): unknown {
 function notAvailable(field: string): RuleRefusal {
   return {
     code: "company-not-available",
-    detail: `The person is no active member of the company that ${field} names, or it does not exist.`,
+    detail: message("problem.company-not-available", { field }),
     pointer: jsonPointer([field]),
   };
 }

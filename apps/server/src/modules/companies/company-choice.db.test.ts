@@ -49,7 +49,7 @@ const NOT_AVAILABLE: ProblemBody = {
   type: "about:blank",
   title: "Unprocessable Content",
   status: 422,
-  detail: "The person is no active member of the company that companyId names, or it does not exist.",
+  detail: "Personen är ingen aktiv användare i företaget som companyId anger, eller så finns det inte.",
   code: "company-not-available",
   pointer: "/companyId",
 };
@@ -164,7 +164,7 @@ describe("the company choice", () => {
     const reports = server.reports.length;
     const problem = await jsonOf<ProblemBody>(await getAs(server, session, "/v1/companies?query=Alfa%00"), 400);
     expect(problem.errors?.map((error) => [error.code, error.pointer, error.detail])).toEqual([
-      ["invalid-value", "/query", "The field /query holds the character U+0000, which no text may hold."],
+      ["invalid-value", "/query", "Fältet /query innehåller tecknet U+0000, som ingen text får innehålla."],
     ]);
     expect(server.reports.length).toBe(reports);
   });

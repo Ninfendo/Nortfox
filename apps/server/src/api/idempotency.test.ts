@@ -13,7 +13,7 @@ import { KeysInFlight, VERIFIED_SECRETS, canonicalJson, checkKey, fingerprintBod
 
 const MISSING = {
   code: "idempotency-key-missing",
-  detail: "The field /idempotencyKey is missing. A write takes an idempotency key.",
+  text: "idempotency-key-missing",
   pointer: "/idempotencyKey",
   data: { expected: "string" },
 };
@@ -24,7 +24,7 @@ function invalid(value?: unknown) {
     problems: [
       {
         code: "idempotency-key-invalid",
-        detail: 'The field /idempotencyKey must be 1 to 255 characters of visible ASCII without " and \\.',
+        text: "idempotency-key-form",
         pointer: "/idempotencyKey",
         data: value === undefined ? { expected: "string" } : { expected: "string", value },
       },

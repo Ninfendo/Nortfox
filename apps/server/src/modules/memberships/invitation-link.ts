@@ -57,18 +57,19 @@ import { readMe } from "../users/identity.ts";
 import { readMembership, setWorkContacts } from "./membership.ts";
 import { invitationEntry } from "./resolve.ts";
 import type { Membership } from "@nortfox/contract";
+import { message } from "@nortfox/i18n";
 
 const LINK_INVALID: RuleRefusal = {
   code: "invitation-link-invalid",
-  detail: "The invitation's link does not work: it is unknown, used, stopped by a newer invitation, or past its end.",
+  detail: message("problem.invitation-link-invalid"),
 };
 
 const SIGN_IN_REQUIRED: RuleRefusal = {
   code: "sign-in-required",
-  detail: "Koppla ihop med befintligt NortFox ID needs a signed-in session. Sign in first, or create a new NortFox ID with newIdentity.",
+  detail: message("problem.sign-in-required"),
 };
 
-const ALREADY_MEMBER: RuleRefusal = { code: "already-member", detail: "The person is a member of the company already." };
+const ALREADY_MEMBER: RuleRefusal = { code: "already-member", detail: message("problem.already-member") };
 
 interface LinkRow {
   readonly name: string;

@@ -65,23 +65,24 @@ import { BANKID_NOT_CONFIGURED, BANKID_ORDER_MS, freshQrData, orderAnswer, sealQ
 import type { BankIdProvider } from "./bankid/provider.ts";
 import { checkAttempt, countPasswordAttempt, failedAttempt, rightAttempt, type Login, type PasswordAttempt } from "./login.ts";
 import { openSession } from "./sign-in.ts";
+import { message } from "@nortfox/i18n";
 
 /** The one answer of a collect of an order that does not work here: unknown, used, past its end, or another browser's. */
 const ORDER_FAILED: RuleRefusal = {
   code: "sign-in-failed",
-  detail: "The sign-in failed: the BankID order is unknown, used, past its end, or started in another browser.",
+  detail: message("problem.sign-in-failed.bankid-order"),
 };
 
 /** The one answer of every failed password step of a first BankID login. */
 const STEP_FAILED: RuleRefusal = {
   code: "sign-in-failed",
-  detail: "The sign-in failed: the password is wrong, or the BankID order waits for no password: it is unknown, used, past its end, or started in another browser.",
+  detail: message("problem.sign-in-failed.bankid-password"),
 };
 
 /** A personnummer that signed and that no active identity holds. */
 const UNKNOWN_PERSON: RuleRefusal = {
   code: "bankid-unknown-person",
-  detail: "No NortFox ID has the personnummer that signed in the BankID app. Add your personnummer to your NortFox ID first, signed in another way.",
+  detail: message("problem.bankid-unknown-person"),
 };
 
 /**

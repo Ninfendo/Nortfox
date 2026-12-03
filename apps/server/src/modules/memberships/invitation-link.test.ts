@@ -35,7 +35,7 @@ describe("acceptInvitation's handler", () => {
       refusal: {
         kind: "invalid",
         problems: [
-          { code: "too-short", detail: "The field /newIdentity/password must be at least 12 characters long.", pointer: "/newIdentity/password", data: { minimum: 12 } },
+          { code: "too-short", text: "too-short-characters", pointer: "/newIdentity/password", data: { minimum: 12 } },
         ],
       },
     });

@@ -42,12 +42,13 @@ import {
 } from "../memberships/members.ts";
 import { setAdministered } from "../memberships/programs.ts";
 import { reachOf } from "./reach.ts";
+import { message } from "@nortfox/i18n";
 
 /** The refusal of a member that the company does not have: the same for one of another company, a removed or a left one, and an id that is not there. */
 export function userNotFound(field = "memberId"): Answer<never> {
   return refused({
     code: "user-not-found",
-    detail: `The company has no invited, active or inactive member with the id that ${field} names.`,
+    detail: message("problem.user-not-found", { field }),
     pointer: `/${field}`,
   });
 }
@@ -65,7 +66,7 @@ export const updateUserHandler = handleData(updateUser, async ({ context, tx, no
     return userNotFound();
   }
   if (body.active !== undefined && member.status === "invited") {
-    return refused({ code: "user-invited", detail: "The member has not accepted the invitation yet, so Aktiv användare cannot be set.", pointer: "/active" });
+    return refused({ code: "user-invited", detail: message("problem.user-invited.active"), pointer: "/active" });
   }
   const status = body.active === undefined ? member.status : body.active ? "active" : "inactive";
   // admin keeps the level of a system administrator, the owner's too.
@@ -102,7 +103,7 @@ export const removeUserHandler = handleData(removeUser, async ({ context, tx }, 
     return userNotFound();
   }
   if (member.id === context.company.membershipId) {
-    return refused({ code: "cannot-remove-yourself", detail: "A system administrator cannot remove themselves.", pointer: "/memberId" });
+    return refused({ code: "cannot-remove-yourself", detail: message("problem.cannot-remove-yourself"), pointer: "/memberId" });
   }
   if (takesAdministrator(member, { status: "removed", adminLevel: member.adminLevel }) && !(await hasOtherAdministrator(tx, member))) {
     return lastAdministrator(member);

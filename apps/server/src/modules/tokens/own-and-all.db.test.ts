@@ -89,7 +89,7 @@ describe("own and all API tokens", () => {
       type: "about:blank",
       title: "Unprocessable Content",
       status: 422,
-      detail: "The company has no live API token with the id that tokenId names that the actor may revoke.",
+      detail: "Företaget har ingen giltig API-token med det id som tokenId anger och som aktören får återkalla.",
       code: "api-token-not-found",
       pointer: "/tokenId",
     });
@@ -198,7 +198,7 @@ describe("own and all API tokens", () => {
     type: "about:blank",
     title: "Unprocessable Content",
     status: 422,
-    detail: "The company has no live consent with the id that consentId names that the actor may revoke.",
+    detail: "Företaget har inget giltigt medgivande med det id som consentId anger och som aktören får återkalla.",
     code: "consent-not-found",
     pointer: "/consentId",
   };

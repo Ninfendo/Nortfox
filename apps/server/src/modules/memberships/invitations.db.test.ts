@@ -65,7 +65,7 @@ const LINK_INVALID: ProblemBody = {
   type: "about:blank",
   title: "Unprocessable Content",
   status: 422,
-  detail: "The invitation's link does not work: it is unknown, used, stopped by a newer invitation, or past its end.",
+  detail: "Inbjudans länk fungerar inte: den är okänd, använd, ersatt av en nyare inbjudan eller har gått ut.",
   code: "invitation-link-invalid",
 };
 
@@ -75,7 +75,7 @@ function invalid(errors: ProblemBody["errors"]): ProblemBody {
     type: "about:blank",
     title: "Bad Request",
     status: 400,
-    detail: "The request does not fit the operation. Each field problem names its field.",
+    detail: "Begäran passar inte åtgärden. Varje fältfel anger sitt fält.",
     code: "invalid-request",
     ...(errors === undefined ? {} : { errors }),
   };
@@ -153,10 +153,10 @@ describe("invitations", () => {
       const members = await superuser.query("SELECT id FROM access.memberships");
       const mails = server.mail.messages.length;
       expect(await jsonOf<ProblemBody>(await calls.inviteUser(server, company.session, { email: "karin.lund@example.com" }), 400)).toEqual(
-        invalid([{ code: "missing-field", detail: "The field /name is missing.", pointer: "/name", data: { expected: "string" } }]),
+        invalid([{ code: "missing-field", detail: "Fältet /name saknas.", pointer: "/name", data: { expected: "string" } }]),
       );
       expect(await jsonOf<ProblemBody>(await calls.inviteUser(server, company.session, { name: "Karin Lund" }), 400)).toEqual(
-        invalid([{ code: "missing-field", detail: "The field /email is missing.", pointer: "/email", data: { expected: "string" } }]),
+        invalid([{ code: "missing-field", detail: "Fältet /email saknas.", pointer: "/email", data: { expected: "string" } }]),
       );
       const both = await jsonOf<ProblemBody>(await calls.inviteUser(server, company.session, { name: "", email: "karin.lund" }), 400);
       expect(both.errors?.map((error) => [error.pointer, error.code])).toEqual([
@@ -580,7 +580,7 @@ describe("invitations", () => {
         type: "about:blank",
         title: "Unprocessable Content",
         status: 422,
-        detail: "The member is not invited, so there is no invitation to send again.",
+        detail: "Användaren är inte inbjuden, så det finns ingen inbjudan att skicka igen.",
         code: "user-not-invited",
         pointer: "/memberId",
       });
@@ -635,7 +635,7 @@ describe("invitations", () => {
       const { token } = await invite(server, company.session, "william.ny@example.com", "William Ny");
       for (const password of ["elva-tecken", "elva-teckén"]) {
         expect(await jsonOf<ProblemBody>(await asNew(token, "William Ny", password), 400)).toEqual(
-          invalid([{ code: "too-short", detail: "The field /newIdentity/password must be at least 12 characters long.", pointer: "/newIdentity/password", data: { minimum: 12 } }]),
+          invalid([{ code: "too-short", detail: "Fältet /newIdentity/password måste vara minst 12 tecken långt.", pointer: "/newIdentity/password", data: { minimum: 12 } }]),
         );
       }
       // The refusals left the link as it was.
@@ -664,7 +664,7 @@ describe("invitations", () => {
         type: "about:blank",
         title: "Unprocessable Content",
         status: 422,
-        detail: "Koppla ihop med befintligt NortFox ID needs a signed-in session. Sign in first, or create a new NortFox ID with newIdentity.",
+        detail: "Koppla ihop med befintligt NortFox ID kräver en inloggad session. Logga in först, eller skapa ett nytt NortFox ID med newIdentity.",
         code: "sign-in-required",
       });
       // A session that has ended is none.
@@ -700,7 +700,7 @@ describe("invitations", () => {
         type: "about:blank",
         title: "Unprocessable Content",
         status: 422,
-        detail: "The person is a member of the company already.",
+        detail: "Personen är redan användare i företaget.",
         code: "already-member",
       });
       expect(await linkOf(token)).toEqual({ used: false, superseded: false });

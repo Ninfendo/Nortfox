@@ -19,6 +19,7 @@
 import { listConsents, revokeConsent, type Consent } from "@nortfox/contract";
 import type { CompanyContext } from "../../api/context.ts";
 import { handleData, handleList, ok, refused } from "../../api/operation.ts";
+import { message } from "@nortfox/i18n";
 
 /** A consent with its client, as the app reads it. */
 interface ConsentRow {
@@ -74,7 +75,7 @@ export const revokeConsentHandler = handleData(revokeConsent, async ({ context, 
   if (revoked.rows.length === 0) {
     return refused({
       code: "consent-not-found",
-      detail: "The company has no live consent with the id that consentId names that the actor may revoke.",
+      detail: message("problem.consent-not-found"),
       pointer: "/consentId",
     });
   }

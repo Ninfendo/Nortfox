@@ -52,7 +52,7 @@ const RECOVERY_FAILED = {
   type: "about:blank",
   title: "Unprocessable Content",
   status: 422,
-  detail: "The recovery failed: the identifier or the recovery code is wrong.",
+  detail: "Återställningen misslyckades: e-postadressen eller återställningskoden är fel.",
   code: "recovery-failed",
 };
 
@@ -61,7 +61,7 @@ const EMAIL_CODE_FAILED = {
   type: "about:blank",
   title: "Unprocessable Content",
   status: 422,
-  detail: "The verification failed: the code is wrong, or it has ended.",
+  detail: "Verifieringen misslyckades: koden är fel, eller så har den gått ut.",
   code: "verification-failed",
   pointer: "/emailCode",
 };
@@ -214,7 +214,7 @@ describe("the recovery code", () => {
         type: "about:blank",
         title: "Unprocessable Content",
         status: 422,
-        detail: "The identity has a personnummer, and only an identity without one makes a recovery code.",
+        detail: "Identiteten har ett personnummer, och bara en identitet utan personnummer skapar en återställningskod.",
         code: "personal-identity-number-set",
       });
       expect(await personRows(numbered.person.id)).toBe(before);
@@ -340,7 +340,7 @@ describe("the recovery code", () => {
         type: "about:blank",
         title: "Unprocessable Content",
         status: 422,
-        detail: "Another identity has this e-mail address, in any letter case.",
+        detail: "En annan identitet har den här e-postadressen, oavsett stora och små bokstäver.",
         code: "email-taken",
         pointer: "/email",
       });
@@ -497,7 +497,7 @@ describe("the recovery code", () => {
         type: "about:blank",
         title: "Unprocessable Content",
         status: 422,
-        detail: "The install has no mail set up, so no code can be sent to a new e-mail address. Its operator sets the mail settings (deploy/README.md).",
+        detail: "Installationen har ingen e-post inställd, så ingen kod kan skickas till en ny e-postadress. Den som driver installationen ställer in e-posten (deploy/README.md).",
         code: "mail-not-configured",
       });
       expect(await personRows(person.id)).toBe(before);

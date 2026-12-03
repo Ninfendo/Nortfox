@@ -56,18 +56,18 @@ import { addAccountEvent, asPerson, changeDetails } from "../auth/account-events
 import { OIDC_NOT_CONFIGURED, OIDC_REQUEST_MS, newRequestChecks, openForRequest, sealForRequest } from "../auth/oidc-login.ts";
 import { redirectUriOf, type OidcAccount } from "../auth/oidc.ts";
 import { checkPassword, checkVerification, passwordOf, useVerification, whileActive, type PasswordChecked, type Verified } from "./verification.ts";
+import { message } from "@nortfox/i18n";
 
 /** The one answer of a link whose state, code or request does not work. */
 const LINK_FAILED: RuleRefusal = {
   code: "oidc-link-failed",
-  detail:
-    "The link failed: the provider's answer fits no link that this session started for this provider within 10 minutes and has not used, or the provider refused its code. Start the link again.",
+  detail: message("problem.oidc-link-failed"),
 };
 
 /** An unlink of a provider with no account linked. */
 const LINK_NOT_FOUND: RuleRefusal = {
   code: "oidc-link-not-found",
-  detail: "No account of this provider is linked to your NortFox ID.",
+  detail: message("problem.oidc-link-not-found"),
 };
 
 /** What startOidcLink's check made: the request's state, nonce and verifier, and the provider's address. */

@@ -155,7 +155,7 @@ const LINK_INVALID: ProblemBody = {
   type: "about:blank",
   title: "Unprocessable Content",
   status: 422,
-  detail: "The setup link does not work: it is unknown, used, stopped by a newer link, or past its end.",
+  detail: "Installationslänken fungerar inte: den är okänd, använd, ersatt av en nyare länk eller har gått ut.",
   code: "setup-link-invalid",
 };
 
@@ -163,7 +163,7 @@ const INSTALL_NOT_EMPTY: ProblemBody = {
   type: "about:blank",
   title: "Unprocessable Content",
   status: 422,
-  detail: "The install has an identity already, so its setup is done.",
+  detail: "Installationen har redan en identitet, så den är redan installerad.",
   code: "install-not-empty",
 };
 

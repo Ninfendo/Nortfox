@@ -55,7 +55,7 @@ const SESSION_REQUIRED: ProblemBody = {
   type: "about:blank",
   title: "Forbidden",
   status: 403,
-  detail: "The operation needs a browser session, and the request came with a token. Sign in with a browser to call it.",
+  detail: "Åtgärden kräver en webbläsarsession, och begäran kom med en token. Logga in med en webbläsare för att anropa den.",
   code: "session-required",
 };
 
@@ -68,7 +68,7 @@ const NO_ACTOR = {
   type: "about:blank",
   title: "Unauthorized",
   status: 401,
-  detail: "The request names no actor. Sign in first: a browser sends its session cookie, and a program its token in the Authorization header.",
+  detail: "Begäran anger ingen aktör. Logga in först: en webbläsare skickar sin sessionscookie och ett program sin token i huvudet Authorization.",
   code: "authentication-required",
 };
 
@@ -183,7 +183,7 @@ describe("an API token", () => {
         type: "about:blank",
         title: "Unprocessable Content",
         status: 422,
-        detail: "The person is no active member of the company that companyId names, or it does not exist.",
+        detail: "Personen är ingen aktiv användare i företaget som companyId anger, eller så finns det inte.",
         code: "company-not-available",
         pointer: "/companyId",
       });
@@ -324,7 +324,7 @@ describe("an API token", () => {
       type: "about:blank",
       title: "Unprocessable Content",
       status: 422,
-      detail: "A session from a BankID login makes no API token and approves no MCP client. Sign in with the password to do it.",
+      detail: "En session från en inloggning med BankID skapar ingen API-token och godkänner ingen MCP-klient. Logga in med lösenordet för att göra det.",
       code: "bankid-session-not-allowed",
     });
     const after = await superuser.query<{ rows: string }>(

@@ -12,6 +12,7 @@
 // every call and no key stored.
 
 import { CHALLENGES, defineListOperation, defineOperation } from "@nortfox/contract";
+import { message } from "@nortfox/i18n";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -336,7 +337,7 @@ describe("the runner's write path", () => {
       [company.companyId, BOOKING_DATE, credit],
     );
     if (body.end === "refuse") {
-      return refused({ code: "test-refused", detail: "The test refused the write after it queued its work." });
+      return refused({ code: "test-refused", detail: message("problem.immutable-field") });
     }
     if (body.end === "throw") {
       throw new Error("The test made the write fail after it queued its work.");

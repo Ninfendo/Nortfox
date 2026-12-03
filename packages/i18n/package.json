@@ -1,0 +1,31 @@
+{
+  "name": "@nortfox/i18n",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The texts of NortFox in Swedish and English, and the forms of amounts, dates and numbers on screen. No I/O.",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "@nortfox/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./en": {
+      "@nortfox/source": "./src/catalogue/en.ts",
+      "types": "./dist/catalogue/en.d.ts",
+      "default": "./dist/catalogue/en.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "fast-check": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

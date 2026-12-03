@@ -80,7 +80,7 @@ describe("removing a member", () => {
       type: "about:blank",
       title: "Unprocessable Content",
       status: 422,
-      detail: "A system administrator cannot remove themselves.",
+      detail: "En systemadministratör kan inte ta bort sig själv.",
       code: "cannot-remove-yourself",
       pointer: "/memberId",
     });

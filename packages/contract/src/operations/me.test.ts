@@ -43,7 +43,7 @@ describe("addPersonalIdentityNumber's personnummer", () => {
     }
   });
 
-  it.each(["19900101-2385", "20260161-2381"])("refuses each of the nine other last digits of %s with bad-format, with part 6's detail and facts", (number) => {
+  it.each(["19900101-2385", "20260161-2381"])("refuses each of the nine other last digits of %s with bad-format, with the personnummer's text and facts", (number) => {
     const right = Number(number.slice(12));
     const others = Array.from({ length: 10 }, (_, digit) => digit).filter((digit) => digit !== right);
     expect(others).toHaveLength(9);
@@ -55,8 +55,7 @@ describe("addPersonalIdentityNumber's personnummer", () => {
       expect(issues, wrong).toEqual([
         {
           code: "bad-format",
-          detail:
-            "The field /personalIdentityNumber does not have the format of a personnummer: its date, or a coordination number's day less 60, is no date from 1800 to 2099, or its last digit is not the check digit.",
+          text: "personnummer",
           pointer: "/personalIdentityNumber",
           data: { format: "personnummer", value: wrong },
         },

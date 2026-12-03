@@ -43,7 +43,7 @@ describe("the query", () => {
     const database = untouchedDatabase();
     const response = await app(database).request("/v1/test-accounts?Limit=5", { headers: bearer("reader") });
     expect(await fieldProblems(response)).toEqual([
-      { code: "unknown-parameter", detail: "The field /Limit is not part of this operation.", pointer: "/Limit" },
+      { code: "unknown-parameter", detail: "Fältet /Limit hör inte till den här åtgärden.", pointer: "/Limit" },
     ]);
     expect(database.asked).toEqual([]);
   });
@@ -51,14 +51,14 @@ describe("the query", () => {
   it("refuses every parameter of an operation that takes none", async () => {
     const response = await app().request("/v1/company?limit=5", { headers: bearer("reader") });
     expect(await fieldProblems(response)).toEqual([
-      { code: "unknown-parameter", detail: "The field /limit is not part of this operation.", pointer: "/limit" },
+      { code: "unknown-parameter", detail: "Fältet /limit hör inte till den här åtgärden.", pointer: "/limit" },
     ]);
   });
 
   it("refuses a parameter given twice", async () => {
     const response = await app().request("/v1/test-accounts?limit=5&limit=6", { headers: bearer("reader") });
     expect(await fieldProblems(response)).toEqual([
-      { code: "repeated-parameter", detail: "The field /limit is given more than once.", pointer: "/limit" },
+      { code: "repeated-parameter", detail: "Fältet /limit anges mer än en gång.", pointer: "/limit" },
     ]);
   });
 
@@ -66,7 +66,7 @@ describe("the query", () => {
     for (const limit of ["abc", "1e3", "", "0x10", "1,5", " 1"]) {
       const response = await app().request(`/v1/test-accounts?limit=${encodeURIComponent(limit)}`, { headers: bearer("reader") });
       expect(await fieldProblems(response), limit).toEqual([
-        { code: "invalid-type", detail: "The field /limit must be a number.", pointer: "/limit", data: { expected: "number" } },
+        { code: "invalid-type", detail: "Fältet /limit måste vara ett tal.", pointer: "/limit", data: { expected: "number" } },
       ]);
     }
   });
@@ -75,7 +75,7 @@ describe("the query", () => {
     for (const limit of ["1.5", "-0.5", "100.01"]) {
       const response = await app().request(`/v1/test-accounts?limit=${limit}`, { headers: bearer("reader") });
       expect(await fieldProblems(response), limit).toEqual([
-        { code: "not-an-integer", detail: "The field /limit must be a whole number.", pointer: "/limit", data: { expected: "integer" } },
+        { code: "not-an-integer", detail: "Fältet /limit måste vara ett heltal.", pointer: "/limit", data: { expected: "integer" } },
       ]);
     }
   });
@@ -85,7 +85,7 @@ describe("the query", () => {
     expect(await fieldProblems(response)).toEqual([
       {
         code: "cursor-invalid",
-        detail: "The field /cursor is not a cursor that this server made for this list. Start the list again without it.",
+        detail: "Fältet /cursor är ingen markör som den här servern skapade för den här listan. Börja om listan utan den.",
         pointer: "/cursor",
       },
     ]);
@@ -94,17 +94,17 @@ describe("the query", () => {
   it("gives every problem in one answer: the reader's in the query's order, then the schema's", async () => {
     const response = await app().request("/v1/test-accounts?Limit=1&limit=abc&x=1&x=2", { headers: bearer("reader") });
     expect(await fieldProblems(response)).toEqual([
-      { code: "unknown-parameter", detail: "The field /Limit is not part of this operation.", pointer: "/Limit" },
-      { code: "unknown-parameter", detail: "The field /x is not part of this operation.", pointer: "/x" },
-      { code: "invalid-type", detail: "The field /limit must be a number.", pointer: "/limit", data: { expected: "number" } },
+      { code: "unknown-parameter", detail: "Fältet /Limit hör inte till den här åtgärden.", pointer: "/Limit" },
+      { code: "unknown-parameter", detail: "Fältet /x hör inte till den här åtgärden.", pointer: "/x" },
+      { code: "invalid-type", detail: "Fältet /limit måste vara ett tal.", pointer: "/limit", data: { expected: "number" } },
     ]);
   });
 
   it("decodes a parameter's name, and escapes ~ and / in its pointer", async () => {
     const response = await app().request("/v1/test-accounts?%4Cimit=1&a~b%2Fc=1", { headers: bearer("reader") });
     expect(await fieldProblems(response)).toEqual([
-      { code: "unknown-parameter", detail: "The field /Limit is not part of this operation.", pointer: "/Limit" },
-      { code: "unknown-parameter", detail: "The field /a~0b~1c is not part of this operation.", pointer: "/a~0b~1c" },
+      { code: "unknown-parameter", detail: "Fältet /Limit hör inte till den här åtgärden.", pointer: "/Limit" },
+      { code: "unknown-parameter", detail: "Fältet /a~0b~1c hör inte till den här åtgärden.", pointer: "/a~0b~1c" },
     ]);
   });
 });
@@ -117,7 +117,7 @@ describe("the paths and the methods", () => {
       type: "about:blank",
       title: "Not Found",
       status: 404,
-      detail: "No operation has this path. Paths are case-sensitive and have no trailing slash.",
+      detail: "Ingen åtgärd har den här sökvägen. Sökvägar skiljer på stora och små bokstäver och slutar inte med ett snedstreck.",
       code: "not-found",
     });
   });
@@ -139,7 +139,7 @@ describe("the paths and the methods", () => {
       type: "about:blank",
       title: "Method Not Allowed",
       status: 405,
-      detail: `The path takes only ${allow}.`,
+      detail: `Sökvägen tar bara ${allow}.`,
       code: "method-not-allowed",
     });
     expect(database.asked).toEqual([]);
@@ -265,7 +265,7 @@ describe("the paths and the methods", () => {
     ] as const) {
       const response = await app(database).request(`/v1/auth/oidc/google/start?${query}`);
       expect(response.headers.get("location"), query).toBeNull();
-      expect(await fieldProblems(response), query).toEqual([{ code: "unknown-parameter", detail: `The field /${name} is not part of this operation.`, pointer: `/${name}` }]);
+      expect(await fieldProblems(response), query).toEqual([{ code: "unknown-parameter", detail: `Fältet /${name} hör inte till den här åtgärden.`, pointer: `/${name}` }]);
     }
     expect(database.asked).toEqual([]);
   });
@@ -289,8 +289,9 @@ describe("an error the server did not expect", () => {
     type: "about:blank",
     title: "Internal Server Error",
     status: 500,
-    detail: "The server failed. The answer holds no detail of the error, and the server has logged it.",
+    detail: "Servern misslyckades. Svaret innehåller ingenting om felet. Servern har loggat det under felets id, errorId.",
     code: "internal-error",
+    errorId: expect.stringMatching(/^[0-9a-f-]{36}$/u) as unknown,
   };
 
   it.each([new Error(SECRET), Object.assign(new Error(SECRET), { code: "XX000", detail: SECRET, where: SECRET })])(
@@ -335,7 +336,8 @@ describe("an error the server did not expect", () => {
     const hono = buildTestApp({ database: failing(error), resolve: testResolver(TOKENS) }).hono;
     const response = await hono.request("/v1/company", { headers: bearer("reader") });
     expect(response.status).toBe(500);
-    expect(logged.mock.calls).toEqual([[`The server failed: ${errorReport(error)}`]]);
+    const answered = await problemIn(response);
+    expect(logged.mock.calls).toEqual([[`The server failed, error id ${String(answered.errorId)}: ${errorReport(error)}`]]);
   });
 });
 
@@ -384,9 +386,9 @@ describe("the shapes of slice 2c on /v1", () => {
       const shapes = shapeApp();
       const response = await shapes.app.hono.request("/v1/test-things/abc?view=wide&x=1", { headers: bearer("reader") });
       expect(await fieldProblems(response)).toEqual([
-        { code: "unknown-parameter", detail: "The field /x is not part of this operation.", pointer: "/x" },
-        { code: "bad-format", detail: "The field /thingId does not have the format uuid.", pointer: "/thingId", data: { format: "uuid" } },
-        { code: "invalid-value", detail: 'The field /view must be one of: "short", "long".', pointer: "/view", data: { allowed: ["short", "long"] } },
+        { code: "unknown-parameter", detail: "Fältet /x hör inte till den här åtgärden.", pointer: "/x" },
+        { code: "bad-format", detail: "Fältet /thingId har inte formatet uuid.", pointer: "/thingId", data: { format: "uuid" } },
+        { code: "invalid-value", detail: 'Fältet /view måste vara ett av: "short", "long".', pointer: "/view", data: { allowed: ["short", "long"] } },
       ]);
       expect(shapes.database.transactions).toEqual([]);
     });
@@ -484,7 +486,7 @@ describe("the shapes of slice 2c on /v1", () => {
         type: "about:blank",
         title: "Unprocessable Content",
         status: 422,
-        detail: "The test refused the sign-in.",
+        detail: "Inloggningen misslyckades: e-postadressen, personnumret eller lösenordet är fel.",
         code: "test-sign-in-refused",
         pointer: "/email",
       });
@@ -550,7 +552,7 @@ describe("the shapes of slice 2c on /v1", () => {
         type: "about:blank",
         title: "Forbidden",
         status: 403,
-        detail: "The operation works in a company, and the request's credential names none. Choose a company first.",
+        detail: "Åtgärden arbetar i ett företag, och begärans inloggning anger inget. Välj ett företag först.",
         code: "company-required",
       });
       expect(shapes.database.transactions).toHaveLength(1);

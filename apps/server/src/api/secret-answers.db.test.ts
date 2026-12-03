@@ -116,8 +116,8 @@ describe("a write whose answer holds a secret", () => {
       title: "Conflict",
       status: 409,
       detail:
-        "The first answer to this idempotency key held a secret, which is shown only once. answer gives the rest of it, such as the id of what it made. " +
-        "If the secret is lost, end what it made and send the request again with a new key.",
+        "Det första svaret på den här idempotensnyckeln innehöll en hemlighet, som bara visas en gång. answer ger resten av svaret, till exempel id för det som skapades. " +
+        "Har hemligheten kommit bort, avsluta det som skapades och skicka begäran igen med en ny nyckel.",
       code: "answer-shown-once",
       answer: kept,
     };
@@ -156,8 +156,8 @@ describe("a write whose answer holds a secret", () => {
       title: "Conflict",
       status: 409,
       detail:
-        "The first answer to this idempotency key held a secret, which is shown only once. answer gives the rest of it, such as the id of what it made. " +
-        "If the secret is lost, end what it made and send the request again with a new key.",
+        "Det första svaret på den här idempotensnyckeln innehöll en hemlighet, som bara visas en gång. answer ger resten av svaret, till exempel id för det som skapades. " +
+        "Har hemligheten kommit bort, avsluta det som skapades och skicka begäran igen med en ny nyckel.",
       code: "answer-shown-once",
       answer,
     };

@@ -373,7 +373,7 @@ export interface FieldProblem {
    */
   readonly code: string;
   /**
-   * The same in an English sentence.
+   * The same in a sentence, in the language of the request's person, or in Swedish when the request names none.
    */
   readonly detail: string;
   /**
@@ -741,7 +741,7 @@ export interface Problem {
    */
   readonly status: number;
   /**
-   * What went wrong, in an English sentence.
+   * What went wrong, in a sentence in the language of the request's person: sv or en, and Swedish when the request names no person.
    */
   readonly detail: string;
   /**
@@ -772,6 +772,10 @@ export interface Problem {
    * For a rule's refusal: the facts behind it.
    */
   readonly data?: Readonly<Record<string, unknown>>;
+  /**
+   * For internal-error: the error's id, which the server's log of the error holds too, so the install's operator can find it.
+   */
+  readonly errorId?: string;
 }
 
 /**

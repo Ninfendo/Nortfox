@@ -141,7 +141,7 @@ describe("the limits of the TOTP step", () => {
       type: "about:blank",
       title: "Too Many Requests",
       status: 429,
-      detail: "Too many failed attempts. Wait the seconds that Retry-After gives before the next one.",
+      detail: "För många misslyckade försök. Vänta så många sekunder som Retry-After anger innan nästa.",
       code: "too-many-attempts",
     });
     // A refused attempt claims nothing of the challenge, and counts no failure.

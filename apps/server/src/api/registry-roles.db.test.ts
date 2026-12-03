@@ -168,7 +168,7 @@ function permissionMissing(permission: string): Record<string, unknown> {
     type: "about:blank",
     title: "Forbidden",
     status: 403,
-    detail: `The actor lacks the permission ${permission}, which this operation needs.`,
+    detail: `Aktören saknar behörigheten ${permission}, som den här åtgärden kräver.`,
     code: "permission-missing",
     permission,
   };
@@ -179,7 +179,7 @@ const SESSION_REQUIRED: Record<string, unknown> = {
   type: "about:blank",
   title: "Forbidden",
   status: 403,
-  detail: "The operation needs a browser session, and the request came with a token. Sign in with a browser to call it.",
+  detail: "Åtgärden kräver en webbläsarsession, och begäran kom med en token. Logga in med en webbläsare för att anropa den.",
   code: "session-required",
 };
 

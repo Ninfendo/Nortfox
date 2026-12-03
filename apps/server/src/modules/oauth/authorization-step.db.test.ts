@@ -71,7 +71,7 @@ const REQUEST_INVALID: ProblemBody = {
   type: "about:blank",
   title: "Unprocessable Content",
   status: 422,
-  detail: "The authorization request does not work: it is unknown, approved or denied already, past its 10 minutes, or started in another browser.",
+  detail: "Auktoriseringsbegäran fungerar inte: den är okänd, redan godkänd eller nekad, äldre än 10 minuter eller startades i en annan webbläsare.",
   code: "authorization-request-invalid",
 };
 
@@ -331,7 +331,7 @@ describe("the person's step of the MCP login", () => {
       type: "about:blank",
       title: "Unprocessable Content",
       status: 422,
-      detail: "The client did not ask for the scope that /scopes/1 names: approve only scopes that the request asks for.",
+      detail: "Klienten bad inte om omfånget som /scopes/1 anger: godkänn bara omfång som begäran ber om.",
       code: "scope-not-requested",
       pointer: "/scopes/1",
       data: { scope: "tokens" },
@@ -549,7 +549,7 @@ describe("the person's step of the MCP login", () => {
       type: "about:blank",
       title: "Unprocessable Content",
       status: 422,
-      detail: "A session from a BankID login makes no API token and approves no MCP client. Sign in with the password to do it.",
+      detail: "En session från en inloggning med BankID skapar ingen API-token och godkänner ingen MCP-klient. Logga in med lösenordet för att göra det.",
       code: "bankid-session-not-allowed",
     });
     const after = await superuser.query<{ rows: string }>(

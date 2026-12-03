@@ -122,7 +122,7 @@ describe("the surfaces of the tokens", () => {
             type: "about:blank",
             title: "Unprocessable Content",
             status: 422,
-            detail: "The person is no active member of the company that companyId names, or it does not exist.",
+            detail: "Personen är ingen aktiv användare i företaget som companyId anger, eller så finns det inte.",
             code: "company-not-available",
             pointer: "/companyId",
           },

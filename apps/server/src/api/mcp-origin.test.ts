@@ -36,7 +36,7 @@ const REFUSED = {
   type: "about:blank",
   title: "Forbidden",
   status: 403,
-  detail: "The Origin header names a site that may not call /mcp. A program that is not a browser sends no Origin.",
+  detail: "Huvudet Origin anger en webbplats som inte får anropa /mcp. Ett program som inte är en webbläsare skickar ingen Origin.",
   code: "origin-not-allowed",
 };
 

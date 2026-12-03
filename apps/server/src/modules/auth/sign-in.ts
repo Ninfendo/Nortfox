@@ -10,14 +10,15 @@ import { isToken, sessionOf, type Credential, type RequestContext, type SecondSt
 import type { RuleRefusal } from "../../api/operation.ts";
 import { newToken, tokenHash, tokenKind } from "../../auth/tokens.ts";
 import type { Queryable } from "../../db/database.ts";
+import { message } from "@nortfox/i18n";
 
 /** The one answer of every failed password step: an unknown identifier, a deleted identity, no password and a wrong password. */
-export const PASSWORD_FAILED: RuleRefusal = { code: "sign-in-failed", detail: "The sign-in failed: the identifier or the password is wrong." };
+export const PASSWORD_FAILED: RuleRefusal = { code: "sign-in-failed", detail: message("problem.sign-in-failed") };
 
 /** The one answer of every failed TOTP step: a wrong code, a code used before, and a challenge that has ended. */
 export const CODE_FAILED: RuleRefusal = {
   code: "sign-in-failed",
-  detail: "The sign-in failed: the code is wrong, or the sign-in has ended. Start again with the password when it has ended.",
+  detail: message("problem.sign-in-failed.code"),
 };
 
 /**
@@ -27,7 +28,7 @@ export const CODE_FAILED: RuleRefusal = {
  */
 export const BANKID_SESSION_NOT_ALLOWED: RuleRefusal = {
   code: "bankid-session-not-allowed",
-  detail: "A session from a BankID login makes no API token and approves no MCP client. Sign in with the password to do it.",
+  detail: message("problem.bankid-session-not-allowed"),
 };
 
 /** Whether a credential is a browser session from a BankID login. */

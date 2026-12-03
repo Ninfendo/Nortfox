@@ -114,7 +114,7 @@ describe("the program grants", () => {
       type: "about:blank",
       title: "Unprocessable Content",
       status: 422,
-      detail: "An action right needs the view right of its group.",
+      detail: "En rättighet att göra något kräver gruppens rättighet att se.",
       code: "view-permission-missing",
       pointer: "/permissions/0",
       data: { permission: "vouchers.book", view: "vouchers.view" },
@@ -137,7 +137,7 @@ describe("the program grants", () => {
   it("refuses a right that the program's set does not hold, with its pointer, and a key the catalogue does not know", async () => {
     const { id } = await member();
     const outside = await jsonOf<ProblemBody>(await calls.assignProgram(server, company.session, id, "read", { permissions: ["vouchers.view", "vouchers.book"] }), 422);
-    expect(outside).toMatchObject({ code: "not-in-program", detail: "The program does not hold that right.", pointer: "/permissions/1", data: { permission: "vouchers.book", program: "read" } });
+    expect(outside).toMatchObject({ code: "not-in-program", detail: "Programmet har inte den rättigheten.", pointer: "/permissions/1", data: { permission: "vouchers.book", program: "read" } });
     const unknown = await jsonOf<ProblemBody>(await calls.assignProgram(server, company.session, id, "read", { permissions: ["vouchers.fly"] }), 400);
     expect(unknown.errors?.map((error) => [error.code, error.pointer])).toEqual([["invalid-value", "/permissions/0"]]);
     const program = await jsonOf<ProblemBody>(await calls.assignProgram(server, company.session, id, "payroll", { full: true }), 400);
@@ -195,7 +195,7 @@ describe("the program grants", () => {
         type: "about:blank",
         title: "Unprocessable Content",
         status: 422,
-        detail: "The company has no invited, active or inactive member with the id that memberId names.",
+        detail: "Företaget har ingen inbjuden, aktiv eller inaktiv användare med det id som memberId anger.",
         code: "user-not-found",
         pointer: "/memberId",
       });
@@ -210,7 +210,7 @@ describe("the program grants", () => {
     expect((await calls.removeProgram(server, company.session, id, "approval-read")).status).toBe(204);
     expect((await grantsOf(id)).map((grant) => grant.program)).toEqual(["read"]);
     const problem = await jsonOf<ProblemBody>(await calls.removeProgram(server, company.session, id, "approval-read"), 422);
-    expect(problem).toMatchObject({ code: "program-not-granted", pointer: "/program", detail: "The member holds no grant of the program." });
+    expect(problem).toMatchObject({ code: "program-not-granted", pointer: "/program", detail: "Användaren har inte programmet." });
     const user = await jsonOf<{ programs: ProgramGrant[] }>(await calls.getUser(server, company.session, id));
     expect(user.programs.map((grant) => grant.program)).toEqual(["read"]);
     // A member the company does not have, also one who left, is not found.
@@ -245,7 +245,7 @@ describe("the program grants", () => {
       await calls.moveProgram(server, company.session, source.id, "bookkeeping", { targetMemberId: target.id, permissions: ["vouchers.view", "vouchers.delete"] }),
       422,
     );
-    expect(wider).toMatchObject({ code: "not-in-grant", pointer: "/permissions/1", data: { permission: "vouchers.delete" }, detail: "The grant does not hold that right, so a move cannot give it." });
+    expect(wider).toMatchObject({ code: "not-in-grant", pointer: "/permissions/1", data: { permission: "vouchers.delete" }, detail: "Tilldelningen har inte den rättigheten, så en flytt kan inte ge den." });
     const unseen = await jsonOf<ProblemBody>(
       await calls.moveProgram(server, company.session, source.id, "bookkeeping", { targetMemberId: target.id, permissions: ["reports.vat", "vouchers.book"] }),
       422,
@@ -266,7 +266,7 @@ describe("the program grants", () => {
     await assigned(target.id, "read");
     for (const to of [target.id, source.id]) {
       const held = await jsonOf<ProblemBody>(await calls.moveProgram(server, company.session, source.id, "read", { targetMemberId: to }), 422);
-      expect(held).toMatchObject({ code: "program-already-granted", pointer: "/targetMemberId", detail: "The member that targetMemberId names holds the program already." });
+      expect(held).toMatchObject({ code: "program-already-granted", pointer: "/targetMemberId", detail: "Användaren som targetMemberId anger har redan programmet." });
     }
     const none = await jsonOf<ProblemBody>(await calls.moveProgram(server, company.session, source.id, "auditor", { targetMemberId: target.id }), 422);
     expect(none).toMatchObject({ code: "program-not-granted", pointer: "/program" });
@@ -320,7 +320,7 @@ describe("the program grants", () => {
       type: "about:blank",
       title: "Unprocessable Content",
       status: 422,
-      detail: "No program that the member holds covers the right.",
+      detail: "Inget program som användaren har omfattar rättigheten.",
       code: "right-not-covered",
       pointer: "/permissions/1",
       data: { permission: "register.sie-import" },

@@ -2177,8 +2177,9 @@ describe("tools/call", () => {
         type: "about:blank",
         title: "Internal Server Error",
         status: 500,
-        detail: "The server failed. The answer holds no detail of the error, and the server has logged it.",
+        detail: "Servern misslyckades. Svaret innehåller ingenting om felet. Servern har loggat det under felets id, errorId.",
         code: "internal-error",
+        errorId: expect.stringMatching(/^[0-9a-f-]{36}$/u) as unknown,
       },
     });
     expect(database.asked).toEqual(["read"]);
@@ -2198,7 +2199,7 @@ describe("tools/call", () => {
       "Error: The principal's company access was not made from the one membership function's answer (modules/memberships/resolve.ts).",
     ]);
     await client.close();
-    // REST answers the same, through the app's own 500.
+    // REST answers the same, from its own authorize step.
     const rest = await app.hono.request("/v1/company", { headers: bearer("plain") });
     expect(rest.status).toBe(500);
     expect(await problemIn(rest)).toMatchObject({ code: "internal-error" });
@@ -2208,14 +2209,14 @@ describe("tools/call", () => {
   it("takes an argument the operation does not declare as an unknown field at its pointer, with the text /v1 gives", async () => {
     const database = untouchedDatabase();
     const client = await mcpClient(testApp(database), { token: "writer" });
-    const unknown = (pointer: string) => ({ code: "unknown-field", detail: `The field ${pointer} is not part of this operation.`, pointer });
+    const unknown = (pointer: string) => ({ code: "unknown-field", detail: `Fältet ${pointer} hör inte till den här åtgärden.`, pointer });
     const invalid = (...errors: unknown[]) => ({
       isError: true,
       structured: {
         type: "about:blank",
         title: "Bad Request",
         status: 400,
-        detail: "The request does not fit the operation. Each field problem names its field.",
+        detail: "Begäran passar inte åtgärden. Varje fältfel anger sitt fält.",
         code: "invalid-request",
         errors,
       },
@@ -2379,7 +2380,7 @@ describe("the shapes of slice 2c by MCP", () => {
             type: "about:blank",
             title: "Forbidden",
             status: 403,
-            detail: "This operation serves the browser's sign-in. An MCP client signs in through OAuth.",
+            detail: "Den här åtgärden hör till webbläsarens inloggning. En MCP-klient loggar in genom OAuth.",
             code: "browser-only",
           },
         });

@@ -236,7 +236,7 @@ describe("no actor", () => {
         type: "about:blank",
         title: "Unauthorized",
         status: 401,
-        detail: "The request names no actor. Sign in first: a browser sends its session cookie, and a program its token in the Authorization header.",
+        detail: "Begäran anger ingen aktör. Logga in först: en webbläsare skickar sin sessionscookie och ett program sin token i huvudet Authorization.",
         code: "authentication-required",
       });
       expect(database.asked).toEqual([]);
@@ -262,7 +262,7 @@ describe("an actor without the permission", () => {
       type: "about:blank",
       title: "Forbidden",
       status: 403,
-      detail: `The actor lacks the permission ${permission}, which this operation needs.`,
+      detail: `Aktören saknar behörigheten ${permission}, som den här åtgärden kräver.`,
       code: "permission-missing",
       permission,
     });
@@ -335,7 +335,7 @@ const MCP_NO_ACTOR = {
   type: "about:blank",
   title: "Unauthorized",
   status: 401,
-  detail: "The request names no actor. An MCP client sends an MCP access token in the Authorization header: the protected resource metadata that WWW-Authenticate names tells where to get one.",
+  detail: "Begäran anger ingen aktör. En MCP-klient skickar en åtkomsttoken för MCP i huvudet Authorization: metadata för den skyddade resursen, som WWW-Authenticate anger, säger var den fås.",
   code: "authentication-required",
 };
 
@@ -424,7 +424,7 @@ describe("an actor without the permission by MCP", () => {
         type: "about:blank",
         title: "Forbidden",
         status: 403,
-        detail: `The actor lacks the permission ${permission}, which this operation needs.`,
+        detail: `Aktören saknar behörigheten ${permission}, som den här åtgärden kräver.`,
         code: "permission-missing",
         permission,
       },

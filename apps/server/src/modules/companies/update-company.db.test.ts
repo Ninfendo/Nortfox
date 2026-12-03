@@ -86,7 +86,7 @@ describe("updateCompany", () => {
     const before = await companyRow();
     const problem = await jsonOf<ProblemBody>(await calls.updateCompany(server, company.session, { organizationNumber: "599999-0129" }), 400);
     expect(problem.code).toBe("invalid-request");
-    expect(problem.errors).toEqual([{ code: "unknown-field", detail: "The field /organizationNumber is not part of this operation.", pointer: "/organizationNumber" }]);
+    expect(problem.errors).toEqual([{ code: "unknown-field", detail: "Fältet /organizationNumber hör inte till den här åtgärden.", pointer: "/organizationNumber" }]);
     // With another field beside it, nothing changes either.
     expect((await calls.updateCompany(server, company.session, { name: "Testbolaget Beta AB", organizationNumber: "599999-0129" })).status).toBe(400);
     expect(await companyRow()).toEqual(before);

@@ -52,6 +52,7 @@ import { BANKID_NOT_CONFIGURED, BANKID_ORDER_MS, freshQrData, orderAnswer, sealQ
 import { fromBankIdLogin } from "../auth/sign-in.ts";
 import { readMe } from "./identity.ts";
 import { BANKID_LOGIN_REQUIRED, BANKID_VERIFIABLE, bankIdRefused, changeHashOf, passwordVerificationRequired } from "./verification.ts";
+import { message } from "@nortfox/i18n";
 
 /** What the start's check gave: the provider's order, and the change's hash. */
 interface Started {
@@ -69,7 +70,7 @@ function parsedChange(operation: VerifiedChange, change: unknown): { readonly ok
   if (parsed.success) {
     return { ok: true, change: parsed.data };
   }
-  return { ok: false, problems: fieldIssues(parsed.error.issues).map((issue) => ({ ...issue, pointer: `/change${issue.pointer}`, detail: issue.detail.replace(/^The field \//, "The field /change/") })) };
+  return { ok: false, problems: fieldIssues(parsed.error.issues).map((issue) => ({ ...issue, pointer: `/change${issue.pointer}` })) };
 }
 
 export const startBankIdVerificationHandler = handlePerson<typeof startBankIdVerification, Started>(
@@ -131,7 +132,7 @@ export const startBankIdVerificationHandler = handlePerson<typeof startBankIdVer
 /** The one answer of a collect of an order that is not the person's live one. */
 const ORDER_UNKNOWN: RuleRefusal = {
   code: "verification-failed",
-  detail: "The verification failed: the BankID order is unknown, used, past its end, or another person's.",
+  detail: message("problem.verification-failed.bankid-order"),
   pointer: "/orderId",
 };
 

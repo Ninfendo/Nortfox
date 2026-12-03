@@ -156,7 +156,7 @@ describe("a token without the operation's scope", () => {
       type: "about:blank",
       title: "Forbidden",
       status: 403,
-      detail: `The token lacks the scope ${lacking}, which this operation needs.`,
+      detail: `Token saknar omfånget ${lacking}, som den här åtgärden kräver.`,
       code: "scope-missing",
       scope: lacking,
     } satisfies ProblemBody & { readonly scope: string });

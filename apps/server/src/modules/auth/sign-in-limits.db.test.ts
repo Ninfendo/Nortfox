@@ -277,7 +277,7 @@ describe("the limits of the password step", () => {
       type: "about:blank",
       title: "Service Unavailable",
       status: 503,
-      detail: "The server checks as many passwords as it can at once. Send the request again after the seconds that Retry-After gives.",
+      detail: "Servern kontrollerar så många lösenord som den kan på en gång. Skicka begäran igen efter så många sekunder som Retry-After anger.",
       code: "server-busy",
     });
     held.open();

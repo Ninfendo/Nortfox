@@ -55,7 +55,7 @@ const RESET_LINK_INVALID = {
   type: "about:blank",
   title: "Unprocessable Content",
   status: 422,
-  detail: "The reset link does not work: it is unknown, used or past its 20 minutes. Ask for a new one.",
+  detail: "Återställningslänken fungerar inte: den är okänd, använd eller äldre än 20 minuter. Be om en ny.",
   code: "reset-link-invalid",
   pointer: "/token",
 };

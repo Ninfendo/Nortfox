@@ -13,6 +13,7 @@ import type { RuleRefusal } from "../../../api/operation.ts";
 import type { InstallKey } from "../../../auth/install-key.ts";
 import { open, seal } from "../../../auth/secret-box.ts";
 import { qrData, type BankIdStarted } from "./provider.ts";
+import { message } from "@nortfox/i18n";
 
 /** An order works this long from the provider's answer to its start: as long as the login cookie (auth/cookies.ts). The provider ends a pending order sooner by itself. */
 export const BANKID_ORDER_MS = 10 * 60 * 1000;
@@ -20,7 +21,7 @@ export const BANKID_ORDER_MS = 10 * 60 * 1000;
 /** The refusal of every BankID operation on an install with no BankID provider. */
 export const BANKID_NOT_CONFIGURED: RuleRefusal = {
   code: "bankid-not-configured",
-  detail: "This install has no BankID provider set up, so BankID does not work here.",
+  detail: message("problem.bankid-not-configured"),
 };
 
 /** The row an order's QR start secret is sealed for: the provider's order reference. */

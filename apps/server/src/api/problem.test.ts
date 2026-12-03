@@ -1,11 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { CHALLENGES, PROBLEM_CODES, Problem } from "@nortfox/contract";
+import { CHALLENGES, PROBLEM_CODES, Problem, fieldIssue } from "@nortfox/contract";
+import { message } from "@nortfox/i18n";
 import { describe, expect, it } from "vitest";
 import {
   browserOnly,
+  crossSiteRequest,
   fieldProblemOf,
   internalError,
+  languageOf,
+  mcpAuthenticationRequired,
+  serverFailed,
+  textsOf,
+  tooManyRequests,
   malformedJson,
   methodNotAllowed,
   notFound,
@@ -15,6 +22,9 @@ import {
   unsupportedMediaType,
   type ProblemAnswer,
 } from "./problem.ts";
+
+/** A made-up error id. */
+const ERROR_ID = "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b";
 
 /** Every problem answer is application/problem+json, and no cache keeps it. */
 /** The challenge of the session cookie, the one credential in this part. */
@@ -34,7 +44,7 @@ function expectProblem(answer: ProblemAnswer): void {
 
 describe("problemOf", () => {
   it("answers no actor with 401, the operation's challenge and authentication-required", () => {
-    const answer = problemOf({ kind: "authentication-required", challenge: CHALLENGE });
+    const answer = problemOf({ kind: "authentication-required", challenge: CHALLENGE }, "en");
     expectProblem(answer);
     expect(answer).toEqual({
       status: 401,
@@ -50,7 +60,7 @@ describe("problemOf", () => {
   });
 
   it("answers a missing permission with 403, permission-missing and the permission", () => {
-    const answer = problemOf({ kind: "permission-missing", permission: "company:read" });
+    const answer = problemOf({ kind: "permission-missing", permission: "company:read" }, "en");
     expectProblem(answer);
     expect(answer).toEqual({
       status: 403,
@@ -67,7 +77,7 @@ describe("problemOf", () => {
   });
 
   it("answers a credential that names no company with 403 company-required, for an operation in the credential's company", () => {
-    const answer = problemOf({ kind: "company-required" });
+    const answer = problemOf({ kind: "company-required" }, "en");
     expectProblem(answer);
     expect(answer).toEqual({
       status: 403,
@@ -83,7 +93,7 @@ describe("problemOf", () => {
   });
 
   it("answers a token's call of an operation that needs a browser session with 403 session-required", () => {
-    const answer = problemOf({ kind: "session-required" });
+    const answer = problemOf({ kind: "session-required" }, "en");
     expectProblem(answer);
     expect(answer).toEqual({
       status: 403,
@@ -99,7 +109,7 @@ describe("problemOf", () => {
   });
 
   it("answers a token that lacks the operation's scope with 403 scope-missing and the scope", () => {
-    const answer = problemOf({ kind: "scope-missing", scope: "companyinformation" });
+    const answer = problemOf({ kind: "scope-missing", scope: "companyinformation" }, "en");
     expectProblem(answer);
     expect(answer).toEqual({
       status: 403,
@@ -117,7 +127,7 @@ describe("problemOf", () => {
 
   it("answers a repeat of a write whose answer held a secret with 409 answer-shown-once and the answer it kept, without the secret", () => {
     const kept = { id: "0b1c2d3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e", name: "Bokföringsexport", scopes: ["bookkeeping"] };
-    const answer = problemOf({ kind: "answer-shown-once", answer: kept });
+    const answer = problemOf({ kind: "answer-shown-once", answer: kept }, "en");
     expectProblem(answer);
     expect(answer).toEqual({
       status: 409,
@@ -139,11 +149,11 @@ describe("problemOf", () => {
     const answer = problemOf({
       kind: "invalid",
       problems: [
-        { code: "unknown-parameter", detail: "The field /Limit is not part of this operation.", pointer: "/Limit", data: { value: "5" } },
-        { code: "invalid-type", detail: "The field /limit must be a number.", pointer: "/limit", data: { expected: "number", value: "abc" } },
-        { code: "missing-field", detail: "The field /name is missing.", pointer: "/name", data: {} },
+        fieldIssue("unknown-parameter", "/Limit", { value: "5" }),
+        fieldIssue("type", "/limit", { expected: "number", value: "abc" }),
+        fieldIssue("missing", "/name"),
       ],
-    });
+    }, "en");
     expectProblem(answer);
     expect(answer).toEqual({
       status: 400,
@@ -166,8 +176,8 @@ describe("problemOf", () => {
   it("answers a rule's refusal with 422, its code, its pointer and its facts", () => {
     const answer = problemOf({
       kind: "rule",
-      refusal: { code: "amount-not-positive", detail: "The amount must be more than zero.", pointer: "/amount", data: { amount: "0.00" } },
-    });
+      refusal: { code: "amount-not-positive", detail: message("field.more-than", { field: "/amount", exclusiveMinimum: "0.00" }), pointer: "/amount", data: { amount: "0.00" } },
+    }, "en");
     expectProblem(answer);
     expect(answer).toEqual({
       status: 422,
@@ -176,7 +186,7 @@ describe("problemOf", () => {
         type: "about:blank",
         title: "Unprocessable Content",
         status: 422,
-        detail: "The amount must be more than zero.",
+        detail: "/amount must be more than 0.00.",
         code: "amount-not-positive",
         pointer: "/amount",
         data: { amount: "0.00" },
@@ -185,7 +195,7 @@ describe("problemOf", () => {
   });
 
   it("answers a key that a running request holds with 409 idempotency-key-in-use", () => {
-    const answer = problemOf({ kind: "idempotency-key-in-use" });
+    const answer = problemOf({ kind: "idempotency-key-in-use" }, "en");
     expectProblem(answer);
     expect(answer).toEqual({
       status: 409,
@@ -201,7 +211,7 @@ describe("problemOf", () => {
   });
 
   it("answers a key that belongs to another request with 422 idempotency-key-reused", () => {
-    const answer = problemOf({ kind: "idempotency-key-reused" });
+    const answer = problemOf({ kind: "idempotency-key-reused" }, "en");
     expectProblem(answer);
     expect(answer).toEqual({
       status: 422,
@@ -217,7 +227,7 @@ describe("problemOf", () => {
   });
 
   it("answers too many attempts with 429 too-many-attempts and the seconds to wait in Retry-After", () => {
-    const answer = problemOf({ kind: "too-many-attempts", retryAfterSeconds: 32 });
+    const answer = problemOf({ kind: "too-many-attempts", retryAfterSeconds: 32 }, "en");
     expectProblem(answer);
     expect(answer).toEqual({
       status: 429,
@@ -233,7 +243,7 @@ describe("problemOf", () => {
   });
 
   it("answers a full queue of password checks with 503 server-busy and Retry-After", () => {
-    const answer = problemOf({ kind: "server-busy", retryAfterSeconds: 1 });
+    const answer = problemOf({ kind: "server-busy", retryAfterSeconds: 1 }, "en");
     expectProblem(answer);
     expect(answer).toEqual({
       status: 503,
@@ -249,34 +259,47 @@ describe("problemOf", () => {
   });
 
   it("leaves out a rule's pointer and facts when it has none", () => {
-    const answer = problemOf({ kind: "rule", refusal: { code: "description-missing", detail: "The voucher has no description.", data: {} } });
+    const answer = problemOf({ kind: "rule", refusal: { code: "description-missing", detail: message("problem.description-missing"), data: {} } }, "en");
     expectProblem(answer);
     expect(answer.body).toEqual({
       type: "about:blank",
       title: "Unprocessable Content",
       status: 422,
-      detail: "The voucher has no description.",
+      detail: "The description is missing.",
       code: "description-missing",
     });
-    expect(problemOf({ kind: "rule", refusal: { code: "no-fiscal-year", detail: "No fiscal year holds the date." } }).body).toEqual({
+    expect(problemOf({ kind: "rule", refusal: { code: "no-fiscal-year", detail: message("problem.no-fiscal-year") } }, "en").body).toEqual({
       type: "about:blank",
       title: "Unprocessable Content",
       status: 422,
-      detail: "No fiscal year holds the date.",
+      detail: "The date is in no fiscal year of the company.",
       code: "no-fiscal-year",
     });
   });
 });
 
 describe("fieldProblemOf", () => {
-  it("keeps the code, the detail, the pointer and the facts, and leaves out the value", () => {
-    expect(fieldProblemOf({ code: "too-long", detail: "d", pointer: "/a", data: { maximum: 200, value: "x" } })).toEqual({
+  it("keeps the code, the pointer and the facts, writes the detail from the text in the language, and leaves out the value", () => {
+    expect(fieldProblemOf(fieldIssue("too-long-characters", "/a", { maximum: 200, value: "x" }), "en")).toEqual({
       code: "too-long",
-      detail: "d",
+      detail: "The field /a must be at most 200 characters long.",
       pointer: "/a",
       data: { maximum: 200 },
     });
-    expect(fieldProblemOf({ code: "unknown-field", detail: "d", pointer: "", data: {} })).toEqual({ code: "unknown-field", detail: "d", pointer: "" });
+    expect(fieldProblemOf(fieldIssue("unknown-field", ""), "en")).toEqual({ code: "unknown-field", detail: "The input is not part of this operation.", pointer: "" });
+    expect(fieldProblemOf(fieldIssue("too-long-characters", "/a", { maximum: 1 }), "sv")).toEqual({
+      code: "too-long",
+      detail: "Fältet /a får vara högst 1 tecken långt.",
+      pointer: "/a",
+      data: { maximum: 1 },
+    });
+    expect(fieldProblemOf(fieldIssue("one-of", "/view", { allowed: ["short", "long"], value: "x" }), "sv").detail).toBe('Fältet /view måste vara ett av: "short", "long".');
+    expect(fieldProblemOf(fieldIssue("type", "", { expected: "object" }), "sv").detail).toBe("Indata måste vara ett objekt.");
+    expect(fieldProblemOf(fieldIssue("type", "/x", { expected: "date" }), "en").detail).toBe("The field /x must be date.");
+    expect(fieldProblemOf(fieldIssue("at-most", "/x", { maximum: "9223372036854775807" }), "en").detail).toBe("The field /x must be at most 9223372036854775807.");
+    expect(fieldProblemOf(fieldIssue("at-most", "/x", { maximum: null }), "en").detail).toBe("The field /x must be at most null.");
+    // A fact that the issue lacks is written as null, never as a hole in the text.
+    expect(fieldProblemOf(fieldIssue("at-most", "/x"), "en").detail).toBe("The field /x must be at most null.");
   });
 });
 
@@ -291,7 +314,7 @@ describe("the answers of the surface itself", () => {
         type: "about:blank",
         title: "Not Found",
         status: 404,
-        detail: "No operation has this path. Paths are case-sensitive and have no trailing slash.",
+        detail: "Ingen åtgärd har den här sökvägen. Sökvägar skiljer på stora och små bokstäver och slutar inte med ett snedstreck.",
         code: "not-found",
       },
     });
@@ -307,14 +330,14 @@ describe("the answers of the surface itself", () => {
         type: "about:blank",
         title: "Method Not Allowed",
         status: 405,
-        detail: "The path takes only GET, HEAD.",
+        detail: "Sökvägen tar bara GET, HEAD.",
         code: "method-not-allowed",
       },
     });
   });
 
   it("answers a body that is not JSON with 400 malformed-json", () => {
-    const answer = malformedJson();
+    const answer = malformedJson("en");
     expectProblem(answer);
     expect(answer).toEqual({
       status: 400,
@@ -324,7 +347,7 @@ describe("the answers of the surface itself", () => {
   });
 
   it("answers a body over the limit with 413 payload-too-large", () => {
-    const answer = payloadTooLarge();
+    const answer = payloadTooLarge("en");
     expectProblem(answer);
     expect(answer).toEqual({
       status: 413,
@@ -334,7 +357,7 @@ describe("the answers of the surface itself", () => {
   });
 
   it("answers a body that is not application/json with 415 unsupported-media-type", () => {
-    const answer = unsupportedMediaType();
+    const answer = unsupportedMediaType("en");
     expectProblem(answer);
     expect(answer).toEqual({
       status: 415,
@@ -359,14 +382,14 @@ describe("the answers of the surface itself", () => {
         type: "about:blank",
         title: "Forbidden",
         status: 403,
-        detail: "The Origin header names a site that may not call /mcp. A program that is not a browser sends no Origin.",
+        detail: "Huvudet Origin anger en webbplats som inte får anropa /mcp. Ett program som inte är en webbläsare skickar ingen Origin.",
         code: "origin-not-allowed",
       },
     });
   });
 
   it("answers an MCP call of an operation that serves the browser's session with 403 browser-only", () => {
-    const answer = browserOnly();
+    const answer = browserOnly("en");
     expectProblem(answer);
     expect(answer).toEqual({
       status: 403,
@@ -381,8 +404,8 @@ describe("the answers of the surface itself", () => {
     });
   });
 
-  it("answers an error of the server with 500 internal-error and a fixed detail", () => {
-    const answer = internalError();
+  it("answers an error of the server with 500 internal-error, a fixed detail and the error's id", () => {
+    const answer = internalError(ERROR_ID, "en");
     expectProblem(answer);
     expect(answer).toEqual({
       status: 500,
@@ -391,9 +414,59 @@ describe("the answers of the surface itself", () => {
         type: "about:blank",
         title: "Internal Server Error",
         status: 500,
-        detail: "The server failed. The answer holds no detail of the error, and the server has logged it.",
+        detail: "The server failed. The answer holds nothing of the error. The server has logged it under the error's id, errorId.",
         code: "internal-error",
+        errorId: ERROR_ID,
       },
     });
+  });
+});
+
+describe("the language of a problem", () => {
+  it("is the person's, and Swedish when the request names none", () => {
+    expect(languageOf({ language: "en" })).toBe("en");
+    expect(languageOf({ language: "sv" })).toBe("sv");
+    expect(languageOf(undefined)).toBe("sv");
+    expect(textsOf("en").language).toBe("en");
+  });
+
+  it("writes the detail in the language, with the same title and code", () => {
+    const swedish = problemOf({ kind: "permission-missing", permission: "company:read" }, "sv");
+    const english = problemOf({ kind: "permission-missing", permission: "company:read" }, "en");
+    expect(swedish.body).toEqual({ ...english.body, detail: "Aktören saknar behörigheten company:read, som den här åtgärden kräver." });
+  });
+
+  it("answers in Swedish where no person is known: the limit of an address, a request from another site, and /mcp without a token", () => {
+    expect(tooManyRequests(3)).toEqual({
+      status: 429,
+      headers: { ...JSON_PROBLEM, "Retry-After": "3" },
+      body: {
+        type: "about:blank",
+        title: "Too Many Requests",
+        status: 429,
+        detail: "För många begäranden från den här adressen. Vänta så många sekunder som Retry-After anger innan nästa.",
+        code: "too-many-requests",
+      },
+    });
+    expect(crossSiteRequest().body.detail).toBe(
+      "Begärans Origin är inte installationens egen webbplats. En webbläsares skrivning med sessionscookien, och en inloggning, kommer bara därifrån.",
+    );
+    const mcp = mcpAuthenticationRequired("Bearer x");
+    expectProblem(mcp);
+    expect(mcp.headers["WWW-Authenticate"]).toBe("Bearer x");
+    expect(mcp.body.detail).toMatch(/^Begäran anger ingen aktör. En MCP-klient skickar/u);
+  });
+});
+
+describe("serverFailed", () => {
+  it("reports the error under a new id, and answers 500 with the same id", () => {
+    const reported: { error: unknown; errorId: string | undefined }[] = [];
+    const error = new Error("boom");
+    const answer = serverFailed((failed, errorId) => reported.push({ error: failed, errorId }), error, "sv");
+    expectProblem(answer);
+    expect(answer.status).toBe(500);
+    expect(reported).toEqual([{ error, errorId: answer.body.errorId }]);
+    expect(answer.body.errorId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u);
+    expect(answer.body.detail).toBe("Servern misslyckades. Svaret innehåller ingenting om felet. Servern har loggat det under felets id, errorId.");
   });
 });

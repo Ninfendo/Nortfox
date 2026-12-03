@@ -103,7 +103,12 @@ export function errorReport(error: unknown): string {
   return reportOf(error, 0);
 }
 
-/** The default reporter: one console.error call with the safe report. */
-export function reportSafely(error: unknown): void {
-  console.error(`The server failed: ${errorReport(error)}`);
+/**
+ * The default reporter: one console.error call with the safe report, and the
+ * id of the error that a 500's answer carries, so the operator finds the
+ * report from the id that a person copies with "Kopiera fel-ID" (plan D17).
+ * Work after an answer that fails has no answer, and no id.
+ */
+export function reportSafely(error: unknown, errorId?: string): void {
+  console.error(`The server failed${errorId === undefined ? "" : `, error id ${errorId}`}: ${errorReport(error)}`);
 }

@@ -69,7 +69,7 @@ const LINK_FAILED: ProblemBody = {
   title: "Unprocessable Content",
   status: 422,
   detail:
-    "The link failed: the provider's answer fits no link that this session started for this provider within 10 minutes and has not used, or the provider refused its code. Start the link again.",
+    "Kopplingen misslyckades: leverantörens svar passar ingen koppling som den här sessionen startade för leverantören inom 10 minuter och inte har använt, eller så avvisade leverantören sin kod. Starta kopplingen igen.",
   code: "oidc-link-failed",
 };
 
@@ -78,7 +78,7 @@ const PROVIDER_LINKED: ProblemBody = {
   type: "about:blank",
   title: "Unprocessable Content",
   status: 422,
-  detail: "Your NortFox ID has an account of this provider linked already: unlink it first.",
+  detail: "Ditt NortFox ID har redan ett konto hos den här leverantören kopplat: koppla bort det först.",
   code: "oidc-provider-linked",
 };
 
@@ -86,7 +86,7 @@ const NOT_CONFIGURED: ProblemBody = {
   type: "about:blank",
   title: "Unprocessable Content",
   status: 422,
-  detail: "This install has no OIDC provider of that id set up, so a sign-in or a link with it does not work here.",
+  detail: "Den här installationen har ingen OIDC-leverantör med det id:t, så en inloggning eller en koppling med den fungerar inte här.",
   code: "oidc-not-configured",
 };
 
@@ -645,7 +645,7 @@ describe("the OIDC sign-in and links", () => {
         type: "about:blank",
         title: "Unprocessable Content",
         status: 422,
-        detail: "Another NortFox ID has linked this account of the provider.",
+        detail: "Ett annat NortFox ID har kopplat det här kontot hos leverantören.",
         code: "oidc-account-taken",
       });
       expect((await requestOf(taken.state))?.used).toBe(false);
@@ -658,7 +658,7 @@ describe("the OIDC sign-in and links", () => {
         type: "about:blank",
         title: "Unprocessable Content",
         status: 422,
-        detail: "Your NortFox ID has an account of this provider linked already: unlink it first.",
+        detail: "Ditt NortFox ID har redan ett konto hos den här leverantören kopplat: koppla bort det först.",
         code: "oidc-provider-linked",
       });
       expect((await requestOf(second.state))?.used).toBe(false);
@@ -713,7 +713,7 @@ describe("the OIDC sign-in and links", () => {
         type: "about:blank",
         title: "Unprocessable Content",
         status: 422,
-        detail: "No account of this provider is linked to your NortFox ID.",
+        detail: "Inget konto hos den här leverantören är kopplat till ditt NortFox ID.",
         code: "oidc-link-not-found",
       });
     });
@@ -731,7 +731,7 @@ describe("the OIDC sign-in and links", () => {
         type: "about:blank",
         title: "Unprocessable Content",
         status: 422,
-        detail: "The verification failed: the password is wrong.",
+        detail: "Verifieringen misslyckades: lösenordet är fel.",
         code: "verification-failed",
         pointer: "/verification",
       });

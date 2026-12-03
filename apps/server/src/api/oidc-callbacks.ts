@@ -25,7 +25,7 @@
 // under the limit of the request's address, as the OAuth endpoints do
 // (rate-limit.ts), and are pinned beside them (route-guard.ts).
 
-import { jsonPointer, type FieldIssue } from "@nortfox/contract";
+import { fieldIssue, jsonPointer, type FieldIssue } from "@nortfox/contract";
 import type { Hono, MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { NO_STORE, methodNotAllowed, payloadTooLarge, problemOf, problemResponse } from "./problem.ts";
@@ -55,14 +55,14 @@ const FORM_MEDIA_TYPE = /^application\/x-www-form-urlencoded[ \t]*(;|$)/i;
 
 const UTF8 = new TextDecoder("utf-8", { fatal: true });
 
-/** The answer to a form that cannot be carried on: 400 with each field's problem. */
+/** The answer to a form that cannot be carried on: 400 with each field's problem, in Swedish, since these routes read no cookie and know no person. */
 function invalid(problems: readonly FieldIssue[]): Response {
-  return problemResponse(problemOf({ kind: "invalid", problems }));
+  return problemResponse(problemOf({ kind: "invalid", problems }, "sv"));
 }
 
 /** The query that the 303 carries: the form's code or error, and its state; or the answer to a form that is not one. */
 async function forwardedQuery(request: Request): Promise<URLSearchParams | Response> {
-  const notAForm = { code: "invalid-type", detail: "The body is not a form, application/x-www-form-urlencoded, in UTF-8.", pointer: "", data: {} };
+  const notAForm = fieldIssue("not-a-form", "");
   if (!FORM_MEDIA_TYPE.test(request.headers.get("content-type") ?? "")) {
     return invalid([notAForm]);
   }
@@ -79,9 +79,9 @@ async function forwardedQuery(request: Request): Promise<URLSearchParams | Respo
     const values = form.getAll(name);
     const [value] = values;
     if (values.length > 1) {
-      problems.push({ code: "repeated-parameter", detail: `The field ${pointer} is given more than once.`, pointer, data: {} });
+      problems.push(fieldIssue("repeated-parameter", pointer));
     } else if (value !== undefined && value.length > FIELD_MAX) {
-      problems.push({ code: "too-long", detail: `The field ${pointer} is longer than ${String(FIELD_MAX)} characters.`, pointer, data: { maximum: FIELD_MAX } });
+      problems.push(fieldIssue("too-long-characters", pointer, { maximum: FIELD_MAX }));
     } else if (value !== undefined) {
       query.set(name, value);
     }
@@ -107,7 +107,7 @@ const noStore: MiddlewareHandler<V1Env> = async (c, next) => {
 };
 
 /** The step of the chain that refuses a body over 1 MiB, as /v1's. */
-const limitBody = bodyLimit({ maxSize: BODY_LIMIT, onError: () => problemResponse(payloadTooLarge()) });
+const limitBody = bodyLimit({ maxSize: BODY_LIMIT, onError: () => problemResponse(payloadTooLarge("sv")) });
 
 /** The sign-in's form POST, which mountV1 mounts at completeOidcLogin's path. */
 export function loginFormRoute(deps: OidcCallbackDeps): SharedRoute {

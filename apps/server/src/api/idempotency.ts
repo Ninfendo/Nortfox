@@ -66,7 +66,7 @@
 //   it for.
 
 import { createHmac } from "node:crypto";
-import { IDEMPOTENCY_KEY_ARGUMENT, IDEMPOTENCY_KEY_MAX_LENGTH, IDEMPOTENCY_KEY_PATTERN, jsonPointer, type FieldIssue, type JsonValue } from "@nortfox/contract";
+import { IDEMPOTENCY_KEY_ARGUMENT, IDEMPOTENCY_KEY_MAX_LENGTH, IDEMPOTENCY_KEY_PATTERN, fieldIssue, jsonPointer, type FieldIssue, type JsonValue } from "@nortfox/contract";
 import type { Queryable } from "../db/database.ts";
 
 /** A key after its check: the key, or its one problem. */
@@ -97,32 +97,13 @@ function scalar(value: unknown): { value?: JsonValue } {
 /** The key a surface read, after its check. The texts name no surface, so REST and MCP give the same problem. */
 export function checkKey(key: unknown): KeyCheck {
   if (key === undefined) {
-    return {
-      ok: false,
-      problems: [
-        {
-          code: "idempotency-key-missing",
-          detail: `The field ${POINTER} is missing. A write takes an idempotency key.`,
-          pointer: POINTER,
-          data: { expected: "string" },
-        },
-      ],
-    };
+    return { ok: false, problems: [fieldIssue("idempotency-key-missing", POINTER, { expected: "string" })] };
   }
   if (typeof key === "string" && key.length <= IDEMPOTENCY_KEY_MAX_LENGTH && ALPHABET.test(key)) {
     return { ok: true, value: key };
   }
-  return {
-    ok: false,
-    problems: [
-      {
-        code: "idempotency-key-invalid",
-        detail: `The field ${POINTER} must be 1 to ${String(IDEMPOTENCY_KEY_MAX_LENGTH)} characters of visible ASCII without " and \\.`,
-        pointer: POINTER,
-        data: { expected: "string", ...scalar(key) },
-      },
-    ],
-  };
+  // The text of the key's form names its 255 characters (packages/i18n, field.idempotency-key-form).
+  return { ok: false, problems: [fieldIssue("idempotency-key-form", POINTER, { expected: "string", ...scalar(key) })] };
 }
 
 /**

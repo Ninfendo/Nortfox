@@ -343,7 +343,7 @@ describe("the owner's rules for an address (2026-11-09)", () => {
       const [issue] = result.success ? [] : fieldIssues(result.error.issues);
       expect(issue?.code).toBe("bad-format");
       expect(issue?.data).toEqual({ format: "email", value: "anna.lind@straße.example" });
-      expect(issue?.detail).toMatch(/case fold/);
+      expect(issue?.text).toBe("email-case-fold");
     });
 
     it("gives an address that breaks two rules the problem of the first alone", () => {
@@ -351,7 +351,7 @@ describe("the owner's rules for an address (2026-11-09)", () => {
       expect(problemsOf(updateCompany, { email: `${"a".repeat(65)}@ex\u{AD}ample.com` })).toEqual([["bad-format", "/email"]]);
       // A local part outside ASCII with a fold twin in it: the rule of ASCII, not the fold's beside it.
       const result = invitedAddress().safeParse("anna.straße@straße.example");
-      expect(result.success ? [] : fieldIssues(result.error.issues).map((issue) => issue.detail)).toEqual([expect.stringMatching(/ASCII/)]);
+      expect(result.success ? [] : fieldIssues(result.error.issues).map((issue) => issue.text)).toEqual(["email-local-ascii"]);
       // A lone surrogate: wellFormed's invalid-value alone.
       expect(problemsOf(inviteUser, { name: "Karin Lund", email: "k\uD800@straße.example" })).toEqual([["invalid-value", "/email"]]);
     });
@@ -400,7 +400,7 @@ describe("the owner's rules for an address (2026-11-09)", () => {
       const [issue] = result.success ? [] : fieldIssues(result.error.issues);
       expect(issue?.code).toBe("bad-format");
       expect(issue?.data).toEqual({ format: "email", value: "åsa@example.com" });
-      expect(issue?.detail).toMatch(/ASCII/);
+      expect(issue?.text).toBe("email-local-ascii");
     });
 
     it("publishes the rule in the pattern of the fields, which every regex dialect reads", () => {

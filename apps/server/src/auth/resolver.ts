@@ -50,11 +50,14 @@
 // idle time, one ends the session and every other finds it ended and gives
 // nothing; a request that another request moved on, or moved to another
 // company, is judged as it is now. A session runs as its user (decision 2).
+// Last, the lookup acts as the person, if it does not yet, and reads the
+// person's language with the identity (auth/language.ts).
 
 import { PROGRAMS, type Program } from "@nortfox/contract";
 import type { ContextResolver, Principal, SecondStep, SessionCredential, SignInMethod } from "../api/context.ts";
 import { commit, type Database, type LookupQueryable, type Queryable } from "../db/database.ts";
 import { apiTokenPrincipal, bearerToken } from "./api-token.ts";
+import { personLanguage } from "./language.ts";
 import { resolveActive, type CompanyAccess } from "../modules/memberships/resolve.ts";
 import { SESSION_COOKIE, readCookie } from "./cookies.ts";
 import { mcpTokenPrincipal } from "./mcp-token.ts";
@@ -272,6 +275,9 @@ function sessionResolver(options: SessionResolverOptions): (request: Request) =>
           await seeSession(tx, session.session_id, at, verdict.idleMinutes, verdict.company?.membershipId ?? null);
         }
       }
+      // The person's language: the lookup acts as the person to read their own identity.
+      await actAs(session.identity_id);
+      const language = await personLanguage(tx, session.identity_id);
       const principal: Principal = {
         personId: session.identity_id,
         actorKind: "user",
@@ -284,6 +290,7 @@ function sessionResolver(options: SessionResolverOptions): (request: Request) =>
           identifiedAt: session.started_at,
         },
         ...(verdict.company === undefined ? {} : { company: verdict.company }),
+        language,
       };
       return commit(principal);
     });

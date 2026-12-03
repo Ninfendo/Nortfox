@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// The texts of the mails the server sends, in Swedish, until slice 2d
-// brings packages/i18n. They use the issue's words: the invitation names the
-// company and its sender, says that its link works for 14 days and once, and
-// its link is "Acceptera inbjudan". The page it opens (slice 2d) offers
-// "Skapa ett nytt NortFox ID" and "Koppla ihop med befintligt NortFox ID".
-// The code mail of a new personal e-mail address names the person, gives
-// the code on a line of its own, and says that it works for 20 minutes
-// (issue 12, The login identity 8); it goes to the new address alone.
-// The reset mail of "Glömt ditt lösenord?" names the person, gives the
-// link after "Återställ lösenord", the heading of the page it opens, and
-// says that the link works for 20 minutes and once (open point 16); it goes
-// to the identity's own address.
+// The texts of the mails the server sends, from packages/i18n (plan D9). An
+// invitation is in Swedish, since it may reach someone with no identity yet,
+// and so is every mail sent before sign-in, such as a reset's link and a
+// recovery's e-mail code. The code of a new personal e-mail address that a
+// signed-in person asks for is in the person's language. They use the
+// issue's words: the invitation names the company and its sender, says that
+// its link works for 14 days and once, and its link is "Acceptera
+// inbjudan". The page it opens (slice 2d) offers "Skapa ett nytt NortFox
+// ID" and "Koppla ihop med befintligt NortFox ID". The code mail of a new
+// personal e-mail address names the person, gives the code on a line of its
+// own, and says that it works for 20 minutes (issue 12, The login identity
+// 8); it goes to the new address alone. The reset mail of "Glömt ditt
+// lösenord?" names the person, gives the link after "Återställ lösenord",
+// the heading of the page it opens, and says that the link works for 20
+// minutes and once (open point 16); it goes to the identity's own address.
 // A mail is plain text, so each link stands on a line of its own after its
 // words. Each name it holds stands on one line too: the API takes no name
 // with a line break or another control character, and the text puts a space
@@ -21,13 +24,24 @@
 // subject whole, so it is shown as it is written (smtp.ts).
 
 import { NOT_IN_A_NAME } from "@nortfox/contract";
+import { sv, translator, type Language, type Translator } from "@nortfox/i18n";
+import { en } from "@nortfox/i18n/en";
 import type { MailMessage } from "./mailer.ts";
+
+/** The texts of each language. */
+const TEXTS: Readonly<Record<Language, Translator>> = { sv: translator("sv", sv), en: translator("en", en) };
+
+/** The texts of a mail sent before sign-in, or to someone who may have no identity: Swedish. */
+const SWEDISH = TEXTS.sv;
 
 /** The path of the web app's page of an invitation, which slice 2d serves: the link's token after it. */
 export const INVITATION_PAGE = "/invitations/";
 
 /** The link text of an invitation. */
-export const ACCEPT_INVITATION = "Acceptera inbjudan";
+export const ACCEPT_INVITATION = sv["mail.invitation.link"];
+
+/** How long an invitation works, in days. */
+const INVITATION_DAYS = 14;
 
 /** What an invitation's mail says. */
 export interface InvitationMail {
@@ -55,25 +69,26 @@ function oneLine(name: string): string {
   return name.replace(NOT_IN_A_NAME_ANYWHERE, " ");
 }
 
-/** The mail of an invitation. */
+/** The mail of an invitation, in Swedish. */
 export function invitationMail(mail: InvitationMail): MailMessage {
+  const { t } = SWEDISH;
   const name = oneLine(mail.name);
   const companyName = oneLine(mail.companyName);
   const inviterName = oneLine(mail.inviterName);
   return {
     to: mail.to,
-    subject: `Inbjudan till ${companyName} i NortFox`,
+    subject: t("mail.invitation.subject", { companyName }),
     text: [
-      `Hej ${name}!`,
+      t("mail.greeting", { name }),
       "",
-      `${inviterName} har bjudit in dig som användare i ${companyName} i NortFox.`,
+      t("mail.invitation.body", { inviterName, companyName }),
       "",
-      `${ACCEPT_INVITATION}:`,
+      `${t("mail.invitation.link")}:`,
       mail.link,
       "",
-      "Inbjudan gäller i 14 dagar, och länken fungerar en gång. På sidan som öppnas väljer du Skapa ett nytt NortFox ID eller Koppla ihop med befintligt NortFox ID.",
+      t("mail.invitation.terms", { days: INVITATION_DAYS }),
       "",
-      "Väntade du dig inte den här inbjudan kan du bortse från den.",
+      t("mail.invitation.unexpected"),
     ].join("\n"),
   };
 }
@@ -91,21 +106,22 @@ export interface EmailCodeMail {
   readonly code: string;
 }
 
-/** The code mail of a new personal e-mail address. */
-export function emailCodeMail(mail: EmailCodeMail): MailMessage {
+/** The code mail of a new personal e-mail address, in `language`: the person's for a signed-in change, Swedish for a recovery. */
+export function emailCodeMail(mail: EmailCodeMail, language: Language): MailMessage {
+  const { t } = TEXTS[language];
   return {
     to: mail.to,
-    subject: "Din verifieringskod för NortFox",
+    subject: t("mail.email-code.subject"),
     text: [
-      `Hej ${oneLine(mail.name)}!`,
+      t("mail.greeting", { name: oneLine(mail.name) }),
       "",
-      "Använd den här koden för att bekräfta din nya e-postadress för ditt NortFox ID:",
+      t("mail.email-code.body"),
       "",
       mail.code,
       "",
-      `Koden gäller i ${String(EMAIL_CODE_MINUTES)} minuter.`,
+      t("mail.email-code.terms", { minutes: EMAIL_CODE_MINUTES }),
       "",
-      "Har du inte bett om att byta e-postadress kan du bortse från det här meddelandet. Ingenting ändras utan koden.",
+      t("mail.email-code.unexpected"),
     ].join("\n"),
   };
 }
@@ -114,7 +130,7 @@ export function emailCodeMail(mail: EmailCodeMail): MailMessage {
 export const RESET_PAGE = "/password-reset/";
 
 /** The link text of a reset mail: the heading of the page it opens. */
-export const RESET_PASSWORD = "Återställ lösenord";
+export const RESET_PASSWORD = sv["mail.reset.link"];
 
 /** How long a password reset link works, in minutes (open point 16). */
 export const RESET_LINK_MINUTES = 20;
@@ -134,22 +150,23 @@ export function resetLink(publicOrigin: string, token: string): string {
   return `${publicOrigin}${RESET_PAGE}${token}`;
 }
 
-/** The reset mail of "Glömt ditt lösenord?". */
+/** The reset mail of "Glömt ditt lösenord?", in Swedish: it is asked for before sign-in, and its token gives no language. */
 export function resetMail(mail: ResetMail): MailMessage {
+  const { t } = SWEDISH;
   return {
     to: mail.to,
-    subject: "Återställ ditt lösenord för NortFox",
+    subject: t("mail.reset.subject"),
     text: [
-      `Hej ${oneLine(mail.name)}!`,
+      t("mail.greeting", { name: oneLine(mail.name) }),
       "",
-      "Någon har valt Glömt ditt lösenord? för ditt NortFox ID. Med länken väljer du ett nytt lösenord.",
+      t("mail.reset.body"),
       "",
-      `${RESET_PASSWORD}:`,
+      `${t("mail.reset.link")}:`,
       mail.link,
       "",
-      `Länken gäller i ${String(RESET_LINK_MINUTES)} minuter och fungerar en gång. Det nya lösenordet loggar ut dig i alla webbläsare.`,
+      t("mail.reset.terms", { minutes: RESET_LINK_MINUTES }),
       "",
-      "Har du inte bett om ett nytt lösenord kan du bortse från det här meddelandet. Ingenting ändras utan länken.",
+      t("mail.reset.unexpected"),
     ].join("\n"),
   };
 }

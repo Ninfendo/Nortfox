@@ -328,7 +328,7 @@ describe("the scan of mails", () => {
   const mails = (): MailMessage[] => [
     resetMail({ to: "alva.berg@example.com", name: "Alva Berg", link: resetLink(MAIL_ORIGIN, reset) }),
     invitationMail({ to: "bo.ek@example.com", name: "Bo Ek", companyName: "Testbolaget Alfa AB", inviterName: "Alva Berg", link: invitationLink(MAIL_ORIGIN, invitation) }),
-    emailCodeMail({ to: "alva.ny@example.com", name: "Alva Berg", code }),
+    emailCodeMail({ to: "alva.ny@example.com", name: "Alva Berg", code }, "sv"),
   ];
 
   it("lets each mail hold its own link or code", () => {
@@ -340,7 +340,7 @@ describe("the scan of mails", () => {
   it("fails on a password, a recovery code or a TOTP secret in a mail", () => {
     for (const name of [`Alva ${password}`, `Alva ${recoveryCode}`, `Alva ${recoveryCode.replaceAll("-", "").toLowerCase()}`, `Alva ${base32Encode(totp)}`, "otpauth://totp/x"]) {
       expect(() => {
-        expectNoSecretsInMails([emailCodeMail({ to: "alva.ny@example.com", name, code })], secrets);
+        expectNoSecretsInMails([emailCodeMail({ to: "alva.ny@example.com", name, code }, "sv")], secrets);
       }).toThrow("A secret reached a mail that does not carry it.");
     }
   });
@@ -359,7 +359,7 @@ describe("the scan of mails", () => {
     }).not.toThrow();
     for (const leak of [nonce, kept, named, qrStartSecret, autoStartToken, qrStartToken]) {
       expect(() => {
-        expectNoSecretsInMails([emailCodeMail({ to: "alva.ny@example.com", name: `Alva ${leak}`, code })], all);
+        expectNoSecretsInMails([emailCodeMail({ to: "alva.ny@example.com", name: `Alva ${leak}`, code }, "sv")], all);
       }).toThrow("A secret reached a mail that does not carry it.");
     }
   });

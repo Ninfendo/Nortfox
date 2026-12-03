@@ -14,16 +14,14 @@ import { z } from "zod";
 /** The check of a text that the server stores or looks up: it holds no U+0000. */
 export function noNul(): z.core.$ZodCheck<string> {
   return z.refine((text: string) => !text.includes("\u0000"), {
-    message: "holds the character U+0000, which no text may hold.",
-    params: { code: "invalid-value", data: {} },
+    params: { text: "nul", data: {} },
   });
 }
 
 /** The check of a text that the server stores or looks up: it holds no lone surrogate, so each of its code units is part of a character. */
 export function wellFormed(): z.core.$ZodCheck<string> {
   return z.refine((text: string) => text.isWellFormed(), {
-    message: "holds a lone surrogate, which is not a character.",
-    params: { code: "invalid-value", data: {} },
+    params: { text: "lone-surrogate", data: {} },
   });
 }
 
@@ -44,7 +42,6 @@ const NUL = String.fromCodePoint(0);
 /** The check of a person's or a company's name: one line, with no control character (NOT_IN_A_NAME) but U+0000, which is noNul's. */
 export function singleLine(): z.core.$ZodCheck<string> {
   return z.refine((text: string) => !NOT_IN_A_NAME.test(text.replaceAll(NUL, "")), {
-    message: "holds a line break or another control character, which a name never holds.",
-    params: { code: "invalid-value", data: {} },
+    params: { text: "control-character", data: {} },
   });
 }

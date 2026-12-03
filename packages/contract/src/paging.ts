@@ -42,8 +42,7 @@ export const Limit = z
   .number()
   .check(
     z.refine(isWholeNumber, {
-      message: "must be a whole number.",
-      params: { code: "not-an-integer", data: { expected: "integer" } },
+      params: { text: "whole-number", data: { expected: "integer" } },
     }),
   )
   .optional()

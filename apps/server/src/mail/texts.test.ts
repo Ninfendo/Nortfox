@@ -11,7 +11,9 @@
 // person, gives its link after the link text "Återställ lösenord", the
 // heading of the page it opens, and says that the link works for 20 minutes
 // and once (open point 16). Each is read back from the fake mail sink, as
-// the tests of the operations read it.
+// the tests of the operations read it. The texts come from packages/i18n
+// (plan D9): an invitation and every mail before sign-in in Swedish, the
+// code of a signed-in person's new address in the person's language.
 
 import { describe, expect, it } from "vitest";
 import { FakeMailSink, MAIL_ORIGIN, emailCodeIn, invitationTokenIn, resetTokenIn } from "../../test/mail.ts";
@@ -93,7 +95,7 @@ describe("the invitation's mail", () => {
 describe("the code mail of a new personal e-mail address", () => {
   it("has its subject, its words and its code on a line of its own, as the fake sink holds it", async () => {
     const sink = new FakeMailSink();
-    await sink.send(emailCodeMail({ to: "alva.ny@example.com", name: "Alva Berg", code: "042917" }));
+    await sink.send(emailCodeMail({ to: "alva.ny@example.com", name: "Alva Berg", code: "042917" }, "sv"));
     const mail = sink.lastTo("alva.ny@example.com");
     expect(mail.subject).toBe("Din verifieringskod för NortFox");
     expect(mail.text.split("\n")).toEqual([
@@ -114,12 +116,38 @@ describe("the code mail of a new personal e-mail address", () => {
   it("puts the name on one line, so no name adds a line to the mail, or a second code", () => {
     // The API refuses such a name (packages/contract/src/text.ts); the text holds even so.
     const separators = String.fromCodePoint(0x2028, 0x202e);
-    const mail = emailCodeMail({ to: "alva.ny@example.com", name: `Alva\n\n123456${separators.charAt(0)}Berg${separators.charAt(1)}`, code: "042917" });
+    const mail = emailCodeMail({ to: "alva.ny@example.com", name: `Alva\n\n123456${separators.charAt(0)}Berg${separators.charAt(1)}`, code: "042917" }, "sv");
     const lines = mail.text.split("\n");
     expect(lines).toHaveLength(9);
     expect(lines[0]).toBe("Hej Alva  123456 Berg !");
     expect(mail.text).not.toMatch(new RegExp(`[\\r\\t${String.fromCodePoint(0x2028, 0x2029, 0x85, 0x202e)}]`, "u"));
     expect(emailCodeIn(mail)).toBe("042917");
+  });
+});
+
+describe("the code mail of a new personal e-mail address in English", () => {
+  it("has its subject, its words and its code on a line of its own", () => {
+    const mail = emailCodeMail({ to: "alva.ny@example.com", name: "Alva Berg", code: "042917" }, "en");
+    expect(mail.subject).toBe("Your verification code for NortFox");
+    expect(mail.text.split("\n")).toEqual([
+      "Hello Alva Berg!",
+      "",
+      "Use this code to confirm your new e-mail address for your NortFox ID:",
+      "",
+      "042917",
+      "",
+      "The code holds for 20 minutes.",
+      "",
+      "If you did not ask to change your e-mail address, you can ignore this message. Nothing changes without the code.",
+    ]);
+    expect(emailCodeIn(mail)).toBe("042917");
+  });
+
+  it("puts the name on one line in English too", () => {
+    // The API refuses such a name (packages/contract/src/text.ts); the text holds even so.
+    const mail = emailCodeMail({ to: "alva.ny@example.com", name: "Alva\r\n\u2028Berg\u202E", code: "042917" }, "en");
+    expect(mail.text.split("\n")[0]).toBe("Hello Alva   Berg !");
+    expect(mail.text).not.toMatch(/[\r\u2028\u2029\u0085\u202E\t]/u);
   });
 });
 

@@ -41,40 +41,41 @@
 // them.
 
 import { oreToMoney, type JsonValue } from "@nortfox/contract";
+import { message, type Message } from "@nortfox/i18n";
 import { readRefusal, type RefusalReason } from "../db/refusals.ts";
 import type { RuleRefusal } from "./operation.ts";
 
-/** How the API answers one reason: as a rule, with its sentence and the facts that are amounts, or as a fault. */
-export type LedgerRefusal = { readonly rule: true; readonly detail: string; readonly amounts?: readonly string[] } | { readonly rule: false };
+/** How the API answers one reason: as a rule, with its text and the facts that are amounts, or as a fault. */
+export type LedgerRefusal = { readonly rule: true; readonly detail: Message; readonly amounts?: readonly string[] } | { readonly rule: false };
 
 export const LEDGER_REFUSALS = {
-  unbalanced: { rule: true, detail: "The voucher's debit and credit differ.", amounts: ["debit", "credit"] },
-  too_few_rows: { rule: true, detail: "A voucher needs at least two rows." },
-  account_missing: { rule: true, detail: "The account is not in the voucher's fiscal year." },
-  account_inactive: { rule: true, detail: "The account is not active." },
-  series_missing: { rule: true, detail: "The voucher series is not in the voucher's fiscal year." },
-  series_not_manual: { rule: true, detail: "A manual voucher needs a manual voucher series." },
-  no_fiscal_year: { rule: true, detail: "The date is in no fiscal year of the company." },
-  date_outside_fiscal_year: { rule: true, detail: "The date is outside the voucher's fiscal year." },
-  description_missing: { rule: true, detail: "The description is missing." },
-  value_too_long: { rule: true, detail: "A value is longer than its field allows." },
-  period_locked_manual: { rule: true, detail: "The date is in a locked period." },
-  period_locked_automatic: { rule: true, detail: "The date is in a period that the automatic lock has locked." },
-  not_last_in_series: { rule: true, detail: "Only the last voucher of its series can be deleted." },
-  reversing_voucher_exists: { rule: true, detail: "Another voucher reverses this voucher." },
-  reversing_other_module: { rule: true, detail: "A reversing voucher must have the reference type of the voucher it reverses." },
-  account_has_rows: { rule: true, detail: "The account holds rows, so it cannot be removed." },
-  series_code_invalid: { rule: true, detail: "A series code is 1 to 10 digits and capital letters A to Ö." },
-  series_code_duplicate: { rule: true, detail: "The fiscal year has a voucher series with this code already." },
-  series_code_changed: { rule: true, detail: "A voucher series keeps its code." },
-  immutable_field: { rule: true, detail: "The field cannot be set or changed." },
-  install_not_empty: { rule: true, detail: "The install has an identity already, so its setup is done." },
-  last_system_administrator: { rule: true, detail: "A company needs at least one active system administrator." },
-  view_permission_missing: { rule: true, detail: "An action right needs the view right of its group." },
-  not_in_program: { rule: true, detail: "The program does not hold that right." },
-  identity_has_memberships: { rule: true, detail: "An identity is not deleted while it holds an active or an inactive membership, and a deleted identity becomes no member." },
-  period_outside_fiscal_year: { rule: true, detail: "The period is not inside its fiscal year." },
-  fiscal_year_strands_rows: { rule: true, detail: "The new dates would leave periods or vouchers outside the fiscal year." },
+  unbalanced: { rule: true, detail: message("problem.unbalanced"), amounts: ["debit", "credit"] },
+  too_few_rows: { rule: true, detail: message("problem.too-few-rows") },
+  account_missing: { rule: true, detail: message("problem.account-missing") },
+  account_inactive: { rule: true, detail: message("problem.account-inactive") },
+  series_missing: { rule: true, detail: message("problem.series-missing") },
+  series_not_manual: { rule: true, detail: message("problem.series-not-manual") },
+  no_fiscal_year: { rule: true, detail: message("problem.no-fiscal-year") },
+  date_outside_fiscal_year: { rule: true, detail: message("problem.date-outside-fiscal-year") },
+  description_missing: { rule: true, detail: message("problem.description-missing") },
+  value_too_long: { rule: true, detail: message("problem.value-too-long") },
+  period_locked_manual: { rule: true, detail: message("problem.period-locked-manual") },
+  period_locked_automatic: { rule: true, detail: message("problem.period-locked-automatic") },
+  not_last_in_series: { rule: true, detail: message("problem.not-last-in-series") },
+  reversing_voucher_exists: { rule: true, detail: message("problem.reversing-voucher-exists") },
+  reversing_other_module: { rule: true, detail: message("problem.reversing-other-module") },
+  account_has_rows: { rule: true, detail: message("problem.account-has-rows") },
+  series_code_invalid: { rule: true, detail: message("problem.series-code-invalid") },
+  series_code_duplicate: { rule: true, detail: message("problem.series-code-duplicate") },
+  series_code_changed: { rule: true, detail: message("problem.series-code-changed") },
+  immutable_field: { rule: true, detail: message("problem.immutable-field") },
+  install_not_empty: { rule: true, detail: message("problem.install-not-empty") },
+  last_system_administrator: { rule: true, detail: message("problem.last-system-administrator") },
+  view_permission_missing: { rule: true, detail: message("problem.view-permission-missing") },
+  not_in_program: { rule: true, detail: message("problem.not-in-program") },
+  identity_has_memberships: { rule: true, detail: message("problem.identity-has-memberships") },
+  period_outside_fiscal_year: { rule: true, detail: message("problem.period-outside-fiscal-year") },
+  fiscal_year_strands_rows: { rule: true, detail: message("problem.fiscal-year-strands-rows") },
   actor_missing: { rule: false },
   append_only: { rule: false },
   internal_only: { rule: false },
@@ -84,20 +85,20 @@ export const LEDGER_REFUSALS = {
   read_committed_only: { rule: false },
 } as const satisfies Readonly<Record<RefusalReason, LedgerRefusal>>;
 
-/** How the API answers a unique violation on one key: its code, its sentence, and the field it is about, if the request names one. */
+/** How the API answers a unique violation on one key: its code, its text, and the field it is about, if the request names one. */
 export interface UniqueRefusal {
   readonly code: string;
-  readonly detail: string;
+  readonly detail: Message;
   readonly field?: string;
 }
 
 /** The unique keys that a request can meet, by the constraint's name. */
 export const UNIQUE_REFUSALS: ReadonlyMap<string, UniqueRefusal> = new Map<string, UniqueRefusal>([
-  ["identities_email_key", { code: "email-taken", detail: "Another identity has this e-mail address, in any letter case.", field: "email" }],
-  ["identities_personal_identity_number_key", { code: "personal-identity-number-taken", detail: "Another identity has this personnummer.", field: "personalIdentityNumber" }],
-  ["memberships_one_live", { code: "already-member", detail: "The person is a member of the company already." }],
-  ["oidc_links_account_key", { code: "oidc-account-taken", detail: "Another NortFox ID has linked this account of the provider." }],
-  ["oidc_links_one_per_provider", { code: "oidc-provider-linked", detail: "Your NortFox ID has an account of this provider linked already: unlink it first." }],
+  ["identities_email_key", { code: "email-taken", detail: message("problem.email-taken"), field: "email" }],
+  ["identities_personal_identity_number_key", { code: "personal-identity-number-taken", detail: message("problem.personal-identity-number-taken"), field: "personalIdentityNumber" }],
+  ["memberships_one_live", { code: "already-member", detail: message("problem.already-member") }],
+  ["oidc_links_account_key", { code: "oidc-account-taken", detail: message("problem.oidc-account-taken") }],
+  ["oidc_links_one_per_provider", { code: "oidc-provider-linked", detail: message("problem.oidc-provider-linked") }],
 ]);
 
 /** PostgreSQL's SQLSTATE of a unique violation. */

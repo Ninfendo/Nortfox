@@ -60,7 +60,7 @@ describe("the limit schema", () => {
     expect(issuesOf(query, { limit: 1.5 })).toEqual([
       {
         code: "not-an-integer",
-        detail: "The field /limit must be a whole number.",
+        text: "whole-number",
         pointer: "/limit",
         data: { expected: "integer", value: 1.5 },
       },
@@ -71,7 +71,7 @@ describe("the limit schema", () => {
     expect(issuesOf(query, { limit: value })).toEqual([
       {
         code: "invalid-type",
-        detail: "The field /limit must be a number.",
+        text: "type",
         pointer: "/limit",
         data: { expected: "number", value },
       },

@@ -45,7 +45,7 @@ function added(before: Written, after: Written): Written {
 
 const INVALID_KEY = {
   code: "idempotency-key-invalid",
-  detail: 'The field /idempotencyKey must be 1 to 255 characters of visible ASCII without " and \\.',
+  detail: 'Fältet /idempotencyKey måste vara 1 till 255 tecken av synlig ASCII utan " och \\.',
   pointer: "/idempotencyKey",
   data: { expected: "string" },
 };
@@ -174,7 +174,7 @@ describe("idempotency", () => {
               type: "about:blank",
               title: "Unprocessable Content",
               status: 422,
-              detail: "This idempotency key belongs to another request. A new request takes a new key.",
+              detail: "Den här idempotensnyckeln hör till en annan begäran. En ny begäran tar en ny nyckel.",
               code: "idempotency-key-reused",
             },
           });
@@ -199,7 +199,7 @@ describe("idempotency", () => {
               type: "about:blank",
               title: "Conflict",
               status: 409,
-              detail: "Another request with this idempotency key is still running. Send the request again when it has ended.",
+              detail: "En annan begäran med den här idempotensnyckeln pågår fortfarande. Skicka begäran igen när den är klar.",
               code: "idempotency-key-in-use",
             },
           });
@@ -221,12 +221,12 @@ describe("idempotency", () => {
             type: "about:blank",
             title: "Bad Request",
             status: 400,
-            detail: "The request does not fit the operation. Each field problem names its field.",
+            detail: "Begäran passar inte åtgärden. Varje fältfel anger sitt fält.",
             code: "invalid-request",
             errors: [
               {
                 code: "idempotency-key-missing",
-                detail: "The field /idempotencyKey is missing. A write takes an idempotency key.",
+                detail: "Fältet /idempotencyKey saknas. En skrivning tar en idempotensnyckel.",
                 pointer: "/idempotencyKey",
                 data: { expected: "string" },
               },

@@ -148,7 +148,7 @@ describe("the company's users", () => {
           type: "about:blank",
           title: "Unprocessable Content",
           status: 422,
-          detail: "The company has no invited, active or inactive member with the id that memberId names.",
+          detail: "Företaget har ingen inbjuden, aktiv eller inaktiv användare med det id som memberId anger.",
           code: "user-not-found",
           pointer: "/memberId",
         });
@@ -207,7 +207,7 @@ describe("the company's users", () => {
       expect((await jsonOf<MemberJson>(await calls.updateUser(server, company.session, company.membership, { adminLevel: "admin" }))).adminLevel).toBe("owner");
       expect((await membershipRow(company.membership)).admin_level).toBe("owner");
       const owner = await jsonOf<ProblemBody>(await calls.updateUser(server, company.session, target.id, { adminLevel: "owner" }), 400);
-      expect(owner.errors).toEqual([{ code: "invalid-value", detail: 'The field /adminLevel must be one of: "admin".', pointer: "/adminLevel", data: { allowed: ["admin"] } }]);
+      expect(owner.errors).toEqual([{ code: "invalid-value", detail: 'Fältet /adminLevel måste vara ett av: "admin".', pointer: "/adminLevel", data: { allowed: ["admin"] } }]);
     });
 
     it("sets the programs a member administers, the whole list", async () => {
@@ -276,7 +276,7 @@ describe("the company's users", () => {
           type: "about:blank",
           title: "Unprocessable Content",
           status: 422,
-          detail: "The member has not accepted the invitation yet, so Aktiv användare cannot be set.",
+          detail: "Användaren har inte accepterat inbjudan än, så Aktiv användare kan inte sättas.",
           code: "user-invited",
           pointer: "/active",
         });

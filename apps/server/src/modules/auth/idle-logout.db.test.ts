@@ -159,7 +159,7 @@ describe("idle logout", () => {
     }
     const outside = await jsonOf<ProblemBody>(await changeOwn(session, { idleTimeout: 481 }), 400);
     expect(outside.errors).toEqual([
-      { code: "invalid-value", detail: "The field /idleTimeout must be one of: 15, 30, 60, 120, 480.", pointer: "/idleTimeout", data: { allowed: [15, 30, 60, 120, 480] } },
+      { code: "invalid-value", detail: "Fältet /idleTimeout måste vara ett av: 15, 30, 60, 120, 480.", pointer: "/idleTimeout", data: { allowed: [15, 30, 60, 120, 480] } },
     ]);
     for (const idleTimeout of [15, 30, 60, 480, 120]) {
       const changed = await jsonOf<{ idleTimeout: number }>(await changeOwn(session, { idleTimeout }));

@@ -85,6 +85,7 @@ import {
   bodySchema,
   challengeOf,
   completeOidcLogin,
+  fieldIssue,
   jsonPointer,
   jsonSchemaOf,
   paramsSchema,
@@ -92,6 +93,7 @@ import {
   type FieldIssue,
   type Operation,
 } from "@nortfox/contract";
+import type { Language } from "@nortfox/i18n";
 import type { Context, Hono, Handler as RouteHandler, MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { z } from "zod";
@@ -104,14 +106,16 @@ import { authorize, runOperation, type Handler, type OperationCall, type Outcome
 import {
   NO_STORE,
   crossSiteRequest,
-  internalError,
+  languageOf,
   malformedJson,
   methodNotAllowed,
   payloadTooLarge,
   problemOf,
   problemResponse,
+  serverFailed,
   unsupportedMediaType,
   type ProblemAnswer,
+  type Reporter,
 } from "./problem.ts";
 import { clientAddress, type AddressLimit } from "./rate-limit.ts";
 
@@ -124,8 +128,8 @@ export interface V1Deps extends RunnerDeps {
   readonly resolve: ContextResolver;
   /** The browser origins of the install, each as a browser serialises it: /v1's cross-site check and /mcp's Origin check. */
   readonly allowedOrigins: ReadonlySet<string>;
-  /** Told of every error that answers 500, and of work after an answer that fails. */
-  readonly report: (error: unknown) => void;
+  /** Told of every error that answers 500, with the id that its answer carries, and of work after an answer that fails. */
+  readonly report: Reporter;
   /** Where each call's work for after its answer goes. */
   readonly afterAnswer: AfterAnswerQueue;
   /** Whether a proxy that adds X-Forwarded-For stands in front of the server (NORTFOX_TRUST_PROXY). */
@@ -176,12 +180,12 @@ export function readQuery(url: string, fields: QueryFields, others: "refuse" | "
     const kind = fields.get(name);
     if (kind === undefined) {
       if (others === "refuse") {
-        problems.push({ code: "unknown-parameter", detail: `The field ${pointer} is not part of this operation.`, pointer, data: { value: text } });
+        problems.push(fieldIssue("unknown-parameter", pointer, { value: text }));
       }
       continue;
     }
     if (texts.length > 1) {
-      problems.push({ code: "repeated-parameter", detail: `The field ${pointer} is given more than once.`, pointer, data: { value: text } });
+      problems.push(fieldIssue("repeated-parameter", pointer, { value: text }));
     }
     values[name] = kind === "number" && DECIMAL.test(text) ? Number(text) : text;
   }
@@ -204,15 +208,19 @@ export function parseJsonBytes(bytes: ArrayBuffer | Uint8Array): unknown {
   return JSON.parse(UTF8.decode(bytes)) as unknown;
 }
 
-/** Reads a request's body as JSON: application/json in UTF-8, and nothing else. A body whose read fails, as one that ends early, is not JSON. */
-export async function readBody(request: Request): Promise<BodyRead> {
+/**
+ * Reads a request's body as JSON: application/json in UTF-8, and nothing
+ * else. A body whose read fails, as one that ends early, is not JSON. A
+ * refusal is in `language`, the request's.
+ */
+export async function readBody(request: Request, language: Language): Promise<BodyRead> {
   if (!JSON_MEDIA_TYPE.test(request.headers.get("content-type") ?? "")) {
-    return { ok: false, answer: unsupportedMediaType() };
+    return { ok: false, answer: unsupportedMediaType(language) };
   }
   try {
     return { ok: true, value: parseJsonBytes(await request.arrayBuffer()) };
   } catch {
-    return { ok: false, answer: malformedJson() };
+    return { ok: false, answer: malformedJson(language) };
   }
 }
 
@@ -278,10 +286,11 @@ const TOKEN_FORBIDDEN: ReadonlySet<Refusal["kind"]> = new Set(["session-required
  * plain challenge on a 401 and none on a 403.
  */
 export function refusalAnswer(operation: Operation, refusal: Refusal, headers: Headers, principal: Principal | undefined): ProblemAnswer {
+  const language = languageOf(principal);
   if (refusal.kind === "authentication-required" && carriesBearer(headers)) {
-    return problemOf({ ...refusal, challenge: challengeOf(operation, { invalidToken: true }) });
+    return problemOf({ ...refusal, challenge: challengeOf(operation, { invalidToken: true }) }, language);
   }
-  const answer = problemOf(refusal);
+  const answer = problemOf(refusal, language);
   if (principal === undefined || !isToken(principal.credential) || !TOKEN_FORBIDDEN.has(refusal.kind)) {
     return answer;
   }
@@ -308,7 +317,13 @@ function authorizeRequest(operation: Operation, deps: V1Deps): MiddlewareHandler
       return problemResponse(crossSiteRequest());
     }
     const principal = isPublic ? undefined : await deps.resolve(c.req.raw, "rest");
-    const refusal = authorize(operation, principal);
+    let refusal: Refusal | undefined;
+    try {
+      refusal = authorize(operation, principal);
+    } catch (error) {
+      // A principal whose company access the one membership function did not give: a fault of the server, as through MCP.
+      return problemResponse(serverFailed(deps.report, error, languageOf(principal)));
+    }
     if (refusal !== undefined) {
       return problemResponse(refusalAnswer(operation, refusal, c.req.raw.headers, principal));
     }
@@ -328,7 +343,7 @@ function serve(handler: Handler, fields: QueryFields, deps: V1Deps): RouteHandle
   return async (c) => {
     let body: unknown;
     if (takesBody) {
-      const read = await readBody(c.req.raw);
+      const read = await readBody(c.req.raw, languageOf(c.get("principal")));
       if (!read.ok) {
         return problemResponse(read.answer);
       }
@@ -346,8 +361,7 @@ function serve(handler: Handler, fields: QueryFields, deps: V1Deps): RouteHandle
         const input = { params, query: query.values, body, problems: query.problems };
         outcome = await runOperation(handler, { context, input, idempotency, request: factsOf(c, deps.trustProxy), later: batch.later }, deps);
       } catch (error) {
-        deps.report(error);
-        return problemResponse(internalError());
+        return problemResponse(serverFailed(deps.report, error, languageOf(principal)));
       }
       return outcome.ok ? successResponse(outcome) : problemResponse(refusalAnswer(operation, outcome.refusal, c.req.raw.headers, principal));
     } finally {
@@ -360,7 +374,7 @@ function serve(handler: Handler, fields: QueryFields, deps: V1Deps): RouteHandle
 const METHOD_ORDER = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"];
 
 /** Hono's body limit: 413 for a body over the limit. */
-const limitBodySize = bodyLimit({ maxSize: BODY_LIMIT, onError: () => problemResponse(payloadTooLarge()) });
+const limitBodySize = bodyLimit({ maxSize: BODY_LIMIT, onError: (c) => problemResponse(payloadTooLarge(languageOf((c as Context<V1Env>).get("principal")))) });
 
 /**
  * The chain's step before a route reads a body, between authorize and serve

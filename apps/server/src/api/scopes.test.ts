@@ -132,7 +132,7 @@ describe("tokenCompanyOf", () => {
   it("gives a token's company, nothing for a session's call, and throws for a token with no company, which the resolver never gives", async () => {
     expect(tokenCompanyOf(TOKEN)).toBe(COMPANY);
     expect(tokenCompanyOf(await principalOf(COMPANY, { kind: "user" }))).toBeUndefined();
-    const nowhere: Principal = { personId: TOKEN.personId, actorKind: TOKEN.actorKind, credential: TOKEN.credential };
+    const nowhere: Principal = { personId: TOKEN.personId, actorKind: TOKEN.actorKind, credential: TOKEN.credential, language: TOKEN.language };
     expect(() => tokenCompanyOf(nowhere)).toThrow("A token works in its one company, and its principal names none.");
   });
 });
@@ -167,7 +167,7 @@ describe("the runner and a company that a token's input names", () => {
 
   it("refuses a token that names no company of its own any company of the input, as a fault would leave it", async () => {
     const database = untouchedDatabase();
-    const companyless: RequestContext = { personId: context.personId, actorKind: context.actorKind, credential: context.credential, channel: "rest" };
+    const companyless: RequestContext = { personId: context.personId, actorKind: context.actorKind, credential: context.credential, language: context.language, channel: "rest" };
     expect(await runOperation(handlerOf(updateMyMembership), naming(companyless, COMPANY, { idleTimeout: 60 }), runnerDeps(database))).toEqual(
       companyNotAvailable(updateMyMembership),
     );
@@ -241,7 +241,7 @@ describe("/v1 and /mcp with a token", () => {
     type: "about:blank",
     title: "Forbidden",
     status: 403,
-    detail: "The operation needs a browser session, and the request came with a token. Sign in with a browser to call it.",
+    detail: "Åtgärden kräver en webbläsarsession, och begäran kom med en token. Logga in med en webbläsare för att anropa den.",
     code: "session-required",
   };
 
@@ -249,7 +249,7 @@ describe("/v1 and /mcp with a token", () => {
     type: "about:blank",
     title: "Forbidden",
     status: 403,
-    detail: "The token lacks the scope companyinformation, which this operation needs.",
+    detail: "Token saknar omfånget companyinformation, som den här åtgärden kräver.",
     code: "scope-missing",
     scope: "companyinformation",
   };

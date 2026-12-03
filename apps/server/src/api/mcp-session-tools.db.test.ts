@@ -72,7 +72,7 @@ const BROWSER_ONLY = {
   type: "about:blank",
   title: "Forbidden",
   status: 403,
-  detail: "This operation serves the browser's sign-in. An MCP client signs in through OAuth.",
+  detail: "Den här åtgärden hör till webbläsarens inloggning. En MCP-klient loggar in genom OAuth.",
   code: "browser-only",
 };
 

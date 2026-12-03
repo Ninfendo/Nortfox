@@ -231,7 +231,7 @@ describe("the limit in the app", () => {
       type: "about:blank",
       title: "Too Many Requests",
       status: 429,
-      detail: "Too many requests from this address. Wait the seconds that Retry-After gives before the next one.",
+      detail: "För många begäranden från den här adressen. Vänta så många sekunder som Retry-After anger innan nästa.",
       code: "too-many-requests",
     });
   }

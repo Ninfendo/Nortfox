@@ -29,6 +29,7 @@ describe("the repository", () => {
   it("has both licence files and the right licence in every package.json", () => {
     const manifests = tracked.filter((path) => path.endsWith("package.json"));
     expect(manifests.length).toBeGreaterThanOrEqual(5);
+    expect(manifests).toContain("packages/i18n/package.json");
     expect(manifestProblems(read, manifests)).toEqual([]);
   });
 });

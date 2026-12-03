@@ -122,7 +122,7 @@ describe("getCompany", () => {
       type: "about:blank",
       title: "Forbidden",
       status: 403,
-      detail: "The actor lacks the permission company:read, which this operation needs.",
+      detail: "Aktören saknar behörigheten company:read, som den här åtgärden kräver.",
       code: "permission-missing",
       permission: "company:read",
     });

@@ -44,6 +44,7 @@ import { newToken, tokenHash } from "../../auth/tokens.ts";
 import { commit, rollBack, type Ending } from "../../db/database.ts";
 import { RESET_LINK_MINUTES, resetLink, resetMail } from "../../mail/texts.ts";
 import { addAccountEvent, changeDetails } from "./account-events.ts";
+import { message } from "@nortfox/i18n";
 
 /** How long a reset link works. */
 const RESET_LINK_MS = RESET_LINK_MINUTES * 60 * 1000;
@@ -58,7 +59,7 @@ export const RESET_ADDRESS_NOT_MAILABLE =
 /** The refusal of a reset link that does not work. */
 const RESET_LINK_INVALID: RuleRefusal = {
   code: "reset-link-invalid",
-  detail: "The reset link does not work: it is unknown, used or past its 20 minutes. Ask for a new one.",
+  detail: message("problem.reset-link-invalid", { minutes: RESET_LINK_MINUTES }),
   pointer: "/token",
 };
 

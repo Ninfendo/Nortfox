@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { ApiError, type Operations } from "@nortfox/client";
+import { message, type Message } from "@nortfox/i18n";
 
 export type HealthState =
   | { readonly kind: "checking" }
   | { readonly kind: "up"; readonly version: string }
-  | { readonly kind: "down"; readonly reason: string };
+  | { readonly kind: "down"; readonly reason: Message };
 
 /** Asks the server how it is. It never throws: a failure is a "down" state. */
 export async function loadHealth(
@@ -17,9 +18,9 @@ export async function loadHealth(
     return { kind: "up", version: health.version };
   } catch (error) {
     if (error instanceof ApiError) {
-      return { kind: "down", reason: `The server answered with status ${String(error.status)}.` };
+      return { kind: "down", reason: message("health.answered", { status: error.status }) };
     }
-    return { kind: "down", reason: "The server could not be reached." };
+    return { kind: "down", reason: message("health.unreachable") };
   }
 }
 

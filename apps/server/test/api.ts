@@ -15,6 +15,7 @@ import {
   StreamableHTTPClientTransport,
 } from "@modelcontextprotocol/client";
 import { Money, PERMISSIONS, REGISTRY, SCOPES, defineListOperation, defineOperation, moneyToOre, oreToMoney, type AdminLevel, type Operation, type Scope } from "@nortfox/contract";
+import { message, type Language } from "@nortfox/i18n";
 import type { Client, QueryResult, QueryResultRow } from "pg";
 import { Pool } from "pg";
 import { z } from "zod";
@@ -204,7 +205,8 @@ export function testBookVoucherHandler(controls: BookingControls = bookingContro
     if (amount <= 0n) {
       return refused({
         code: "amount-not-positive",
-        detail: "The field /amount must be more than zero.",
+        // A test handler's own rule, written with a text of the catalogue.
+        detail: message("field.more-than", { field: "/amount", exclusiveMinimum: "0.00" }),
         pointer: "/amount",
         data: { amount: oreToMoney(amount, "SEK") },
       });
@@ -280,6 +282,8 @@ export interface PrincipalOptions {
   /** The token or the client an integration acts through: by default a made-up API token. */
   readonly via?: Via;
   readonly permissions?: readonly string[];
+  /** The person's language: Swedish by default, as an identity's is. */
+  readonly language?: Language;
 }
 
 /**
@@ -295,6 +299,7 @@ export function personOf(options: Omit<PrincipalOptions, "permissions"> = {}): P
     actorKind,
     ...(actorKind === "integration" ? { via: options.via ?? { kind: "api-token", id: randomUUID() } } : {}),
     credential: { kind: "session", sessionId: randomUUID(), tokenHash: randomBytes(32), method: "password-email", identifiedAt: new Date("2090-03-15T09:00:00.000Z") },
+    language: options.language ?? "sv",
   };
 }
 
@@ -336,6 +341,7 @@ export async function principalOf(companyId: string, options: PrincipalOptions =
     kind: options.kind ?? "integration",
     ...(options.personId === undefined ? {} : { personId: options.personId }),
     ...(options.via === undefined ? {} : { via: options.via }),
+    ...(options.language === undefined ? {} : { language: options.language }),
   });
   const membership = await testMembership(companyId, person.personId);
   return { ...person, company: membership.access(options.permissions ?? ALL_PERMISSIONS) };
@@ -366,6 +372,7 @@ export async function tokenPrincipalOf(companyId: string, options: TokenOptions 
     via: { kind: "api-token", id: tokenId },
     credential: { kind: "api-token", tokenId, scopes: new Set(options.scopes ?? SCOPES) },
     company: membership.access(options.permissions ?? ALL_PERMISSIONS),
+    language: "sv",
   };
 }
 
@@ -492,6 +499,7 @@ export interface ProblemBody {
   readonly permission?: string;
   readonly pointer?: string;
   readonly data?: Record<string, unknown>;
+  readonly errorId?: string;
 }
 
 /** The problem details of an answer, after checking that it carries them. */

@@ -10,7 +10,7 @@ Amounts follow the person's **Talformat** ([theming.md](theming.md#talformat)): 
 
 | Type | Display | Rule |
 |---|---|---|
-| Amount | `1 234,50` | Two decimals, a space between thousands, decimal comma. English form `1,234.50`. The exact space character is chosen in plan slice 2d: the one that pastes as a number into a spreadsheet set to Swedish |
+| Amount | `1 234,50` | Two decimals, a space between thousands, decimal comma. English form `1,234.50`. The space is the plain space U+0020 for now: the choice waits for the owner (the paste check below). Amount cells do not wrap |
 | Negative amount | `-1 234,50` | The hyphen-minus (U+002D) before the number, never the typographic minus (U+2212). Never brackets. Never colour alone |
 | Foreign currency | `420,00 EUR` | Currency code after the amount. SEK is not written where everything is SEK |
 | Exchange rate | `11,4586` | Four decimals |
@@ -30,6 +30,32 @@ Amounts follow the person's **Talformat** ([theming.md](theming.md#talformat)): 
 - Amounts in the Swedish form: `1234,5`, `1234.5`, `1 234,50` all become `1 234,50`. In the English form: `1234.5` and `1,234.50` both become `1,234.50`, and `1234,5` gets an inline error.
 - Invalid input stays in the field as typed and gets an inline error.
 - Amount inputs read the person's Talformat only. Text that the two forms would read as two different amounts is refused with its own error, for example `1,234` in a currency with three decimals.
+
+**The paste check** (plan slice 2d) looked for the space between thousands that every checked spreadsheet reads as a number, as the plan asks. It found none: Excel set to Swedish read only the plain space U+0020, and Google Sheets set to Swedish read no grouped amount with any of the three spaces. So the choice waits for the owner, as one question, as the plan says. Until the owner answers, the build uses U+0020, held in one constant (`packages/i18n/src/amount.ts`): the only space that a checked spreadsheet read, and the one that the established screens write.
+
+The check ran on 2026-12-03 with made-up amounts only. A browser copied each amount cell as a person does, and both clipboard flavours, `text/html` and `text/plain`, were pasted into each spreadsheet. A cell passes when the spreadsheet reads a number with the right value; "text" means it kept the cell as text. Each candidate's row held seven amounts: `1 234,50`, `-1 234,50`, `1 234`, `-1 234`, `1 234 567,89`, `-1 234 567,89` and `-5,00`, each in its form. The U+2212 row held one amount per candidate, with U+2212 as its minus: `−1 234,50` with each of the three spaces, and `−1,234.50`.
+
+Excel 16.0.20625.20142 on Windows 11 set to English (US), by a paste of what Chromium 159, the build of Playwright 1.65.1, copied: set to Swedish with Excel's own number signs (a decimal comma), and set to English with the system's.
+
+| Form | Group | Minus | Excel sv, HTML paste | Excel sv, text paste | Excel en, HTML paste | Excel en, text paste |
+|---|---|---|---|---|---|---|
+| space-comma | U+0020 | U+002D | pass | pass | text | text |
+| space-comma | U+00A0 | U+002D | text (1) | pass (2) | text | text |
+| space-comma | U+202F | U+002D | text (1) | text (1) | text | text |
+| comma-point | U+002C | U+002D | text (3) | text (3) | pass | pass |
+| both forms | any | U+2212 | text | text | text | text |
+
+Google Sheets on the web, which shows no version number, by a paste with Control+V of what Chrome 157 on the same laptop copied, in a scratch sheet whose locale was set to Sweden and then to the United States, deleted after.
+
+| Form | Group | Minus | Sheets sv, HTML paste | Sheets sv, text paste | Sheets en, HTML paste | Sheets en, text paste |
+|---|---|---|---|---|---|---|
+| space-comma | U+0020 | U+002D | text (1) | text (1) | text | text |
+| space-comma | U+00A0 | U+002D | text (1) | text (1) | text | text |
+| space-comma | U+202F | U+002D | text (1) | text (1) | text | text |
+| comma-point | U+002C | U+002D | text (4) | text (4) | pass | pass |
+| both forms | any | U+2212 | text | text | text | text |
+
+(1) But `-5,00`, which has no group sign, passed. (2) Chromium writes U+00A0 as U+0020 in `text/plain`, and keeps U+00A0 in `text/html`. (3) And `1,234` and `-1,234` became the numbers 1.234 and -1.234: a wrong value with no sign of it. (4) And `1,234` and `-1,234` became the numbers 1.234 and -1.234, and `-5.00` became the time -05:00, the number -0.2083: wrong values with no sign of them. The hyphen-minus pasted as a minus wherever the rest of the amount was read; U+2212 stayed text everywhere. LibreOffice was not checked: none was at hand.
 
 ## 2. Tables and lists
 

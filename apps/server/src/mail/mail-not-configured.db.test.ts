@@ -25,7 +25,7 @@ const NOT_CONFIGURED: ProblemBody = {
   type: "about:blank",
   title: "Unprocessable Content",
   status: 422,
-  detail: "The install has no mail set up, so no invitation can be sent. Its operator sets the mail settings (deploy/README.md).",
+  detail: "Installationen har ingen e-post inställd, så ingen inbjudan kan skickas. Den som driver installationen ställer in e-posten (deploy/README.md).",
   code: "mail-not-configured",
 };
 

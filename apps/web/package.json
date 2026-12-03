@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@nortfox/client": "workspace:*",
+    "@nortfox/i18n": "workspace:*",
     "react": "catalog:",
     "react-dom": "catalog:"
   },

@@ -43,7 +43,7 @@ const CODE_FAILED = {
   type: "about:blank",
   title: "Unprocessable Content",
   status: 422,
-  detail: "The verification failed: the code is wrong, or it has ended.",
+  detail: "Verifieringen misslyckades: koden är fel, eller så har den gått ut.",
   code: "verification-failed",
   pointer: "/code",
 };
