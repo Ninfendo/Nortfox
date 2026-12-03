@@ -153,6 +153,13 @@ describe("every screen text comes from packages/i18n (issue #13; plan 2.13)", ()
         'export const x = <div role="slider" aria-valuetext="Hälften" />;',
         'export const x = <div aria-roledescription="Bild" />;',
         'export const x = <div aria-placeholder="Sök" />;',
+        // Such an attribute's name in another case: the type check lets a name with a hyphen through, and HTML reads it in lower case.
+        'export const x = <button aria-LABEL="Stäng" />;',
+        'export const x = <button ARIA-LABEL="Stäng" />;',
+        'export const x = <button Aria-label="Stäng" />;',
+        'export const x = <p aria-Description="Hjälp" />;',
+        'export const x = <input aria-Placeholder="Sök" />;',
+        'export const x = <button aria-LABEL={busy ? "Stäng" : "Öppna"} />;',
         // What a function returns: a render-function child, a function as a text attribute or render, an IIFE, a callback.
         'export const x = <Select.Value>{(value: string | null) => value ?? "Välj ett företag"}</Select.Value>;',
         'export const x = <p>{(value: string | null) => { if (value === null) { return "Välj"; } return value; }}</p>;',

@@ -219,8 +219,16 @@ const REFERENCE = "/&(?:[A-Za-z][A-Za-z0-9]*|#[0-9]+|#[xX][0-9A-Fa-f]+);/";
 /**
  * The attributes whose text a screen shows or reads aloud, and children and
  * render, which give a child by other names (render is Base UI's).
+ * TEXT_NAME is tested on the name in lower case: the type check lets a name
+ * with a hyphen through in any case, such as aria-LABEL, React writes it as
+ * it is, and HTML reads it as aria-label. TEXT_SUFFIX is tested on the name
+ * as it is written: errorText, helperLabel, dialogTitle.
  */
-const TEXT_ATTRIBUTE = /^(?:aria-label|aria-description|aria-valuetext|aria-roledescription|aria-placeholder|title|alt|placeholder|label|children|render)$|(?:Label|Text|Title)$/u;
+const TEXT_NAME = /^(?:aria-label|aria-description|aria-valuetext|aria-roledescription|aria-placeholder|title|alt|placeholder|label|children|render)$/u;
+const TEXT_SUFFIX = /(?:Label|Text|Title)$/u;
+
+/** An attribute's name that TEXT_NAME or TEXT_SUFFIX holds. */
+const isTextAttribute = (name) => TEXT_NAME.test(name.toLowerCase()) || TEXT_SUFFIX.test(name);
 
 const textMessage = 'Screen text comes from packages/i18n: write t("key"), with the key\'s text in catalogue/sv.ts and catalogue/en.ts.';
 const keyMessage = "Name the text's key in t() as a plain string, so the type check sees every key.";
@@ -392,7 +400,7 @@ function holdsText(node) {
  * A selector cannot follow a value to any depth, so this local rule does
  * (issue #13; plan 2.13). It refuses a string or a template literal with a
  * letter in the expression written as a JSX child, or as the value of an
- * attribute whose text a screen shows (TEXT_ATTRIBUTE), or as a spread
+ * attribute whose text a screen shows (isTextAttribute), or as a spread
  * child, along the fields of valueFields to any depth:
  * <p>{a ? null : b ? "Fel" : null}</p>, <p>{"Totalt: " + n}</p>,
  * <p>{"Spara" as string}</p>, <p>{(v) => v ?? "Välj"}</p>,
@@ -424,7 +432,7 @@ const screenTextRule = {
         check(node.expression);
       },
       JSXAttribute(node) {
-        if (node.name.type === "JSXIdentifier" && TEXT_ATTRIBUTE.test(node.name.name) && node.value !== null) {
+        if (node.name.type === "JSXIdentifier" && isTextAttribute(node.name.name) && node.value !== null) {
           check(node.value);
         }
       },
