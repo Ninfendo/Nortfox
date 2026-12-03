@@ -616,7 +616,13 @@ describe("the rekey command", () => {
       const lines = (path: string) => readFileSync(new URL(`../../../../../${path}`, import.meta.url), "utf8").split(/\r?\n/);
       const compose = lines("deploy/compose.yaml");
       const secret = compose.indexOf("  owner-password:");
+      const roles = lines("db/roles.sql");
+      const ownerRole = roles.slice(
+        roles.findIndex((line) => line.startsWith("-- nortfox_owner ")),
+        roles.findIndex((line) => line.startsWith("-- nortfox_app ")),
+      );
       const places = [
+        ownerRole.map((line) => line.replace(/^--\s*/, "")).join(" "),
         lines("db/README.md").find((line) => line.startsWith("| `nortfox_owner` |")),
         lines("db/README.md").find((line) => line.includes("The owner's password is for")),
         lines("deploy/README.md").find((line) => line.startsWith("| `owner-password` |")),

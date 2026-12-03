@@ -10,7 +10,8 @@
 -- from its secret files. The tests use trust authentication.
 --
 -- nortfox_owner   owns the database, the schemas, the tables and the
---                 functions. It runs the migrations, and it alone records a
+--                 functions. It runs the migrations and the rekey command
+--                 after a change of install secret, and it alone records a
 --                 void range. The server never uses it.
 -- nortfox_app     the server's role. It reads and writes rows, nothing more.
 --                 NOINHERIT: it gets no privilege through a role granted to it.

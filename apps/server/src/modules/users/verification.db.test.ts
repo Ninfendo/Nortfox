@@ -17,9 +17,8 @@
 // name and mobile number, unlinkOidc and deleteMe. A
 // session from another sign-in gives the password only. A system
 // administrator cannot change another person's login data: no operation
-// takes it, and the database lets the app change only the person's own row,
-// but for the rekey command's move of a sealed value to another key id,
-// which writes only during a change of install secret (decision 9).
+// takes it, and the database lets the app change only the person's own row.
+// The rekey command's functions are the owner's alone (migration 0015).
 // A token, an API token or an MCP token, is refused every operation that
 // changes login data with 403 session-required, and so are the other
 // operations that need a browser session (T12's seventeen): createApiToken,
@@ -590,7 +589,7 @@ describe("a change of login data", () => {
     });
   });
 
-  it("a system administrator cannot change another person's login data: no operation takes it, and the database lets no one but the person change it, outside a change of install secret", async () => {
+  it("a system administrator cannot change another person's login data: no operation takes it, and the database lets no one but the person change it, and the rekey functions are the owner's alone (migration 0015)", async () => {
     const before = await loginRows(member.person.id);
     // updateUser, the system administrator's change of a member, takes no field of the member's login data.
     for (const field of ["name", "email", "personalIdentityNumber", "mobile", "language", "twoStep", "password", "verification"]) {

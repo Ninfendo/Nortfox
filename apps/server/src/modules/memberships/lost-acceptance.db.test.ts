@@ -8,14 +8,14 @@
 // and nothing else, and a resend finds the member active. The way back is a
 // system administrator's, as for any person who lost their way in: a
 // disconnect, which sends a new invitation to the member's work e-mail, or a
-// removal and a new invitation. A new identity that accepts it takes the
-// place of the old one, while that one never confirmed its TOTP secret and is
-// an active or inactive member of no company: the old identity is deleted,
-// with its address, its password, its secret, its challenges and its reset
-// links, as a new setup link deletes the first identity's (issue 54). An
-// identity that confirmed its secret, or that is still a member of a
-// company, keeps its address: the new identity gets email-taken, and nothing
-// changes. A person who linked an existing identity loses nothing with the
+// removal and a new invitation, to the address in any letter case. A new
+// identity that accepts it takes the place of the old one, while that one
+// never confirmed its TOTP secret and is an active or inactive member of no
+// company: the old identity is deleted, with its address, its password, its
+// secret, its challenges and its reset links, as a new setup link deletes
+// the first identity's (issue 54). An identity that confirmed its secret, or
+// that is still a member of a company, keeps its address: the new identity
+// gets email-taken, and nothing changes. A person who linked an existing identity loses nothing with the
 // answer: a retry gets invitation-link-invalid, and the membership is
 // active. The races run through the API against real PostgreSQL, in parallel
 // sessions of the app's pool: the old identity's TOTP step and its password
@@ -269,6 +269,24 @@ describe("a lost answer of acceptInvitation", () => {
       expect(await membershipOf(member)).toEqual({ status: "removed", user_id: old.id });
       server.clock.advance(MINUTE);
       await signIn(server, { id: accepted.user.id, email, password: NEW_PASSWORD, totpSecret: secretOf(accepted) });
+    });
+
+    it("finds the old identity in any letter case: a new invitation to the address in capitals lets a new identity take its place", async () => {
+      const email = "ylva.case@example.com";
+      const capitals = "Ylva.Case@example.com";
+      const { member, old } = await lostAcceptance(email, "Ylva Case");
+      expect((await calls.removeUser(server, company.session, member)).status).toBe(204);
+      // inviteUser keeps the letter case as typed, so the new link's address differs from the old identity's.
+      const { id: invited, token } = await invite(server, company.session, capitals, "Ylva Case");
+      const accepted = await jsonOf<Acceptance>(await asNew(token, "Ylva Case", NEW_PASSWORD));
+      expect(accepted.user).toEqual({ id: accepted.user.id, name: "Ylva Case", email: capitals, language: "sv" });
+      expect(accepted.membership).toMatchObject({ id: invited, userId: accepted.user.id, status: "active" });
+      expect(await identityOf(old.id)).toEqual({ status: "deleted", email: null });
+      expect(await loginRowsOf(old.id)).toEqual(NO_LOGIN_ROWS);
+      expect(await holdersOf(email)).toEqual([]);
+      expect(await holdersOf(capitals)).toEqual([accepted.user.id]);
+      server.clock.advance(MINUTE);
+      await signIn(server, { id: accepted.user.id, email: capitals, password: NEW_PASSWORD, totpSecret: secretOf(accepted) });
     });
 
     it("keeps an identity that confirmed its TOTP secret: the new identity gets email-taken, nothing changes, and the person links it", async () => {
