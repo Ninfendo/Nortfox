@@ -2,15 +2,30 @@
 
 // The fourth guard of the registry: the server serves /v1 from the registry
 // only, and beside it the routes that the guard pins: the OAuth endpoints of
-// the MCP login (plan 2.12). The guard reads the finished app's routes, so a
+// the MCP login (plan 2.12). The compatible API serves /3 through one
+// catch-all, which routes each established path to a registry operation
+// with a scope, and /oauth-v1 holds only the endpoints that the guard pins
+// (slice 2e, plan 2.3). The guard reads the finished app's routes, so a
 // route added anywhere after createApp is found. startServer runs it before
 // it listens (start.test.ts), and so do the test app builders.
 
-import { REGISTRY } from "@nortfox/contract";
+import { REGISTRY, getCompany, listRecentCompanies } from "@nortfox/contract";
 import { describe, expect, it } from "vitest";
 import { buildTestApp, untouchedDatabase, testResolver } from "../../test/api.ts";
+import { COMPATIBLE_TEST_REGISTRY, TEST_NUMBERED_ROUTE, compatibleTestApp } from "../../test/compatible.ts";
 import { SHAPES_REGISTRY } from "../../test/shapes.ts";
-import { PINNED_V1_ROUTES, assertV1Routes, v1RouteProblems, type Route } from "./route-guard.ts";
+import { compatibleRoute, type CompatibleRoute } from "../modules/compatible-api/route.ts";
+import { COMPATIBLE_ROUTES } from "../modules/compatible-api/routes.ts";
+import {
+  PINNED_COMPATIBLE_ROUTES,
+  PINNED_V1_ROUTES,
+  assertCompatibleRoutes,
+  assertV1Routes,
+  compatibleRouteProblems,
+  compatibleTableProblems,
+  v1RouteProblems,
+  type Route,
+} from "./route-guard.ts";
 
 const SERVED: Route[] = [
   { method: "GET", path: "/v1/health" },
@@ -179,6 +194,137 @@ describe("assertV1Routes", () => {
       assertV1Routes(built);
     }).toThrow(
       "The app serves routes under /v1 that are not in the registry:\n" + "- GET /v1/oauth/introspect is a route under /v1 that no operation of the registry declares.",
+    );
+  });
+});
+
+
+describe("compatibleRouteProblems (plan 2.3)", () => {
+  it("pins only the catch-all of /3: no endpoint of /oauth-v1 is served yet", () => {
+    expect(PINNED_COMPATIBLE_ROUTES).toEqual([
+      { method: "ALL", path: "/3" },
+      { method: "ALL", path: "/3/*" },
+    ]);
+  });
+
+  it("accepts the catch-all, each with its chain, and the routes of the rest of the app", () => {
+    expect(compatibleRouteProblems([...PINNED_COMPATIBLE_ROUTES, ...PINNED_COMPATIBLE_ROUTES, ...SERVED])).toEqual([]);
+  });
+
+  it.each([
+    ["GET", "/3/companyinformation"],
+    ["GET", "/3"],
+    ["ALL", "/3/companyinformation/*"],
+    ["GET", "/3/:resource"],
+    ["POST", "/3/*"],
+  ])("names %s %s, a route under /3 beside the catch-all", (method, path) => {
+    expect(compatibleRouteProblems([...PINNED_COMPATIBLE_ROUTES, { method, path }])).toEqual([`${method} ${path} is a route under /3 that is not the compatible API's catch-all.`]);
+  });
+
+  it.each([
+    ["GET", "/oauth-v1/auth"],
+    ["POST", "/oauth-v1/token"],
+    ["POST", "/oauth-v1/revoke"],
+    ["ALL", "/oauth-v1/*"],
+    ["GET", "/oauth-v1"],
+  ])("names %s %s, a route under /oauth-v1 that the guard does not pin", (method, path) => {
+    expect(compatibleRouteProblems([{ method, path }])).toEqual([`${method} ${path} is a route under /oauth-v1 that the compatible API does not pin.`]);
+  });
+
+  it.each([
+    ["GET", "/3x"],
+    ["GET", "/30/companyinformation"],
+    ["GET", "/oauth-v1x/token"],
+    ["GET", "/OAUTH-V1/token"],
+    ["GET", "/v1/company"],
+    ["GET", "/openapi.json"],
+  ])("lets %s %s through: it serves no path under /3 or /oauth-v1", (method, path) => {
+    expect(compatibleRouteProblems([{ method, path }])).toEqual([]);
+  });
+
+  it("serves the catch-all in the app as createApp builds it", () => {
+    const { hono } = buildTestApp({ database: untouchedDatabase(), resolve: testResolver({}) });
+    const served = hono.routes.map((route) => `${route.method} ${route.path}`);
+    for (const route of PINNED_COMPATIBLE_ROUTES) {
+      expect(served).toContain(`${route.method} ${route.path}`);
+    }
+  });
+});
+
+describe("compatibleTableProblems (plan 2.3)", () => {
+  /** A row of the company read, with another path. */
+  function companyRow(path: string): CompatibleRoute {
+    return compatibleRoute({ method: "GET", path, operation: getCompany, input: () => ({ query: {}, body: undefined }), output: (company) => company });
+  }
+
+  it("accepts the shipped table, and the test-only route beside it in the tests' registry", () => {
+    expect(compatibleTableProblems(COMPATIBLE_ROUTES, REGISTRY)).toEqual([]);
+    expect(compatibleTableProblems([...COMPATIBLE_ROUTES, TEST_NUMBERED_ROUTE], COMPATIBLE_TEST_REGISTRY)).toEqual([]);
+  });
+
+  it("ships the company read alone, an operation of the registry with a scope, and no test-only row", () => {
+    expect(COMPATIBLE_ROUTES.map((row) => [row.method, row.path, row.operation.operationId])).toEqual([["GET", "/3/companyinformation", "getCompany"]]);
+    for (const row of COMPATIBLE_ROUTES) {
+      expect(REGISTRY).toContain(row.operation);
+    }
+  });
+
+  it("names a row whose operation is not in the registry", () => {
+    expect(compatibleTableProblems([TEST_NUMBERED_ROUTE], REGISTRY)).toEqual([
+      "The compatible route GET /3/testthings/{number} calls testReadNumbered, which is not in the registry.",
+    ]);
+  });
+
+  it("names a row whose operation names no scope, which a token can never call", () => {
+    const row = compatibleRoute({ method: "GET", path: "/3/recent", operation: listRecentCompanies, input: () => ({ query: {}, body: undefined }), output: (recent) => recent });
+    expect(compatibleTableProblems([row], REGISTRY)).toEqual(["The compatible route GET /3/recent calls listRecentCompanies, which names no scope."]);
+  });
+
+  it("names a row with a path id and no answer for an id that names nothing", () => {
+    const { method, path, operation, input, output } = TEST_NUMBERED_ROUTE;
+    const row: CompatibleRoute = { method, path, operation, input, output };
+    expect(compatibleTableProblems([row], COMPATIBLE_TEST_REGISTRY)).toEqual([
+      "The compatible route GET /3/testthings/{number} has a path id and no answer for an id that names nothing.",
+    ]);
+  });
+
+  it.each(["/v1/company", "3/companyinformation", "/3", "/3/", "/3x/companyinformation", "/3/company/", "/3//company"])("names a row whose path %s is not one under /3/ with a name in each segment", (path) => {
+    expect(compatibleTableProblems([companyRow(path)], REGISTRY)).toEqual([`The compatible route GET ${path} is not a path under /3/ with a name or a {name} in each segment.`]);
+  });
+
+  it("names a second row of one method and path", () => {
+    expect(compatibleTableProblems([companyRow("/3/companyinformation"), companyRow("/3/companyinformation")], REGISTRY)).toEqual([
+      "The compatible route GET /3/companyinformation comes twice.",
+    ]);
+  });
+
+  it("stops createApp, which names each problem", () => {
+    const row = compatibleRoute({ method: "GET", path: "/3/recent", operation: listRecentCompanies, input: () => ({ query: {}, body: undefined }), output: (recent) => recent });
+    expect(() => buildTestApp({ database: untouchedDatabase(), resolve: testResolver({}), compatibleRoutes: [row, TEST_NUMBERED_ROUTE] })).toThrow(
+      "The compatible routes have problems:\n" +
+        "- The compatible route GET /3/recent calls listRecentCompanies, which names no scope.\n" +
+        "- The compatible route GET /3/testthings/{number} calls testReadNumbered, which is not in the registry.",
+    );
+  });
+});
+
+describe("assertCompatibleRoutes", () => {
+  it("passes the app as createApp builds it, with a test-only route of its registry", () => {
+    expect(() => {
+      assertCompatibleRoutes(compatibleTestApp({ resolve: testResolver({}) }));
+    }).not.toThrow();
+  });
+
+  it("throws on an app with a route under /3 or /oauth-v1 added after createApp, and names each", () => {
+    const built = buildTestApp({ database: untouchedDatabase(), resolve: testResolver({}) });
+    built.hono.get("/3/stray", (c) => c.text("stray"));
+    built.hono.post("/oauth-v1/token", (c) => c.text("stray"));
+    expect(() => {
+      assertCompatibleRoutes(built);
+    }).toThrow(
+      "The app serves routes under /3 or /oauth-v1 that are not the compatible API's:\n" +
+        "- GET /3/stray is a route under /3 that is not the compatible API's catch-all.\n" +
+        "- POST /oauth-v1/token is a route under /oauth-v1 that the compatible API does not pin.",
     );
   });
 });

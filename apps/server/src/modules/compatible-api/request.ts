@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The steps of a compatible request (issue #14, A request through the
+// compatible API; plan 2.3, D42), in this order. Each step passes, or gives
+// the first problem, so a request with two problems gets only the first:
+//
+// 1. The route: the request's method, and its path as it came, in its exact
+//    letter case and with its escapes, after one trailing slash is dropped,
+//    against the route table. No row of that method and path gets the bare
+//    400 with 2000764, which names the method and the path as sent, without
+//    its leading slash and its query. HEAD, OPTIONS and PATCH have no row:
+//    Hono sends a HEAD through the routes of GET, and drops the answer's
+//    body. A path id that is not an integer gets the bare 400 with 2004968.
+// 2. The token, from Authorization: Bearer alone (plan D57): a request
+//    without one gets 403 with 2000311; one whose bearer token names no
+//    actor gets the 401. The session cookie is never read.
+// 3. The scope and the permission: the runner's authorize, mapped
+//    (errors/map.ts).
+// 4. The Accept and the Content-Type (wire/format.ts).
+// 5. A path id past PostgreSQL's integer gets the route's answer for an id
+//    that names nothing, and never reaches the operation (plan D52).
+// 6. The runner, with the route's input, no idempotency key ("none": a
+//    compatible write runs on every call), and the channel compatible. Its
+//    refusal is mapped; its output goes through the route's mapper and the
+//    writer (wire/json.ts).
+//
+// Part 2 of slice 2e adds the query's names and values, the year and the
+// body after step 4. The surface answers each path under /3 itself and
+// catches its own errors, since the app's 404 and 500 are /v1's problem
+// details: an error is reported with a new error id and answered 500 with
+// 1000003.
+
+import type { Context } from "hono";
+import { authorize, runOperation, type Handler } from "../../api/operation.ts";
+import type { V1Deps, V1Env } from "../../api/v1.ts";
+import { carriesBearer } from "../../auth/origin.ts";
+import { CATALOGUE, UNAUTHORIZED, compatibleError, type CatalogueEntry } from "./errors/catalogue.ts";
+import { refusalAnswer, serverFault } from "./errors/map.ts";
+import type { CompatibleRoute } from "./route.ts";
+import { formatProblem } from "./wire/format.ts";
+import { wireResponse, type CompatibleAnswer } from "./wire/json.ts";
+
+/** A segment of a route's path: a name, or a path id. */
+export type Segment = { readonly id: false; readonly text: string } | { readonly id: true; readonly name: string };
+
+/** A row of the table as the surface serves it: the route, its operation's handler, its path's segments, and its answer for an id that names nothing. */
+export interface ServedRoute {
+  readonly route: CompatibleRoute;
+  readonly handler: Handler;
+  readonly segments: readonly Segment[];
+  /** A route with no path id never gives it. */
+  readonly unknownId: CatalogueEntry;
+}
+
+/** How a request's method and path match the table. */
+type Match =
+  | { readonly kind: "none" }
+  | { readonly kind: "not-integer" }
+  /** The row, and each path id by its name, or undefined when one is past PostgreSQL's integer. */
+  | { readonly kind: "route"; readonly served: ServedRoute; readonly ids: Readonly<Record<string, number>> | undefined };
+
+/** An integer, as a path id must be one. */
+const INTEGER = /^-?[0-9]+$/;
+
+/** PostgreSQL's integer. */
+const INTEGER_MIN = -(2n ** 31n);
+const INTEGER_MAX = 2n ** 31n - 1n;
+
+/** The first row of `method` whose path matches `path`, after one trailing slash is dropped, with its path ids read. */
+function match(table: readonly ServedRoute[], method: string, path: string): Match {
+  const parts = (path.endsWith("/") ? path.slice(0, -1) : path).split("/");
+  const served = table.find(
+    (row) =>
+      row.route.method === method &&
+      row.segments.length === parts.length &&
+      row.segments.every((segment, index) => (segment.id ? parts[index] !== "" : segment.text === parts[index])),
+  );
+  if (served === undefined) {
+    return { kind: "none" };
+  }
+  const ids: Record<string, number> = {};
+  let inRange = true;
+  for (const [index, segment] of served.segments.entries()) {
+    if (!segment.id) {
+      continue;
+    }
+    const text = String(parts[index]);
+    if (!INTEGER.test(text)) {
+      return { kind: "not-integer" };
+    }
+    const value = BigInt(text);
+    if (value < INTEGER_MIN || value > INTEGER_MAX) {
+      inRange = false;
+    }
+    ids[segment.name] = Number(value);
+  }
+  return { kind: "route", served, ids: inRange ? ids : undefined };
+}
+
+/** The answer to a request, by the steps above. It throws on an error that the server did not expect. */
+async function answer(request: Request, table: readonly ServedRoute[], deps: V1Deps): Promise<CompatibleAnswer> {
+  const { pathname } = new URL(request.url);
+  const found = match(table, request.method, pathname);
+  if (found.kind === "none") {
+    return compatibleError(CATALOGUE.noSuchRoute, { method: request.method, path: pathname.slice(1) });
+  }
+  if (found.kind === "not-integer") {
+    return compatibleError(CATALOGUE.idNotInteger);
+  }
+  if (!carriesBearer(request.headers)) {
+    return compatibleError(CATALOGUE.noToken);
+  }
+  const principal = await deps.resolve(request, "compatible");
+  if (principal === undefined) {
+    return compatibleError(UNAUTHORIZED);
+  }
+  const { route, handler, unknownId } = found.served;
+  const denied = authorize(route.operation, principal);
+  if (denied !== undefined) {
+    return refusalAnswer(denied, route, deps.report);
+  }
+  const format = formatProblem(request);
+  if (format !== undefined) {
+    return compatibleError(format);
+  }
+  if (found.ids === undefined) {
+    return compatibleError(unknownId);
+  }
+  const batch = deps.afterAnswer.batch();
+  try {
+    const outcome = await runOperation(
+      handler,
+      { context: { ...principal, channel: "compatible" }, input: route.input({ ids: found.ids }), idempotency: "none", later: batch.later },
+      deps,
+    );
+    return outcome.ok ? { status: outcome.status, body: route.output(outcome.output) } : refusalAnswer(outcome.refusal, route, deps.report);
+  } finally {
+    batch.release();
+  }
+}
+
+/** The handler of every path under /3: the steps above, and 500 with 1000003 for an error that the server did not expect. */
+export function serveCompatible(table: readonly ServedRoute[], deps: V1Deps): (c: Context<V1Env>) => Promise<Response> {
+  return async (c) => {
+    try {
+      return wireResponse(await answer(c.req.raw, table, deps));
+    } catch (error) {
+      return wireResponse(serverFault(deps.report, error));
+    }
+  };
+}

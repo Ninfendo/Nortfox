@@ -14,6 +14,9 @@
 //   bearer token that is an MCP client's access token, which names its
 //   consent's person, an integration through the client, in the consent's
 //   company (auth/mcp-token.ts). Any other value names no actor there.
+// - On the compatible API, /3, never the cookie either: only a bearer token
+//   that is a compatible access token (auth/compatible-token.ts). Any other
+//   value names no actor there, an API token's and an MCP token's too.
 //
 // The session is looked up on every request, by its token's hash, in one
 // lookup transaction before the request's own (Database.lookup). An ended
@@ -60,6 +63,7 @@ import type { ContextResolver, Principal, SecondStep, SessionCredential, SignInM
 import { commit, type Database, type LookupQueryable, type Queryable } from "../db/database.ts";
 import { apiTokenPrincipal, bearerToken, lookedUpLanguage } from "./api-token.ts";
 import { resolveActive, type CompanyAccess } from "../modules/memberships/resolve.ts";
+import { compatibleTokenPrincipal } from "./compatible-token.ts";
 import { SESSION_COOKIE, readCookie } from "./cookies.ts";
 import { mcpTokenPrincipal } from "./mcp-token.ts";
 import { carriesBearer } from "./origin.ts";
@@ -300,19 +304,27 @@ function sessionResolver(options: SessionResolverOptions): (request: Request) =>
 /**
  * The server's resolver: on /v1, an API token for a request with a bearer
  * token, whose cookie it never reads, and the browser's session for any
- * other; on /mcp, an MCP client's access token, and nothing else.
+ * other; on /mcp, an MCP client's access token, and nothing else; on /3, a
+ * compatible access token, and nothing else.
  */
 export function credentialResolver(options: SessionResolverOptions): ContextResolver {
   const sessions = sessionResolver(options);
   return (request, surface) => {
     if (!carriesBearer(request.headers)) {
-      // /mcp never reads the cookie: a request there without a bearer token names no actor.
+      // /mcp and /3 never read the cookie: a request there without a bearer token names no actor.
       return surface === "rest" ? sessions(request) : Promise.resolve(undefined);
     }
     const token = bearerToken(request.headers);
     if (token === undefined) {
       return Promise.resolve(undefined);
     }
-    return surface === "rest" ? apiTokenPrincipal(options.database, token, options.now()) : mcpTokenPrincipal(options.database, token, options.now());
+    switch (surface) {
+      case "rest":
+        return apiTokenPrincipal(options.database, token, options.now());
+      case "mcp":
+        return mcpTokenPrincipal(options.database, token, options.now());
+      case "compatible":
+        return compatibleTokenPrincipal();
+    }
   };
 }
