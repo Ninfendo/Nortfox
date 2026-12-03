@@ -611,14 +611,44 @@ describe("the rekey command", () => {
       }
     });
 
+    // An operator who reads what the owner role and its password are for learns there that a change of install secret needs them.
+    it("names the rekey command wherever a text lists what the owner role and its password are for", () => {
+      const lines = (path: string) => readFileSync(new URL(`../../../../../${path}`, import.meta.url), "utf8").split(/\r?\n/);
+      const compose = lines("deploy/compose.yaml");
+      const secret = compose.indexOf("  owner-password:");
+      const places = [
+        lines("db/README.md").find((line) => line.startsWith("| `nortfox_owner` |")),
+        lines("db/README.md").find((line) => line.includes("The owner's password is for")),
+        lines("deploy/README.md").find((line) => line.startsWith("| `owner-password` |")),
+        compose.slice(secret - 2, secret).join(" "),
+        lines("docs/decisions/0009-company-isolation-and-database-roles.md").find((line) => line.startsWith("  - **owner**")),
+      ];
+      for (const place of places) {
+        expect(place).toMatch(/the migrat(e step|ions)/);
+        expect(place).toContain("the rekey command");
+      }
+    });
+
+    // An install of its own, whose first start stored key id 9 alone: the key check of key id 10 would store that key id's check
+    // value, and the app may still call access.install_key. So a run that reached the key check before its role check would write.
     it("runs as the owner alone: as the app it stops before it reads or writes anything, and names the role it needs", async () => {
-      const { pool, superuser, clock } = install;
-      const kept = await keyedRows(superuser);
-      expect(await failureOf(run(pool.database, ROTATED, clock))).toBe(
-        "The rekey command runs as nortfox_owner, the role that the migrate step connects as, not as nortfox_app. " +
-          "Give it the migrate step's NORTFOX_DATABASE_URL and NORTFOX_DATABASE_PASSWORD_FILE (deploy/README.md).",
-      );
-      expect(await keyedRows(superuser)).toBe(kept);
+      const db = await freshDatabase();
+      const pool = appPool(db, 1);
+      try {
+        await checkInstallKey(pool.database, TEST_INSTALL_KEY);
+        const superuser = await db.admin();
+        const kept = await keyedRows(superuser);
+        expect(await installKeys(superuser)).toEqual([[9, false]]);
+        expect(await failureOf(run(pool.database, ROTATED, install.clock))).toBe(
+          "The rekey command runs as nortfox_owner, the role that the migrate step connects as, not as nortfox_app. " +
+            "Give it the migrate step's NORTFOX_DATABASE_URL and NORTFOX_DATABASE_PASSWORD_FILE (deploy/README.md).",
+        );
+        expect(await installKeys(superuser)).toEqual([[9, false]]);
+        expect(await keyedRows(superuser)).toBe(kept);
+      } finally {
+        await pool.pool.end();
+        await db.close();
+      }
     });
 
     it("leaves the app no write of access.install_keys", async () => {

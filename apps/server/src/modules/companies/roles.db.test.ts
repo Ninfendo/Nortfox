@@ -154,8 +154,9 @@ const READER_PRIVILEGES: Readonly<Record<string, readonly string[]>> = {
 };
 
 /**
- * The functions each role may call. The rest run only inside the database's
- * own triggers and policies, as the owner.
+ * The functions each role may call. The rest run as the owner: inside the
+ * database's own triggers and policies, or called by the rekey command, which
+ * connects as the owner (migration 0015).
  */
 const CALLABLE_FUNCTIONS: Readonly<Record<string, readonly string[]>> = {
   nortfox_app: [

@@ -20,7 +20,7 @@ Make the folder `deploy/secrets` with five files. Git ignores the folder.
 | File | What it holds |
 | --- | --- |
 | `postgres-password` | The password of the superuser `postgres`. Only the first start and the operator use it. |
-| `owner-password` | The password of `nortfox_owner`: the migrations, and later the restore tool. |
+| `owner-password` | The password of `nortfox_owner`: the migrations, the rekey command after a change of install secret, and later the restore tool. |
 | `app-password` | The password of `nortfox_app`: the server. |
 | `install-key` | The server's install secret: its key id and the secret (The install secret, below). |
 | `repo2.conf` | The off-site repository's options, in pgBackRest's own form (below). |

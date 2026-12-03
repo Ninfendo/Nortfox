@@ -12,7 +12,7 @@ One NortFox install holds many companies, for example all the clients of an acco
 - For the app role, the company for the transaction is a setting. The server sets the company and the actor with `SET LOCAL` at the start of each transaction, so a pooled connection never carries them over.
 - Tables that do not belong to one company, such as the login identities, are install-wide tables in the schema `access`. Each has one of four classes, which sets its policies: a person's own rows, by the person the transaction acts as; rows of one company, by the transaction's company; rows any request may read; or secret rows, which the app reaches only through lookup functions ([db/README.md](../../db/README.md#the-schema-access)).
 - The database roles:
-  - **owner** owns the schema and runs the migrations. The server never uses it. Only the owner role records a void range in a voucher series ([decision 2](0002-ledger-law-in-postgresql.md)).
+  - **owner** owns the schema and runs the migrations, and the rekey command after a change of install secret. The server never uses it. Only the owner role records a void range in a voucher series ([decision 2](0002-ledger-law-in-postgresql.md)).
   - **app** is the server's role. It reads and writes rows, nothing more. It cannot change the schema, disable a trigger or bypass row level security.
   - **reader** roles can only read. Each reader role is bound to one company in a table that only the owner role writes, and its policies compare `company_id` with that table for `current_user`. A reader's policies never trust a setting, because any role can change a setting.
 - Outside tools use the API, with a token bound to one company. A reader role is only for a tool that must read the database directly.

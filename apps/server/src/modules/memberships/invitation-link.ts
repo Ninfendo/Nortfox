@@ -27,7 +27,12 @@
 //   gets one answer, 422 invitation-link-invalid, and a refusal changes
 //   nothing. An address that another identity has (email-taken) is the
 //   identities' unique key, the only check of a new identity's address,
-//   since the app reads no other identity. A person's second live
+//   since the app reads no other identity. The database first frees the
+//   address of an identity that never confirmed its TOTP secret and is a
+//   member of no company, as one whose acceptance answer was lost: it
+//   deletes that identity, so the new one takes its place (issue 115;
+//   migration 0015). A system administrator gets it there with a disconnect,
+//   or a removal and a new invitation. A person's second live
 //   membership in the company (already-member), which only a race can get
 //   past the server's check, is the memberships' unique key. The runner
 //   answers both as rules.
@@ -35,7 +40,9 @@
 // The answer gives the person and the membership, and for a new identity
 // its TOTP secret, which no answer gives again. It sets no session: a new
 // identity signs in next, with the password and the secret's first code,
-// which makes it active, as after completeSetup.
+// which makes it active, as after completeSetup. When that answer is lost,
+// the way back is the new identity in the old one's place, above
+// (docs/api.md, The invitations).
 
 import { randomUUID } from "node:crypto";
 import { acceptInvitation, getInvitation, type User } from "@nortfox/contract";

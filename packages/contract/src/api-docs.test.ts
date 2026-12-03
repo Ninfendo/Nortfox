@@ -310,3 +310,29 @@ describe("docs/api.md's MCP client and createCompany", () => {
     expect(calls).toContain("`createCompany` makes the person a new company, while the token stays in its own.");
   });
 });
+
+// A new identity whose acceptInvitation answer is lost has a way back, which
+// apps/server/src/modules/memberships/lost-acceptance.db.test.ts walks
+// (issue 115): a system administrator's disconnect, or a removal and a new
+// invitation, after which a new identity takes the place of the one that
+// never confirmed its TOTP secret. docs/api.md says it beside
+// acceptInvitation.
+describe("docs/api.md's lost answer of acceptInvitation", () => {
+  it("says the way back beside acceptInvitation, and which identities keep their address", () => {
+    const invitations = section("## The invitations");
+    const accept = invitations.findIndex((line) => line.startsWith("- `acceptInvitation` accepts the invitation once."));
+    const lost = invitations.findIndex((line) => line.startsWith("- **A lost answer.**"));
+    expect(accept).toBeGreaterThanOrEqual(0);
+    expect(lost).toBeGreaterThan(accept);
+    const text = invitations[lost] ?? "";
+    for (const part of [
+      "`disconnectUserIdentity`, which sends a new invitation",
+      "`removeUser` and a new `inviteUser`",
+      "has never confirmed a TOTP secret and is an active or inactive member of no company",
+      "keeps its address: the new identity gets 422 `email-taken`",
+      "a retry gets 422 `invitation-link-invalid`, and `selectCompany` chooses the company",
+    ]) {
+      expect(text).toContain(part);
+    }
+  });
+});
