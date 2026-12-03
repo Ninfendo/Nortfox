@@ -2,11 +2,13 @@
 
 // The OIDC sign-in (issue 12, The login identity 2; plan 2.17; I6, I19 to
 // I21), through the install's OIDC providers (oidc.ts). Both operations are
-// a browser's top-level navigations, so neither answers a refusal with
-// problem details, which the browser would show as they are (issue 117):
-// each refusal answers 303 to a page of the web app that shows it, with the
-// refusal's code alone in the parameter error (OIDC_LOGIN_REFUSALS). The
-// page is the consent page of the MCP client's authorization request,
+// a browser's top-level navigations, so neither answers a refusal by a rule
+// with problem details, which the browser would show as they are (issue
+// 117): each such refusal answers 303 to a page of the web app that shows
+// it, with the refusal's code alone in the parameter error
+// (OIDC_LOGIN_REFUSALS). A field problem of the address, 403, 429, 500 and
+// 503 come from no rule, so they stay problem details. The page is the
+// consent page of the MCP client's authorization request,
 // <origin>/oauth/authorize?request=<nfq_ id>&error=<code>, when the login
 // request that completeOidcLogin used kept such a request, and it still
 // lives and is bound to the browser's login cookie; and the login page,

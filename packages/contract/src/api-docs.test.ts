@@ -280,6 +280,25 @@ describe("docs/api.md's refused OIDC sign-in", () => {
       expect(description, operationId).toContain("/login?error=");
     }
   });
+
+  // A field problem of the address, 403 origin-not-allowed, 429, 500 and 503 come before any rule or from none, so they stay problem details.
+  it("sends only a refusal by a rule to a page, and says that every other refusal stays problem details", () => {
+    const lines = section("### OIDC");
+    const refused = lines.find((each) => each.startsWith("**A refused sign-in.**")) ?? "";
+    expect(refused).toContain("a refusal by a rule of either is no problem details");
+    expect(refused).not.toMatch(/every refusal of|a refusal of either/);
+    const others = lines.find((each) => each.startsWith("Only a refusal by a rule goes to a page.")) ?? "";
+    expect(others, "docs/api.md's OIDC does not say which refusals stay problem details.").toContain("400 problem details");
+    expect(names(others)).toEqual(expect.arrayContaining(["state", "origin-not-allowed", "too-many-requests"]));
+    for (const operationId of ["startOidcLogin", "completeOidcLogin"]) {
+      const description = REGISTRY.find((operation) => operation.operationId === operationId)?.description ?? "";
+      expect(description, operationId).toContain("by a rule");
+      expect(description, operationId).not.toMatch(/(^|\. )A refusal sends/);
+      for (const status of ["400 problem details", "403 origin-not-allowed", "429 too-many-requests", "500 and 503"]) {
+        expect(description, operationId).toContain(status);
+      }
+    }
+  });
 });
 
 // BankID gives the hint code of a failed order once, in the collect that

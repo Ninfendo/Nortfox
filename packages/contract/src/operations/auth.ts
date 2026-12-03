@@ -352,12 +352,12 @@ const OIDC_PROVIDER_PATH = z.strictObject({ provider: oidcProvider() });
 
 /**
  * The codes of a refused OIDC sign-in (issue 117). startOidcLogin and
- * completeOidcLogin are a browser's top-level navigations, so a refusal is no
- * problem details: the browser goes with 303 to a page of the web app that
- * shows it, with the code alone in the parameter error. The consent page of
- * the MCP client's authorization request, while the login request keeps one
- * that lives and is bound to the browser's login cookie; the login page
- * otherwise. The established system has no OIDC sign-in, so this is
+ * completeOidcLogin are a browser's top-level navigations, so a refusal by a
+ * rule is no problem details: the browser goes with 303 to a page of the web
+ * app that shows it, with the code alone in the parameter error. The consent
+ * page of the MCP client's authorization request, while the login request
+ * keeps one that lives and is bound to the browser's login cookie; the login
+ * page otherwise. The established system has no OIDC sign-in, so this is
  * NortFox's own.
  */
 export const OIDC_LOGIN_REFUSALS = ["oidc-not-configured", "sign-in-failed", "oidc-account-not-linked"] as const;
@@ -376,7 +376,8 @@ export const startOidcLogin = defineOperation({
     "The request is bound to the browser's login cookie, which the answer sets for 10 minutes, and the provider brings the browser back to completeOidcLogin within them. " +
     "At an MCP client's authorization step the page passes the id of its request: while that request lives and this browser started it, the sign-in keeps its login cookie, names the client, and goes back to its consent page. " +
     "A provider that the install does not set up sends the browser with 303 to the login page, <origin>/login?error=oidc-not-configured, sets no cookie and keeps no request. " +
-    "A query parameter that the operation does not declare gets 400, as on every other operation. A HEAD request gets 405: the operation writes.",
+    "Only a refusal by a rule goes to the login page. A field problem, such as a query parameter that the operation does not declare, gets 400 problem details, as on every other operation, " +
+    "and so do 403 origin-not-allowed, 429 too-many-requests, 500 and 503. A HEAD request gets 405: the operation writes.",
   params: OIDC_PROVIDER_PATH,
   query: z.strictObject({ authorizationRequestId: AUTHORIZATION_REQUEST_ID }),
   output: Redirect,
@@ -398,11 +399,13 @@ export const completeOidcLogin = defineOperation({
     "Where the OIDC provider brings the browser back: it checks the login cookie and the state, uses the request once, exchanges the code, and checks the ID token. " +
     "The account's identity, found only by the provider and the account's subject, never by an e-mail address, gets the session cookie with no second step, and the browser goes to the install's start page with 303, " +
     "or back to the MCP client's consent page while the request whose id the start took lives. " +
-    "A refusal sends the browser with 303 to a page that shows it, with the refusal's code alone in error: the consent page, <origin>/oauth/authorize?request=<id>&error=<code>, while the request whose id the start took lives; " +
+    "A refusal by a rule sends the browser with 303 to a page that shows it, with the refusal's code alone in error: the consent page, <origin>/oauth/authorize?request=<id>&error=<code>, while the request whose id the start took lives; " +
     "the login page, <origin>/login?error=<code>, otherwise. An account that no NortFox ID has linked gets oidc-account-not-linked. " +
     "No login cookie, a state that is unknown, used, past its 10 minutes, of another provider or of another browser, an error of the provider in place of a code, a code that the provider refuses and an ID token that fails a check get sign-in-failed. " +
     "A provider that the install does not set up gets oidc-not-configured, on the login page. The answer of a refusal sets no cookie. " +
-    "The query's other parameters, which a provider may add, are ignored. A HEAD request gets 405: the operation writes.",
+    "The query's other parameters, which a provider may add, are ignored. " +
+    "A field problem of the query, such as no state, a state of another form or a parameter given twice, gets 400 problem details, since no rule refused it, " +
+    "and so do 403 origin-not-allowed, 429 too-many-requests, 500 and 503. A HEAD request gets 405: the operation writes.",
   params: OIDC_PROVIDER_PATH,
   query: z.strictObject({
     code: z.string().min(1).max(4096).optional().meta({ description: "The provider's authorization code, when the person signed in there." }),

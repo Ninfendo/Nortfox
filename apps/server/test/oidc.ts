@@ -114,6 +114,19 @@ export async function expectRefusedTo(answer: Response, code: string, request?: 
   expect(seen).toEqual({ status: 303, location: page, contentType: "application/json", cookies: null, cache: "no-store", body: { location: page } });
 }
 
+/**
+ * Checks that an OIDC sign-in succeeded: 303 to `location`, the start page
+ * unless given, in Location and as JSON, with a session cookie. A refusal
+ * answers 303 too, to a page that shows it, so the status alone proves
+ * nothing. The session.
+ */
+export async function expectSignedIn(answer: Response, location = `${TEST_ORIGIN}/`): Promise<string> {
+  const session = setCookiesOf(answer)["__Host-nortfox-session"]?.value;
+  const seen = { status: answer.status, location: answer.headers.get("location"), body: await answer.json(), session };
+  expect(seen).toEqual({ status: 303, location, body: { location }, session: expect.stringMatching(/^nfs_/) as unknown });
+  return String(session);
+}
+
 /** The session of a whole OIDC sign-in of a linked account, after checking that it gave one. */
 export async function oidcSession(server: SignInApp, idp: TestIdentityProvider, provider: IdpProvider, account: string): Promise<string> {
   const { answer } = await oidcSignIn(server, idp, provider, account);

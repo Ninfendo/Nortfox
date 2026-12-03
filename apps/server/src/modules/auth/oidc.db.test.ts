@@ -30,6 +30,7 @@ import {
   backAt,
   callbackOidc,
   expectRefusedTo,
+  expectSignedIn,
   linkAccount,
   linkCodeOf,
   linkFields,
@@ -237,8 +238,7 @@ describe("the OIDC sign-in and links", () => {
       const { account: id } = await linked();
       const started = await startOidc(server, "test-idp");
       const back = await backAt(server, await idp.browse(started.location, id));
-      const done = await callbackOidc(server, "test-idp", `${back.search}&scope=openid&authuser=0&session_state=abc`, started.login);
-      expect(done.status).toBe(303);
+      await expectSignedIn(await callbackOidc(server, "test-idp", `${back.search}&scope=openid&authuser=0&session_state=abc`, started.login));
     });
 
     it("refuses an account that no identity has linked: the browser goes to the login page with the code alone, and nothing is written", async () => {
@@ -281,7 +281,9 @@ describe("the OIDC sign-in and links", () => {
       const back = await backAt(server, await idp.browse(started.location, id));
       await expectRefusedTo(await callbackOidc(server, "plain-idp", back.search, started.login), "sign-in-failed");
       // Neither used the request: its own callback still works, once.
-      expect((await callbackOidc(server, "test-idp", back.search, started.login)).status).toBe(303);
+      expect((await requestOf(String(back.searchParams.get("state"))))?.used).toBe(false);
+      await expectSignedIn(await callbackOidc(server, "test-idp", back.search, started.login));
+      await expectRefusedTo(await callbackOidc(server, "test-idp", back.search, started.login), "sign-in-failed");
       // The link request is still unused too.
       expect((await requestOf(link.state))?.used).toBe(false);
     });
@@ -295,7 +297,8 @@ describe("the OIDC sign-in and links", () => {
       await expectRefusedTo(await callbackOidc(server, "test-idp", back.search, other.login), "sign-in-failed");
       await expectRefusedTo(await callbackOidc(server, "test-idp", back.search, undefined), "sign-in-failed");
       expect(await written()).toEqual(before);
-      expect((await callbackOidc(server, "test-idp", back.search, started.login)).status).toBe(303);
+      expect((await requestOf(String(back.searchParams.get("state"))))?.used).toBe(false);
+      await expectSignedIn(await callbackOidc(server, "test-idp", back.search, started.login));
     });
 
     it("refuses a request past its 10 minutes", async () => {
