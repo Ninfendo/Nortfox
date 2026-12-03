@@ -3,9 +3,9 @@
 // The 26 fonts of the theme switcher, in shadcn's switcher order
 // (docs/design/theming.md), each served by the install (plan 2.14). Each
 // font's CSS is a file of NortFox's own in css/: for the 20 fonts from
-// Fontsource, the latin and latin-ext subsets only; for the six with a
-// reserved font name, the projects' own files in packages/ui/fonts/,
-// unchanged (D4). A font's CSS loads when a look uses it (theme/apply.ts),
+// Fontsource, the latin and latin-ext subsets only; for the other six, the
+// projects' own files in packages/ui/fonts/, unchanged (D4): five with a
+// reserved font name, and Playfair, whose licence names none. A font's CSS loads when a look uses it (theme/apply.ts),
 // and its files when the page shows a letter in it.
 
 import dmSans from "./css/dm-sans.css?url";

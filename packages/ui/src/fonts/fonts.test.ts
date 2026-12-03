@@ -14,16 +14,16 @@ const UI = new URL("../../", import.meta.url);
 const ROOT = new URL("../../../../", import.meta.url);
 const require = createRequire(new URL("../../package.json", import.meta.url));
 
-/** The fonts with a reserved font name, which are their projects' own files (D4). */
-const RESERVED: readonly FontId[] = ["raleway", "lora", "merriweather", "playfair-display", "ibm-plex-sans", "source-sans-3"];
+/** The six fonts that are their projects' own files (D4): five with a reserved font name, and Playfair, whose licence names none. */
+const OWN: readonly FontId[] = ["raleway", "lora", "merriweather", "playfair-display", "ibm-plex-sans", "source-sans-3"];
 
 const cssOf = (id: FontId): string => readFileSync(new URL(`src/fonts/css/${id}.css`, UI), "utf8");
 
-/** The @font-face rules of a CSS file, each with its family, its source and its unicode range. */
-function faces(css: string): { family: string; src: string; range: string | undefined }[] {
+/** The @font-face rules of a CSS file, each with its family, every address that its src names, and its unicode range. */
+function faces(css: string): { family: string; srcs: string[]; range: string | undefined }[] {
   return [...css.matchAll(/@font-face \{([^}]+)\}/g)].map(([, body = ""]) => ({
     family: /font-family: "([^"]+)";/.exec(body)?.[1] ?? "",
-    src: /src: url\("?([^")]+)"?\)/.exec(body)?.[1] ?? "",
+    srcs: [...body.matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/g)].map(([, address = ""]) => address),
     range: /unicode-range: ([^;]+);/.exec(body)?.[1],
   }));
 }
@@ -49,29 +49,32 @@ describe("the fonts", () => {
     for (const face of faces(cssOf(id))) {
       expect(face.family).toBe(FONTS[id].family);
     }
-    const licence = RESERVED.includes(id) ? new URL(`fonts/${id}/OFL.txt`, UI) : `${folderOf(packageOf(id))}/LICENSE`;
+    const licence = OWN.includes(id) ? new URL(`fonts/${id}/OFL.txt`, UI) : `${folderOf(packageOf(id))}/LICENSE`;
     expect(existsSync(licence), String(licence)).toBe(true);
   });
 
-  it.each((Object.keys(FONTS) as FontId[]).filter((id) => !RESERVED.includes(id)))(
+  it.each((Object.keys(FONTS) as FontId[]).filter((id) => !OWN.includes(id)))(
     "%s names only its latin and latin-ext files, each with the unicode range that Fontsource gives it",
     (id) => {
       const name = packageOf(id);
       const theirs = new Map(
-        faces(readFileSync(`${folderOf(name)}/index.css`, "utf8")).map((face) => [`${name}/${face.src.replace(/^\.\//, "")}`, face.range]),
+        faces(readFileSync(`${folderOf(name)}/index.css`, "utf8")).map((face) => [`${name}/${(face.srcs[0] ?? "").replace(/^\.\//, "")}`, face.range]),
       );
       const ours = faces(cssOf(id));
-      expect(ours.map((face) => face.src.replace(/^.*\/files\//, "")).sort()).toEqual(
-        [`${id}-latin-ext`, `${id}-latin`].map((start) => `${start}-${id === "instrument-serif" ? "400" : "wght"}-normal.woff2`).sort(),
+      // Each face names one file, and the two faces name the package's latin and latin-ext files: no other subset, and no other site.
+      expect(ours.map((face) => face.srcs.length)).toEqual([1, 1]);
+      expect(ours.flatMap((face) => face.srcs).sort()).toEqual(
+        [`${id}-latin-ext`, `${id}-latin`].map((start) => `${name}/files/${start}-${id === "instrument-serif" ? "400" : "wght"}-normal.woff2`).sort(),
       );
       for (const face of ours) {
-        expect(face.range, face.src).toBeDefined();
-        expect(face.range, face.src).toBe(theirs.get(face.src));
+        const [src = ""] = face.srcs;
+        expect(face.range, src).toBeDefined();
+        expect(face.range, src).toBe(theirs.get(src));
       }
     },
   );
 
-  it.each(RESERVED)("%s is its project's own files, byte for byte, as its SOURCE.md and the pinned list give them", (id) => {
+  it.each(OWN)("%s is its project's own files, byte for byte, as its SOURCE.md and the pinned list give them", (id) => {
     const source = readFileSync(new URL(`fonts/${id}/SOURCE.md`, UI), "utf8");
     const table = [...source.matchAll(/^\| `([^`]+)` \| <(https:[^>]+)> \| (\d+) \| `([0-9a-f]{64})` \|$/gm)];
     const pinned = readFileSync(new URL("scripts/names/font-files.txt", ROOT), "utf8");
@@ -88,6 +91,9 @@ describe("the fonts", () => {
       }
     }
     expect(faces(cssOf(id)).every((face) => face.range === undefined)).toBe(true);
+    // The CSS names these files and nothing else: no second source, and no other site.
+    const fontFiles = table.map(([, file = ""]) => file).filter((file) => file !== "OFL.txt");
+    expect(faces(cssOf(id)).flatMap((face) => face.srcs).sort()).toEqual(fontFiles.map((file) => `../../../fonts/${id}/${file}`).sort());
   });
 
   it("gives each font's family and its generic one as a font token's value", () => {

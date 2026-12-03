@@ -3,17 +3,31 @@
 
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { XIcon } from "lucide-react";
-import type { ComponentProps } from "react";
+import { createContext, use, type ComponentProps } from "react";
 import { cn, type WithClassName } from "../cn.ts";
 import { Button } from "./button.tsx";
+
+/** Whether the dialog around a content is modal, as Base UI's modal prop says. */
+const ModalContext = createContext<DialogPrimitive.Root.Props["modal"]>(true);
 
 /**
  * A dialog: Esc closes it, and focus goes back to the control that opened
  * it. A sheet is a dialog at one side of the screen, such as the side panel
- * and the narrow sidebar; with modal={false} the page behind it stays in use.
+ * and the narrow sidebar. A modal one dims the page behind it with a
+ * backdrop; with modal={false} there is no backdrop, and the page behind it
+ * stays in use.
  */
 export function Dialog(props: DialogPrimitive.Root.Props) {
-  return <DialogPrimitive.Root {...props} />;
+  return (
+    <ModalContext value={props.modal ?? true}>
+      <DialogPrimitive.Root {...props} />
+    </ModalContext>
+  );
+}
+
+/** The backdrop over the page, under a modal dialog only: Base UI's own renders whatever the dialog's modal prop says. */
+function Backdrop({ slot, className }: { readonly slot: string; readonly className: string }) {
+  return use(ModalContext) === true ? <DialogPrimitive.Backdrop data-slot={slot} className={className} /> : null;
 }
 
 export function DialogTrigger(props: DialogPrimitive.Trigger.Props) {
@@ -40,7 +54,7 @@ type CloseProps =
 export function DialogContent({ className, children, closeLabel, showCloseButton, ...props }: WithClassName<DialogPrimitive.Popup.Props> & CloseProps) {
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Backdrop data-slot="dialog-overlay" className="cn-dialog-overlay fixed inset-0 isolate z-50" />
+      <Backdrop slot="dialog-overlay" className="cn-dialog-overlay fixed inset-0 isolate z-50" />
       <DialogPrimitive.Popup
         data-slot="dialog-content"
         {...props}
@@ -83,8 +97,8 @@ export function SheetContent({
 }: WithClassName<DialogPrimitive.Popup.Props> & CloseProps & { readonly side?: SheetSide | undefined }) {
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Backdrop
-        data-slot="sheet-overlay"
+      <Backdrop
+        slot="sheet-overlay"
         className="cn-sheet-overlay fixed inset-0 z-50 transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0"
       />
       <DialogPrimitive.Popup

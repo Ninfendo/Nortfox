@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { Component, type ReactNode } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import {
@@ -71,6 +71,11 @@ class Catch extends Component<{ readonly children: ReactNode }, { readonly messa
 
 const NEVER_NARROW = "(max-width: 1px)";
 const ALWAYS_NARROW = "(min-width: 1px)";
+
+// Each test starts on a wide screen, whichever test ran before it.
+beforeEach(async () => {
+  await page.viewport(1280, 800);
+});
 
 afterEach(async () => {
   await page.viewport(1280, 800);
@@ -146,6 +151,27 @@ describe("Sidebar", () => {
     const sheet = page.getByRole("dialog", { name: MAIN });
     await expect.element(sheet).toHaveAttribute("data-mobile", "true");
     await expect.element(page.getByRole("link", { name: HOME })).toBeVisible();
+  });
+
+  it("names no element without a role on a wide screen, and passes its other props on in both modes", async () => {
+    const wide = await render(
+      <SidebarProvider narrowQuery={NEVER_NARROW}>
+        <Sidebar label={MAIN} data-probe="main" />
+      </SidebarProvider>,
+    );
+    const container = wide.container.querySelector("[data-slot=sidebar-container]");
+    expect(container?.getAttribute("data-probe")).toBe("main");
+    expect(wide.container.querySelector("[aria-label]")).toBeNull();
+    await wide.unmount();
+
+    await render(
+      <SidebarProvider narrowQuery={ALWAYS_NARROW}>
+        <Sidebar label={MAIN} data-probe="main" />
+        <SidebarTrigger label={MENU} />
+      </SidebarProvider>,
+    );
+    await page.getByRole("button", { name: MENU }).click();
+    await expect.element(page.getByRole("dialog", { name: MAIN })).toHaveAttribute("data-probe", "main");
   });
 
   it("turns into a sheet when the screen gets narrow, and back", async () => {

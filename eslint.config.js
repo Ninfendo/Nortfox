@@ -486,12 +486,37 @@ const noConsole = {
 const elementMessage =
   "Only packages/ui/src/theme/apply.ts makes an element that loads a file, with an address from a ?url import (plan 2.12). Render elements with JSX.";
 
-/** No element made by hand, nor a <link>, <style> or <script> in JSX: theme/apply.ts makes the one <link>. */
+/** The tag names of the elements that load a file or hold CSS or code. */
+const loadingTags = "/^(link|style|script)$/i";
+
+/** React DOM's resource hints, each of which puts a <link> or a <script> in the page's head. */
+const resourceHints = "/^(preinit|preinitModule|preload|preloadModule|preconnect|prefetchDNS)$/";
+
+/** A value that is an argument of a call, such as a test's getByRole("link"), or a type: it names no element to make. */
+const notATagValue = ":not(:matches(CallExpression, NewExpression) > .arguments, TSLiteralType > .literal)";
+
+/**
+ * No element made by hand, nor a <link>, <style> or <script>: theme/apply.ts
+ * makes the one <link>. createElement and React DOM's resource hints are
+ * refused by any spelling, a call, a member, an import under another name or
+ * a destructuring; React's JSX runtime, whose jsx("link") is JSX by another
+ * name, is not imported; and a tag's name is no value, such as
+ * const Tag = "link" or as="link", but as an argument of a call or as a
+ * type. Like the screen-text rule, it reads what is written: a name built
+ * from parts at run time is not seen.
+ */
 const elementsOnlyInApply = {
+  imports: [{ regex: "^react/jsx(-dev)?-runtime$", message: elementMessage }],
   syntax: [
-    { selector: "CallExpression:matches([callee.name=/^createElement(NS)?$/], [callee.property.name=/^createElement(NS)?$/])", message: elementMessage },
-    { selector: "MemberExpression[property.value=/^createElement(NS)?$/]", message: elementMessage },
+    { selector: "Identifier[name=/^createElement(NS)?$/]", message: elementMessage },
+    { selector: "Literal[value=/^createElement(NS)?$/]", message: elementMessage },
+    { selector: `Identifier[name=${resourceHints}]`, message: elementMessage },
+    { selector: `Literal[value=${resourceHints}]`, message: elementMessage },
+    ...dynamicImportsOf("^react/jsx(-dev)?-runtime$", elementMessage),
+    // In JSX, a name in capitals is a component, such as a router's <Link>.
     { selector: "JSXOpeningElement[name.name=/^(link|style|script)$/]", message: elementMessage },
+    { selector: `Literal[value=${loadingTags}]${notATagValue}`, message: elementMessage },
+    { selector: `TemplateLiteral[expressions.length=0]${notATagValue} > TemplateElement[value.cooked=${loadingTags}]`, message: elementMessage },
   ],
 };
 

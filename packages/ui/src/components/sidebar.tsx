@@ -117,7 +117,12 @@ export function SidebarProvider({
 export type SidebarProps = ComponentProps<"div"> & {
   readonly side?: "left" | "right" | undefined;
   readonly collapsible?: "offcanvas" | "icon" | "none" | undefined;
-  /** The sidebar's name, which a screen reader reads for the sheet on a narrow screen. */
+  /**
+   * The sidebar's name, which a screen reader reads for the sheet on a
+   * narrow screen. On a wide screen the sidebar is a box without a role,
+   * which ARIA lets no name stand on; the menu inside it, such as the
+   * frame's <nav>, has its own.
+   */
   readonly label: string;
 };
 
@@ -137,6 +142,7 @@ export function Sidebar({ side = "left", collapsible = "icon", label, className,
           data-sidebar="sidebar"
           data-slot="sidebar"
           data-mobile="true"
+          {...props}
           side={side}
           showCloseButton={false}
           className={cn("w-(--sidebar-width) bg-sidebar p-0 text-sidebar-foreground", className)}
@@ -163,7 +169,6 @@ export function Sidebar({ side = "left", collapsible = "icon", label, className,
       <div
         data-slot="sidebar-container"
         data-side={side}
-        aria-label={label}
         {...props}
         className={cn(
           "fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) transition-[left,right,width] duration-200 ease-linear group-data-[collapsible=icon]:w-(--sidebar-width-icon) group-data-[side=left]:border-r group-data-[side=right]:border-l data-[side=left]:left-0 data-[side=left]:group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)] data-[side=right]:right-0 data-[side=right]:group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)] md:flex",

@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { FontPin, FontPins } from "../names/font-files.ts";
 import { readDist, webDistProblems, type Budgets, type Dist } from "./web-dist.ts";
@@ -24,7 +24,13 @@ const pin = (path: string, data: Uint8Array): FontPin => ({
   source: "https://example.com/font",
 });
 
-const PINS: FontPins = new Map([["packages/ui/fonts/lora/Lora-wght.woff2", pin("packages/ui/fonts/lora/Lora-wght.woff2", LORA)]]);
+/** A second made-up font file, whose own name and its folder's begin alike only in "playfair". */
+const PLAYFAIR = bytes("made-up variable font, roman");
+
+const PINS: FontPins = new Map([
+  ["packages/ui/fonts/lora/Lora-wght.woff2", pin("packages/ui/fonts/lora/Lora-wght.woff2", LORA)],
+  ["packages/ui/fonts/playfair-display/PlayfairRomanVF.woff2", pin("packages/ui/fonts/playfair-display/PlayfairRomanVF.woff2", PLAYFAIR)],
+]);
 
 const BUDGETS: Budgets = { initialJs: 1000, initialCss: 500 };
 
@@ -65,12 +71,25 @@ describe("the web app's build guard", () => {
     ]);
   });
 
-  it("fails a font with a reserved font name that differs from the committed file", () => {
+  it("fails a font of packages/ui/fonts that differs from the committed file", () => {
     const dist = clean();
     dist.set("assets/Lora-wght-Zz9Yy8Xx.woff2", bytes("made-up variable font, upright, cut into a subset"));
     expect(problems(dist)).toEqual([
-      "assets/Lora-wght-Zz9Yy8Xx.woff2 differs from packages/ui/fonts/lora/Lora-wght.woff2, which a font with a reserved font name matches byte for byte.",
+      "assets/Lora-wght-Zz9Yy8Xx.woff2 differs from packages/ui/fonts/lora/Lora-wght.woff2, which ships unchanged, byte for byte (D4).",
     ]);
+  });
+
+  it.each([
+    ["lora-latin-wght-normal-Qq1Ww2Ee.woff2", "lora"],
+    ["lora-latin-ext-400-normal-Qq1Ww2Ee.woff2", "lora"],
+    ["Lora-Bold-Qq1Ww2Ee.ttf", "lora"],
+    ["playfair-latin-wght-normal-Qq1Ww2Ee.woff2", "playfair-display"],
+    ["playfair-display-latin-400-normal-Qq1Ww2Ee.woff2", "playfair-display"],
+  ])("fails a file of a font that packages/ui/fonts holds, under another name, such as Fontsource's subset: %s", (file, id) => {
+    const dist = clean();
+    dist.set(`licenses/fonts/${id}.txt`, bytes("licence"));
+    dist.set(`assets/${file}`, LORA.slice(0, 10));
+    expect(problems(dist)).toEqual([`assets/${file} is a file of ${id}, which ships only as the files in packages/ui/fonts/${id}/ (D4).`]);
   });
 
   it.each(["cyrillic", "greek-ext", "vietnamese"])("fails a font file of the subset %s", (subset) => {
@@ -120,6 +139,21 @@ describe("the web app's build guard", () => {
     dist.delete("index.html");
     dist.set("assets/index-Ab12Cd34.js", bytes("x".repeat(5000)));
     expect(problems(dist)).toEqual([]);
+  });
+
+  it.each([
+    ["with a slash at its end", (folder: string) => `${folder}/`],
+    ["by a relative path that starts with ./", (folder: string) => `./${relative(process.cwd(), folder)}`],
+  ])("reads a dist folder named %s", (_case, name) => {
+    const folder = mkdtempSync(join(tmpdir(), "nortfox-dist-"));
+    try {
+      mkdirSync(join(folder, "assets"));
+      writeFileSync(join(folder, "index.html"), HTML);
+      writeFileSync(join(folder, "assets", "index-Ab12Cd34.js"), "x");
+      expect([...readDist(name(folder)).keys()].sort()).toEqual(["assets/index-Ab12Cd34.js", "index.html"]);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 
   it("reads a dist folder", () => {

@@ -456,3 +456,51 @@ describe("packages/ui: Lucide by name, no console, and one module that makes a <
     expect((await messages(apply, 'export { DynamicIcon } from "lucide-react/dynamic";')).some((message) => message.includes(LUCIDE))).toBe(true);
   });
 });
+
+describe("packages/ui: no other spelling of an element that loads a file (plan 2.12)", () => {
+  const LINK = "Only packages/ui/src/theme/apply.ts makes an element";
+  const PATHS = ["packages/ui/src/probe.tsx", "packages/ui/src/theme/probe.browser.test.tsx"];
+
+  /** Whether `code` in a file at `path` gets the message of the one module that makes a <link>. */
+  async function refused(path: string, code: string): Promise<boolean> {
+    const [result] = await eslint.lintText(code, { filePath: path });
+    return (result?.messages ?? []).some((message) => message.message.includes(LINK));
+  }
+
+  it.each([
+    'const Tag = "link";\nexport const x = <Tag rel="stylesheet" href="/x.css" />;',
+    "const Tag = `style`;\nexport const x = <Tag />;",
+    'export const tag = (sheet: boolean) => (sheet ? "LINK" : "div");',
+    'export const options = { defaultTagName: "script" };',
+    'export const x = (Box: (props: { as: string }) => null) => <Box as="link" />;',
+    'import { preinit } from "react-dom";\npreinit("/x.css", { as: "font" });',
+    'import { preload } from "react-dom";\npreload("/x.woff2", { as: "font" });',
+    'import { preinitModule, preloadModule } from "react-dom";\npreinitModule("/x.js");\npreloadModule("/y.js");',
+    'import * as ReactDOM from "react-dom";\nReactDOM.preconnect("https://example.com");',
+    'import ReactDOM from "react-dom";\nReactDOM["prefetchDNS"]("https://example.com");',
+    'import { jsx } from "react/jsx-runtime";\nexport const x = jsx("div", {});',
+    'import { jsxDEV } from "react/jsx-dev-runtime";\nexport const x = jsxDEV;',
+    'export const x = import("react/jsx-runtime");',
+    'import { createElement as h } from "react";\nexport const x = h("div", {});',
+    'import React from "react";\nexport const x = React["createElement"]("div");',
+    'import React from "react";\nconst { createElement } = React;\nexport const x = createElement;',
+  ])("refuses outside theme/apply.ts: %s", async (code) => {
+    for (const path of PATHS) {
+      expect(await refused(path, code), path).toBe(true);
+    }
+  });
+
+  it.each([
+    'export const x = (find: (role: string) => unknown) => find("link");',
+    'export const count = () => document.querySelectorAll("style").length;',
+    'export type Kind = "link" | "button";',
+  ])("lets a tag's name stand as an argument of a call or as a type: %s", async (code) => {
+    for (const path of PATHS) {
+      expect(await refused(path, code), path).toBe(false);
+    }
+  });
+
+  it("leaves theme/apply.ts its <link>", async () => {
+    expect(await refused("packages/ui/src/theme/apply.ts", 'const tag = "link";\nexport const x = document.createElement(tag);')).toBe(false);
+  });
+});

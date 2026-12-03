@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import {
@@ -24,6 +24,7 @@ const TITLE = "Kortkommandon på sidan";
 const TEXT = "Tangenterna som sidan tar emot.";
 const CLOSE = "Stäng";
 const DONE = "Klar";
+const BEHIND = "Bakom";
 
 describe("Dialog", () => {
   it("is named by its title, closes with its close button, and gives focus back to its opener", async () => {
@@ -98,7 +99,7 @@ describe("Sheet", () => {
     await expect.element(sheet).not.toBeInTheDocument();
   });
 
-  it("opens on the right by default", async () => {
+  it("opens on the right by default, and dims the page behind it when it is modal", async () => {
     await render(
       <Dialog defaultOpen>
         <SheetContent showCloseButton={false}>
@@ -107,5 +108,27 @@ describe("Sheet", () => {
       </Dialog>,
     );
     await expect.element(page.getByRole("dialog", { name: TITLE })).toHaveAttribute("data-side", "right");
+    expect(document.querySelector("[data-slot=sheet-overlay]")).not.toBeNull();
+  });
+
+  it.each([
+    ["a sheet", <SheetContent key="sheet" showCloseButton={false}><SheetTitle>{TITLE}</SheetTitle></SheetContent>],
+    ["a dialog", <DialogContent key="dialog" showCloseButton={false}><DialogTitle>{TITLE}</DialogTitle></DialogContent>],
+  ])("leaves the page behind %s in use when it is not modal: no backdrop covers it", async (_case, content) => {
+    const behind = vi.fn();
+    await render(
+      <>
+        <button type="button" onClick={behind}>
+          {BEHIND}
+        </button>
+        <Dialog modal={false} defaultOpen>
+          {content}
+        </Dialog>
+      </>,
+    );
+    await expect.element(page.getByRole("dialog", { name: TITLE })).toBeVisible();
+    expect(document.querySelector("[data-slot=sheet-overlay], [data-slot=dialog-overlay]")).toBeNull();
+    await page.getByRole("button", { name: BEHIND }).click({ timeout: 2000 });
+    expect(behind).toHaveBeenCalledTimes(1);
   });
 });

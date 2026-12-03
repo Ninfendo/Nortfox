@@ -4,7 +4,7 @@
 // build of a small page that loads two fonts' CSS, Inter from Fontsource and
 // Lora from packages/ui/fonts.
 
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -43,14 +43,16 @@ describe("licenceOf", () => {
   it("finds a Fontsource font's licence in its package", () => {
     expect(licenceOf("/x/node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2")).toEqual({
       id: "inter",
+      from: "fontsource",
       licence: join("/x/node_modules/@fontsource-variable/inter", "LICENSE"),
     });
     expect(licenceOf("C:\\x\\node_modules\\@fontsource\\instrument-serif\\files\\instrument-serif-latin-400-normal.woff2")?.id).toBe("instrument-serif");
   });
 
-  it("finds a reserved-name font's licence beside it", () => {
+  it("finds the licence of a font of packages/ui/fonts beside it", () => {
     expect(licenceOf("/repo/packages/ui/fonts/raleway/Raleway-v4020-Bold.otf")).toEqual({
       id: "raleway",
+      from: "own",
       licence: join("/repo/packages/ui/fonts/raleway", "OFL.txt"),
     });
   });
@@ -84,6 +86,29 @@ describe("the build", () => {
     const dist = await buildPage([]);
     expect(existsSync(join(dist, "licenses"))).toBe(false);
   });
+
+  it.each(["@fontsource-variable/lora", "@fontsource/raleway"])(
+    "stops at a file from %s, since a font that packages/ui/fonts holds ships only as those files",
+    async (name) => {
+      const own = mkdtempSync(join(tmpdir(), "nortfox-font-"));
+      try {
+        const id = name.slice(name.indexOf("/") + 1);
+        const files = join(own, "node_modules", ...name.split("/"), "files");
+        mkdirSync(files, { recursive: true });
+        writeFileSync(join(files, `${id}-latin-wght-normal.woff2`), "made-up font");
+        writeFileSync(join(files, "..", "LICENSE"), "made-up licence");
+        writeFileSync(
+          join(own, `${id}.css`),
+          `@font-face { font-family: "Probe"; src: url("./node_modules/${name}/files/${id}-latin-wght-normal.woff2") format("woff2"); }`,
+        );
+        await expect(buildPage([`${own.replaceAll("\\", "/")}/${id}.css`])).rejects.toThrow(
+          `is a file of ${id} from Fontsource. A font that packages/ui/fonts holds ships only as its files there (D4).`,
+        );
+      } finally {
+        rmSync(own, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("stops at a font file whose licence it does not know", async () => {
     const own = mkdtempSync(join(tmpdir(), "nortfox-font-"));

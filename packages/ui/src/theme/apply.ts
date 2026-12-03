@@ -63,8 +63,11 @@ const TOKEN_NAME = /^--[a-z][a-z0-9-]*$/;
  */
 const UNSAFE_VALUE = /url\(|image\(|image-set\(|src\(|@|;|\{|\}|\\|\/\*|!important/i;
 
-/** The tokens each root got from the last look, so the next look can take away those it does not set. */
-const tokensSet = new WeakMap<HTMLElement, ReadonlySet<string>>();
+/** The tokens that the last look set, so the next look can take away those it does not set. */
+let tokensSet: ReadonlySet<string> = new Set();
+
+/** The number of the last look that applyLook was given. Only that look changes the style's class and takes links away. */
+let latest = 0;
 
 /** The attribute of the one <link> that holds the style's file. */
 const STYLE_LINK = "data-nortfox-style";
@@ -94,32 +97,40 @@ function checkLook(look: Look): void {
   }
 }
 
-/** A new stylesheet <link> in `head`, marked with `attribute`. */
-function addLink(head: HTMLHeadElement, attribute: string, value: string, href: string): HTMLLinkElement {
-  const link = head.ownerDocument.createElement("link");
+/** The links in the page's head that carry `attribute`. */
+const linksWith = (attribute: string): HTMLLinkElement[] => [...document.head.querySelectorAll<HTMLLinkElement>(`link[${attribute}]`)];
+
+/** A new stylesheet <link> in the page's head, marked with `attribute`. */
+function addLink(attribute: string, value: string, href: string): HTMLLinkElement {
+  const link = document.createElement("link");
   link.rel = "stylesheet";
   link.setAttribute(attribute, value);
   link.href = href;
-  head.append(link);
+  document.head.append(link);
   return link;
 }
 
 /**
- * Resolves when the link's stylesheet has loaded, at once if it has. If it
- * does not load, the link goes and the promise is rejected.
+ * The event that dropLink fires on a link that it takes away. A link that
+ * goes before it loads fires neither load nor error, so this ends the wait.
+ */
+const DROPPED = "nortfox-dropped";
+
+/**
+ * Resolves when the link's stylesheet has loaded, at once if it has, and
+ * when a later look takes the link away before it loads. If it does not
+ * load, the link goes and the promise is rejected.
  */
 function loaded(link: HTMLLinkElement, href: string): Promise<void> {
   if (link.sheet !== null) {
     return Promise.resolve();
   }
   return new Promise((resolve, reject) => {
-    link.addEventListener(
-      "load",
-      () => {
-        resolve();
-      },
-      { once: true },
-    );
+    const done = () => {
+      resolve();
+    };
+    link.addEventListener("load", done, { once: true });
+    link.addEventListener(DROPPED, done, { once: true });
     link.addEventListener(
       "error",
       () => {
@@ -131,45 +142,84 @@ function loaded(link: HTMLLinkElement, href: string): Promise<void> {
   });
 }
 
-/**
- * Loads the style's file, unless it is there already: the new <link> goes in
- * beside the old one, which goes once the new one has loaded, so the page
- * never shows without a style. If the new file does not load, the old style
- * stays.
- */
-async function loadStyle(head: HTMLHeadElement, href: string): Promise<void> {
-  const links = [...head.querySelectorAll<HTMLLinkElement>(`link[${STYLE_LINK}]`)];
-  const link = links.find((found) => found.getAttribute("href") === href) ?? addLink(head, STYLE_LINK, "", href);
-  await loaded(link, href);
-  for (const old of links.filter((found) => found !== link)) {
-    old.remove();
+/** Takes a link away, and ends every wait for it. */
+function dropLink(link: HTMLLinkElement): void {
+  link.remove();
+  link.dispatchEvent(new Event(DROPPED));
+}
+
+/** Keeps only the style link whose address is `href`, if there is one. */
+function keepStyleLink(href: string | undefined): void {
+  for (const link of linksWith(STYLE_LINK).filter((found) => found.getAttribute("href") !== href)) {
+    dropLink(link);
   }
 }
 
-/** Loads the CSS of each font of the look, once, and takes away that of a font it no longer uses. */
-async function loadFonts(head: HTMLHeadElement, fonts: ReadonlySet<FontId>): Promise<void> {
-  const links = [...head.querySelectorAll<HTMLLinkElement>(`link[${FONT_LINK}]`)];
-  const used = new Set<string | null>(fonts);
-  for (const link of links.filter((found) => !used.has(found.getAttribute(FONT_LINK)))) {
-    link.remove();
+/** The address of the file of the style whose class :root has, if it has one. */
+const shownStyle = (root: HTMLElement): string | undefined => Object.entries(STYLE_FILES).find(([name]) => root.classList.contains(`style-${name}`))?.[1];
+
+/**
+ * Loads the style's file, unless it is there already, and then shows it.
+ * Each style's rules hold only under its class, style-<name>, so the class
+ * changes once the new file has loaded, and the old file goes then. So a
+ * component keeps the old style while the new file loads. If the new file
+ * does not load, the old class and file stay. When a later look comes before
+ * the file has loaded, this look changes nothing more: the later one shows.
+ */
+async function loadStyle(look: number, style: StyleName): Promise<void> {
+  const root = document.documentElement;
+  const href = STYLE_FILES[style];
+  const link = linksWith(STYLE_LINK).find((found) => found.getAttribute("href") === href) ?? addLink(STYLE_LINK, "", href);
+  try {
+    await loaded(link, href);
+  } catch (error) {
+    if (look === latest) {
+      keepStyleLink(shownStyle(root));
+    }
+    throw error;
   }
+  if (look !== latest) {
+    return;
+  }
+  for (const name of [...root.classList].filter((found) => found.startsWith("style-"))) {
+    root.classList.remove(name);
+  }
+  root.classList.add(`style-${style}`);
+  keepStyleLink(href);
+}
+
+/** Loads the CSS of each font of the look, once, and then takes away that of a font it no longer uses. */
+async function loadFonts(look: number, fonts: ReadonlySet<FontId>): Promise<void> {
+  const links = linksWith(FONT_LINK);
   await Promise.all(
     [...fonts].map((font) => {
       const href = FONTS[font].css;
-      return loaded(links.find((found) => found.getAttribute(FONT_LINK) === font) ?? addLink(head, FONT_LINK, font, href), href);
+      return loaded(links.find((found) => found.getAttribute(FONT_LINK) === font) ?? addLink(FONT_LINK, font, href), href);
     }),
   );
+  if (look !== latest) {
+    return;
+  }
+  const used = new Set<string | null>(fonts);
+  for (const link of linksWith(FONT_LINK).filter((found) => !used.has(found.getAttribute(FONT_LINK)))) {
+    dropLink(link);
+  }
 }
 
 /**
- * Puts a look on the page at once: the tokens on `root`, the fonts' tokens,
- * the style's class (style-<name>) and the dark class, the style's file and
- * the fonts' CSS. A look that holds a style or a font that packages/ui does
- * not have, a token with another name form, or CSS that a token never holds,
- * is refused before anything changes. Resolves once the files have loaded.
+ * Puts a look on :root: the tokens and the fonts' tokens and the dark class
+ * at once, then the style's class (style-<name>) once its file has loaded,
+ * and the fonts' CSS. The style's file and the fonts' CSS are the page's, so
+ * there is one root. A look that holds a style or a font that packages/ui
+ * does not have, a token with another name form, or CSS that a token never
+ * holds, is refused before anything changes. Resolves once the files have
+ * loaded, or once a later look has taken this one's place; rejects when a
+ * file does not load.
  */
-export function applyLook(look: Look, root: HTMLElement = document.documentElement): Promise<void> {
+export function applyLook(look: Look): Promise<void> {
   checkLook(look);
+  latest += 1;
+  const root = document.documentElement;
   const tokens: readonly Token[] = [
     ...look.tokens,
     { name: "--font-sans", value: fontStack(look.fonts.body) },
@@ -177,7 +227,7 @@ export function applyLook(look: Look, root: HTMLElement = document.documentEleme
     { name: "--font-num", value: fontStack(look.fonts.numbers) },
   ];
   const names = new Set(tokens.map((token) => token.name));
-  for (const name of tokensSet.get(root) ?? []) {
+  for (const name of tokensSet) {
     if (!names.has(name)) {
       root.style.removeProperty(name);
     }
@@ -185,12 +235,7 @@ export function applyLook(look: Look, root: HTMLElement = document.documentEleme
   for (const { name, value } of tokens) {
     root.style.setProperty(name, value);
   }
-  tokensSet.set(root, names);
-  for (const name of [...root.classList].filter((found) => found.startsWith("style-"))) {
-    root.classList.remove(name);
-  }
-  root.classList.add(`style-${look.style}`);
+  tokensSet = names;
   root.classList.toggle("dark", look.mode === "dark");
-  const head = root.ownerDocument.head;
-  return Promise.all([loadStyle(head, STYLE_FILES[look.style]), loadFonts(head, new Set(fontsOf(look)))]).then(() => undefined);
+  return Promise.all([loadStyle(latest, look.style), loadFonts(latest, new Set(fontsOf(look)))]).then(() => undefined);
 }

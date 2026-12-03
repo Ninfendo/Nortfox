@@ -5,7 +5,7 @@ import { cn } from "../cn.ts";
 
 /**
  * The initials of a name: the first letter of its first word and of its
- * last, in capitals, such as "ES" for "Elin Sten Kilvant". One word gives
+ * last, in capitals, such as "EK" for "Elin Sten Kilvant". One word gives
  * one letter. A letter made of more than one code point, such as one with a
  * combining ring, stays whole.
  */

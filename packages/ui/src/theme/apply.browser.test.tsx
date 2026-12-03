@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// The theme runtime puts a look on the page with no reload. The token values
+// The theme runtime puts a look on :root with no reload. The token values
 // here are made up; the default look's values come from packages/engine
 // (slice 2d's part 2), and the test that they give the default look is part
 // 5's, which passes them in.
@@ -35,6 +35,22 @@ const fontLinks = (): [string | null, string | null][] =>
     .map((link): [string | null, string | null] => [link.getAttribute("data-nortfox-font"), link.getAttribute("href")])
     .sort();
 const computed = (name: string): string => getComputedStyle(root).getPropertyValue(name).trim();
+/** The style classes on :root. */
+const styleClasses = (): string[] => [...root.classList].filter((name) => name.startsWith("style-"));
+/** The style link that holds a style's file. */
+const styleLink = (style: keyof typeof STYLE_FILES): HTMLLinkElement | undefined => styleLinks().find((link) => link.getAttribute("href") === STYLE_FILES[style]);
+/** The height of the button that a test renders. */
+const height = (): string => getComputedStyle(page.getByRole("button", { name: LABEL }).element()).height;
+
+/** "settled" when the promise settles within the time, "pending" when it does not. */
+async function settles(promise: Promise<unknown>, ms = 2000): Promise<"settled" | "pending"> {
+  const pending = new Promise<"pending">((resolve) => {
+    setTimeout(() => {
+      resolve("pending");
+    }, ms);
+  });
+  return Promise.race([promise.then(() => "settled" as const, () => "settled" as const), pending]);
+}
 
 afterEach(() => {
   for (const link of [...styleLinks(), ...document.head.querySelectorAll("link[data-nortfox-font]")]) {
@@ -71,15 +87,15 @@ describe("applyLook", () => {
 
   it("loads one style file at a time, and the style's rules reach the components", async () => {
     await render(<Button>{LABEL}</Button>);
-    const button = page.getByRole("button", { name: LABEL });
 
+    // The button's size changes with a transition, so the test waits for its end.
     await applyLook(look({ style: "nova" }));
     expect(styleLinks().map((link) => link.getAttribute("href"))).toEqual([STYLE_FILES.nova]);
-    expect(getComputedStyle(button.element()).height).toBe("32px");
+    await expect.poll(height).toBe("32px");
 
     await applyLook(look({ style: "vega" }));
     expect(styleLinks().map((link) => link.getAttribute("href"))).toEqual([STYLE_FILES.vega]);
-    expect(getComputedStyle(button.element()).height).toBe("36px");
+    await expect.poll(height).toBe("36px");
 
     await applyLook(look({ style: "vega", mode: "dark" }));
     expect(styleLinks().map((link) => link.getAttribute("href"))).toEqual([STYLE_FILES.vega]);
@@ -93,13 +109,76 @@ describe("applyLook", () => {
     expect(styleLinks().map((link) => link.getAttribute("href"))).toEqual([STYLE_FILES.maia]);
   });
 
-  it("keeps the old style when the new file does not load", async () => {
+  it("keeps the old style's class and file while the new file loads, and changes both once it has loaded", async () => {
+    await render(<Button>{LABEL}</Button>);
     await applyLook(look({ style: "nova" }));
+    await expect.poll(height).toBe("32px");
+    const switching = applyLook(look({ style: "vega", mode: "dark" }));
+    expect(styleClasses()).toEqual(["style-nova"]);
+    expect(root.classList.contains("dark")).toBe(true);
+    expect(height()).toBe("32px");
+    await switching;
+    expect(styleClasses()).toEqual(["style-vega"]);
+    expect(styleLinks().map((link) => link.getAttribute("href"))).toEqual([STYLE_FILES.vega]);
+    await expect.poll(height).toBe("36px");
+  });
+
+  it("keeps the old style when the new file does not load", async () => {
+    await render(<Button>{LABEL}</Button>);
+    await applyLook(look({ style: "nova" }));
+    await expect.poll(height).toBe("32px");
     const failing = applyLook(look({ style: "lyra" }));
-    const [, added] = styleLinks();
-    added?.dispatchEvent(new Event("error"));
+    styleLink("lyra")?.dispatchEvent(new Event("error"));
     await expect(failing).rejects.toThrow(`The file did not load: ${STYLE_FILES.lyra}.`);
     expect(styleLinks().map((link) => link.getAttribute("href"))).toEqual([STYLE_FILES.nova]);
+    expect(styleClasses()).toEqual(["style-nova"]);
+    expect(height()).toBe("32px");
+  });
+
+  it("leaves no style file when the first look's file does not load", async () => {
+    root.className = "";
+    for (const link of styleLinks()) {
+      link.remove();
+    }
+    const failing = applyLook(look({ style: "lyra" }));
+    styleLink("lyra")?.dispatchEvent(new Event("error"));
+    await expect(failing).rejects.toThrow(`The file did not load: ${STYLE_FILES.lyra}.`);
+    expect(styleLinks()).toEqual([]);
+    expect(styleClasses()).toEqual([]);
+  });
+
+  it("rejects a look whose file does not load after a later look took its place, and shows the later one", async () => {
+    await applyLook(look({ style: "nova" }));
+    const first = applyLook(look({ style: "lyra" }));
+    const second = applyLook(look({ style: "vega" }));
+    styleLink("lyra")?.dispatchEvent(new Event("error"));
+    await expect(first).rejects.toThrow(`The file did not load: ${STYLE_FILES.lyra}.`);
+    expect(styleClasses()).toEqual(["style-nova"]);
+    await second;
+    expect(styleLinks().map((link) => link.getAttribute("href"))).toEqual([STYLE_FILES.vega]);
+    expect(styleClasses()).toEqual(["style-vega"]);
+  });
+
+  it("settles a look that a later look takes the place of, and shows the later one", async () => {
+    await applyLook(look({ style: "nova" }));
+    const first = applyLook(look({ style: "mira" }));
+    const second = applyLook(look({ style: "nova" }));
+    expect(await settles(second)).toBe("settled");
+    expect(await settles(first)).toBe("settled");
+    await expect(first).resolves.toBeUndefined();
+    expect(styleLinks().map((link) => link.getAttribute("href"))).toEqual([STYLE_FILES.nova]);
+    expect(styleClasses()).toEqual(["style-nova"]);
+  });
+
+  it("ends with the last look's style when an earlier look's file loads first", async () => {
+    await applyLook(look({ style: "nova" }));
+    const looks = [applyLook(look({ style: "lyra" })), applyLook(look({ style: "vega" })), applyLook(look({ style: "lyra" }))];
+    styleLink("vega")?.dispatchEvent(new Event("load"));
+    for (const promise of looks) {
+      expect(await settles(promise)).toBe("settled");
+    }
+    expect(styleLinks().map((link) => link.getAttribute("href"))).toEqual([STYLE_FILES.lyra]);
+    expect(styleClasses()).toEqual(["style-lyra"]);
   });
 
   it("has a file for each of the eight styles, built by Tailwind", async () => {
@@ -132,16 +211,12 @@ describe("applyLook", () => {
     expect({ style: root.getAttribute("style"), classes: root.className, links: styleLinks() }).toEqual(before);
   });
 
-  it("works on another root", async () => {
-    const screen = await render(<div data-slot="other-root" />);
-    const other = screen.container.querySelector<HTMLElement>("[data-slot=other-root]");
-    if (other === null) {
-      throw new Error("The other root did not render.");
-    }
-    await applyLook(look({ style: "rhea", mode: "dark" }), other);
-    expect(other.style.getPropertyValue("--primary")).toBe("oklch(0.55 0.2 250)");
-    expect([...other.classList].sort()).toEqual(["dark", "style-rhea"]);
-    expect(root.getAttribute("style")).toBeNull();
+  it("puts a look on :root only, since the style's file and the fonts' CSS are the page's", async () => {
+    // @ts-expect-error applyLook takes no root: another root's look would take the page's files away.
+    await applyLook(look({ style: "rhea", mode: "dark" }), document.body);
+    expect(styleClasses()).toEqual(["style-rhea"]);
+    expect(root.classList.contains("dark")).toBe(true);
+    expect(document.body.classList.contains("style-rhea")).toBe(false);
   });
 });
 
@@ -163,6 +238,15 @@ describe("applyLook's fonts", () => {
     const before = { style: root.getAttribute("style"), fonts: fontLinks() };
     expect(() => applyLook(look({ fonts: { ...INTER, heading: "kilvant" as FontId } }))).toThrow('The look names a font that packages/ui does not have: "kilvant".');
     expect({ style: root.getAttribute("style"), fonts: fontLinks() }).toEqual(before);
+  });
+
+  it("settles a look whose fonts a later look takes away", async () => {
+    await applyLook(look());
+    const first = applyLook(look({ fonts: { ...INTER, body: "oxanium" } }));
+    const second = applyLook(look());
+    expect(await settles(second)).toBe("settled");
+    expect(await settles(first)).toBe("settled");
+    expect(fontLinks()).toEqual([["inter", FONTS.inter.css]]);
   });
 
   it("rejects when a font's CSS does not load, and takes its link away", async () => {

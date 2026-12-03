@@ -7,7 +7,10 @@
    of the eight styles is a file of its own, compiled against this one and
    loaded alone (styles/). */
 
-@import "tailwindcss";
+/* Tailwind scans only the sources named here, never the folders around
+   Vite's root, so the browser tests, whose root is the repository, get the
+   CSS that a build gets. The web app names its own sources with @source. */
+@import "tailwindcss" source(none);
 @import "tw-animate-css";
 @import "../../vendor/shadcn/tailwind.css";
 
@@ -16,10 +19,10 @@
 
 @custom-variant dark (&:is(.dark *));
 
-@theme inline {
-  --font-sans: var(--font-sans);
-  --font-heading: var(--font-heading);
-  --font-num: var(--font-num);
+/* The radius scale is always on :root, since the style files read it by
+   name, such as rounded-[min(var(--radius-md),10px)], and a style file is
+   compiled with @reference, which writes no variable of the theme. */
+@theme static inline {
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
@@ -27,6 +30,12 @@
   --radius-2xl: calc(var(--radius) * 1.8);
   --radius-3xl: calc(var(--radius) * 2.2);
   --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+@theme inline {
+  --font-sans: var(--font-sans);
+  --font-heading: var(--font-heading);
+  --font-num: var(--font-num);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);

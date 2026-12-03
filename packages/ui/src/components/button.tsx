@@ -46,7 +46,8 @@ export type ButtonProps = ButtonPrimitive.Props &
     readonly busy?: boolean | undefined;
     /**
      * Why the button cannot be used now. It stays in the Tab order with
-     * aria-disabled, and the reason is its accessible description.
+     * aria-disabled, and the reason is its accessible description, after
+     * any description that aria-describedby gives.
      */
     readonly disabledReason?: string | undefined;
   };
@@ -67,7 +68,7 @@ export function Button({ className, variant, size, busy = false, disabledReason,
         disabled={disabled === true || busy || hasReason}
         focusableWhenDisabled={busy || hasReason}
         aria-busy={busy || undefined}
-        aria-describedby={hasReason ? reasonId : props["aria-describedby"]}
+        aria-describedby={hasReason ? [props["aria-describedby"], reasonId].filter(Boolean).join(" ") : props["aria-describedby"]}
       >
         {busy && <Spinner />}
         {children}

@@ -9,6 +9,7 @@ import { Spinner } from "./spinner.tsx";
 const LABEL = "Spara";
 const REASON = "Kräver anslutning";
 const LOADING = "Laddar";
+const HINT = "Sparar utkastet";
 
 describe("Button", () => {
   it("runs its action on a click", async () => {
@@ -55,6 +56,18 @@ describe("Button", () => {
     await expect.element(button).toHaveFocus();
     await button.click({ force: true });
     expect(action).not.toHaveBeenCalled();
+  });
+
+  it("keeps a description that the caller gives beside its reason", async () => {
+    await render(
+      <>
+        <p id="hint">{HINT}</p>
+        <Button disabledReason={REASON} aria-describedby="hint">
+          {LABEL}
+        </Button>
+      </>,
+    );
+    await expect.element(page.getByRole("button", { name: LABEL })).toHaveAccessibleDescription(`${HINT} ${REASON}`);
   });
 
   it("leaves the Tab order when plainly disabled, and keeps a description that the caller gives", async () => {

@@ -1,9 +1,10 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 
 /* Playfair: the project's own files, unchanged, as the owner chose
-   (D4; packages/ui/fonts/playfair-display/SOURCE.md). A font with a reserved
-   font name is never cut into subsets. Its licence is OFL.txt beside
-   the files, which the build copies to licenses/fonts/playfair-display.txt. */
+   (D4; packages/ui/fonts/playfair-display/SOURCE.md). Its licence names no
+   reserved font name, but it ships whole like the five that have one. Its
+   licence is OFL.txt beside the files, which the build copies to
+   licenses/fonts/playfair-display.txt. */
 
 @font-face {
   font-family: "Playfair";
