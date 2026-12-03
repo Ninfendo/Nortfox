@@ -2,8 +2,8 @@
 
 // The amount form's properties, moved from the engine with the form itself
 // (issue #13), for both forms of Talformat: every amount reads back as it
-// was, but a text that the two forms read as two amounts, which waits for
-// the owner (below); a written amount holds no dash and no typographic
+// was, but a text that the two forms read as two amounts, which is refused
+// (below); a written amount holds no dash and no typographic
 // minus; no text means two amounts (D48); and a fraction of the currency's
 // minor unit is always refused, also when its extra digits are zeros.
 
@@ -91,8 +91,9 @@ function writesTwoAmounts(minor: bigint, code: string, of: NumberForm): boolean 
 describe("amount form properties", () => {
   // Plan 2.3 (I13) asks that every amount reads back. Issue #13 and D48
   // refuse a text that the two forms read as two amounts, and space-comma
-  // writes some three-decimal amounts so. Both cannot hold, and the owner
-  // decides. Until then this pins the issue's rule, by the bounds too.
+  // writes some three-decimal amounts so. Both cannot hold, and issue #13
+  // and D48 win (issue #125): the refusal stays, in both forms, and I13 has
+  // this range as its one exception. This pins it, by the bounds too.
   it("every amount of the wire range reads back as it was, in each form and currency, but a text that the two forms read as two amounts, which is refused", () => {
     fc.assert(
       fc.property(wire, currency, form, (minor, code, of) => {

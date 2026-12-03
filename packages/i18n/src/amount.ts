@@ -13,14 +13,21 @@
 // that everything is SEK. Files and exports never call these forms: they
 // keep their own fixed formats.
 //
-// The sign between thousands of space-comma waits for the owner. Plan D47
-// asks for the space that every checked spreadsheet reads as a number, and
-// the paste check below found none: Excel set to Swedish read only the plain
-// space U+0020, and Google Sheets set to Swedish read no grouped amount with
-// any of the three spaces. Plan 2.3 then puts the choice to the owner as one
-// question. Until the owner answers, the build uses the plain space U+0020:
-// the only space that a checked spreadsheet read, and the one that the
-// established screens write (issue #13, open point 10).
+// The sign between thousands of space-comma is the owner's choice of
+// 2026-12-03 (plan D47; issue #13, open point 10). Plan D47 asked for the
+// space that every checked spreadsheet reads as a number, and the paste
+// check below found none: Excel set to Swedish read only the plain space
+// U+0020, and Google Sheets set to Sweden read no grouped amount with any of
+// the three spaces. So on a screen the gap between thousands comes from the
+// layout, never from a character: each group of three after the first is its
+// own span with a left margin of about 0.25em (slice 2d, part 5). A copied
+// amount then holds the digits with no group sign, as -1234567,89, which
+// Excel and Google Sheets set to Swedish read as a number: the gap check
+// passed 56 of 56 pastes (docs/design/rules.md, section 1). The text form
+// that formatAmount writes is for texts outside the screens, such as the
+// server's problem details, MCP answers and mails, and keeps the plain space
+// U+0020. comma-point does not change: its group sign is the comma, which
+// both spreadsheets set to English read.
 //
 // The paste check ran on 2026-12-03, with made-up amounts only. A browser
 // copied each amount cell as a person does, and its two clipboard flavours,
@@ -81,7 +88,12 @@ import { NUMBER_FORMS, type NumberForm } from "./number-form.ts";
 /** The minus of a negative amount, in both forms: the hyphen-minus. */
 export const MINUS = "\u002D";
 
-/** The sign between groups of three digits, per form. space-comma's is the plain space, the build's default while the owner chooses (the paste check, above). */
+/**
+ * The sign between groups of three digits, per form, in the text form. space-comma's is the plain
+ * space U+0020, for texts outside the screens: problem details, MCP answers and mails. A screen
+ * shows space-comma's gap by layout, with no character, so a copied amount pastes as a number
+ * (the owner's choice of 2026-12-03, above; slice 2d, part 5). comma-point's is the comma, on screens too.
+ */
 export const GROUP_SIGNS: Readonly<Record<NumberForm, string>> = { "space-comma": "\u0020", "comma-point": "," };
 
 /** The decimal sign, per form. */

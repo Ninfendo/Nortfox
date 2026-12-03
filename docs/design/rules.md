@@ -10,7 +10,7 @@ Amounts follow the person's **Talformat** ([theming.md](theming.md#talformat)): 
 
 | Type | Display | Rule |
 |---|---|---|
-| Amount | `1 234,50` | Two decimals, a space between thousands, decimal comma. English form `1,234.50`. The space is the plain space U+0020 for now: the choice waits for the owner (the paste check below). Amount cells do not wrap |
+| Amount | `1 234,50` | Two decimals, a gap between thousands, decimal comma. English form `1,234.50`. On a screen the gap comes from the layout, never from a character: each group of three after the first is its own span with a left margin of about 0.25em. So a copied amount holds the digits with no group sign, such as `-1234567,89` (the paste check below). The English form's comma is a character, as before. Texts outside the screens, such as the server's problem details, MCP answers and mails, write the plain space U+0020. Amount cells do not wrap |
 | Negative amount | `-1 234,50` | The hyphen-minus (U+002D) before the number, never the typographic minus (U+2212). Never brackets. Never colour alone |
 | Foreign currency | `420,00 EUR` | Currency code after the amount. SEK is not written where everything is SEK |
 | Exchange rate | `11,4586` | Four decimals |
@@ -31,7 +31,9 @@ Amounts follow the person's **Talformat** ([theming.md](theming.md#talformat)): 
 - Invalid input stays in the field as typed and gets an inline error.
 - Amount inputs read the person's Talformat only. Text that the two forms would read as two different amounts is refused with its own error, for example `1,234` in a currency with three decimals.
 
-**The paste check** (plan slice 2d) looked for the space between thousands that every checked spreadsheet reads as a number, as the plan asks. It found none: Excel set to Swedish read only the plain space U+0020, and Google Sheets set to Swedish read no grouped amount with any of the three spaces. So the choice waits for the owner, as one question, as the plan says. Until the owner answers, the build uses U+0020, held in one constant (`packages/i18n/src/amount.ts`): the only space that a checked spreadsheet read, and the one that the established screens write.
+**The paste check** (plan slice 2d, D47) looked for the space between thousands that every checked spreadsheet reads as a number, as the plan asks. It found none: Excel set to Swedish read only the plain space U+0020, and Google Sheets set to Sweden read no grouped amount as a number, with U+0020, U+00A0 or U+202F, in either paste. Only `-5,00`, with no group sign, passed there.
+
+So the owner chose on 2026-12-03: on a screen, the gap between thousands comes from the layout, never from a character. Each group of three after the first is its own span with a left margin of about 0.25em. A copied amount then holds the digits with no group sign, such as `-1234567,89`, and Excel and Google Sheets set to Swedish read it as a number (the gap check below). Slice 2d's part 5 builds the amount on screen this way. Texts outside the screens, such as the server's problem details, MCP answers and mails, keep the plain space U+0020, held in one constant (`GROUP_SIGNS` in `packages/i18n/src/amount.ts`). The English form does not change: its group sign is the comma, which Excel and Google Sheets set to English read.
 
 The check ran on 2026-12-03 with made-up amounts only. A browser copied each amount cell as a person does, and both clipboard flavours, `text/html` and `text/plain`, were pasted into each spreadsheet. A cell passes when the spreadsheet reads a number with the right value; "text" means it kept the cell as text. Each candidate's row held seven amounts: `1 234,50`, `-1 234,50`, `1 234`, `-1 234`, `1 234 567,89`, `-1 234 567,89` and `-5,00`, each in its form. The U+2212 row held one amount per candidate, with U+2212 as its minus: `−1 234,50` with each of the three spaces, and `−1,234.50`.
 
@@ -56,6 +58,27 @@ Google Sheets on the web, which shows no version number, by a paste with Control
 | both forms | any | U+2212 | text | text | text | text |
 
 (1) But `-5,00`, which has no group sign, passed. (2) Chromium writes U+00A0 as U+0020 in `text/plain`, and keeps U+00A0 in `text/html`. (3) And `1,234` and `-1,234` became the numbers 1.234 and -1.234: a wrong value with no sign of it. (4) And `1,234` and `-1,234` became the numbers 1.234 and -1.234, and `-5.00` became the time -05:00, the number -0.2083: wrong values with no sign of them. The hyphen-minus pasted as a minus wherever the rest of the amount was read; U+2212 stayed text everywhere. LibreOffice was not checked: none was at hand.
+
+**The gap check** ran on 2026-12-03 with made-up amounts only, after the owner's choice. A page in Chrome 157 held 14 amount cells: the seven amounts above with the gap from the layout, and the same seven with no group sign at all. Each cell was copied as a person copies it, and pasted four ways: into Google Sheets with the locale Sweden, by Control+V and as text only (Control+Shift+V), and into Excel 16.0.20625.20142 with Excel's own number signs set to Swedish, from `text/html` and from `text/plain`. All 56 pastes gave a number with the right value. Both clipboard flavours held only digits, U+002D and U+002C, with nothing between the digits. The gap reached `text/html` only as inline CSS, `margin-left`.
+
+| Cell | On screen | Copied | Sheets sv, Control+V | Sheets sv, text only | Excel sv, HTML paste | Excel sv, text paste |
+|---|---|---|---|---|---|---|
+| gap | `1 234,50` | `1234,50` | pass | pass | pass | pass |
+| gap | `-1 234,50` | `-1234,50` | pass | pass | pass | pass |
+| gap | `1 234` | `1234` | pass | pass | pass | pass |
+| gap | `-1 234` | `-1234` | pass | pass | pass | pass |
+| gap | `1 234 567,89` | `1234567,89` | pass | pass | pass | pass |
+| gap | `-1 234 567,89` | `-1234567,89` | pass | pass | pass | pass |
+| gap | `-5,00` | `-5,00` | pass | pass | pass | pass |
+| no group sign | `1234,50` | `1234,50` | pass | pass | pass | pass |
+| no group sign | `-1234,50` | `-1234,50` | pass | pass | pass | pass |
+| no group sign | `1234` | `1234` | pass | pass | pass | pass |
+| no group sign | `-1234` | `-1234` | pass | pass | pass | pass |
+| no group sign | `1234567,89` | `1234567,89` | pass | pass | pass | pass |
+| no group sign | `-1234567,89` | `-1234567,89` | pass | pass | pass | pass |
+| no group sign | `-5,00` | `-5,00` | pass | pass | pass | pass |
+
+In the gap rows, "On screen" writes the gap as a space; the page held no character there.
 
 ## 2. Tables and lists
 
