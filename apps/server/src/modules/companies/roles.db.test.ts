@@ -797,14 +797,18 @@ describe("the database roles", () => {
         await client.query(`ALTER DEFAULT PRIVILEGES IN SCHEMA audit GRANT USAGE ON TYPES TO ${named}`);
         // The group's too, of every kind: grants in a schema and for every
         // schema, with a grant option, and revokes from PUBLIC and from the
-        // group itself.
+        // group itself. Each entry also names a role that stays, or lacks a
+        // privilege that PostgreSQL gives by default, so it outlives DROP
+        // OWNED BY the reader that is removed first, and the group's steps
+        // must clear it.
         await client.query(`ALTER DEFAULT PRIVILEGES FOR ROLE nortfox_reader IN SCHEMA ledger GRANT ALL ON TABLES TO nortfox_app, nortfox_owner, ${named}`);
         await client.query(`ALTER DEFAULT PRIVILEGES FOR ROLE nortfox_reader GRANT USAGE ON TYPES TO ${named}`);
+        await client.query("ALTER DEFAULT PRIVILEGES FOR ROLE nortfox_reader REVOKE USAGE ON TYPES FROM PUBLIC");
         await client.query("ALTER DEFAULT PRIVILEGES FOR ROLE nortfox_reader REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC");
         await client.query("ALTER DEFAULT PRIVILEGES FOR ROLE nortfox_reader REVOKE ALL ON TABLES FROM nortfox_reader");
         await client.query("ALTER DEFAULT PRIVILEGES FOR ROLE nortfox_reader GRANT SELECT ON SEQUENCES TO nortfox_app WITH GRANT OPTION");
         await client.query("ALTER DEFAULT PRIVILEGES FOR ROLE nortfox_reader GRANT CREATE ON SCHEMAS TO PUBLIC");
-        await client.query(`ALTER DEFAULT PRIVILEGES FOR ROLE nortfox_reader GRANT SELECT ON LARGE OBJECTS TO ${named}`);
+        await client.query(`ALTER DEFAULT PRIVILEGES FOR ROLE nortfox_reader GRANT SELECT ON LARGE OBJECTS TO ${named}, nortfox_app`);
         // Never for another role.
         await expectError(client.query(`ALTER DEFAULT PRIVILEGES FOR ROLE nortfox_owner GRANT SELECT ON TABLES TO ${named}`), INSUFFICIENT_PRIVILEGE);
         await expectError(client.query(`ALTER DEFAULT PRIVILEGES FOR ROLE nortfox_test_reader_b GRANT SELECT ON TABLES TO ${named}`), INSUFFICIENT_PRIVILEGE);
@@ -813,9 +817,9 @@ describe("the database roles", () => {
       }
       // The entries for every schema also keep the role's own privileges on what it would make.
       expect(await entries()).toEqual([
-        `nortfox_reader L * {nortfox_reader=rw/nortfox_reader,${named}=r/nortfox_reader}`,
+        `nortfox_reader L * {nortfox_app=r/nortfox_reader,nortfox_reader=rw/nortfox_reader,${named}=r/nortfox_reader}`,
         "nortfox_reader S * {nortfox_app=r*/nortfox_reader,nortfox_reader=rwU/nortfox_reader}",
-        `nortfox_reader T * {=U/nortfox_reader,nortfox_reader=U/nortfox_reader,${named}=U/nortfox_reader}`,
+        `nortfox_reader T * {nortfox_reader=U/nortfox_reader,${named}=U/nortfox_reader}`,
         "nortfox_reader f * {nortfox_reader=X/nortfox_reader}",
         "nortfox_reader n * {=C/nortfox_reader,nortfox_reader=UC/nortfox_reader}",
         "nortfox_reader r * {}",
@@ -827,7 +831,20 @@ describe("the database roles", () => {
       // reader holds that one too.
       await expectError(admin.query(`DROP ROLE ${named}`), DEPENDENT_OBJECTS_STILL_EXIST);
       await expectError(admin.query(`DROP ROLE ${reader}`), DEPENDENT_OBJECTS_STILL_EXIST);
-      await removeReader(admin, named);
+      await removeReader(admin, named, async () => {
+        // DROP OWNED BY the reader takes it out of the group's entries, but
+        // leaves an entry of each kind for the group's steps to clear.
+        expect(await entries()).toEqual([
+          "nortfox_reader L * {nortfox_app=r/nortfox_reader,nortfox_reader=rw/nortfox_reader}",
+          "nortfox_reader S * {nortfox_app=r*/nortfox_reader,nortfox_reader=rwU/nortfox_reader}",
+          "nortfox_reader T * {nortfox_reader=U/nortfox_reader}",
+          "nortfox_reader f * {nortfox_reader=X/nortfox_reader}",
+          "nortfox_reader n * {=C/nortfox_reader,nortfox_reader=UC/nortfox_reader}",
+          "nortfox_reader r * {}",
+          "nortfox_reader r ledger {nortfox_owner=arwdDxtm/nortfox_reader,nortfox_app=arwdDxtm/nortfox_reader}",
+          `${reader} r * {nortfox_app=ar/${reader},${reader}=arwdDxtm/${reader}}`,
+        ]);
+      });
       expect(await entries()).toEqual([`${reader} r * {nortfox_app=ar/${reader},${reader}=arwdDxtm/${reader}}`]);
       await removeReader(admin, reader);
       expect(await entries()).toEqual([]);
@@ -936,8 +953,9 @@ describe("the database roles", () => {
    * owner's statements, with the company and an actor set, then the
    * superuser's, as `admin` in the ledger database, and last the
    * superuser's steps that clear the group's default privileges.
+   * `beforeGroupSteps`, if given, runs just before those last steps.
    */
-  async function removeReader(admin: Client, role: string): Promise<void> {
+  async function removeReader(admin: Client, role: string, beforeGroupSteps?: () => Promise<void>): Promise<void> {
     const steps = readmeSql("To remove a reader,");
     const [asOwner = "", asSuperuser = ""] = steps.replaceAll("example_reader", role).split(/^-- then, as a superuser.*$/m);
     const statements = (sql: string): string[] =>
@@ -958,6 +976,7 @@ describe("the database roles", () => {
     for (const statement of statements(asSuperuser)) {
       await admin.query(statement);
     }
+    await beforeGroupSteps?.();
     await admin.query(readmeSql("To clear the default privileges of the group `nortfox_reader`,"));
   }
 
