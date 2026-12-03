@@ -9,9 +9,11 @@
 // package's build leaves out. A file of another extension named like a test
 // ships, so it is read. The catalogues of packages/i18n are read too, each
 // .ts file right in its folder catalogue/. A string value of a catalogue's
-// object is a text, never SQL, so the guard reads it as a text: a SET or
-// RESET in it starts no statement (CATALOGUE_TEXTS). Every other rule
-// reads the texts, and every other part of a catalogue is read as code.
+// object, the one that the file exports under its own name (en in en.ts),
+// is a text, never SQL, so the guard reads it as a text: a SET LOCAL, a SET
+// SESSION, a plain SET or a RESET in it starts no statement
+// (CATALOGUE_TEXTS). Every other rule reads the texts, and every other part
+// of a catalogue, another object in it too, is read as code.
 // In that code:
 //
 // - Only modules/memberships/resolve.ts names access.active_membership, the
@@ -32,15 +34,16 @@
 //   or channel: no other file names them (nortfox.company_id and the rest),
 //   or names a way to set a setting whose name comes from elsewhere:
 //   set_config, a SET or RESET statement (SET LOCAL and SET SESSION
-//   anywhere, and a plain SET or RESET where it starts a statement: after a
-//   quote, a semicolon or a template's interpolation, which may end one,
-//   also glued to a quoted name or an interpolation, as SET"…" or
-//   SET${…}), pg_settings, or a DO block, also glued to its string or an
-//   interpolation, as DO'…' or DO${…}, which runs statements that a text
-//   cannot read. SET CONSTRAINTS and SET TRANSACTION set no setting, and an
-//   UPDATE names its table as it is, not through an interpolation, so its
-//   SET starts no statement, nor does a SET or RESET in a catalogue's text,
-//   such as "Set up two-step sign-in". The migration runner pins its own
+//   anywhere but in a catalogue's text, and a plain SET or RESET where it
+//   starts a statement: after a quote, a semicolon or a template's
+//   interpolation, which may end one, also glued to a quoted name or an
+//   interpolation, as SET"…" or SET${…}), pg_settings, or a DO block, also
+//   glued to its string or an interpolation, as DO'…' or DO${…}, which runs
+//   statements that a text cannot read. SET CONSTRAINTS and SET TRANSACTION
+//   set no setting, and an UPDATE names its table as it is, not through an
+//   interpolation, so its SET starts no statement, nor does a SET LOCAL, a
+//   SET SESSION, a plain SET or a RESET in a catalogue's text, such as "Set
+//   up two-step sign-in". The migration runner pins its own
 //   search path with set_config, for its reason. A transaction in a company
 //   takes its company only as a company access (db/database.ts), which only
 //   resolve.ts makes.
@@ -131,17 +134,19 @@ export const TABLE_EXCEPTIONS: Readonly<Record<string, TableException>> = {
 
 /**
  * The catalogues of packages/i18n: each .ts file right in its folder
- * catalogue/, whose texts the patterns of a SET or RESET statement do not
- * read, and why. A text is a string value of the catalogue's object: a
+ * catalogue/, whose texts the patterns of a SET or RESET statement (SET
+ * LOCAL, SET SESSION, and a plain SET or RESET that starts a statement) do
+ * not read, and why. A text is a string value of the catalogue's object: a
  * string or a template literal with no interpolation, as the value of a
- * property of the object that the file exports as a const, or of an object
- * in it, such as a count text's. A key, a template literal with an
- * interpolation, and every other part of the file are no text, so they are
+ * property of the one object that the file exports as a const under its
+ * own name, en in en.ts, or of an object in it, such as a count text's. A
+ * key, a template literal with an interpolation, another object or
+ * declarator, and every other part of the file are no text, so they are
  * read. A file of another path or extension is no catalogue.
  */
 export const CATALOGUE_TEXTS = {
   files: /^packages\/i18n\/src\/catalogue\/[^/]+\.ts$/,
-  why: "A text of a catalogue is a value that translate() fills in, and that a screen, a problem detail or a mail shows. It is never SQL, so a SET or RESET in it starts no statement, and an English text may hold the word Set or Reset where a statement could start, as in \"Set up two-step sign-in\". Code that ran a text as SQL would be code written to hide what it runs, which no text guard sees. Every other rule still reads the texts.",
+  why: "A text of a catalogue is a value that translate() fills in, and that a screen, a problem detail or a mail shows. It is never SQL, so a SET LOCAL, a SET SESSION, a SET or a RESET in it starts no statement, and an English text may hold the word Set or Reset where a statement could start, as in \"Set up two-step sign-in\". Code that ran a text as SQL would be code written to hide what it runs, which no text guard sees. Every other rule still reads the texts.",
 } as const;
 
 /** One file of the code the guard reads, by its path in the repository. */
@@ -258,12 +263,16 @@ function textsIn(object: ts.ObjectLiteralExpression, file: ts.SourceFile): (read
 /**
  * A catalogue's source with each of its texts (CATALOGUE_TEXTS) blanked to
  * spaces, but for its line breaks, so every line keeps its number: the
- * string values of each object that the file exports as a const, as
- * TypeScript parses them.
+ * string values of the catalogue's object, as TypeScript parses them. That
+ * is the one object that the file at `path` exports as a const under the
+ * file's own name, en in en.ts. Another object, another declarator of the
+ * same statement, and a second const of that name keep their strings, so
+ * they are read as code.
  */
-function withoutTexts(source: string): string {
+function withoutTexts(path: string, source: string): string {
+  const name = path.slice(path.lastIndexOf("/") + 1, -".ts".length);
   const file = ts.createSourceFile("catalogue.ts", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-  const texts = file.statements.flatMap((statement) => {
+  const named = file.statements.flatMap((statement) => {
     if (
       !ts.isVariableStatement(statement) ||
       statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword) !== true ||
@@ -273,11 +282,11 @@ function withoutTexts(source: string): string {
     ) {
       return [];
     }
-    return statement.declarationList.declarations.flatMap((declaration) => {
-      const value = declaration.initializer === undefined ? undefined : unwrapped(declaration.initializer);
-      return value !== undefined && ts.isObjectLiteralExpression(value) ? textsIn(value, file) : [];
-    });
+    return statement.declarationList.declarations.filter((declaration) => ts.isIdentifier(declaration.name) && declaration.name.text === name);
   });
+  const [only] = named;
+  const value = named.length === 1 && only?.initializer !== undefined ? unwrapped(only.initializer) : undefined;
+  const texts = value !== undefined && ts.isObjectLiteralExpression(value) ? textsIn(value, file) : [];
   let blanked = source;
   for (const [start, end] of texts) {
     blanked = blanked.slice(0, start) + blanked.slice(start, end).replace(/[^\n\r\u2028\u2029]/g, " ") + blanked.slice(end);
@@ -322,7 +331,7 @@ const SET_CONFIG = new RegExp(`${NOT_AN_IDENTIFIER_BEFORE}set_config${NOT_AN_IDE
  */
 const GLUED = '(?:\\\\?"(?=[\\w$\\u0080-\\uffff])|\\$\\{)';
 
-/** SET LOCAL and SET SESSION, anywhere. */
+/** SET LOCAL and SET SESSION, anywhere but in a catalogue's text. */
 const SET_LOCAL_OR_SESSION = new RegExp(`${NOT_AN_IDENTIFIER_BEFORE}set${SQL_SPACE}+(?:local|session)${NOT_AN_IDENTIFIER_AFTER}`, "gi");
 
 /** A SET or a RESET that starts a statement (SETTINGS). */
@@ -333,9 +342,10 @@ const SET_OR_RESET = new RegExp(
 
 /**
  * The transaction's settings, in any case; and the ways to set a setting by
- * a name from elsewhere, in any case: SET LOCAL and SET SESSION anywhere; a
- * SET or a RESET that starts a statement, after a semicolon, a string's
- * opening quote or a template's interpolation, which may end a statement,
+ * a name from elsewhere, in any case: SET LOCAL and SET SESSION anywhere
+ * but in a catalogue's text; a SET or a RESET that starts a statement,
+ * after a semicolon, a string's opening quote or a template's
+ * interpolation, which may end a statement,
  * with a space, a comment, a quoted name or an interpolation after it, but
  * not SET CONSTRAINTS, SET TRANSACTION, or a JS setter or variable named
  * set; pg_settings; and a DO block, with its body dollar-quoted or a
@@ -345,7 +355,8 @@ const SET_OR_RESET = new RegExp(
  * as it is, not through an interpolation. PostgreSQL reads DO glued to a
  * dollar quote or to E' as one name, so neither is a DO block. A text of a
  * catalogue holds no statement (CATALOGUE_TEXTS), so the two patterns of a
- * SET or RESET statement read a catalogue without its texts.
+ * SET or RESET statement, SET LOCAL and SET SESSION among them, read a
+ * catalogue without its texts.
  */
 const SETTINGS: readonly RegExp[] = [
   new RegExp(dotted("nortfox", "(?:company_id|actor_id|actor_kind|channel)"), "gi"),
@@ -443,7 +454,7 @@ function lineAt(read: ReadText, index: number): number {
 function fileProblems(file: SourceFile): string[] {
   const found: { readonly line: number; readonly rule: number; readonly problem: string }[] = [];
   const read = unescaped(file.text);
-  const statements = CATALOGUE_TEXTS.files.test(file.path) ? unescaped(withoutTexts(file.text)) : read;
+  const statements = CATALOGUE_TEXTS.files.test(file.path) ? unescaped(withoutTexts(file.path, file.text)) : read;
   RULES.forEach((rule, index) => {
     for (const pattern of rule.patterns(file.path)) {
       const text = pattern === SET_LOCAL_OR_SESSION || pattern === SET_OR_RESET ? statements : read;

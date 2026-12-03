@@ -15,8 +15,8 @@
 // name, and a manifest that maps imports, points outside the source or names
 // a test. It reads a test-named file that the build ships. It reads a text
 // of a catalogue as a text, where a SET or RESET starts no statement, and
-// refuses one in the rest of a catalogue and in a file that only looks
-// like one. The catalog's half is
+// refuses one in the rest of a catalogue, another object in it too, and in
+// a file that only looks like one. The catalog's half is
 // apps/server/src/modules/memberships/one-function.db.test.ts.
 
 import { readFileSync } from "node:fs";
@@ -850,6 +850,12 @@ describe("the texts of the catalogues (#129)", () => {
   it.each([
     ["a statement in the file's code", ['export const en = { "x.y": "Done" } as const;', 'await tx.query("SET ROLE nortfox_owner");'], 2],
     ["a const beside the catalogue's object", ['const statement = "RESET ALL";', 'export const en = { "x.y": "Done" } as const;'], 1],
+    ["a second exported object beside the catalogue's", ['export const en = { "x.y": "Done" } as const;', 'export const statements = { reset: "RESET ROLE", role: "SET ROLE nortfox_owner" };'], 2],
+    ["a second declarator beside the catalogue's object", ['export const en = { "x.y": "Done" }, q = { r: "RESET ROLE" };'], 1],
+    ["an exported object of another name", ['export const english = { "x.y": "Set up two-step sign-in" } as const;'], 1],
+    ["the other catalogue's object", ['export const sv = { "x.y": "Set up two-step sign-in" } as const;'], 1],
+    ["a second object of the catalogue's name", ['export const en = { "x.y": "Done" } as const;', 'export const en = { "x.z": "RESET ROLE" } as const;'], 2],
+    ["the first of two objects of the catalogue's name", ['export const en = { "x.z": "RESET ROLE" } as const;', 'export const en = { "x.y": "Done" } as const;'], 1],
     ["an object that is not exported", ['const en = { "x.y": "Set up two-step sign-in" } as const;'], 1],
     ["an exported let", ['export let en = { "x.y": "Set up two-step sign-in" };'], 1],
     ["an exported await using", ['export await using en = { "x.y": "Set up two-step sign-in" };'], 1],

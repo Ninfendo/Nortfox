@@ -562,6 +562,10 @@ describe("the JSX text rule reads the object of a method that gives back its ite
         'export const x = <p>{["Nej", "Ja"].shift()}</p>;',
         'export const x = <p>{["Nej", "Ja"].toString()}</p>;',
         'export const x = <p>{["Nej", "Ja"].toLocaleString()}</p>;',
+        'export const x = <p>{["Nej", "Ja"].copyWithin(0, 1)}</p>;',
+        'export const x = <p>{["Nej", "Ja"].entries()}</p>;',
+        'export const x = <p>{"Nej Ja".match(/N/g)}</p>;',
+        'export const x = <p>{"Nej Ja".matchAll(/N/g)}</p>;',
         // An argument that puts text in the result: concat's, join's separator, a fill, a replacement, an item put in.
         'export const x = <p>{t("app.name").concat(" kr")}</p>;',
         'export const x = <p>{[t("app.name")].concat(["Ja"])}</p>;',
@@ -597,6 +601,10 @@ describe("the JSX text rule reads the object of a method that gives back its ite
         'export const x = <p>{["sv", "en"].includes(version) ? t("app.name") : null}</p>;',
         'export const x = <p>{count.toLocaleString("sv-SE")}</p>;',
         'export const x = <p>{String(count).padStart(4, "0")}</p>;',
+        // A pattern and a separator, which put no text in the result.
+        'export const x = <p>{t("app.name").replace("app", "")}</p>;',
+        'export const x = <p>{t("app.name").replaceAll("app", "")}</p>;',
+        'export const x = <p>{t("app.name").split("a")}</p>;',
         // The methods on a text from the catalogue, or on items that hold no text.
         'export const x = <p>{t("app.name").toUpperCase()}</p>;',
         'export const x = <p>{[t("app.name"), t("health.checking")].join(", ")}</p>;',
@@ -611,6 +619,68 @@ describe("the JSX text rule reads the object of a method that gives back its ite
 describe("the JSX text rule reads what an assignment assigns, not its target (#133)", () => {
   it.each(SCREENS)("lets a target that holds a literal through in %s", async (path) => {
     expect(await screenMessages(path, 'export const x = (name: string) => <p>{(["Spara"][0] = name)}</p>;')).toEqual([]);
+  });
+});
+
+describe("the JSX text rule reads the key that a member reads, also through a method that gives an item (#127, #130)", () => {
+  it.each(
+    SCREENS.flatMap((path) =>
+      [
+        // An item by its index, a character of a text, and an item that a spread or a hole may move.
+        'export const x = <p>{["Nej", 2][0]}</p>;',
+        'const saveText = "Spara";\nexport const x = <p>{saveText[0]}</p>;',
+        'export const x = <p>{"Nej"[count]}</p>;',
+        'export const x = (more: string[]) => <p>{[...more, "Nej"][0]}</p>;',
+        'export const x = <p>{[, "Nej"][1]}</p>;',
+        // A method that gives one item, or an array of its items in another order or with fewer, and a key of that item.
+        'const VAT = [{ code: "MP1", rate: 25 }, { code: "MP2", rate: 12 }];\nexport const x = (c: string) => <td>{VAT.find((v) => v.code === c)?.code}</td>;',
+        'const ACCOUNTS = [{ number: 1930, kind: "bank", active: true }];\nexport const x = <p>{ACCOUNTS.at(0)?.kind}</p>;',
+        'const ACCOUNTS = [{ number: 1930, kind: "bank", active: true }];\nexport const x = <p>{ACCOUNTS.filter((a) => a.active)[0]?.kind}</p>;',
+        'export const x = <p>{["", "Nej"].filter(Boolean)[0]}</p>;',
+        'export const x = <p>{[t("app.name"), "Nej"].toSorted()[0]}</p>;',
+        'export const x = <p>{[t("app.name"), "Nej"].reverse()[0]}</p>;',
+        // A method of a const object literal, called or passed by its member.
+        'const m = { save: () => "Spara" };\nexport const x = <p>{m.save()}</p>;',
+        'const m = { save() { return "Spara"; } };\nexport const x = <p>{m.save()}</p>;',
+        'const m = { render: () => "Spara" };\nexport const x = <p>{[1].map(m.render)}</p>;',
+        'const m = { file: { save: () => "Spara" } };\nexport const x = <p>{m.file.save()}</p>;',
+        'const renders = [() => "Spara"];\nexport const x = <p>{renders[0]?.()}</p>;',
+      ].map((code) => [path, code] as const),
+    ),
+  )("refuses literal text in %s: %s", async (path, code) => {
+    const found = await screenMessages(path, code);
+    expect(found.some(({ message }) => message.includes(SCREEN_TEXT)), JSON.stringify(found)).toBe(true);
+  });
+
+  it.each(
+    SCREENS.flatMap((path) =>
+      [
+        // The length of a const array of codes or of a const code, and an item that holds no text.
+        'const COLUMNS = ["date", "amount", "account"] as const;\nexport const x = <p>{COLUMNS.length}</p>;',
+        'const STEPS = ["account", "company", "done"] as const;\nexport const x = (index: number) => <p>{index + 1} / {STEPS.length}</p>;',
+        'const code = "SEK";\nexport const x = <p>{code.length}</p>;',
+        'const PAIR = ["SEK", 2] as const;\nexport const x = <p>{PAIR[1]}</p>;',
+        'const code = "SEK";\nexport const x = <p>{code[0]?.length}</p>;',
+        'export const x = <p>{`${version} kr`.length}</p>;',
+        // A number of an item that a method gives, from a const table.
+        'const VAT = [{ code: "MP1", rate: 25 }, { code: "MP2", rate: 12 }];\nexport const x = (c: string) => <td>{VAT.find((v) => v.code === c)?.rate} %</td>;',
+        'const ACCOUNTS = [{ number: 1930, kind: "bank", active: true }];\nexport const x = <p>{ACCOUNTS.at(0)?.number}</p>;',
+        'const ACCOUNTS = [{ number: 1930, kind: "bank", active: true }];\nexport const x = <p>{ACCOUNTS.filter((a) => a.active).length}</p>;',
+        'const plans = [{ code: "basic", months: 1 }, { code: "plus", months: 12 }];\nexport const x = (i: number) => <p>{plans.at(i)?.months}</p>;',
+        'const plans = [{ code: "basic", months: 1 }, { code: "plus", months: 12 }];\nexport const x = (id: string) => <p>{plans.find((plan) => plan.code === id)?.months}</p>;',
+        'const plans = [{ code: "basic", months: 1, open: true }];\nexport const x = <span>{plans.filter((plan) => plan.open).length}</span>;',
+        'const rows = [{ id: "a", amount: 2 }];\nexport const x = <p>{rows.find((r) => r.amount > count)?.amount}</p>;',
+        'const rows = [{ id: "a", amount: 2 }];\nexport const x = <p>{rows.toSorted((a, b) => a.amount - b.amount)[0]?.amount}</p>;',
+        // A method of a const object whose result is no text, and one passed to map over codes.
+        'const m = { save: () => t("app.name"), id: "save" };\nexport const x = <p>{m.save()}</p>;',
+        'const m = { render: (code: string) => <option key={code} value={code}>{t("app.name")}</option> };\nexport const x = <select>{["sv", "en"].map(m.render)}</select>;',
+        // A cycle through a call, which the rule leaves without looping.
+        "const a: () => string = a();\nexport const x = <p>{a()}</p>;",
+        "const m: { a: () => string } = { a: m.a() };\nexport const x = <p>{m.a()}</p>;",
+      ].map((code) => [path, code] as const),
+    ),
+  )("lets a value that holds no text through in %s: %s", async (path, code) => {
+    expect(await screenMessages(path, code)).toEqual([]);
   });
 });
 

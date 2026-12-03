@@ -311,6 +311,20 @@ function* resultsOf(node, keys) {
 /** A key that is not written where it is read, as in labels[i]: it may be any item's or value's. */
 const ANY_KEY = Symbol("any key");
 
+/** An index of an array or of a text, as a member writes it: 0, 1, 2 and so on. */
+const INDEX = /^(?:0|[1-9][0-9]*)$/u;
+
+/** A key that may read an item of an array or a character of a text: an index, or a key that is not written. */
+const isIndex = (key) => key === ANY_KEY || INDEX.test(key);
+
+/**
+ * Whether the keys still to read (`path`) give no text from a string, a
+ * template literal or a sum: a key that is no index, such as length, reads a
+ * number or a method, and nothing read from that is the string's text. So
+ * code.length and `${n} kr`.length show a number.
+ */
+const readsNoText = (path) => !path.every(isIndex);
+
 /** The key that a member reads: its name after a dot, or a string or a number in brackets. */
 function memberKey(member) {
   if (member.computed) {
@@ -335,9 +349,10 @@ const NO_ARGUMENT = Infinity;
  * array or a string: one of its items, some of them, or its own text. Each
  * has the index of its first argument that puts items or text in the result
  * too, such as concat's, join's separator, padStart's fill or replace's
- * replacement, or NO_ARGUMENT. map, flatMap, reduce and the other methods
- * whose result comes from a callback are not here: a call carries on the
- * functions it takes, so ["sv", "en"].map(fn) reads fn and not its codes.
+ * replacement, or NO_ARGUMENT: replace's pattern and split's separator are
+ * not in the result. map, flatMap, reduce and the other methods whose result
+ * comes from a callback are not here: a call carries on the functions it
+ * takes, so ["sv", "en"].map(fn) reads fn and not its codes.
  */
 const OWN_RESULT = new Map([
   // An array's and a string's.
@@ -363,12 +378,16 @@ const OWN_RESULT = new Map([
   ["toReversed", NO_ARGUMENT],
   ["sort", NO_ARGUMENT],
   ["toSorted", NO_ARGUMENT],
+  ["copyWithin", NO_ARGUMENT],
   ["values", NO_ARGUMENT],
+  ["entries", NO_ARGUMENT],
   // A string's.
   ["charAt", NO_ARGUMENT],
   ["substring", NO_ARGUMENT],
   ["substr", NO_ARGUMENT],
   ["split", NO_ARGUMENT],
+  ["match", NO_ARGUMENT],
+  ["matchAll", NO_ARGUMENT],
   ["toUpperCase", NO_ARGUMENT],
   ["toLowerCase", NO_ARGUMENT],
   ["toLocaleUpperCase", NO_ARGUMENT],
@@ -386,6 +405,22 @@ const OWN_RESULT = new Map([
   ["normalize", NO_ARGUMENT],
   ["toWellFormed", NO_ARGUMENT],
 ]);
+
+/**
+ * The methods of OWN_RESULT that give one item of their object, or one
+ * character of a string: the object is read with ANY_KEY before the keys
+ * that the result is read with, so VAT.find(fn)?.rate reads each item's rate.
+ */
+const GIVES_AN_ITEM = new Set(["at", "find", "findLast", "pop", "shift"]);
+
+/**
+ * The methods of OWN_RESULT that give their object, or some of its items or
+ * of its text, maybe in another order: the object is read with the keys that
+ * the result is read with, an index as ANY_KEY, so rows.filter(fn).length
+ * reads no item and rows.toSorted()[0] reads any. The other methods make a
+ * new value of their object, such as join's text, so it is read whole.
+ */
+const GIVES_ITS_ITEMS = new Set(["slice", "concat", "filter", "fill", "splice", "toSpliced", "with", "reverse", "toReversed", "sort", "toSorted", "copyWithin", "values"]);
 
 /**
  * The initializer of the const that `name` names, in the same file, as in
@@ -407,27 +442,47 @@ function constValue(sourceCode, name) {
 /** Follows no name: the guard of a spread attribute reads only what is written there. */
 const noConst = () => undefined;
 
-/** Whether `part` is a function written there, or a const's name that `constOf` follows to one. */
-function isFunctionValue(part, constOf) {
-  const seen = new Set();
-  let value = part;
-  while (value?.type === "Identifier" && !seen.has(value)) {
-    seen.add(value);
-    value = constOf(value);
-  }
-  return value !== undefined && FUNCTION_VALUE.has(value.type);
+/** A function, whose value is its own, or a call, which functionsOf does not read into. */
+const isFunctionOrCall = (node) => FUNCTION_VALUE.has(node.type) || node.type === "CallExpression";
+
+/**
+ * The functions that `part` is, as valuesOf follows it but not into a call
+ * or a function: a function written there, or one that a const's name, a
+ * member of a const object literal, an item of a const array or a branch
+ * gives, such as m.save in const m = { save: () => "Spara" }. Only a
+ * function counts, so the codes in ["sv", "en"] are not read.
+ */
+function functionsOf(part, keys, constOf) {
+  return [...valuesOf(part, keys, constOf, isFunctionOrCall)].filter(([node, path]) => FUNCTION_VALUE.has(node.type) && path.length === 0).map(([node]) => node);
 }
 
 /**
- * The parts of a call that carry its value on: the function it calls and
- * the functions it takes, written there or bound to a const; and for a
- * method of OWN_RESULT, the object it is called on and the arguments that
+ * The keys to read the object of a method of OWN_RESULT with, when its
+ * result is read with `path` (GIVES_AN_ITEM, GIVES_ITS_ITEMS): none, so all
+ * of it, for a method that makes a new value of it.
+ */
+function objectPath(method, path) {
+  if (GIVES_AN_ITEM.has(method)) {
+    return [...path, ANY_KEY];
+  }
+  if (GIVES_ITS_ITEMS.has(method)) {
+    return path.length > 0 && isIndex(path.at(-1)) ? [...path.slice(0, -1), ANY_KEY] : path;
+  }
+  return [];
+}
+
+/**
+ * The parts of a call whose result is read with `path` that carry its value
+ * on, each with the keys to read from it: the function it calls and the
+ * functions it takes (functionsOf), whole; and for a method of OWN_RESULT,
+ * the object it is called on (objectPath) and, whole, the arguments that
  * put text in its result.
  */
-function callFields(call, constOf) {
-  const parts = [call.callee, ...call.arguments].filter((part) => isFunctionValue(part, constOf));
-  const from = call.callee.type === "MemberExpression" ? OWN_RESULT.get(memberKey(call.callee)) : undefined;
-  return from === undefined ? parts : [...parts, call.callee.object, ...call.arguments.slice(from)];
+function callFields(call, path, keys, constOf) {
+  const functions = [call.callee, ...call.arguments].flatMap((part) => functionsOf(part, keys, constOf)).map((fn) => [fn, []]);
+  const method = call.callee.type === "MemberExpression" ? memberKey(call.callee) : undefined;
+  const from = OWN_RESULT.get(method);
+  return from === undefined ? functions : [...functions, [call.callee.object, objectPath(method, path)], ...call.arguments.slice(from).map((argument) => [argument, []])];
 }
 
 /**
@@ -445,19 +500,25 @@ function callFields(call, constOf) {
  * object literal then gives only the value of that key, and of a key that
  * is not written, so menu.save reads "Spara" in const menu = { save: "Spara",
  * size: 2 } and menu.size does not. A key that the member does not write,
- * as in labels[i], reads every value, and an array gives every item. The
- * keys go on through a conditional, a logical, a type assertion, a spread,
- * a sequence, an assignment, an optional chain and a name. A node that makes
- * a new value, such as a call, a + or a template literal, reads its parts
- * whole.
+ * as in labels[i], reads every value, and every item of an array. An array
+ * gives the item of an index, such as PAIR[1], or any item from the first
+ * spread on, which may move it, and nothing for a key that is no index,
+ * such as length. A string, a template literal and a + give no text for
+ * such a key (readsNoText), so COLUMNS.length and code.length show a
+ * number. The keys go on through a conditional, a logical, a type
+ * assertion, a spread, a sequence, an assignment, an optional chain, a name
+ * and a method of OWN_RESULT (callFields). Another node that makes a new
+ * value, such as a call, a + or a template literal, reads its parts whole.
  * A function's value is what it returns, and what it yields if it is a
  * generator (resultsOf): a render-function child such as a select's value,
  * children={fn} or render={fn}. A call carries on the parts of callFields:
- * an IIFE, .map's callback, a const function called or passed by its name,
- * and the object of a method of OWN_RESULT, so ["Nej", "Ja"].at(i) and
- * "Nej".toUpperCase() are read. A call's other arguments do not, so
- * t("key") and a code that a formatter takes are let through, nor does the
- * object of another method: ["sv", "en"].map(fn) holds codes. A tagged
+ * an IIFE, .map's callback, a function called or passed by a const's name
+ * or by a member of a const object literal, as m.save(), and the object of
+ * a method of OWN_RESULT, so ["Nej", "Ja"].at(i) and "Nej".toUpperCase() are
+ * read, and VAT.find(fn)?.rate reads each item's rate. A call's other
+ * arguments do not, so t("key") and a code that a formatter takes are let
+ * through, nor does the object of another method: ["sv", "en"].map(fn)
+ * holds codes. A tagged
  * template is a call to its tag too, but its text is written in the JSX as a
  * template literal's is, and t() takes its key as a plain string, so its
  * text is read.
@@ -476,7 +537,7 @@ function valueFields(node, path, keys, constOf) {
     case "FunctionExpression":
       return fresh([...resultsOf(node.body, keys)]);
     case "CallExpression":
-      return fresh(callFields(node, constOf));
+      return callFields(node, path, keys, constOf);
     case "ChainExpression":
     case "JSXExpressionContainer":
       return same([node.expression]);
@@ -485,15 +546,32 @@ function valueFields(node, path, keys, constOf) {
     case "LogicalExpression":
       return same([node.left, node.right]);
     case "BinaryExpression":
-      return node.operator === "+" ? fresh([node.left, node.right]) : [];
+      return node.operator === "+" && !readsNoText(path) ? fresh([node.left, node.right]) : [];
     case "TSAsExpression":
     case "TSSatisfiesExpression":
     case "TSNonNullExpression":
     case "TSTypeAssertion":
     case "SpreadElement":
       return same([node.expression ?? node.argument]);
-    case "ArrayExpression":
-      return node.elements.filter((element) => element !== null).map((element) => [element, element.type === "SpreadElement" ? path : rest]);
+    case "ArrayExpression": {
+      const key = path.at(-1);
+      if (key === undefined || key === ANY_KEY) {
+        return node.elements.filter((element) => element !== null).map((element) => [element, element.type === "SpreadElement" ? path : rest]);
+      }
+      if (!isIndex(key)) {
+        return [];
+      }
+      const index = Number(key);
+      const spread = node.elements.findIndex((element) => element?.type === "SpreadElement");
+      if (spread === -1 || index < spread) {
+        const element = node.elements[index];
+        return element === undefined || element === null ? [] : [[element, rest]];
+      }
+      return node.elements
+        .slice(spread)
+        .filter((element) => element !== null)
+        .map((element) => [element, element.type === "SpreadElement" ? [...rest, ANY_KEY] : rest]);
+    }
     case "ObjectExpression": {
       const key = path.at(-1) ?? ANY_KEY;
       return node.properties.flatMap((property) => {
@@ -511,9 +589,9 @@ function valueFields(node, path, keys, constOf) {
     case "AssignmentExpression":
       return same([node.right]);
     case "TemplateLiteral":
-      return fresh(node.expressions);
+      return readsNoText(path) ? [] : fresh(node.expressions);
     case "TaggedTemplateExpression":
-      return fresh([node.quasi]);
+      return readsNoText(path) ? [] : fresh([node.quasi]);
     default:
       return [];
   }
@@ -555,8 +633,11 @@ const isObjectLiteral = (node) => node.type === "ObjectExpression";
 /** An object literal as a whole, not one that a member reads a key of: the attributes of a spread or of createElement's props. */
 const isAttributes = (node, path) => isObjectLiteral(node) && path.length === 0;
 
-/** A string literal, or a template literal, with a letter in its own text. */
-function holdsText(node) {
+/** A string literal, or a template literal, with a letter in its own text, reached with keys (`path`) that read its text (readsNoText). */
+function holdsText(node, path) {
+  if (readsNoText(path)) {
+    return false;
+  }
   if (node.type === "Literal") {
     return typeof node.value === "string" && LETTER_PATTERN.test(node.value);
   }
@@ -587,7 +668,12 @@ function setsText(member) {
  * <p>{String.raw`Spara`}</p>, <p>{...["Spara"]}</p> and
  * <p>{["Nej", "Ja"].at(i)}</p> alike. It follows a const's name to its
  * value in the same file, so const label = "Spara" and <p>{label}</p> is
- * refused, as is <p>{menu.save}</p> with const menu = { save: "Spara" }.
+ * refused, as is <p>{menu.save}</p> with const menu = { save: "Spara" },
+ * and <p>{m.save()}</p> with const m = { save: () => "Spara" }. It reads
+ * only the key that a member reads, also after a method that gives an item,
+ * so the length of a const array of codes, a number item of a const tuple
+ * and VAT.find(fn)?.rate with const VAT = [{ code: "MP1", rate: 25 }] are
+ * let through.
  * An object literal's values are read too, so an object of settings in a
  * text attribute, such as label={{ position: "top" }}, is refused, also
  * through a const: pass it under a name that is no text attribute's, such
@@ -617,8 +703,8 @@ const screenTextRule = {
     const constOf = (name) => constValue(sourceCode, name);
     const reported = new Set();
     const check = (value) => {
-      for (const [node] of valuesOf(value, keys, constOf)) {
-        if (holdsText(node) && !reported.has(node)) {
+      for (const [node, path] of valuesOf(value, keys, constOf)) {
+        if (holdsText(node, path) && !reported.has(node)) {
           reported.add(node);
           context.report({ node, messageId: "text" });
         }
