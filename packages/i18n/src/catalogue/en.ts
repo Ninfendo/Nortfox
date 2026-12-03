@@ -372,7 +372,7 @@ export const en = {
   "appearance.density.compact": "Compact",
   "appearance.density.standard": "Standard",
   "appearance.row-tint.off": "Off",
-  "appearance.row-tint.action": "Warnings and errors",
+  "appearance.row-tint.action": "Action",
   "appearance.row-tint.all": "All",
   "appearance.number-format.browser": "As the browser's language",
   "appearance.lock.lyra-square-corners": "The Lyra style always has square corners.",

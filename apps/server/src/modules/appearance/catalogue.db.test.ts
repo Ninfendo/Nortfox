@@ -67,10 +67,14 @@ describe("getAppearanceCatalogue", () => {
     expect(swedish["heading"]?.[0]).toEqual({ id: "inherit", name: "Samma som brödtext" });
     expect(swedish["body"]?.find((option) => option.id === "playfair-display")).toEqual({ id: "playfair-display", name: "Playfair", tabularDigits: true });
     expect(swedish.locks.find((lock) => lock.id === "lyra-square-corners")?.reason).toBe("Stilen Lyra har alltid raka hörn.");
+    // Täthet's and Radfärg's words are docs/design/rules.md's, section 2.
+    expect(swedish["density"]?.map((option) => option.name)).toEqual(["Kompakt", "Standard"]);
+    expect(swedish["rowTint"]?.map((option) => option.name)).toEqual(["Av", "Åtgärd", "Alla"]);
     await jsonOf(await profile.updateMe(server, session, { language: "en" }));
     const english = await catalogue();
     expect(english["base"]?.map((option) => option.name)).toEqual(["Neutral", "Stone", "Zinc", "Mauve", "Olive", "Mist", "Taupe"]);
     expect(english["mode"]?.map((option) => option.name)).toEqual(["Light", "Dark", "System"]);
+    expect(english["rowTint"]?.map((option) => option.name)).toEqual(["Off", "Action", "All"]);
     expect(english.locks.find((lock) => lock.id === "lyra-square-corners")?.reason).toBe("The Lyra style always has square corners.");
     await jsonOf(await profile.updateMe(server, session, { language: "sv" }));
   });

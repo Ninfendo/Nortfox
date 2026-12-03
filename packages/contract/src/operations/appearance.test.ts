@@ -4,8 +4,9 @@
 // value is an id of the engine's catalogue, so a value outside it, CSS text
 // among them, is refused with 400 invalid-value at its field's pointer, in
 // each field, Talformat's among them. An extra field is unknown-field, and a
-// missing one missing-field: a save names every value. The shapes use no
-// anyOf and no nullable field, which the client's generator refuses.
+// missing one invalid-value, as for every enum of the contract: a save names
+// every value. The shapes use no anyOf and no nullable field, which the
+// client's generator refuses.
 
 import { APPEARANCE_SETTINGS, DEFAULT_APPEARANCE, LOCKS } from "@nortfox/engine";
 import { describe, expect, it } from "vitest";

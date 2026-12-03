@@ -23,10 +23,14 @@ import { apiCompany, type ApiCompany } from "../../../test/users.ts";
 
 const PATH = "/v1/me/appearance";
 
-/** shadcn's values, with stone's foreground in light mode made as light as its background: a text pair that fails. */
+/**
+ * shadcn's values with two text pairs that fail: stone's foreground in light mode made as light as its
+ * background, and taupe's foreground in dark mode made as dark as its background.
+ */
 const FAILING: ThemeData = {
   ...(SHADCN_THEMES as unknown as ThemeData),
   stone: { light: { ...SHADCN_THEMES.stone.light, foreground: "oklch(0.98 0 0)" }, dark: SHADCN_THEMES.stone.dark },
+  taupe: { light: SHADCN_THEMES.taupe.light, dark: { ...SHADCN_THEMES.taupe.dark, foreground: "oklch(0.18 0 0)" } },
 };
 
 describe("a person's appearance", () => {
@@ -110,6 +114,18 @@ describe("a person's appearance", () => {
     // And with system, which uses both modes, the light mode's pair refuses it again.
     await jsonOf(await save(session, { ...DEFAULT_APPEARANCE, base: "stone", accent: "stone", chart: "stone", mode: "system" }, failing), 422);
     expect(await read(session, failing)).toMatchObject({ source: "own", values: { mode: "dark" } });
+  });
+
+  it("checks the dark mode's pairs too for system: a pair that fails only in dark mode refuses the save (I6)", async () => {
+    const session = await signedIn(failing);
+    const taupe = { ...DEFAULT_APPEARANCE, base: "taupe", accent: "taupe", chart: "taupe" } as const;
+    const refused = await jsonOf<{ code: string; data: { pairs: unknown[] } }>(await save(session, { ...taupe, mode: "system" }, failing), 422);
+    expect(refused.code).toBe("contrast-too-low");
+    expect(refused.data.pairs).toEqual([{ mode: "dark", foreground: "foreground", background: "background", ratio: expect.closeTo(1.05, 1) as number, minimum: 4.5 }]);
+    expect(await read(session, failing)).toEqual({ source: "company", values: DEFAULT_APPEARANCE });
+    // Light mode uses none of the failing values, so it is saved.
+    await jsonOf(await save(session, { ...taupe, mode: "light" }, failing));
+    expect(await read(session, failing)).toEqual({ source: "own", values: { ...taupe, mode: "light" } });
   });
 
   it("refuses by REST a value outside the catalogue, and CSS text, in each field with 400 invalid-value at its pointer (I7)", async () => {

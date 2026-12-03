@@ -310,8 +310,8 @@ export const sv = {
   // and the switcher shows it. The styles' and the fonts' names are their own. The base colours, the hues,
   // the modes, the corners, the menu's colours and accents, Samma som brödtext, Talformat's browser option
   // and the locks' reasons are theming.md's; the reason of numbers-in-inter names no font, since one reason
-  // stands for each font without tabular digits. The densities and the row tints are NortFox's own
-  // (provisional).
+  // stands for each font without tabular digits. The densities and the row tints are docs/design/rules.md's,
+  // section 2.
   "appearance.style.vega": "Vega",
   "appearance.style.nova": "Nova",
   "appearance.style.maia": "Maia",
@@ -388,7 +388,7 @@ export const sv = {
   "appearance.density.compact": "Kompakt",
   "appearance.density.standard": "Standard",
   "appearance.row-tint.off": "Av",
-  "appearance.row-tint.action": "Varningar och fel",
+  "appearance.row-tint.action": "Åtgärd",
   "appearance.row-tint.all": "Alla",
   "appearance.number-format.browser": "Som webbläsarens språk",
   "appearance.lock.lyra-square-corners": "Stilen Lyra har alltid raka hörn.",

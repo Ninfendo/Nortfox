@@ -173,6 +173,20 @@ describe("contrastFailures", () => {
     expect(contrastFailures(resolve({ mode: "dark" }, failing))).toEqual([]);
   });
 
+  /** shadcn's values, with neutral's foreground in dark mode made as dark as its background: a pair that fails only in dark mode. */
+  const failingDark: ThemeData = {
+    ...(SHADCN_THEMES as unknown as ThemeData),
+    neutral: { ...themes["neutral"], dark: { ...themes["neutral"]?.dark, foreground: "oklch(0.18 0 0)" } } as unknown as ThemeData[string],
+  };
+
+  it("checks the dark mode's pairs too for system, so a pair that fails only in dark mode refuses it", () => {
+    expect(contrastFailures(resolve({ mode: "system" }, failingDark))).toEqual([
+      { mode: "dark", foreground: "foreground", background: "background", minimum: 4.5, ratio: expect.closeTo(1.05, 1) as number },
+    ]);
+    expect(contrastFailures(resolve({ mode: "dark" }, failingDark)).map((failure) => failure.mode)).toEqual(["dark"]);
+    expect(contrastFailures(resolve({ mode: "light" }, failingDark))).toEqual([]);
+  });
+
   it("refuses a theme data without a colour the values name", () => {
     const withoutBlue: ThemeData = Object.fromEntries(Object.entries(SHADCN_THEMES as unknown as ThemeData).filter(([id]) => id !== "blue"));
     expect(() => resolve({ accent: "blue" }, withoutBlue)).toThrow("The theme data has no blue.");
