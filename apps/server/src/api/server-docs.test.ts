@@ -3,7 +3,8 @@
 // docs/api.md states facts of the server that the registry does not hold, so
 // packages/contract's api-docs.test.ts cannot check them: the paths of the
 // MCP login's documents and endpoints, the routes under /v1 that the route
-// guard pins beside the registry, there and in decision 3, the MCP login's
+// guard pins beside the registry, there and in decision 3, the fields that
+// Apple's form POST checks, the MCP login's
 // lifetimes, the limit of each
 // address, the challenge of /mcp, the limits on guessing, and the lifetimes
 // and forms of the person's reset link, e-mail code and recovery code. This
@@ -20,6 +21,7 @@ import { WELL_KNOWN } from "../modules/oauth/metadata.ts";
 import { LIFETIMES } from "../modules/oauth/protocol.ts";
 import { RECOVERY_CODE_BYTES, newRecoveryCode } from "../modules/users/recovery.ts";
 import { mcpChallenge } from "./mcp.ts";
+import { FIELD_MAX, FORWARDED } from "./oidc-callbacks.ts";
 import { REQUEST_LIMIT } from "./rate-limit.ts";
 import { PINNED_V1_ROUTES } from "./route-guard.ts";
 
@@ -87,6 +89,14 @@ describe("docs/api.md's OIDC", () => {
     expect(pinned).toEqual(["POST /v1/auth/oidc/{provider}/callback", "POST /v1/me/oidc/apple/callback"]);
     const named = names(section("### OIDC")).filter((name) => name.startsWith("POST /v1/"));
     expect(new Set(named)).toEqual(new Set(pinned));
+  });
+
+  // The form routes check only the fields that their 303 carries on; every other field is read nowhere (issue 114).
+  it("gives the 400 of Apple's form POST for a field given twice or too long only to the fields that the 303 carries on", () => {
+    expect(FORWARDED).toEqual(["code", "error", "state"]);
+    const line = lineStarting(section("### OIDC"), "**Apple's form POST.**");
+    expect(line).toContain(`and so does a \`code\`, an \`error\` or a \`state\` that is given twice or is longer than ${String(FIELD_MAX)} characters`);
+    expect(line).not.toContain("a field given twice");
   });
 
   // The route guard pins two kinds of route under /v1 outside the registry: the OAuth endpoints and the form POSTs. Each place that says what it lets through names both.

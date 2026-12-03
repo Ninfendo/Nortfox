@@ -1,9 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The OIDC sign-in (issue 12, The login identity 2; plan 2.17; I6, I19 to
-// I21), through the install's OIDC providers (oidc.ts). Each operation of a
-// provider that the install does not set up refuses with 422
-// oidc-not-configured, and writes nothing.
+// I21), through the install's OIDC providers (oidc.ts). Both operations are
+// a browser's top-level navigations, so neither answers a refusal with
+// problem details, which the browser would show as they are (issue 117):
+// each refusal answers 303 to a page of the web app that shows it, with the
+// refusal's code alone in the parameter error (OIDC_LOGIN_REFUSALS). The
+// page is the consent page of the MCP client's authorization request,
+// <origin>/oauth/authorize?request=<nfq_ id>&error=<code>, when the login
+// request that completeOidcLogin used kept such a request, and it still
+// lives and is bound to the browser's login cookie; and the login page,
+// <origin>/login?error=<code>, otherwise. The server builds the address from
+// its public origin: nothing of the query chooses the page, and no detail,
+// state, provider's code or account's data goes in it. A refusal sets no
+// cookie, and writes what it wrote as a 422: nothing, but the use of a login
+// request that completeOidcLogin found. A provider that the install does not
+// set up gets oidc-not-configured, on the login page, and nothing is
+// written. The established system has no OIDC sign-in, so this is NortFox's
+// own.
 //
 // - startOidcLogin keeps a login request in access.oidc_requests for 10
 //   minutes, bound to the browser's login cookie, with its state (nff_,
@@ -19,7 +33,7 @@
 // - completeOidcLogin, where the provider brings the browser back, reads the
 //   login cookie and the state, and uses the login request once: the one of
 //   this provider, bound to this cookie, before its end. Any other, a link
-//   request among them, gets 422 sign-in-failed, as does a browser with no
+//   request among them, gets sign-in-failed, as does a browser with no
 //   login cookie (RFC 6749 10.12; RFC 9700 4.7). Then, with no transaction
 //   open, the code is exchanged at the provider and the ID token checked
 //   (oidc.ts): an error of the provider in place of a code, a code it
@@ -29,7 +43,7 @@
 //   or a label, gets the session with the method oidc and no second step,
 //   with its cookie and a sign-in in Kontoaktivitet that names the
 //   provider and the link's label. An account that no active identity has
-//   linked gets 422 oidc-account-not-linked, and is written nowhere. The
+//   linked gets oidc-account-not-linked, and is written nowhere. The
 //   answer is 303 to the authorization request's consent page,
 //   <origin>/oauth/authorize?request=<nfq_ id>, an address the server builds
 //   itself, while the request whose id the start kept lives and is bound to
@@ -39,9 +53,9 @@
 // application while the request that the login request keeps lives and the
 // login cookie is bound to it (signInApplication, account-events.ts).
 
-import { completeOidcLogin, startOidcLogin } from "@nortfox/contract";
+import { completeOidcLogin, startOidcLogin, type OidcLoginRefusal } from "@nortfox/contract";
 import { calculatePKCECodeChallenge, randomNonce, randomPKCECodeVerifier } from "openid-client";
-import { handleNone, ok, refused, type Answer, type NoneCall, type RuleRefusal } from "../../api/operation.ts";
+import { handleNone, ok, type Answer, type NoneCall, type RuleRefusal } from "../../api/operation.ts";
 import type { CookieEffect } from "../../auth/cookies.ts";
 import type { InstallKey } from "../../auth/install-key.ts";
 import { open, seal } from "../../auth/secret-box.ts";
@@ -54,23 +68,28 @@ import { openSession } from "./sign-in.ts";
 /** A request to a provider works this long: as long as the login cookie (auth/cookies.ts). */
 export const OIDC_REQUEST_MS = 10 * 60 * 1000;
 
-/** The refusal of every OIDC operation for a provider that the install does not set up. */
+/** The refusal of every OIDC link operation for a provider that the install does not set up; a sign-in sends its code to the login page. */
 export const OIDC_NOT_CONFIGURED: RuleRefusal = {
   code: "oidc-not-configured",
   detail: "This install has no OIDC provider of that id set up, so a sign-in or a link with it does not work here.",
 };
 
-/** The one answer of a callback that does not work here: no login cookie, or a state that is unknown, used, past its end, of another provider or another browser; or a code that the provider refused. */
-const SIGN_IN_FAILED: RuleRefusal = {
-  code: "sign-in-failed",
-  detail: "The sign-in failed: the provider's answer is unknown, used, past its end, of another provider, started in another browser, or refused by the provider.",
-};
+/** The web app's login page, which shows a refused sign-in by its code. */
+const LOGIN_PAGE = "/login";
 
-/** An account that no active identity has linked. */
-const NOT_LINKED: RuleRefusal = {
-  code: "oidc-account-not-linked",
-  detail: "No NortFox ID has linked this account of the provider. Sign in another way, and link the account under your NortFox ID first.",
-};
+/** The web app's consent page of an MCP client's authorization request. */
+const CONSENT_PAGE = "/oauth/authorize";
+
+/**
+ * A refused sign-in's answer: 303 to the page that shows it, with the code
+ * alone. The consent page of `authorizationRequest`, the nfq_ id that the
+ * login request kept, while that request lives and the login cookie is bound
+ * to it; the login page otherwise. No cookie is set.
+ */
+function refusedTo(publicOrigin: string, code: OidcLoginRefusal, authorizationRequest?: string): Answer<{ readonly location: string }> {
+  const query = new URLSearchParams(authorizationRequest === undefined ? { error: code } : { request: authorizationRequest, error: code });
+  return ok({ location: `${publicOrigin}${authorizationRequest === undefined ? LOGIN_PAGE : CONSENT_PAGE}?${query.toString()}` });
+}
 
 /** The context a sealed value of a request is sealed for: the request's state, by its hash, and what it is. */
 export function requestContext(stateHash: Buffer, what: "verifier" | "authorization-request"): string[] {
@@ -107,7 +126,8 @@ export const startOidcLoginHandler = handleNone(startOidcLogin, async (call, { p
   const { database, channel, request, services } = call;
   const provider = params.provider;
   if (services.oidc.info(provider) === undefined) {
-    return refused(OIDC_NOT_CONFIGURED);
+    // No login request is kept, so the server knows no authorization request of this browser: the query's id chooses no page.
+    return refusedTo(services.publicOrigin, "oidc-not-configured");
   }
   const checks = await newRequestChecks();
   const location = await services.oidc.authorizationUrl(provider, "login", {
@@ -155,11 +175,11 @@ export const completeOidcLoginHandler = handleNone(completeOidcLogin, async (cal
   const { database, channel, request, services } = call;
   const provider = params.provider;
   if (services.oidc.info(provider) === undefined) {
-    return refused(OIDC_NOT_CONFIGURED);
+    return refusedTo(services.publicOrigin, "oidc-not-configured");
   }
   const login = request.login;
   if (login === undefined) {
-    return refused(SIGN_IN_FAILED);
+    return refusedTo(services.publicOrigin, "sign-in-failed");
   }
   const at = call.now();
   const stateHash = tokenHash(query.state);
@@ -173,28 +193,27 @@ export const completeOidcLoginHandler = handleNone(completeOidcLogin, async (cal
     return commit(found.rows[0]);
   });
   if (used === undefined) {
-    return refused(SIGN_IN_FAILED);
+    return refusedTo(services.publicOrigin, "sign-in-failed");
   }
+  // The request that the start kept, while it lives and this browser's login cookie is bound to it: its consent page shows a refusal too.
+  const authorizationRequest =
+    used.oauth_request_token === null ? undefined : openForRequest(services.installKey, stateHash, "authorization-request", used.oauth_request_token);
   const account = await services.oidc.exchange(provider, "login", redirectUriOf(services.publicOrigin, provider, "login"), query, {
     state: query.state,
     nonce: used.nonce,
     codeVerifier: openForRequest(services.installKey, stateHash, "verifier", used.code_verifier),
   });
   if (account === undefined) {
-    return refused(SIGN_IN_FAILED);
+    return refusedTo(services.publicOrigin, "sign-in-failed", authorizationRequest);
   }
   const signedIn = await signInAs(call, provider, account, used.oauth_request_id, at);
   if (signedIn === "not-linked") {
-    return refused(NOT_LINKED);
+    return refusedTo(services.publicOrigin, "oidc-account-not-linked", authorizationRequest);
   }
   if (signedIn === "failed") {
-    return refused(SIGN_IN_FAILED);
+    return refusedTo(services.publicOrigin, "sign-in-failed", authorizationRequest);
   }
-  // The consent page of the request that the start kept, while it lives and this browser's login cookie is bound to it.
-  const location =
-    used.oauth_request_token === null
-      ? `${services.publicOrigin}/`
-      : `${services.publicOrigin}/oauth/authorize?request=${openForRequest(services.installKey, stateHash, "authorization-request", used.oauth_request_token)}`;
+  const location = authorizationRequest === undefined ? `${services.publicOrigin}/` : `${services.publicOrigin}${CONSENT_PAGE}?request=${authorizationRequest}`;
   return ok({ location }, [{ kind: "set-session", token: signedIn.session }]);
 });
 

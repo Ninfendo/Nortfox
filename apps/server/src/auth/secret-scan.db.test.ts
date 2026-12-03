@@ -25,7 +25,7 @@ import { TestIdentityProvider } from "../../test/identity-provider.ts";
 import { addCompanyWithOwner } from "../../test/ledger.ts";
 import { startLogin } from "../../test/bankid.ts";
 import { someVerifier } from "../../test/oauth.ts";
-import { backAt, callbackOidc, startOidc } from "../../test/oidc.ts";
+import { backAt, callbackOidc, expectRefusedTo, startOidc } from "../../test/oidc.ts";
 import { expectNoSecretsAtRest } from "../../test/secrets.ts";
 import {
   TEST_ORIGIN,
@@ -165,12 +165,12 @@ describe("the scan of the database after sign-ins", () => {
       const started = await startOidc(server, "test-idp");
       const back = await backAt(server, await idp.browse(started.location, account));
       const code = back.searchParams.get("code") ?? "";
-      // No identity linked the account: NortFox exchanges the code, checks the ID token, and answers 422.
-      expect((await callbackOidc(server, "test-idp", back.search, started.login)).status).toBe(422);
+      // No identity linked the account: NortFox exchanges the code, checks the ID token, and sends the browser to the login page.
+      await expectRefusedTo(await callbackOidc(server, "test-idp", back.search, started.login), "oidc-account-not-linked");
       expect(given).toHaveLength(2);
       // A code that no provider gave, which the test sends the callback itself.
       const madeUp = `made-up-code-of-the-scan-${randomUUID()}`;
-      expect((await callbackOidc(server, "test-idp", `?code=${madeUp}&state=${newToken("oidcState")}`, started.login)).status).toBe(422);
+      await expectRefusedTo(await callbackOidc(server, "test-idp", `?code=${madeUp}&state=${newToken("oidcState")}`, started.login), "sign-in-failed");
       await server.app.afterAnswer.idle();
       const person = await addSignInIdentity(owner);
       await expectNoSecretsAtRestFromSignInApps(db);

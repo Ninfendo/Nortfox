@@ -18,7 +18,7 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { MEMBER_PERMISSIONS, PROGRAM_ADMINISTRATOR_PERMISSIONS, SYSTEM_ADMINISTRATOR_PERMISSIONS } from "./access/permissions.ts";
 import { bodySchema, type Operation } from "./operation.ts";
-import { BankIdLoginStatus } from "./operations/auth.ts";
+import { BankIdLoginStatus, OIDC_LOGIN_REFUSALS } from "./operations/auth.ts";
 import { ACCOUNT_ACTIVITY_LENGTH, ACCOUNT_EVENT_KINDS, AccountEventDetails, BankIdVerificationStatus, ChangeVerification, Verification } from "./operations/me.ts";
 import { FIELD_PROBLEM_CODES, LEDGER_RULES, PROBLEM_CODES } from "./problem.ts";
 import { REGISTRY } from "./registry.ts";
@@ -258,6 +258,26 @@ describe("docs/api.md's BankID verification", () => {
           expect(verifiedBy("change"), `${name} answers a BankID order with 400, never at /verification.`).toContain(name);
         }
       }
+    }
+  });
+});
+
+// A refused OIDC sign-in sends the browser to a page that shows it, with
+// the refusal's code alone (issue 117). docs/api.md names each code, so the
+// pages of the web app know them.
+describe("docs/api.md's refused OIDC sign-in", () => {
+  it("names exactly the codes that a refused OIDC sign-in carries to its page, and the pages it goes to", () => {
+    const line = section("### OIDC").find((each) => each.startsWith("**A refused sign-in.**")) ?? "";
+    expect(line, "docs/api.md's OIDC has no paragraph on a refused sign-in.").not.toBe("");
+    expect(names(line).filter((name) => /^[a-z]+(-[a-z]+)+$/.test(name))).toEqual([...OIDC_LOGIN_REFUSALS]);
+    expect(names(line)).toEqual(expect.arrayContaining(["<origin>/oauth/authorize?request=<id>&error=<code>", "<origin>/login?error=<code>"]));
+  });
+
+  it("says in each sign-in operation's description that a refusal goes to a page, and never that it gets 422", () => {
+    for (const operationId of ["startOidcLogin", "completeOidcLogin"]) {
+      const description = REGISTRY.find((operation) => operation.operationId === operationId)?.description ?? "";
+      expect(description, operationId).not.toContain("422");
+      expect(description, operationId).toContain("/login?error=");
     }
   });
 });

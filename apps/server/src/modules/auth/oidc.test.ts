@@ -11,8 +11,10 @@
 // secrets and the key are made up.
 
 import { generateKeyPairSync } from "node:crypto";
+import { readFileSync } from "node:fs";
 import type { CustomFetch } from "openid-client";
 import { describe, expect, it } from "vitest";
+import { ENTRY_FIELDS } from "../../config.ts";
 import { OIDC_PRESETS, OidcProviders, redirectUriOf, type OidcProviderEntry } from "./oidc.ts";
 
 const ENTRIES: readonly OidcProviderEntry[] = [
@@ -23,6 +25,22 @@ const ENTRIES: readonly OidcProviderEntry[] = [
 ];
 
 describe("the install's OIDC providers", () => {
+  // The header comment of oidc.ts says what an entry of each kind takes, as config.ts reads the providers file (issue 118).
+  it("are described in oidc.ts's header comment with each kind's fields, as the providers file takes them", () => {
+    const source = readFileSync(new URL("./oidc.ts", import.meta.url), "utf8");
+    const header = source
+      .slice(0, source.indexOf("\nimport "))
+      .split(/\r?\n/)
+      .map((line) => line.replace(/^\/\/ ?/, ""))
+      .join(" ")
+      .replace(/\s+/g, " ");
+    for (const kind of ["google", "microsoft", "apple"] as const) {
+      expect(header, kind).toContain(`${kind} with {${ENTRY_FIELDS[kind].join(", ")}}`);
+    }
+    expect(header).toContain(`a provider of the install's own, with {${ENTRY_FIELDS.oidc.join(", ")}}`);
+    expect(header).not.toContain("with only the client id and the secret");
+  });
+
   it("name each preset by NortFox's name and kind, and a provider of the install's own by its own name and the kind oidc", () => {
     const providers = new OidcProviders(ENTRIES);
     expect(["login-example", "google", "microsoft", "apple", "nowhere"].map((id) => providers.info(id))).toEqual([

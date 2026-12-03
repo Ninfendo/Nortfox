@@ -431,6 +431,25 @@ describe("an operation that runs before sign-in", () => {
     });
     expect(statuses(readLink)).toEqual(["200", "400", "403", "422", "429", "500", "503"]);
   });
+
+  // A GET that writes is a browser's top-level navigation, such as the OIDC sign-in's start and callback: a refusal by a rule sends the browser to a page that shows it (issue 117).
+  it("is never refused by a rule with 422 when it is a GET that writes: the browser goes to a page with 303 instead", () => {
+    const navigation = defineOperation({
+      id: "startItemNavigation",
+      method: "get",
+      path: "/v1/item-navigations",
+      tags: ["items"],
+      summary: "Start",
+      description: "Starts.",
+      output: Redirect,
+      status: 303,
+      permission: "none",
+      session: "flow",
+      tool: "Starts.",
+      writes: true,
+    });
+    expect(statuses(navigation)).toEqual(["303", "400", "403", "429", "500", "503"]);
+  });
 });
 
 describe("a signed-in operation", () => {

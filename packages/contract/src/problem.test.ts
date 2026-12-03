@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { OIDC_LOGIN_REFUSALS } from "./operations/auth.ts";
 import {
   FIELD_PROBLEM_CODES,
   FieldProblem,
@@ -61,12 +62,12 @@ const PROFILE_REFUSALS = ["verification-required", "verification-failed", "perso
 const BANKID_REFUSALS = ["bankid-not-configured", "bankid-unknown-person", "bankid-login-required", "password-verification-required", "bankid-session-not-allowed"] as const;
 
 /**
- * The refusals of OIDC: a provider that the install does not set up, an
- * account that no identity has linked, a link request that does not work, an
- * account that another identity has linked, a second account of a provider,
- * and an unlink of an account that is not linked.
+ * The refusals of OIDC's links: a provider that the install does not set up,
+ * a link request that does not work, an account that another identity has
+ * linked, a second account of a provider, and an unlink of an account that is
+ * not linked. A refused sign-in is no problem: its code goes to a page.
  */
-const OIDC_REFUSALS = ["oidc-not-configured", "oidc-account-not-linked", "oidc-link-failed", "oidc-account-taken", "oidc-provider-linked", "oidc-link-not-found"] as const;
+const OIDC_REFUSALS = ["oidc-not-configured", "oidc-link-failed", "oidc-account-taken", "oidc-provider-linked", "oidc-link-not-found"] as const;
 
 describe("jsonPointer", () => {
   it.each([
@@ -396,15 +397,21 @@ describe("the problem codes", () => {
     });
   });
 
-  it("list the refusals of OIDC, each at 422", () => {
+  it("list the refusals of OIDC's links, each at 422", () => {
     expect(Object.fromEntries(OIDC_REFUSALS.map((code) => [code, PROBLEM_CODES[code]]))).toEqual({
       "oidc-not-configured": 422,
-      "oidc-account-not-linked": 422,
       "oidc-link-failed": 422,
       "oidc-account-taken": 422,
       "oidc-provider-linked": 422,
       "oidc-link-not-found": 422,
     });
+  });
+
+  // A refused OIDC sign-in sends the browser to a page with its code (issue 117): oidc-account-not-linked comes in no problem, and the other two are problems of other operations.
+  it("list no code that only a refused OIDC sign-in's page gets", () => {
+    expect(OIDC_LOGIN_REFUSALS).toEqual(["oidc-not-configured", "sign-in-failed", "oidc-account-not-linked"]);
+    expect(Object.keys(PROBLEM_CODES)).not.toContain("oidc-account-not-linked");
+    expect(PROBLEM_CODES).toMatchObject({ "oidc-not-configured": 422, "sign-in-failed": 422 });
   });
 
   it("list the refusals of a change of the person's own login data, of a password reset link and of a recovery code, each at 422", () => {

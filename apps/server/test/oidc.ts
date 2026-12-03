@@ -11,6 +11,7 @@
 // up.
 
 import { randomUUID } from "node:crypto";
+import { expect } from "vitest";
 import { codeAndState, type Arrival, type IdpProvider, type TestIdentityProvider } from "./identity-provider.ts";
 import { TEST_ORIGIN, cookieHeader, jsonOf, sendAsBrowser, setCookiesOf, signIn, writeAs, type SignInApp, type TestIdentity } from "./sign-in.ts";
 
@@ -91,6 +92,26 @@ export async function oidcSignIn(
   }
   const back = await backAt(server, await idp.browse(started.location, account));
   return { answer: await callbackOidc(server, provider, back.search, started.login, options.ipAddress), login: started.login };
+}
+
+/**
+ * Checks that a refused OIDC sign-in sends the browser on as a page can show
+ * it: 303 to the login page, or to the consent page of the authorization
+ * request `request`, with the refusal's code alone, in Location and as JSON,
+ * with no cookie and no cache. The address is written out here, so the test
+ * pins its form, which the web app's pages read (issue 117).
+ */
+export async function expectRefusedTo(answer: Response, code: string, request?: string): Promise<void> {
+  const page = request === undefined ? `${TEST_ORIGIN}/login?error=${code}` : `${TEST_ORIGIN}/oauth/authorize?request=${request}&error=${code}`;
+  const seen = {
+    status: answer.status,
+    location: answer.headers.get("location"),
+    contentType: answer.headers.get("content-type"),
+    cookies: answer.headers.get("set-cookie"),
+    cache: answer.headers.get("cache-control"),
+    body: await answer.json(),
+  };
+  expect(seen).toEqual({ status: 303, location: page, contentType: "application/json", cookies: null, cache: "no-store", body: { location: page } });
 }
 
 /** The session of a whole OIDC sign-in of a linked account, after checking that it gave one. */

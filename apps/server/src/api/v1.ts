@@ -52,12 +52,17 @@
 // operation's flat input. A declared number parameter whose text is a
 // decimal number is read as JSON would read it, so limit=501 reaches the
 // paging rule and limit=1.5 is not-an-integer; any other text stays a string
-// for the schema to refuse. A GET that writes, which only an operation that
-// runs before sign-in and answers 303 may be (the OIDC sign-in's start and
-// callback), is where a browser comes back from another site, which may add
-// parameters of its own: such as Google's scope and authuser. Its reader
-// ignores the parameters it does not declare, as a client must (RFC 6749,
-// 4.1.2), and still refuses a declared one given twice. A known path with
+// for the schema to refuse. The OIDC sign-in's callback is where a provider
+// brings the browser back, and a provider may add parameters of its own:
+// such as Google's scope and authuser. Its reader ignores the parameters it
+// does not declare, as the target of a redirect must (RFC 6749, 4.1.2), and
+// still refuses a declared one given twice. No other operation does: the
+// sign-in's start, whose address NortFox's own page builds, refuses them as
+// every other operation does (REDIRECT_TARGETS). A GET that writes, which
+// only an operation that runs before sign-in and answers 303 may be (the
+// OIDC sign-in's start and callback), is a browser's top-level navigation:
+// its handler answers a refusal by a rule with 303 to a page that shows it
+// (oidc-login.ts). A known path with
 // another method gets 405 with Allow. A HEAD request to a GET that writes
 // gets 405 too, with the path's other methods in Allow, and runs nothing:
 // Hono sends every HEAD request through the GET route, so the GET route's
@@ -79,6 +84,7 @@ import {
   bearerChallenge,
   bodySchema,
   challengeOf,
+  completeOidcLogin,
   jsonPointer,
   jsonSchemaOf,
   paramsSchema,
@@ -318,7 +324,7 @@ function serve(handler: Handler, fields: QueryFields, deps: V1Deps): RouteHandle
   const takesBody = bodySchema(operation) !== undefined;
   const takesParams = paramsSchema(operation) !== undefined;
   const writes = operation["x-nortfox"].writes;
-  const others = getThatWrites(operation) ? "ignore" : "refuse";
+  const others = REDIRECT_TARGETS.has(operation.operationId) ? "ignore" : "refuse";
   return async (c) => {
     let body: unknown;
     if (takesBody) {
@@ -397,6 +403,14 @@ function pathOrder(path: string): string {
     .map((segment) => (segment.startsWith(":") ? "1" : "0"))
     .join("");
 }
+
+/**
+ * The operations where another site sends the browser back, which may add
+ * parameters of its own: only the OIDC sign-in's callback, the target of the
+ * provider's redirect. No other site sends the browser to the sign-in's
+ * start, whose address NortFox's own page builds.
+ */
+const REDIRECT_TARGETS: ReadonlySet<string> = new Set([completeOidcLogin.operationId]);
 
 /** Whether an operation is a GET that writes: only one that runs before sign-in and answers 303 may be (the registry guard). */
 function getThatWrites(operation: Operation): boolean {

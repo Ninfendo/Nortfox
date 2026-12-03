@@ -241,15 +241,33 @@ describe("the paths and the methods", () => {
     }
   });
 
-  it("lets a GET that writes, the target of a provider's redirect, ignore a parameter it does not declare, as RFC 6749 asks, and still refuse a declared one given twice", async () => {
+  it("lets completeOidcLogin, the target of a provider's redirect, ignore a parameter it does not declare, as RFC 6749 asks, and still refuse a declared one given twice", async () => {
     const state = `nff_${"S".repeat(43)}`;
-    // A provider may add parameters of its own, such as Google's scope and authuser: the handler runs, and refuses a provider that the install does not set up.
+    // A provider may add parameters of its own, such as Google's scope and authuser: the handler runs, and sends the browser to the login page for a provider that the install does not set up.
     const extra = await app().request(`/v1/auth/oidc/google/callback?code=c0de&state=${state}&scope=openid&authuser=0&prompt=consent`);
-    expect(await problemIn(extra)).toMatchObject({ status: 422, code: "oidc-not-configured" });
+    expect(extra.status).toBe(303);
+    expect(extra.headers.get("location")).toBe("https://nortfox.example/login?error=oidc-not-configured");
     const twice = await app().request(`/v1/auth/oidc/google/callback?code=c0de&state=${state}&state=${state}`);
     expect(await problemIn(twice)).toMatchObject({ status: 400, code: "invalid-request", errors: [{ code: "repeated-parameter", pointer: "/state" }] });
     // A GET that writes nothing still refuses a parameter it does not declare.
     expect(await problemIn(await app().request("/v1/health?scope=openid"))).toMatchObject({ status: 400, errors: [{ code: "unknown-parameter", pointer: "/scope" }] });
+  });
+
+  // No provider sends the browser to startOidcLogin: NortFox's own page builds that address, so a parameter it does not declare is a mistake (issue 111).
+  it("refuses a parameter that startOidcLogin does not declare, as every other operation does, and runs nothing", async () => {
+    const database = untouchedDatabase();
+    const id = `nfq_${"Q".repeat(43)}`;
+    for (const [query, name] of [
+      ["foo=bar", "foo"],
+      // The id in another case is no id: the client's request would be dropped without a word.
+      [`authorizationrequestid=${id}`, "authorizationrequestid"],
+      [`authorizationRequestId=${id}&scope=openid`, "scope"],
+    ] as const) {
+      const response = await app(database).request(`/v1/auth/oidc/google/start?${query}`);
+      expect(response.headers.get("location"), query).toBeNull();
+      expect(await fieldProblems(response), query).toEqual([{ code: "unknown-parameter", detail: `The field /${name} is not part of this operation.`, pointer: `/${name}` }]);
+    }
+    expect(database.asked).toEqual([]);
   });
 
   it("answers a success with plain JSON", async () => {

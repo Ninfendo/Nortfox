@@ -83,6 +83,7 @@ export type {
 } from "./operation.ts";
 export {
   BankIdLoginStatus,
+  OIDC_LOGIN_REFUSALS,
   PasswordSignIn,
   SetupResult,
   collectBankIdLogin,
@@ -98,6 +99,7 @@ export {
   useRecoveryCode,
   verifyTotp,
 } from "./operations/auth.ts";
+export type { OidcLoginRefusal } from "./operations/auth.ts";
 export { Invitation, InvitationAcceptance, acceptInvitation, getInvitation } from "./operations/invitations.ts";
 export {
   Company,
