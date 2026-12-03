@@ -292,3 +292,21 @@ describe("the hint code of a failed BankID order", () => {
     }
   });
 });
+
+// An MCP client can make a company: createCompany has a scope, so a
+// consent's token may call it, and the company it makes is the one it works
+// in (apps/server/src/api/token-company.db.test.ts). What a client cannot make
+// is the person's first company, since the approval needs a company where the
+// person is an active member (issue 92). docs/api.md says both, and never
+// that a client cannot make a company at all.
+describe("docs/api.md's MCP client and createCompany", () => {
+  it("says that a client's token makes a company, and that a client cannot make the person's first one", () => {
+    const createCompany = REGISTRY.find((operation) => operation.operationId === "createCompany");
+    expect(createCompany?.["x-nortfox"].scope).toBe("companies");
+    const registration = LINES.find((line) => line.startsWith("**Registration.**")) ?? "";
+    expect(registration).not.toContain("after making a company, which an MCP client cannot make");
+    expect(registration).toContain("after making their first company, which an MCP client cannot make: the approval needs a company where the person is an active member.");
+    const calls = LINES.find((line) => line.startsWith("**Who calls.**")) ?? "";
+    expect(calls).toContain("`createCompany` makes the person a new company, while the token stays in its own.");
+  });
+});

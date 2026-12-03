@@ -3,9 +3,13 @@
 // The rekey command (deploy/README.md, A change of install secret). After a
 // change of install secret, the server starts with the new key and the old
 // keys' files (NORTFOX_OLD_SECRET_KEY_FILES), so every value sealed under an
-// old key still opens. The command, run with the same settings
-// (rekey-main.ts):
+// old key still opens. The command, run with the same keys, but connected as
+// nortfox_owner, the role that the migrate step connects as (rekey-main.ts):
 //
+// 0. stops at once, before it reads or writes anything, when it is
+//    connected as another role: since migration 0015 no other role runs
+//    the functions below, which list and move every person's sealed values
+//    (issue 116);
 // 1. runs the key check, as a start does (auth/install-key.ts): it stores
 //    the new key id's check value once every old key opens its own, and
 //    stops at a wrong or a missing key file;
@@ -24,8 +28,13 @@
 //    their key id, and they check while the old key's file is given, until
 //    they are used or have ended. A recovery code of a person who has added
 //    a personnummer since can no longer be used, so it needs no key;
-// 4. retires the check value of each old key id that no row needs, so its
-//    file can go: a start needs no key for it after.
+// 4. retires the check value of each old key id that no row needs, so a
+//    start needs no key for it after, and its file can leave
+//    NORTFOX_OLD_SECRET_KEY_FILES. A restore to a backup from before the
+//    retirement brings the check value back, not retired, with the rows
+//    sealed under that key, and needs the file again (decision 7; issue
+//    112). So the report says to keep a copy off the host as long as such
+//    a backup is kept.
 //
 // A second run changes nothing. The counters of failed attempts need no
 // old key: their subjects are made under the current key, so after a change
@@ -95,12 +104,22 @@ interface NeedsRow {
   readonly sealed: number;
 }
 
+/** The role that the command runs as: the owner, as the migrate step does. */
+const OWNER = "nortfox_owner";
+
 /**
- * Runs the command on `database` as the app, with the install secret `key`
- * and the old keys it carries, and the server's clock `now`, which decides
- * whether an e-mail change has ended.
+ * Runs the command on `database`, whose connections log in as the owner,
+ * with the install secret `key` and the old keys it carries, and the
+ * server's clock `now`, which decides whether an e-mail change has ended.
  */
 export async function rekey(database: Database, key: InstallKey, now: () => Date): Promise<RekeyOutcome> {
+  const role = await database.read({ channel: "rest" }, async (tx) => commit((await tx.query<{ role: string }>("SELECT current_user::text AS role")).rows[0]?.role));
+  if (role !== OWNER) {
+    throw new Error(
+      `The rekey command runs as ${OWNER}, the role that the migrate step connects as, not as ${String(role)}. ` +
+        "Give it the migrate step's NORTFOX_DATABASE_URL and NORTFOX_DATABASE_PASSWORD_FILE (deploy/README.md).",
+    );
+  }
   await checkInstallKey(database, key);
   const values = await database.read({ channel: "rest" }, async (tx) =>
     commit((await tx.query<SealedValue>("SELECT kind, row_id, identity_id, order_ref, state_hash, sealed FROM access.sealed_values_to_move($1)", [key.keyId])).rows),
@@ -182,9 +201,15 @@ export function rekeyReport(outcome: RekeyOutcome): string[] {
   for (const old of outcome.oldKeys) {
     const id = String(old.keyId);
     if (old.retired) {
-      lines.push(`Key id ${id}: retired before. Its file can go.`);
+      lines.push(
+        `Key id ${id}: retired before. A start needs no file for it, but keep a copy off the host as long as a backup from before its retirement is kept: ` +
+          "a restore to such a backup needs it.",
+      );
     } else if (old.retiredNow) {
-      lines.push(`Key id ${id}: no row needs it any more, so its check value is retired. Its file can go: take it out of NORTFOX_OLD_SECRET_KEY_FILES.`);
+      lines.push(
+        `Key id ${id}: no row needs it any more, so its check value is retired. Take its file out of NORTFOX_OLD_SECRET_KEY_FILES, ` +
+          "and keep a copy off the host as long as a backup from before this retirement is kept: a restore to such a backup needs it.",
+      );
     } else {
       const total = old.recoveryCodes + old.emailChanges + old.sealed;
       const parts = [
