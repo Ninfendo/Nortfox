@@ -87,9 +87,9 @@ describe("the tables of the compatible API's clients", () => {
     await db.close();
   });
 
-  /** The client ids that the app sees in `company`, as `who`. */
+  /** The client ids that the app sees in `company`, as `who`, in the order of their code points, as JavaScript's sort gives them. */
   async function clientsSeen(company: string, who: Actor): Promise<string[]> {
-    const rows = await asMember<{ client_id: string }>(app, company, who, "SELECT client_id FROM access.compatible_clients ORDER BY client_id");
+    const rows = await asMember<{ client_id: string }>(app, company, who, `SELECT client_id FROM access.compatible_clients ORDER BY client_id COLLATE "C"`);
     return rows.map((row) => row.client_id);
   }
 
