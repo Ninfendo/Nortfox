@@ -84,17 +84,18 @@ export function readYearAsked(query: ReadonlyMap<string, string>, names: readonl
   return number === undefined ? passes(undefined) : readYearNumber(number);
 }
 
+/** The year that holds a date, its first and last day included. */
+const YEAR_BY_DATE = "SELECT id, year_number AS number FROM ledger.fiscal_years WHERE $1::date BETWEEN from_date AND to_date";
+
+/** The year of a number. */
+const YEAR_BY_NUMBER = "SELECT id, year_number AS number FROM ledger.fiscal_years WHERE year_number = $1";
+
 /** The company's year that `asked` names, in the request's transaction, which row level security keeps to the company. */
 export async function findYear(tx: Queryable, asked: YearAsked): Promise<Step<FiscalYearFound>> {
-  const found =
-    asked.kind === "date"
-      ? await tx.query<FiscalYearFound>("SELECT id, year_number AS number FROM ledger.fiscal_years WHERE $1::date BETWEEN from_date AND to_date", [asked.date])
-      : await tx.query<FiscalYearFound>("SELECT id, year_number AS number FROM ledger.fiscal_years WHERE year_number = $1", [asked.number]);
+  const [statement, value, missing] = asked.kind === "date" ? [YEAR_BY_DATE, asked.date, CATALOGUE.noYearForDate] : [YEAR_BY_NUMBER, asked.number, CATALOGUE.yearNotFound];
+  const found = await tx.query<FiscalYearFound>(statement, [value]);
   const [year] = found.rows;
-  if (year !== undefined) {
-    return passes(year);
-  }
-  return fails(asked.kind === "date" ? CATALOGUE.noYearForDate : CATALOGUE.yearNotFound);
+  return year === undefined ? fails(missing) : passes(year);
 }
 
 /** The @url of an item of a fiscal year: the install's origin, the item's path, and ?financialyear= with the year's Id. */

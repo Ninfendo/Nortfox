@@ -10,15 +10,23 @@ function isLeapYear(year: number): boolean {
   return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
 }
 
-const DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] as const;
+/** The months of 30 days. */
+const THIRTY_DAYS: readonly number[] = [4, 6, 9, 11];
+
+/** The last day of a month of a year. */
+function lastDay(year: number, month: number): number {
+  if (month === 2) {
+    return isLeapYear(year) ? 29 : 28;
+  }
+  return THIRTY_DAYS.includes(month) ? 30 : 31;
+}
 
 /** Whether year, month and day name a day of the calendar, from year 1. */
 export function isCalendarDate(year: number, month: number, day: number): boolean {
   if (year < 1 || month < 1 || month > 12 || day < 1) {
     return false;
   }
-  const last = month === 2 && isLeapYear(year) ? 29 : (DAYS[month - 1] ?? 0);
-  return day <= last;
+  return day <= lastDay(year, month);
 }
 
 /** A date of the query's form, YYYY-MM-DD, with its three parts. */

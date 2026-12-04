@@ -5,11 +5,13 @@
 // integers, else 2002585 with the value as sent. Past PostgreSQL's bigint,
 // either way, each gets 2001357. Within it, a limit of 0, below 0 or above
 // 500 gives 100, a page below 1 is page 1, and a negative offset counts as
-// 0. paging.db.test.ts shows the pages they give on a real list.
+// 0. runPage passes a refusal of the runner on, with no MetaInformation.
+// paging.db.test.ts shows the pages they give on a real list.
 
 import { describe, expect, it } from "vitest";
 import type { QueryRules } from "./names.ts";
-import { BIGINT_MAX, BIGINT_MIN, readInteger } from "./paging.ts";
+import type { Outcome } from "../../../api/operation.ts";
+import { BIGINT_MAX, BIGINT_MIN, readInteger, runPage } from "./paging.ts";
 import { readQuery, type QueryValues } from "./read.ts";
 
 const RULES: QueryRules = { names: ["limit", "page", "offset"], others: "refuse" };
@@ -90,5 +92,51 @@ describe("a value that is not an integer, or one past PostgreSQL's bigint", () =
     expect(readInteger("-9223372036854775808")).toEqual({ ok: true, value: BIGINT_MIN });
     expect(readInteger(`${"0".repeat(4000)}9223372036854775807`)).toEqual({ ok: true, value: BIGINT_MAX });
     expect(readInteger(`-${"0".repeat(4000)}1`)).toEqual({ ok: true, value: -1n });
+  });
+});
+
+describe("runPage", () => {
+  const REFUSED: Outcome = { ok: false, refusal: { kind: "scope-missing", scope: "bookkeeping" } };
+
+  /** A list of `total` rows whose run records the offsets it was asked for, and refuses from the `refuseFrom`th run on. */
+  function list(total: number, refuseFrom = Number.POSITIVE_INFINITY): { readonly offsets: bigint[]; readonly run: (offset: bigint) => Promise<Outcome> } {
+    const offsets: bigint[] = [];
+    return {
+      offsets,
+      run: (offset) => {
+        offsets.push(offset);
+        return Promise.resolve(offsets.length >= refuseFrom ? REFUSED : { ok: true, status: 200, output: { items: [], total } });
+      },
+    };
+  }
+
+  it("passes on a refusal of an offset's page, with no MetaInformation", async () => {
+    const { run } = list(12, 1);
+    expect(await runPage({ limit: 2, page: undefined, offset: 3n }, "first-page", run)).toEqual({ ok: true, value: { outcome: REFUSED, meta: undefined } });
+  });
+
+  it("passes on a refusal of a page, with no MetaInformation", async () => {
+    const { run, offsets } = list(12, 1);
+    expect(await runPage({ limit: 2, page: 3n, offset: 0n }, "refuse", run)).toEqual({ ok: true, value: { outcome: REFUSED, meta: undefined } });
+    expect(offsets).toEqual([4n]);
+  });
+
+  it("passes on a refusal of page 1, read anew for a page past the last, with no MetaInformation", async () => {
+    const { run, offsets } = list(12, 2);
+    expect(await runPage({ limit: 2, page: 7n, offset: 0n }, "first-page", run)).toEqual({ ok: true, value: { outcome: REFUSED, meta: undefined } });
+    expect(offsets).toEqual([12n, 0n]);
+  });
+
+  it("reads page 1 anew, with no query of the page, for a page whose rows to skip pass bigint", async () => {
+    const { run, offsets } = list(12);
+    const page = await runPage({ limit: 2, page: BIGINT_MAX, offset: 0n }, "first-page", run);
+    expect(page.ok && page.value.meta).toEqual({ "@TotalResources": 12, "@TotalPages": 6, "@CurrentPage": 1 });
+    expect(offsets).toEqual([0n]);
+  });
+
+  it("refuses such a page with 2001889 on a list that refuses it, and asks nothing", async () => {
+    const { run, offsets } = list(12);
+    expect(await runPage({ limit: 2, page: BIGINT_MAX, offset: 0n }, "refuse", run)).toEqual(refusal(2001889, `Angiven sida hittades ej (${String(BIGINT_MAX)}).`));
+    expect(offsets).toEqual([]);
   });
 });

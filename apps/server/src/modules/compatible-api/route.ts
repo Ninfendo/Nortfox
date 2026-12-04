@@ -6,9 +6,11 @@
 // established answer. A path id is an integer, which the router reads: one
 // that is not gets 2004968, and one past PostgreSQL's integer gets the
 // route's answer for an id that names nothing, and never reaches the
-// operation. The route names the answer of each rule code that its operation
-// can refuse with. The table of the routes that the server serves is
-// routes.ts.
+// operation. The route names the shared query names whose values it checks
+// (query/names.ts), a list's paging variant (query/paging.ts), the body it
+// reads (body/fields.ts), and the answer of each rule code and each field
+// problem that its operation can refuse with. The table of the routes that
+// the server serves is routes.ts.
 
 import type { Operation } from "@nortfox/contract";
 import type { OperationCall, OutputOf } from "../../api/operation.ts";

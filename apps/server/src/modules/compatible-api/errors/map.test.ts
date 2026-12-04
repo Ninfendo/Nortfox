@@ -95,6 +95,13 @@ describe("refusalAnswer", () => {
     expect(reports).toHaveLength(1);
   });
 
+  it("answers a field problem on a route that names no field's answer with 500 and 1000003", () => {
+    const { reports, report } = reporter();
+    const bare: CompatibleRoute = { method: ROUTE.method, path: ROUTE.path, operation: ROUTE.operation, query: ROUTE.query, input: ROUTE.input, output: ROUTE.output };
+    expect(refusalAnswer({ kind: "invalid", problems: [fieldIssue("not-valid", "/amount", { value: "1.23456" })] }, bare, report)).toEqual(SYSTEM_EXCEPTION);
+    expect(reports).toHaveLength(1);
+  });
+
   it("names the rule's code in the report of a code with no row", () => {
     const { reports, report } = reporter();
     refusalAnswer({ kind: "rule", refusal: { code: "company-not-available", detail: message("problem.sign-in-failed") } }, ROUTE, report);
