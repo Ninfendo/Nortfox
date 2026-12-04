@@ -11,6 +11,7 @@ import {
   BACKUP_TEST_COMPOSE,
   BROWSER_HEADERS,
   CADDYFILE,
+  CADDY_IMAGE_FILE,
   COMPOSE,
   COMPOSE_TEST_COMPOSE,
   DOCKERIGNORE,
@@ -23,6 +24,9 @@ import {
   SERVER_PATHS,
   STANZA_SCRIPT,
   backupTestProblems,
+  CSP,
+  LOGO_CSP,
+  caddyImageProblems,
   caddyfileProblems,
   composeProblems,
   composeTestProblems,
@@ -354,10 +358,12 @@ describe("the compose file's server and Caddy", () => {
     'deploy/compose.yaml: services.caddy.ports must be "${NORTFOX_HTTPS_PORT:-443}:443" and "${NORTFOX_HTTP_PORT:-80}:80" alone: ' +
     "HTTPS and HTTP on the ports that deploy/.env sets, 443 and 80 by default.";
   const VOLUMES =
-    "deploy/compose.yaml: services.caddy.volumes must mount caddy/Caddyfile at /etc/caddy/Caddyfile and caddy/web at /srv, both read-only, " +
-    "and the volumes caddy-data at /data and caddy-config at /config.";
+    "deploy/compose.yaml: services.caddy.volumes must mount caddy/Caddyfile at /etc/caddy/Caddyfile, read-only, " +
+    "and the volumes caddy-data at /data and caddy-config at /config, and nothing else: the web app's files are in the image, and an install's logos come from compose.override.yaml.";
   const IMAGE =
-    "deploy/compose.yaml: services.caddy.image must be the official caddy image at an exact version, as caddy:2.11.9-alpine@sha256: and its digest.";
+    "deploy/compose.yaml: services.caddy.build must be the context .. and the dockerfile deploy/caddy/Dockerfile, with no image: Caddy's image, with the web app's build.";
+  /** Caddy's build, which its environment follows. */
+  const CADDY_BUILD = "      dockerfile: deploy/caddy/Dockerfile\n    environment:\n";
   const NETWORK =
     "deploy/compose.yaml: networks must set the default network's enable_ipv6 to true, and nothing else: Docker then hands a client that comes over IPv6 to Caddy with its own address. " +
     "On a network of IPv4 alone, Caddy sees the network's gateway as every IPv6 client, which then share one limit and record the gateway's address at a sign-in.";
@@ -418,14 +424,16 @@ describe("the compose file's server and Caddy", () => {
     ["the server on the host's network", "    restart: unless-stopped\n\n  # Caddy", "    network_mode: host\n    restart: unless-stopped\n\n  # Caddy", NO_PORT("server", "network_mode")],
     ["a port on PostgreSQL", "    stop_grace_period: 2m\n", '    ports:\n      - "5432:5432"\n    stop_grace_period: 2m\n', NO_PORT("postgres", "ports")],
     ["a port on the migrate step", '    restart: "no"\n', '    ports:\n      - "5433:5432"\n    restart: "no"\n', NO_PORT("migrate", "ports")],
-    ["Caddy from another image", "    image: caddy:", "    image: example/caddy:", IMAGE],
-    ["Caddy at a moving tag", "    image: caddy:2.11.9-alpine@", "    image: caddy:2-alpine@", IMAGE],
+    ["Caddy from another Dockerfile", CADDY_BUILD, "      dockerfile: deploy/other/Dockerfile\n    environment:\n", IMAGE],
+    ["Caddy from an image beside its build", CADDY_BUILD, "      dockerfile: deploy/caddy/Dockerfile\n    image: caddy:2.11.9-alpine\n    environment:\n", IMAGE],
+    ["Caddy's build with a target of its own", CADDY_BUILD, "      dockerfile: deploy/caddy/Dockerfile\n      target: web\n    environment:\n", IMAGE],
     ["a fixed HTTPS port", '      - "${NORTFOX_HTTPS_PORT:-443}:443"\n', '      - "8443:443"\n', PORTS],
     ["no HTTP port", '      - "${NORTFOX_HTTP_PORT:-80}:80"\n', "", PORTS],
     ["a port on Caddy's admin endpoint", '      - "${NORTFOX_HTTP_PORT:-80}:80"\n', '      - "${NORTFOX_HTTP_PORT:-80}:80"\n      - "2019:2019"\n', PORTS],
     ["another Caddyfile", "      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro\n", "      - ./Caddyfile:/etc/caddy/Caddyfile:ro\n", VOLUMES],
     ["a Caddyfile that Caddy may write", "      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro\n", "      - ./caddy/Caddyfile:/etc/caddy/Caddyfile\n", VOLUMES],
-    ["the web app's files from elsewhere", "      - ./caddy/web:/srv:ro\n", "      - ../apps/web:/srv:ro\n", VOLUMES],
+    ["the web app's files mounted over the image's", "      - caddy-data:/data\n", "      - ../apps/web/dist:/srv:ro\n      - caddy-data:/data\n", VOLUMES],
+    ["an install's logos in the install's own compose file", "      - caddy-data:/data\n", "      - ./brand-logos:/srv/brand-logos:ro\n      - caddy-data:/data\n", VOLUMES],
     ["Caddy's certificates in the container", "      - caddy-data:/data\n", "", VOLUMES],
     ["a fixed site address", "${NORTFOX_SITE_ADDRESS:?Set NORTFOX_SITE_ADDRESS to the host name people open NortFox at, as deploy/README.md says.}", "localhost", SITE],
     [
@@ -491,7 +499,10 @@ describe("the Caddyfile", () => {
     ]);
     expect(BROWSER_HEADERS).toEqual([
       ["Strict-Transport-Security", "max-age=31536000"],
-      ["Content-Security-Policy", "frame-ancestors 'none'"],
+      [
+        "Content-Security-Policy",
+        "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+      ],
       ["X-Frame-Options", "DENY"],
       ["Referrer-Policy", "no-referrer"],
       ["X-Content-Type-Options", "nosniff"],
@@ -558,7 +569,7 @@ describe("the Caddyfile", () => {
     "Caddy's path matcher ignores letter case and cleans the path first, so it would pass other paths too.";
   const HEADERS =
     "deploy/caddy/Caddyfile: the site's header block must set exactly these five headers, and nothing else: " +
-    "Strict-Transport-Security \"max-age=31536000\", Content-Security-Policy \"frame-ancestors 'none'\", X-Frame-Options \"DENY\", " +
+    `Strict-Transport-Security "max-age=31536000", Content-Security-Policy "${CSP}", X-Frame-Options "DENY", ` +
     'Referrer-Policy "no-referrer" and X-Content-Type-Options "nosniff". ' +
     "Caddy then sets them before it hands a request on, so every answer over HTTPS carries them: the server's, the web app's page, and an error that Caddy writes itself, " +
     "such as a 502 while the server restarts. With defer, such an error would go without them.";
@@ -570,14 +581,22 @@ describe("the Caddyfile", () => {
     "and a client's address is personal data, which NortFox keeps only in a sign-in's entries.";
   const PATH_LINES = SERVER_PATHS.map((path) => `\t\tpath ${path}\n`).join("");
   const PROXY = "deploy/caddy/Caddyfile: handle @server must hold reverse_proxy server:4100 alone: the server, on its port in the stack.";
-  const WEB =
-    "deploy/caddy/Caddyfile: handle, for every other path, must hold root * /srv, try_files {path} /index.html and file_server alone: " +
-    "the web app's files, and its page for a path that is no file.";
+  /** The problem of a block of the web app's files, as the guard writes it for a line too many there. */
+  const BLOCK = (head: string): string => {
+    const problems = caddyfileProblems(changed(caddyfile, `\t${head} {\n`, `\t${head} {\n\t\tprobe\n`));
+    expect(problems).toHaveLength(1);
+    return problems[0] ?? "";
+  };
+  const WEB = BLOCK("handle");
+  const LOGOS = BLOCK("handle /brand-logos/*");
+  const LOGO_NAMES = BLOCK("@logo");
+  const ASSETS = BLOCK("handle /assets/*");
+  const ASSET = BLOCK("@asset");
   const TOP =
     "deploy/caddy/Caddyfile must hold the global options and one site, {$NORTFOX_SITE_ADDRESS}, and nothing else: " +
     "no other site, snippet or import, so no other address or path reaches the server.";
   const IN_SITE = (text: string, line: number): string =>
-    `deploy/caddy/Caddyfile:${String(line)} sets "${text}" in the site. The site holds the header block, @server, handle @server and handle alone, ` +
+    `deploy/caddy/Caddyfile:${String(line)} sets "${text}" in the site. The site holds the header block, @server, handle @server, @logo, handle /brand-logos/*, @asset, handle /assets/* and handle alone, ` +
     "so no other path reaches the server and no answer over HTTPS goes without the five headers.";
 
   it.each([
@@ -619,8 +638,22 @@ describe("the Caddyfile", () => {
     ["a second upstream", "reverse_proxy server:4100", "reverse_proxy server:4100 web:80", PROXY],
     ["a proxy with its own block", "\t\treverse_proxy server:4100\n", "\t\treverse_proxy server:4100 {\n\t\t\theader_up X-Probe 1\n\t\t}\n", PROXY],
     ["no fallback to the page", "\t\ttry_files {path} /index.html\n", "", WEB],
-    ["a web path passed to the server", "\t\tfile_server\n", "\t\tfile_server\n\t\treverse_proxy server:4100\n", WEB],
-    ["the web app's files from elsewhere", "\t\troot * /srv\n", "\t\troot * /\n", WEB],
+    ["a web path passed to the server", "\t\ttry_files {path} /index.html\n", "\t\ttry_files {path} /index.html\n\t\treverse_proxy server:4100\n", WEB],
+    ["the page cached", '\t\theader Cache-Control "no-cache"\n\t\ttry_files', "\t\ttry_files", WEB],
+    ["Caddy's own compression", "\t\ttry_files {path} /index.html\n", "\t\ttry_files {path} /index.html\n\t\tencode zstd gzip\n", WEB],
+    ["no compressed copies of the page", "\t\tfile_server {\n\t\t\tprecompressed br zstd gzip\n\t\t}\n\t}\n}", "\t\tfile_server\n\t}\n}", WEB],
+    ["the web app's files from elsewhere", "\troot * /srv\n\t\theader Cache-Control", "\troot * /\n\t\theader Cache-Control", WEB],
+    ["a logo path that falls back to the page", "\t\t\trespond 404\n", "\t\t\ttry_files {path} /index.html\n", LOGOS],
+    ["the site's CSP on the logo path", `\t\theader Content-Security-Policy "${LOGO_CSP}"\n`, "", LOGOS],
+    ["a logo path that runs a script", "frame-ancestors 'none'; sandbox", "frame-ancestors 'none'; script-src 'self'", LOGOS],
+    ["a logo path that may be framed", "frame-ancestors 'none'; sandbox", "sandbox", LOGOS],
+    ["a logo cached", '\t\theader Cache-Control "no-cache"\n\t\troute', "\t\troute", LOGOS],
+    ["every file of the logo folder", "\t\t\tfile_server @logo {", "\t\t\tfile_server {", LOGOS],
+    ["another name of a logo", "/brand-logos/apple.svg", "/brand-logos/*.svg", LOGO_NAMES],
+    ["a missing asset given the page", "\t\t\theader @asset", "\t\t\ttry_files {path} /index.html\n\t\t\theader @asset", ASSETS],
+    ["a missing asset cached", '\t\t\theader Cache-Control "no-cache"\n', "", ASSETS],
+    ["every asset cached for a year", "\t\t\theader @asset Cache-Control", "\t\t\theader Cache-Control", ASSETS],
+    ["an asset that need not exist", "\t\tfile {\n\t\t\troot /srv\n\t\t}\n", "", ASSET],
     ["a fixed site", "{$NORTFOX_SITE_ADDRESS} {", "nortfox.example {", TOP],
   ])("fails %s", (_case, from, to, problem) => {
     expect(caddyfileProblems(changed(caddyfile, from, to))).toEqual([problem]);
@@ -648,7 +681,7 @@ describe("the Caddyfile", () => {
 
   it("fails a block that is not closed, or one closed that is not open", () => {
     expect(caddyfileProblems(`${caddyfile}}\n`)).toEqual([`deploy/caddy/Caddyfile:${String(caddyfile.split("\n").length)} closes a block that is not open.`]);
-    expect(caddyfileProblems(changed(caddyfile, "\t\tfile_server\n\t}\n", "\t\tfile_server\n"))).toEqual(["deploy/caddy/Caddyfile leaves a block open."]);
+    expect(caddyfileProblems(changed(caddyfile, "\t\treverse_proxy server:4100\n\t}\n", "\t\treverse_proxy server:4100\n"))).toEqual(["deploy/caddy/Caddyfile leaves a block open."]);
   });
 
   it("reads a comment as nothing, also after a directive", () => {
@@ -816,6 +849,41 @@ describe("the server image's Node", () => {
   });
 });
 
+describe("Caddy's image, with the web app's build (plan 2.16, D22)", () => {
+  const caddyImage = read(CADDY_IMAGE_FILE) ?? "";
+  const serverImage = read(SERVER_IMAGE) ?? "";
+  const packageJson = read("package.json") ?? "";
+  const STAGES =
+    "deploy/caddy/Dockerfile must have two stages: FROM the server's node image AS web, which builds the web app, and FROM the official caddy image at an exact version, as caddy:2.11.9-alpine@sha256: and its digest.";
+  const BUILD =
+    'deploy/caddy/Dockerfile must build the web app with the one line "RUN pnpm install --frozen-lockfile --ignore-scripts --filter "@nortfox/web..." && pnpm --filter @nortfox/web run build && node scripts/web/precompress.ts apps/web/dist": ' +
+    "each install keeps to pnpm-lock.yaml and runs no install script, and each text file of the build gets its compressed copies, which Caddy serves.";
+
+  it("passes as it is", () => {
+    expect(caddyImageProblems(caddyImage, packageJson, serverImage)).toEqual([]);
+  });
+
+  it.each([
+    ["a node image other than the server's", "FROM node:24.22.2-", "FROM node:24.23.0-", STAGES],
+    ["Caddy at a moving tag", "FROM caddy:2.11.9-alpine@", "FROM caddy:2-alpine@", STAGES],
+    ["Caddy from another image", "FROM caddy:", "FROM example/caddy:", STAGES],
+    ["the build stage under another name", " AS web\n", " AS build\n", STAGES],
+    ["another pnpm", "pnpm@12.16.1", "pnpm@12.0.0", "deploy/caddy/Dockerfile must install pnpm@12.16.1, the pnpm that package.json names, as the server's image does."],
+    ["an install that may run scripts", " --ignore-scripts", "", BUILD],
+    ["an install off the lockfile", " --frozen-lockfile", "", BUILD],
+    ["no compressed copies", " \\\n  && node scripts/web/precompress.ts apps/web/dist", "", BUILD],
+    ["a second install", "COPY . .\n", "COPY . .\nRUN pnpm install\n", BUILD],
+    [
+      "the build somewhere else",
+      "COPY --from=web /nortfox/apps/web/dist /srv",
+      "COPY --from=web /nortfox/apps/web /srv",
+      'deploy/caddy/Dockerfile must hold the line "COPY --from=web /nortfox/apps/web/dist /srv": the build, where the Caddyfile serves it from.',
+    ],
+  ])("fails %s", (_case, from, to, problem) => {
+    expect(caddyImageProblems(changed(caddyImage, from, to), packageJson, serverImage)).toEqual([problem]);
+  });
+});
+
 describe.each([
   ["the backup test's compose file", BACKUP_TEST_COMPOSE, "nortfox-backup-test", "pitr.sh", backupTest, backupTestProblems],
   ["the compose test's compose file", COMPOSE_TEST_COMPOSE, "nortfox-compose-test", "run.sh", composeTest, composeTestProblems],
@@ -831,11 +899,11 @@ describe.each([
   });
 
   it.each([
-    ["a command", "    volumes:\n", "    command: postgres -c archive_mode=off\n    volumes:\n", "services.postgres.command"],
-    ["an environment", "    volumes:\n", "    environment:\n      PGBACKREST_REPO1_PATH: /tmp\n    volumes:\n", "services.postgres.environment"],
-    ["another image", "    volumes:\n", "    image: postgres:18\n    volumes:\n", "services.postgres.image"],
+    ["a command", "  postgres:\n    volumes:\n", "  postgres:\n    command: postgres -c archive_mode=off\n    volumes:\n", "services.postgres.command"],
+    ["an environment", "  postgres:\n    volumes:\n", "  postgres:\n    environment:\n      PGBACKREST_REPO1_PATH: /tmp\n    volumes:\n", "services.postgres.environment"],
+    ["another image", "  postgres:\n    volumes:\n", "  postgres:\n    image: postgres:18\n    volumes:\n", "services.postgres.image"],
     ["another service", "\nsecrets:\n", "  migrate:\n    restart: always\n\nsecrets:\n", "services.migrate"],
-    ["a port on Caddy", "\nsecrets:\n", "  caddy:\n    ports:\n      - 8443:443\n\nsecrets:\n", "services.caddy"],
+    ["a port on the server", "\nsecrets:\n", "  server:\n    ports:\n      - 4100:4100\n\nsecrets:\n", "services.server"],
     ["a top-level key", "\nvolumes:\n", "\nnetworks:\n  default:\n\nvolumes:\n", "networks"],
     ["a secret from the environment", "  owner-password:\n", "  owner-password:\n    environment: OWNER\n", "secrets.owner-password.environment"],
   ])("fails %s", (_case, from, to, where) => {
@@ -844,7 +912,18 @@ describe.each([
     const line = text.split("\n").findIndex((found) => found.trimStart().startsWith(`${key}:`)) + 1;
     expect(problemsOf(text, compose)).toEqual([
       `${path}:${String(line)} sets ${where}. On top of deploy/compose.yaml the test sets only its project name, ` +
-        "its secrets' files and the off-site volume, so it runs the install's own settings.",
+        "its secrets' files, the off-site volume and, in the compose test, its logo folder, so it runs the install's own settings.",
+    ]);
+  });
+
+  it("fails a mount on Caddy but the compose test's own logo folder", () => {
+    const logos = "${NORTFOX_TEST_LOGOS:?run.sh sets NORTFOX_TEST_LOGOS}";
+    const text = overlay.includes("  caddy:\n")
+      ? changed(overlay, "/srv/brand-logos:ro", "/srv:ro")
+      : changed(overlay, "\nsecrets:\n", `  caddy:\n    volumes:\n      - ${logos}:/srv/brand-logos:ro\n\nsecrets:\n`);
+    expect(problemsOf(text, compose)).toEqual([
+      `${path}: services.caddy.volumes may be set only by the compose test, to ${logos} at /srv/brand-logos, read-only, alone: ` +
+        "the made-up logo that run.sh writes, as an install's compose.override.yaml mounts its logo folder.",
     ]);
   });
 

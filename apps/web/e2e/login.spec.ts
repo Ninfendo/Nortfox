@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The login page through Caddy (issue #13: I1's and I28's halves, I35's and
+// I38's halves; slice 2d, part 3b). The person that the compose test set up
+// signs in with the password and a TOTP code, and gets the company
+// picker's page; "Logga ut från NortFox" shows the login page, and the old
+// session cookie gets 401 on the next call. Every request of the page goes
+// to the install's own origin, and axe finds no violation on the login page.
+// The fixture fails each test on a request that the app must not make and
+// on a violation of the CSP. The texts come from the catalogue.
+
+import AxeBuilder from "@axe-core/playwright";
+import { sv, translator } from "@nortfox/i18n";
+import { expect, test } from "./support/fixture.ts";
+import { person, totpCode } from "./support/person.ts";
+
+const { t } = translator("sv", sv);
+
+test("signs in with the password and a TOTP code through Caddy, and a logout ends the session (I1, I28)", async ({ page, baseURL }) => {
+  const { email, password, totpSecret } = person();
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/login$/);
+  await page.getByLabel(t("login.identifier")).fill(email);
+  await page.getByLabel(t("login.password"), { exact: true }).fill(password);
+  await page.getByRole("button", { name: t("login.submit") }).click();
+  await page.getByLabel(t("login.code")).fill(totpCode(totpSecret));
+  await page.getByRole("button", { name: t("login.submit") }).click();
+  await expect(page.getByRole("heading", { name: t("companies.title") })).toBeVisible();
+  await expect(page).toHaveURL(/\/companies$/);
+
+  const session = (await page.context().cookies()).find((cookie) => cookie.name === "__Host-nortfox-session");
+  expect(session).toBeDefined();
+  await page.getByRole("button", { name: t("session.logout") }).click();
+  await expect(page.getByRole("button", { name: t("login.submit") })).toBeVisible();
+  await expect(page).toHaveURL(/\/login$/);
+  const answer = await fetch(`${String(baseURL)}/v1/session`, { headers: { cookie: `${String(session?.name)}=${String(session?.value)}` } });
+  expect(answer.status).toBe(401);
+});
+
+test("makes every request of the login page to the install's own origin (I38)", async ({ page, baseURL }) => {
+  const requests: string[] = [];
+  page.on("request", (request) => requests.push(request.url()));
+  await page.goto("/login");
+  await expect(page.getByRole("button", { name: t("login.submit") })).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  expect(requests.length).toBeGreaterThan(3);
+  expect(requests.filter((url) => new URL(url).origin !== new URL(String(baseURL)).origin)).toEqual([]);
+});
+
+test("has no violation that axe finds on the login page (I35)", async ({ page }) => {
+  await page.goto("/login");
+  await expect(page.getByRole("button", { name: t("login.submit") })).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
+  expect(results.violations.map((violation) => `${violation.id}: ${violation.nodes.map((node) => node.target.join(" ")).join(", ")}`)).toEqual([]);
+});

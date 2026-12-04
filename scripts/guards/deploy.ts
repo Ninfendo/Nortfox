@@ -28,6 +28,7 @@ export const SERVER_IMAGE = "deploy/server/Dockerfile";
 export const DOCKERIGNORE = ".dockerignore";
 export const STANZA_SCRIPT = "deploy/postgres/initdb/20-stanza.sh";
 export const CADDYFILE = "deploy/caddy/Caddyfile";
+export const CADDY_IMAGE_FILE = "deploy/caddy/Dockerfile";
 
 /**
  * The paths that Caddy passes to the server (issue 12, Caddy; decision 8):
@@ -101,14 +102,23 @@ export const GLOBAL_OPTIONS: readonly string[] = [
 ];
 
 /**
- * The headers that Caddy sets on every answer over HTTPS: HTTPS only, no
- * frame on another site, so the consent page cannot be framed (RFC 9700,
- * 4.16), no Referer, which would take a token in a path to another site,
- * and no guessing of a content type.
+ * The web app's Content-Security-Policy (plan D23): scripts, styles, fonts,
+ * images and connections from its own origin alone, no plugin, no base
+ * address, forms posted only to its origin, and no frame on another site, so
+ * the consent page cannot be framed (RFC 9700, 4.16).
+ */
+export const CSP =
+  "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+
+/**
+ * The headers that Caddy sets on every answer over HTTPS: HTTPS only, the
+ * CSP, no frame on another site in an older browser either, no Referer,
+ * which would take a token in a path to another site, and no guessing of a
+ * content type.
  */
 export const BROWSER_HEADERS: readonly (readonly [name: string, value: string])[] = [
   ["Strict-Transport-Security", "max-age=31536000"],
-  ["Content-Security-Policy", "frame-ancestors 'none'"],
+  ["Content-Security-Policy", CSP],
   ["X-Frame-Options", "DENY"],
   ["Referrer-Policy", "no-referrer"],
   ["X-Content-Type-Options", "nosniff"],
@@ -328,10 +338,11 @@ function serverServiceProblems(at: At): string[] {
 const CADDY_IMAGE = /^caddy:\d+\.\d+\.\d+(?:-alpine)?@sha256:[0-9a-f]{64}$/;
 
 /**
- * What is wrong with the caddy service: the official image, HTTPS and HTTP
- * on the ports that the env file sets, the Caddyfile and the web app's
- * files read-only, its certificates on volumes of their own, the site
- * address from a required variable, and a start once the server answers.
+ * What is wrong with the caddy service: its image, with the web app's build,
+ * from deploy/caddy/Dockerfile; HTTPS and HTTP on the ports that the env
+ * file sets; the Caddyfile read-only; its certificates on volumes of their
+ * own; the site address from a required variable; and a start once the
+ * server answers.
  */
 function caddyServiceProblems(at: At): string[] {
   const problems: string[] = [];
@@ -341,8 +352,11 @@ function caddyServiceProblems(at: At): string[] {
     }
   };
   need(
-    CADDY_IMAGE.test(at("services", "caddy", "image")?.value ?? ""),
-    "services.caddy.image must be the official caddy image at an exact version, as caddy:2.11.9-alpine@sha256: and its digest.",
+    at("services", "caddy", "image") === undefined &&
+      at("services", "caddy", "build", "context")?.value === ".." &&
+      at("services", "caddy", "build", "dockerfile")?.value === CADDY_IMAGE_FILE &&
+      keysIn(at("services", "caddy", "build")?.block ?? []).size === 2,
+    `services.caddy.build must be the context .. and the dockerfile ${CADDY_IMAGE_FILE}, with no image: Caddy's image, with the web app's build.`,
   );
   need(
     sameLines(trimmed(at("services", "caddy", "ports")), ['- "${NORTFOX_HTTPS_PORT:-443}:443"', '- "${NORTFOX_HTTP_PORT:-80}:80"']),
@@ -350,14 +364,9 @@ function caddyServiceProblems(at: At): string[] {
       "HTTPS and HTTP on the ports that deploy/.env sets, 443 and 80 by default.",
   );
   need(
-    sameLines(trimmed(at("services", "caddy", "volumes")), [
-      "- ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro",
-      "- ./caddy/web:/srv:ro",
-      "- caddy-data:/data",
-      "- caddy-config:/config",
-    ]),
-    "services.caddy.volumes must mount caddy/Caddyfile at /etc/caddy/Caddyfile and caddy/web at /srv, both read-only, " +
-      "and the volumes caddy-data at /data and caddy-config at /config.",
+    sameLines(trimmed(at("services", "caddy", "volumes")), ["- ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro", "- caddy-data:/data", "- caddy-config:/config"]),
+    "services.caddy.volumes must mount caddy/Caddyfile at /etc/caddy/Caddyfile, read-only, " +
+      "and the volumes caddy-data at /data and caddy-config at /config, and nothing else: the web app's files are in the image, and an install's logos come from compose.override.yaml.",
   );
   need(
     OFFSITE("NORTFOX_SITE_ADDRESS").test(at("services", "caddy", "environment", "NORTFOX_SITE_ADDRESS")?.value ?? ""),
@@ -498,8 +507,9 @@ export function composeProblems(text: string): string[] {
 /** What may stand at each place in a test's compose file. */
 const TEST_COMPOSE_KEYS: ReadonlyMap<string, readonly string[] | "any"> = new Map<string, readonly string[] | "any">([
   ["", ["name", "services", "secrets", "volumes"]],
-  ["services", ["postgres"]],
+  ["services", ["postgres", "caddy"]],
   ["services.postgres", ["volumes"]],
+  ["services.caddy", ["volumes"]],
   ["secrets", "any"],
   ["secrets.*", ["file"]],
   ["volumes", "any"],
@@ -529,7 +539,7 @@ function testComposeProblems(path: string, name: string, script: string, text: s
       } else {
         problems.push(
           `${path}:${String(entry.line)} sets ${at}. On top of deploy/compose.yaml the test sets only its project name, ` +
-            "its secrets' files and the off-site volume, so it runs the install's own settings.",
+            "its secrets' files, the off-site volume and, in the compose test, its logo folder, so it runs the install's own settings.",
         );
       }
     }
@@ -537,6 +547,13 @@ function testComposeProblems(path: string, name: string, script: string, text: s
   walk(lines, "", "");
   if (!sameLines(trimmed(entryAt(lines, ["services", "postgres", "volumes"])), ["- offsite:/var/lib/pgbackrest-offsite"])) {
     problems.push(`${path}: services.postgres.volumes must be offsite at /var/lib/pgbackrest-offsite alone, the stand-in for the off-site repository.`);
+  }
+  const logos = entryAt(lines, ["services", "caddy", "volumes"]);
+  if (logos !== undefined && (path !== COMPOSE_TEST_COMPOSE || !sameLines(trimmed(logos), [`- ${TEST_LOGOS}:/srv/brand-logos:ro`]))) {
+    problems.push(
+      `${path}: services.caddy.volumes may be set only by the compose test, to ${TEST_LOGOS} at /srv/brand-logos, read-only, alone: ` +
+        "the made-up logo that run.sh writes, as an install's compose.override.yaml mounts its logo folder.",
+    );
   }
   const files = keysIn(entryAt(lines, ["secrets"])?.block ?? []);
   for (const secret of keysIn(entryAt(yamlLines(compose), ["secrets"])?.block ?? []).keys()) {
@@ -549,6 +566,9 @@ function testComposeProblems(path: string, name: string, script: string, text: s
   }
   return problems;
 }
+
+/** The compose test's logo folder, which run.sh makes with a made-up logo (deploy/compose-test/run.sh). */
+const TEST_LOGOS = "${NORTFOX_TEST_LOGOS:?run.sh sets NORTFOX_TEST_LOGOS}";
 
 /** What is wrong with deploy/backup-test/compose.yaml, given deploy/compose.yaml; empty when nothing is. */
 export function backupTestProblems(text: string, compose: string): string[] {
@@ -716,6 +736,41 @@ export function serverImageProblems(text: string, packageJson: string): string[]
     problems.push(`${SERVER_IMAGE} must hold the line "COPY db/migrations db/migrations": the migrate step applies the migrations of the same commit.`);
   }
   return [...problems, ...serverNodeProblems(text, manifest)];
+}
+
+/**
+ * What is wrong with deploy/caddy/Dockerfile, given the root package.json;
+ * empty when nothing is: a stage on the server's own node image builds the
+ * web app with the pnpm that package.json names, from pnpm-lock.yaml and with
+ * no install script, and writes the compressed copies; the official caddy
+ * image gets the build at /srv. The digests are the image guard's to check.
+ */
+export function caddyImageProblems(text: string, packageJson: string, serverImage: string): string[] {
+  const problems: string[] = [];
+  const manifest: unknown = JSON.parse(packageJson);
+  const manager = typeof manifest === "object" && manifest !== null && "packageManager" in manifest ? String(manifest.packageManager) : "";
+  const lines = instructions(text);
+  const froms = lines.filter((line) => line.startsWith("FROM "));
+  const serverNode = imagesIn(SERVER_IMAGE, serverImage).map((use) => use.image)[0] ?? "";
+  if (froms.length !== 2 || froms[0] !== `FROM ${serverNode} AS web` || !CADDY_IMAGE.test(froms[1]?.slice("FROM ".length) ?? "")) {
+    problems.push(
+      `${CADDY_IMAGE_FILE} must have two stages: FROM the server's node image AS web, which builds the web app, and FROM the official caddy image at an exact version, as caddy:2.11.9-alpine@sha256: and its digest.`,
+    );
+  }
+  if (!lines.includes(`RUN npm install --global --no-fund --no-audit ${manager}`)) {
+    problems.push(`${CADDY_IMAGE_FILE} must install ${manager}, the pnpm that package.json names, as the server's image does.`);
+  }
+  const build = 'RUN pnpm install --frozen-lockfile --ignore-scripts --filter "@nortfox/web..." && pnpm --filter @nortfox/web run build && node scripts/web/precompress.ts apps/web/dist';
+  if (!lines.includes(build) || lines.flatMap((line) => line.split("&&")).filter((command) => /\bpnpm install\b/.test(command)).length !== 1) {
+    problems.push(
+      `${CADDY_IMAGE_FILE} must build the web app with the one line "${build}": each install keeps to pnpm-lock.yaml and runs no install script, ` +
+        "and each text file of the build gets its compressed copies, which Caddy serves.",
+    );
+  }
+  if (!lines.includes("COPY --from=web /nortfox/apps/web/dist /srv")) {
+    problems.push(`${CADDY_IMAGE_FILE} must hold the line "COPY --from=web /nortfox/apps/web/dist /srv": the build, where the Caddyfile serves it from.`);
+  }
+  return problems;
 }
 
 /** A node image at an exact version: the version, and the image without its digest. */
@@ -933,8 +988,35 @@ function leavesOf(node: CaddyNode | undefined): string[] | undefined {
 const sameSet = (found: readonly string[] | undefined, wanted: readonly string[]): boolean =>
   found !== undefined && sameLines([...found].sort(), [...wanted].sort());
 
-/** The site's blocks, by their heads, and what each must hold. */
-const SITE_BLOCKS = ["header", "@server", "handle @server", "handle"];
+/** The site's blocks, by their heads. */
+const SITE_BLOCKS = ["header", "@server", "handle @server", "@logo", "handle /brand-logos/*", "@asset", "handle /assets/*", "handle"];
+
+/** The names of the brand logo files that the install may add, which Caddy serves alone under /brand-logos/ (plan D51). */
+export const LOGO_FILES = ["bankid.svg", "google.svg", "microsoft.svg", "apple.svg"];
+
+/** The logo path's own CSP: it loads nothing, keeps only the file's inline styles, runs nothing, and no site frames it (plan 2.16). */
+export const LOGO_CSP = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; sandbox";
+
+/** What each block of the web app's files must hold, line by line, each block's lines between its head and its end. */
+const WEB_BLOCKS: readonly (readonly [head: string, lines: readonly string[], why: string])[] = [
+  ["@logo", [`path ${LOGO_FILES.map((name) => `/brand-logos/${name}`).join(" ")}`], "the four names of the install's brand logo files, and no other path"],
+  [
+    "handle /brand-logos/*",
+    [`header Content-Security-Policy "${LOGO_CSP}"`, 'header Cache-Control "no-cache"', "route {", "file_server @logo {", "root /srv", "}", "respond 404", "}"],
+    "the logo path's own CSP in the site's place, no-cache, a logo file of the four names from /srv/brand-logos, and 404 for any other path and for a missing file, never the page",
+  ],
+  ["@asset", ["path /assets/*", "file {", "root /srv", "}"], "a file under /assets/ that exists"],
+  [
+    "handle /assets/*",
+    ["root * /srv", "route {", 'header Cache-Control "no-cache"', 'header @asset Cache-Control "public, max-age=31536000, immutable"', "file_server {", "precompressed br zstd gzip", "}", "}"],
+    "a hashed file that exists cached for a year as immutable, and one that does not 404 with no-cache, never the page; its compressed copies, and no encode",
+  ],
+  [
+    "handle",
+    ["root * /srv", 'header Cache-Control "no-cache"', "try_files {path} /index.html", "file_server {", "precompressed br zstd gzip", "}"],
+    "the web app's files, and its page for a path that is no file, each no-cache, so an upgrade shows at once; their compressed copies, and no encode",
+  ],
+];
 
 /**
  * What is wrong with deploy/caddy/Caddyfile; empty when nothing is. It holds
@@ -971,7 +1053,7 @@ export function caddyfileProblems(text: string): string[] {
   for (const node of site.block) {
     if (!SITE_BLOCKS.includes(node.text) || node.block === undefined || seen.has(node.text)) {
       problems.push(
-        `${CADDYFILE}:${String(node.line)} sets "${node.text}" in the site. The site holds the header block, @server, handle @server and handle alone, ` +
+        `${CADDYFILE}:${String(node.line)} sets "${node.text}" in the site. The site holds the header block, @server, handle @server, @logo, handle /brand-logos/*, @asset, handle /assets/* and handle alone, ` +
           "so no other path reaches the server and no answer over HTTPS goes without the five headers.",
       );
     }
@@ -999,11 +1081,11 @@ export function caddyfileProblems(text: string): string[] {
   if (!sameLines(leavesOf(block("handle @server")) ?? [], ["reverse_proxy server:4100"])) {
     problems.push(`${CADDYFILE}: handle @server must hold reverse_proxy server:4100 alone: the server, on its port in the stack.`);
   }
-  if (!sameSet(leavesOf(block("handle")), ["root * /srv", "try_files {path} /index.html", "file_server"])) {
-    problems.push(
-      `${CADDYFILE}: handle, for every other path, must hold root * /srv, try_files {path} /index.html and file_server alone: ` +
-        "the web app's files, and its page for a path that is no file.",
-    );
+  for (const [head, lines, why] of WEB_BLOCKS) {
+    const found = block(head);
+    if (!sameLines(found?.block === undefined ? [] : linesOf(found.block), lines)) {
+      problems.push(`${CADDYFILE}: ${head} must hold exactly these lines, in this order: ${lines.join("; ")}. That is ${why}.`);
+    }
   }
   return problems;
 }
@@ -1020,6 +1102,7 @@ export function deployProblems(read: (path: string) => string | undefined): stri
     DOCKERIGNORE,
     STANZA_SCRIPT,
     CADDYFILE,
+    CADDY_IMAGE_FILE,
     "package.json",
   ].map((path) => [path, read(path)] as const);
   const missing = files.filter(([, text]) => text === undefined).map(([path]) => `${path} is missing.`);
@@ -1037,5 +1120,6 @@ export function deployProblems(read: (path: string) => string | undefined): stri
     ...dockerignoreProblems(text(DOCKERIGNORE)),
     ...stanzaScriptProblems(text(STANZA_SCRIPT)),
     ...caddyfileProblems(text(CADDYFILE)),
+    ...caddyImageProblems(text(CADDY_IMAGE_FILE), text("package.json"), text(SERVER_IMAGE)),
   ];
 }
