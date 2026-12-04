@@ -486,6 +486,8 @@ describe("the Caddyfile", () => {
       "/.well-known/oauth-authorization-server",
       "/.well-known/oauth-authorization-server/*",
       "/.well-known/openid-configuration",
+      "/3",
+      "/3/*",
     ]);
     expect(BROWSER_HEADERS).toEqual([
       ["Strict-Transport-Security", "max-age=31536000"],
@@ -499,7 +501,7 @@ describe("the Caddyfile", () => {
   it("matches the server's paths on the URI as it goes to the server, in their letter case and with no dot segment", () => {
     expect(SERVER_MATCHER).toBe(
       "expression `{http.request.uri}.matches(\"^(/v1|/v1/[^?]*|/mcp|/openapi[.]json|/[.]well-known/oauth-protected-resource|/[.]well-known/oauth-protected-resource/[^?]*|" +
-        "/[.]well-known/oauth-authorization-server|/[.]well-known/oauth-authorization-server/[^?]*|/[.]well-known/openid-configuration)([?].*)?$\") && " +
+        "/[.]well-known/oauth-authorization-server|/[.]well-known/oauth-authorization-server/[^?]*|/[.]well-known/openid-configuration|/3|/3/[^?]*)([?].*)?$\") && " +
         "!{http.request.uri}.matches(\"^[^?]*/([.]|%2[Ee])([.]|%2[Ee])?([/?]|$)\")`",
     );
     expect(GLOBAL_OPTIONS).toEqual([
@@ -518,6 +520,37 @@ describe("the Caddyfile", () => {
       "}",
     ]);
   });
+
+  /**
+   * Whether @server passes a request's URI to the server: its two patterns,
+   * read from the matcher, as JavaScript reads them. They use nothing that
+   * RE2 and JavaScript read differently.
+   */
+  function reachesServer(uri: string): boolean {
+    const [passes, refuses] = [...SERVER_MATCHER.matchAll(/matches\("([^"]+)"\)/g)].map((found) => new RegExp(String(found[1])));
+    return passes !== undefined && refuses !== undefined && passes.test(uri) && !refuses.test(uri);
+  }
+
+  it.each([
+    "/3",
+    "/3/",
+    "/3/companyinformation",
+    "/3/companyinformation/",
+    "/3/companyinformation?limit=abc",
+    "/3/CompanyInformation",
+    "/3/nosuch/1",
+    "/v1/company",
+    "/mcp",
+  ])("passes %s to the server, in its letter case: the compatible API answers a path it does not know itself", (uri) => {
+    expect(reachesServer(uri)).toBe(true);
+  });
+
+  it.each(["/3x", "/3x/companyinformation", "/30/companyinformation", "/3/../v1/company", "/3/%2e%2e/v1/company", "/3/./companyinformation", "/oauth-v1/token", "/OAUTH-V1/token", "/x/3/companyinformation"])(
+    "gives %s the web app's page",
+    (uri) => {
+      expect(reachesServer(uri)).toBe(false);
+    },
+  );
 
   const MATCHER =
     `deploy/caddy/Caddyfile: @server must hold one line alone, ${SERVER_MATCHER}. It matches exactly the server's paths, ${SERVER_PATHS.join(", ")}, ` +
@@ -548,9 +581,12 @@ describe("the Caddyfile", () => {
     "so no other path reaches the server and no answer over HTTPS goes without the five headers.";
 
   it.each([
-    ["a server path dropped", "|/[.]well-known/openid-configuration)", ")", MATCHER],
+    ["a server path dropped", "|/[.]well-known/openid-configuration|", "|", MATCHER],
+    ["the compatible API's paths dropped", "|/3|/3/[^?]*)", ")", MATCHER],
+    ["the compatible API's paths below /3 alone", "|/3|/3/[^?]*)", "|/3/[^?]*)", MATCHER],
+    ["any path that starts with /3", "|/3|/3/[^?]*)", "|/3[^?]*)", MATCHER],
     ["a path added", "|/mcp|", "|/mcp|/admin/[^?]*|", MATCHER],
-    ["the whole of /.well-known", "|/[.]well-known/openid-configuration)", "|/[.]well-known/[^?]*)", MATCHER],
+    ["the whole of /.well-known", "|/[.]well-known/openid-configuration|", "|/[.]well-known/[^?]*|", MATCHER],
     ["a path in any letter case", "{http.request.uri}.matches(\"^(", "{http.request.uri}.matches(\"(?i)^(", MATCHER],
     ["no refusal of a dot segment", ' && !{http.request.uri}.matches("^[^?]*/([.]|%2[Ee])([.]|%2[Ee])?([/?]|$)")', "", MATCHER],
     ["the decoded and cleaned path", "{http.request.uri}.matches(\"^(", "{http.request.uri.path}.matches(\"^(", MATCHER],
