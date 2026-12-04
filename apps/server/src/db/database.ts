@@ -75,8 +75,7 @@ export type ActorKind = "user" | "system" | "integration";
 /**
  * The clients a request comes through, which the behandlingshistorik
  * records: /v1, /mcp, and the compatible API, /3 (slice 2e). The
- * history's check takes rest and mcp; the migration of 2e's part 2 adds
- * compatible, before the first compatible write. A read writes no history.
+ * history's check takes all three (migration 0016).
  */
 export type Channel = "rest" | "mcp" | "compatible";
 

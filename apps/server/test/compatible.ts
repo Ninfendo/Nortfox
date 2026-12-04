@@ -20,7 +20,7 @@ import type { CodedEntry } from "../src/modules/compatible-api/errors/catalogue.
 import { compatibleRoute, type CompatibleRoute } from "../src/modules/compatible-api/route.ts";
 import { COMPATIBLE_ROUTES } from "../src/modules/compatible-api/routes.ts";
 import { ExactDecimal } from "../src/modules/compatible-api/wire/decimal.ts";
-import { TEST_REGISTRY, buildTestApp, testHandlers } from "./api.ts";
+import { TEST_REGISTRY, buildTestApp, testBookVoucher, testHandlers } from "./api.ts";
 import { fakeDatabase } from "./shapes.ts";
 
 /** A numbered thing as the test-only read gives it. */
@@ -83,6 +83,19 @@ export const TEST_NUMBERED_ROUTE: CompatibleRoute = compatibleRoute({
   refusals: { "test-numbered-not-found": NOT_FOUND_ROW },
   input: ({ ids }) => ({ params: { number: String(ids["number"]) }, query: {}, body: undefined }),
   output: (thing) => ({ TestThing: { Number: thing.number, Name: thing.name, Amount: ExactDecimal.of(moneyToOre(thing.amount), 2) } }),
+});
+
+/**
+ * A test-only route that writes: POST /3/testvouchers books one voucher of
+ * 125.00 through the test-only write of test/api.ts, on a real database.
+ * It reads no body.
+ */
+export const TEST_BOOK_ROUTE: CompatibleRoute = compatibleRoute({
+  method: "POST",
+  path: "/3/testvouchers",
+  operation: testBookVoucher,
+  input: () => ({ query: {}, body: { description: "Kontorsmaterial", amount: { amount: "125.00", currency: "SEK" } } }),
+  output: (voucher) => ({ TestVoucher: { Number: voucher.number, Amount: ExactDecimal.of(moneyToOre(voucher.amount), 2) } }),
 });
 
 /** The registry of the compatible tests' app: the test registry and the test-only read. */
