@@ -500,24 +500,25 @@ describe("the JSX text rule follows a const name, a member, a named spread and a
   ];
 
   /**
-   * Whether a probe makes an element by hand. In packages/ui only
-   * theme/apply.ts may (plan 2.12), so a guard of its own refuses every
-   * createElement there, and those probes run on packages/ui below.
+   * Whether a probe makes an element by hand. In the source of packages/ui
+   * and the web app only theme/apply.ts may (plan 2.12), so a guard of its
+   * own refuses every createElement there, and those probes run below. A
+   * test makes the elements it checks.
    */
   const makesAnElement = (code: string): boolean => code.includes("createElement");
+  const isSource = (path: string): boolean => !path.includes(".test.");
 
-  it.each(
-    SCREENS.flatMap((path) =>
-      NO_SCREEN_TEXT.filter((code) => !(path.startsWith("packages/ui/") && makesAnElement(code))).map((code) => [path, code] as const),
-    ),
-  )("lets a value that no screen shows as text through in %s: %s", async (path, code) => {
-    expect(await screenMessages(path, code)).toEqual([]);
-  });
+  it.each(SCREENS.flatMap((path) => NO_SCREEN_TEXT.filter((code) => !(isSource(path) && makesAnElement(code))).map((code) => [path, code] as const)))(
+    "lets a value that no screen shows as text through in %s: %s",
+    async (path, code) => {
+      expect(await screenMessages(path, code)).toEqual([]);
+    },
+  );
 
-  it.each(NO_SCREEN_TEXT.filter(makesAnElement))(
-    "lets an element made by hand through in packages/ui too, where only the guard of plan 2.12 refuses it: %s",
-    async (code) => {
-      const found = await screenMessages("packages/ui/src/probe.tsx", code);
+  it.each(SCREENS.filter(isSource).flatMap((path) => NO_SCREEN_TEXT.filter(makesAnElement).map((code) => [path, code] as const)))(
+    "lets an element made by hand through in %s too, where only the guard of plan 2.12 refuses it: %s",
+    async (path, code) => {
+      const found = await screenMessages(path, code);
       expect([...new Set(found.map(({ message }) => message))]).toEqual([
         "Only packages/ui/src/theme/apply.ts makes an element that loads a file, with an address from a ?url import (plan 2.12). Render elements with JSX.",
       ]);
@@ -830,5 +831,199 @@ describe("packages/ui: no other spelling of an element that loads a file (plan 2
 
   it("leaves theme/apply.ts its <link>", async () => {
     expect(await refused("packages/ui/src/theme/apply.ts", 'const tag = "link";\nexport const x = document.createElement(tag);')).toBe(false);
+  });
+});
+
+describe("no other way to the server from apps/web and packages/ui (issue #13, I2; plan 2.12)", () => {
+  const PROBES = ["apps/web/src/probe.tsx", "packages/ui/src/probe.tsx"];
+  const GUARDS = new Set(["no-restricted-syntax", "no-restricted-globals", "no-restricted-properties", "no-restricted-imports", "no-console", "nortfox/no-way-to-server"]);
+
+  /** The rules of the guards that `code` breaks in a file at `path`. */
+  async function guardsHit(path: string, code: string): Promise<string[]> {
+    return (await rulesHit(path, code)).filter((rule) => GUARDS.has(rule));
+  }
+
+  it.each([
+    ["fetch", 'void fetch("/v1/health");'],
+    ["XMLHttpRequest", "export const x = new XMLHttpRequest();"],
+    ["WebSocket", 'export const x = new WebSocket("wss://example.org");'],
+    ["EventSource", 'export const x = new EventSource("/v1");'],
+    ["sendBeacon", 'navigator.sendBeacon("/v1/x");'],
+    ["fetchLater", 'void fetchLater("/v1/x");'],
+    ["WebTransport", 'export const x = new WebTransport("https://example.org");'],
+    ["RTCPeerConnection", "export const x = new RTCPeerConnection();"],
+    ["Worker", 'export const x = new Worker("/w.js");'],
+    ["SharedWorker", 'export const x = new SharedWorker("/w.js");'],
+    ["navigator.serviceWorker", 'void navigator.serviceWorker.register("/sw.js");'],
+    ["a service worker through the global object", 'void window.navigator.serviceWorker.register("/sw.js");'],
+    ["navigation.navigate", 'navigation.navigate("/v1/me");'],
+    ["top?.fetch", 'void top?.fetch("/v1/me");'],
+    ["parent.fetch", 'void parent.fetch("/v1/me");'],
+    ["frames.fetch", 'void frames.fetch("/v1/me");'],
+    ["opener.location", 'export const x = opener.location;'],
+    ["a fetch of a frame's window", 'export const go = (frame: HTMLIFrameElement) => frame.contentWindow?.fetch("/v1/me");'],
+    ["a fetch of a value", "export const go = (w: Window) => w.fetch('/v1/me');"],
+    ["fetch by a computed name", 'export const go = (w: Window) => w["fetch"]("/v1/me");'],
+    ["location.assign", 'location.assign("/v1/me");'],
+    ["location.replace", 'location.replace("/v1/me");'],
+    ["location.reload", "location.reload();"],
+    ["location.href =", 'location.href = "/v1/me";'],
+    ["location =", 'location = "/v1/me";'],
+    ["location.search =", 'location.search = "?x";'],
+    ["window.location", 'export const x = window.location;'],
+    ["document.location", 'export const x = document.location;'],
+    ["window.open", 'window.open("/v1/me");'],
+    ["open", 'open("/v1/me");'],
+    ['import("/v1/me")', 'export const x = import("/v1/me");'],
+    ["import of an address", 'export const x = import("https://example.org/x.js");'],
+    ["import(name)", "export const load = (name: string) => import(name);"],
+    ["new Image().src", 'new Image().src = "/v1/me";'],
+    ["new Audio", 'export const x = new Audio("/x.mp3");'],
+    ["document.createElement", 'export const x = document.createElement("img");'],
+    ["innerHTML", 'export const set = (element: HTMLElement) => { element.innerHTML = "<img src=/v1/me>"; };'],
+    ["outerHTML", 'export const set = (element: HTMLElement) => { element.outerHTML = "<img>"; };'],
+    ["insertAdjacentHTML", 'export const set = (element: HTMLElement) => { element.insertAdjacentHTML("beforeend", "<img>"); };'],
+    ["document.write", 'document.write("<img>");'],
+    ["srcDoc", "export const x = <iframe srcDoc={''} />;"],
+    ["url( in a style object", 'export const x = <div style={{ backgroundImage: "url(/v1/me)" }} />;'],
+    ["url( in a template of a style object", "export const x = <div style={{ background: `url(${'/x'})` }} />;"],
+    ["a JSX src from a variable", "export const show = (address: string) => <img src={address} alt='' />;"],
+    ["a JSX src of the server", 'export const x = <img src="/v1/me" alt="" />;'],
+    ["a JSX href from a variable", "export const show = (address: string) => <a href={address} />;"],
+    ["a JSX srcSet from a variable", "export const show = (address: string) => <img srcSet={address} alt='' />;"],
+    ["a JSX formAction from a variable", "export const show = (address: string) => <button formAction={address} />;"],
+    ["a JSX poster from a variable", "export const show = (address: string) => <video poster={address} />;"],
+    ["a form's action", 'export const x = <form action="/v1/auth/password" />;'],
+    ["a form's action from a function", "export const x = <form action={() => undefined} />;"],
+    ["React Router's <Form>", 'import { Form } from "react-router";\nexport const x = <Form method="post" />;'],
+    ["a /v1 string", 'export const path = "/v1/me";'],
+    ["an /mcp string in a call", 'export const go = (f: (path: string) => void) => { f("/mcp"); };'],
+    ["a /.well-known template", "export const path = `/.well-known/${'x'}`;"],
+    ["console.log", "console.log(1);"],
+    ["the console through the global object", "globalThis.console.log(1);"],
+    ["an import of the server", 'import { x } from "@nortfox/server";\nexport const y = x;'],
+    ["an import of the contract", 'import { x } from "@nortfox/contract";\nexport const y = x;'],
+  ])("refuses %s", async (_name, code) => {
+    for (const path of PROBES) {
+      expect(await guardsHit(path, code), `${path}: ${code}`).not.toEqual([]);
+    }
+  });
+
+  it("refuses an import of the client in packages/ui, and lets the web app import it", async () => {
+    const code = 'import { createClient } from "@nortfox/client";\nexport const x = createClient;';
+    expect(await guardsHit("packages/ui/src/probe.tsx", code)).toContain("no-restricted-imports");
+    expect(await guardsHit("apps/web/src/probe.tsx", 'import { ApiError } from "@nortfox/client";\nexport const x = ApiError;')).toEqual([]);
+  });
+
+  it("lets through what calls nothing: a route's address, a fragment, a literal image, an icon, a read of the address, a navigation inside the app", async () => {
+    for (const code of [
+      'export const x = <a href="#content" />;',
+      'export const x = <img src="/favicon.svg" alt="" />;',
+      'import { Link } from "react-router";\nexport const x = <Link to="/companies" />;',
+      "export const x = location.pathname;",
+      'export const path = "/login";',
+      'export const x = import("./other.ts");',
+      'export const x = import("react-router");',
+      'export const x = <div style={{ color: "red" }} />;',
+      "export const open = (dialog: { open: boolean }) => dialog.open;",
+    ]) {
+      for (const path of PROBES) {
+        expect(await guardsHit(path, code), `${path}: ${code}`).toEqual([]);
+      }
+    }
+  });
+
+  it("holds the web app's tests and support to the network rules, as calls of the server", async () => {
+    for (const path of ["apps/web/src/probe.browser.test.tsx", "apps/web/test/probe.ts", "packages/ui/src/probe.browser.test.tsx"]) {
+      expect(await guardsHit(path, 'void fetch("/v1/me");'), path).not.toEqual([]);
+      expect(await guardsHit(path, 'void top.fetch("/v1/me");'), path).not.toEqual([]);
+    }
+  });
+});
+
+describe("the named modules of plan 2.12, each with its one thing", () => {
+  const RULE = "nortfox/no-way-to-server";
+
+  /** Whether the browser guard refuses `code` in a file at `path`. */
+  async function refused(path: string, code: string): Promise<boolean> {
+    return (await rulesHit(path, code)).includes(RULE);
+  }
+
+  it.each([
+    ["apps/web/src/api/client.ts", 'import { createClient } from "@nortfox/client";\nexport const client = createClient({ baseUrl: "" });'],
+    ["apps/web/src/api/navigate.ts", 'export const go = (address: string) => { location.assign(address); };\nexport const to = location.assign.bind(location);'],
+    ["apps/web/src/api/navigate.ts", 'import { OPERATION_MAP } from "@nortfox/client/operation-map";\nexport const x = OPERATION_MAP;'],
+    ["apps/web/src/frame/menu.ts", 'import { OPERATION_MAP } from "@nortfox/client/operation-map";\nexport const x = OPERATION_MAP;'],
+    ["apps/web/src/oauth/consent.tsx", 'import { leaveFor } from "../api/navigate.ts";\nexport const x = leaveFor;'],
+    ["apps/web/src/app/chunk-reload.tsx", "export const reload = location.reload.bind(location);\nlocation.reload();"],
+    ["packages/ui/src/theme/apply.ts", 'export const x = document.createElement("link");'],
+    ["packages/ui/src/brands/logo.tsx", 'const ADDRESSES = { google: "/brand-logos/google.svg" };\nexport const Logo = () => <img src={ADDRESSES.google} alt="" />;'],
+  ])("lets %s do its one thing", async (path, code) => {
+    expect(await refused(path, code)).toBe(false);
+  });
+
+  it.each([
+    ["the client", 'import { createClient } from "@nortfox/client";\nexport const client = createClient({ baseUrl: "" });'],
+    ["the client under another name", 'import { createClient as make } from "@nortfox/client";\nexport const client = make({ baseUrl: "" });'],
+    ["the client through a namespace", 'import * as api from "@nortfox/client";\nexport const client = api.createClient({ baseUrl: "" });'],
+    ["a navigation", 'export const to = location.assign.bind(location);'],
+    ["the operation map", 'import { OPERATION_MAP } from "@nortfox/client/operation-map";\nexport const x = OPERATION_MAP;'],
+    ["the operation map, loaded later", 'export const x = import("@nortfox/client/operation-map");'],
+    ["the way back to an MCP client", 'import { leaveFor } from "../api/navigate.ts";\nexport const x = leaveFor;'],
+    ["the way back through a namespace", 'import * as navigate from "../api/navigate.ts";\nexport const x = navigate.leaveFor;'],
+    ["a reload", "export const reload = location.reload.bind(location);"],
+    ["a <link>", 'export const x = document.createElement("link");'],
+    ["a src from a map", 'const ADDRESSES = { google: "/brand-logos/google.svg" };\nexport const Logo = () => <img src={ADDRESSES.google} alt="" />;'],
+  ])("refuses %s in any other file", async (_name, code) => {
+    for (const path of ["apps/web/src/probe.tsx", "apps/web/src/login/login-page.tsx", "packages/ui/src/probe.tsx"]) {
+      expect(await refused(path, code), `${path}: ${code}`).toBe(true);
+    }
+  });
+
+  it("holds each named module to every other rule", async () => {
+    for (const path of ["apps/web/src/api/client.ts", "apps/web/src/api/navigate.ts", "apps/web/src/frame/menu.ts", "apps/web/src/oauth/consent.tsx", "apps/web/src/app/chunk-reload.tsx", "packages/ui/src/theme/apply.ts", "packages/ui/src/brands/logo.tsx"]) {
+      expect(await refused(path, 'export const x = document.location;'), path).toBe(true);
+      expect(await refused(path, 'location.href = "/v1/me";'), path).toBe(true);
+      expect(await refused(path, 'export const x = "/v1/me";'), path).toBe(true);
+    }
+    expect(await refused("apps/web/src/api/navigate.ts", "location.reload();")).toBe(true);
+    expect(await refused("apps/web/src/app/chunk-reload.tsx", 'location.assign("/x");')).toBe(true);
+    expect(await refused("apps/web/src/api/client.ts", 'import { leaveFor } from "./navigate.ts";\nexport const x = leaveFor;')).toBe(true);
+    expect(await refused("packages/ui/src/brands/logo.tsx", 'export const x = document.createElement("link");')).toBe(true);
+    expect(await refused("packages/ui/src/brands/logo.tsx", "export const Go = (address: string) => <a href={address} />;")).toBe(true);
+    expect(await refused("apps/web/src/api/navigate.ts", "export const Logo = (address: string) => <img src={address} alt='' />;")).toBe(false);
+    expect(await refused("apps/web/src/api/navigate.tsx", "export const Logo = (address: string) => <img src={address} alt='' />;")).toBe(true);
+  });
+
+  it("refuses the console in the web app", async () => {
+    for (const code of ["console.log(1);", "console.error(1);", "window.console.log(1);"]) {
+      const hits = await rulesHit("apps/web/src/probe.ts", code);
+      expect(hits.some((rule) => rule === "no-console" || rule === "no-restricted-properties"), code).toBe(true);
+    }
+  });
+});
+
+describe("the browser suite, apps/web/e2e (plan 2.18)", () => {
+  const SPEC = "apps/web/e2e/probe.spec.ts";
+
+  it("may call the stack with fetch, and import the client and i18n", async () => {
+    expect(await rulesHit(SPEC, 'export const answer = await fetch("https://localhost/v1/session");')).toEqual([]);
+    expect(await rulesHit(SPEC, 'import { OPERATION_MAP } from "@nortfox/client/operation-map";\nimport { sv } from "@nortfox/i18n";\nexport const x = [OPERATION_MAP, sv];')).toEqual([]);
+  });
+
+  it.each([
+    ['import { x } from "@nortfox/ui";\nexport const y = x;', "no-restricted-imports"],
+    ['import { x } from "@nortfox/engine";\nexport const y = x;', "no-restricted-imports"],
+    ['import { x } from "@nortfox/contract";\nexport const y = x;', "no-restricted-imports"],
+    ['import { x } from "../src/api/call.ts";\nexport const y = x;', "no-restricted-imports"],
+    ["export const x = new XMLHttpRequest();", "no-restricted-globals"],
+    ['export const x = new WebSocket("wss://localhost");', "no-restricted-globals"],
+  ])("refuses %s", async (code, rule) => {
+    expect(await rulesHit(SPEC, code)).toContain(rule);
+  });
+
+  it("leaves apps/web/src every rule of its own", async () => {
+    expect(await rulesHit("apps/web/src/probe.ts", 'void fetch("/v1/session");')).toContain("no-restricted-globals");
+    expect(await rulesHit("apps/web/test/probe.ts", 'void fetch("/v1/session");')).toContain("no-restricted-globals");
   });
 });

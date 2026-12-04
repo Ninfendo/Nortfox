@@ -96,17 +96,30 @@ function onlyImports(allowed, why) {
 }
 
 const callServerMessage = "Call the server through @nortfox/client. Only packages/client may use fetch.";
-const networkGlobals = ["fetch", "XMLHttpRequest", "EventSource", "WebSocket"];
+const networkGlobals = ["fetch", "XMLHttpRequest", "EventSource", "WebSocket", "fetchLater", "WebTransport", "RTCPeerConnection", "Worker", "SharedWorker"];
 const networkNames = `/^(${networkGlobals.join("|")})$/`;
+
+/**
+ * The browser's other windows, which hold their own fetch, and its Navigation
+ * API, which leaves the page. No code of the repository needs them, so they
+ * are refused as globals; a local of the same name is not the global.
+ */
+const otherWindows = ["navigation", "top", "parent", "frames", "opener"];
+const otherWindowMessage = "Call the server through @nortfox/client, and leave the page only through apps/web/src/api/navigate.ts (plan 2.12): no other window and no Navigation API.";
 
 /** Only the client calls the server. */
 const callsNoServer = {
-  globals: networkGlobals.map((name) => ({ name, message: callServerMessage })),
+  globals: [
+    ...networkGlobals.map((name) => ({ name, message: callServerMessage })),
+    ...otherWindows.map((name) => ({ name, message: otherWindowMessage })),
+  ],
   properties: [
     ...globalObjects.flatMap((object) =>
       networkGlobals.map((property) => ({ object, property, message: callServerMessage })),
     ),
     { object: "navigator", property: "sendBeacon", message: callServerMessage },
+    // A service worker sees every request of the page, and may make its own (the PWA is slice 4h).
+    { object: "navigator", property: "serviceWorker", message: callServerMessage },
   ],
   syntax: [
     {
@@ -767,8 +780,38 @@ const screenTextRule = {
   },
 };
 
+/**
+ * A list of selectors, as no-restricted-syntax takes them, under a rule of
+ * its own: a block that sets it leaves the four guards' options alone.
+ */
+const wayToServerRule = {
+  meta: {
+    type: "problem",
+    schema: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { selector: { type: "string" }, message: { type: "string" } },
+        required: ["selector", "message"],
+        additionalProperties: false,
+      },
+    },
+  },
+  create(context) {
+    const visitors = {};
+    for (const { selector, message } of context.options) {
+      const earlier = visitors[selector];
+      visitors[selector] = (node) => {
+        earlier?.(node);
+        context.report({ node, message });
+      };
+    }
+    return visitors;
+  },
+};
+
 /** The repository's own rules, beside the four core rules of guards(). */
-const nortfox = { rules: { "screen-text": screenTextRule } };
+const nortfox = { rules: { "screen-text": screenTextRule, "no-way-to-server": wayToServerRule } };
 
 /** The four rules, each with every restriction from `parts`. */
 function guards(...parts) {
@@ -848,6 +891,122 @@ const elementsOnlyInApply = {
     { selector: `Literal[value=${loadingTags}]${notATagValue}`, message: elementMessage },
     { selector: `TemplateLiteral[expressions.length=0]${notATagValue} > TemplateElement[value.cooked=${loadingTags}]`, message: elementMessage },
   ],
+};
+
+const wayMessage =
+  "The web app and packages/ui reach the server only through the generated client's fetch, and leave the page only through apps/web/src/api/navigate.ts (plan 2.12).";
+
+/** A path of the server: /v1, /mcp, /openapi.json and /.well-known, as Caddy passes them on. */
+const SERVER_PATH = String.raw`/^\x2F(v1|mcp|openapi[.]json|[.]well-known)([\x2F?#]|$)/`;
+
+/** The names that call the server or leave the page, read as a member of any object. */
+const WAY_MEMBERS = `/^(${[...networkGlobals, "sendBeacon", "serviceWorker", "location", "navigation"].join("|")})$/`;
+
+/** A member of any object by its name, written after a dot or as a string in brackets. */
+const memberNamed = (names) => `MemberExpression:matches([property.name=${names}], [property.value=${names}])`;
+
+/**
+ * The browser's other ways to the server, and away from the page, in the
+ * source of apps/web and packages/ui (plan 2.12, issue #13 I2). They are a
+ * local rule's, no-way-to-server, beside the four guards, so each named
+ * module of plan 2.12 drops only its one group in a block of its own, and
+ * every other rule of its package holds. Each group is a list of
+ * selectors, as no-restricted-syntax takes them:
+ *
+ * - always: a network name, a service worker, the address or the
+ *   Navigation API read as a member of any object, with or without ?., as
+ *   in window.location or frame.contentWindow?.fetch; a change of the
+ *   address, location = or location.href =; location.replace; window.open
+ *   and open; an import() of a path of the site or an address; new Image and
+ *   new Audio; innerHTML, outerHTML, insertAdjacentHTML and document.write;
+ *   srcDoc; url( in a style; a JSX href, srcSet, data, poster or httpEquiv
+ *   that is not written as it stands; a form's action and formAction, and
+ *   React Router's <Form>, which posts; and a string that starts with a path
+ *   of the server.
+ * - navigate: location.assign, which only apps/web/src/api/navigate.ts calls.
+ * - reload: location.reload, which only apps/web/src/app/chunk-reload.tsx calls (D46).
+ * - client: createClient, which only apps/web/src/api/client.ts calls.
+ * - operationMap: the client's operation map, which only navigate.ts and
+ *   apps/web/src/frame/menu.ts read (D27).
+ * - leaveFor: the way back to an MCP client, which only the consent page,
+ *   apps/web/src/oauth/, takes.
+ * - link: createElement by any spelling, which only
+ *   packages/ui/src/theme/apply.ts calls, for its <link>.
+ * - logoSrc: a JSX src that is not written as it stands, which only
+ *   packages/ui/src/brands/logo.tsx gives, from its fixed map (D51).
+ *
+ * Like the other guards, it reads what is written. The browser suite's
+ * fixture finds at run time what lint cannot see (apps/web/e2e/support).
+ */
+const WAY_TO_SERVER = {
+  always: [
+    memberNamed(WAY_MEMBERS),
+    'AssignmentExpression[left.name="location"]',
+    'AssignmentExpression > MemberExpression.left[object.name="location"]',
+    `${memberNamed('"replace"')}[object.name="location"]`,
+    `${memberNamed('"open"')}[object.name=/^(window|globalThis|self)$/]`,
+    'CallExpression[callee.type="Identifier"][callee.name="open"]',
+    "ImportExpression[source.value=/^(\\x2F|[A-Za-z][A-Za-z0-9+.-]*:)/]",
+    "NewExpression[callee.name=/^(Image|Audio)$/]",
+    memberNamed("/^(innerHTML|outerHTML|insertAdjacentHTML|srcdoc)$/"),
+    `${memberNamed("/^(write|writeln)$/")}[object.name="document"]`,
+    "JSXAttribute[name.name=/^srcdoc$/i]",
+    'JSXAttribute[name.name="style"] :matches(Literal[value=/url\\(/i], TemplateElement[value.cooked=/url\\(/i])',
+    'JSXAttribute[name.name=/^(href|srcSet|data|poster|httpEquiv)$/][value.type="JSXExpressionContainer"]',
+    "JSXAttribute[name.name=/^(action|formAction)$/]",
+    'JSXOpeningElement[name.name="Form"]',
+    `Literal[value=${SERVER_PATH}]`,
+    `TemplateLiteral > TemplateElement:first-child[value.cooked=${SERVER_PATH}]`,
+  ],
+  navigate: [`${memberNamed('"assign"')}[object.name="location"]`],
+  reload: [`${memberNamed('"reload"')}[object.name="location"]`],
+  client: ['ImportSpecifier[imported.name="createClient"]', memberNamed('"createClient"'), 'CallExpression[callee.name="createClient"]'],
+  operationMap: ["ImportDeclaration, ExportNamedDeclaration, ExportAllDeclaration, ImportExpression"].map(
+    (nodes) => `:matches(${nodes})[source.value=/^@nortfox\\x2Fclient\\x2Foperation-map$/]`,
+  ),
+  leaveFor: ['ImportSpecifier[imported.name="leaveFor"]', memberNamed('"leaveFor"')],
+  link: ["Identifier[name=/^createElement(NS)?$/]", "Literal[value=/^createElement(NS)?$/]"],
+  logoSrc: ['JSXAttribute[name.name="src"][value.type="JSXExpressionContainer"]'],
+};
+
+/** What each group says when it refuses. */
+const WAY_MESSAGES = {
+  always: wayMessage,
+  navigate: "Only apps/web/src/api/navigate.ts sends the browser away from the app (plan 2.12).",
+  reload: "Only apps/web/src/app/chunk-reload.tsx reloads the page (plan 2.12, D46).",
+  client: "Only apps/web/src/api/client.ts makes the client: take it from ClientContext (plan 2.12).",
+  operationMap: "Only apps/web/src/api/navigate.ts and apps/web/src/frame/menu.ts read the client's operation map (plan 2.12, D27).",
+  leaveFor: "Only the consent page, apps/web/src/oauth/, sends the browser back to an MCP client (plan 2.12).",
+  link: "Only packages/ui/src/theme/apply.ts makes an element that loads a file, with an address from a ?url import (plan 2.12). Render elements with JSX.",
+  logoSrc: "Only packages/ui/src/brands/logo.tsx gives an element a src that is not written as it stands: a brand logo's fixed address (plan 2.12, D51).",
+};
+
+/** The browser guard's options: every group but those that the file's named module may do. */
+function wayToServer(...allowed) {
+  return [
+    "error",
+    ...Object.entries(WAY_TO_SERVER)
+      .filter(([group]) => !allowed.includes(group))
+      .flatMap(([group, selectors]) => selectors.map((selector) => ({ selector, message: WAY_MESSAGES[group] }))),
+  ];
+}
+
+/** The browser guard's files: the source of apps/web and packages/ui. The tests make the elements they check, and call no server (the four guards hold there). */
+const BROWSER_SOURCE = { files: ["apps/web/src/**", "packages/ui/src/**"], ignores: ["**/*.test.*"] };
+
+const suiteMessage = "The browser suite drives the app from outside: it imports nothing of the app's source.";
+
+/** The browser suite imports nothing of the web app's own source by a path. */
+const suiteOutsideTheApp = {
+  imports: [{ regex: String.raw`^([.][.]/)+src(/|$)`, message: suiteMessage }],
+  syntax: dynamicImportsOf(String.raw`^([.][.]/)+src(/|$)`, suiteMessage),
+};
+
+const webConsoleMessage = "The web app writes nothing to the console, so no token from an address reaches it (plan 2.12).";
+
+/** No console in the web app, also through the global object; the rule no-console sees the bare name. */
+const webNoConsole = {
+  properties: globalObjects.map((object) => ({ object, property: "console", message: webConsoleMessage })),
 };
 
 export default defineConfig(
@@ -970,10 +1129,23 @@ export default defineConfig(
         callsNoServer,
         onlyImports(["@nortfox/client", "@nortfox/engine", "@nortfox/i18n", "@nortfox/ui"], "The web app may import the client, ui, i18n and the engine."),
         textFromCatalogue,
+        webNoConsole,
       ),
       "nortfox/screen-text": "error",
+      // The options too: a severity alone would keep the base block's allow list.
+      "no-console": ["error", {}],
     },
   },
+  // The browser's other ways to the server, in the source of apps/web and
+  // packages/ui (plan 2.12), and the named modules, each with its one thing.
+  { ...BROWSER_SOURCE, rules: { "nortfox/no-way-to-server": wayToServer() } },
+  { files: ["apps/web/src/api/client.ts"], rules: { "nortfox/no-way-to-server": wayToServer("client") } },
+  { files: ["apps/web/src/api/navigate.ts"], rules: { "nortfox/no-way-to-server": wayToServer("navigate", "operationMap") } },
+  { files: ["apps/web/src/frame/menu.ts"], rules: { "nortfox/no-way-to-server": wayToServer("operationMap") } },
+  { files: ["apps/web/src/oauth/**"], ignores: ["**/*.test.*"], rules: { "nortfox/no-way-to-server": wayToServer("leaveFor") } },
+  { files: ["apps/web/src/app/chunk-reload.tsx"], rules: { "nortfox/no-way-to-server": wayToServer("reload") } },
+  { files: ["packages/ui/src/theme/apply.ts"], rules: { "nortfox/no-way-to-server": wayToServer("link") } },
+  { files: ["packages/ui/src/brands/logo.tsx"], rules: { "nortfox/no-way-to-server": wayToServer("logoSrc") } },
   {
     files: ["scripts/**"],
     rules: guards(
@@ -993,6 +1165,20 @@ export default defineConfig(
     rules: guards(
       callsWithFetchAlone,
       onlyImports(["@nortfox/client"], "The compose test may import the client and nothing else from the repository."),
+    ),
+  },
+  {
+    // The browser suite (apps/web/e2e) drives Playwright's Chromium against
+    // the compose stack from outside, as the compose test does. So it may use
+    // fetch, to send the old session cookie, and no other network global. It
+    // reads the client's operation map, and the screens' texts from i18n,
+    // and imports nothing else from the repository. The pages it drives keep
+    // every rule of apps/web/src.
+    files: ["apps/web/e2e/**"],
+    rules: guards(
+      callsWithFetchAlone,
+      onlyImports(["@nortfox/client", "@nortfox/i18n"], "The browser suite may import the client and i18n, and nothing else from the repository."),
+      suiteOutsideTheApp,
     ),
   },
 

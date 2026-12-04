@@ -101,7 +101,7 @@ describe("only the client calls the server, in every part of the repository", ()
   });
 
   it.each([
-    "export const x = window.location.href;",
+    "export const x = window.document.title;",
     "const o = { window: 1, self: 2, global: 3 };\nexport const x = o.self + o.global;",
     "export class Probe {\n  window = 1;\n  self(): number {\n    return this.window;\n  }\n}",
     "export interface Probe {\n  globalThis: number;\n  window(): void;\n}",
