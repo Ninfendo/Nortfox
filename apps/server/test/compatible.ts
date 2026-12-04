@@ -384,6 +384,13 @@ export const TEST_CHANGE_ROUTE: CompatibleRoute = compatibleRoute({
   output: (thing, { origin }) => thingAnswer(thing, origin),
 });
 
+/** POST /3/testyearthings: makes a thing, and checks the fiscal year that the query names first, on a real database. */
+export const TEST_YEAR_CREATE_ROUTE: CompatibleRoute = {
+  ...TEST_CREATE_ROUTE,
+  path: "/3/testyearthings",
+  query: { names: ["financialyeardate", "financialyear"], others: "refuse" },
+};
+
 /** The registry of the compatible tests' app: the test registry and the test-only operations. */
 export const COMPATIBLE_TEST_REGISTRY: readonly Operation[] = [...TEST_REGISTRY, testReadNumbered, testListYearAccounts, testCreateThing, testChangeThing];
 
@@ -400,6 +407,7 @@ export const COMPATIBLE_TEST_ROUTES: readonly CompatibleRoute[] = [
   TEST_LIST_REFUSING_ROUTE,
   TEST_CREATE_ROUTE,
   TEST_CHANGE_ROUTE,
+  TEST_YEAR_CREATE_ROUTE,
 ];
 
 /**
