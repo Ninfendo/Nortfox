@@ -70,4 +70,23 @@ describe("the order of a compatible request's checks", () => {
     expect(await outcome("/3/testthings/1", { ...bearer("reader"), accept: "application/xml" })).toBe("400 1000030");
     expect(await outcome("/3/testthings/1", bearer("reader"))).toBe("200 " + '{"TestThing":{"Number":1,"Name":"Kontorsmaterial","Amount":125}}');
   });
+
+  it("gives the format's problem before an unknown name and before a bad value", async () => {
+    expect(await outcome("/3/testthings/1?foo=bar", { ...bearer("reader"), accept: "application/xml" })).toBe("400 1000030");
+    expect(await outcome("/3/testthings/1?limit=abc", { ...bearer("reader"), accept: "text/html" })).toBe("400 1000030");
+    const body = { "content-type": "text/plain", "content-length": "2" };
+    expect(await outcome("/3/testthings/1?foo=bar", { ...bearer("reader"), ...body })).toBe("400 1000031");
+  });
+
+  it("gives an unknown name before a bad value, and a bad value once the names pass", async () => {
+    expect(await outcome("/3/testthings/1?limit=abc&foo=bar", bearer("reader"))).toBe("400 2000588");
+    expect(await outcome("/3/testthings/1?Limit=1", bearer("reader"))).toBe("400 2000588");
+    expect(await outcome("/3/testthings/1?limit=abc", bearer("reader"))).toBe("400 2002585");
+    expect(await outcome("/3/testthings/1?limit=1", bearer("reader"))).toBe("200 " + '{"TestThing":{"Number":1,"Name":"Kontorsmaterial","Amount":125}}');
+  });
+
+  it("gives the scope's problem before an unknown name and before a bad value", async () => {
+    expect(await outcome("/3/testthings/1?foo=bar", bearer("profile"))).toBe("400 2000663");
+    expect(await outcome("/3/testthings/1?limit=abc", bearer("profile"))).toBe("400 2000663");
+  });
 });

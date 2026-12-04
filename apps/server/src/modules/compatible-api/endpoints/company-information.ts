@@ -21,6 +21,7 @@ export const companyInformationRoute = compatibleRoute({
   method: "GET",
   path: "/3/companyinformation",
   operation: getCompany,
+  query: { names: [], others: "ignore" },
   input: () => ({ query: {}, body: undefined }),
   output: (company) => ({
     CompanyInformation: {

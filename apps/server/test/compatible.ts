@@ -81,6 +81,7 @@ export const TEST_NUMBERED_ROUTE: CompatibleRoute = compatibleRoute({
   operation: testReadNumbered,
   unknownId: NOT_FOUND_ROW,
   refusals: { "test-numbered-not-found": NOT_FOUND_ROW },
+  query: { names: ["limit", "lastmodified"], others: "refuse" },
   input: ({ ids }) => ({ params: { number: String(ids["number"]) }, query: {}, body: undefined }),
   output: (thing) => ({ TestThing: { Number: thing.number, Name: thing.name, Amount: ExactDecimal.of(moneyToOre(thing.amount), 2) } }),
 });
@@ -94,6 +95,7 @@ export const TEST_BOOK_ROUTE: CompatibleRoute = compatibleRoute({
   method: "POST",
   path: "/3/testvouchers",
   operation: testBookVoucher,
+  query: { names: [], others: "refuse" },
   input: () => ({ query: {}, body: { description: "Kontorsmaterial", amount: { amount: "125.00", currency: "SEK" } } }),
   output: (voucher) => ({ TestVoucher: { Number: voucher.number, Amount: ExactDecimal.of(moneyToOre(voucher.amount), 2) } }),
 });

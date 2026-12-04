@@ -254,7 +254,7 @@ describe("compatibleRouteProblems (plan 2.3)", () => {
 describe("compatibleTableProblems (plan 2.3)", () => {
   /** A row of the company read, with another path. */
   function companyRow(path: string): CompatibleRoute {
-    return compatibleRoute({ method: "GET", path, operation: getCompany, input: () => ({ query: {}, body: undefined }), output: (company) => company });
+    return compatibleRoute({ method: "GET", path, operation: getCompany, query: { names: [], others: "ignore" }, input: () => ({ query: {}, body: undefined }), output: (company) => company });
   }
 
   it("accepts the shipped table, and the test-only route beside it in the tests' registry", () => {
@@ -276,13 +276,13 @@ describe("compatibleTableProblems (plan 2.3)", () => {
   });
 
   it("names a row whose operation names no scope, which a token can never call", () => {
-    const row = compatibleRoute({ method: "GET", path: "/3/recent", operation: listRecentCompanies, input: () => ({ query: {}, body: undefined }), output: (recent) => recent });
+    const row = compatibleRoute({ method: "GET", path: "/3/recent", operation: listRecentCompanies, query: { names: [], others: "ignore" }, input: () => ({ query: {}, body: undefined }), output: (recent) => recent });
     expect(compatibleTableProblems([row], REGISTRY)).toEqual(["The compatible route GET /3/recent calls listRecentCompanies, which names no scope."]);
   });
 
   it("names a row with a path id and no answer for an id that names nothing", () => {
-    const { method, path, operation, input, output } = TEST_NUMBERED_ROUTE;
-    const row: CompatibleRoute = { method, path, operation, input, output };
+    const { method, path, operation, query, input, output } = TEST_NUMBERED_ROUTE;
+    const row: CompatibleRoute = { method, path, operation, query, input, output };
     expect(compatibleTableProblems([row], COMPATIBLE_TEST_REGISTRY)).toEqual([
       "The compatible route GET /3/testthings/{number} has a path id and no answer for an id that names nothing.",
     ]);
@@ -299,7 +299,7 @@ describe("compatibleTableProblems (plan 2.3)", () => {
   });
 
   it("stops createApp, which names each problem", () => {
-    const row = compatibleRoute({ method: "GET", path: "/3/recent", operation: listRecentCompanies, input: () => ({ query: {}, body: undefined }), output: (recent) => recent });
+    const row = compatibleRoute({ method: "GET", path: "/3/recent", operation: listRecentCompanies, query: { names: [], others: "ignore" }, input: () => ({ query: {}, body: undefined }), output: (recent) => recent });
     expect(() => buildTestApp({ database: untouchedDatabase(), resolve: testResolver({}), compatibleRoutes: [row, TEST_NUMBERED_ROUTE] })).toThrow(
       "The compatible routes have problems:\n" +
         "- The compatible route GET /3/recent calls listRecentCompanies, which names no scope.\n" +

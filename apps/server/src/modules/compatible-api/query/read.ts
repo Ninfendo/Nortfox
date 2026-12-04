@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Reads a compatible request's query (plan 2.8, 2.9; the steps 5 and 6 of
+// request.ts): first its names, then the values of the shared names that
+// the route reads, in this order: limit, page, offset, filter, sortby,
+// sortorder, lastmodified. The first problem is the answer. A name that the
+// route ignores is not read, whatever its value.
+
+import { LIMIT } from "@nortfox/contract";
+import { fails, passes, type Step } from "../step.ts";
+import { readFilter } from "./filter.ts";
+import { readLastModified } from "./last-modified.ts";
+import { queryOf, unknownName, type QueryRules, type SharedName } from "./names.ts";
+import { readLimit, readOffset, readPage } from "./paging.ts";
+import { readSortBy, readSortOrder, type SortOrder } from "./sorting.ts";
+
+/** The values of a request's query, as the route's mappers get them. */
+export interface QueryValues {
+  /** The rows of a page: 1 to 500, and 100 when none was sent. */
+  readonly limit: number;
+  /** The page, from 1, when one was sent. */
+  readonly page: bigint | undefined;
+  /** The rows to skip, from 0. */
+  readonly offset: bigint;
+  readonly filter: string | undefined;
+  readonly sortBy: string | undefined;
+  readonly sortOrder: SortOrder | undefined;
+  /** The instant of lastmodified. */
+  readonly modifiedSince: Date | undefined;
+}
+
+/** The value of `name` that `read` reads, or undefined when the route does not read the name or the query does not hold it. */
+function valueOf<T>(query: ReadonlyMap<string, string>, rules: QueryRules, name: SharedName, read: (value: string) => Step<T>): Step<T | undefined> {
+  const value = rules.names.includes(name) ? query.get(name) : undefined;
+  return value === undefined ? passes(undefined) : read(value);
+}
+
+/** The query's values, or the answer of its first problem. */
+export function readQuery(url: URL, rules: QueryRules): Step<QueryValues> {
+  const query = queryOf(url);
+  const unknown = unknownName(query, rules);
+  if (unknown !== undefined) {
+    return fails(unknown);
+  }
+  const limit = valueOf(query, rules, "limit", readLimit);
+  if (!limit.ok) {
+    return limit;
+  }
+  const page = valueOf(query, rules, "page", readPage);
+  if (!page.ok) {
+    return page;
+  }
+  const offset = valueOf(query, rules, "offset", readOffset);
+  if (!offset.ok) {
+    return offset;
+  }
+  const filter = valueOf(query, rules, "filter", (value) => readFilter(value, rules.filters ?? []));
+  if (!filter.ok) {
+    return filter;
+  }
+  const sortBy = valueOf(query, rules, "sortby", (value) => readSortBy(value, rules.sortFields ?? []));
+  if (!sortBy.ok) {
+    return sortBy;
+  }
+  const sortOrder = valueOf(query, rules, "sortorder", readSortOrder);
+  if (!sortOrder.ok) {
+    return sortOrder;
+  }
+  const modifiedSince = valueOf(query, rules, "lastmodified", readLastModified);
+  if (!modifiedSince.ok) {
+    return modifiedSince;
+  }
+  return passes({
+    limit: limit.value ?? LIMIT.default,
+    page: page.value,
+    offset: offset.value ?? 0n,
+    filter: filter.value,
+    sortBy: sortBy.value,
+    sortOrder: sortOrder.value,
+    modifiedSince: modifiedSince.value,
+  });
+}

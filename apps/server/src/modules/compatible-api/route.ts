@@ -13,13 +13,16 @@
 import type { Operation } from "@nortfox/contract";
 import type { OperationCall, OutputOf } from "../../api/operation.ts";
 import type { CatalogueEntry } from "./errors/catalogue.ts";
+import type { QueryRules } from "./query/names.ts";
+import type { QueryValues } from "./query/read.ts";
 
 /** The methods of the established API. */
 export type CompatibleMethod = "GET" | "POST" | "PUT" | "DELETE";
 
-/** What a route's input mapper gets of the request: each path id by its name, as a number within PostgreSQL's integer. */
+/** What a route's input mapper gets of the request: each path id by its name, as a number within PostgreSQL's integer, and the query's values. */
 export interface RouteRequest {
   readonly ids: Readonly<Record<string, number>>;
+  readonly query: QueryValues;
 }
 
 export interface CompatibleRoute<Op extends Operation = Operation> {
@@ -32,6 +35,8 @@ export interface CompatibleRoute<Op extends Operation = Operation> {
   readonly unknownId?: CatalogueEntry;
   /** The answer of each rule code that the operation can refuse with. */
   readonly refusals?: Readonly<Record<string, CatalogueEntry>>;
+  /** The shared names whose values the route checks, and what it does with any other name (plan 2.9). */
+  readonly query: QueryRules;
   /** The operation's input, from the request. */
   readonly input: (request: RouteRequest) => OperationCall["input"];
   /** The established answer, from the operation's output. */

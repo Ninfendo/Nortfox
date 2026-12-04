@@ -26,6 +26,7 @@ const ROUTE: CompatibleRoute = compatibleRoute({
   path: "/3/companyinformation",
   operation: getCompany,
   refusals: { "test-not-found": NOT_FOUND },
+  query: { names: [], others: "ignore" },
   input: () => ({ query: {}, body: undefined }),
   output: (company) => company,
 });
@@ -80,7 +81,7 @@ describe("refusalAnswer", () => {
 
   it("answers a rule's refusal on a route that names no code with 500 and 1000003", () => {
     const { reports, report } = reporter();
-    const bare: CompatibleRoute = { method: ROUTE.method, path: ROUTE.path, operation: ROUTE.operation, input: ROUTE.input, output: ROUTE.output };
+    const bare: CompatibleRoute = { method: ROUTE.method, path: ROUTE.path, operation: ROUTE.operation, query: ROUTE.query, input: ROUTE.input, output: ROUTE.output };
     expect(refusalAnswer({ kind: "rule", refusal: { code: "test-not-found", detail: message("problem.sign-in-failed") } }, bare, report)).toEqual(SYSTEM_EXCEPTION);
     expect(reports).toHaveLength(1);
   });
