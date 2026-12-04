@@ -1,0 +1,350 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The login page (docs/design/screens/login.md, section 3; issue #13, I3 and
+// L1's screen half). The password and its second step, the TOTP code, on one
+// form with one primary, "Logga in". A refusal shows on its field when its
+// pointer names one, and otherwise as one message at the top of the form,
+// with the server's text, and focus moves to it. An OIDC refusal comes back
+// to the page by its code alone, in ?error=, and shows that code's text from
+// packages/i18n, which names no provider (#132). 429 and 503 show the
+// server's text; the server failed shows what did not happen. The page
+// offers the password, a button for each OIDC provider, which goes through
+// goToServer, and BankID only with a provider. The texts come from the
+// catalogue; the server's are the catalogue's problem texts.
+
+import type { LoginMethods, Operations } from "@nortfox/client";
+import { sv, translator } from "@nortfox/i18n";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { NO_METHODS, SESSION, SIGNED_OUT, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
+import { renderApp } from "../../test/render-app.tsx";
+import { leaving } from "../api/navigate.ts";
+import { messageOf } from "./login-form.tsx";
+
+const { t } = translator("sv", sv);
+
+const CHALLENGE = "nfc_made-up-challenge-of-the-login-page-test-0001";
+const ERROR_ID = "0b6f3c2e-4d1a-4f8e-9c3b-2a1d0e9f8c7b";
+
+/** A client of a browser with no session, which signs in with the methods given. */
+function loginClient(methods: Partial<Operations> & { readonly loginMethods?: LoginMethods } = {}) {
+  let signedIn = false;
+  const { loginMethods = NO_METHODS, ...rest } = methods;
+  const client = fakeClient({
+    getSession: () => (signedIn ? Promise.resolve(SESSION) : Promise.reject(SIGNED_OUT())),
+    getLoginMethods: () => Promise.resolve(loginMethods),
+    ...rest,
+  });
+  return {
+    client,
+    signIn: () => {
+      signedIn = true;
+    },
+  };
+}
+
+const identifier = () => page.getByLabelText(t("login.identifier"));
+const password = () => page.getByLabelText(t("login.password"), { exact: true });
+const submit = () => page.getByRole("button", { name: t("login.submit") });
+
+async function fillPassword(): Promise<void> {
+  await identifier().fill("elin@example.com");
+  await password().fill("made-up password of the test");
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("the password", () => {
+  it("shows sign-in-failed on the form with its detail, and focus moves to it (I3)", async () => {
+    const loginWithPassword = vi.fn(() => Promise.reject(refusal(422, "sign-in-failed", t("problem.sign-in-failed"))));
+    await renderApp(loginClient({ loginWithPassword }).client, "/login");
+    await fillPassword();
+    await submit().click();
+    const message = page.getByRole("alert").getByText(t("problem.sign-in-failed"));
+    await expect.element(message).toBeVisible();
+    await expect.poll(() => document.activeElement?.textContent).toContain(t("problem.sign-in-failed"));
+    expect(loginWithPassword).toHaveBeenCalledWith({ identifier: "elin@example.com", password: "made-up password of the test" }, expect.objectContaining({ signal: expect.any(AbortSignal) as AbortSignal }));
+  });
+
+  it("signs in at once on a known device, and shows the company picker's page", async () => {
+    const { client, signIn } = loginClient({
+      loginWithPassword: () => {
+        signIn();
+        return Promise.resolve({ outcome: "signed-in" });
+      },
+    });
+    const app = await renderApp(client, "/login");
+    await fillPassword();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("heading", { name: t("companies.title") })).toBeVisible();
+    expect(app.location()).toBe("/companies");
+  });
+
+  it("says what is missing in each empty field, on the field, and sends nothing", async () => {
+    const loginWithPassword = vi.fn();
+    await renderApp(loginClient({ loginWithPassword }).client, "/login");
+    await expect.element(identifier()).toHaveFocus();
+    await submit().click();
+    await expect.element(page.getByText(t("login.identifier-missing"))).toBeVisible();
+    await expect.element(page.getByText(t("login.password-missing"))).toBeVisible();
+    await expect.element(identifier()).toHaveAttribute("aria-invalid", "true");
+    await expect.element(identifier()).toHaveFocus();
+    await identifier().fill("elin@example.com");
+    await submit().click();
+    await expect.element(page.getByText(t("login.identifier-missing"))).not.toBeInTheDocument();
+    await expect.element(password()).toHaveFocus();
+    expect(loginWithPassword).not.toHaveBeenCalled();
+  });
+
+  it("shows a field problem on its field, and one that names no field of the form on the form", async () => {
+    const detail = t("problem.invalid-request");
+    const loginWithPassword = vi
+      .fn()
+      .mockRejectedValueOnce(refusal(400, "invalid-request", detail, { errors: [{ code: "too-long", detail: t("login.identifier-missing"), pointer: "/identifier" }] }))
+      .mockRejectedValueOnce(refusal(400, "invalid-request", detail, { errors: [{ code: "unknown-field", detail: t("login.password-missing"), pointer: "/other" }] }));
+    await renderApp(loginClient({ loginWithPassword }).client, "/login");
+    await fillPassword();
+    await submit().click();
+    await expect.element(page.getByText(t("login.identifier-missing"))).toBeVisible();
+    await expect.element(identifier()).toHaveAttribute("aria-invalid", "true");
+    await expect.element(identifier()).toHaveFocus();
+    await submit().click();
+    await expect.element(page.getByRole("alert").getByText(detail)).toBeVisible();
+  });
+
+  it("toggles the password between hidden and shown, with aria-pressed", async () => {
+    await renderApp(loginClient().client, "/login");
+    const toggle = page.getByRole("button", { name: t("login.show-password") });
+    await expect.element(password()).toHaveAttribute("type", "password");
+    await expect.element(toggle).toHaveAttribute("aria-pressed", "false");
+    await toggle.click();
+    await expect.element(password()).toHaveAttribute("type", "text");
+    await expect.element(toggle).toHaveAttribute("aria-pressed", "true");
+    await toggle.click();
+    await expect.element(password()).toHaveAttribute("type", "password");
+  });
+
+  it("has one primary, Logga in, in each step", async () => {
+    const primaries = () => [...document.querySelectorAll(".cn-button-variant-default")].map((button) => button.textContent);
+    await renderApp(loginClient({ loginWithPassword: () => Promise.resolve({ outcome: "totp-required", challenge: CHALLENGE }) }).client, "/login");
+    await expect.element(submit()).toBeVisible();
+    expect(primaries()).toEqual([t("login.submit")]);
+    await fillPassword();
+    await submit().click();
+    await expect.element(page.getByLabelText(t("login.code"))).toBeVisible();
+    expect(primaries()).toEqual([t("login.submit")]);
+  });
+});
+
+describe("the code", () => {
+  it("comes after totp-required, with focus in its field, and signs in with the challenge and the code", async () => {
+    const verifyTotp = vi.fn((): Promise<void> => {
+      signIn();
+      return Promise.resolve();
+    });
+    const { client, signIn } = loginClient({ loginWithPassword: () => Promise.resolve({ outcome: "totp-required", challenge: CHALLENGE }), verifyTotp });
+    const app = await renderApp(client, "/login");
+    await fillPassword();
+    await submit().click();
+    const code = page.getByLabelText(t("login.code"));
+    await expect.element(code).toHaveFocus();
+    await expect.element(page.getByText(t("login.code-intro"))).toBeVisible();
+    await expect.element(code).toHaveAttribute("inputmode", "numeric");
+    await expect.element(code).toHaveAttribute("autocomplete", "one-time-code");
+    expect(password().elements()).toEqual([]);
+    await code.fill("123456");
+    await submit().click();
+    await expect.element(page.getByRole("heading", { name: t("companies.title") })).toBeVisible();
+    expect(app.location()).toBe("/companies");
+    expect(verifyTotp).toHaveBeenCalledWith({ challenge: CHALLENGE, code: "123456" }, expect.objectContaining({ signal: expect.any(AbortSignal) as AbortSignal }));
+  });
+
+  it("shows a wrong code's refusal on the form, a field problem of the code on its field, and goes back to the password", async () => {
+    const verifyTotp = vi
+      .fn()
+      .mockRejectedValueOnce(refusal(422, "sign-in-failed", t("problem.sign-in-failed")))
+      .mockRejectedValueOnce(refusal(400, "invalid-request", t("problem.invalid-request"), { errors: [{ code: "pattern", detail: t("login.code-intro"), pointer: "/code" }] }));
+    await renderApp(loginClient({ loginWithPassword: () => Promise.resolve({ outcome: "totp-required", challenge: CHALLENGE }), verifyTotp }).client, "/login");
+    await fillPassword();
+    await submit().click();
+    await page.getByLabelText(t("login.code")).fill("000000");
+    await submit().click();
+    await expect.element(page.getByRole("alert").getByText(t("problem.sign-in-failed"))).toBeVisible();
+    await page.getByLabelText(t("login.code")).fill("12");
+    await submit().click();
+    await expect.element(page.getByLabelText(t("login.code"))).toHaveAttribute("aria-invalid", "true");
+    await page.getByRole("button", { name: t("login.back") }).click();
+    await expect.element(identifier()).toHaveValue("elin@example.com");
+    await expect.element(password()).toHaveValue("");
+    expect(page.getByLabelText(t("login.code")).elements()).toEqual([]);
+  });
+});
+
+describe("the refusals", () => {
+  it("show 429 and 503 with the server's text, in the warning look", async () => {
+    for (const [status, code, detail] of [
+      [429, "too-many-attempts", t("problem.too-many-attempts")],
+      [429, "too-many-requests", t("problem.too-many-requests")],
+      [503, "server-busy", t("problem.server-busy")],
+    ] as const) {
+      const app = await renderApp(loginClient({ loginWithPassword: () => Promise.reject(refusal(status, code, detail)) }).client, "/login");
+      await fillPassword();
+      await submit().click();
+      const alert = page.getByRole("alert");
+      await expect.element(alert.getByText(detail)).toBeVisible();
+      await expect.element(alert).toHaveAttribute("data-look", "warning");
+      await app.shown.unmount();
+    }
+  });
+
+  it("show a 403 with the server's text", async () => {
+    await renderApp(loginClient({ loginWithPassword: () => Promise.reject(refusal(403, "origin-not-allowed", t("problem.origin-not-allowed"))) }).client, "/login");
+    await fillPassword();
+    await submit().click();
+    await expect.element(page.getByRole("alert").getByText(t("problem.origin-not-allowed"))).toBeVisible();
+  });
+
+  it("show what did not happen when the server failed, with Försök igen, which sends again, and Kopiera fel-ID", async () => {
+    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    const loginWithPassword = vi
+      .fn()
+      .mockRejectedValueOnce(refusal(500, "internal-error", t("problem.internal-error"), { errorId: ERROR_ID }))
+      .mockRejectedValueOnce(refusal(500, "internal-error", t("problem.internal-error")));
+    await renderApp(loginClient({ loginWithPassword }).client, "/login");
+    await fillPassword();
+    await submit().click();
+    await expect.element(page.getByRole("alert").getByText(t("outside.server-failed"))).toBeVisible();
+    await page.getByRole("button", { name: t("outside.copy-error-id") }).click();
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(ERROR_ID);
+    await page.getByRole("button", { name: t("outside.retry") }).click();
+    await expect.poll(() => loginWithPassword.mock.calls.length).toBe(2);
+    await expect.element(page.getByRole("alert").getByText(t("outside.server-failed"))).toBeVisible();
+    expect(page.getByRole("button", { name: t("outside.copy-error-id") }).elements()).toEqual([]);
+  });
+
+  it("keep the button busy while the call runs, and send nothing more meanwhile", async () => {
+    const answer = deferred<{ outcome: "totp-required"; challenge: string }>();
+    const loginWithPassword = vi.fn(() => answer.promise);
+    await renderApp(loginClient({ loginWithPassword }).client, "/login");
+    await fillPassword();
+    await submit().click();
+    await expect.element(submit()).toHaveAttribute("aria-busy", "true");
+    await password().click();
+    await userEvent.keyboard("{Enter}");
+    expect(loginWithPassword).toHaveBeenCalledTimes(1);
+    answer.resolve({ outcome: "totp-required", challenge: CHALLENGE });
+    await expect.element(page.getByLabelText(t("login.code"))).toBeVisible();
+  });
+
+  it("give each failure its look, or none: the server failed and a timeout say what did not happen", () => {
+    const problem = { type: "about:blank", title: "Made up", status: 422, detail: t("problem.sign-in-failed"), code: "sign-in-failed" };
+    expect(messageOf({ kind: "refused", status: 422, problem })).toEqual({ look: "refusal", text: problem.detail });
+    expect(messageOf({ kind: "refused", status: 429, problem })).toEqual({ look: "warning", text: problem.detail });
+    expect(messageOf({ kind: "not-allowed", problem })).toEqual({ look: "refusal", text: problem.detail });
+    expect(messageOf({ kind: "server-failed", errorId: ERROR_ID })).toEqual({ look: "server", text: t("outside.server-failed"), errorId: ERROR_ID });
+    expect(messageOf({ kind: "timeout" })).toEqual({ look: "server", text: t("outside.timeout") });
+    expect(messageOf({ kind: "offline" })).toBeUndefined();
+    expect(messageOf({ kind: "signed-out" })).toBeUndefined();
+  });
+});
+
+describe("a refused OIDC sign-in", () => {
+  it("shows each code's text from the catalogue on the form when the page loads with ?error=<code>, and focus moves to it (#132)", async () => {
+    for (const [code, text] of [
+      ["oidc-not-configured", t("oidc-login-refusal.oidc-not-configured")],
+      ["sign-in-failed", t("oidc-login-refusal.sign-in-failed")],
+      ["oidc-account-not-linked", t("oidc-login-refusal.oidc-account-not-linked")],
+    ] as const) {
+      const app = await renderApp(loginClient().client, `/login?error=${code}`);
+      await expect.element(page.getByRole("alert").getByText(text)).toBeVisible();
+      await expect.poll(() => document.activeElement?.textContent).toContain(text);
+      await app.shown.unmount();
+    }
+  });
+
+  it("shows nothing for a code that is not one of them", async () => {
+    await renderApp(loginClient().client, "/login?error=made-up-code");
+    await expect.element(submit()).toBeVisible();
+    expect(page.getByRole("alert").elements()).toEqual([]);
+  });
+});
+
+describe("the methods (L1)", () => {
+  it("offer the password alone when the install has no provider, with no divider", async () => {
+    await renderApp(loginClient().client, "/login");
+    await expect.element(submit()).toBeVisible();
+    expect(page.getByText(t("login.or"), { exact: true }).elements()).toEqual([]);
+    expect(page.getByRole("button", { name: t("login.with-bankid") }).elements()).toEqual([]);
+    expect(document.querySelectorAll("[data-sign-in]")).toHaveLength(0);
+  });
+
+  it("offer a button for each OIDC provider, which goes to its start through goToServer, and the divider", async () => {
+    const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
+    const loginMethods: LoginMethods = { bankId: false, oidcProviders: [{ id: "login-example", name: "Login Example", kind: "oidc" }], logos: [] };
+    await renderApp(loginClient({ loginMethods }).client, "/login");
+    await page.getByRole("button", { name: t("login.with-provider", { name: "Login Example" }) }).click();
+    expect(to).toHaveBeenCalledExactlyOnceWith("/v1/auth/oidc/login-example/start");
+    await expect.element(page.getByText(t("login.or"), { exact: true })).toBeVisible();
+    expect(page.getByRole("button", { name: t("login.with-bankid") }).elements()).toEqual([]);
+  });
+
+  it("offer BankID only when the install has a BankID provider", async () => {
+    await renderApp(loginClient({ loginMethods: { bankId: true, oidcProviders: [], logos: [] } }).client, "/login");
+    await expect.element(page.getByRole("button", { name: t("login.with-bankid") })).toBeVisible();
+  });
+
+  it("show the password form alone, with no error, when the methods cannot be read", async () => {
+    await renderApp(loginClient({ getLoginMethods: () => Promise.reject(refusal(500, "internal-error", t("problem.internal-error"))) }).client, "/login");
+    await expect.element(submit()).toBeVisible();
+    expect(page.getByRole("alert").elements()).toEqual([]);
+    expect(document.querySelectorAll("[data-sign-in]")).toHaveLength(0);
+  });
+});
+
+describe("offline", () => {
+  it("shows the bar, and every sign-in action needs a connection, until the browser is online again", async () => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const loginMethods: LoginMethods = { bankId: false, oidcProviders: [{ id: "login-example", name: "Login Example", kind: "oidc" }], logos: [] };
+    await renderApp(loginClient({ loginMethods }).client, "/login");
+    await expect.element(page.getByText(t("outside.offline"))).toBeVisible();
+    await expect.element(submit()).toHaveAttribute("aria-disabled", "true");
+    await expect.element(submit()).toHaveAccessibleDescription(t("outside.needs-connection"));
+    await expect.element(page.getByRole("button", { name: t("login.with-provider", { name: "Login Example" }) })).toHaveAttribute("aria-disabled", "true");
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event("online"));
+    await expect.element(page.getByText(t("outside.offline"))).not.toBeInTheDocument();
+    await expect.element(submit()).not.toHaveAttribute("aria-disabled");
+    online.mockReturnValue(false);
+    window.dispatchEvent(new Event("offline"));
+    await expect.element(page.getByText(t("outside.offline"))).toBeVisible();
+  });
+
+  it("sends nothing while the browser is offline, also on Enter", async () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const loginWithPassword = vi.fn();
+    await renderApp(loginClient({ loginWithPassword }).client, "/login");
+    await fillPassword();
+    await userEvent.keyboard("{Enter}");
+    await submit().click({ force: true });
+    expect(loginWithPassword).not.toHaveBeenCalled();
+  });
+
+  it("shows the bar when a call fails because the browser went offline", async () => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    await renderApp(
+      loginClient({
+        loginWithPassword: () => {
+          online.mockReturnValue(false);
+          return Promise.reject(new TypeError("Failed to fetch"));
+        },
+      }).client,
+      "/login",
+    );
+    await fillPassword();
+    await submit().click();
+    await expect.element(page.getByText(t("outside.offline"))).toBeVisible();
+    expect(page.getByRole("alert").elements()).toEqual([]);
+  });
+});

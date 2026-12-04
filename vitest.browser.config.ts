@@ -30,6 +30,15 @@ export default defineConfig({
           setupFiles: ["packages/ui/test/setup.ts"],
         },
       },
+      {
+        // Every test of the web app, which runs in the browser (plan 2.18).
+        extends: true,
+        test: {
+          name: "web",
+          include: ["apps/web/src/**/*.browser.test.{ts,tsx}"],
+          setupFiles: ["apps/web/test/setup.ts"],
+        },
+      },
     ],
     browser: {
       enabled: true,

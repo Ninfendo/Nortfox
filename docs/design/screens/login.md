@@ -46,9 +46,9 @@ All four share one size and one weight: 40 px tall, full column width, 14/20 px 
 | Any other provider (`kind: oidc`) | `Logga in med {name}` | `--background` | 1 px `--border` | `--foreground` | Lucide `key-round`, no logo |
 
 - **Light and dark mode.** White buttons in both. Apple allows only its white style on dark backgrounds, and Google and Microsoft would be weaker than Apple in their dark themes, so all four use their light style everywhere. Apple's button is its white style with an outline in light mode and its plain white style, without the outline, in dark mode. The plain provider button follows the tokens.
-- **Logo files.** Each brand's own file, unchanged, served by the install: BankID's masterbrand v2 logo (SVG), Google's G from its sign-in assets (SVG), Microsoft's symbol (SVG, 21 × 21 with the 19 px squares), Apple's left-aligned logo artwork for custom buttons (black, sized to the button). Whether NortFox may ship each file is checked against its brand's terms before plan slice 2d builds the login page.
+- **Logo files.** NortFox ships no brand's logo (the owner's choice of 2026-12-03). The person who runs an install adds the files that each brand lets them use, unchanged, and the install serves them from its own origin, under `/brand-logos/`: BankID's masterbrand v2 logo, Google's G from its sign-in assets, Microsoft's symbol (21 × 21 with the 19 px squares) and Apple's left-aligned logo artwork for custom buttons (black, sized to the button), each an SVG ([deploy/README.md](../../../deploy/README.md), Brand logos). A brand whose file the install lacks gets NortFox's own button: the brand's title, such as `Logga in med Google`, in the look of the row for any other provider below.
 - **No provider code.** No provider script, button-image service or font is loaded. Each button is NortFox's own, built to these rules.
-- **BankID before plan slice 2f.** The button ships first without the logo: the label `Logga in med BankID` and an empty logo place of the same size, so the button does not change when 2f adds the file.
+- **BankID.** The button shows only with a BankID provider, which plan slice 2f brings. Without the install's BankID file it is NortFox's own button with `Logga in med BankID`, as for the other brands.
 - **Where they show.** The login page (all four and other providers); the consent page's sign-in form (all but BankID); the linked accounts in [profile.md](profile.md) as logo tiles on white, inside the frame in the person's own style.
 
 ### QR codes
@@ -93,7 +93,10 @@ BankID's animated QR code and the authenticator app's QR code: black on white, a
 **Refusals,** the server's text as one message on the form:
 - `sign-in-failed`: one answer for an unknown identifier, a deleted NortFox ID, a NortFox ID with no password and a wrong password, and at step 2 for a wrong code and an ended challenge. It never says which.
 - `too-many-attempts`, `too-many-requests`, `server-busy`: warning look, no countdown.
-- `oidc-account-not-linked`, shown when the page loads after the provider: `Google-kontot är inte kopplat till något NortFox ID. Logga in på annat sätt och koppla kontot under Hantera NortFox ID.`
+- A refused Google, Microsoft, Apple or other OIDC sign-in comes back to the page with its code alone, never its provider, and shows that code's text when the page loads (issue #132):
+  - `oidc-not-configured`: `Den här inloggningen finns inte på den här installationen. Logga in på annat sätt.`
+  - `sign-in-failed`: `Inloggningen misslyckades. Försök igen eller logga in på annat sätt.`
+  - `oidc-account-not-linked`: `Kontot är inte kopplat till något NortFox ID. Logga in på annat sätt och koppla kontot under Hantera NortFox ID.`
 
 **After sign-in** the company picker shows, also for a person with one company. A sign-in on the consent page or the invitation page stays on that page.
 

@@ -683,6 +683,10 @@ export interface LoginMethods {
      */
     readonly kind: "google" | "microsoft" | "apple" | "oidc";
   })[];
+  /**
+   * The brands whose logo file the install serves at /brand-logos/<brand>.svg, each checked by the server at start, in the order bankid, google, microsoft, apple. The login page shows a brand's logo only when its brand is here; without it the brand's button is NortFox's own, with the brand's title.
+   */
+  readonly logos: readonly ("bankid" | "google" | "microsoft" | "apple")[];
 }
 
 /**
@@ -1502,7 +1506,7 @@ export interface Operations {
   /**
    * List the sign-in methods
    *
-   * Gives the sign-in methods the install has beside the password, which every install has: whether it has a BankID provider, and each OIDC provider of its providers file, in the file's order, with its id, its name and its kind. It gives nothing secret: no issuer, client id, client secret, key or tenant. Anyone may call it, also before sign-in.
+   * Gives the sign-in methods the install has beside the password, which every install has: whether it has a BankID provider, and each OIDC provider of its providers file, in the file's order, with its id, its name and its kind; and the brands whose logo file the install serves. It gives nothing secret: no issuer, client id, client secret, key or tenant. Anyone may call it, also before sign-in.
    *
    * `GET /v1/auth/methods`
    *

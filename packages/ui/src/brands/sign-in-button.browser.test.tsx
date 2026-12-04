@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The sign-in button (docs/design/screens/login.md, section 2; plan D51). A
+// brand's button with the install's logo file shows the logo from the fixed
+// address of its brand, and the brand's colours in light and dark mode. A
+// brand without its file, and a provider of the install's own, get NortFox's
+// own button with the title and a key. No logo file is in the repository:
+// the image's address is checked, never loaded as a brand's.
+
+import { sv, translator } from "@nortfox/i18n";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { page } from "vitest/browser";
+import { render } from "vitest-browser-react";
+import { SignInButton } from "./sign-in-button.tsx";
+import { BRANDS } from "./logo.tsx";
+
+const { t } = translator("sv", sv);
+
+const root = document.documentElement;
+
+afterEach(() => {
+  root.classList.remove("dark");
+});
+
+/** The computed colours of an element, as rgb() strings. */
+function coloursOf(element: Element) {
+  const style = getComputedStyle(element);
+  return { fill: style.backgroundColor, text: style.color, border: style.borderTopColor, borderWidth: style.borderTopWidth };
+}
+
+describe("SignInButton", () => {
+  it("shows each brand's logo from its own fixed address, with no text of its own", async () => {
+    for (const brand of BRANDS) {
+      const shown = await render(<SignInButton brand={brand} logo label={t("login.with-google")} />);
+      const image = shown.container.querySelector("img");
+      expect(image?.getAttribute("src"), brand).toBe(`/brand-logos/${brand}.svg`);
+      expect(image?.getAttribute("alt"), brand).toBe("");
+      await shown.unmount();
+    }
+  });
+
+  it("is NortFox's own button with a key and no image, without the brand's file, and for a provider of the install's own", async () => {
+    for (const props of [{ brand: "microsoft" as const }, { brand: "bankid" as const, logo: false }, {}]) {
+      const shown = await render(<SignInButton {...props} label={t("login.with-microsoft")} />);
+      expect(shown.container.querySelector("img")).toBeNull();
+      expect(shown.container.querySelector("svg.lucide-key-round")).not.toBeNull();
+      await shown.unmount();
+    }
+  });
+
+  it("gives each brand its colours, white in light and dark mode, and Apple no border in dark mode", async () => {
+    const expected = {
+      bankid: { fill: "rgb(255, 255, 255)", text: "rgb(31, 31, 31)", border: "rgb(116, 119, 117)" },
+      google: { fill: "rgb(255, 255, 255)", text: "rgb(31, 31, 31)", border: "rgb(116, 119, 117)" },
+      microsoft: { fill: "rgb(255, 255, 255)", text: "rgb(94, 94, 94)", border: "rgb(140, 140, 140)" },
+      apple: { fill: "rgb(255, 255, 255)", text: "rgb(0, 0, 0)", border: "rgb(0, 0, 0)" },
+    } as const;
+    for (const brand of BRANDS) {
+      await render(<SignInButton brand={brand} logo label={t("login.with-apple")} />);
+      const button = page.getByRole("button", { name: t("login.with-apple") }).element();
+      expect(coloursOf(button), brand).toMatchObject({ ...expected[brand], borderWidth: "1px" });
+      root.classList.add("dark");
+      // The button's transition takes a moment to reach the dark mode's colours.
+      await expect.poll(() => coloursOf(button), { timeout: 2000 }).toMatchObject({
+        fill: "rgb(255, 255, 255)",
+        text: expected[brand].text,
+        border: brand === "apple" ? "rgba(0, 0, 0, 0)" : expected[brand].border,
+      });
+      root.classList.remove("dark");
+      document.body.replaceChildren();
+    }
+  });
+
+  it("is 40 px tall and fills its column, and runs its action on a click", async () => {
+    const action = vi.fn();
+    await render(
+      <div className="w-[320px]">
+        <SignInButton brand="google" logo label={t("login.with-google")} onClick={action} />
+      </div>,
+    );
+    const button = page.getByRole("button", { name: t("login.with-google") });
+    const box = button.element().getBoundingClientRect();
+    expect(box.height).toBe(40);
+    expect(box.width).toBe(320);
+    await button.click();
+    expect(action).toHaveBeenCalledTimes(1);
+  });
+});

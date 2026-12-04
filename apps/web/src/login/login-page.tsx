@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The login page, /login (docs/design/screens/login.md, section 3; plan
+// 2.4): a page of its own, without the frame, in the default look and in
+// Swedish (D8). It reads the methods with getLoginMethods. The password form
+// shows at once; the sign-in buttons come when the answer does, before the
+// form, with the divider "eller" between, and a failed answer leaves the form
+// alone, with no error. A refused OIDC sign-in comes back here with its code
+// alone in error, and the form shows that code's text, which names no
+// provider (#132). After the sign-in, the page reads the session, and the
+// app shows the company picker's page.
+
+import type { LoginMethods } from "@nortfox/client";
+import { WifiOff } from "lucide-react";
+import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router";
+import { call } from "../api/call.ts";
+import { useClient } from "../api/client.ts";
+import { useOnline } from "../app/online.ts";
+import { OutsidePage } from "../app/outside.tsx";
+import { useSession } from "../app/session.tsx";
+import { texts } from "../texts.ts";
+import { LoginForm } from "./login-form.tsx";
+import { SignInButtons, hasSignInButtons } from "./sign-in-buttons.tsx";
+
+/** The text of a refused OIDC sign-in's code (the contract's OIDC_LOGIN_REFUSALS), or none for any other value. */
+export function oidcRefusalText(code: string | null): string | undefined {
+  const { t } = texts;
+  switch (code) {
+    case "oidc-not-configured":
+      return t("oidc-login-refusal.oidc-not-configured");
+    case "sign-in-failed":
+      return t("oidc-login-refusal.sign-in-failed");
+    case "oidc-account-not-linked":
+      return t("oidc-login-refusal.oidc-account-not-linked");
+    case null:
+    default:
+      return undefined;
+  }
+}
+
+export function LoginPage() {
+  const { t } = texts;
+  const client = useClient();
+  const { read } = useSession();
+  const { online, recheck } = useOnline();
+  const [params] = useSearchParams();
+  const [methods, setMethods] = useState<LoginMethods | undefined>(undefined);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    call((options) => client.getLoginMethods(options), { signal: controller.signal }).then(setMethods, () => undefined);
+    return () => {
+      controller.abort();
+    };
+  }, [client]);
+
+  return (
+    <OutsidePage>
+      {!online && (
+        <p role="status" className="flex items-start gap-2 rounded-lg bg-warning-tint p-3 text-warning-ink">
+          <WifiOff aria-hidden className="mt-0.5 size-4 shrink-0" />
+          <span>{t("outside.offline")}</span>
+        </p>
+      )}
+      {methods !== undefined && hasSignInButtons(methods) && (
+        <>
+          <SignInButtons methods={methods} online={online} />
+          <p className="flex items-center gap-3 text-sm text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
+            {t("login.or")}
+          </p>
+        </>
+      )}
+      <LoginForm refusal={oidcRefusalText(params.get("error"))} online={online} onSignedIn={() => void read()} onOffline={recheck} />
+    </OutsidePage>
+  );
+}

@@ -5,9 +5,10 @@ import { configDefaults, defineConfig } from "vitest/config";
 import { coverageOf } from "./vitest.floors.ts";
 
 // Every suite that runs in Node runs from this one file, as one project per
-// package; the browser tests run from vitest.browser.config.ts. Which run
-// measures each part, and its floor, is in vitest.floors.ts. Coverage floors
-// only go up (docs/decisions/0010-quality-gates.md).
+// package; the browser tests, the web app's among them, run from
+// vitest.browser.config.ts. Which run measures each part, and its floor, is
+// in vitest.floors.ts. Coverage floors only go up
+// (docs/decisions/0010-quality-gates.md).
 //
 // The database tests (*.db.test.ts) run against real PostgreSQL, as their own
 // project. Its global setup needs a test cluster: `pnpm db:test` starts one,
@@ -72,10 +73,6 @@ export default defineConfig({
           maxWorkers: 3,
           sequence: { groupOrder: 1 },
         },
-      },
-      {
-        extends: true,
-        test: { name: "web", include: ["apps/web/src/**/*.test.{ts,tsx}"] },
       },
       {
         extends: true,

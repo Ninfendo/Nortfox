@@ -6,11 +6,14 @@
 // 2f. Each OIDC provider of the providers file comes in the file's order
 // with its id, its name and its kind, so the login page knows which brand's
 // button to show; OidcProviders.list gives nothing more, so no issuer, client
-// id, secret, key or tenant reaches the answer. It reads no data.
+// id, secret, key or tenant reaches the answer. Beside them come the brands
+// whose logo file the install serves, which the server checked at start
+// (brand-logos.ts), so the page asks for no file that is not there. It reads
+// no data.
 
 import { getLoginMethods } from "@nortfox/contract";
 import { handlePublic, ok } from "../../api/operation.ts";
 
 export const getLoginMethodsHandler = handlePublic(getLoginMethods, (_input, { services }) =>
-  Promise.resolve(ok({ bankId: services.bankId !== undefined, oidcProviders: services.oidc.list() })),
+  Promise.resolve(ok({ bankId: services.bankId !== undefined, oidcProviders: services.oidc.list(), logos: [...services.brandLogos] })),
 );

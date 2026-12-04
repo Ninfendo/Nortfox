@@ -15,7 +15,7 @@ export const en = {
   // The app.
   "app.name": "NortFox",
 
-  // The page that shows the server's health.
+  // The server's health; packages/ui's tests use these texts as samples.
   "health.checking": "Checking the server…",
   "health.up": "The server is up. Version {version}.",
   "health.answered": "The server answered with status {status}.",
@@ -24,6 +24,40 @@ export const en = {
   // The frame.
   "frame.menu": "Menu",
   "dialog.close": "Close",
+
+  // The pages outside the app.
+  "outside.skip": "Skip to content",
+  "outside.offline": "You are offline. Signing in needs a connection.",
+  "outside.needs-connection": "Needs a connection",
+  "outside.server-failed": "The server did not answer as expected. You are not signed in.",
+  "outside.timeout": "The server did not answer within 30 seconds. You are not signed in.",
+  "outside.retry": "Try again",
+  "outside.copy-error-id": "Copy error ID",
+
+  // The login page.
+  "login.identifier": "E-mail or personal identity number",
+  "login.password": "Password",
+  "login.show-password": "Show password",
+  "login.submit": "Sign in",
+  "login.identifier-missing": "Enter your e-mail or personal identity number.",
+  "login.password-missing": "Enter your password.",
+  "login.code-intro": "Open the authenticator app and enter the six-digit code.",
+  "login.code": "Code",
+  "login.back": "Back",
+  "login.or": "or",
+  "login.with-bankid": "Sign in with BankID",
+  "login.with-google": "Sign in with Google",
+  "login.with-microsoft": "Sign in with Microsoft",
+  "login.with-apple": "Sign in with Apple",
+  "login.with-provider": "Sign in with {name}",
+
+  // After the sign-in, until the company picker and the frame.
+  "app.session-failed": "The server did not answer as expected. The page could not be shown.",
+  "app.page-failed": "The page could not be loaded.",
+  "session.logout-failed": "The server did not answer as expected. You are still signed in.",
+  "companies.title": "Choose a company",
+  "start.title": "Start page",
+  "session.logout": "Sign out of NortFox",
 
   // The display forms.
   "form.date-range": "{from} to {to}",
@@ -130,9 +164,9 @@ export const en = {
   "problem.fiscal-year-strands-rows": "The new dates would leave periods or vouchers outside the fiscal year.",
 
   // A refused OIDC sign-in, by its code.
-  "oidc-login-refusal.oidc-not-configured": "This install has no OIDC provider of that id set up, so a sign-in with it does not work here.",
-  "oidc-login-refusal.sign-in-failed": "The sign-in failed: the provider's answer is unknown, used, past its end, of another provider, started in another browser, or refused by the provider.",
-  "oidc-login-refusal.oidc-account-not-linked": "No NortFox ID has linked this account of the provider. Sign in another way, and link the account under your NortFox ID first.",
+  "oidc-login-refusal.oidc-not-configured": "This sign-in is not set up on this install. Sign in another way.",
+  "oidc-login-refusal.sign-in-failed": "The sign-in failed. Try again or sign in another way.",
+  "oidc-login-refusal.oidc-account-not-linked": "The account is not linked to a NortFox ID. Sign in another way and link the account under Manage NortFox ID.",
 
   // The field problems of the server's answers.
   "field.subject": "The field {pointer}",

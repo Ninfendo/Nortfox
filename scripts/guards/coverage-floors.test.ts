@@ -61,12 +61,24 @@ describe("the coverage of each part", () => {
     expect(ownerProblems(PARTS, files)).toEqual([]);
   });
 
-  it("gives packages/ui's components to the browser run, and the rest to the Node run", () => {
+  it("gives packages/ui's components and the web app to the browser run, and the rest to the Node run", () => {
     const runOf = (folder: string): string | undefined => PARTS.find((part) => part.folder === folder)?.run;
-    expect(runOf("packages/ui/src")).toBe("browser");
-    for (const folder of ["packages/engine/src", "packages/contract/src", "packages/i18n/src", "packages/client", "packages/ui/scripts", "apps/server/src", "apps/web/src", "scripts"]) {
+    for (const folder of ["packages/ui/src", "apps/web/src"]) {
+      expect(runOf(folder), folder).toBe("browser");
+    }
+    for (const folder of ["packages/engine/src", "packages/contract/src", "packages/i18n/src", "packages/client", "packages/ui/scripts", "apps/server/src", "scripts"]) {
       expect(runOf(folder), folder).toBe("node");
     }
+  });
+
+  it("runs every test of the web app in the browser, and none in Node (plan 2.18)", () => {
+    const names = (config: { test?: { projects?: unknown } }): unknown[] =>
+      ((config.test?.projects ?? []) as { test?: { name?: unknown } }[]).map((project) => project.test?.name);
+    expect(names(nodeConfig)).not.toContain("web");
+    expect(names(browserConfig)).toContain("web");
+    const tests = globSync("apps/web/src/**/*.test.{ts,tsx}", { cwd: ROOT }).map((file) => file.replaceAll("\\", "/"));
+    expect(tests.length).toBeGreaterThan(0);
+    expect(tests.filter((file) => !/.browser.test.tsx?$/.test(file))).toEqual([]);
   });
 
   it("keeps every floor at least where it was, and packages/ui at 100%", () => {
@@ -90,8 +102,9 @@ describe("the coverage of each part", () => {
   it("gives each part's floor to its own files", () => {
     expect(coverageOf("browser").thresholds).toEqual({
       "packages/ui/src/**": { statements: 100, branches: 100, functions: 100, lines: 100 },
+      "apps/web/src/**": { statements: 95, branches: 100, functions: 85, lines: 100 },
     });
-    expect(coverageOf("node").thresholds["apps/web/src/**"]).toEqual({ statements: 95, branches: 100, functions: 85, lines: 100 });
+    expect(coverageOf("node").thresholds["apps/web/src/**"]).toBeUndefined();
   });
 });
 
