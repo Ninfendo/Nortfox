@@ -753,6 +753,22 @@ describe("deploy/README.md's secret files", () => {
   });
 });
 
+// deploy/README.md's section "The compose test" tells what the test checks.
+// So it names each script that run.sh runs, and a script that a slice adds
+// changes the README in the same change.
+describe("deploy/README.md's compose test", () => {
+  it("names each script that run.sh runs, in run.sh's order", () => {
+    const scripts = [...file("deploy/compose-test/run.sh").matchAll(/\$here\/([a-z-]+\.ts)/g)].map((match) => `compose-test/${String(match[1])}`);
+    const README = file("deploy/README.md").split(/\r?\n/);
+    const start = README.indexOf("## The compose test");
+    const end = README.findIndex((line, index) => index > start && line.startsWith("## "));
+    const section = README.slice(start + 1, end < 0 ? undefined : end).join("\n");
+    expect(start, 'deploy/README.md has no section "## The compose test".').toBeGreaterThanOrEqual(0);
+    expect(scripts).toContain("compose-test/mcp-login.ts");
+    expect([...section.matchAll(/`(compose-test\/[a-z-]+\.ts)`/g)].map((match) => String(match[1]))).toEqual(scripts);
+  });
+});
+
 describe("the server image's Node", () => {
   const ENGINES = 'the engines range in package.json is ">=24.7 <25"';
   const EXACT =

@@ -11,7 +11,7 @@
 // written as a number from its own text (JSON.rawJSON), so it keeps every
 // digit and never shows an exponent. Then one pass over the text writes /
 // as \/ and each UTF-16 code unit above 0x7e as \u and four lower-case hex
-// digits, so ä is ä and an astral character two escapes, as the
+// digits, so ä is \u00e4 and an astral character two escapes, as the
 // established API writes them. JSON.stringify already writes the control
 // characters and a lone surrogate so, in lower case. JSON text has no / and
 // no character past ASCII outside a string, so the pass changes no token.

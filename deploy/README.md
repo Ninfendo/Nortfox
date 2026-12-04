@@ -394,7 +394,11 @@ It runs `backup-test/pitr.sh`. The test builds and starts PostgreSQL and the mig
 pnpm compose:test
 ```
 
-It runs `compose-test/run.sh`. The test builds and starts this whole compose file under a project of its own, `nortfox_probe_<random>`, or the name in `NORTFOX_COMPOSE_PROJECT`, with made-up secrets, a second local volume in place of the off-site repository, the site address `localhost`, and two free ports of the machine for Caddy's HTTPS and HTTP. The name must be a compose project name, as for the restore test. It checks that the migrate step finished, that the server is healthy and publishes no port, and that the setup command in the stack prints a link to the install's origin. Then `compose-test/mcp-login.ts` runs against Caddy, trusting Caddy's own root certificate:
+It runs `compose-test/run.sh`. The test builds and starts this whole compose file under a project of its own, `nortfox_probe_<random>`, or the name in `NORTFOX_COMPOSE_PROJECT`, with made-up secrets, a second local volume in place of the off-site repository, the site address `localhost`, and two free ports of the machine for Caddy's HTTPS and HTTP. The name must be a compose project name, as for the restore test. It checks that the migrate step finished, that the server is healthy and publishes no port, and that the setup command in the stack prints a link to the install's origin.
+
+Then `compose-test/compatible-login.ts` runs against Caddy, trusting Caddy's own root certificate. `/3/companyinformation` with no token gets the server's 403 with 2000311 as JSON, never the web app's page, and with a made-up bearer token the server's 401. `/3/CompanyInformation` reaches the server, which answers 2000764. `/3x` and `/3/../v1/health` get the page. Each of the server's answers carries `Cache-Control: no-store`, and every answer the five headers.
+
+Next `compose-test/mcp-login.ts` runs against Caddy in the same way:
 
 - Each of the OAuth discovery paths answers the server's JSON, with the install's origin as its issuer or resource, never the web app's page. So do `/v1`, `/openapi.json` and `/mcp`, and every other path answers the page, the server's paths in other letters and with escaped parts too. Every answer carries the five headers, Caddy's own 405 too.
 - A person completes the setup link, logs in with the password and a TOTP code, and makes a company.

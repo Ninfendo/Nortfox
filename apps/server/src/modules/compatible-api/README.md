@@ -34,6 +34,7 @@ Slice 2e builds this API in six parts. This page grows with each part, and with 
 Where a fact about Fortnox's API was not seen, NortFox takes a default, and changes it once a check shows the fact:
 
 - Which `Accept` values Fortnox refuses. NortFox refuses one that allows no JSON.
-- A `Content-Type` that is not JSON with no body. Fortnox refuses such a body on a GET with 1000031, as seen; NortFox refuses a body only, and passes the header alone.
+- A `Content-Type` that is not JSON with no body. Fortnox refuses such a body on a GET with 1000031, as seen; NortFox refuses a body only, and passes the header alone. A request has a body when `Transfer-Encoding` or a `Content-Length` that is not 0 names one.
+- The order of the checks. Fortnox was seen to check the route before the token, and the scope before the query. NortFox checks the `Accept` and the `Content-Type` after the token and the scope. A path id that is not an integer gets 2004968 with the route, before the token. A path id past `integer` gets its answer after the format.
 - A path id past PostgreSQL's `integer`. NortFox gives the endpoint's answer for an id that names nothing.
 - A bearer token that was revoked. NortFox gives the 401 of a token that names nothing.

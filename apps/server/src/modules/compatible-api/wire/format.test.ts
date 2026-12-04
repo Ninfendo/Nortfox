@@ -5,16 +5,19 @@
 // A): an Accept that allows no JSON gets 1000030, also one that asks only
 // for XML, which the established API answers in XML. A body with a
 // Content-Type that is not JSON gets 1000031, on a GET too, as seen for */*
-// and text/plain. A body with no Content-Type is read as JSON. The format is
-// checked after the token and the scope (request.test.ts).
+// and text/plain. A body with no Content-Type is read as JSON. The headers
+// tell whether a request has a body, never its stream, which the server's
+// adapter gives every POST, PUT and DELETE. The format is checked after the
+// token and the scope (request.test.ts).
 
 import { request } from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { bearer, testResolver, tokenPrincipalOf } from "../../../../test/api.ts";
-import { compatibleTestApp } from "../../../../test/compatible.ts";
+import { TEST_NUMBERED_ROUTE, compatibleTestApp } from "../../../../test/compatible.ts";
 import type { ServerApp } from "../../../app.ts";
 import { startServer, type RunningServer } from "../../../start.ts";
 import { CATALOGUE } from "../errors/catalogue.ts";
+import { COMPATIBLE_ROUTES } from "../routes.ts";
 import { formatProblem } from "./format.ts";
 
 const COMPANY = "7d8e9f0a-1b2c-4d3e-8f4a-5b6c7d8e9f0a";
@@ -72,15 +75,25 @@ describe("formatProblem: Content-Type", () => {
     expect(formatProblem(get({ "content-length": "5" }))).toBeUndefined();
   });
 
-  it("reads the Content-Type of a request with a body only: none, a length of 0, and no stream", () => {
+  it("reads the Content-Type of a request with a body only: none, and a length of 0", () => {
     expect(formatProblem(get({ "content-type": "text/plain" }))).toBeUndefined();
     expect(formatProblem(get({ "content-type": "text/plain", "content-length": "0" }))).toBeUndefined();
+    expect(formatProblem(get({ "content-type": "text/plain", "content-length": "00" }))).toBeUndefined();
   });
 
-  it("finds a body by its stream, and by Transfer-Encoding", () => {
-    const posted = new Request("https://nortfox.example/3/testthings/1", { method: "POST", headers: { "content-type": "text/plain" }, body: "hello" });
-    expect(formatProblem(posted)).toBe(CATALOGUE.invalidContentType);
+  it.each(["POST", "PUT", "DELETE"])("finds a %s's body by its headers, not by its stream, which the server's adapter gives every such request", (method) => {
+    /** A request of `method` with a stream and `headers`. */
+    const streamed = (headers: Record<string, string>): Request =>
+      new Request("https://nortfox.example/3/testthings/1", { method, headers: { "content-type": "text/plain", ...headers }, body: "" });
+    expect(formatProblem(streamed({}))).toBeUndefined();
+    expect(formatProblem(streamed({ "content-length": "0" }))).toBeUndefined();
+    expect(formatProblem(streamed({ "content-length": "5" }))).toBe(CATALOGUE.invalidContentType);
+  });
+
+  it("finds a body by a Content-Length that is not 0, and by Transfer-Encoding, which overrides a Content-Length (RFC 9112, 6.3)", () => {
+    expect(formatProblem(get({ "content-type": "text/plain", "content-length": "5" }))).toBe(CATALOGUE.invalidContentType);
     expect(formatProblem(get({ "content-type": "text/plain", "transfer-encoding": "chunked" }))).toBe(CATALOGUE.invalidContentType);
+    expect(formatProblem(get({ "content-type": "text/plain", "transfer-encoding": "chunked", "content-length": "0" }))).toBe(CATALOGUE.invalidContentType);
   });
 
   it("checks the Accept first", () => {
@@ -93,7 +106,13 @@ describe("the format through a server", () => {
   let server: RunningServer;
 
   beforeAll(async () => {
-    app = compatibleTestApp({ resolve: testResolver({ reader: await tokenPrincipalOf(COMPANY, { scopes: ["bookkeeping"] }) }) });
+    // The server's adapter gives every POST, PUT and DELETE a body stream, also one with no body. Test-only rows of
+    // these methods call the test-only read: the format step does not ask what the operation does.
+    const written = (["POST", "PUT", "DELETE"] as const).map((method) => ({ ...TEST_NUMBERED_ROUTE, method }));
+    app = compatibleTestApp({
+      resolve: testResolver({ reader: await tokenPrincipalOf(COMPANY, { scopes: ["bookkeeping"] }) }),
+      compatibleRoutes: [...COMPATIBLE_ROUTES, TEST_NUMBERED_ROUTE, ...written],
+    });
     server = await startServer({ app, port: 0 });
   });
 
@@ -101,12 +120,12 @@ describe("the format through a server", () => {
     await server.close();
   });
 
-  /** Sends a GET with `body` and `headers` over a socket, as a program does, and gives the status and the body of the answer. */
-  function send(headers: Record<string, string>, body?: string): Promise<string> {
-    // A GET with a body names its length, as a program sends one: Node frames none for a GET by itself.
+  /** Sends a request of `method` with `body` and `headers` over a socket, as a program does, and gives the status and the body of the answer. */
+  function send(headers: Record<string, string>, body?: string, method = "GET"): Promise<string> {
+    // A request with a body names its length, as a program sends one: Node frames none for a GET or a DELETE by itself.
     const length = body === undefined ? {} : { "content-length": String(Buffer.byteLength(body)) };
     return new Promise((resolve, reject) => {
-      const sent = request({ host: "127.0.0.1", port: server.port, path: "/3/testthings/1", method: "GET", headers: { ...bearer("reader"), ...length, ...headers } }, (answer) => {
+      const sent = request({ host: "127.0.0.1", port: server.port, path: "/3/testthings/1", method, headers: { ...bearer("reader"), ...length, ...headers } }, (answer) => {
         let text = "";
         answer.setEncoding("utf8");
         answer.on("data", (chunk: string) => {
@@ -132,6 +151,19 @@ describe("the format through a server", () => {
     expect(await send({ "content-type": "application/json" }, "{}")).toBe(THING);
     expect(await send({}, "hello")).toBe(THING);
     expect(await send({})).toBe(THING);
+  });
+
+  it.each(["POST", "PUT"])("passes an empty %s with a Content-Length of 0, sent as text or as a form", async (method) => {
+    expect(await send({ "content-type": "text/plain", "content-length": "0" }, undefined, method)).toBe(THING);
+    expect(await send({ "content-type": "application/x-www-form-urlencoded", "content-length": "0" }, undefined, method)).toBe(THING);
+  });
+
+  it("passes a DELETE with no body, sent as text", async () => {
+    expect(await send({ "content-type": "text/plain" }, undefined, "DELETE")).toBe(THING);
+  });
+
+  it.each(["POST", "PUT", "DELETE"])("refuses a %s with a body sent as text with 1000031", async (method) => {
+    expect(await send({ "content-type": "text/plain" }, "hello", method)).toBe(CONTENT_TYPE);
   });
 
   it("refuses an Accept that allows no JSON with 1000030, and one that asks only for XML", async () => {

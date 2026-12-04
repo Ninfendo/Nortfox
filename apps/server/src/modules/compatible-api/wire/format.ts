@@ -13,10 +13,11 @@
 // - A body with a Content-Type that is not application/json, with any
 //   parameters, gets 1000031, on a GET too, as seen for */* and text/plain.
 //   A body with no Content-Type is read as JSON. A request with no body is
-//   not refused for its Content-Type. A request has a body when it carries
-//   one, or names one by a Content-Length that is not 0 or by
-//   Transfer-Encoding: the server's adapter drops a GET's body, and keeps
-//   its headers.
+//   not refused for its Content-Type. Its headers tell whether it has a
+//   body, as RFC 9112 (6.3) says: Transfer-Encoding names one, and so does
+//   a Content-Length that is not 0; with neither, it has none. Its stream
+//   does not tell: the server's adapter gives every request but a GET and a
+//   HEAD a stream, also one with no body, and drops a GET's body.
 //
 // The Accept comes first. The request's steps check the format after the
 // token and the scope (request.ts).
@@ -51,10 +52,16 @@ function acceptsJson(accept: string): boolean {
   return false;
 }
 
-/** Whether a request carries a body, or its headers name one. */
-function hasBody(request: Request): boolean {
-  const length = request.headers.get("content-length");
-  return request.body !== null || (length !== null && length.trim() !== "0") || request.headers.has("transfer-encoding");
+/** A Content-Length of 0, in one or more zeros. */
+const ZERO_LENGTH = /^[ \t]*0+[ \t]*$/;
+
+/** Whether a request's headers name a body: Transfer-Encoding, which overrides a Content-Length, or a Content-Length that is not 0. */
+function hasBody(headers: Headers): boolean {
+  if (headers.has("transfer-encoding")) {
+    return true;
+  }
+  const length = headers.get("content-length");
+  return length !== null && !ZERO_LENGTH.test(length);
 }
 
 /** The format's problem of a request, or undefined when its Accept allows JSON and its body, if any, is JSON. */
@@ -64,7 +71,7 @@ export function formatProblem(request: Request): CatalogueEntry | undefined {
     return CATALOGUE.invalidResponseType;
   }
   const type = request.headers.get("content-type");
-  if (type !== null && hasBody(request) && !JSON_MEDIA_TYPE.test(type)) {
+  if (type !== null && hasBody(request.headers) && !JSON_MEDIA_TYPE.test(type)) {
     return CATALOGUE.invalidContentType;
   }
   return undefined;

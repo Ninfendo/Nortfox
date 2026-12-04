@@ -80,7 +80,7 @@ export interface AppOptions {
   readonly compatibleRoutes?: readonly CompatibleRoute[];
   /** The permissions an operation may need besides "public". By default the contract's. */
   readonly permissions?: readonly string[];
-  /** Told of every error that answers 500, with the id that its answer carries, and of work after an answer that fails. By default the safe report on console.error (api/report.ts). */
+  /** Told of every error that answers 500, with an error id: the one that /v1's 500 carries, or a new one for /3's 500, which carries none. Also told of work after an answer that fails. By default the safe report on console.error (api/report.ts). */
   readonly report?: Reporter;
   /** The server's clock. By default the system's. */
   readonly now?: () => Date;
