@@ -11,8 +11,8 @@
 
 import { REGISTRY, getCompany, listRecentCompanies } from "@nortfox/contract";
 import { describe, expect, it } from "vitest";
-import { buildTestApp, untouchedDatabase, testResolver } from "../../test/api.ts";
-import { COMPATIBLE_TEST_REGISTRY, TEST_NUMBERED_ROUTE, compatibleTestApp } from "../../test/compatible.ts";
+import { buildTestApp, testListAccounts, untouchedDatabase, testResolver } from "../../test/api.ts";
+import { COMPATIBLE_TEST_REGISTRY, COMPATIBLE_TEST_ROUTES, TEST_LIST_ROUTE, TEST_NUMBERED_ROUTE, compatibleTestApp, compatibleTestHandlers } from "../../test/compatible.ts";
 import { SHAPES_REGISTRY } from "../../test/shapes.ts";
 import { compatibleRoute, type CompatibleRoute } from "../modules/compatible-api/route.ts";
 import { COMPATIBLE_ROUTES } from "../modules/compatible-api/routes.ts";
@@ -22,6 +22,7 @@ import {
   assertCompatibleRoutes,
   assertV1Routes,
   compatibleRouteProblems,
+  compatibleListProblems,
   compatibleTableProblems,
   v1RouteProblems,
   type Route,
@@ -296,6 +297,29 @@ describe("compatibleTableProblems (plan 2.3)", () => {
     expect(compatibleTableProblems([companyRow("/3/companyinformation"), companyRow("/3/companyinformation")], REGISTRY)).toEqual([
       "The compatible route GET /3/companyinformation comes twice.",
     ]);
+  });
+
+  it("names a row to a list with no paging variant, a list whose handler takes no offset, and a paging variant on a route that is no list (plan 2.6)", () => {
+    const handlers = compatibleTestHandlers();
+    expect(compatibleListProblems(COMPATIBLE_TEST_ROUTES, handlers)).toEqual([]);
+    const { paging, ...unpaged } = TEST_LIST_ROUTE;
+    expect(paging).toBe("first-page");
+    const noOffset = compatibleRoute({ ...TEST_LIST_ROUTE, path: "/3/accountsbycursor", operation: testListAccounts });
+    const pagedRead: CompatibleRoute = { ...TEST_NUMBERED_ROUTE, paging: "refuse" };
+    expect(compatibleListProblems([unpaged, noOffset, pagedRead], handlers)).toEqual([
+      "The compatible route GET /3/testaccounts calls testListYearAccounts, a list, and names no paging variant.",
+      "The compatible route GET /3/accountsbycursor calls testListAccounts, a list whose handler takes no offset.",
+      "The compatible route GET /3/testthings/{number} names a paging variant, and testReadNumbered is no list.",
+    ]);
+    // A row whose operation has no handler is named as not in the registry, and not here.
+    expect(compatibleListProblems([TEST_LIST_ROUTE], [])).toEqual([]);
+  });
+
+  it("stops createApp at a route to a list whose handler takes no offset", () => {
+    const noOffset = compatibleRoute({ ...TEST_LIST_ROUTE, path: "/3/accountsbycursor", operation: testListAccounts });
+    expect(() =>
+      buildTestApp({ database: untouchedDatabase(), resolve: testResolver({}), registry: COMPATIBLE_TEST_REGISTRY, handlers: compatibleTestHandlers(), compatibleRoutes: [noOffset] }),
+    ).toThrow("The compatible routes have problems:\n- The compatible route GET /3/accountsbycursor calls testListAccounts, a list whose handler takes no offset.");
   });
 
   it("stops createApp, which names each problem", () => {

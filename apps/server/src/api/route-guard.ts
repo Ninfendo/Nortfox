@@ -13,10 +13,12 @@
 // The compatible API (slice 2e) serves /3 through one catch-all and
 // /oauth-v1 through the endpoints that this file pins, and the guard names
 // any other route there. Its route table is checked where createApp mounts
-// it: each row calls a registry operation that names a scope.
+// it: each row calls a registry operation that names a scope, and a row to a
+// list names its paging variant and calls a handler that takes an offset.
 
 import type { Operation } from "@nortfox/contract";
 import type { CompatibleRoute } from "../modules/compatible-api/route.ts";
+import type { Handler } from "./operation.ts";
 
 /** A route as Hono lists it. */
 export interface Route {
@@ -164,6 +166,31 @@ export function compatibleTableProblems(table: readonly CompatibleRoute[], opera
       problems.push(`The compatible route ${name} has a path id and no answer for an id that names nothing.`);
     }
     return problems;
+  });
+}
+
+/**
+ * What is wrong with the rows of a compatible table that page a list (plan
+ * 2.6), for the app's handlers: a row to a list that names no paging
+ * variant, or whose handler takes no offset, and a row that names a paging
+ * variant but calls no list. A row whose operation has no handler is named
+ * by compatibleTableProblems. createApp refuses such a table.
+ */
+export function compatibleListProblems(table: readonly CompatibleRoute[], handlers: readonly Handler[]): string[] {
+  return table.flatMap((row) => {
+    const name = `${row.method} ${row.path}`;
+    const { operationId } = row.operation;
+    const handler = handlers.find((candidate) => candidate.operation === row.operation);
+    if (handler === undefined) {
+      return [];
+    }
+    if (!row.operation["x-nortfox"].list) {
+      return row.paging === undefined ? [] : [`The compatible route ${name} names a paging variant, and ${operationId} is no list.`];
+    }
+    if (row.paging === undefined) {
+      return [`The compatible route ${name} calls ${operationId}, a list, and names no paging variant.`];
+    }
+    return handler.kind === "list" && handler.offset ? [] : [`The compatible route ${name} calls ${operationId}, a list whose handler takes no offset.`];
   });
 }
 

@@ -51,7 +51,10 @@
 //    operation takes one and the surface passes a key policy
 //    (idempotency.ts). Any problem is one 400 with every field problem. Then
 //    a list's cursor, which must be one this server made for this list and
-//    company.
+//    company; or the offset of its page, which only the compatible surface
+//    gives, and only to a list whose handler takes one (plan 2.6). Any other
+//    offset is a fault of the surface, which throws before the database is
+//    asked.
 // 4. An operation that runs before sign-in: its handler runs, with no
 //    transaction of the runner's, and its output is checked. It sees the
 //    principal of a session, and none of a token's call: a token is no
@@ -88,7 +91,8 @@
 //    and both roll back. Then the handler runs. A read handler adds no
 //    company condition of its own: row level security keeps it to the
 //    transaction's company (decision 9).
-// 7. Still inside the transaction: a list's next cursor is signed, and the
+// 7. Still inside the transaction: a list's next cursor is signed, but for
+//    a page by an offset, which answers its items and its total alone, and the
 //    output is checked against the operation's schema. An output that does
 //    not fit is a fault of the server: it throws, and nothing commits. So is
 //    a cookie effect from an operation that does not serve the browser's
@@ -441,11 +445,15 @@ export interface DataCall {
   readonly afterCommit: Later;
 }
 
-/** The page a list's handler reads: at most `limit` items, after the item whose sort key is `after`. */
-export interface PageRequest {
-  readonly limit: number;
-  readonly after?: readonly string[];
-}
+/**
+ * The page a list's handler reads: at most `limit` items, after the item
+ * whose sort key is `after`; or, for a list whose handler takes an offset,
+ * at most `limit` items after the first `offset` (plan 2.6). Only the
+ * compatible surface gives an offset, as the established API pages by one.
+ */
+export type PageRequest =
+  | { readonly limit: number; readonly after?: readonly string[]; readonly offset?: undefined }
+  | { readonly limit: number; readonly offset: bigint; readonly after?: undefined };
 
 /** What a handler of a list gets besides its input: what a data handler gets but the queue after the commit, as a list writes nothing, and the page. */
 export interface ListCall extends Omit<DataCall, "afterCommit"> {
@@ -551,6 +559,8 @@ export interface ListHandler {
   readonly kind: "list";
   readonly operation: Operation;
   readonly run: (call: ListCall, input: AnyInput) => Promise<Answer<PageResult<unknown>>>;
+  /** Whether it reads a page by an offset too, which the compatible surface gives (plan 2.6). */
+  readonly offset: boolean;
 }
 
 /** The handler of a signed-in person's list: it reads one page in the person's transaction, in no company. */
@@ -643,13 +653,19 @@ export function handleData<Op extends Operation>(
   return { kind: "data", operation, run: run as unknown as DataHandler["run"], turn: options.turn as DataHandler["turn"] };
 }
 
+/** What a list's handler declares: whether it reads a page by an offset too. */
+export interface ListOptions {
+  readonly offset?: boolean;
+}
+
 /** The handler of a list. */
 export function handleList<Op extends Operation>(
   operation: Op,
   run: (call: ListCall, input: InputOf<Op>) => Promise<Answer<PageResult<ItemOf<Op>>>>,
+  options: ListOptions = {},
 ): ListHandler {
   expectKind(operation, "list");
-  return { kind: "list", operation, run: run as unknown as ListHandler["run"] };
+  return { kind: "list", operation, run: run as unknown as ListHandler["run"], offset: options.offset ?? false };
 }
 
 /** Why the runner refused a call. Each surface turns it into its own answer. */
@@ -710,6 +726,8 @@ export interface OperationCall {
   readonly request?: RequestFacts;
   /** The call's queue for work after the answer. A surface that releases the work after its answer passes it. */
   readonly later?: Later;
+  /** The rows that a list's page skips: only the compatible surface gives it, to a list whose handler takes an offset (plan 2.6). */
+  readonly offset?: bigint;
 }
 
 export interface RunnerDeps {
@@ -829,10 +847,16 @@ function readCall(operation: Operation, call: OperationCall): Checked<ReadCall> 
   };
 }
 
-/** The page a list's handler reads, from its parsed query, or the cursor's problem. */
-function pageRequest(query: AnyInput["query"], scope: CursorScope, key: Uint8Array): Checked<PageRequest> {
+/** The page a list's handler reads, from its parsed query and the call's offset, or the cursor's problem. */
+function pageRequest(query: AnyInput["query"], scope: CursorScope, key: Uint8Array, offset?: bigint): Checked<PageRequest> {
   // The paging rule and the schema leave a whole number from 1 to 500, and a string or nothing.
   const { limit, cursor } = query as { readonly limit: number; readonly cursor?: string };
+  if (offset !== undefined) {
+    if (cursor !== undefined) {
+      throw new Error(`The call gives ${scope.operationId} an offset and a cursor; a page has one or the other.`);
+    }
+    return { ok: true, value: { limit, offset } };
+  }
   if (cursor === undefined) {
     return { ok: true, value: { limit } };
   }
@@ -1399,20 +1423,29 @@ function runPersonList(handler: PersonListHandler, context: RequestContext, inpu
   return runFramed(operation, settingsFrame(settings, listed, deps), undefined, deps);
 }
 
-/** Runs an operation in the credential's company, in one transaction there; a write's work for after its commit goes to `later` once it has committed. */
-function runData(handler: DataHandler | ListHandler, context: CompanyContext, read: ReadCall, later: Later, deps: RunnerDeps): Promise<Outcome> {
+/**
+ * Runs an operation in the credential's company, in one transaction there;
+ * a write's work for after its commit goes to `later` once it has
+ * committed. A list's page by an offset answers its items and its total,
+ * with no cursor.
+ */
+function runData(handler: DataHandler | ListHandler, context: CompanyContext, read: ReadCall, later: Later, offset: bigint | undefined, deps: RunnerDeps): Promise<Outcome> {
   const { operation } = handler;
   const { input, key } = read;
   const settings: TransactionSettings = { company: context.company, ...actorOf(context), channel: context.channel };
   if (handler.kind === "list") {
     const scope: CursorScope = { operationId: operation.operationId, companyId: context.company.companyId };
-    const page = pageRequest(input.query, scope, deps.cursorKey);
+    const page = pageRequest(input.query, scope, deps.cursorKey, offset);
     if (!page.ok) {
       return Promise.resolve(refuse({ kind: "invalid", problems: page.problems }));
     }
     const listed = async (tx: Queryable): Promise<Answer<unknown>> => {
       const answer = await handler.run({ context, tx, now: deps.now, services: deps.services, page: page.value }, input);
-      return answer.ok ? ok(wirePage(answer.output, scope, deps.cursorKey)) : answer;
+      if (!answer.ok) {
+        return answer;
+      }
+      const { items, total } = answer.output;
+      return ok(offset === undefined ? wirePage(answer.output, scope, deps.cursorKey) : { items, total });
     };
     return runFramed(operation, settingsFrame(settings, listed, deps), undefined, deps);
   }
@@ -1431,6 +1464,9 @@ function runData(handler: DataHandler | ListHandler, context: CompanyContext, re
  */
 export async function runOperation(handler: Handler, call: OperationCall, deps: RunnerDeps): Promise<Outcome> {
   const { operation } = handler;
+  if (call.offset !== undefined && !(handler.kind === "list" && handler.offset)) {
+    throw new Error(`The call gives ${operation.operationId} an offset, which only a list whose handler takes one gets.`);
+  }
   if (handler.kind === "public") {
     const read = readCall(operation, call);
     return read.ok ? ending(operation, await handler.run(read.value.input, { services: deps.services })).value : refuse({ kind: "invalid", problems: read.problems });
@@ -1454,6 +1490,6 @@ export async function runOperation(handler: Handler, call: OperationCall, deps: 
       return runPersonList(handler, personContext(operation, context), read.value.input, deps);
     case "data":
     case "list":
-      return runData(handler, companyContext(operation, context), read.value, later, deps);
+      return runData(handler, companyContext(operation, context), read.value, later, call.offset, deps);
   }
 }

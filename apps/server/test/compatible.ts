@@ -1,20 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// What the tests of the compatible API share (plan D44): a test-only
-// operation with an integer path id, its handler, its compatible route, the
-// row of the not-found refusal that it answers with, and an app that serves
-// them beside the shipped table. They live here, outside src, so no build
-// holds them, openapi.json never shows them, and the shipped table never
-// holds them.
+// What the tests of the compatible API share (plan D44): test-only
+// operations, their handlers and their compatible routes, the row of the
+// not-found refusal that they answer with, and an app that serves them
+// beside the shipped table. They live here, outside src, so no build holds
+// them, openapi.json never shows them, and the shipped table never holds
+// them.
 //
-// The handler reads no table, so the app runs it on the fake database of
-// shapes.ts: thing 1 is Kontorsmaterial at 125.00, thing 666 makes the
-// handler throw, and any other number names nothing.
+// - The read of a thing by its number reads no table, so the app runs it on
+//   the fake database of shapes.ts: thing 1 is Kontorsmaterial at 125.00,
+//   thing 666 makes the handler throw, and any other number names nothing.
+// - The write books a voucher of 125.00 on a real database.
+// - The list of a company's accounts reads a real database, by the offset
+//   of its page, on two routes: one answers a page past the last with page
+//   1 again, the other refuses it.
 
-import { Money, defineOperation, moneyToOre, type Operation } from "@nortfox/contract";
+import { Money, defineListOperation, defineOperation, moneyToOre, type Operation } from "@nortfox/contract";
 import { message } from "@nortfox/i18n";
 import { z } from "zod";
-import { handleData, ok, refused, type Handler } from "../src/api/operation.ts";
+import { handleData, handleList, ok, refused, type Handler } from "../src/api/operation.ts";
 import type { AppOptions, ServerApp } from "../src/app.ts";
 import type { CodedEntry } from "../src/modules/compatible-api/errors/catalogue.ts";
 import { compatibleRoute, type CompatibleRoute } from "../src/modules/compatible-api/route.ts";
@@ -100,8 +104,113 @@ export const TEST_BOOK_ROUTE: CompatibleRoute = compatibleRoute({
   output: (voucher) => ({ TestVoucher: { Number: voucher.number, Amount: ExactDecimal.of(moneyToOre(voucher.amount), 2) } }),
 });
 
-/** The registry of the compatible tests' app: the test registry and the test-only read. */
-export const COMPATIBLE_TEST_REGISTRY: readonly Operation[] = [...TEST_REGISTRY, testReadNumbered];
+/** An account as the test-only list of the compatible tests gives it. */
+export const TestYearAccount = z.strictObject({
+  number: z.int().meta({ description: "The account's number." }),
+  description: z.string().meta({ description: "The account's name." }),
+  active: z.boolean().meta({ description: "Whether the account is active." }),
+  yearNumber: z.int().meta({ description: "The number of the account's fiscal year in its company." }),
+});
+
+/**
+ * A list of the company's accounts, only for the tests: by the year's number
+ * and the account's, or by the field that sortBy names, the other way for
+ * descending; only active or inactive ones by filter; only those changed at
+ * or after modifiedSince, to the whole second; only those of one year.
+ */
+export const testListYearAccounts = defineListOperation({
+  id: "testListYearAccounts",
+  method: "get",
+  path: "/v1/test-year-accounts",
+  tags: ["test"],
+  summary: "List the accounts of the years",
+  description: "Lists the company's accounts, by year and number. Only the tests serve it.",
+  query: z.strictObject({
+    filter: z.enum(["active", "inactive"]).optional().meta({ description: "Only active or inactive accounts." }),
+    sortBy: z.enum(["number", "description"]).optional().meta({ description: "The field the list is sorted by." }),
+    sortOrder: z.enum(["ascending", "descending"]).optional().meta({ description: "The order." }),
+    modifiedSince: z.iso.datetime().optional().meta({ description: "Only accounts changed at or after this instant, to the whole second." }),
+    yearId: z.uuid().optional().meta({ description: "Only the accounts of this fiscal year." }),
+  }),
+  item: TestYearAccount,
+  permission: "test:read",
+  scope: "bookkeeping",
+  tool: "Lists the accounts of the company you work in. Only the tests serve it.",
+});
+
+/** The ORDER BY of each sort field, ascending. */
+const ACCOUNT_ORDER = { number: "y.year_number, a.number", description: "a.description, y.year_number, a.number" } as const;
+
+/**
+ * Reads a page of accounts, by its offset, or the first page for a cursor's
+ * call, with no company condition of its own: row level security keeps it
+ * to the transaction's company (decision 9).
+ */
+export const testListYearAccountsHandler = handleList(
+  testListYearAccounts,
+  async ({ tx, page }, { query }) => {
+    const direction = query.sortOrder === "descending" ? "DESC" : "ASC";
+    const order = ACCOUNT_ORDER[query.sortBy ?? "number"]
+      .split(", ")
+      .map((column) => `${column} ${direction}`)
+      .join(", ");
+    const where = `($1::text IS NULL OR a.active = ($1::text = 'active'))
+      AND ($2::timestamptz IS NULL OR pg_catalog.date_trunc('second', a.modified_at) >= $2::timestamptz)
+      AND ($3::uuid IS NULL OR a.fiscal_year_id = $3::uuid)`;
+    const values = [query.filter ?? null, query.modifiedSince ?? null, query.yearId ?? null];
+    const found = await tx.query<{ number: number; description: string; active: boolean; yearNumber: number }>(
+      `SELECT a.number, a.description, a.active, y.year_number AS "yearNumber"
+       FROM ledger.accounts AS a JOIN ledger.fiscal_years AS y ON y.id = a.fiscal_year_id
+       WHERE ${where} ORDER BY ${order} OFFSET $4::bigint LIMIT $5`,
+      [...values, page.offset ?? 0n, page.limit],
+    );
+    const counted = await tx.query<{ total: string }>(`SELECT count(*)::text AS total FROM ledger.accounts AS a WHERE ${where}`, values);
+    return ok({ items: found.rows, total: Number(counted.rows[0]?.total ?? "0") });
+  },
+  { offset: true },
+);
+
+/** The test-only list's route: GET /3/testaccounts, a page past the last giving page 1 again. */
+export const TEST_LIST_ROUTE: CompatibleRoute = compatibleRoute({
+  method: "GET",
+  path: "/3/testaccounts",
+  operation: testListYearAccounts,
+  paging: "first-page",
+  query: {
+    names: ["limit", "page", "offset", "filter", "sortby", "sortorder", "lastmodified"],
+    others: "refuse",
+    filters: ["active", "inactive"],
+    sortFields: ["number", "description"],
+  },
+  input: ({ query }) => ({
+    query: {
+      limit: query.limit,
+      ...(query.filter === undefined ? {} : { filter: query.filter }),
+      ...(query.sortBy === undefined ? {} : { sortBy: query.sortBy }),
+      ...(query.sortOrder === undefined ? {} : { sortOrder: query.sortOrder }),
+      ...(query.modifiedSince === undefined ? {} : { modifiedSince: query.modifiedSince.toISOString() }),
+    },
+    body: undefined,
+  }),
+  output: (page, { meta }) => ({
+    MetaInformation: meta,
+    TestAccounts: page.items.map((account) => ({ Number: account.number, Description: account.description, Active: account.active, Year: account.yearNumber })),
+  }),
+});
+
+/** The same list on a route that refuses a page past the last with 2001889. */
+export const TEST_LIST_REFUSING_ROUTE: CompatibleRoute = { ...TEST_LIST_ROUTE, path: "/3/testpagedaccounts", paging: "refuse" };
+
+/** The registry of the compatible tests' app: the test registry and the test-only operations. */
+export const COMPATIBLE_TEST_REGISTRY: readonly Operation[] = [...TEST_REGISTRY, testReadNumbered, testListYearAccounts];
+
+/** The handlers of the compatible tests' app: the test handlers and the test-only ones. */
+export function compatibleTestHandlers(log: NumberedLog = { asked: [] }): Handler[] {
+  return [...testHandlers(), testReadNumberedHandler(log), testListYearAccountsHandler];
+}
+
+/** The routes of the compatible tests' app: the shipped ones and the test-only ones. */
+export const COMPATIBLE_TEST_ROUTES: readonly CompatibleRoute[] = [...COMPATIBLE_ROUTES, TEST_NUMBERED_ROUTE, TEST_LIST_ROUTE, TEST_LIST_REFUSING_ROUTE];
 
 /**
  * The test app with the shipped routes and the test-only one, on the fake
@@ -112,8 +221,8 @@ export function compatibleTestApp(options: Pick<AppOptions, "resolve"> & Partial
   return buildTestApp({
     database: fakeDatabase(),
     registry: COMPATIBLE_TEST_REGISTRY,
-    handlers: [...testHandlers(), testReadNumberedHandler(log)],
-    compatibleRoutes: [...COMPATIBLE_ROUTES, TEST_NUMBERED_ROUTE],
+    handlers: compatibleTestHandlers(log),
+    compatibleRoutes: COMPATIBLE_TEST_ROUTES,
     ...options,
   });
 }

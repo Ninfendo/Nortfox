@@ -14,6 +14,7 @@ import type { Operation } from "@nortfox/contract";
 import type { OperationCall, OutputOf } from "../../api/operation.ts";
 import type { CatalogueEntry } from "./errors/catalogue.ts";
 import type { QueryRules } from "./query/names.ts";
+import type { MetaInformation, PagingVariant } from "./query/paging.ts";
 import type { QueryValues } from "./query/read.ts";
 
 /** The methods of the established API. */
@@ -23,6 +24,14 @@ export type CompatibleMethod = "GET" | "POST" | "PUT" | "DELETE";
 export interface RouteRequest {
   readonly ids: Readonly<Record<string, number>>;
   readonly query: QueryValues;
+}
+
+/** What a route's output mapper gets besides the output: a list's MetaInformation, and the install's origin, for an item's @url. */
+export interface AnswerFacts {
+  /** A list's MetaInformation; undefined for a route that is no list. */
+  readonly meta: MetaInformation | undefined;
+  /** The install's public origin, such as https://nortfox.example, with no trailing slash. */
+  readonly origin: string;
 }
 
 export interface CompatibleRoute<Op extends Operation = Operation> {
@@ -37,10 +46,12 @@ export interface CompatibleRoute<Op extends Operation = Operation> {
   readonly refusals?: Readonly<Record<string, CatalogueEntry>>;
   /** The shared names whose values the route checks, and what it does with any other name (plan 2.9). */
   readonly query: QueryRules;
+  /** A route to a list pages it by an offset, and answers a page past the last with page 1 again, or refuses it with 2001889 (plan 2.6). */
+  readonly paging?: PagingVariant;
   /** The operation's input, from the request. */
   readonly input: (request: RouteRequest) => OperationCall["input"];
   /** The established answer, from the operation's output. */
-  readonly output: (output: OutputOf<Op>) => unknown;
+  readonly output: (output: OutputOf<Op>, answer: AnswerFacts) => unknown;
 }
 
 /** A route of an operation, with its mappers typed by the operation, as the table holds it. */

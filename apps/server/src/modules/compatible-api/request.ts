@@ -25,9 +25,10 @@
 //    every check of the request, since it stands for the endpoint's own
 //    answer.
 // 8. The runner, with the route's input, no idempotency key ("none": a
-//    compatible write runs on every call), and the channel compatible. Its
-//    refusal is mapped; its output goes through the route's mapper and the
-//    writer (wire/json.ts).
+//    compatible write runs on every call), and the channel compatible; a
+//    list by the offset of its page, with its MetaInformation
+//    (query/paging.ts). Its refusal is mapped; its output goes through the
+//    route's mapper and the writer (wire/json.ts).
 //
 // The surface answers each path under /3 itself and
 // catches its own errors, since the app's 404 and 500 are /v1's problem
@@ -35,12 +36,13 @@
 // 1000003.
 
 import type { Context } from "hono";
-import { authorize, runOperation, type Handler } from "../../api/operation.ts";
+import { authorize, runOperation, type Handler, type Outcome } from "../../api/operation.ts";
 import type { V1Deps, V1Env } from "../../api/v1.ts";
 import { carriesBearer } from "../../auth/origin.ts";
 import { CATALOGUE, UNAUTHORIZED, compatibleError, type CatalogueEntry } from "./errors/catalogue.ts";
 import { refusalAnswer, serverFault } from "./errors/map.ts";
 import type { CompatibleRoute } from "./route.ts";
+import { runPage, type MetaInformation } from "./query/paging.ts";
 import { readQuery } from "./query/read.ts";
 import { formatProblem } from "./wire/format.ts";
 import { wireResponse, type CompatibleAnswer } from "./wire/json.ts";
@@ -135,14 +137,28 @@ async function answer(request: Request, table: readonly ServedRoute[], deps: V1D
   if (found.ids === undefined) {
     return compatibleError(unknownId);
   }
+  const { ids } = found;
   const batch = deps.afterAnswer.batch();
-  try {
-    const outcome = await runOperation(
+  const run = (offset?: bigint): Promise<Outcome> =>
+    runOperation(
       handler,
-      { context: { ...principal, channel: "compatible" }, input: route.input({ ids: found.ids, query: query.value }), idempotency: "none", later: batch.later },
+      {
+        context: { ...principal, channel: "compatible" },
+        input: route.input({ ids, query: query.value }),
+        idempotency: "none",
+        later: batch.later,
+        ...(offset === undefined ? {} : { offset }),
+      },
       deps,
     );
-    return outcome.ok ? { status: outcome.status, body: route.output(outcome.output) } : refusalAnswer(outcome.refusal, route, deps.report);
+  const answerOf = (outcome: Outcome, meta: MetaInformation | undefined): CompatibleAnswer =>
+    outcome.ok ? { status: outcome.status, body: route.output(outcome.output, { meta, origin: deps.services.publicOrigin }) } : refusalAnswer(outcome.refusal, route, deps.report);
+  try {
+    if (route.paging === undefined) {
+      return answerOf(await run(), undefined);
+    }
+    const listed = await runPage(query.value, route.paging, run);
+    return listed.ok ? answerOf(listed.value.outcome, listed.value.meta) : listed.answer;
   } finally {
     batch.release();
   }
