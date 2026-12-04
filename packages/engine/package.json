@@ -11,6 +11,10 @@
       "@nortfox/source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./font-files": {
+      "@nortfox/source": "./src/appearance/font-files.ts",
+      "default": "./src/appearance/font-files.ts"
     }
   },
   "scripts": {

@@ -4,8 +4,12 @@
 // CSS reaches its files, and the browser takes them (plan 2.14).
 
 import { describe, expect, it } from "vitest";
+import { allowLookLinks } from "../../test/added-elements.ts";
 import { applyLook } from "../theme/apply.ts";
 import { FONTS, type FontId } from "./fonts.ts";
+
+// Each font loads through a look, so the setup lets theme/apply.ts's own links through.
+allowLookLinks();
 
 /** Letters of the latin and the latin-ext subsets, and digits. */
 const SAMPLE = "Åäö Ąę 1234,50";

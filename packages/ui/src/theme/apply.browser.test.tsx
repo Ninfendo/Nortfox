@@ -1,18 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// The theme runtime puts a look on :root with no reload. The token values
-// here are made up; the default look's values come from packages/engine
-// (slice 2d's part 2), and the test that they give the default look is part
-// 5's, which passes them in.
+// The theme runtime puts a look on :root with no reload. Most token values
+// here are made up; the default look's come from packages/engine, which
+// resolves the default appearance values.
 
+import { DEFAULT_APPEARANCE, resolveAppearance, type ModeName, type ResolvedAppearance } from "@nortfox/engine";
 import { sv, translator } from "@nortfox/i18n";
 import { afterEach, describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import { allowLookLinks } from "../../test/added-elements.ts";
 import { Button } from "../components/button.tsx";
 import { FONTS, fontStack, type FontId } from "../fonts/fonts.ts";
 import { applyLook, STYLE_FILES, type Look } from "./apply.ts";
 import "./theme.css";
+
+// These tests put looks on the page, so the setup lets theme/apply.ts's own links through.
+allowLookLinks();
 
 // The button's label comes from the catalogue, as a screen's does.
 const { t } = translator("sv", sv);
@@ -37,6 +41,14 @@ const fontLinks = (): [string | null, string | null][] =>
   [...document.head.querySelectorAll<HTMLLinkElement>("link[data-nortfox-font]")]
     .map((link): [string | null, string | null] => [link.getAttribute("data-nortfox-font"), link.getAttribute("href")])
     .sort();
+/** The link in the page's head that holds a font's CSS. */
+function fontLink(font: FontId): HTMLLinkElement {
+  const link = document.head.querySelector<HTMLLinkElement>(`link[data-nortfox-font="${font}"]`);
+  if (link === null) {
+    throw new Error(`No link holds the CSS of ${font}.`);
+  }
+  return link;
+}
 const computed = (name: string): string => getComputedStyle(root).getPropertyValue(name).trim();
 /** The style classes on :root. */
 const styleClasses = (): string[] => [...root.classList].filter((name) => name.startsWith("style-"));
@@ -267,11 +279,15 @@ describe("applyLook's fonts", () => {
   it("keeps the last look's fonts when an earlier look's fonts load after them", async () => {
     await applyLook(look());
     const first = applyLook(look({ fonts: { ...INTER, body: "oxanium" } }));
+    // The second look takes Oxanium's link away, so the test keeps it to send the late load to.
+    const oxanium = fontLink("oxanium");
     const second = applyLook(look({ fonts: { ...INTER, body: "geist" } }));
-    document.head.querySelector('link[data-nortfox-font="geist"]')?.dispatchEvent(new Event("load"));
+    fontLink("geist").dispatchEvent(new Event("load"));
     await second;
-    document.head.querySelector('link[data-nortfox-font="oxanium"]')?.dispatchEvent(new Event("load"));
+    expect(oxanium.isConnected).toBe(false);
+    oxanium.dispatchEvent(new Event("load"));
     expect(await settles(first)).toBe("settled");
+    expect(document.head.querySelector('link[data-nortfox-font="oxanium"]')).toBeNull();
     expect(fontLinks()).toEqual([
       ["geist", FONTS.geist.css],
       ["inter", FONTS.inter.css],
@@ -283,6 +299,37 @@ describe("applyLook's fonts", () => {
     const failing = applyLook(look({ fonts: { ...INTER, body: "geist" } }));
     document.head.querySelector('link[data-nortfox-font="geist"]')?.dispatchEvent(new Event("error"));
     await expect(failing).rejects.toThrow(`The file did not load: ${FONTS.geist.css}.`);
+    expect(fontLinks()).toEqual([["inter", FONTS.inter.css]]);
+  });
+});
+
+describe("the default look", () => {
+  /** The look that resolved values give in a mode: that mode's tokens, each with -- before its name, and the fonts. */
+  const lookOf = (resolved: ResolvedAppearance, mode: ModeName): Look => ({
+    style: resolved.values.style,
+    mode,
+    tokens: Object.entries(resolved[mode].tokens).map(([name, value]) => ({ name: `--${name}`, value })),
+    fonts: resolved.fonts,
+  });
+
+  it("the default values give the default look", async () => {
+    const resolved = resolveAppearance(DEFAULT_APPEARANCE);
+    expect(resolved.modes).toEqual(["light"]);
+    const defaultLook = lookOf(resolved, "light");
+    expect(defaultLook.tokens.length).toBeGreaterThan(0);
+    await applyLook(defaultLook);
+
+    expect(styleClasses()).toEqual(["style-nova"]);
+    expect(styleLinks().map((link) => link.getAttribute("href"))).toEqual([STYLE_FILES.nova]);
+    expect(root.classList.contains("dark")).toBe(false);
+    for (const { name, value } of defaultLook.tokens) {
+      expect(root.style.getPropertyValue(name), name).toBe(value);
+    }
+    const fontTokens = ["--font-sans", "--font-heading", "--font-num"];
+    for (const name of fontTokens) {
+      expect(root.style.getPropertyValue(name), name).toBe(fontStack("inter"));
+    }
+    expect(root.style.length).toBe(defaultLook.tokens.length + fontTokens.length);
     expect(fontLinks()).toEqual([["inter", FONTS.inter.css]]);
   });
 });
