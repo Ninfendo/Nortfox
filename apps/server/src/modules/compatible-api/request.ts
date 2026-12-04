@@ -17,26 +17,41 @@
 // 3. The scope and the permission: the runner's authorize, mapped
 //    (errors/map.ts).
 // 4. The Accept and the Content-Type (wire/format.ts).
-// 5. A path id past PostgreSQL's integer gets the route's answer for an id
-//    that names nothing, and never reaches the operation (plan D52).
-// 6. The runner, with the route's input, no idempotency key ("none": a
-//    compatible write runs on every call), and the channel compatible. Its
-//    refusal is mapped; its output goes through the route's mapper and the
-//    writer (wire/json.ts).
+// 5. The query's names: one that the route neither reads nor ignores gets
+//    2000588 (query/names.ts).
+// 6. The query's values, in their order (query/read.ts).
+// 7. The fiscal year that the query names: it must be one of the company's,
+//    which a short read transaction of its own checks (query/year.ts).
+// 8. The body, for a route that reads one: its JSON, its wrapper, its
+//    fields' names and their values (body/read.ts).
+// 9. A path id past PostgreSQL's integer gets the route's answer for an id
+//    that names nothing, and never reaches the operation (plan D52): after
+//    every check of the request, since it stands for the endpoint's own
+//    answer.
+// 10. The runner, with the route's input, no idempotency key ("none": a
+//     compatible write runs on every call), and the channel compatible; a
+//     list by the offset of its page, with its MetaInformation
+//     (query/paging.ts). Its refusal is mapped; its output goes through the
+//     route's mapper and the writer (wire/json.ts).
 //
-// Part 2 of slice 2e adds the query's names and values, the year and the
-// body after step 4. The surface answers each path under /3 itself and
-// catches its own errors, since the app's 404 and 500 are /v1's problem
-// details: an error is reported with a new error id and answered 500 with
-// 1000003.
+// The surface answers each path under /3 itself and catches its own
+// errors, since the app's 404 and 500 are /v1's problem details: an error
+// is reported with a new error id and answered 500 with 1000003.
 
 import type { Context } from "hono";
-import { authorize, runOperation, type Handler } from "../../api/operation.ts";
+import { actorOf, type Principal } from "../../api/context.ts";
+import { authorize, runOperation, type Handler, type Outcome } from "../../api/operation.ts";
 import type { V1Deps, V1Env } from "../../api/v1.ts";
 import { carriesBearer } from "../../auth/origin.ts";
+import { commit } from "../../db/database.ts";
+import { readBody } from "./body/read.ts";
 import { CATALOGUE, UNAUTHORIZED, compatibleError, type CatalogueEntry } from "./errors/catalogue.ts";
 import { refusalAnswer, serverFault } from "./errors/map.ts";
+import { runPage, type MetaInformation } from "./query/paging.ts";
+import { readQuery } from "./query/read.ts";
+import { findYear, type FiscalYearFound, type YearAsked } from "./query/year.ts";
 import type { CompatibleRoute } from "./route.ts";
+import { passes, type Step } from "./step.ts";
 import { formatProblem } from "./wire/format.ts";
 import { wireResponse, type CompatibleAnswer } from "./wire/json.ts";
 
@@ -97,12 +112,29 @@ function match(table: readonly ServedRoute[], method: string, path: string): Mat
   return { kind: "route", served, ids: inRange ? ids : undefined };
 }
 
+/**
+ * The company's fiscal year that the query names, in a short read
+ * transaction of its own in the request's company (plan D13), or undefined
+ * when it names none. A route that reads a year calls an operation in the
+ * credential's company, so a principal with no company is a fault.
+ */
+async function yearOf(asked: YearAsked | undefined, principal: Principal, deps: V1Deps): Promise<Step<FiscalYearFound | undefined>> {
+  if (asked === undefined) {
+    return passes(undefined);
+  }
+  const { company } = principal;
+  if (company === undefined) {
+    throw new Error("A compatible request that names a fiscal year has a principal with no company.");
+  }
+  return deps.database.read({ company, ...actorOf(principal), channel: "compatible" }, async (tx) => commit(await findYear(tx, asked)));
+}
+
 /** The answer to a request, by the steps above. It throws on an error that the server did not expect. */
 async function answer(request: Request, table: readonly ServedRoute[], deps: V1Deps): Promise<CompatibleAnswer> {
-  const { pathname } = new URL(request.url);
-  const found = match(table, request.method, pathname);
+  const url = new URL(request.url);
+  const found = match(table, request.method, url.pathname);
   if (found.kind === "none") {
-    return compatibleError(CATALOGUE.noSuchRoute, { method: request.method, path: pathname.slice(1) });
+    return compatibleError(CATALOGUE.noSuchRoute, { method: request.method, path: url.pathname.slice(1) });
   }
   if (found.kind === "not-integer") {
     return compatibleError(CATALOGUE.idNotInteger);
@@ -123,17 +155,43 @@ async function answer(request: Request, table: readonly ServedRoute[], deps: V1D
   if (format !== undefined) {
     return compatibleError(format);
   }
+  const query = readQuery(url, route.query);
+  if (!query.ok) {
+    return query.answer;
+  }
+  const year = await yearOf(query.value.year, principal, deps);
+  if (!year.ok) {
+    return year.answer;
+  }
+  const body = route.body === undefined ? passes(undefined) : await readBody(request, route.body);
+  if (!body.ok) {
+    return body.answer;
+  }
   if (found.ids === undefined) {
     return compatibleError(unknownId);
   }
+  const { ids } = found;
   const batch = deps.afterAnswer.batch();
-  try {
-    const outcome = await runOperation(
+  const run = (offset?: bigint): Promise<Outcome> =>
+    runOperation(
       handler,
-      { context: { ...principal, channel: "compatible" }, input: route.input({ ids: found.ids }), idempotency: "none", later: batch.later },
+      {
+        context: { ...principal, channel: "compatible" },
+        input: route.input({ ids, query: query.value, year: year.value, body: body.value }),
+        idempotency: "none",
+        later: batch.later,
+        ...(offset === undefined ? {} : { offset }),
+      },
       deps,
     );
-    return outcome.ok ? { status: outcome.status, body: route.output(outcome.output) } : refusalAnswer(outcome.refusal, route, deps.report);
+  const answerOf = (outcome: Outcome, meta: MetaInformation | undefined): CompatibleAnswer =>
+    outcome.ok ? { status: outcome.status, body: route.output(outcome.output, { meta, origin: deps.services.publicOrigin }) } : refusalAnswer(outcome.refusal, route, deps.report);
+  try {
+    if (route.paging === undefined) {
+      return answerOf(await run(), undefined);
+    }
+    const listed = await runPage(query.value, route.paging, run);
+    return listed.ok ? answerOf(listed.value.outcome, listed.value.meta) : listed.answer;
   } finally {
     batch.release();
   }

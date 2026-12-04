@@ -16,8 +16,8 @@ import { inTransaction, type TestDatabase } from "./database.ts";
 export const ACTOR_KINDS = ["user", "system", "integration"] as const;
 export type ActorKind = (typeof ACTOR_KINDS)[number];
 
-/** The channels a request comes through, which the behandlingshistorik records. */
-export const CHANNELS = ["rest", "mcp"] as const;
+/** The channels a request comes through, which the behandlingshistorik records: /v1, /mcp and the compatible API (slice 2e). */
+export const CHANNELS = ["rest", "mcp", "compatible"] as const;
 export type Channel = (typeof CHANNELS)[number];
 
 /** What an integration acts through, which the behandlingshistorik records. */

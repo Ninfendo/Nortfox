@@ -9,11 +9,12 @@
 // (api/route-guard.ts). createApp refuses a table with a row whose path is
 // not an established path, that comes twice, or whose operation is not in
 // the registry, names no scope, or has a path id with no answer for an id
-// that names nothing.
+// that names nothing; and one to a list that names no paging variant, or
+// whose handler takes no offset.
 
 import type { Hono } from "hono";
 import type { Handler } from "../../api/operation.ts";
-import { compatibleTableProblems } from "../../api/route-guard.ts";
+import { compatibleListProblems, compatibleTableProblems } from "../../api/route-guard.ts";
 import type { V1Deps, V1Env } from "../../api/v1.ts";
 import { CATALOGUE } from "./errors/catalogue.ts";
 import { serveCompatible, type Segment, type ServedRoute } from "./request.ts";
@@ -37,10 +38,13 @@ function orderOf(segments: readonly Segment[]): string {
 
 /** Mounts `routes` under /3, each with the handler of its operation. Throws on a table with a problem. */
 export function mountCompatible(app: Hono<V1Env>, routes: readonly CompatibleRoute[], handlers: readonly Handler[], deps: V1Deps): void {
-  const problems = compatibleTableProblems(
-    routes,
-    handlers.map((handler) => handler.operation),
-  );
+  const problems = [
+    ...compatibleTableProblems(
+      routes,
+      handlers.map((handler) => handler.operation),
+    ),
+    ...compatibleListProblems(routes, handlers),
+  ];
   if (problems.length > 0) {
     throw new Error(`The compatible routes have problems:\n${problems.map((problem) => `- ${problem}`).join("\n")}`);
   }
