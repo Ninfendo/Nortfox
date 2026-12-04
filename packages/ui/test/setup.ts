@@ -6,13 +6,17 @@
 // look.
 //
 // While each test runs, the page is watched: a <link>, <style> or <script>
-// that is added fails the test, since only theme/apply.ts makes one
-// (added-elements.ts).
+// that is added fails the test, since only theme/apply.ts makes one, and so
+// does a frame or a shadow root, which the watch does not see into
+// (added-elements.ts). The shadow roots are seen from here on, before the
+// test file loads.
 
 import { afterEach, beforeEach } from "vitest";
 import { applyLook } from "../src/theme/apply.ts";
 import "../src/theme/theme.css";
-import { checkAddedElements, watchAddedElements } from "./added-elements.ts";
+import { checkAddedElements, seeShadowRoots, watchAddedElements } from "./added-elements.ts";
+
+seeShadowRoots();
 
 await applyLook({
   fonts: { body: "inter", heading: "inter", numbers: "inter" },

@@ -4,10 +4,11 @@
 // build of a small page that loads two fonts' CSS, Inter from Fontsource and
 // Lora from packages/ui/fonts.
 
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "vite";
 import { afterEach, describe, expect, it } from "vitest";
 import { fontLicences, licenceOf } from "./font-licences.ts";
@@ -125,4 +126,47 @@ describe("the build", () => {
       rmSync(own, { recursive: true, force: true });
     }
   });
+});
+
+/** The repository's root, as a file URL that ends in "/". */
+const ROOT = pathToFileURL(fileURLToPath(new URL("../../..", import.meta.url))).href.replace(/\/?$/, "/");
+
+/**
+ * Loads a Vite config file in plain Node, with no condition of the
+ * workspace, and prints the names of its plugins. Its resolve hook throws
+ * when a module resolves to the build of a package of the workspace, so the
+ * config loads from the source alone, whether that build is there or not.
+ */
+const LOAD_CONFIG = `
+import { registerHooks } from "node:module";
+const [root, config] = process.argv.slice(2);
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    const resolved = nextResolve(specifier, context);
+    const [top, , folder] = resolved.url.startsWith(root) ? resolved.url.slice(root.length).split("/") : [];
+    if ((top === "apps" || top === "packages") && folder === "dist") {
+      throw new Error(specifier + " resolves to a build: " + resolved.url.slice(root.length));
+    }
+    return resolved;
+  },
+});
+const { loadConfigFromFile } = await import("vite");
+const loaded = await loadConfigFromFile({ command: "build", mode: "production" }, config, undefined, "silent");
+console.log(JSON.stringify(loaded?.config.plugins?.flat().map((plugin) => plugin.name)));
+`;
+
+describe("the plugin's export", () => {
+  it("loads from a Vite config file in plain Node, with no package of the workspace built", () => {
+    folder = mkdtempSync(join(tmpdir(), "nortfox-config-"));
+    // The config's own node_modules links @nortfox/ui and Vite, as the web app's does.
+    mkdirSync(join(folder, "node_modules", "@nortfox"), { recursive: true });
+    symlinkSync(UI, join(folder, "node_modules", "@nortfox", "ui"), "junction");
+    symlinkSync(`${UI}/node_modules/vite`, join(folder, "node_modules", "vite"), "junction");
+    writeFileSync(join(folder, "vite.config.ts"), 'import { fontLicences } from "@nortfox/ui/vite";\n\nexport default { plugins: [fontLicences()] };\n');
+    writeFileSync(join(folder, "load.mjs"), LOAD_CONFIG);
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== "NODE_OPTIONS"));
+    const result = spawnSync(process.execPath, [join(folder, "load.mjs"), ROOT, join(folder, "vite.config.ts")], { cwd: folder, encoding: "utf8", env });
+    expect(result.stderr).toBe("");
+    expect(result.stdout.trim()).toBe('["nortfox:font-licences"]');
+  }, 30_000);
 });

@@ -6,6 +6,14 @@
 // font-licences.ts) stops at a Fontsource file of such a font, and the check
 // of the build (scripts/guards/web-dist.ts) fails one. Both know these fonts
 // by this one function, so they know them by the same names.
+//
+// Both run in plain Node, the plugin when Vite loads a config file. So the
+// engine exports this file by itself, as @nortfox/engine/font-files, and
+// that entry points at this source with and without the @nortfox/source
+// condition: Node strips its types, and no build of the engine is needed.
+// The engine's main entry gives its build in dist/, which plain Node would
+// not find before `pnpm build`. This file imports nothing, so it loads
+// alone (packages/ui/scripts/font-licences.test.ts checks that).
 
 /** A font of packages/ui/fonts: its id, its folder's name, and the starts of a file's name that mark a file of it. */
 export interface OwnFont {

@@ -10,8 +10,15 @@
 // ownFonts, as scripts/guards/web-dist.ts does, which checks the result.
 // It runs in Node, at build time, so the Node run tests it, as it does
 // packages/client/scripts.
+//
+// A Vite config file loads it in plain Node, with no condition of the
+// workspace: "@nortfox/ui/vite" gives this source, and Node strips its
+// types. So it imports ownFonts from @nortfox/engine/font-files, which gives
+// the engine's source too, and never from @nortfox/engine, whose build in
+// dist/ is not there before `pnpm build`. The test "loads from a Vite config
+// file in plain Node" checks that it loads with no package built.
 
-import { ownFontOf, ownFonts } from "@nortfox/engine";
+import { ownFontOf, ownFonts } from "@nortfox/engine/font-files";
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { Plugin } from "vite";

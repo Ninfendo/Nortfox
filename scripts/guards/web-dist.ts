@@ -14,7 +14,7 @@
 //
 // Part 3b runs it in CI after the build.
 
-import { ownFontOf, ownFonts } from "@nortfox/engine";
+import { ownFontOf, ownFonts } from "@nortfox/engine/font-files";
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, posix, relative } from "node:path";
