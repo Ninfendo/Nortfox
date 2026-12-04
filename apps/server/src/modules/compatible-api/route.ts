@@ -16,14 +16,17 @@ import type { CatalogueEntry } from "./errors/catalogue.ts";
 import type { QueryRules } from "./query/names.ts";
 import type { MetaInformation, PagingVariant } from "./query/paging.ts";
 import type { QueryValues } from "./query/read.ts";
+import type { FiscalYearFound } from "./query/year.ts";
 
 /** The methods of the established API. */
 export type CompatibleMethod = "GET" | "POST" | "PUT" | "DELETE";
 
-/** What a route's input mapper gets of the request: each path id by its name, as a number within PostgreSQL's integer, and the query's values. */
+/** What a route's input mapper gets of the request: each path id by its name, as a number within PostgreSQL's integer, the query's values, and the fiscal year that the query names. */
 export interface RouteRequest {
   readonly ids: Readonly<Record<string, number>>;
   readonly query: QueryValues;
+  /** The company's fiscal year that financialyeardate or financialyear names; undefined when the query names none, and the operation decides. */
+  readonly year: FiscalYearFound | undefined;
 }
 
 /** What a route's output mapper gets besides the output: a list's MetaInformation, and the install's origin, for an item's @url. */

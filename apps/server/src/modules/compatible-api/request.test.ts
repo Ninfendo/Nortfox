@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The order of a compatible request's checks (issue #14, W5; plan D42, 2.3),
-// the part that part 1 of the slice builds: the route, the token, the scope
-// and the permission, then the Accept and the Content-Type. A request with
-// two problems gets only the first. Seen on the established API: the route
-// comes before the token and before the query's values, and the scope
-// before the query. Part 2 of the slice adds the query, the year and the
-// body to the order, with their tests.
+// on the fake database: the route, the token, the scope and the
+// permission, the Accept and the Content-Type, the query's names, then its
+// values. A request with two problems gets only the first. Seen on the
+// established API: the route comes before the token and before the query's
+// values, and the scope before the query. request.db.test.ts shows the
+// boundaries that need a real database: a value before the year, and the
+// year before the body.
 
+import { getMe } from "@nortfox/contract";
 import { beforeAll, describe, expect, it } from "vitest";
-import { bearer, testResolver, tokenPrincipalOf } from "../../../test/api.ts";
-import { compatibleTestApp } from "../../../test/compatible.ts";
+import { bearer, personOf, testResolver, tokenPrincipalOf } from "../../../test/api.ts";
+import { COMPATIBLE_TEST_ROUTES, compatibleTestApp } from "../../../test/compatible.ts";
 import type { ServerApp } from "../../app.ts";
+import { compatibleRoute } from "./route.ts";
 
 const COMPANY = "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f";
 
@@ -88,5 +91,25 @@ describe("the order of a compatible request's checks", () => {
   it("gives the scope's problem before an unknown name and before a bad value", async () => {
     expect(await outcome("/3/testthings/1?foo=bar", bearer("profile"))).toBe("400 2000663");
     expect(await outcome("/3/testthings/1?limit=abc", bearer("profile"))).toBe("400 2000663");
+  });
+});
+
+describe("a compatible request that names a fiscal year", () => {
+  it("is a fault of the server when its principal has no company, which no compatible token lacks", async () => {
+    const reports: unknown[] = [];
+    // A test-only route to an operation of a signed-in person, which works in the credential's company and checks no permission.
+    const route = compatibleRoute({
+      method: "GET",
+      path: "/3/testme",
+      operation: getMe,
+      query: { names: ["financialyear"], others: "refuse" },
+      input: () => ({ query: {}, body: undefined }),
+      output: (me) => me,
+    });
+    const app = compatibleTestApp({ resolve: testResolver({ nobody: personOf() }), compatibleRoutes: [...COMPATIBLE_TEST_ROUTES, route], report: (error) => reports.push(error) });
+    const answer = await app.hono.request("/3/testme?financialyear=1", { headers: bearer("nobody") });
+    expect(answer.status).toBe(500);
+    expect(await answer.text()).toBe('{"ErrorInformation":{"error":1,"message":"System exception","code":1000003}}');
+    expect(reports).toEqual([new Error("A compatible request that names a fiscal year has a principal with no company.")]);
   });
 });

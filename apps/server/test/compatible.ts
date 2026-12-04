@@ -23,6 +23,7 @@ import type { AppOptions, ServerApp } from "../src/app.ts";
 import type { CodedEntry } from "../src/modules/compatible-api/errors/catalogue.ts";
 import { compatibleRoute, type CompatibleRoute } from "../src/modules/compatible-api/route.ts";
 import { COMPATIBLE_ROUTES } from "../src/modules/compatible-api/routes.ts";
+import { itemUrl } from "../src/modules/compatible-api/query/year.ts";
 import { ExactDecimal } from "../src/modules/compatible-api/wire/decimal.ts";
 import { TEST_REGISTRY, buildTestApp, testBookVoucher, testHandlers } from "./api.ts";
 import { fakeDatabase } from "./shapes.ts";
@@ -177,14 +178,15 @@ export const TEST_LIST_ROUTE: CompatibleRoute = compatibleRoute({
   operation: testListYearAccounts,
   paging: "first-page",
   query: {
-    names: ["limit", "page", "offset", "filter", "sortby", "sortorder", "lastmodified"],
+    names: ["limit", "page", "offset", "filter", "sortby", "sortorder", "lastmodified", "financialyeardate", "financialyear"],
     others: "refuse",
     filters: ["active", "inactive"],
     sortFields: ["number", "description"],
   },
-  input: ({ query }) => ({
+  input: ({ query, year }) => ({
     query: {
       limit: query.limit,
+      ...(year === undefined ? {} : { yearId: year.id }),
       ...(query.filter === undefined ? {} : { filter: query.filter }),
       ...(query.sortBy === undefined ? {} : { sortBy: query.sortBy }),
       ...(query.sortOrder === undefined ? {} : { sortOrder: query.sortOrder }),
@@ -192,9 +194,15 @@ export const TEST_LIST_ROUTE: CompatibleRoute = compatibleRoute({
     },
     body: undefined,
   }),
-  output: (page, { meta }) => ({
+  output: (page, { meta, origin }) => ({
     MetaInformation: meta,
-    TestAccounts: page.items.map((account) => ({ Number: account.number, Description: account.description, Active: account.active, Year: account.yearNumber })),
+    TestAccounts: page.items.map((account) => ({
+      "@url": itemUrl(origin, `/3/testaccounts/${String(account.number)}`, account.yearNumber),
+      Number: account.number,
+      Description: account.description,
+      Active: account.active,
+      Year: account.yearNumber,
+    })),
   }),
 });
 

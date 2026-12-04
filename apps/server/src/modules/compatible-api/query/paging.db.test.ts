@@ -108,11 +108,11 @@ describe("paging a compatible list", () => {
 
   it("answers MetaInformation first, before the list, with its three values as integers", async () => {
     const { text } = await get("small", "/3/testaccounts?limit=2");
-    expect(text).toMatch(/^\{"MetaInformation":\{"@TotalResources":12,"@TotalPages":6,"@CurrentPage":1\},"TestAccounts":\[\{"Number":3001,/);
+    expect(text.startsWith('{"MetaInformation":{"@TotalResources":12,"@TotalPages":6,"@CurrentPage":1},"TestAccounts":[{"@url":')).toBe(true);
     const body = JSON.parse(text) as Page;
     expect(Object.keys(body)).toEqual(["MetaInformation", "TestAccounts"]);
     expect(Object.keys(body.MetaInformation)).toEqual(["@TotalResources", "@TotalPages", "@CurrentPage"]);
-    expect(body.TestAccounts[0]).toEqual({ Number: 3001, Description: "Konto 012", Active: true, Year: 1 });
+    expect(body.TestAccounts[0]).toEqual({ "@url": "https://nortfox.example/3/testaccounts/3001?financialyear=1", Number: 3001, Description: "Konto 012", Active: true, Year: 1 });
   });
 
   describe("with 120 rows (Q2)", () => {

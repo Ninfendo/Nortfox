@@ -3,7 +3,8 @@
 // Reads a compatible request's query (plan 2.8, 2.9; the steps 5 and 6 of
 // request.ts): first its names, then the values of the shared names that
 // the route reads, in this order: limit, page, offset, filter, sortby,
-// sortorder, lastmodified. The first problem is the answer. A name that the
+// sortorder, lastmodified, financialyeardate, financialyear (query/year.ts).
+// The first problem is the answer. A name that the
 // route ignores is not read, whatever its value.
 
 import { LIMIT } from "@nortfox/contract";
@@ -13,6 +14,7 @@ import { readLastModified } from "./last-modified.ts";
 import { queryOf, unknownName, type QueryRules, type SharedName } from "./names.ts";
 import { readLimit, readOffset, readPage } from "./paging.ts";
 import { readSortBy, readSortOrder, type SortOrder } from "./sorting.ts";
+import { readYearAsked, type YearAsked } from "./year.ts";
 
 /** The values of a request's query, as the route's mappers get them. */
 export interface QueryValues {
@@ -27,6 +29,8 @@ export interface QueryValues {
   readonly sortOrder: SortOrder | undefined;
   /** The instant of lastmodified. */
   readonly modifiedSince: Date | undefined;
+  /** The fiscal year that financialyeardate or financialyear names, whose existence a later step checks. */
+  readonly year: YearAsked | undefined;
 }
 
 /** The value of `name` that `read` reads, or undefined when the route does not read the name or the query does not hold it. */
@@ -70,6 +74,10 @@ export function readQuery(url: URL, rules: QueryRules): Step<QueryValues> {
   if (!modifiedSince.ok) {
     return modifiedSince;
   }
+  const year = readYearAsked(query, rules.names);
+  if (!year.ok) {
+    return year;
+  }
   return passes({
     limit: limit.value ?? LIMIT.default,
     page: page.value,
@@ -78,5 +86,6 @@ export function readQuery(url: URL, rules: QueryRules): Step<QueryValues> {
     sortBy: sortBy.value,
     sortOrder: sortOrder.value,
     modifiedSince: modifiedSince.value,
+    year: year.value,
   });
 }

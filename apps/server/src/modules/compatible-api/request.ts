@@ -20,11 +20,13 @@
 // 5. The query's names: one that the route neither reads nor ignores gets
 //    2000588 (query/names.ts).
 // 6. The query's values, in their order (query/read.ts).
-// 7. A path id past PostgreSQL's integer gets the route's answer for an id
+// 7. The fiscal year that the query names: it must be one of the company's,
+//    which a short read transaction of its own checks (query/year.ts).
+// 8. A path id past PostgreSQL's integer gets the route's answer for an id
 //    that names nothing, and never reaches the operation (plan D52): after
 //    every check of the request, since it stands for the endpoint's own
 //    answer.
-// 8. The runner, with the route's input, no idempotency key ("none": a
+// 9. The runner, with the route's input, no idempotency key ("none": a
 //    compatible write runs on every call), and the channel compatible; a
 //    list by the offset of its page, with its MetaInformation
 //    (query/paging.ts). Its refusal is mapped; its output goes through the
@@ -36,7 +38,9 @@
 // 1000003.
 
 import type { Context } from "hono";
+import { actorOf, type Principal } from "../../api/context.ts";
 import { authorize, runOperation, type Handler, type Outcome } from "../../api/operation.ts";
+import { commit } from "../../db/database.ts";
 import type { V1Deps, V1Env } from "../../api/v1.ts";
 import { carriesBearer } from "../../auth/origin.ts";
 import { CATALOGUE, UNAUTHORIZED, compatibleError, type CatalogueEntry } from "./errors/catalogue.ts";
@@ -44,6 +48,8 @@ import { refusalAnswer, serverFault } from "./errors/map.ts";
 import type { CompatibleRoute } from "./route.ts";
 import { runPage, type MetaInformation } from "./query/paging.ts";
 import { readQuery } from "./query/read.ts";
+import { findYear, type FiscalYearFound, type YearAsked } from "./query/year.ts";
+import { passes, type Step } from "./step.ts";
 import { formatProblem } from "./wire/format.ts";
 import { wireResponse, type CompatibleAnswer } from "./wire/json.ts";
 
@@ -104,6 +110,23 @@ function match(table: readonly ServedRoute[], method: string, path: string): Mat
   return { kind: "route", served, ids: inRange ? ids : undefined };
 }
 
+/**
+ * The company's fiscal year that the query names, in a short read
+ * transaction of its own in the request's company (plan D13), or undefined
+ * when it names none. A route that reads a year calls an operation in the
+ * credential's company, so a principal with no company is a fault.
+ */
+async function yearOf(asked: YearAsked | undefined, principal: Principal, deps: V1Deps): Promise<Step<FiscalYearFound | undefined>> {
+  if (asked === undefined) {
+    return passes(undefined);
+  }
+  const { company } = principal;
+  if (company === undefined) {
+    throw new Error("A compatible request that names a fiscal year has a principal with no company.");
+  }
+  return deps.database.read({ company, ...actorOf(principal), channel: "compatible" }, async (tx) => commit(await findYear(tx, asked)));
+}
+
 /** The answer to a request, by the steps above. It throws on an error that the server did not expect. */
 async function answer(request: Request, table: readonly ServedRoute[], deps: V1Deps): Promise<CompatibleAnswer> {
   const url = new URL(request.url);
@@ -134,6 +157,10 @@ async function answer(request: Request, table: readonly ServedRoute[], deps: V1D
   if (!query.ok) {
     return query.answer;
   }
+  const year = await yearOf(query.value.year, principal, deps);
+  if (!year.ok) {
+    return year.answer;
+  }
   if (found.ids === undefined) {
     return compatibleError(unknownId);
   }
@@ -144,7 +171,7 @@ async function answer(request: Request, table: readonly ServedRoute[], deps: V1D
       handler,
       {
         context: { ...principal, channel: "compatible" },
-        input: route.input({ ids, query: query.value }),
+        input: route.input({ ids, query: query.value, year: year.value }),
         idempotency: "none",
         later: batch.later,
         ...(offset === undefined ? {} : { offset }),
