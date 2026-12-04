@@ -99,9 +99,11 @@ describe("the body's checks through a test-only write", () => {
       '400 {"ErrorInformation":{"error":1,"message":"F\\u00e4ltet Number \\u00e4r endast l\\u00e4sbart.","code":2000321}}',
     );
     expect(await post('{"TestThing":')).toBe('400 {"ErrorInformation":{"error":1,"message":"Error deserializing JSON: JSON_ERROR_SYNTAX","code":2002115}}');
-    // A body nested 100,000 deep: the plain parse takes it, so the wrapper's check refuses one with no wrapper; the reader that keeps each number's text recurses, and cannot read one that passes.
+    // A body nested 100,000 deep: the plain parse takes it, so the wrapper's and the names' checks refuse one with no wrapper, an unknown field or a read-only one; the reader that keeps each number's text recurses, and cannot read one that passes them.
     const deep = `${"[".repeat(100_000)}${"]".repeat(100_000)}`;
     expect(await post(deep)).toBe('400 {"ErrorInformation":{"error":1,"message":"Ingen eller felaktig typ av data.","code":2001392}}');
+    expect(await post(`{"TestThing":{"Colour":${deep}}}`)).toBe('400 {"ErrorInformation":{"error":1,"message":"Felaktigt f\\u00e4ltnamn (Colour)","code":2001399}}');
+    expect(await post(`{"TestThing":{"Number":${deep}}}`)).toBe('400 {"ErrorInformation":{"error":1,"message":"F\\u00e4ltet Number \\u00e4r endast l\\u00e4sbart.","code":2000321}}');
     expect(await post(`{"TestThing":{"Name":${deep}}}`)).toBe('400 {"ErrorInformation":{"error":1,"message":"Error deserializing JSON: JSON_ERROR_SYNTAX","code":2002115}}');
   });
 

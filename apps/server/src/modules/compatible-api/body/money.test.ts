@@ -80,6 +80,11 @@ describe("the money reader", () => {
     expect((await post('"Amount":"125.00"')).input).toEqual({ amount: "125" });
   });
 
+  it("reads an exponent of 6 digits, 1.5e000001 as 15", async () => {
+    expect((await post('"Amount":1.5e000001')).input).toEqual({ amount: "15" });
+    expect((await post('"Amount":"1E+000002"')).input).toEqual({ amount: "100" });
+  });
+
   it.each([
     ["a text", '"abc"'],
     ["a space before the digit", '" 5"'],
@@ -97,6 +102,8 @@ describe("the money reader", () => {
     ["35 negative significant digits, 19 before the point and 16 after", "-1234567890123456789.0123456789012345"],
     ["35 negative significant digits, 19 before the point and 16 after, as a string", '"-1234567890123456789.0123456789012345"'],
     ["a digit 35 places after the point", `0.${"0".repeat(34)}1`],
+    ["an exponent of 7 digits, 15 in all", "1.5e0000001"],
+    ["an exponent of 7 digits with its sign, 100 in all, as a string", '"1E+0000002"'],
     ["100,000 digits", "9".repeat(100_000)],
   ])("refuses %s with 2000996, naming the field, and writes nothing", async (_case, value) => {
     expect(await post(`"Amount":${value}`)).toEqual({ answer: notAFloat("Amount"), input: undefined });

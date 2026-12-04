@@ -6,7 +6,9 @@
 // then, once they pass, with each number kept as its own text, never a
 // float. Bytes that are not UTF-8, and text that is not JSON, get 2002115.
 // A body that ends early is the client's failure: 2002115 too, never a
-// fault of the server. A key __proto__ is a plain key. A body of no bytes,
+// fault of the server. A body past the limit gets 2002115: by its
+// Content-Length before a byte is read, or by its bytes once they pass the
+// limit, whatever ends it. A key __proto__ is a plain key. A body of no bytes,
 // or of whitespace alone, is empty, which the wrapper's check refuses.
 
 import { describe, expect, it } from "vitest";
@@ -58,6 +60,44 @@ function sending(text: string): { readonly stream: ReadableStream<Uint8Array>; p
 async function exact(request: Request): Promise<Step<unknown>> {
   const read = await readJsonBody(request);
   return read.ok ? exactValue(read.value) : read;
+}
+
+/** A chunk of 64 KiB of JSON's whitespace. */
+const CHUNK = new Uint8Array(64 * 1024).fill(0x20);
+
+/** How many chunks make /v1's limit. */
+const CHUNKS_TO_LIMIT = BODY_LIMIT / CHUNK.length;
+
+/** A body of JSON, a string field, of exactly `size` bytes. */
+function json(size: number): string {
+  const text = `{"a":"${"x".repeat(size - 8)}"}`;
+  expect(new TextEncoder().encode(text).length).toBe(size);
+  return text;
+}
+
+/** A step in a few words, so that a failing check never prints a body of 1 MiB. */
+function outcome(step: { readonly ok: boolean; readonly answer?: unknown }): string {
+  return step.ok ? "read" : JSON.stringify(step.answer);
+}
+
+/** A body stream that sends `count` chunks and then closes, and counts how often it is asked for more. */
+function closing(count: number): { readonly stream: ReadableStream<Uint8Array>; pulls(): number; cancelled(): boolean } {
+  let pulls = 0;
+  let cancelled = false;
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      pulls += 1;
+      if (pulls > count) {
+        controller.close();
+      } else {
+        controller.enqueue(CHUNK);
+      }
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  return { stream, pulls: () => pulls, cancelled: () => cancelled };
 }
 
 describe("readJsonBody", () => {
@@ -126,7 +166,7 @@ describe("readJsonBody", () => {
     expect(await readJsonBody(post(" \t\r\n "))).toEqual({ ok: true, value: { text: " \t\r\n ", plain: undefined } });
   });
 
-  it("refuses a body past /v1's limit with 2002115, by its Content-Length before a byte is read, and by its bytes", async () => {
+  it("refuses a body whose Content-Length is past /v1's limit with 2002115, before a byte is read, and reads one at the limit", async () => {
     // A stream that would give a good body: only its Content-Length refuses it, and it is never read.
     const short = sending('{"a":1}');
     const refused = post(short.stream, { "content-length": String(BODY_LIMIT + 1) });
@@ -139,11 +179,35 @@ describe("readJsonBody", () => {
     expect(await readJsonBody(sent)).toEqual({ ok: true, value: { text: '{"a":1}', plain: { a: 1 } } });
     expect(sent.bodyUsed).toBe(true);
     expect(control.pulls()).toBe(2);
-    const chunk = new Uint8Array(64 * 1024).fill(0x20);
-    const chunks = Array.from({ length: BODY_LIMIT / chunk.length + 1 }, () => chunk);
+    // A Content-Length of the limit itself is read.
+    const atLimit = post(json(BODY_LIMIT), { "content-length": String(BODY_LIMIT) });
+    expect(atLimit.headers.get("content-length")).toBe(String(BODY_LIMIT));
+    expect(outcome(await readJsonBody(atLimit))).toBe("read");
+  });
+
+  it("refuses a body with no Content-Length with 2002115 once its bytes pass /v1's limit, and stops reading it", async () => {
+    // Good JSON one byte past the limit: only its size refuses it.
+    const past = post(json(BODY_LIMIT + 1));
+    expect(past.headers.get("content-length")).toBeNull();
+    expect(outcome(await readJsonBody(past))).toBe(outcome(NOT_JSON));
+    expect(outcome(await readJsonBody(post(json(BODY_LIMIT))))).toBe("read");
+    // A stream of 2 MiB of JSON's whitespace that closes as it should: it is read up to the limit and cancelled.
+    const chunked = closing(2 * CHUNKS_TO_LIMIT);
+    expect(outcome(await readJsonBody(post(chunked.stream)))).toBe(outcome(NOT_JSON));
+    expect(chunked.cancelled()).toBe(true);
+    // It is asked for the chunk that passes the limit, and at most one more, never for the rest.
+    expect(chunked.pulls()).toBeLessThanOrEqual(CHUNKS_TO_LIMIT + 2);
+    // The same stream of the limit's size is read whole, as an empty body.
+    const whole = closing(CHUNKS_TO_LIMIT);
+    const read = await readJsonBody(post(whole.stream));
+    expect(outcome(read)).toBe("read");
+    expect(read.ok && read.value.text.length).toBe(BODY_LIMIT);
+    expect(read.ok && read.value.plain).toBeUndefined();
+    expect(whole.cancelled()).toBe(false);
+  });
+
+  it("gives a body past /v1's limit that then ends early 2002115", async () => {
+    const chunks = Array.from({ length: CHUNKS_TO_LIMIT + 1 }, () => CHUNK);
     expect(await readJsonBody(post(endingEarly(chunks)))).toEqual(NOT_JSON);
-    const atLimit = `{"a":"${"x".repeat(BODY_LIMIT - 8)}"}`;
-    expect(new TextEncoder().encode(atLimit).length).toBe(BODY_LIMIT);
-    expect((await readJsonBody(post(atLimit))).ok).toBe(true);
   });
 });
