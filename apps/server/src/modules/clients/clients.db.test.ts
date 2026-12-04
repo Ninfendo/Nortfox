@@ -160,14 +160,17 @@ describe("the clients of the compatible API", () => {
   });
 
   it("draws the ids and the secrets from every letter and digit", async () => {
+    // A company of its own, so the other tests' lists stay short.
+    const fresh = await apiCompany(server, { app, owner }, "Testbolaget Delta AB");
     const seen = new Set<string>();
-    for (let count = 0; count < 12; count += 1) {
-      const made = await makeClient(server, alfa.session);
+    for (let count = 0; count < 40; count += 1) {
+      const made = await makeClient(server, fresh.session);
       for (const character of `${made.clientId.slice(4)}${made.clientSecret.slice(4)}`) {
         seen.add(character);
       }
     }
-    // 12 clients draw 432 characters: the chance that one of the 62 never comes up is below 1 in 10^7.
+    // 40 clients draw 40 x (8 + 28) = 1,440 characters. The chance that one of the 62 never comes up is
+    // at most 62 x (61/62)^1440, about 4 in 10^9. With 12 clients, 432 characters, it was about 1 in 18.
     expect([...seen].sort().join("")).toBe(Array.from("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789").sort().join(""));
   });
 
@@ -202,8 +205,26 @@ describe("the clients of the compatible API", () => {
     const changed = await jsonOf(
       await writeAs(server, alfa.session, "PATCH", `/v1/clients/${made.clientId}`, { name: "Kassa och lager", scopes: ["warehouse", "bookkeeping", "warehouse"], pkceRequired: true }),
     );
-    const after = { ...withoutSecret(made), name: "Kassa och lager", scopes: ["bookkeeping", "warehouse"], pkceRequired: true };
-    expect(changed).toEqual(after);
+    const renamed = { ...withoutSecret(made), name: "Kassa och lager", scopes: ["bookkeeping", "warehouse"], pkceRequired: true };
+    expect(changed).toEqual(renamed);
+    // The redirect URI alone, and then the service accounts alone: each takes effect, and each writes its change, from and to.
+    const moved = await jsonOf(await writeAs(server, alfa.session, "PATCH", `/v1/clients/${made.clientId}`, { redirectUri: "http://127.0.0.1:53682/callback" }));
+    expect(moved).toEqual({ ...renamed, redirectUri: "http://127.0.0.1:53682/callback" });
+    const after = { ...renamed, redirectUri: "http://127.0.0.1:53682/callback", serviceAccountsAllowed: false };
+    expect(await jsonOf(await writeAs(server, alfa.session, "PATCH", `/v1/clients/${made.clientId}`, { serviceAccountsAllowed: false }))).toEqual(after);
+    expect(await jsonOf(await getAs(server, alfa.session, `/v1/clients/${made.clientId}`))).toEqual(after);
+    const changes = await superuser.query<{ details: unknown }>(
+      `SELECT e.details FROM access.events AS e
+       JOIN audit.history AS h ON h.table_name = 'access.events' AND h.row_id = e.id AND h.operation = 'INSERT'
+       WHERE e.heading = 'client-changed' AND e.details ->> 'clientId' = $1 ORDER BY h.id`,
+      [made.clientId],
+    );
+    const named = { clientId: made.clientId, name: "Kassa och lager" };
+    expect(changes.rows.map((row) => row.details)).toEqual([
+      { ...named, from: { name: "Kassasystemet", scopes: ["bookkeeping", "companyinformation"], pkceRequired: false }, to: { name: "Kassa och lager", scopes: ["bookkeeping", "warehouse"], pkceRequired: true } },
+      { ...named, from: { redirectUri: "https://program.example.com/callback" }, to: { redirectUri: "http://127.0.0.1:53682/callback" } },
+      { ...named, from: { serviceAccountsAllowed: true }, to: { serviceAccountsAllowed: false } },
+    ]);
     // A change that changes nothing answers the client as it is, and writes nothing.
     const before = await written(false);
     expect(await jsonOf(await writeAs(server, alfa.session, "PATCH", `/v1/clients/${made.clientId}`, { name: "Kassa och lager", scopes: ["bookkeeping", "warehouse"] }))).toEqual(after);
@@ -220,8 +241,11 @@ describe("the clients of the compatible API", () => {
     expect((await writeAs(server, alfa.session, "DELETE", `/v1/clients/${made.clientId}`, undefined)).status).toBe(204);
     expect(await bySecret(made.clientId, secret)).toEqual([]);
     expect(await jsonOf(await getAs(server, alfa.session, `/v1/clients/${made.clientId}`), 422)).toEqual(CLIENT_NOT_FOUND);
-    const relisted = await jsonOf<{ items: { clientId: string }[] }>(await getAs(server, alfa.session, "/v1/clients"));
+    // The list leaves the deleted client out, and so does its total.
+    const relisted = await jsonOf<{ items: { clientId: string }[]; total: number; nextCursor?: string }>(await getAs(server, alfa.session, "/v1/clients"));
     expect(relisted.items.map((item) => item.clientId)).not.toContain(made.clientId);
+    expect(relisted.nextCursor).toBeUndefined();
+    expect(relisted.total).toBe(relisted.items.length);
   });
 
   it("pages the list by when each client was registered", async () => {

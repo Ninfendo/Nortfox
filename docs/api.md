@@ -132,7 +132,7 @@ The server serves only what the registry holds, and beside it two kinds of route
 | `getAppearanceCatalogue` | `GET /v1/appearance/catalogue` | `AppearanceCatalogue`: each setting's values with their names, and `locks` | `signed-in` | no |
 | `getLoginMethods` | `GET /v1/auth/methods` | `LoginMethods`: `bankId` and `oidcProviders`, each with `id`, `name` and `kind` | `public` | no |
 
-`User` is a person: `id`, `name`, `email` and `language` (`sv` or `en`).
+`User` is a person: `id`, `name`, `email`, `number`, the user number (The clients of the compatible API, below), and `language` (`sv` or `en`).
 
 `Membership` is the person in one company, Användare there: `id`, the member's id in the company, which the paths of `/v1/users` take as `memberId`; `companyId`; `userId`, the person's id, absent while the membership has no person; `status` (`invited`, `active`, `inactive`, `removed` or `left`), `adminLevel` (`owner` or `admin`, the system administrator's level, `SysAdmin`, absent for none), `idleTimeout` ("Utloggning efter inaktivitet": 15, 30, 60, 120 or 480 minutes, 120 by default), the work contacts `workEmail` and `workPhone` (an invited member has a work e-mail address only when `updateUser` gave it one, a resent invitation goes to it, and the acceptance sets it to the invitation's address; a removed, a left or a disconnected member has none), and, as they are now, `roles` (The roles and the programs, below), `programs`, the member's program grants, each a `ProgramGrant`, and `programsAdministered`, each a `ProgramAdmin` with its `program`. `Member` is a membership as the user administration gives it, with the person's `name`, or for an invited member the name of their latest invitation (The users, below).
 

@@ -32,9 +32,13 @@ describe("a compatible client's id and secret", () => {
   it("draw every one of the 62 letters and digits, over many draws", () => {
     expect(ALPHANUMERIC).toHaveLength(62);
     expect(new Set(ALPHANUMERIC).size).toBe(62);
-    const seen = new Set(Array.from({ length: 200 }, newClientSecret).join("").slice(0));
+    // Without the prefixes, so n, f, g and x count only when they are drawn. 200 secrets draw 5,600
+    // characters and 500 ids 4,000: the chance that one of the 62 never comes up is below 1 in 10^25.
+    const secrets = new Set(Array.from({ length: 200 }, () => newClientSecret().slice(4)).join(""));
+    const ids = new Set(Array.from({ length: 500 }, () => newClientId().slice(4)).join(""));
     for (const character of ALPHANUMERIC) {
-      expect(seen.has(character), character).toBe(true);
+      expect(secrets.has(character), `${character} in a secret`).toBe(true);
+      expect(ids.has(character), `${character} in an id`).toBe(true);
     }
   });
 

@@ -886,7 +886,7 @@ const SCOPE = {
     "integrations",
   ],
   description:
-    "A scope: what a token may be used for. Each operation that a token may call names one. companyinformation and profile are the established API's, as are the scopes that no operation names yet; companies, users and tokens are NortFox's own. A name is case-sensitive.",
+    "A scope: what a token may be used for. Each operation that a token may call names one. companyinformation and profile are the established API's, as are the scopes that no operation names yet; companies, users, tokens and integrations are NortFox's own. A name is case-sensitive.",
 };
 
 /** An API token's fields, as the lists and createApiToken give them. */
