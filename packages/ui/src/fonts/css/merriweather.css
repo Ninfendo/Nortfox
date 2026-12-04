@@ -1,0 +1,15 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+/* Merriweather: the project's own files, unchanged, as the owner chose
+   (D4; packages/ui/fonts/merriweather/SOURCE.md). A font with a reserved
+   font name is never cut into subsets. Its licence is OFL.txt beside
+   the files, which the build copies to licenses/fonts/merriweather.txt. */
+
+@font-face {
+  font-family: "Merriweather";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 300 900;
+  font-stretch: 87% 112%;
+  src: url("../../../fonts/merriweather/Merriweather-opsz-wdth-wght.woff2") format("woff2-variations");
+}

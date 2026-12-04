@@ -783,6 +783,73 @@ function guards(...parts) {
 
 const engineImports = onlyImports([], "The engine imports nothing from the repository.");
 
+const uiImports = onlyImports(["@nortfox/engine", "@nortfox/i18n"], "packages/ui may import i18n and the engine.");
+
+const lucideMessage =
+  "Import each Lucide icon by name from lucide-react. lucide-react/dynamic makes a chunk per icon, and its other paths are its own (plan 2.2).";
+
+/** Lucide's icons come by name from the package itself, never through a path inside it. */
+const lucideByName = {
+  imports: [{ regex: "^lucide-react/", message: lucideMessage }],
+  syntax: dynamicImportsOf("^lucide-react/", lucideMessage),
+};
+
+/**
+ * packages/ui's source and its browser tests run in the browser, so they
+ * import no Node module. Its tests that run in Node and the build's plugin
+ * in scripts/ read files, and may.
+ */
+const uiRunsInBrowser = {
+  syntax: everyImportOf(
+    `^(node:|(${nodeModuleNames.join("|")})(/|$))`,
+    "packages/ui runs in the browser: its source imports no Node module. Only its tests that run in Node, *.test.ts, and its scripts may.",
+  ),
+};
+
+const consoleMessage = "packages/ui writes nothing to the console, so no token from an address reaches it (plan 2.12).";
+
+/** No console, also through the global object; the rule no-console sees the bare name. */
+const noConsole = {
+  properties: globalObjects.map((object) => ({ object, property: "console", message: consoleMessage })),
+};
+
+const elementMessage =
+  "Only packages/ui/src/theme/apply.ts makes an element that loads a file, with an address from a ?url import (plan 2.12). Render elements with JSX.";
+
+/** The tag names of the elements that load a file or hold CSS or code. */
+const loadingTags = "/^(link|style|script)$/i";
+
+/** React DOM's resource hints, each of which puts a <link> or a <script> in the page's head. */
+const resourceHints = "/^(preinit|preinitModule|preload|preloadModule|preconnect|prefetchDNS)$/";
+
+/** A value that is an argument of a call, such as a test's getByRole("link"), or a type: it names no element to make. */
+const notATagValue = ":not(:matches(CallExpression, NewExpression) > .arguments, TSLiteralType > .literal)";
+
+/**
+ * No element made by hand, nor a <link>, <style> or <script>: theme/apply.ts
+ * makes the one <link>. createElement and React DOM's resource hints are
+ * refused by any spelling, a call, a member, an import under another name or
+ * a destructuring; React's JSX runtime, whose jsx("link") is JSX by another
+ * name, is not imported; and a tag's name is no value, such as
+ * const Tag = "link" or as="link", but as an argument of a call or as a
+ * type. Like the screen-text rule, it reads what is written: a name built
+ * from parts at run time is not seen.
+ */
+const elementsOnlyInApply = {
+  imports: [{ regex: "^react/jsx(-dev)?-runtime$", message: elementMessage }],
+  syntax: [
+    { selector: "Identifier[name=/^createElement(NS)?$/]", message: elementMessage },
+    { selector: "Literal[value=/^createElement(NS)?$/]", message: elementMessage },
+    { selector: `Identifier[name=${resourceHints}]`, message: elementMessage },
+    { selector: `Literal[value=${resourceHints}]`, message: elementMessage },
+    ...dynamicImportsOf("^react/jsx(-dev)?-runtime$", elementMessage),
+    // In JSX, a name in capitals is a component, such as a router's <Link>.
+    { selector: "JSXOpeningElement[name.name=/^(link|style|script)$/]", message: elementMessage },
+    { selector: `Literal[value=${loadingTags}]${notATagValue}`, message: elementMessage },
+    { selector: `TemplateLiteral[expressions.length=0]${notATagValue} > TemplateElement[value.cooked=${loadingTags}]`, message: elementMessage },
+  ],
+};
+
 export default defineConfig(
   globalIgnores(["**/dist/", "**/coverage/", "**/.turbo/", "**/node_modules/"]),
 
@@ -857,9 +924,25 @@ export default defineConfig(
     // web app passes in, with texts from packages/i18n.
     files: ["packages/ui/**"],
     rules: {
-      ...guards(callsNoServer, onlyImports(["@nortfox/engine", "@nortfox/i18n"], "packages/ui may import i18n and the engine."), textFromCatalogue),
+      ...guards(callsNoServer, uiImports, textFromCatalogue, lucideByName, noConsole, elementsOnlyInApply),
       "nortfox/screen-text": "error",
+      // The options too: a severity alone would keep the base block's allow list.
+      "no-console": ["error", {}],
     },
+  },
+  {
+    // What runs in the browser imports no Node module: the source and the
+    // browser tests, but not the tests that run in Node (vitest.config.ts).
+    files: ["packages/ui/src/**"],
+    ignores: ["**/*.test.ts", "!**/*.browser.test.ts"],
+    rules: guards(callsNoServer, uiImports, textFromCatalogue, lucideByName, noConsole, elementsOnlyInApply, uiRunsInBrowser),
+  },
+  {
+    // The theme runtime makes the one <link>, for a style's file and a
+    // font's CSS, with addresses from ?url imports (plan 2.12). Every other
+    // rule of packages/ui holds.
+    files: ["packages/ui/src/theme/apply.ts"],
+    rules: guards(callsNoServer, uiImports, textFromCatalogue, lucideByName, noConsole, uiRunsInBrowser),
   },
   {
     files: ["apps/server/**"],

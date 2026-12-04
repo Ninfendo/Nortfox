@@ -1,0 +1,14 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+/* Source Sans 3: the project's own files, unchanged, as the owner chose
+   (D4; packages/ui/fonts/source-sans-3/SOURCE.md). A font with a reserved
+   font name is never cut into subsets. Its licence is OFL.txt beside
+   the files, which the build copies to licenses/fonts/source-sans-3.txt. */
+
+@font-face {
+  font-family: "Source Sans 3";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 200 900;
+  src: url("../../../fonts/source-sans-3/SourceSans3VF-Upright.ttf.woff2") format("woff2-variations");
+}

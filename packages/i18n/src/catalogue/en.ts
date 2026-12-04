@@ -21,6 +21,10 @@ export const en = {
   "health.answered": "The server answered with status {status}.",
   "health.unreachable": "The server could not be reached.",
 
+  // The frame.
+  "frame.menu": "Menu",
+  "dialog.close": "Close",
+
   // The display forms.
   "form.date-range": "{from} to {to}",
 
@@ -382,4 +386,6 @@ export const en = {
   "appearance.lock.dark-inverted-menu": "In dark mode the menu shows in its default colour.",
   "appearance.lock.translucent-menu-accent": "A glass menu always has the subtle highlight.",
   "appearance.lock.numbers-in-inter": "The font has no tabular digits. Amounts in columns show in Inter.",
+  // The heading of each setting.
+  "appearance.setting.mode": "Mode",
 } as const satisfies Catalogue;

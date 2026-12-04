@@ -460,49 +460,69 @@ describe("the JSX text rule follows a const name, a member, a named spread and a
     expect(found.some(({ message }) => message.includes(SCREEN_TEXT)), JSON.stringify(found)).toBe(true);
   });
 
+  /** Values that no screen shows as text, which the rule lets through. */
+  const NO_SCREEN_TEXT = [
+    // A const object, text or function that no screen shows.
+    'export const menu = { save: "Spara" };\nexport const x = <p>{t("app.name")}</p>;',
+    'export const saveText = "Spara";\nexport const x = <p>{count}</p>;',
+    'export const props = { title: "Spara" };\nexport const x = <p className="text-sm" />;',
+    'export const render = () => "Spara";\nexport const x = <p>{t("app.name")}</p>;',
+    // A member that shows a value of its object that holds no text.
+    'const menu = { save: "Spara", size: 2 };\nexport const x = <p>{menu.size}</p>;',
+    'const menu = { file: { save: "Spara" }, size: 2 };\nexport const x = <p>{menu.size}</p>;',
+    'const menu = { save: t("app.name"), size: 2 };\nexport const x = <p>{menu.save}</p>;',
+    // Codes, ids and class names, which no screen shows as text.
+    'const code = "SEK";\nexport const x = <p>{label(count, code)}</p>;',
+    'const id = "save-button";\nexport const x = <button id={id} aria-label={t("app.name")} />;',
+    'const classes = { box: "text-sm font-semibold" };\nexport const x = <p className={classes.box} />;',
+    'const state = busy ? "open" : "closed";\nexport const x = <p data-state={state} />;',
+    'const style = { fontWeight: "bold" };\nexport const x = <p style={style} />;',
+    'const languages = ["sv", "en"];\nexport const x = <ul>{languages.map((code) => <li key={code} lang={code}>{t("app.name")}</li>)}</ul>;',
+    // A named spread of the attributes that the rule allows, of a text from the catalogue, and of a handler.
+    'const box = { id: "box", className: "text-sm", role: "alert", "data-state": "open" };\nexport const x = <p {...box} />;',
+    'const props = { title: t("app.name"), className: "text-sm" };\nexport const x = <p {...props} />;',
+    'const base = { id: "box" };\nconst props = { ...base, className: "text-sm" };\nexport const x = <p {...props} />;',
+    'const handlers = { onClick: () => "Spara" };\nexport const x = <button {...handlers} />;',
+    // A const function whose result is no text, called by its name, and a handler.
+    'const unit = (): string => t("app.name");\nexport const x = <p>{unit()}</p>;',
+    'const onSave = () => "Spara";\nexport const x = <button onClick={onSave} />;',
+    // createElement's type and the attributes of its props that show no text, and document.createElement's tag.
+    'import { createElement } from "react";\nexport const x = createElement("p", { className: "text-sm", id: "x" }, t("app.name"));',
+    'export const x = document.createElement("div");',
+    // A title that is not the document's, and a text from the catalogue, or no text, set outside JSX.
+    'export const page = { title: "" };\npage.title = "Spara";',
+    'document.title = t("app.name");',
+    'const el = document.createElement("p");\nel.textContent = t("app.name");\nel.className = "text-sm";\nel.innerText = "";',
+    // A cycle of names, which the rule leaves without looping.
+    "const a: string = b;\nconst b: string = a;\nexport const x = <p>{a}</p>;\nexport const y = b;",
+    "const a: object = { ...b };\nconst b: object = { ...a };\nexport const x = <p {...a} />;\nexport const y = b;",
+    "const a: string = a.x;\nexport const x = <p>{a}</p>;",
+  ];
+
+  /**
+   * Whether a probe makes an element by hand. In packages/ui only
+   * theme/apply.ts may (plan 2.12), so a guard of its own refuses every
+   * createElement there, and those probes run on packages/ui below.
+   */
+  const makesAnElement = (code: string): boolean => code.includes("createElement");
+
   it.each(
     SCREENS.flatMap((path) =>
-      [
-        // A const object, text or function that no screen shows.
-        'export const menu = { save: "Spara" };\nexport const x = <p>{t("app.name")}</p>;',
-        'export const saveText = "Spara";\nexport const x = <p>{count}</p>;',
-        'export const props = { title: "Spara" };\nexport const x = <p className="text-sm" />;',
-        'export const render = () => "Spara";\nexport const x = <p>{t("app.name")}</p>;',
-        // A member that shows a value of its object that holds no text.
-        'const menu = { save: "Spara", size: 2 };\nexport const x = <p>{menu.size}</p>;',
-        'const menu = { file: { save: "Spara" }, size: 2 };\nexport const x = <p>{menu.size}</p>;',
-        'const menu = { save: t("app.name"), size: 2 };\nexport const x = <p>{menu.save}</p>;',
-        // Codes, ids and class names, which no screen shows as text.
-        'const code = "SEK";\nexport const x = <p>{label(count, code)}</p>;',
-        'const id = "save-button";\nexport const x = <button id={id} aria-label={t("app.name")} />;',
-        'const classes = { box: "text-sm font-semibold" };\nexport const x = <p className={classes.box} />;',
-        'const state = busy ? "open" : "closed";\nexport const x = <p data-state={state} />;',
-        'const style = { fontWeight: "bold" };\nexport const x = <p style={style} />;',
-        'const languages = ["sv", "en"];\nexport const x = <ul>{languages.map((code) => <li key={code} lang={code}>{t("app.name")}</li>)}</ul>;',
-        // A named spread of the attributes that the rule allows, of a text from the catalogue, and of a handler.
-        'const box = { id: "box", className: "text-sm", role: "alert", "data-state": "open" };\nexport const x = <p {...box} />;',
-        'const props = { title: t("app.name"), className: "text-sm" };\nexport const x = <p {...props} />;',
-        'const base = { id: "box" };\nconst props = { ...base, className: "text-sm" };\nexport const x = <p {...props} />;',
-        'const handlers = { onClick: () => "Spara" };\nexport const x = <button {...handlers} />;',
-        // A const function whose result is no text, called by its name, and a handler.
-        'const unit = (): string => t("app.name");\nexport const x = <p>{unit()}</p>;',
-        'const onSave = () => "Spara";\nexport const x = <button onClick={onSave} />;',
-        // createElement's type and the attributes of its props that show no text, and document.createElement's tag.
-        'import { createElement } from "react";\nexport const x = createElement("p", { className: "text-sm", id: "x" }, t("app.name"));',
-        'export const x = document.createElement("div");',
-        // A title that is not the document's, and a text from the catalogue, or no text, set outside JSX.
-        'export const page = { title: "" };\npage.title = "Spara";',
-        'document.title = t("app.name");',
-        'const el = document.createElement("p");\nel.textContent = t("app.name");\nel.className = "text-sm";\nel.innerText = "";',
-        // A cycle of names, which the rule leaves without looping.
-        "const a: string = b;\nconst b: string = a;\nexport const x = <p>{a}</p>;\nexport const y = b;",
-        "const a: object = { ...b };\nconst b: object = { ...a };\nexport const x = <p {...a} />;\nexport const y = b;",
-        "const a: string = a.x;\nexport const x = <p>{a}</p>;",
-      ].map((code) => [path, code] as const),
+      NO_SCREEN_TEXT.filter((code) => !(path.startsWith("packages/ui/") && makesAnElement(code))).map((code) => [path, code] as const),
     ),
   )("lets a value that no screen shows as text through in %s: %s", async (path, code) => {
     expect(await screenMessages(path, code)).toEqual([]);
   });
+
+  it.each(NO_SCREEN_TEXT.filter(makesAnElement))(
+    "lets an element made by hand through in packages/ui too, where only the guard of plan 2.12 refuses it: %s",
+    async (code) => {
+      const found = await screenMessages("packages/ui/src/probe.tsx", code);
+      expect([...new Set(found.map(({ message }) => message))]).toEqual([
+        "Only packages/ui/src/theme/apply.ts makes an element that loads a file, with an address from a ?url import (plan 2.12). Render elements with JSX.",
+      ]);
+    },
+  );
 
   it("reports a text once, where it is written, also when it reaches a screen in three ways", async () => {
     const found = await screenMessages("apps/web/src/probe.tsx", 'const saveText = "Spara";\nexport const x = <p title={saveText}>{saveText}</p>;\ndocument.title = saveText;');
@@ -702,5 +722,113 @@ describe("packages/i18n imports nothing from the repository", () => {
 
   it("lets its tests use Node", async () => {
     expect(await rulesHit("packages/i18n/src/probe.test.ts", 'import { readFileSync } from "node:fs";\nexport const x = readFileSync;')).toEqual([]);
+  });
+});
+
+describe("packages/ui: Lucide by name, no console, and one module that makes a <link> (plan 2.2, 2.12)", () => {
+  const LUCIDE = "Import each Lucide icon by name from lucide-react";
+  const CONSOLE = "Unexpected console statement";
+  const NO_CONSOLE = "packages/ui writes nothing to the console";
+  const LINK = "Only packages/ui/src/theme/apply.ts makes an element";
+
+  /** The messages of every rule that `code` breaks in a file at `path`. */
+  async function messages(path: string, code: string): Promise<string[]> {
+    const [result] = await eslint.lintText(code, { filePath: path });
+    return (result?.messages ?? []).map((message) => message.message);
+  }
+
+  it.each([
+    'import { DynamicIcon } from "lucide-react/dynamic";\nexport const x = DynamicIcon;',
+    'import { DynamicIcon } from "lucide-react/dynamic.js";\nexport const x = DynamicIcon;',
+    'export { default } from "lucide-react/icons/check";',
+    'export * from "lucide-react/dist/esm/lucide-react.mjs";',
+    'export const x = import("lucide-react/dynamic");',
+  ])("refuses a Lucide path but the package itself: %s", async (code) => {
+    for (const path of ["packages/ui/src/probe.tsx", "packages/ui/src/probe.browser.test.tsx", "packages/ui/scripts/probe.ts"]) {
+      expect((await messages(path, code)).some((message) => message.includes(LUCIDE)), path).toBe(true);
+    }
+  });
+
+  it("lets an icon in by name", async () => {
+    expect(await messages("packages/ui/src/probe.tsx", 'import { CheckIcon } from "lucide-react";\nexport const x = CheckIcon;')).toEqual([]);
+  });
+
+  it.each(["console.log(1);", "console.error(1);", "console.warn(1);", "console.info(1);", "globalThis.console.log(1);"])(
+    "refuses the console: %s",
+    async (code) => {
+      for (const path of ["packages/ui/src/probe.ts", "packages/ui/src/theme/apply.ts", "packages/ui/scripts/probe.ts"]) {
+        const found = await messages(path, code);
+        expect(found.some((message) => message.includes(CONSOLE) || message.includes(NO_CONSOLE)), `${path}: ${JSON.stringify(found)}`).toBe(true);
+      }
+    },
+  );
+
+  it.each([
+    'export const x = document.createElement("link");',
+    'export const x = window.document.createElement("style");',
+    'export const x = document.createElementNS("http://www.w3.org/1999/xhtml", "link");',
+    'import { createElement } from "react";\nexport const x = createElement("link", { rel: "stylesheet" });',
+    'export const x = <link rel="stylesheet" href="/x.css" />;',
+    'export const x = <style>{".x{}"}</style>;',
+  ])("refuses an element made outside theme/apply.ts: %s", async (code) => {
+    for (const path of ["packages/ui/src/probe.tsx", "packages/ui/src/theme/probe.tsx", "packages/ui/src/apply.tsx"]) {
+      expect((await messages(path, code)).some((message) => message.includes(LINK)), path).toBe(true);
+    }
+  });
+
+  it("lets theme/apply.ts make its <link>, and holds it to every other rule", async () => {
+    const apply = "packages/ui/src/theme/apply.ts";
+    expect(await messages(apply, 'export const x = document.createElement("link");')).toEqual([]);
+    expect((await messages(apply, 'void fetch("/v1/health");')).some((message) => message.includes("Call the server through @nortfox/client"))).toBe(true);
+    expect((await messages(apply, 'import { x } from "@nortfox/contract";\nexport const y = x;')).some((message) => message.includes("packages/ui may import"))).toBe(true);
+    expect((await messages(apply, 'export { DynamicIcon } from "lucide-react/dynamic";')).some((message) => message.includes(LUCIDE))).toBe(true);
+  });
+});
+
+describe("packages/ui: no other spelling of an element that loads a file (plan 2.12)", () => {
+  const LINK = "Only packages/ui/src/theme/apply.ts makes an element";
+  const PATHS = ["packages/ui/src/probe.tsx", "packages/ui/src/theme/probe.browser.test.tsx"];
+
+  /** Whether `code` in a file at `path` gets the message of the one module that makes a <link>. */
+  async function refused(path: string, code: string): Promise<boolean> {
+    const [result] = await eslint.lintText(code, { filePath: path });
+    return (result?.messages ?? []).some((message) => message.message.includes(LINK));
+  }
+
+  it.each([
+    'const Tag = "link";\nexport const x = <Tag rel="stylesheet" href="/x.css" />;',
+    "const Tag = `style`;\nexport const x = <Tag />;",
+    'export const tag = (sheet: boolean) => (sheet ? "LINK" : "div");',
+    'export const options = { defaultTagName: "script" };',
+    'export const x = (Box: (props: { as: string }) => null) => <Box as="link" />;',
+    'import { preinit } from "react-dom";\npreinit("/x.css", { as: "font" });',
+    'import { preload } from "react-dom";\npreload("/x.woff2", { as: "font" });',
+    'import { preinitModule, preloadModule } from "react-dom";\npreinitModule("/x.js");\npreloadModule("/y.js");',
+    'import * as ReactDOM from "react-dom";\nReactDOM.preconnect("https://example.com");',
+    'import ReactDOM from "react-dom";\nReactDOM["prefetchDNS"]("https://example.com");',
+    'import { jsx } from "react/jsx-runtime";\nexport const x = jsx("div", {});',
+    'import { jsxDEV } from "react/jsx-dev-runtime";\nexport const x = jsxDEV;',
+    'export const x = import("react/jsx-runtime");',
+    'import { createElement as h } from "react";\nexport const x = h("div", {});',
+    'import React from "react";\nexport const x = React["createElement"]("div");',
+    'import React from "react";\nconst { createElement } = React;\nexport const x = createElement;',
+  ])("refuses outside theme/apply.ts: %s", async (code) => {
+    for (const path of PATHS) {
+      expect(await refused(path, code), path).toBe(true);
+    }
+  });
+
+  it.each([
+    'export const x = (find: (role: string) => unknown) => find("link");',
+    'export const count = () => document.querySelectorAll("style").length;',
+    'export type Kind = "link" | "button";',
+  ])("lets a tag's name stand as an argument of a call or as a type: %s", async (code) => {
+    for (const path of PATHS) {
+      expect(await refused(path, code), path).toBe(false);
+    }
+  });
+
+  it("leaves theme/apply.ts its <link>", async () => {
+    expect(await refused("packages/ui/src/theme/apply.ts", 'const tag = "link";\nexport const x = document.createElement(tag);')).toBe(false);
   });
 });

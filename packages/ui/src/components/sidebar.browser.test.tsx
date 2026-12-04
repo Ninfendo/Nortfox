@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { sv, translator } from "@nortfox/i18n";
+import { Component, type ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { page } from "vitest/browser";
+import { render } from "vitest-browser-react";
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarGroupLabel,
+  SidebarHeader,
+  SidebarInset,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarProvider,
+  SidebarTrigger,
+  useSidebar,
+} from "./sidebar.tsx";
+
+// The texts come from the catalogue, as a screen's do. A test needs some
+// text, not a particular one, so each is a key whose text suits its part.
+const { t } = translator("sv", sv);
+const MENU = t("frame.menu");
+const MAIN = t("app.name");
+const CURRENT = t("permission.vouchers.view");
+const GROUP = t("scope.bookkeeping");
+const ENTRY = t("permission.register.chart-of-accounts");
+
+/** The frame's parts, with the given sidebar's options. */
+function Frame({ collapsible }: { readonly collapsible?: "offcanvas" | "icon" | "none" }) {
+  return (
+    <>
+      <Sidebar label={MAIN} collapsible={collapsible} className="border-r">
+        <SidebarHeader />
+        <SidebarContent>
+          <SidebarGroup>
+            <SidebarGroupLabel>{GROUP}</SidebarGroupLabel>
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton isActive render={<a href="#start" aria-current="page" />}>
+                  {CURRENT}
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton size="sm">{ENTRY}</SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarGroup>
+        </SidebarContent>
+        <SidebarFooter />
+      </Sidebar>
+      <SidebarInset>
+        <SidebarTrigger label={MENU} />
+      </SidebarInset>
+    </>
+  );
+}
+
+/** Shows the message of an error that its children throw while they render. */
+class Catch extends Component<{ readonly children: ReactNode }, { readonly message?: string }> {
+  override state: { readonly message?: string } = {};
+
+  static getDerivedStateFromError(error: Error): { readonly message: string } {
+    return { message: error.message };
+  }
+
+  override render(): ReactNode {
+    return this.state.message === undefined ? this.props.children : <p role="alert">{this.state.message}</p>;
+  }
+}
+
+const NEVER_NARROW = "(max-width: 1px)";
+const ALWAYS_NARROW = "(min-width: 1px)";
+
+// Each test starts on a wide screen, whichever test ran before it.
+beforeEach(async () => {
+  await page.viewport(1280, 800);
+});
+
+afterEach(async () => {
+  await page.viewport(1280, 800);
+});
+
+describe("Sidebar", () => {
+  it("is open on a wide screen, and its trigger collapses it to its icons", async () => {
+    const changed = vi.fn();
+    const screen = await render(
+      <SidebarProvider narrowQuery={NEVER_NARROW} onOpenChange={changed} className="bg-background">
+        <Frame />
+      </SidebarProvider>,
+    );
+    const sidebar = screen.container.querySelector("[data-slot=sidebar]");
+    expect(sidebar?.getAttribute("data-state")).toBe("expanded");
+    expect(sidebar?.getAttribute("data-collapsible")).toBe("");
+    const trigger = page.getByRole("button", { name: MENU });
+    await expect.element(trigger).toHaveAttribute("aria-expanded", "true");
+    await trigger.click();
+    expect(sidebar?.getAttribute("data-state")).toBe("collapsed");
+    expect(sidebar?.getAttribute("data-collapsible")).toBe("icon");
+    await expect.element(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(changed).toHaveBeenLastCalledWith(false);
+    const wrapper = screen.container.querySelector<HTMLElement>("[data-slot=sidebar-wrapper]");
+    expect(wrapper?.style.getPropertyValue("--sidebar-width")).toBe("16rem");
+    expect(wrapper?.style.getPropertyValue("--sidebar-width-icon")).toBe("3.5rem");
+  });
+
+  it("marks the current entry, and renders an entry as the link it is given", async () => {
+    await render(
+      <SidebarProvider narrowQuery={NEVER_NARROW}>
+        <Frame />
+      </SidebarProvider>,
+    );
+    const current = page.getByRole("link", { name: CURRENT });
+    await expect.element(current).toHaveAttribute("aria-current", "page");
+    await expect.element(current).toHaveAttribute("data-active");
+    const entry = page.getByRole("button", { name: ENTRY });
+    await expect.element(entry).not.toHaveAttribute("data-active");
+    await expect.element(entry).toHaveAttribute("data-size", "sm");
+  });
+
+  it("follows the open state that the caller holds", async () => {
+    const screen = await render(
+      <SidebarProvider narrowQuery={NEVER_NARROW} open={false} style={{ minHeight: "10rem" }}>
+        <Frame collapsible="offcanvas" />
+      </SidebarProvider>,
+    );
+    const sidebar = screen.container.querySelector("[data-slot=sidebar]");
+    expect(sidebar?.getAttribute("data-state")).toBe("collapsed");
+    expect(sidebar?.getAttribute("data-collapsible")).toBe("offcanvas");
+    expect(screen.container.querySelector<HTMLElement>("[data-slot=sidebar-wrapper]")?.style.minHeight).toBe("10rem");
+  });
+
+  it("can stay put", async () => {
+    const screen = await render(
+      <SidebarProvider>
+        <Frame collapsible="none" />
+      </SidebarProvider>,
+    );
+    expect(screen.container.querySelector("[data-slot=sidebar]")?.getAttribute("data-state")).toBeNull();
+  });
+
+  it("is a sheet over the content on a narrow screen, named for a screen reader", async () => {
+    await render(
+      <SidebarProvider narrowQuery={ALWAYS_NARROW}>
+        <Frame />
+      </SidebarProvider>,
+    );
+    const trigger = page.getByRole("button", { name: MENU });
+    await expect.element(trigger).toHaveAttribute("aria-expanded", "false");
+    await trigger.click();
+    const sheet = page.getByRole("dialog", { name: MAIN });
+    await expect.element(sheet).toHaveAttribute("data-mobile", "true");
+    await expect.element(page.getByRole("link", { name: CURRENT })).toBeVisible();
+  });
+
+  it("names no element without a role on a wide screen, and passes its other props on in both modes", async () => {
+    const wide = await render(
+      <SidebarProvider narrowQuery={NEVER_NARROW}>
+        <Sidebar label={MAIN} data-probe="main" />
+      </SidebarProvider>,
+    );
+    const container = wide.container.querySelector("[data-slot=sidebar-container]");
+    expect(container?.getAttribute("data-probe")).toBe("main");
+    expect(wide.container.querySelector("[aria-label]")).toBeNull();
+    await wide.unmount();
+
+    await render(
+      <SidebarProvider narrowQuery={ALWAYS_NARROW}>
+        <Sidebar label={MAIN} data-probe="main" />
+        <SidebarTrigger label={MENU} />
+      </SidebarProvider>,
+    );
+    await page.getByRole("button", { name: MENU }).click();
+    await expect.element(page.getByRole("dialog", { name: MAIN })).toHaveAttribute("data-probe", "main");
+  });
+
+  it("turns into a sheet when the screen gets narrow, and back", async () => {
+    const screen = await render(
+      <SidebarProvider narrowQuery="(max-width: 599px)">
+        <Frame />
+      </SidebarProvider>,
+    );
+    expect(screen.container.querySelector("[data-slot=sidebar-container]")).not.toBeNull();
+    await page.viewport(500, 800);
+    await expect.poll(() => screen.container.querySelector("[data-slot=sidebar-container]")).toBeNull();
+    await page.viewport(1280, 800);
+    await expect.poll(() => screen.container.querySelector("[data-slot=sidebar-container]")).not.toBeNull();
+  });
+
+  it("needs its provider", async () => {
+    const Probe = () => {
+      useSidebar();
+      return null;
+    };
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await render(
+      <Catch>
+        <Probe />
+      </Catch>,
+    );
+    await expect.element(page.getByRole("alert")).toHaveTextContent("useSidebar must be used within a SidebarProvider.");
+    logged.mockRestore();
+  });
+});

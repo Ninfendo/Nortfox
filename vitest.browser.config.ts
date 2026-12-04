@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import tailwindcss from "@tailwindcss/vite";
+import { playwright } from "@vitest/browser-playwright";
+import { defaultClientConditions } from "vite";
+import { defineConfig } from "vitest/config";
+import { coverageOf } from "./vitest.floors.ts";
+
+// The tests that run in a browser: Chromium's headless shell, through
+// Playwright (plan 2.18, D20). They are the *.browser.test.ts and
+// *.browser.test.tsx files of the packages that this run measures, which
+// vitest.floors.ts names with their floors. CI runs them in the job
+// "browser"; `pnpm test:browser` runs them here, after
+// `pnpm exec playwright install --only-shell chromium` has installed the
+// shell once. Tailwind compiles the styles that a test loads, as the build
+// does.
+
+export default defineConfig({
+  plugins: [tailwindcss()],
+  resolve: {
+    conditions: ["@nortfox/source", ...defaultClientConditions],
+  },
+  test: {
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: "ui",
+          include: ["packages/ui/src/**/*.browser.test.{ts,tsx}"],
+          setupFiles: ["packages/ui/test/setup.ts"],
+        },
+      },
+    ],
+    browser: {
+      enabled: true,
+      provider: playwright(),
+      headless: true,
+      instances: [{ browser: "chromium" }],
+      screenshotFailures: false,
+    },
+    coverage: {
+      provider: "v8",
+      ...coverageOf("browser"),
+      reporter: ["text", "html", "json-summary"],
+      reportsDirectory: "coverage/browser",
+    },
+  },
+});

@@ -75,6 +75,33 @@ jobs:
           pnpm openapi
           git diff --exit-code -- packages/client/openapi.json packages/client/src/generated.ts
 
+  # The browser tests: the Vitest projects that run in Chromium's headless
+  # shell, with the coverage floors of the parts they measure
+  # (vitest.browser.config.ts, vitest.floors.ts). Playwright installs the
+  # shell that fits the one playwright-core of the lockfile, with the system
+  # libraries it needs. It needs no secret and no write scope.
+  browser:
+    name: browser
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read # check out the code
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Chromium's headless shell
+        run: pnpm exec playwright install --with-deps --only-shell chromium
+      - name: Test in the browser with coverage
+        run: pnpm test:browser
+
   workflows:
     name: workflows
     runs-on: ubuntu-24.04
@@ -149,7 +176,7 @@ jobs:
 
   ci-ok:
     name: CI OK
-    needs: [build, workflows, backup, compose]
+    needs: [build, browser, workflows, backup, compose]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

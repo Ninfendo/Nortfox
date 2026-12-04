@@ -2,9 +2,12 @@
 
 import { defaultClientConditions, defaultServerConditions } from "vite";
 import { configDefaults, defineConfig } from "vitest/config";
+import { coverageOf } from "./vitest.floors.ts";
 
-// Every suite runs from this one file, as one project per package. Coverage
-// floors only go up (docs/decisions/0010-quality-gates.md).
+// Every suite that runs in Node runs from this one file, as one project per
+// package; the browser tests run from vitest.browser.config.ts. Which run
+// measures each part, and its floor, is in vitest.floors.ts. Coverage floors
+// only go up (docs/decisions/0010-quality-gates.md).
 //
 // The database tests (*.db.test.ts) run against real PostgreSQL, as their own
 // project. Its global setup needs a test cluster: `pnpm db:test` starts one,
@@ -35,6 +38,16 @@ export default defineConfig({
       {
         extends: true,
         test: { name: "i18n", include: ["packages/i18n/src/**/*.test.ts"] },
+      },
+      {
+        // The tests of packages/ui that read its files, and of its build
+        // plugin. Its components' tests run in the browser run.
+        extends: true,
+        test: {
+          name: "ui",
+          include: ["packages/ui/{src,scripts}/**/*.test.ts"],
+          exclude: [...configDefaults.exclude, "**/*.browser.test.*"],
+        },
       },
       {
         extends: true,
@@ -71,36 +84,8 @@ export default defineConfig({
     ],
     coverage: {
       provider: "v8",
-      include: [
-        "packages/*/src/**/*.{ts,tsx}",
-        "packages/*/scripts/**/*.ts",
-        "apps/*/src/**/*.{ts,tsx}",
-        "scripts/**/*.ts",
-      ],
-      exclude: [
-        "**/*.test.{ts,tsx}",
-        // Entry points: each only wires the tested parts together and starts
-        // them. The tests start the same parts directly.
-        "apps/server/src/main.ts",
-        "apps/server/src/setup-main.ts",
-        "apps/server/src/rekey-main.ts",
-        "apps/server/src/db/migrate-main.ts",
-        "apps/web/src/main.tsx",
-        "packages/client/scripts/generate.ts",
-        "scripts/turbo.ts",
-        // Test support: fakes and fixtures, used only by the tests.
-        "scripts/testing/**",
-      ],
+      ...coverageOf("node"),
       reporter: ["text", "html", "json-summary"],
-      thresholds: {
-        "packages/engine/src/**": { 100: true },
-        "packages/contract/src/**": { 100: true },
-        "packages/i18n/src/**": { 100: true },
-        "packages/client/**": { statements: 100, branches: 100, functions: 100, lines: 100 },
-        "apps/server/src/**": { statements: 100, branches: 100, functions: 100, lines: 100 },
-        "apps/web/src/**": { statements: 95, branches: 100, functions: 85, lines: 100 },
-        "scripts/**": { statements: 96, branches: 92, functions: 92, lines: 96 },
-      },
     },
   },
 });

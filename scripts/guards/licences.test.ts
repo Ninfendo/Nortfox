@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { gitText, nulList } from "../names/git.ts";
-import { manifestProblems, spdxProblem } from "./licences.ts";
+import { manifestProblems, spdxProblem, VENDORED, vendoredProblems } from "./licences.ts";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
 
@@ -155,5 +155,43 @@ describe("the licence guard", () => {
     expect(manifestProblems((path) => files[path], [])).toEqual([
       'packages/client/LICENSE must name the holder in one line: "Copyright (C) 2026 The NortFox authors".',
     ]);
+  });
+});
+
+describe("the vendored files (D25)", () => {
+  const SOURCE = "packages/ui/vendor/shadcn/SOURCE.md";
+  const NOVA = "packages/ui/vendor/shadcn/style-nova.css";
+
+  it("are the files of SOURCE.md's table, each pinned by its SHA-256, under a LICENSE", () => {
+    const table = [...(read(SOURCE) ?? "").matchAll(/^\| `([^`]+\.css)` \| `[^`]+` \| \d+ \| `([0-9a-f]{64})` \|$/gm)].map(
+      ([, file, sha256]) => [`packages/ui/vendor/shadcn/${file ?? ""}`, sha256],
+    );
+    expect(table).toHaveLength(9);
+    expect([...VENDORED]).toEqual(table);
+    expect(vendoredProblems((path) => read(path) !== undefined)).toEqual([]);
+  });
+
+  it("lets a vendored file through without an SPDX line, as its source wrote it", () => {
+    expect(spdxProblem(NOVA, read(NOVA) ?? "")).toBeUndefined();
+  });
+
+  it("fails a vendored file that changed, also by an SPDX line of ours", () => {
+    const why = `${NOVA} is a vendored file, pinned by its SHA-256 in scripts/guards/licences.ts, and it has changed. A vendored file stays as its source wrote it, under its own licence.`;
+    expect(spdxProblem(NOVA, `${read(NOVA) ?? ""} `)).toBe(why);
+    expect(spdxProblem(NOVA, `/* SPDX-License-Identifier: AGPL-3.0-only */\n${read(NOVA) ?? ""}`)).toBe(why);
+  });
+
+  it("holds a file off the list to the AGPL line, beside the vendored ones too", () => {
+    expect(spdxProblem("packages/ui/vendor/shadcn/style-kilvant.css", ".x { color: red; }\n")).toBe(
+      'packages/ui/vendor/shadcn/style-kilvant.css has no SPDX-License-Identifier line at the top. Add "SPDX-License-Identifier: AGPL-3.0-only".',
+    );
+  });
+
+  it("fails a listed file that is missing, and one with no LICENSE beside it", () => {
+    const missing = (gone: string) => (path: string) => path !== gone;
+    expect(vendoredProblems(missing(NOVA))).toEqual([`${NOVA} is on the list of vendored files, but it is missing.`]);
+    expect(vendoredProblems(missing("packages/ui/vendor/shadcn/LICENSE"))).toEqual(
+      [...VENDORED.keys()].map((path) => `${path} is vendored, but packages/ui/vendor/shadcn holds no LICENSE for it.`),
+    );
   });
 });

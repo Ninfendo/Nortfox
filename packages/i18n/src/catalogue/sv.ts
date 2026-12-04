@@ -18,6 +18,12 @@ export const sv = {
   "health.answered": "Servern svarade med status {status}.",
   "health.unreachable": "Servern gick inte att nå.",
 
+  // The frame: the accessible name of the sidebar's toggle (plan 2.6), and the
+  // button that closes a dialog or a side panel, such as Kortkommandon and
+  // Utseende (docs/design/app-shell.md and theming.md).
+  "frame.menu": "Meny",
+  "dialog.close": "Stäng",
+
   // The display forms of docs/design/rules.md, section 1.
   "form.date-range": "{from} till {to}",
 
@@ -397,4 +403,7 @@ export const sv = {
   "appearance.lock.dark-inverted-menu": "I mörkt läge visas menyn i standardfärg.",
   "appearance.lock.translucent-menu-accent": "En meny av glas har alltid diskret markering.",
   "appearance.lock.numbers-in-inter": "Typsnittet saknar tabellsiffror. Belopp i kolumner visas i Inter.",
+  // The heading of each of the switcher's settings, by its field in AppearanceValues: theming.md's words, in
+  // its control order.
+  "appearance.setting.mode": "Läge",
 } as const;

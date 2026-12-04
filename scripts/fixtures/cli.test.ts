@@ -399,9 +399,14 @@ describe("the command line", () => {
     const found = spawnSync(process.execPath, [CLI, "--all"], { cwd: r.dir, encoding: "utf8" });
     expect(found.status).toBe(1);
     expect(found.stdout).toBe("");
+    // Each value on the committed list of third-party values is in a file of
+    // this repository, which the made-up repository does not hold, so each
+    // of its lines is stale there.
+    const listed = THIRD_PARTY.split("\n").flatMap((line, index) => (/^[^#\s]/.test(line) ? [index + 1] : []));
     expect(found.stderr.trimEnd().split(/\r?\n/)).toEqual([
       "fixtures: docs/a.md:2 holds an e-mail address outside the reserved example domains.",
-      `fixtures: checked 1 files; 1 to fix. ${SUMMARY_END}`,
+      ...listed.map((line) => `fixtures: scripts/fixtures/third-party.txt:${String(line)} lists a value that its file does not hold. Remove the line.`),
+      `fixtures: checked 1 files; ${String(1 + listed.length)} to fix. ${SUMMARY_END}`,
     ]);
     expectNoValue([found.stderr]);
   });

@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Adapted from shadcn/ui's Base UI dropdown menu (MIT), apps/v4/registry/bases/base/ui/dropdown-menu.tsx (packages/ui/vendor/shadcn/SOURCE.md).
+
+import { Menu as MenuPrimitive } from "@base-ui/react/menu";
+import type { ComponentProps } from "react";
+import { cn, type WithClassName } from "../cn.ts";
+
+/** A menu of actions, such as a row's menu and the user menu. Esc closes it, and focus goes back to its trigger. */
+export function Menu(props: MenuPrimitive.Root.Props) {
+  return <MenuPrimitive.Root {...props} />;
+}
+
+export function MenuTrigger(props: MenuPrimitive.Trigger.Props) {
+  return <MenuPrimitive.Trigger data-slot="dropdown-menu-trigger" {...props} />;
+}
+
+export function MenuContent({
+  align = "start",
+  alignOffset = 0,
+  side = "bottom",
+  sideOffset = 4,
+  className,
+  ...props
+}: WithClassName<MenuPrimitive.Popup.Props> & Pick<MenuPrimitive.Positioner.Props, "align" | "alignOffset" | "side" | "sideOffset">) {
+  return (
+    <MenuPrimitive.Portal>
+      <MenuPrimitive.Positioner className="isolate z-50 outline-none" align={align} alignOffset={alignOffset} side={side} sideOffset={sideOffset}>
+        <MenuPrimitive.Popup
+          data-slot="dropdown-menu-content"
+          {...props}
+          className={cn(
+            "cn-dropdown-menu-content cn-dropdown-menu-content-logical cn-menu-target cn-menu-translucent z-50 max-h-(--available-height) w-(--anchor-width) origin-(--transform-origin) overflow-x-hidden overflow-y-auto outline-none data-closed:overflow-hidden",
+            className,
+          )}
+        />
+      </MenuPrimitive.Positioner>
+    </MenuPrimitive.Portal>
+  );
+}
+
+export function MenuGroup(props: MenuPrimitive.Group.Props) {
+  return <MenuPrimitive.Group data-slot="dropdown-menu-group" {...props} />;
+}
+
+export function MenuLabel({ className, ...props }: WithClassName<MenuPrimitive.GroupLabel.Props>) {
+  return <MenuPrimitive.GroupLabel data-slot="dropdown-menu-label" {...props} className={cn("cn-dropdown-menu-label", className)} />;
+}
+
+export function MenuItem({
+  className,
+  variant = "default",
+  ...props
+}: WithClassName<MenuPrimitive.Item.Props> & { readonly variant?: "default" | "destructive" | undefined }) {
+  return (
+    <MenuPrimitive.Item
+      data-slot="dropdown-menu-item"
+      data-variant={variant}
+      {...props}
+      className={cn(
+        "cn-dropdown-menu-item group/dropdown-menu-item relative flex cursor-default items-center outline-hidden select-none data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0",
+        className,
+      )}
+    />
+  );
+}
+
+export function MenuSeparator({ className, ...props }: WithClassName<MenuPrimitive.Separator.Props>) {
+  return <MenuPrimitive.Separator data-slot="dropdown-menu-separator" {...props} className={cn("cn-dropdown-menu-separator", className)} />;
+}
+
+/** The key of an entry, such as ? for Kortkommandon. */
+export function MenuShortcut({ className, ...props }: ComponentProps<"span">) {
+  return <span data-slot="dropdown-menu-shortcut" {...props} className={cn("cn-dropdown-menu-shortcut", className)} />;
+}
