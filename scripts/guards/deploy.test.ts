@@ -27,6 +27,7 @@ import {
   backupTestProblems,
   CSP,
   LOGO_CSP,
+  LOGO_TYPE,
   LOGO_FILES,
   caddyImageProblems,
   caddyfileProblems,
@@ -649,7 +650,9 @@ describe("the Caddyfile", () => {
     ["the site's CSP on the logo path", `\t\theader Content-Security-Policy "${LOGO_CSP}"\n`, "", LOGOS],
     ["a logo path that runs a script", "frame-ancestors 'none'; sandbox", "frame-ancestors 'none'; script-src 'self'", LOGOS],
     ["a logo path that may be framed", "frame-ancestors 'none'; sandbox", "sandbox", LOGOS],
-    ["a logo cached", '\t\theader Cache-Control "no-cache"\n\t\troute', "\t\troute", LOGOS],
+    ["a logo cached", '\t\theader Cache-Control "no-cache"\n\t\theader @logo', "\t\theader @logo", LOGOS],
+    ["a logo without UTF-8 as its charset", `\t\theader @logo Content-Type "${LOGO_TYPE}"\n`, "", LOGOS],
+    ["a logo in another charset", "charset=utf-8", "charset=iso-2022-jp", LOGOS],
     ["every file of the logo folder", "\t\t\tfile_server @logo {", "\t\t\tfile_server {", LOGOS],
     ["another name of a logo", "/brand-logos/apple.svg", "/brand-logos/*.svg", LOGO_NAMES],
     ["a missing asset given the page", "\t\t\theader @asset", "\t\t\ttry_files {path} /index.html\n\t\t\theader @asset", ASSETS],
@@ -767,6 +770,35 @@ describe("the browser suite's fixture", () => {
     for (const path of ["/", "/login", "/companies", "/30", "/v10", "/brand-logos/google.svg", "/assets/index.js"]) {
       expect(pattern.test(path), path).toBe(false);
     }
+  });
+});
+
+// The dev server passes the server's paths to the server as Caddy does (D36),
+// so the compatible API answers there too, and a path of the web app gets the
+// page.
+describe("the dev server's proxy", () => {
+  const CONFIG = "apps/web/vite.config.ts";
+
+  /** The proxy's pattern of the server's paths, as the config writes it. */
+  function serverPath(): RegExp {
+    const found = /^const SERVER_PATH = String\.raw`(.+)`;$/m.exec(file(CONFIG));
+    expect(found, `${CONFIG} has no line "const SERVER_PATH = String.raw\`...\`;".`).not.toBeNull();
+    return new RegExp(String(found?.[1]));
+  }
+
+  it("passes each path that Caddy passes to the server, with a query too, and nothing else", () => {
+    const pattern = serverPath();
+    for (const path of SERVER_PATHS.map((path) => path.replace(/\*$/, "x"))) {
+      expect(pattern.test(path), path).toBe(true);
+      expect(pattern.test(`${path}?a=1`), `${path}?a=1`).toBe(true);
+    }
+    for (const path of ["/", "/login", "/companies", "/30", "/3x", "/v10", "/v1x", "/mcpx", "/mcp/x", "/.well-known/x", "/brand-logos/google.svg", "/assets/index.js", "/@vite/client"]) {
+      expect(pattern.test(path), path).toBe(false);
+    }
+  });
+
+  it("takes the pattern as its one key, to the server on port 4100", () => {
+    expect(file(CONFIG)).toContain('proxy: { [SERVER_PATH]: "http://localhost:4100" },');
   });
 });
 

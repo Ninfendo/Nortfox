@@ -12,13 +12,13 @@ import { ClientContext } from "../src/api/client.ts";
 import { SessionProvider, useSession } from "../src/app/session.tsx";
 
 /** Each cache the probe saw, the first first. */
-export const caches: QueryClient[] = [];
+export const seenCaches: QueryClient[] = [];
 
 function Probe() {
   const cache = useQueryClient();
   const { state } = useSession();
-  if (!caches.includes(cache)) {
-    caches.push(cache);
+  if (!seenCaches.includes(cache)) {
+    seenCaches.push(cache);
   }
   if (state.status === "signed-in") {
     cache.setQueryData(["made-up", state.session.user.id], { company: state.session.company?.name });
@@ -28,7 +28,7 @@ function Probe() {
 
 /** The session's tree with the probe and the children, with a made-up client. */
 export async function renderSession(client: Operations, children?: ReactNode) {
-  caches.length = 0;
+  seenCaches.length = 0;
   return render(
     <ClientContext value={client}>
       <SessionProvider>

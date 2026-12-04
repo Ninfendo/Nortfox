@@ -11,11 +11,29 @@ import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { NO_METHODS, SESSION_IN_COMPANY, SIGNED_OUT, fakeClient } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
-import { caches, renderSession, shownStatus } from "../../test/session-probe.tsx";
+import { renderSession, seenCaches, shownStatus } from "../../test/session-probe.tsx";
 import { call } from "../api/call.ts";
 import { useSession } from "./session.tsx";
 
 const { t } = translator("sv", sv);
+
+/** How many 401s the listeners that the session gave onSignedOut have heard. */
+const heard = vi.hoisted(() => ({ count: 0 }));
+
+// Each listener that the session gives onSignedOut is counted when it hears
+// a 401, so a test sees whether the session still listens: once its tree is
+// gone, the page no longer shows what a listener does.
+vi.mock(import("../api/call.ts"), async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    onSignedOut: (listener: () => void) =>
+      actual.onSignedOut(() => {
+        heard.count += 1;
+        listener();
+      }),
+  };
+});
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -43,7 +61,7 @@ describe("a 401 during use", () => {
     await renderSession(fakeClient({ getSession: () => Promise.resolve(SESSION_IN_COMPANY) }));
     await expect.poll(shownStatus).toBe("signed-in");
     // The cache of the signed-in person and company: the last one the probe saw.
-    const first = caches.at(-1);
+    const first = seenCaches.at(-1);
     await expect.poll(() => first?.getQueryCache().getAll().length).toBe(1);
     await callAfterTheEnd();
     await expect.poll(shownStatus).toBe("signed-out");
@@ -53,9 +71,12 @@ describe("a 401 during use", () => {
   it("is heard only while the session's tree is on the page", async () => {
     const shown = await renderSession(fakeClient({ getSession: () => Promise.resolve(SESSION_IN_COMPANY) }));
     await expect.poll(shownStatus).toBe("signed-in");
+    heard.count = 0;
+    await callAfterTheEnd();
+    expect(heard.count).toBe(1);
     await shown.unmount();
     await callAfterTheEnd();
-    expect(shownStatus()).toBeUndefined();
+    expect(heard.count).toBe(1);
   });
 });
 

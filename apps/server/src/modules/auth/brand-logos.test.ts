@@ -2,9 +2,10 @@
 
 // The brand logo files that an install adds (plan 2.14, D51, logo policy A):
 // the repository holds none, so every SVG text here is made up. Each file
-// must be an SVG document of at most 64 KB, with only the elements of a
-// still picture, no script, no event attribute, no DOCTYPE or entity, and
-// no reference outside the file. The check reads the text, with no XML parser, so it also refuses the spellings
+// must be an SVG document of at most 64 KB in UTF-8, whose XML declaration
+// names no other encoding, with only the elements of a still picture, no
+// control character that XML does not allow, no script, no event
+// attribute, no DOCTYPE or entity, and no reference outside the file. The check reads the text, with no XML parser, so it also refuses the spellings
 // that an SVG or CSS reader decodes into one of those. The shapes that the
 // brands' own files use pass: an XML declaration and a comment before the
 // root, a <style> with class rules, xmlns:xlink, a foreignObject with an
@@ -167,6 +168,42 @@ describe("logoProblem", () => {
     expect(logoProblem(text)).toBe(reason);
   });
 
+  // A browser decodes the file with the encoding that its XML declaration
+  // names, since Caddy sends no charset. In ISO-2022-JP the escape ESC ( B
+  // reads as nothing and ESC $ B turns the next bytes into two-byte letters,
+  // so the check, which reads UTF-8, would see other words than the browser.
+  const ESC = "\u001b";
+  const JIS = '<?xml version="1.0" encoding="ISO-2022-JP"?>';
+  const OTHER_ENCODING = "its XML declaration names an encoding other than UTF-8";
+  const CONTROL = "it holds a control character that XML does not allow";
+
+  it.each([
+    ["an escape inside onload", `${JIS}<svg ${SVG} onl${ESC}(Boad="alert(1)"><rect/></svg>`, OTHER_ENCODING],
+    ["an escape inside href", `${JIS}<svg ${SVG}><use hr${ESC}(Bef="https://example.org/x.svg#a"/></svg>`, OTHER_ENCODING],
+    ["an escape inside @import", `${JIS}<svg ${SVG}><style>@imp${ESC}(Bort "https://example.org/x.css";</style></svg>`, OTHER_ENCODING],
+    ["an escape inside url(", `${JIS}<svg ${SVG}><rect fill="u${ESC}(Brl(https://example.org/x)"/></svg>`, OTHER_ENCODING],
+    [
+      "a comment that only the check sees, around a <set>",
+      `${JIS}<svg ${SVG}>${ESC}$B<!--${ESC}(B<use href="#a"><set attributeName="href" to="https://example.org/x.svg#a"/></use>${ESC}$B!-->${ESC}(B<rect id="a"/></svg>`,
+      OTHER_ENCODING,
+    ],
+    ["another encoding in single quotes", `<?xml version='1.0' encoding='windows-1252'?>${PLAIN}`, OTHER_ENCODING],
+    ["an encoding inside another word, which a browser still finds", `<?xml version="1.0" xencoding="ISO-2022-JP"?>${PLAIN}`, OTHER_ENCODING],
+    ["a second encoding after UTF-8", `<?xml version="1.0" encoding="UTF-8" encoding="ISO-2022-JP"?>${PLAIN}`, OTHER_ENCODING],
+    ["an encoding with no quotes", `<?xml version="1.0" encoding=ISO-2022-JP?>${PLAIN}`, OTHER_ENCODING],
+    ["an escape with no declaration", `<svg ${SVG}><rect fill="u${ESC}(Brl(https://example.org/x)"/></svg>`, CONTROL],
+    ["a NUL", `<svg ${SVG}><desc>\u0000</desc></svg>`, CONTROL],
+    ["a form feed", `<svg ${SVG}>\f<rect/></svg>`, CONTROL],
+  ])("refuses a file with %s, with the reason", (_what, text, reason) => {
+    expect(logoProblem(text)).toBe(reason);
+  });
+
+  it("takes UTF-8 in the declaration in any case and either quote, and tabs and line ends of each kind", () => {
+    expect(logoProblem(`<?xml version='1.0' encoding='utf-8' standalone='no'?>\r\n${PLAIN}`)).toBeUndefined();
+    expect(logoProblem(`<?xml version="1.0" encoding = "Utf-8"?>\n\t${PLAIN}`)).toBeUndefined();
+    expect(logoProblem(`<?xml version="1.0"?>\r${PLAIN}`)).toBeUndefined();
+  });
+
   it("refuses a file of more than 64 KB, and takes one of exactly 64 KB", () => {
     const filler = (bytes: number) => `<svg ${SVG}><desc>${"x".repeat(bytes - `<svg ${SVG}><desc></desc></svg>`.length)}</desc></svg>`;
     expect(LOGO_MAX_BYTES).toBe(65_536);
@@ -214,7 +251,14 @@ describe("brandLogosOf", () => {
   it("stops the start at a file that fails, with its path and the reason", () => {
     const dir = logos({ "google.svg": PLAIN, "microsoft.svg": `<svg ${SVG} onload="x()"/>` });
     expect(() => brandLogosOf({ NORTFOX_BRAND_LOGOS_DIR: dir })).toThrow(
-      `The brand logo file ${join(dir, "microsoft.svg")} cannot be served: it holds an event attribute. A logo file is an SVG document of at most 64 KB, with only the elements of a still picture, no script, no event attribute, no DOCTYPE or entity, and no reference outside the file (deploy/README.md).`,
+      `The brand logo file ${join(dir, "microsoft.svg")} cannot be served: it holds an event attribute. A logo file is an SVG document of at most 64 KB in UTF-8, with only the elements of a still picture, no script, no event attribute, no DOCTYPE or entity, and no reference outside the file (deploy/README.md).`,
+    );
+  });
+
+  it("stops the start at a file whose XML declaration names another encoding", () => {
+    const dir = logos({ "apple.svg": `<?xml version="1.0" encoding="ISO-2022-JP"?><svg ${SVG} onl\u001b(Boad="x()"/>` });
+    expect(() => brandLogosOf({ NORTFOX_BRAND_LOGOS_DIR: dir })).toThrow(
+      `The brand logo file ${join(dir, "apple.svg")} cannot be served: its XML declaration names an encoding other than UTF-8.`,
     );
   });
 

@@ -2,6 +2,7 @@
 
 import js from "@eslint/js";
 import { builtinModules } from "node:module";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { defineConfig, globalIgnores } from "eslint/config";
 import globals from "globals";
 import tseslint from "typescript-eslint";
@@ -95,8 +96,66 @@ function onlyImports(allowed, why) {
   };
 }
 
+/** The repository's root, where this file is. */
+const ROOT = import.meta.dirname;
+
+/**
+ * The part of the repository that a path from its root is in: a package of
+ * apps/ or packages/, scripts, the files at the root and in its other
+ * folders, or outside the repository.
+ */
+function partOf(path) {
+  const [first, second] = path.split(sep);
+  if (first === ".." || isAbsolute(path)) {
+    return "outside";
+  }
+  if ((first === "apps" || first === "packages") && second !== undefined) {
+    return `${first}/${second}`;
+  }
+  return first === "scripts" ? "scripts" : "root";
+}
+
+const pathMessage = "Import another part of the repository by its package name, never by a path.";
+
+/**
+ * A relative path, resolved from its file's folder, that lands in another
+ * package of apps/ or packages/, in scripts from outside it, or outside the
+ * repository: ./../../../packages/client/src/runtime.ts from apps/web/src,
+ * and ../../client/src/runtime.ts from packages/ui/src, which a pattern of
+ * the path's text misses. Each way to load a module counts: an import, a
+ * re-export, import(), require(), and a type's import(). The files at the
+ * root, such as vitest.floors.ts, may be reached from any part.
+ */
+const pathsStayInTheirPart = {
+  meta: { type: "problem", schema: [], messages: { path: pathMessage } },
+  create(context) {
+    const own = partOf(relative(ROOT, context.filename));
+    const check = (node) => {
+      if (node?.type !== "Literal" || typeof node.value !== "string" || !/^[.][.]?(\/|$)/.test(node.value)) {
+        return;
+      }
+      const target = partOf(relative(ROOT, resolve(dirname(context.filename), node.value.replace(/[?#].*$/s, ""))));
+      if (target === "outside" || (target !== "root" && target !== own)) {
+        context.report({ node, messageId: "path" });
+      }
+    };
+    return {
+      "ImportDeclaration, ExportNamedDeclaration, ExportAllDeclaration, ImportExpression, TSImportType"(node) {
+        check(node.source);
+      },
+      'CallExpression[callee.name="require"]'(node) {
+        check(node.arguments[0]);
+      },
+      TSExternalModuleReference(node) {
+        check(node.expression);
+      },
+    };
+  },
+};
+
 const callServerMessage = "Call the server through @nortfox/client. Only packages/client may use fetch.";
-const networkGlobals = ["fetch", "XMLHttpRequest", "EventSource", "WebSocket", "fetchLater", "WebTransport", "RTCPeerConnection", "Worker", "SharedWorker"];
+// caches: the Cache API's add and addAll send a request for each address they take.
+const networkGlobals = ["fetch", "XMLHttpRequest", "EventSource", "WebSocket", "fetchLater", "WebTransport", "RTCPeerConnection", "Worker", "SharedWorker", "caches"];
 const networkNames = `/^(${networkGlobals.join("|")})$/`;
 
 /**
@@ -924,7 +983,7 @@ const wayToServerRule = {
 };
 
 /** The repository's own rules, beside the four core rules of guards(). */
-const nortfox = { rules: { "screen-text": screenTextRule, "no-way-to-server": wayToServerRule } };
+const nortfox = { rules: { "screen-text": screenTextRule, "no-way-to-server": wayToServerRule, "no-path-to-another-part": pathsStayInTheirPart } };
 
 /** The four rules, each with every restriction from `parts`. */
 function guards(...parts) {
@@ -1088,6 +1147,29 @@ const notATag = ':not(:matches(CallExpression, NewExpression) > .arguments, TSLi
 /** A module that Vite makes into a worker: ?worker, ?sharedworker, and ?worker&inline. */
 const WORKER_MODULE = "/[?&](shared)?worker([&=]|$)/";
 
+/** A module named by a path of the site or by an address with a scheme, which Vite leaves out of the bundle for the browser to load. */
+const ADDRESS_MODULE = "/^(\\x2F|[A-Za-z][A-Za-z0-9+.-]*:)/";
+
+/** Every statement and expression that loads a module by a name. */
+const LOADS_A_MODULE = ":matches(ImportDeclaration, ExportNamedDeclaration, ExportAllDeclaration, ImportExpression)";
+
+/**
+ * A test, a test's support or the browser suite: a file name with .test. or
+ * .spec., or a folder named test, tests or e2e. The browser guard does not
+ * read them, and the suite may use fetch.
+ */
+const TEST_MODULE = "/(^|\\x2F)(test|tests|e2e)(\\x2F|$)|[.](test|spec)[.]/";
+
+/** The ways to write HTML into any document, to a frame's document or one made from HTML, and execCommand, which inserts an image or a link by its address. */
+const DOCUMENT_WRITES = "/^(write|writeln|execCommand|contentDocument|createHTMLDocument)$/";
+
+/** React Router's data routers, whose loaders and actions send the browser to any address that a redirect gives. The app uses its declarative routers (D19). */
+const DATA_ROUTERS =
+  "/^(createBrowserRouter|createHashRouter|createMemoryRouter|createStaticRouter|createStaticHandler|createRoutesStub|createRequestHandler|UNSAFE_createRouter|RouterProvider|StaticRouterProvider|HydratedRouter|ServerRouter|unstable_RSCHydratedRouter|unstable_RSCStaticRouter|unstable_createCallServer)$/";
+
+/** The global object by its own names, whose history a member gives. */
+const GLOBAL_OBJECT = "/^(window|globalThis|self|global)$/";
+
 /**
  * The browser's other ways to the server, and away from the page, in the
  * source of apps/web and packages/ui (plan 2.12, issue #13 I2). They are a
@@ -1097,8 +1179,9 @@ const WORKER_MODULE = "/[?&](shared)?worker([&=]|$)/";
  * (wayToServerRule): selectors, as no-restricted-syntax takes them, globals
  * and the spread attributes.
  *
- * - always: a network name, a service worker, the address or the
- *   Navigation API read as a member of any object, with or without ?., as
+ * - always: a network name (the Cache API's caches among them), a
+ *   service worker, the address or the Navigation API read as a member of
+ *   any object, with or without ?., as
  *   in window.location or frame.contentWindow?.fetch, or held in a string
  *   or a template, as in w[NAME] with const NAME = "fetch" and
  *   Reflect.get(w, "fetch"), or taken by a destructuring; the global object
@@ -1110,15 +1193,23 @@ const WORKER_MODULE = "/[?&](shared)?worker([&=]|$)/";
  *   are refused; Location; a member of location written to in any way: an
  *   assignment, ++, a destructuring's pattern, a for-in or for-of; open, by
  *   its own name or as a value, and .open() of a window or a document by any
- *   path; React Router's document navigations, and a <Link> or <NavLink>
+ *   path; history, which reloads with go(0) and may leave the app, as a
+ *   global and as a member of the global object, and History; React
+ *   Router's document navigations, its data routers by any spelling, whose
+ *   loaders send the browser to any address that a redirect gives (the app
+ *   uses its declarative routers, D19), and an import of its redirect or
+ *   replace; a <Link> or <NavLink>
  *   whose to is not a path of the app as it stands (APP_PATH), or a template
  *   that starts with one, or that has a target or a spread, and either link
- *   under another name or as a value; an import() of a path of the site or
- *   an address, and a module that Vite makes into a worker; a worklet's
+ *   under another name or as a value; an import, a re-export or an
+ *   import() of a path of the site or an address, which Vite leaves for the
+ *   browser to load, and a module that Vite makes into a worker; a worklet's
  *   module; importScripts; Image, Audio, FontFace, CSSStyleSheet, DOMParser
  *   and Worklet, by their own names or as members; innerHTML and the other
  *   ways to put HTML on the page (HTML_SINKS), as members, strings or keys;
- *   document anywhere but before a dot, and document.write; srcDoc; url(
+ *   document anywhere but before a dot; write and writeln of any
+ *   document, execCommand, a frame's contentDocument and
+ *   createHTMLDocument, as members, strings or keys; srcDoc; url(
  *   and the other CSS that loads, in any string or template; a JSX href,
  *   srcSet, imageSrcSet, data or poster that is not written as it stands,
  *   in any case; a form's action and formAction, a ping, an httpEquiv, an
@@ -1129,8 +1220,11 @@ const WORKER_MODULE = "/[?&](shared)?worker([&=]|$)/";
  *   server.
  * - navigate: location.assign, and navigate.ts's own way out, leaving,
  *   which only apps/web/src/api/navigate.ts uses.
- * - reload: location.reload, and chunk-reload.tsx's own reloading, which
- *   only apps/web/src/app/chunk-reload.tsx uses (D46).
+ * - reload: location.reload, and chunk-reload.tsx's own reloading,
+ *   chunkFailed and chunksLoaded, which only
+ *   apps/web/src/app/chunk-reload.tsx uses (D46): chunkFailed reloads, and
+ *   with a storage that keeps no mark, or after chunksLoaded, it reloads
+ *   each time.
  * - client: createClient, which only apps/web/src/api/client.ts calls.
  * - operationMap: the client's operation map, which only navigate.ts and
  *   apps/web/src/frame/menu.ts read (D27).
@@ -1139,6 +1233,9 @@ const WORKER_MODULE = "/[?&](shared)?worker([&=]|$)/";
  * - console: the console anywhere but before a dot, so no token reaches it
  *   under another name or by a destructuring; no-console refuses the rest.
  *   No module drops it. The tests may spy on it.
+ * - tests: an import of a test, a test's support or the browser suite,
+ *   which the browser guard does not read and where fetch may be. No module
+ *   drops it.
  * - link: an element made by hand or set to load a file, which only
  *   packages/ui/src/theme/apply.ts does, for its <link>: createElement,
  *   cloneElement and React DOM's resource hints by any spelling, React's
@@ -1151,6 +1248,10 @@ const WORKER_MODULE = "/[?&](shared)?worker([&=]|$)/";
  *   style.
  * - logoSrc: a JSX src that is not written as it stands, in any case, which
  *   only packages/ui/src/brands/logo.tsx gives, from its fixed map (D51).
+ *
+ * The tests that a run runs are left to the four guards (RUN_TESTS). A
+ * path to another part of the repository is refused everywhere, by
+ * no-path-to-another-part.
  *
  * A name in the navigate, reload, client and leaveFor groups is refused
  * wherever it is written: imported, under another name, passed on, read by
@@ -1173,19 +1274,27 @@ const WAY_TO_SERVER = {
     `${memberNamed('"open"')}${OPENS}`,
     'JSXAttribute[name.name="reloadDocument"]',
     ...nameAnywhere('"redirectDocument"'),
+    ...nameAnywhere(DATA_ROUTERS),
+    "ImportDeclaration[source.value=/^react-router/] > ImportSpecifier[imported.name=/^(redirect|replace)$/]",
+    "ExportNamedDeclaration[source.value=/^react-router/] > ExportSpecifier[local.name=/^(redirect|replace)$/]",
+    { global: "history", beforeADot: false },
+    { global: "History", beforeADot: false },
+    `MemberExpression[object.name=${GLOBAL_OBJECT}]:matches([property.name="history"], [property.value="history"])`,
     `${ROUTER_LINK} > JSXAttribute[name.name="to"]:not([value.type="Literal"][value.value=${APP_PATH}], [value.expression.type="TemplateLiteral"][value.expression.quasis.0.value.cooked=${APP_PATH_START}])`,
     `${ROUTER_LINK} > :matches(JSXAttribute[name.name="target"], JSXSpreadAttribute)`,
     `ImportDeclaration[source.value=/^react-router/] > ImportSpecifier[imported.name=${ROUTER_LINKS}]:not([local.name=${ROUTER_LINKS}])`,
     `Identifier[name=${ROUTER_LINKS}]:not(ImportSpecifier > *, :matches(VariableDeclarator, FunctionDeclaration, ClassDeclaration) > .id, TSTypeQuery > .exprName)`,
-    "ImportExpression[source.value=/^(\\x2F|[A-Za-z][A-Za-z0-9+.-]*:)/]",
-    `:matches(ImportDeclaration, ExportNamedDeclaration, ExportAllDeclaration, ImportExpression)[source.value=${WORKER_MODULE}]`,
+    `${LOADS_A_MODULE}[source.value=${ADDRESS_MODULE}]`,
+    `${LOADS_A_MODULE}[source.value=${WORKER_MODULE}]`,
     ...["importScripts", "Image", "Audio", "FontFace", "CSSStyleSheet", "DOMParser", "Worklet"].map((name) => ({ global: name, beforeADot: false })),
     memberNamed("/^(Image|Audio|FontFace|CSSStyleSheet)$/"),
     memberNamed(HTML_SINKS),
     `:matches(Literal[value=${HTML_SINKS}]:not(JSXAttribute > .value, TSLiteralType > .literal), TemplateElement[value.cooked=${HTML_SINKS}])`,
     `Property:matches([key.name=${HTML_SINKS}], [key.value=${HTML_SINKS}])`,
     { global: "document", beforeADot: true },
-    `${memberNamed("/^(write|writeln)$/")}[object.name="document"]`,
+    memberNamed(DOCUMENT_WRITES),
+    `:matches(Literal[value=${DOCUMENT_WRITES}]:not(JSXAttribute > .value, TSLiteralType > .literal), TemplateElement[value.cooked=${DOCUMENT_WRITES}])`,
+    `Property:matches([key.name=${DOCUMENT_WRITES}], [key.value=${DOCUMENT_WRITES}])`,
     `:matches(Literal[value=${CSS_LOADS}], TemplateElement[value.cooked=${CSS_LOADS}])`,
     `JSXAttribute[name.name=${WRITTEN_ATTRIBUTES}][value.type="JSXExpressionContainer"]`,
     `JSXAttribute[name.name=${REFUSED_ATTRIBUTES}]`,
@@ -1197,13 +1306,14 @@ const WAY_TO_SERVER = {
     `TemplateLiteral > TemplateElement:first-child[value.cooked=${SERVER_PATH}]`,
   ],
   navigate: [`${memberNamed('"assign"')}[object.name="location"]`, ...nameAnywhere('"leaving"')],
-  reload: [`${memberNamed('"reload"')}[object.name="location"]`, ...nameAnywhere('"reloading"')],
+  reload: [`${memberNamed('"reload"')}[object.name="location"]`, ...nameAnywhere("/^(reloading|chunkFailed|chunksLoaded)$/")],
   client: nameAnywhere('"createClient"'),
   operationMap: ["ImportDeclaration, ExportNamedDeclaration, ExportAllDeclaration, ImportExpression"].map(
     (nodes) => `:matches(${nodes})[source.value=/^@nortfox\\x2Fclient\\x2Foperation-map$/]`,
   ),
   leaveFor: nameAnywhere('"leaveFor"'),
   console: [{ global: "console", beforeADot: true }],
+  tests: [`${LOADS_A_MODULE}[source.value=${TEST_MODULE}]`],
   link: [
     "Identifier[name=/^createElement(NS)?$/]",
     "Literal[value=/^createElement(NS)?$/]",
@@ -1234,6 +1344,8 @@ const WAY_MESSAGES = {
   operationMap: "Only apps/web/src/api/navigate.ts and apps/web/src/frame/menu.ts read the client's operation map (plan 2.12, D27).",
   leaveFor: "Only the consent page, apps/web/src/oauth/, sends the browser back to an MCP client (plan 2.12).",
   console: "The web app and packages/ui write nothing to the console, so no token from an address reaches it (plan 2.12): not under another name either.",
+  tests:
+    "The source of apps/web and packages/ui imports no test, no test's support and nothing of the browser suite: the browser guard does not read them, and the suite may use fetch (plan 2.12).",
   link: "Only packages/ui/src/theme/apply.ts makes an element that loads a file, with an address from a ?url import (plan 2.12). Render elements with JSX.",
   logoSrc: "Only packages/ui/src/brands/logo.tsx gives an element a src that is not written as it stands: a brand logo's fixed address (plan 2.12, D51).",
 };
@@ -1250,8 +1362,16 @@ function wayToServer(...allowed) {
   ];
 }
 
+/**
+ * The tests in that source that a run runs (vitest.browser.config.ts, and
+ * packages/ui's Node project in vitest.config.ts). Only these: a file whose
+ * name holds .test. in another way, such as away.test.data.ts, runs in no
+ * run, and shipped code may import it.
+ */
+const RUN_TESTS = ["apps/web/src/**/*.browser.test.{ts,tsx}", "packages/ui/src/**/*.browser.test.{ts,tsx}", "packages/ui/src/**/*.test.ts"];
+
 /** The browser guard's files: the source of apps/web and packages/ui. The tests make the elements they check, and call no server (the four guards hold there). */
-const BROWSER_SOURCE = { files: ["apps/web/src/**", "packages/ui/src/**"], ignores: ["**/*.test.*"] };
+const BROWSER_SOURCE = { files: ["apps/web/src/**", "packages/ui/src/**"], ignores: RUN_TESTS };
 
 const suiteMessage = "The browser suite drives the app from outside: it imports nothing of the app's source.";
 
@@ -1295,6 +1415,8 @@ export default defineConfig(
       "@typescript-eslint/no-import-type-side-effects": "error",
       eqeqeq: "error",
       "no-console": ["error", { allow: ["log", "error"] }],
+      // No block sets it again, so it holds in every file.
+      "nortfox/no-path-to-another-part": "error",
       // Code in a string hides from every rule here, the guards too: eval('fetch("/v1")').
       "no-eval": "error",
       "no-new-func": "error",
@@ -1409,7 +1531,7 @@ export default defineConfig(
   { files: ["apps/web/src/api/client.ts"], rules: { "nortfox/no-way-to-server": wayToServer("client") } },
   { files: ["apps/web/src/api/navigate.ts"], rules: { "nortfox/no-way-to-server": wayToServer("navigate", "operationMap", "leaveFor") } },
   { files: ["apps/web/src/frame/menu.ts"], rules: { "nortfox/no-way-to-server": wayToServer("operationMap") } },
-  { files: ["apps/web/src/oauth/**"], ignores: ["**/*.test.*"], rules: { "nortfox/no-way-to-server": wayToServer("leaveFor") } },
+  { files: ["apps/web/src/oauth/**"], ignores: RUN_TESTS, rules: { "nortfox/no-way-to-server": wayToServer("leaveFor") } },
   { files: ["apps/web/src/app/chunk-reload.tsx"], rules: { "nortfox/no-way-to-server": wayToServer("reload") } },
   { files: ["packages/ui/src/theme/apply.ts"], rules: { "nortfox/no-way-to-server": wayToServer("link") } },
   { files: ["packages/ui/src/brands/logo.tsx"], rules: { "nortfox/no-way-to-server": wayToServer("logoSrc") } },

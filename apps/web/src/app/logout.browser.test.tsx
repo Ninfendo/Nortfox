@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { NO_METHODS, SESSION_IN_COMPANY, SIGNED_OUT, fakeClient, refusal } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
-import { caches, renderSession, shownStatus } from "../../test/session-probe.tsx";
+import { renderSession, seenCaches, shownStatus } from "../../test/session-probe.tsx";
 import { LogoutButton } from "./logout.tsx";
 
 const { t } = translator("sv", sv);
@@ -46,13 +46,13 @@ describe("the logout", () => {
     await renderSession(fakeClient({ getSession: () => Promise.resolve(SESSION_IN_COMPANY), logout: () => Promise.resolve() }), <LogoutButton />);
     await expect.poll(shownStatus).toBe("signed-in");
     // The cache of the signed-in person and company: the last one the probe saw.
-    const first = caches.at(-1);
+    const first = seenCaches.at(-1);
     await expect.poll(() => first?.getQueryCache().getAll().length).toBe(1);
     await page.getByRole("button", { name: t("session.logout") }).click();
     await expect.poll(shownStatus).toBe("signed-out");
     expect(first?.getQueryCache().getAll()).toEqual([]);
-    expect(caches.at(-1)).not.toBe(first);
-    expect(caches.at(-1)?.getQueryCache().getAll()).toEqual([]);
+    expect(seenCaches.at(-1)).not.toBe(first);
+    expect(seenCaches.at(-1)?.getQueryCache().getAll()).toEqual([]);
   });
 
   it("shows what did not happen when the server failed, and Försök igen sends the same key", async () => {

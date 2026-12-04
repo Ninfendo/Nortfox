@@ -57,7 +57,9 @@
 # path and a missing file, never the page. The path's own CSP takes the
 # site's place there: a logo opened on its own loads nothing, runs nothing,
 # keeps only its inline styles, and no site can frame it. no-cache, since the
-# install may change a file while the stack is stopped.
+# install may change a file while the stack is stopped. A logo goes out with
+# UTF-8 as its charset, which wins over the encoding that the file's XML
+# declaration names, so a browser reads the text that the server checked.
 #
 # scripts/guards/deploy.ts pins the global options, the site, the server's
 # paths, the five headers, and the logos' and the web app's handles. It
@@ -105,6 +107,7 @@
 	handle /brand-logos/* {
 		header Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; sandbox"
 		header Cache-Control "no-cache"
+		header @logo Content-Type "image/svg+xml; charset=utf-8"
 		route {
 			file_server @logo {
 				root /srv

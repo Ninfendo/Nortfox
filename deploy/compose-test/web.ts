@@ -14,8 +14,9 @@
 //    /password-reset/<token> and /oauth/authorize.
 // 4. A brand logo that the folder lacks, and any other name under
 //    /brand-logos/, get 404, never the page. The made-up logo that run.sh
-//    put in the test's logo folder is served as it is, no-cache, with the
-//    logo path's own CSP, which keeps frame-ancestors 'none'.
+//    put in the test's logo folder is served as it is, with UTF-8 as its
+//    charset, no-cache, with the logo path's own CSP, which keeps
+//    frame-ancestors 'none'.
 // 5. A POST form in UTF-8 to an OIDC sign-in's callback, as Apple sends it,
 //    gets the server's answer, not Caddy's 405 or the page: a 303 to the GET
 //    callback at the install's origin, with only the code and the state.
@@ -45,6 +46,8 @@ const CSP =
   "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 /** The logo path's own CSP. */
 const LOGO_CSP = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; sandbox";
+/** A logo's type, with UTF-8 as its charset, which wins over the encoding that the file's XML declaration names. */
+const LOGO_TYPE = "image/svg+xml; charset=utf-8";
 /** The other four headers that Caddy sets on every answer over HTTPS. */
 const OTHER_HEADERS: readonly (readonly [string, string])[] = [
   ["Strict-Transport-Security", "max-age=31536000"],
@@ -128,10 +131,10 @@ async function theLogos(): Promise<void> {
   const answer = await fetch(`${ORIGIN}/brand-logos/google.svg`);
   const body = await answer.text();
   check(answer.status === 200 && body === readFileSync(join(LOGOS, "google.svg"), "utf8"), `/brand-logos/google.svg answers ${String(answer.status)}, not the made-up logo.`);
-  check(mediaTypeOf(answer) === "image/svg+xml", `/brand-logos/google.svg answers ${mediaTypeOf(answer)}, not image/svg+xml.`);
+  check(answer.headers.get("content-type") === LOGO_TYPE, `/brand-logos/google.svg answers ${String(answer.headers.get("content-type"))}, not ${LOGO_TYPE}.`);
   check(answer.headers.get("cache-control") === "no-cache", `/brand-logos/google.svg carries Cache-Control ${String(answer.headers.get("cache-control"))}, not no-cache.`);
   expectHeaders(answer, "/brand-logos/google.svg", LOGO_CSP);
-  passed("the made-up logo is served as it is, no-cache, with the logo path's own CSP.");
+  passed("the made-up logo is served as it is, in UTF-8, no-cache, with the logo path's own CSP.");
 }
 
 async function appleReturn(): Promise<void> {

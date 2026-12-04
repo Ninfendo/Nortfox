@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The frame of the pages outside the app (docs/design/screens/login.md,
+// section 1) takes its look from the web app's own classes. Tailwind builds
+// them only because styles.css names the web app's sources with @source
+// (plan 2.2): packages/ui's theme scans packages/ui alone. So these tests
+// fail when that line goes: the word NortFox loses its space above, the
+// column and the card go, and the skip link stays hidden when it has focus.
+
+import { sv, translator } from "@nortfox/i18n";
+import { describe, expect, it } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { render } from "vitest-browser-react";
+import { OutsidePage } from "./outside.tsx";
+
+const { t } = translator("sv", sv);
+
+/** The frame, with an empty block as its content. */
+async function renderFrame(width: number, height: number) {
+  await page.viewport(width, height);
+  await render(
+    <OutsidePage>
+      <div data-content />
+    </OutsidePage>,
+  );
+  const main = document.querySelector("main");
+  const card = main?.firstElementChild;
+  const name = page.getByText(t("app.name")).element();
+  if (main === null || !(card instanceof HTMLElement)) {
+    throw new Error("The frame has no main element with a card in it.");
+  }
+  return { main: getComputedStyle(main), card: getComputedStyle(card), name: getComputedStyle(name) };
+}
+
+describe("the frame of the pages outside the app", () => {
+  it("puts space above the word NortFox, and fills the width of a phone with no card", async () => {
+    const { main, card, name } = await renderFrame(360, 640);
+    expect(name.paddingTop).toBe("24px");
+    expect(main.maxWidth).toBe("none");
+    expect(card.borderTopWidth).toBe("0px");
+  });
+
+  it("shows one column of 400 px with a card on a wide screen", async () => {
+    const { main, card, name } = await renderFrame(1280, 800);
+    expect(name.paddingTop).toBe("40px");
+    expect(main.maxWidth).toBe("400px");
+    expect(card.borderTopWidth).toBe("1px");
+    expect(card.paddingTop).toBe("32px");
+  });
+
+  it("shows the skip link when it has focus, as the first Tab stop", async () => {
+    await renderFrame(1280, 800);
+    const skip = page.getByRole("link", { name: t("outside.skip") }).element();
+    expect(skip.getBoundingClientRect().width).toBeLessThanOrEqual(1);
+    await userEvent.tab();
+    expect(document.activeElement).toBe(skip);
+    expect(skip.getBoundingClientRect().width).toBeGreaterThan(1);
+    expect(getComputedStyle(skip).position).toBe("absolute");
+  });
+});

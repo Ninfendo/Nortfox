@@ -5,8 +5,15 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defaultClientConditions, defineConfig } from "vite";
 
-/** The server's paths, which the dev server passes to the server on port 4100, as Caddy does (D36). */
-const SERVER_PATHS = ["/v1", "/mcp", "/openapi.json", "/.well-known"];
+/**
+ * The server's paths, which the dev server passes to the server on port 4100
+ * as Caddy does (D36): the API under /v1, MCP, the API's description, the
+ * OAuth discovery documents and the compatible API under /3, each with any
+ * query. Every other path gets the web app. Vite reads a key that starts
+ * with ^ as a pattern of the request's path and query.
+ * scripts/guards/deploy.test.ts holds it to the deploy guard's SERVER_PATHS.
+ */
+const SERVER_PATH = String.raw`^(/v1|/v1/[^?]*|/mcp|/openapi\.json|/\.well-known/oauth-protected-resource|/\.well-known/oauth-protected-resource/[^?]*|/\.well-known/oauth-authorization-server|/\.well-known/oauth-authorization-server/[^?]*|/\.well-known/openid-configuration|/3|/3/[^?]*)(\?.*)?$`;
 
 export default defineConfig({
   // Each font ships with its licence, dist/licenses/fonts/<id>.txt (plan 2.14).
@@ -20,6 +27,6 @@ export default defineConfig({
     assetsInlineLimit: 0,
   },
   server: {
-    proxy: Object.fromEntries(SERVER_PATHS.map((path) => [path, "http://localhost:4100"])),
+    proxy: { [SERVER_PATH]: "http://localhost:4100" },
   },
 });

@@ -100,7 +100,7 @@ describe("every screen text comes from packages/i18n (issue #13; plan 2.13)", ()
     return (result?.messages ?? []).map((message) => message.message);
   }
 
-  const screens = ["apps/web/src/probe.tsx", "packages/ui/src/probe.tsx", "apps/web/src/probe.test.tsx"];
+  const screens = ["apps/web/src/probe.tsx", "packages/ui/src/probe.tsx", "apps/web/src/probe.browser.test.tsx"];
 
   it.each(
     screens.flatMap((path) =>
@@ -378,7 +378,7 @@ describe("every screen text comes from packages/i18n (issue #13; plan 2.13)", ()
 });
 
 /** The screen paths, where nortfox/screen-text holds. */
-const SCREENS = ["apps/web/src/probe.tsx", "packages/ui/src/probe.tsx", "apps/web/src/probe.test.tsx"];
+const SCREENS = ["apps/web/src/probe.tsx", "packages/ui/src/probe.tsx", "apps/web/src/probe.browser.test.tsx"];
 
 /** The message of nortfox/screen-text on a text. */
 const SCREEN_TEXT = "Screen text comes from packages/i18n";
@@ -848,6 +848,8 @@ const LEAVE_FOR: Refusal = [WAY_RULE, "Only the consent page, apps/web/src/oauth
 const LINK: Refusal = [WAY_RULE, "Only packages/ui/src/theme/apply.ts makes an element that loads a file"];
 const CONSOLE_VALUE: Refusal = [WAY_RULE, "The web app and packages/ui write nothing to the console"];
 const LOGO_SRC: Refusal = [WAY_RULE, "Only packages/ui/src/brands/logo.tsx gives an element a src"];
+const TESTS: Refusal = [WAY_RULE, "The source of apps/web and packages/ui imports no test"];
+const PATH_TO_PART: Refusal = ["nortfox/no-path-to-another-part", "Import another part of the repository by its package name, never by a path."];
 const NETWORK_GLOBAL: Refusal = ["no-restricted-globals", "Call the server through @nortfox/client. Only packages/client may use fetch."];
 const OTHER_WINDOW: Refusal = ["no-restricted-globals", "Call the server through @nortfox/client, and leave the page only through apps/web/src/api/navigate.ts"];
 const NETWORK_PROPERTY: Refusal = ["no-restricted-properties", "Call the server through @nortfox/client. Only packages/client may use fetch."];
@@ -898,6 +900,10 @@ describe("no other way to the server from apps/web and packages/ui (issue #13, I
     ["fetch through Reflect", 'export const go = (w: Window) => Reflect.get(w, "fetch") as unknown;', WAY],
     ["fetch by a destructuring", "export const go = (w: Window) => { const { fetch: get } = w; return get; };", WAY],
     ["a Worker by a destructuring", "export const go = (w: Window) => { const { Worker: Thread } = w; return Thread; };", WAY],
+    // The Cache API sends a request for each address that add and addAll take.
+    ["the Cache API", 'export const go = async (url: string) => { const cache = await caches.open("x"); await cache.add(url); };', NETWORK_GLOBAL],
+    ["the Cache API of the global object", 'export const go = async (url: string) => { await (await window.caches.open("x")).addAll([url]); };', WAY],
+    ["the Cache API by a destructuring", "export const go = (w: Window) => { const { caches: store } = w; return store; };", WAY],
     ["the global object as document.defaultView", "export const view = () => document.defaultView;", WAY],
     ["the global object as globalThis.window", "export const view = () => globalThis.window;", WAY],
     ["the global object as window.self", "export const view = () => window.self;", WAY],
@@ -938,6 +944,24 @@ describe("no other way to the server from apps/web and packages/ui (issue #13, I
     ["open of an event's window", "export const go = (event: UIEvent, url: string) => { event.view?.open(url); };", WAY],
     ["React Router's document navigation", 'import { Link } from "react-router";\nexport const x = <Link reloadDocument to="/companies" />;', WAY],
     ["React Router's document redirect", 'import { redirectDocument } from "react-router";\nexport const go = (url: string) => redirectDocument(url);', WAY],
+    // A data router sends the browser to another site's address that a loader's redirect or replace gives.
+    ["a data router whose loader redirects", 'import { createBrowserRouter, redirect } from "react-router";\nexport const go = (address: string) => createBrowserRouter([{ path: "*", loader: () => redirect(address) }]);', WAY],
+    ["a data router whose loader answers with a Location", 'import { createBrowserRouter } from "react-router";\nexport const go = (address: string) => createBrowserRouter([{ path: "*", loader: () => Response.redirect(address, 302) }]);', WAY],
+    ["a memory data router", 'import { createMemoryRouter } from "react-router";\nexport const router = createMemoryRouter([]);', WAY],
+    ["a hash data router", 'import { createHashRouter } from "react-router";\nexport const router = createHashRouter([]);', WAY],
+    ["a data router through a namespace", 'import * as Router from "react-router";\nexport const router = Router.createBrowserRouter([]);', WAY],
+    ["a data router's provider", 'import { RouterProvider } from "react-router";\nexport const Shown = RouterProvider;', WAY],
+    ["a data router's provider from react-router/dom", 'import { RouterProvider as Provider } from "react-router/dom";\nexport const Shown = Provider;', WAY],
+    ["a hydrated data router", 'import { HydratedRouter } from "react-router/dom";\nexport const Shown = HydratedRouter;', WAY],
+    ["a loader's redirect", 'import { redirect } from "react-router";\nexport const go = (address: string) => redirect(address);', WAY],
+    ["a loader's replace under another name", 'import { replace as away } from "react-router";\nexport const go = (address: string) => away(address);', WAY],
+    ["a loader's redirect passed on", 'export { redirect } from "react-router";', WAY],
+    // history.go(0) reloads the page, and history.go(-1) may leave the app.
+    ["history.go", "export const again = () => { history.go(0); };", WAY],
+    ["history.go of the global object", "export const again = () => { window.history.go(0); };", WAY],
+    ["history by a computed name", 'export const again = () => { globalThis["history"].back(); };', WAY],
+    ["history under another name", "const past = history;\nexport const again = () => { past.go(0); };", WAY],
+    ["History's prototype", "export const again = () => { History.prototype.go.call(history, 0); };", WAY],
     // A Link to another origin renders a plain anchor, which the router does not take.
     ["a Link to an address from a value", 'import { Link } from "react-router";\nexport const show = (address: string) => <Link to={address} />;', WAY],
     ["a NavLink to an address from a value", 'import { NavLink } from "react-router";\nexport const show = (address: string) => <NavLink to={address} />;', WAY],
@@ -954,6 +978,11 @@ describe("no other way to the server from apps/web and packages/ui (issue #13, I
     // Modules.
     ['import("/x.js")', 'export const x = import("/x.js");', WAY],
     ["import of an address", 'export const x = import("https://example.org/x.js");', WAY],
+    // Vite keeps an import of an address out of the bundle, so the browser loads it.
+    ["a static import of an address", 'import "https://example.org/x.js";', WAY],
+    ["a static import from the site's root", 'import x from "/x.js";\nexport const y = x;', WAY],
+    ["a re-export of an address", 'export * from "https://example.org/x.js";', WAY],
+    ["a named re-export from another site", 'export { a } from "//example.org/x.js";', WAY],
     ["import(name)", "export const load = (name: string) => import(name);", MODULE_NAME],
     ["a worker by Vite's ?worker", 'import Thread from "./thread.ts?worker";\nexport const x = new Thread();', WAY],
     ["a shared worker by Vite's ?sharedworker", 'export const x = import("./thread.ts?sharedworker");', WAY],
@@ -989,6 +1018,19 @@ describe("no other way to the server from apps/web and packages/ui (issue #13, I
     ["innerHTML through Reflect.set", 'export const set = (element: Element, html: string) => { Reflect.set(element, "innerHTML", html); };', WAY],
     ["outerHTML by a template", "export const set = (element: Record<string, string>, html: string) => { element[`outerHTML`] = html; };", WAY],
     ["document under another name", "export const set = (html: string) => { const d = document; d.write(html); };", WAY],
+    // write on any document: the page's own by another path, a frame's, or one made from HTML.
+    ["write of an element's document", "export const set = (element: Element, html: string) => { element.ownerDocument.write(html); };", WAY],
+    ["writeln of the page's document by another path", "export const set = (html: string) => { document.body.ownerDocument.writeln(html); };", WAY],
+    ["write of a frame's document", "export const set = (frame: HTMLIFrameElement, html: string) => { frame.contentDocument?.write(html); };", WAY],
+    ["write through Document's prototype", "export const set = (element: Element, html: string) => { Document.prototype.write.call(element.ownerDocument, html); };", WAY],
+    ["write of a value whose type has a write", "export const set = (html: string) => { const sink: { write(text: string): void } = window.document; sink.write(html); };", WAY],
+    ["write by a computed name", 'export const set = (d: Document, html: string) => { d["write"](html); };', WAY],
+    ["writeln by a const's name", 'const NAME = "writeln";\nexport const set = (d: Record<string, (html: string) => void>, html: string) => { d[NAME]?.(html); };', WAY],
+    ["write by a destructuring", "export const set = (d: Document, html: string) => { const { write } = d; write.call(d, html); };", WAY],
+    ["a frame's document", "export const view = (frame: HTMLIFrameElement) => frame.contentDocument;", WAY],
+    ["a document made from HTML", 'export const make = () => document.implementation.createHTMLDocument("");', WAY],
+    ["execCommand's insertImage", 'export const set = (url: string) => { document.designMode = "on"; document.execCommand("insertImage", false, url); };', WAY],
+    ["execCommand on any document", 'export const set = (d: Document, url: string) => { d.execCommand("createLink", false, url); };', WAY],
     ["insertHTML", 'export const set = (html: string) => { document.execCommand("insertHTML", false, html); };', WAY],
     ["an element's src", "export const go = (image: HTMLImageElement, url: string) => { image.src = url; };", LINK],
     ["an element's src through a ref", "export const go = (ref: { current: HTMLImageElement }, url: string) => { ref.current.src = url; };", LINK],
@@ -1159,10 +1201,104 @@ describe("no other way to the server from apps/web and packages/ui (issue #13, I
     }
   });
 
+  // No type check reads a .jsx file, so the type-aware rules that would also
+  // refuse some of these in a .ts file (no-deprecated on Document.write) do
+  // not hold there.
+  it.each([
+    ["write of an element's document", "export const set = (element, html) => { element.ownerDocument.write(html); };"],
+    ["write of the global object's document", "export const set = (html) => { window.document.write(html); };"],
+    ["write of a frame's document", "export const set = (frame, html) => { frame.contentDocument?.write(html); };"],
+    ["execCommand", 'export const set = (url) => { document.execCommand("insertImage", false, url); };'],
+    ["a static import of an address", 'import "https://example.org/x.js";'],
+    ["a re-export of an address", 'export * from "https://example.org/x.js";'],
+    ["a data router", 'import { createBrowserRouter } from "react-router";\nexport const router = createBrowserRouter([]);'],
+    ["history.go", "export const again = () => { history.go(0); };"],
+    ["the Cache API of the global object", 'export const go = async (url) => { await (await window.caches.open("x")).add(url); };'],
+  ])("refuses %s in a .jsx file", async (_name, code) => {
+    for (const path of ["apps/web/src/probe.jsx", "packages/ui/src/probe.jsx"]) {
+      expect(await refusedBy(path, code, WAY), `${path}: ${code}\n${JSON.stringify(await refusals(path, code))}`).toBe(true);
+    }
+  });
+
+  it("holds a file whose name only holds .test. to every rule, and refuses an import of a test or of a test's folder from the source", async () => {
+    const away = "export const go = (url: string) => { location.href = url; };";
+    for (const path of ["apps/web/src/api/away.test.data.ts", "packages/ui/src/probe.test.data.ts", "apps/web/src/probe.test.ts", "apps/web/src/probe.test.tsx", "packages/ui/src/probe.test.tsx"]) {
+      expect(await refusedBy(path, away, WAY), path).toBe(true);
+    }
+    for (const [path, from] of [
+      ["apps/web/src/api/uses.ts", "./away.test.data.ts"],
+      ["apps/web/src/api/uses.ts", "./away.browser.test.ts"],
+      ["apps/web/src/api/uses.ts", "../../test/fake-client.ts"],
+      ["apps/web/src/api/uses.ts", "../../e2e/support/fixture.ts"],
+      ["packages/ui/src/uses.ts", "../test/setup.ts"],
+      ["packages/ui/src/uses.ts", "./theme/build.test.ts"],
+    ] as const) {
+      for (const code of [`import { go } from "${from}";\nexport const x = go;`, `export { go } from "${from}";`, `export const x = import("${from}");`]) {
+        expect(await refusedBy(path, code, TESTS), `${path}: ${code}`).toBe(true);
+      }
+    }
+  });
+
+  it("leaves the tests that a run runs to the four guards: they make the elements they check", async () => {
+    const code = 'export const set = (element: HTMLElement) => { element.innerHTML = "<img>"; };';
+    for (const path of ["apps/web/src/probe.browser.test.tsx", "apps/web/src/api/probe.browser.test.ts", "packages/ui/src/probe.browser.test.tsx", "packages/ui/src/probe.test.ts"]) {
+      expect((await refusals(path, code)).filter((found) => found.rule === WAY_RULE), path).toEqual([]);
+    }
+  });
+
   it("takes no directive in a comment in the source, so no comment turns a guard off", async () => {
     for (const path of PROBES) {
       const code = "// eslint-disable-next-line no-restricted-globals, nortfox/no-way-to-server\nexport const go = (url: string) => fetch(url);";
       expect(await refusedBy(path, code, NETWORK_GLOBAL), path).toBe(true);
+    }
+  });
+});
+
+describe("a path stays in its own part of the repository (plan section 3; issue #13, I2)", () => {
+  /** The paths, each from a file of one part, that land in another part or outside the repository. */
+  it.each([
+    // A path that starts at its own folder.
+    ["apps/web/src/probe.tsx", "./../../../packages/client/src/runtime.ts"],
+    ["apps/web/src/probe.jsx", "./../../../packages/client/src/runtime.ts"],
+    ["apps/web/src/probe.tsx", "./../../../packages/contract/src/index.ts"],
+    ["apps/web/src/probe.tsx", "./../../../apps/server/src/app.ts"],
+    // A path that climbs only to packages/ or apps/.
+    ["packages/ui/src/probe.tsx", "../../client/src/runtime.ts"],
+    ["packages/ui/src/probe.jsx", "../../client/src/runtime.ts"],
+    ["packages/ui/src/probe.jsx", "./../../client"],
+    ["apps/server/src/probe.ts", "../../web/src/main.tsx"],
+    // The old form, and a path out of the repository.
+    ["scripts/guards/probe.ts", "../../packages/engine/src/money.ts"],
+    ["apps/web/src/probe.tsx", "../../../../outside.ts"],
+  ])("refuses %s importing by the path %s", async (path, from) => {
+    for (const code of [
+      `import { x } from "${from}";\nexport const y = x;`,
+      `import "${from}";`,
+      `export { x } from "${from}";`,
+      `export * from "${from}";`,
+      `export const y = import("${from}");`,
+      ...(path.endsWith(".jsx") ? [] : [`export type Y = import("${from}").X;`]),
+    ]) {
+      expect(await refusedBy(path, code, PATH_TO_PART), `${path}: ${code}`).toBe(true);
+    }
+  });
+
+  it("refuses a require of another part's path", async () => {
+    expect(await refusedBy("scripts/probe.js", 'const x = require("./../packages/client/src/index.ts");\nmodule.exports = x;', PATH_TO_PART)).toBe(true);
+  });
+
+  it("lets a path stay in its own part, or reach a file at the repository's root", async () => {
+    for (const [path, from] of [
+      ["apps/web/src/api/probe.ts", "../app/session.tsx"],
+      ["apps/web/src/probe.ts", "./../src/texts.ts"],
+      ["apps/web/src/probe.ts", "./words.json?raw"],
+      ["packages/ui/src/probe.ts", "../scripts/font-licences.ts"],
+      ["scripts/guards/probe.ts", "../../vitest.floors.ts"],
+      ["scripts/guards/probe.ts", "../names/cli.ts"],
+      ["deploy/compose-test/probe.ts", "./mcp-login.ts"],
+    ] as const) {
+      const found = await refusals(path, `import { x } from "${from}";\nexport const y = x;`);
+      expect(found.filter((refusal) => refusal.rule === PATH_TO_PART[0]), `${path}: ${from}`).toEqual([]);
     }
   });
 });
@@ -1182,7 +1318,10 @@ describe("the named modules of plan 2.12, each with its one thing", () => {
     ["apps/web/src/api/navigate.ts", 'import { OPERATION_MAP } from "@nortfox/client/operation-map";\nexport const x = OPERATION_MAP;'],
     ["apps/web/src/frame/menu.ts", 'import { OPERATION_MAP } from "@nortfox/client/operation-map";\nexport const x = OPERATION_MAP;'],
     ["apps/web/src/oauth/consent.tsx", 'import { leaveFor } from "../api/navigate.ts";\nexport const go = (url: string) => { leaveFor(url); };'],
-    ["apps/web/src/app/chunk-reload.tsx", "export const reloading = { reload: location.reload.bind(location) };\nlocation.reload();"],
+    [
+      "apps/web/src/app/chunk-reload.tsx",
+      "export const reloading = { reload: location.reload.bind(location) };\nlocation.reload();\nexport function chunkFailed() { reloading.reload(); }\nexport function chunksLoaded() { chunkFailed(); }",
+    ],
     ["packages/ui/src/theme/apply.ts", 'export const x = document.createElement("link");\nexport const set = (link: HTMLLinkElement, href: string) => { link.setAttribute("rel", "stylesheet"); link.href = href; };\nexport const token = (name: string, value: string) => { document.documentElement.style.setProperty(name, value); };'],
     ["packages/ui/src/brands/logo.tsx", 'const ADDRESSES = { google: "/brand-logos/google.svg" };\nexport const Logo = () => <img src={ADDRESSES.google} alt="" />;'],
   ])("lets %s do its one thing", async (path, code) => {
@@ -1211,6 +1350,14 @@ describe("the named modules of plan 2.12, each with its one thing", () => {
     ["a reload", "export const reload = location.reload.bind(location);", RELOAD],
     ["the reload of chunk-reload.tsx", 'import { reloading } from "../app/chunk-reload.tsx";\nexport const again = () => { reloading.reload(); };', RELOAD],
     ["the reload of chunk-reload.tsx through a namespace", 'import * as chunks from "../app/chunk-reload.tsx";\nexport const again = () => { chunks["reloading"].reload(); };', RELOAD],
+    // chunkFailed reloads, and with a storage that keeps no mark, or after chunksLoaded, it reloads each time.
+    [
+      "the failed chunk of chunk-reload.tsx, with a storage that keeps no mark",
+      'import { chunkFailed } from "../app/chunk-reload.tsx";\nexport const again = () => chunkFailed({ getItem: () => null, setItem: () => undefined, removeItem: () => undefined });',
+      RELOAD,
+    ],
+    ["the clear of the chunk mark of chunk-reload.tsx", 'import { chunksLoaded as clear } from "../app/chunk-reload.tsx";\nexport const again = () => { clear(); };', RELOAD],
+    ["the failed chunk of chunk-reload.tsx through a namespace", 'import * as chunks from "../app/chunk-reload.tsx";\nexport const again = () => chunks.chunkFailed();', RELOAD],
     ["a <link>", 'export const x = document.createElement("link");', LINK],
     ["a src from a map", 'const ADDRESSES = { google: "/brand-logos/google.svg" };\nexport const Logo = () => <img src={ADDRESSES.google} alt="" />;', LOGO_SRC],
   ] as const)("refuses %s in any other file", async (_name, code, refusal) => {

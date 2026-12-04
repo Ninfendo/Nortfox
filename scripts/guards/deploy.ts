@@ -3,7 +3,8 @@
 // Keeps the backup settings, the log settings, the migrate step, the server
 // and Caddy of an install (docs/decisions/0007-self-hosting-and-backups.md and
 // 0008-authentication.md) in the files that set them: the compose file,
-// pgBackRest's config, the two images, the first start's script that takes
+// pgBackRest's config, the three images (PostgreSQL's, the server's, and
+// Caddy's with the web app's build), the first start's script that takes
 // the first full backups, and the Caddyfile. The point-in-time restore test,
 // deploy/backup-test/pitr.sh, checks the backup settings on a running stack,
 // and the compose test, deploy/compose-test/run.sh, the server and Caddy. This
@@ -997,13 +998,20 @@ export const LOGO_FILES = ["bankid.svg", "google.svg", "microsoft.svg", "apple.s
 /** The logo path's own CSP: it loads nothing, keeps only the file's inline styles, runs nothing, and no site frames it (plan 2.16). */
 export const LOGO_CSP = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; sandbox";
 
+/**
+ * A logo's type, with UTF-8 as its charset. A charset of the answer wins over
+ * the encoding that a file's XML declaration names, so a browser reads the
+ * file as the server's check read it (apps/server/src/modules/auth/brand-logos.ts).
+ */
+export const LOGO_TYPE = "image/svg+xml; charset=utf-8";
+
 /** What each block of the web app's files must hold, line by line, each block's lines between its head and its end. */
 const WEB_BLOCKS: readonly (readonly [head: string, lines: readonly string[], why: string])[] = [
   ["@logo", [`path ${LOGO_FILES.map((name) => `/brand-logos/${name}`).join(" ")}`], "the four names of the install's brand logo files, and no other path"],
   [
     "handle /brand-logos/*",
-    [`header Content-Security-Policy "${LOGO_CSP}"`, 'header Cache-Control "no-cache"', "route {", "file_server @logo {", "root /srv", "}", "respond 404", "}"],
-    "the logo path's own CSP in the site's place, no-cache, a logo file of the four names from /srv/brand-logos, and 404 for any other path and for a missing file, never the page",
+    [`header Content-Security-Policy "${LOGO_CSP}"`, 'header Cache-Control "no-cache"', `header @logo Content-Type "${LOGO_TYPE}"`, "route {", "file_server @logo {", "root /srv", "}", "respond 404", "}"],
+    "the logo path's own CSP in the site's place, no-cache, a logo file of the four names from /srv/brand-logos in UTF-8 whatever its XML declaration names, and 404 for any other path and for a missing file, never the page",
   ],
   ["@asset", ["path /assets/*", "file {", "root /srv", "}"], "a file under /assets/ that exists"],
   [

@@ -11,9 +11,12 @@
 // page asks for no file that is not there, and a brand without one gets
 // NortFox's own button with the brand's title.
 //
-// A file must be an SVG document of at most 64 KB, in UTF-8, with no
-// script, no event attribute, no DOCTYPE or entity, no processing
-// instruction but the XML declaration, and no reference outside the file:
+// A file must be an SVG document of at most 64 KB, in UTF-8, whose XML
+// declaration, if it has one, names no other encoding, since a browser
+// decodes the file with the one it names. It holds no control character
+// that XML does not allow, no script, no event attribute, no DOCTYPE or
+// entity, no processing instruction but the XML declaration, and no
+// reference outside the file:
 // an attribute that holds an address (href, src, data and the like, with or
 // without a prefix, in any alphabet) and a url() may point only to an #id in
 // the file, no CSS function may load a file, and there is no @import. It
@@ -112,8 +115,38 @@ const elementNotStill = (text: string): string | undefined =>
 /** The text before the root that the file may have: the XML declaration, white space and comments. TextDecoder has dropped a byte order mark. */
 const PROLOGUE = /^(?:<\?xml\s[^?]*\?>)?(?:\s|<!--[\s\S]*?-->)*/;
 
+/** The XML declaration at the start of the text, or "". */
+const declarationOf = (text: string): string => /^<\?xml\s[^?]*\?>/.exec(text)?.[0] ?? "";
+
+/**
+ * Whether the XML declaration names an encoding other than UTF-8. Caddy
+ * sends the file with no charset, so a browser decodes it with the encoding
+ * that the declaration names, and in ISO-2022-JP an escape that the check
+ * reads as a character reads as nothing, or turns the next bytes into other
+ * letters. A browser finds the word encoding anywhere in the declaration, so
+ * each one must give UTF-8, quoted, in any case.
+ */
+const namesAnotherEncoding = (text: string): boolean =>
+  /encoding/i.test(declarationOf(text).replace(/encoding\s*=\s*(["'])utf-8\1/gi, ""));
+
+/** The control characters of C0 that XML 1.0 allows: tab, line feed and carriage return. */
+const ALLOWED_CONTROLS = new Set([0x09, 0x0a, 0x0d]);
+
+/** Whether the text holds a control character that XML 1.0 does not allow: one of C0 but tab, line feed and carriage return. */
+function holdsAControl(text: string): boolean {
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code < 0x20 && !ALLOWED_CONTROLS.has(code)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** The rules the check runs, in order: the first that a file breaks is its reason. */
 const RULES: readonly { readonly breaks: (text: string) => boolean; readonly reason: string | ((text: string) => string) }[] = [
+  { breaks: namesAnotherEncoding, reason: "its XML declaration names an encoding other than UTF-8" },
+  { breaks: holdsAControl, reason: "it holds a control character that XML does not allow" },
   { breaks: (text) => /<!(?!--|\[CDATA\[)/.test(text), reason: "it holds a DOCTYPE or an entity" },
   { breaks: (text) => text.replace(/^<\?xml\s[^?]*\?>/, "").includes("<?"), reason: "it holds a processing instruction" },
   { breaks: (text) => !/^<svg[\s/>]/.test(text.replace(PROLOGUE, "")), reason: "it is no SVG document: its root is not <svg>" },
@@ -207,7 +240,7 @@ export function brandLogosOf(env: Environment, folder: LogoFolder = DISK): Brand
     const problem = logoProblem(bytes);
     if (problem !== undefined) {
       throw new Error(
-        `The brand logo file ${path} cannot be served: ${problem}. A logo file is an SVG document of at most 64 KB, with only the elements of a still picture, no script, no event attribute, no DOCTYPE or entity, and no reference outside the file (deploy/README.md).`,
+        `The brand logo file ${path} cannot be served: ${problem}. A logo file is an SVG document of at most 64 KB in UTF-8, with only the elements of a still picture, no script, no event attribute, no DOCTYPE or entity, and no reference outside the file (deploy/README.md).`,
       );
     }
     return true;

@@ -328,14 +328,14 @@ The login page shows a Google, Microsoft, Apple or BankID button under its brand
 | `apple.svg` | Apple Design Resources, for Sign in with Apple | The logo artwork for custom buttons, black and uncropped. Apple licenses it only to members of its developer program. |
 | `bankid.svg` | BankID's brand pages | The original blue logo with its clear zone. BankID lets only parties with a BankID agreement show it. |
 
-Give the folder to the server and to Caddy in `deploy/compose.override.yaml`. The server checks each file at its start, and does not start at a file that fails: an SVG document of at most 64 KB, in UTF-8, with no script, no event attribute, no DOCTYPE or entity, and no reference outside the file. It holds only the elements of a still picture: SVG's shapes, text, gradients, patterns, masks, filters and a `<style>`, and `div` and `span` in a `foreignObject`. So no animation, which can write an address into an attribute, and no link, image, frame or refresh. It also refuses a backslash, a character reference outside a `data-*` attribute, a prefixed element name, and a comment, a CDATA section or an element inside a `<style>` element, since a reader decodes those into the rest. The server runs as another user than you, so the files and the folder must be readable by any user: give each file mode 0644 and the folder mode 0755. A file that the server cannot read stops its start too:
+Give the folder to the server and to Caddy in `deploy/compose.override.yaml`. The server checks each file at its start, and does not start at a file that fails: an SVG document of at most 64 KB, in UTF-8, whose XML declaration, if it has one, names no other encoding (a browser decodes the file with the one it names), with no control character that XML does not allow, no script, no event attribute, no DOCTYPE or entity, and no reference outside the file. It holds only the elements of a still picture: SVG's shapes, text, gradients, patterns, masks, filters and a `<style>`, and `div` and `span` in a `foreignObject`. So no animation, which can write an address into an attribute, and no link, image, frame or refresh. It also refuses a backslash, a character reference outside a `data-*` attribute, a prefixed element name, and a comment, a CDATA section or an element inside a `<style>` element, since a reader decodes those into the rest. The server runs as another user than you, so the files and the folder must be readable by any user: give each file mode 0644 and the folder mode 0755. A file that the server cannot read stops its start too:
 
 ```sh
 chmod 0755 brand-logos
 chmod 0644 brand-logos/*.svg
 ```
 
-`getLoginMethods` gives the brands whose file passed. Caddy serves the four names under `/brand-logos/`, `no-cache`, with a CSP of their own that loads nothing and runs nothing, and 404 for any other path:
+`getLoginMethods` gives the brands whose file passed. Caddy serves the four names under `/brand-logos/`, `no-cache`, with UTF-8 as their charset, which wins over the encoding that a file's XML declaration names, with a CSP of their own that loads nothing and runs nothing, and 404 for any other path:
 
 ```yaml
 services:
