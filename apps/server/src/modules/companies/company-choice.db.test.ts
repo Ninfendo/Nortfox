@@ -185,7 +185,7 @@ describe("the company choice", () => {
   });
 
   it("works in no company before a choice", async () => {
-    expect(await jsonOf(await getAs(server, session, "/v1/session"))).toEqual({ user: { id: person.id, name: "Alva Berg", email: person.email, language: "sv" }, method: "password-email" });
+    expect(await jsonOf(await getAs(server, session, "/v1/session"))).toEqual({ user: { id: person.id, number: expect.any(Number) as unknown, name: "Alva Berg", email: person.email, language: "sv" }, method: "password-email" });
     const me = await jsonOf(await getAs(server, session, "/v1/me"));
     expect(me["company"]).toBeUndefined();
     expect(me["membership"]).toBeUndefined();
@@ -197,7 +197,7 @@ describe("the company choice", () => {
     const before = await sessionsOf(person.id);
     const chose = await chooseCompany(server, session, alfa.id);
     expect(chose.headers.getSetCookie()).toEqual([]);
-    expect(await jsonOf(chose)).toEqual({ user: { id: person.id, name: "Alva Berg", email: person.email, language: "sv" }, method: "password-email", company: await companyOf(alfa.id) });
+    expect(await jsonOf(chose)).toEqual({ user: { id: person.id, number: expect.any(Number) as unknown, name: "Alva Berg", email: person.email, language: "sv" }, method: "password-email", company: await companyOf(alfa.id) });
     expect(await jsonOf(await getAs(server, session, "/v1/company"))).toEqual(await companyOf(alfa.id));
     expect((await jsonOf(await getAs(server, session, "/v1/session")))["company"]).toEqual(await companyOf(alfa.id));
     // Then Beta, in the same session.
@@ -217,14 +217,14 @@ describe("the company choice", () => {
     await chooseCompany(server, session, alfa.id);
     const me = await jsonOf(await getAs(server, session, "/v1/me"));
     expect(me).toEqual({
-      user: { id: person.id, name: "Alva Berg", email: person.email, language: "sv" },
+      user: { id: person.id, number: expect.any(Number) as unknown, name: "Alva Berg", email: person.email, language: "sv" },
       twoStep: "new_device_90_days",
       // A browser session gets the person's OIDC links: none here.
       oidcLinks: [],
       company: await companyOf(alfa.id),
       membership: { id: alfa.membership, companyId: alfa.id, userId: person.id, status: "active", adminLevel: "owner", idleTimeout: 120, roles: ["owner"], programs: [], programsAdministered: [] },
       // The owner is a system administrator there.
-      permissions: ["company:read", "company:update", "consents:all", "consents:own", "programs:grant", "tokens:all", "tokens:own", "users:admin", "users:read"],
+      permissions: ["clients:admin", "company:read", "company:update", "consents:all", "consents:own", "programs:grant", "tokens:all", "tokens:own", "users:admin", "users:read"],
     });
     await chooseCompany(server, session, beta.id);
     const inBeta = await jsonOf(await getAs(server, session, "/v1/me"));

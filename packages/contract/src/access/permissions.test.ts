@@ -30,8 +30,8 @@ describe("the platform permissions", () => {
     expect(platformPermissions("owner")).toEqual(platformPermissions("admin"));
   });
 
-  it("gives a system administrator the company's details, its users and their programs, every API token and consent of the company, and no work right", () => {
-    expect(SYSTEM_ADMINISTRATOR_PERMISSIONS).toEqual(["company:update", "users:read", "users:admin", "programs:grant", "tokens:all", "consents:all"]);
+  it("gives a system administrator the company's details, its users and their programs, every API token and consent of the company, its compatible clients, and no work right", () => {
+    expect(SYSTEM_ADMINISTRATOR_PERMISSIONS).toEqual(["company:update", "users:read", "users:admin", "programs:grant", "tokens:all", "consents:all", "clients:admin"]);
     expect([...platformPermissions("owner")]).toEqual([
       "company:read",
       "tokens:own",
@@ -42,7 +42,16 @@ describe("the platform permissions", () => {
       "programs:grant",
       "tokens:all",
       "consents:all",
+      "clients:admin",
     ]);
+  });
+
+  it("gives clients:admin, the clients of the compatible API, only to a system administrator (slice 2e, plan D31)", () => {
+    expect(platformPermissions(null).has("clients:admin")).toBe(false);
+    expect(PROGRAM_ADMINISTRATOR_PERMISSIONS).not.toContain("clients:admin");
+    for (const level of ADMIN_LEVELS) {
+      expect(platformPermissions(level).has("clients:admin"), level).toBe(true);
+    }
   });
 
   it("gives a program administrator the users to read and the programs to grant, and never what runs the users or the company", () => {

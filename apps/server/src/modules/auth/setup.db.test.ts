@@ -78,7 +78,7 @@ const LINK_INVALID = {
 };
 
 interface SetupAnswer {
-  readonly user: { readonly id: string; readonly name: string; readonly email: string; readonly language: string };
+  readonly user: { readonly id: string; readonly number: number; readonly name: string; readonly email: string; readonly language: string };
   readonly totpEnrolment: { readonly otpauthUri: string };
 }
 
@@ -95,7 +95,7 @@ describe("the setup link", () => {
     expect(response.status).toBe(201);
     expect(response.headers.getSetCookie()).toEqual([]);
     const answer = (await response.json()) as SetupAnswer;
-    expect(answer.user).toEqual({ id: expect.any(String) as unknown, name: "Åsa Berg", email: "Åsa.Berg@example.com", language: "sv" });
+    expect(answer.user).toEqual({ id: expect.any(String) as unknown, number: expect.any(Number) as unknown, name: "Åsa Berg", email: "Åsa.Berg@example.com", language: "sv" });
     const uri = new URL(answer.totpEnrolment.otpauthUri);
     expect([uri.protocol, uri.host]).toEqual(["otpauth:", "totp"]);
     expect(decodeURIComponent(uri.pathname)).toBe("/NortFox:Åsa.Berg@example.com");

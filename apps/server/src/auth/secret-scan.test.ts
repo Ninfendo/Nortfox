@@ -22,14 +22,17 @@ import {
   expectNoSecretsInMails,
   expectNoTokens,
   expectNoTokensButChallenges,
+  LINK_LINE,
   holdsSecret,
   keepVerifiersOf,
   keptVerifiers,
+  tokensIn,
 } from "../../test/secrets.ts";
 import type { MailMessage } from "../mail/mailer.ts";
 import { emailCodeMail, invitationLink, invitationMail, resetLink, resetMail } from "../mail/texts.ts";
 import { base32Encode, newTotpSecret, otpauthUri } from "./totp.ts";
 import { newToken } from "./tokens.ts";
+import { newClientId, newClientSecret } from "./client-credentials.ts";
 
 describe("the scan of a database row", () => {
   const row = (fields: Record<string, unknown>): string => JSON.stringify({ id: "0d1a5c3e-1234-4567-8901-123456789012", at: "2090-03-15T10:00:00.123456+00:00", ...fields });
@@ -435,5 +438,46 @@ describe("the scan of the MCP login's answers", () => {
         scan([leak]);
       }, leak).toThrow("A token reached an answer, a tool result or a report.");
     }
+  });
+});
+
+// A compatible client's secret is nfx_ and 28 letters and digits, the
+// established length (slice 2e, D17; the owner's choice B of 2026-12-03),
+// shorter than a token's 43. The scans take both lengths, so a leaked
+// secret fails them as a token does, in an answer, a report, a mail and a
+// row; a public client id, nfg_ and 8, is no secret.
+describe("the scans and a compatible client's secret", () => {
+  const secret = newClientSecret();
+  const clientId = newClientId();
+
+  it("find a secret of nfx_ and 28 characters, and still a token of 43, in an answer, a report and a row", () => {
+    for (const leak of [secret, newToken("apiToken")]) {
+      expect(() => {
+        expectNoTokens([JSON.stringify({ clientId, note: leak })]);
+      }).toThrow("A token reached an answer, a tool result or a report.");
+      expect(() => {
+        expectNoTokensButChallenges([], [new Error(`It failed for ${leak}.`)]);
+      }).toThrow("A token reached an answer, a tool result or a report.");
+      expect(tokensIn(JSON.stringify({ id: "0d1a5c3e-1234-4567-8901-123456789012", details: { secret: leak } }))).toEqual([leak]);
+    }
+    expect(tokensIn(`${secret} ${newToken("session")}`)).toHaveLength(2);
+  });
+
+  it("find such a secret in a mail, as a token, also on a link's own line beside another", () => {
+    const mail: MailMessage = resetMail({ to: "alva.berg@example.com", name: "Alva Berg", link: resetLink(MAIL_ORIGIN, newToken("reset")) });
+    expect(() => {
+      expectNoSecretsInMails([{ ...mail, text: `${mail.text}\nAnd ${secret}.` }], {});
+    }).toThrow("A secret reached a mail that does not carry it.");
+    expect(LINK_LINE.exec(`${MAIL_ORIGIN}/x/${secret}`)?.[1]).toBe(secret);
+    expect(LINK_LINE.exec(`${MAIL_ORIGIN}/x/${newToken("reset")}`)?.[1]).toMatch(/^nfp_/);
+  });
+
+  it("take a public client id, nfg_ and 8 letters and digits, for no secret", () => {
+    expect(tokensIn(JSON.stringify({ client: { clientId, clientName: "Testprogrammet" } }))).toEqual([]);
+    expect(() => {
+      expectNoTokens([JSON.stringify({ clientId })]);
+    }).not.toThrow();
+    // Nor anything shorter than the secret: 27 characters after the prefix.
+    expect(tokensIn(secret.slice(0, -1))).toEqual([]);
   });
 });

@@ -257,6 +257,12 @@
             "type": "string",
             "description": "The person's personal e-mail address. A password sign-in takes it as the identifier, in any letter case."
           },
+          "number": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647,
+            "description": "The person's user number: an integer of the install, unique among people and service accounts and never given out again. The compatible API gives it as the user's Id."
+          },
           "language": {
             "type": "string",
             "enum": [
@@ -270,6 +276,7 @@
           "id",
           "name",
           "email",
+          "number",
           "language"
         ],
         "additionalProperties": false,
@@ -1207,7 +1214,8 @@
           "connectfile",
           "inbox",
           "archive",
-          "deletevoucher"
+          "deletevoucher",
+          "integrations"
         ],
         "description": "A scope: what a token may be used for. Each operation that a token may call names one. companyinformation and profile are the established API's, as are the scopes that no operation names yet; companies, users and tokens are NortFox's own. A name is case-sensitive."
       },
@@ -1308,20 +1316,29 @@
             "format": "uuid",
             "description": "The consent's id, which revokeConsent takes."
           },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "mcp",
+              "user",
+              "serviceAccount"
+            ],
+            "description": "mcp for an MCP client's consent; user for a compatible client's that acts as the person who gave it; serviceAccount for a compatible client's service account in the company, which acts as the client itself."
+          },
           "client": {
-            "$ref": "#/components/schemas/OAuthClient"
+            "$ref": "#/components/schemas/ConsentClient"
           },
           "scopes": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/Scope"
+              "$ref": "#/components/schemas/ConsentScope"
             },
-            "description": "The scopes approved, each once, in the order of the list of scopes."
+            "description": "The scopes approved, each once: an MCP client's in the order of the list of scopes, a compatible client's in the order the client asked for them."
           },
           "userId": {
             "type": "string",
             "format": "uuid",
-            "description": "The person who approved them, whom the client's tokens act as."
+            "description": "The person who approved them: the one the client's tokens act as, for the kinds mcp and user, or the one who activated the service account."
           },
           "approvedAt": {
             "type": "string",
@@ -1331,24 +1348,25 @@
         },
         "required": [
           "id",
+          "kind",
           "client",
           "scopes",
           "userId",
           "approvedAt"
         ],
         "additionalProperties": false,
-        "description": "A consent: the scopes a person approved for one MCP client in one company, who approved them and when."
+        "description": "A consent: the scopes a person approved for one client in one company, who approved them and when, and its kind."
       },
-      "OAuthClient": {
+      "ConsentClient": {
         "type": "object",
         "properties": {
           "clientId": {
             "type": "string",
-            "description": "The client's id, nfk_ and 22 characters, which it registered itself with. It is public."
+            "description": "The client's id. It is public: an MCP client's, nfk_ and 22 characters, which it registered itself with, or a compatible client's, nfg_ and 8 letters and digits."
           },
           "clientName": {
             "type": "string",
-            "description": "The client's name, as it registered itself."
+            "description": "The client's name: an MCP client's as it registered itself, a compatible client's as its system administrator gave it."
           }
         },
         "required": [
@@ -1356,7 +1374,185 @@
           "clientName"
         ],
         "additionalProperties": false,
-        "description": "An MCP client: a program that logs in to /mcp through NortFox's OAuth 2.1 server."
+        "description": "The client of a consent: an MCP client, a program that logs in to /mcp through NortFox's OAuth 2.1 server, or a client of the compatible API, which any company may have registered."
+      },
+      "ConsentScope": {
+        "type": "string",
+        "enum": [
+          "companyinformation",
+          "profile",
+          "companies",
+          "users",
+          "tokens",
+          "bookkeeping",
+          "settings",
+          "costcenter",
+          "project",
+          "currency",
+          "supplier",
+          "supplierinvoice",
+          "payment",
+          "connectfile",
+          "inbox",
+          "archive",
+          "deletevoucher",
+          "integrations",
+          "article",
+          "assets",
+          "customer",
+          "developerapi",
+          "invoice",
+          "offer",
+          "order",
+          "price",
+          "print",
+          "salary",
+          "timereporting",
+          "warehouse",
+          "warehousecustomdocument"
+        ],
+        "description": "A scope that a consent holds: one of an MCP client's scopes, or of a compatible client's. A name is case-sensitive."
+      },
+      "NewClient": {
+        "type": "object",
+        "properties": {
+          "clientId": {
+            "type": "string",
+            "pattern": "^nfg_[A-Za-z0-9]{8}$",
+            "description": "The client's id, nfg_ and 8 letters and digits, which NortFox gave it. It is public, and never changes."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "The client's name, on one line, which the people who activate it see."
+          },
+          "redirectUri": {
+            "type": "string",
+            "description": "The one redirect URI: https, or http to 127.0.0.1, [::1] or localhost, with no user, no fragment and nothing outside visible ASCII, of at most 2000 characters. The authorization step sends the browser only here."
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClientScope"
+            },
+            "description": "The scopes the client may ask for, each once, in the order of the list of client scopes."
+          },
+          "pkceRequired": {
+            "type": "boolean",
+            "description": "Whether the client must send a PKCE challenge at the authorization step."
+          },
+          "serviceAccountsAllowed": {
+            "type": "boolean",
+            "description": "Whether a company may activate the client as a service account, which acts as the client itself and as no person."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the client was registered."
+          },
+          "clientSecret": {
+            "type": "string",
+            "pattern": "^nfx_[A-Za-z0-9]{28}$",
+            "description": "The client's secret, nfx_ and 28 letters and digits: the program sends it with its client id in HTTP Basic. It is shown once, in this answer, and the server keeps only its hash."
+          }
+        },
+        "required": [
+          "clientId",
+          "name",
+          "redirectUri",
+          "scopes",
+          "pkceRequired",
+          "serviceAccountsAllowed",
+          "createdAt",
+          "clientSecret"
+        ],
+        "additionalProperties": false,
+        "description": "A client with its secret, which only the answers of createClient and rotateClientSecret give."
+      },
+      "ClientScope": {
+        "type": "string",
+        "enum": [
+          "archive",
+          "article",
+          "assets",
+          "bookkeeping",
+          "companyinformation",
+          "connectfile",
+          "costcenter",
+          "currency",
+          "customer",
+          "deletevoucher",
+          "developerapi",
+          "inbox",
+          "invoice",
+          "offer",
+          "order",
+          "payment",
+          "price",
+          "print",
+          "profile",
+          "project",
+          "salary",
+          "settings",
+          "supplier",
+          "supplierinvoice",
+          "timereporting",
+          "warehouse",
+          "warehousecustomdocument"
+        ],
+        "description": "A scope that a client of the compatible API may register and ask for: a scope name of the established API. A name for a module that NortFox does not have yet grants nothing. A name is case-sensitive."
+      },
+      "Client": {
+        "type": "object",
+        "properties": {
+          "clientId": {
+            "type": "string",
+            "pattern": "^nfg_[A-Za-z0-9]{8}$",
+            "description": "The client's id, nfg_ and 8 letters and digits, which NortFox gave it. It is public, and never changes."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "The client's name, on one line, which the people who activate it see."
+          },
+          "redirectUri": {
+            "type": "string",
+            "description": "The one redirect URI: https, or http to 127.0.0.1, [::1] or localhost, with no user, no fragment and nothing outside visible ASCII, of at most 2000 characters. The authorization step sends the browser only here."
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ClientScope"
+            },
+            "description": "The scopes the client may ask for, each once, in the order of the list of client scopes."
+          },
+          "pkceRequired": {
+            "type": "boolean",
+            "description": "Whether the client must send a PKCE challenge at the authorization step."
+          },
+          "serviceAccountsAllowed": {
+            "type": "boolean",
+            "description": "Whether a company may activate the client as a service account, which acts as the client itself and as no person."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the client was registered."
+          }
+        },
+        "required": [
+          "clientId",
+          "name",
+          "redirectUri",
+          "scopes",
+          "pkceRequired",
+          "serviceAccountsAllowed",
+          "createdAt"
+        ],
+        "additionalProperties": false,
+        "description": "A client of the compatible API, registered in the company: a program that logs in with its client id and its secret. No answer but two gives the secret."
       },
       "Profile": {
         "type": "object",
@@ -7611,7 +7807,7 @@
                       "$ref": "#/components/schemas/Scope"
                     },
                     "minItems": 1,
-                    "maxItems": 17,
+                    "maxItems": 18,
                     "description": "The token's scopes, one or more, each by its exact name. Each is kept once, in the order of the list of scopes."
                   }
                 },
@@ -8205,7 +8401,7 @@
                       "$ref": "#/components/schemas/Scope"
                     },
                     "minItems": 1,
-                    "maxItems": 17,
+                    "maxItems": 18,
                     "description": "The scopes the person approves, one or more of those the request asks for. Each is kept once, in the order of the list of scopes."
                   }
                 },
@@ -8477,11 +8673,11 @@
           "tokens"
         ],
         "summary": "List the consents",
-        "description": "Lists the live consents of the company, in the order they were given: the actor's own, or every one of the company for a system administrator. A revoked consent is not listed.",
+        "description": "Lists the live consents of the company, of MCP clients and of compatible clients, service accounts included, in the order they were given: the actor's own, or every one of the company for a system administrator. A revoked consent, and one of a deleted client, is not listed.",
         "x-nortfox": {
           "permission": "consents:own",
           "scope": "tokens",
-          "tool": "Lists the live consents of MCP clients in the company you work in: your own, or every one for a system administrator.",
+          "tool": "Lists the live consents of MCP clients and compatible clients in the company you work in: your own, or every one for a system administrator.",
           "assistant": false,
           "writes": false,
           "list": true,
@@ -8623,11 +8819,11 @@
           "tokens"
         ],
         "summary": "Revoke a consent",
-        "description": "Revokes a live consent of the company: the actor's own, or any of the company's for a system administrator. Every token it gave is refused from the next request on. Any other id, also one of a revoked consent or of another's for a member, gets 422 consent-not-found.",
+        "description": "Revokes a live consent of the company: the actor's own, or any of the company's for a system administrator. Every token it gave is refused from the next request on. Any other id, also one of a revoked consent, of a deleted client's or of another's for a member, gets 422 consent-not-found.",
         "x-nortfox": {
           "permission": "consents:own",
           "scope": "tokens",
-          "tool": "Revokes a consent of an MCP client in the company you work in: your own, or any for a system administrator.",
+          "tool": "Revokes a consent of an MCP client or a compatible client in the company you work in: your own, or any for a system administrator.",
           "assistant": false,
           "writes": true,
           "list": false,
@@ -8721,6 +8917,947 @@
           },
           "409": {
             "description": "A request with the same idempotency key is still running.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A rule refused the request, or a write's idempotency key belongs to another request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed. The answer holds no detail of the error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/clients": {
+      "post": {
+        "operationId": "createClient",
+        "tags": [
+          "clients"
+        ],
+        "summary": "Register a client",
+        "description": "Registers a client of the compatible API in the company the session works in, with its name, its redirect URI, its scopes and its two settings. NortFox gives it its client id and its secret. The answer shows the secret once; the server keeps only its hash, and a repeat with the key gets 409 answer-shown-once, with the client and no secret. It needs a browser session, so a token never gets a client's secret: a token is refused it with 403 session-required. A session from a BankID login gets 422 bankid-session-not-allowed, and nothing changes.",
+        "x-nortfox": {
+          "permission": "clients:admin",
+          "scope": null,
+          "tool": "Registers a client of the compatible API. It needs a browser session, so this tool refuses a call that comes with a token.",
+          "assistant": false,
+          "writes": true,
+          "list": false,
+          "session": "only",
+          "company": "credential",
+          "personalOutput": [],
+          "secretOutput": [
+            "/clientSecret"
+          ],
+          "verifies": null
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(\"[\\x21\\x23-\\x5b\\x5d-\\x7e]{1,255}\"|[\\x21\\x23-\\x5b\\x5d-\\x7e]{1,255})$",
+              "description": "A key you choose for this write, 1 to 255 characters of visible ASCII without \" and \\. Send the same key with the same input again, and you get 409 answer-shown-once instead of a second write, with the first answer less its secret, which is shown only once. The draft's quoted form, \"key\", is taken too."
+            },
+            "required": true,
+            "description": "A key you choose for this write, 1 to 255 characters of visible ASCII without \" and \\. Send the same key with the same input again, and you get 409 answer-shown-once instead of a second write, with the first answer less its secret, which is shown only once. The draft's quoted form, \"key\", is taken too.",
+            "name": "Idempotency-Key",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100,
+                    "description": "The client's name, on one line, which the people who activate it see."
+                  },
+                  "redirectUri": {
+                    "type": "string",
+                    "description": "The one redirect URI: https, or http to 127.0.0.1, [::1] or localhost, with no user, no fragment and nothing outside visible ASCII, of at most 2000 characters. The authorization step sends the browser only here."
+                  },
+                  "scopes": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/ClientScope"
+                    },
+                    "minItems": 1,
+                    "maxItems": 27,
+                    "description": "The scopes the client may ask for, one or more, each by its exact name. Each is kept once, in the order of the list of client scopes."
+                  },
+                  "pkceRequired": {
+                    "type": "boolean",
+                    "description": "Whether the client must send a PKCE challenge at the authorization step."
+                  },
+                  "serviceAccountsAllowed": {
+                    "type": "boolean",
+                    "description": "Whether a company may activate the client as a service account, which acts as the client itself and as no person."
+                  }
+                },
+                "required": [
+                  "name",
+                  "redirectUri",
+                  "scopes",
+                  "pkceRequired",
+                  "serviceAccountsAllowed"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "A client with its secret, which only the answers of createClient and rotateClientSecret give.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewClient"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request does not fit the operation. Each field problem names its field.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No actor: the request carries no credential that names one.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge, as RFC 9110 asks of every 401: Cookie realm=\"NortFox\", cookie-name=\"__Host-nortfox-session\".",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request may not call the operation: the credential is a token, and the operation needs a browser session (session-required); or the credential names no company (company-required), or the actor lacks the operation's permission (permission-missing); or it carries the session cookie without the install's own Origin, as a page of another site sends it (origin-not-allowed).",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "To a token, which the operation refuses with session-required: Bearer realm=\"NortFox\", error=\"insufficient_scope\" (RFC 6750, 3.1). A session's 403 carries none.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A request with the same idempotency key is still running; or the same request came again with its key, and its first answer held a secret, which is shown only once (answer-shown-once).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than 1 MiB.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body is not application/json.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A rule refused the request, or a write's idempotency key belongs to another request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed. The answer holds no detail of the error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "listClients",
+        "tags": [
+          "clients"
+        ],
+        "summary": "List the clients",
+        "description": "Lists the company's clients of the compatible API, in the order they were registered, without their secrets. A deleted client is not listed.",
+        "x-nortfox": {
+          "permission": "clients:admin",
+          "scope": "integrations",
+          "tool": "Lists the clients of the compatible API that the company you work in registered, without their secrets.",
+          "assistant": false,
+          "writes": false,
+          "list": true,
+          "session": null,
+          "company": "credential",
+          "personalOutput": [],
+          "secretOutput": [],
+          "verifies": null
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "default": 100,
+              "description": "How many items a page holds: from 1 to 500. Any other whole number gives 100."
+            },
+            "required": false,
+            "description": "How many items a page holds: from 1 to 500. Any other whole number gives 100.",
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Where the page starts: the nextCursor of the page before. Leave it out for the first page."
+            },
+            "required": false,
+            "description": "Where the page starts: the nextCursor of the page before. Leave it out for the first page.",
+            "name": "cursor",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of the list.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Client"
+                      },
+                      "description": "The items of this page, in the list's order."
+                    },
+                    "nextCursor": {
+                      "type": "string",
+                      "description": "Where the next page starts. It is absent on the last page."
+                    },
+                    "total": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "How many items the whole list holds."
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "total"
+                  ],
+                  "additionalProperties": false,
+                  "description": "A page of the list."
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request does not fit the operation. Each field problem names its field.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No actor: the request carries no credential that names one.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge, as RFC 9110 asks of every 401: Cookie realm=\"NortFox\", cookie-name=\"__Host-nortfox-session\", Bearer realm=\"NortFox\". To a request whose bearer token names no actor, the Bearer challenge is Bearer realm=\"NortFox\", error=\"invalid_token\" (RFC 6750, 3.1).",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request may not call the operation: the credential is a token that lacks the operation's scope (scope-missing); or the credential names no company (company-required), or the actor lacks the operation's permission (permission-missing).",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "To a token: Bearer realm=\"NortFox\", error=\"insufficient_scope\", scope=\"integrations\" when the token lacks the scope (scope-missing), and Bearer realm=\"NortFox\", error=\"insufficient_scope\" when its person lacks the permission (permission-missing) (RFC 6750, 3.1). A session's 403 carries none.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed. The answer holds no detail of the error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/clients/{clientId}": {
+      "get": {
+        "operationId": "getClient",
+        "tags": [
+          "clients"
+        ],
+        "summary": "Read a client",
+        "description": "Reads one of the company's clients of the compatible API, without its secret. A client of another company, a deleted client and an id that names none get the same 422 client-not-found.",
+        "x-nortfox": {
+          "permission": "clients:admin",
+          "scope": "integrations",
+          "tool": "Gives one client of the compatible API of the company you work in, by its client id, without its secret.",
+          "assistant": false,
+          "writes": false,
+          "list": false,
+          "session": null,
+          "company": "credential",
+          "personalOutput": [],
+          "secretOutput": [],
+          "verifies": null
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^nfg_[A-Za-z0-9]{8}$",
+              "description": "The client's id, nfg_ and 8 letters and digits."
+            },
+            "required": true,
+            "description": "The client's id, nfg_ and 8 letters and digits.",
+            "name": "clientId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A client of the compatible API, registered in the company: a program that logs in with its client id and its secret. No answer but two gives the secret.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Client"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request does not fit the operation. Each field problem names its field.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No actor: the request carries no credential that names one.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge, as RFC 9110 asks of every 401: Cookie realm=\"NortFox\", cookie-name=\"__Host-nortfox-session\", Bearer realm=\"NortFox\". To a request whose bearer token names no actor, the Bearer challenge is Bearer realm=\"NortFox\", error=\"invalid_token\" (RFC 6750, 3.1).",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request may not call the operation: the credential is a token that lacks the operation's scope (scope-missing); or the credential names no company (company-required), or the actor lacks the operation's permission (permission-missing).",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "To a token: Bearer realm=\"NortFox\", error=\"insufficient_scope\", scope=\"integrations\" when the token lacks the scope (scope-missing), and Bearer realm=\"NortFox\", error=\"insufficient_scope\" when its person lacks the permission (permission-missing) (RFC 6750, 3.1). A session's 403 carries none.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A rule refused the request, or a write's idempotency key belongs to another request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed. The answer holds no detail of the error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateClient",
+        "tags": [
+          "clients"
+        ],
+        "summary": "Change a client",
+        "description": "Changes one of the company's clients of the compatible API: any of its name, its redirect URI, its scopes and its two settings. A field left out stays. Every consent and service account of the client keeps what it was given: a program gets new scopes with a new activation. A client of another company, a deleted client and an id that names none get the same 422 client-not-found.",
+        "x-nortfox": {
+          "permission": "clients:admin",
+          "scope": "integrations",
+          "tool": "Changes a client of the compatible API of the company you work in: its name, redirect URI, scopes or settings.",
+          "assistant": false,
+          "writes": true,
+          "list": false,
+          "session": null,
+          "company": "credential",
+          "personalOutput": [],
+          "secretOutput": [],
+          "verifies": null
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^nfg_[A-Za-z0-9]{8}$",
+              "description": "The client's id, nfg_ and 8 letters and digits."
+            },
+            "required": true,
+            "description": "The client's id, nfg_ and 8 letters and digits.",
+            "name": "clientId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(\"[\\x21\\x23-\\x5b\\x5d-\\x7e]{1,255}\"|[\\x21\\x23-\\x5b\\x5d-\\x7e]{1,255})$",
+              "description": "A key you choose for this write, 1 to 255 characters of visible ASCII without \" and \\. Send the same key with the same input again, and you get the first answer back instead of a second write. The draft's quoted form, \"key\", is taken too."
+            },
+            "required": true,
+            "description": "A key you choose for this write, 1 to 255 characters of visible ASCII without \" and \\. Send the same key with the same input again, and you get the first answer back instead of a second write. The draft's quoted form, \"key\", is taken too.",
+            "name": "Idempotency-Key",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100,
+                    "description": "The client's name, on one line, which the people who activate it see."
+                  },
+                  "redirectUri": {
+                    "type": "string",
+                    "description": "The one redirect URI: https, or http to 127.0.0.1, [::1] or localhost, with no user, no fragment and nothing outside visible ASCII, of at most 2000 characters. The authorization step sends the browser only here."
+                  },
+                  "scopes": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/ClientScope"
+                    },
+                    "minItems": 1,
+                    "maxItems": 27,
+                    "description": "The scopes the client may ask for, one or more, each by its exact name. Each is kept once, in the order of the list of client scopes."
+                  },
+                  "pkceRequired": {
+                    "type": "boolean",
+                    "description": "Whether the client must send a PKCE challenge at the authorization step."
+                  },
+                  "serviceAccountsAllowed": {
+                    "type": "boolean",
+                    "description": "Whether a company may activate the client as a service account, which acts as the client itself and as no person."
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "A client of the compatible API, registered in the company: a program that logs in with its client id and its secret. No answer but two gives the secret.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Client"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request does not fit the operation. Each field problem names its field.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No actor: the request carries no credential that names one.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge, as RFC 9110 asks of every 401: Cookie realm=\"NortFox\", cookie-name=\"__Host-nortfox-session\", Bearer realm=\"NortFox\". To a request whose bearer token names no actor, the Bearer challenge is Bearer realm=\"NortFox\", error=\"invalid_token\" (RFC 6750, 3.1).",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request may not call the operation: the credential is a token that lacks the operation's scope (scope-missing); or the credential names no company (company-required), or the actor lacks the operation's permission (permission-missing); or it carries the session cookie without the install's own Origin, as a page of another site sends it (origin-not-allowed).",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "To a token: Bearer realm=\"NortFox\", error=\"insufficient_scope\", scope=\"integrations\" when the token lacks the scope (scope-missing), and Bearer realm=\"NortFox\", error=\"insufficient_scope\" when its person lacks the permission (permission-missing) (RFC 6750, 3.1). A session's 403 carries none.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A request with the same idempotency key is still running.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than 1 MiB.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body is not application/json.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A rule refused the request, or a write's idempotency key belongs to another request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed. The answer holds no detail of the error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteClient",
+        "tags": [
+          "clients"
+        ],
+        "summary": "Delete a client",
+        "description": "Deletes one of the company's clients of the compatible API. Every token it gave is refused from the next request on, in every company that activated it, and those companies' lists of consents show its consents no more. The company's behandlingshistorik records the deletion. A client of another company, a deleted client and an id that names none get the same 422 client-not-found.",
+        "x-nortfox": {
+          "permission": "clients:admin",
+          "scope": "integrations",
+          "tool": "Deletes a client of the compatible API of the company you work in. Every token it gave stops, in every company.",
+          "assistant": false,
+          "writes": true,
+          "list": false,
+          "session": null,
+          "company": "credential",
+          "personalOutput": [],
+          "secretOutput": [],
+          "verifies": null
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^nfg_[A-Za-z0-9]{8}$",
+              "description": "The client's id, nfg_ and 8 letters and digits."
+            },
+            "required": true,
+            "description": "The client's id, nfg_ and 8 letters and digits.",
+            "name": "clientId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(\"[\\x21\\x23-\\x5b\\x5d-\\x7e]{1,255}\"|[\\x21\\x23-\\x5b\\x5d-\\x7e]{1,255})$",
+              "description": "A key you choose for this write, 1 to 255 characters of visible ASCII without \" and \\. Send the same key with the same input again, and you get the first answer back instead of a second write. The draft's quoted form, \"key\", is taken too."
+            },
+            "required": true,
+            "description": "A key you choose for this write, 1 to 255 characters of visible ASCII without \" and \\. Send the same key with the same input again, and you get the first answer back instead of a second write. The draft's quoted form, \"key\", is taken too.",
+            "name": "Idempotency-Key",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done. The answer has no body."
+          },
+          "400": {
+            "description": "The request does not fit the operation. Each field problem names its field.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No actor: the request carries no credential that names one.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge, as RFC 9110 asks of every 401: Cookie realm=\"NortFox\", cookie-name=\"__Host-nortfox-session\", Bearer realm=\"NortFox\". To a request whose bearer token names no actor, the Bearer challenge is Bearer realm=\"NortFox\", error=\"invalid_token\" (RFC 6750, 3.1).",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request may not call the operation: the credential is a token that lacks the operation's scope (scope-missing); or the credential names no company (company-required), or the actor lacks the operation's permission (permission-missing); or it carries the session cookie without the install's own Origin, as a page of another site sends it (origin-not-allowed).",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "To a token: Bearer realm=\"NortFox\", error=\"insufficient_scope\", scope=\"integrations\" when the token lacks the scope (scope-missing), and Bearer realm=\"NortFox\", error=\"insufficient_scope\" when its person lacks the permission (permission-missing) (RFC 6750, 3.1). A session's 403 carries none.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A request with the same idempotency key is still running.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A rule refused the request, or a write's idempotency key belongs to another request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed. The answer holds no detail of the error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/clients/{clientId}/secret": {
+      "post": {
+        "operationId": "rotateClientSecret",
+        "tags": [
+          "clients"
+        ],
+        "summary": "Give a client a new secret",
+        "description": "Gives one of the company's clients of the compatible API a new secret. The old one is refused from then on. The answer shows the new secret once; the server keeps only its hash, and a repeat with the key gets 409 answer-shown-once, with the client and no secret. A client of another company, a deleted client and an id that names none get the same 422 client-not-found. It needs a browser session, so a token never gets a client's secret: a token is refused it with 403 session-required. A session from a BankID login gets 422 bankid-session-not-allowed, and nothing changes.",
+        "x-nortfox": {
+          "permission": "clients:admin",
+          "scope": null,
+          "tool": "Gives a client of the compatible API a new secret. It needs a browser session, so this tool refuses a call that comes with a token.",
+          "assistant": false,
+          "writes": true,
+          "list": false,
+          "session": "only",
+          "company": "credential",
+          "personalOutput": [],
+          "secretOutput": [
+            "/clientSecret"
+          ],
+          "verifies": null
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^nfg_[A-Za-z0-9]{8}$",
+              "description": "The client's id, nfg_ and 8 letters and digits."
+            },
+            "required": true,
+            "description": "The client's id, nfg_ and 8 letters and digits.",
+            "name": "clientId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(\"[\\x21\\x23-\\x5b\\x5d-\\x7e]{1,255}\"|[\\x21\\x23-\\x5b\\x5d-\\x7e]{1,255})$",
+              "description": "A key you choose for this write, 1 to 255 characters of visible ASCII without \" and \\. Send the same key with the same input again, and you get 409 answer-shown-once instead of a second write, with the first answer less its secret, which is shown only once. The draft's quoted form, \"key\", is taken too."
+            },
+            "required": true,
+            "description": "A key you choose for this write, 1 to 255 characters of visible ASCII without \" and \\. Send the same key with the same input again, and you get 409 answer-shown-once instead of a second write, with the first answer less its secret, which is shown only once. The draft's quoted form, \"key\", is taken too.",
+            "name": "Idempotency-Key",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A client with its secret, which only the answers of createClient and rotateClientSecret give.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewClient"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request does not fit the operation. Each field problem names its field.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No actor: the request carries no credential that names one.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge, as RFC 9110 asks of every 401: Cookie realm=\"NortFox\", cookie-name=\"__Host-nortfox-session\".",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request may not call the operation: the credential is a token, and the operation needs a browser session (session-required); or the credential names no company (company-required), or the actor lacks the operation's permission (permission-missing); or it carries the session cookie without the install's own Origin, as a page of another site sends it (origin-not-allowed).",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "To a token, which the operation refuses with session-required: Bearer realm=\"NortFox\", error=\"insufficient_scope\" (RFC 6750, 3.1). A session's 403 carries none.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A request with the same idempotency key is still running; or the same request came again with its key, and its first answer held a secret, which is shown only once (answer-shown-once).",
             "content": {
               "application/problem+json": {
                 "schema": {

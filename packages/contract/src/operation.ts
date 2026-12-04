@@ -38,8 +38,10 @@ export const PERMISSIONS = {
     "Grant, narrow, move and remove the members' programs, and set their Rapporter and Register/Övrigt rights. A program administrator does it only for the programs they administer.",
   "tokens:own": "Make API tokens of your own in the company, in a browser session, and list and revoke them.",
   "tokens:all": "List and revoke every API token of the company, beside your own. No operation needs it by itself: it widens what tokens:own gives.",
-  "consents:own": "List and revoke the consents you gave MCP clients in the company.",
+  "consents:own": "List and revoke the consents you gave MCP clients and clients of the compatible API in the company.",
   "consents:all": "List and revoke every consent of the company, beside your own. No operation needs it by itself: it widens what consents:own gives.",
+  "clients:admin":
+    "Register the company's clients of the compatible API and give one a new secret, in a browser session, list, read, change and delete them, and activate a client's service account in the company.",
 } as const;
 
 export type Permission = keyof typeof PERMISSIONS;

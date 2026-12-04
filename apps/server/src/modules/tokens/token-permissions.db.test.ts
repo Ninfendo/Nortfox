@@ -79,7 +79,7 @@ describe("a token's permissions", () => {
   it("holds a system administrator's rights, all the tokens of the company among them", async () => {
     const { token } = await makeApiToken(server, alfa.session, { scopes: ["profile"] });
     const me = await jsonOf<Me>(await asToken(server, token, "GET", "/v1/me"));
-    expect(me.permissions).toEqual(["company:read", "company:update", "consents:all", "consents:own", "programs:grant", "tokens:all", "tokens:own", "users:admin", "users:read"]);
+    expect(me.permissions).toEqual(["clients:admin", "company:read", "company:update", "consents:all", "consents:own", "programs:grant", "tokens:all", "tokens:own", "users:admin", "users:read"]);
   });
 
   it("leaves no token in an answer and no secret at rest", async () => {

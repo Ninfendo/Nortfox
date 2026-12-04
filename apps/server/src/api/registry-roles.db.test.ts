@@ -38,8 +38,8 @@
 // The MCP calls carry a real MCP token of the member, from an MCP client's
 // login through the person's step, with every scope. A token is refused an
 // operation that needs a browser session before its permission is read
-// (api/operation.ts, authorize), so createApiToken's tool answers every
-// member 403 session-required.
+// (api/operation.ts, authorize), so the tools of createApiToken, createClient
+// and rotateClientSecret answer every member 403 session-required.
 
 import {
   CATALOGUE_PERMISSIONS,
@@ -73,6 +73,7 @@ import {
   type TestIdentity,
 } from "../../test/sign-in.ts";
 import { approveThroughStep, expectNoTokensButIssuedFromSignInApps, mcpLogin } from "../../test/oauth.ts";
+import { makeClient } from "../../test/clients.ts";
 import { makeApiToken } from "../../test/tokens.ts";
 import { apiCompany, calls, invite, newMember, sessionIn, type ApiCompany, type TestMember } from "../../test/users.ts";
 
@@ -91,8 +92,8 @@ const OPERATIONS: readonly Operation[] = [
 /** What every active member holds (issue 12, "Roles, admin levels, programs and permissions" 2; "API tokens" 3; OAuth for MCP clients 7): they read the company, and run their own API tokens and consents. */
 const MEMBER = ["company:read", "tokens:own", "consents:own"];
 
-/** What a system administrator holds, the owner and the admin alike: a member's own, the company's details, its users and their programs, and every API token and consent of the company. */
-const SYSTEM_ADMINISTRATOR = [...MEMBER, "company:update", "users:read", "users:admin", "programs:grant", "tokens:all", "consents:all"];
+/** What a system administrator holds, the owner and the admin alike: a member's own, the company's details, its users and their programs, every API token and consent of the company, and its clients of the compatible API. */
+const SYSTEM_ADMINISTRATOR = [...MEMBER, "company:update", "users:read", "users:admin", "programs:grant", "tokens:all", "consents:all", "clients:admin"];
 
 /**
  * The permissions that no operation needs: each widens what an operation
@@ -211,6 +212,7 @@ describe("every operation and every role", () => {
   let invited: string;
   let ownersToken: string;
   let ownersConsent: string;
+  let ownersClient: string;
 
   beforeAll(async () => {
     db = await freshDatabase();
@@ -229,6 +231,7 @@ describe("every operation and every role", () => {
     await approveThroughStep(server, company.session, company.id);
     const [consent] = (await jsonOf<{ items: { id: string }[] }>(await getAs(server, company.session, "/v1/consents"))).items;
     ownersConsent = consent?.id ?? "";
+    ownersClient = (await makeClient(server, company.session)).clientId;
   });
 
   afterAll(async () => {
@@ -248,6 +251,7 @@ describe("every operation and every role", () => {
     joinedCompanyOf: () => Promise.reject(new Error("No operation with a permission takes another company.")),
     tokenOf: () => Promise.resolve(ownersToken),
     authorizationRequest: () => Promise.reject(new Error("No operation with a permission takes an authorization request.")),
+    clientOf: () => Promise.resolve(ownersClient),
     consentOf: () => Promise.resolve(ownersConsent),
     emailCodeOf: () => Promise.reject(new Error("No operation with a permission takes the code of a new e-mail address.")),
     totpCodeOf: () => Promise.reject(new Error("No operation with a permission takes a code of a new TOTP secret.")),
@@ -282,6 +286,8 @@ describe("every operation and every role", () => {
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.events AS t),
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.api_tokens AS t),
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.consents AS t),
+         (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.compatible_clients AS t),
+         (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.compatible_client_secrets AS t),
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.idempotency_keys AS t),
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM ledger.idempotency_keys AS t),
          (SELECT pg_catalog.count(*) FROM audit.history)
@@ -390,6 +396,12 @@ describe("every operation and every role", () => {
       "revokeApiToken",
       "listConsents",
       "revokeConsent",
+      "createClient",
+      "listClients",
+      "getClient",
+      "updateClient",
+      "rotateClientSecret",
+      "deleteClient",
     ]);
     expect(RIGHT_CHECKS).toHaveLength(64);
     const holders = [...SIX_ROLES, ...SMALLEST_SETS];

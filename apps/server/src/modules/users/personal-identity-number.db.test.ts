@@ -146,7 +146,7 @@ describe("adding a personnummer", () => {
     expect(await numberOf(person.id)).toBeNull();
     const added = await jsonOf(await profile.addPersonalIdentityNumber(server, session, { personalIdentityNumber: FIRST, password: person.password }));
     expect(added).toEqual({
-      user: { id: person.id, name: "Alva Berg", email: person.email, language: "sv" },
+      user: { id: person.id, number: expect.any(Number) as unknown, name: "Alva Berg", email: person.email, language: "sv" },
       personalIdentityNumber: FIRST,
       twoStep: "new_device_90_days",
     });

@@ -81,6 +81,7 @@ export const sv = {
   "problem.authorization-request-invalid": "Auktoriseringsbegäran fungerar inte: den är okänd, redan godkänd eller nekad, äldre än 10 minuter eller startades i en annan webbläsare.",
   "problem.scope-not-requested": "Klienten bad inte om omfånget som {pointer} anger: godkänn bara omfång som begäran ber om.",
   "problem.consent-not-found": "Företaget har inget giltigt medgivande med det id som consentId anger och som aktören får återkalla.",
+  "problem.client-not-found": "Företaget har ingen giltig klient med det klient-id som clientId anger.",
   "problem.verification-required": "En ändring av inloggningsuppgifter kräver en verifiering: personens lösenord, skickat med ändringen.",
   "problem.verification-failed": "Verifieringen misslyckades: lösenordet är fel.",
   "problem.verification-failed.code": "Verifieringen misslyckades: koden är fel, eller så har den gått ut.",
@@ -94,7 +95,7 @@ export const sv = {
   "problem.bankid-unknown-person": "Inget NortFox ID har personnumret som loggade in i BankID-appen. Lägg först till ditt personnummer i ditt NortFox ID, inloggad på ett annat sätt.",
   "problem.bankid-login-required": "En verifiering med BankID kräver en session från en inloggning med BankID. Ange lösenordet som verifiering i stället.",
   "problem.password-verification-required": "BankID får inte godkänna den här ändringen: en ändring som ger ut ett annat sätt att logga in kräver lösenordet.",
-  "problem.bankid-session-not-allowed": "En session från en inloggning med BankID skapar ingen API-token och godkänner ingen MCP-klient. Logga in med lösenordet för att göra det.",
+  "problem.bankid-session-not-allowed": "En session från en inloggning med BankID skapar ingen API-token, registrerar ingen klient, ger ingen klient en ny hemlighet och godkänner ingen MCP-klient. Logga in med lösenordet för att göra det.",
   "problem.oidc-not-configured": "Den här installationen har ingen OIDC-leverantör med det id:t, så en inloggning eller en koppling med den fungerar inte här.",
   "problem.oidc-link-failed": "Kopplingen misslyckades: leverantörens svar passar ingen koppling som den här sessionen startade för leverantören inom 10 minuter och inte har använt, eller så avvisade leverantören sin kod. Starta kopplingen igen.",
   "problem.oidc-account-taken": "Ett annat NortFox ID har kopplat det här kontot hos leverantören.",
@@ -229,6 +230,7 @@ export const sv = {
   "permission.tokens:all": "Alla API-token",
   "permission.consents:own": "Egna medgivanden",
   "permission.consents:all": "Alla medgivanden",
+  "permission.clients:admin": "Hantera integrationer",
   "permission.vouchers.view": "Verifikationer",
   "permission.vouchers.book": "Bokför",
   "permission.vouchers.delete": "Radera",
@@ -311,6 +313,7 @@ export const sv = {
   "scope.inbox": "Inkorg",
   "scope.archive": "Arkiv",
   "scope.deletevoucher": "Radera verifikationer",
+  "scope.integrations": "Integrationer",
 
   // Utseende, the appearance (docs/design/theming.md): each value's name, as getAppearanceCatalogue gives it
   // and the switcher shows it. The styles' and the fonts' names are their own. The base colours, the hues,

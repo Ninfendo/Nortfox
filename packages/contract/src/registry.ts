@@ -16,6 +16,7 @@ import {
   useRecoveryCode,
   verifyTotp,
 } from "./operations/auth.ts";
+import { createClient, deleteClient, getClient, listClients, rotateClientSecret, updateClient } from "./operations/clients.ts";
 import { createCompany, getCompany, leaveCompany, listCompanies, listRecentCompanies, updateCompany, updateMyMembership } from "./operations/companies.ts";
 import { listConsents, revokeConsent } from "./operations/consents.ts";
 import { acceptInvitation, getInvitation } from "./operations/invitations.ts";
@@ -98,6 +99,12 @@ export const REGISTRY = [
   denyAuthorizationRequest,
   listConsents,
   revokeConsent,
+  createClient,
+  listClients,
+  getClient,
+  updateClient,
+  rotateClientSecret,
+  deleteClient,
   updateMe,
   confirmPersonalEmail,
   addPersonalIdentityNumber,

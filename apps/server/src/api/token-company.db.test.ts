@@ -29,6 +29,7 @@ import { someEmail } from "../../test/identities.ts";
 import { OPERATION_ARGUMENTS, type ArgumentsFixture } from "../../test/operation-arguments.ts";
 import { approveThroughStep, expectNoTokensButIssuedFromSignInApps, logInThroughStep, mcpLogin, refresh, tokensOf } from "../../test/oauth.ts";
 import { expectNoSecretsAtRestFromSignInApps, getAs, jsonOf, signInApp, testClock, writeAs, type SignInApp } from "../../test/sign-in.ts";
+import { makeClient } from "../../test/clients.ts";
 import { asToken, callWithToken, makeApiToken } from "../../test/tokens.ts";
 import { apiCompany, calls, invite, joinWith, newMember, type ApiCompany } from "../../test/users.ts";
 
@@ -110,6 +111,7 @@ describe("a token stays in its company", () => {
       },
       tokenOf: async () => (await makeApiToken(server, scene.alfa.session, { name: "Att återkalla", scopes: ["companyinformation"] })).id,
       authorizationRequest: () => Promise.reject(new Error("No operation with a scope takes an authorization request.")),
+      clientOf: async () => (await makeClient(server, scene.alfa.session, { name: "Att ändra" })).clientId,
       consentOf: async () => {
         const { clientId } = await approveThroughStep(server, scene.alfa.session, scene.alfa.id);
         const listed = await jsonOf<{ items: { id: string; client: { clientId: string } }[] }>(await getAs(server, scene.alfa.session, "/v1/consents"));

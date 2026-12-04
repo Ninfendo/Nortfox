@@ -88,9 +88,15 @@ const USER = {
     id: { ...UUID, description: "The person's id. The person stays the actor of every entry they made." },
     name: { type: "string", description: "The person's name." },
     email: { type: "string", description: "The person's personal e-mail address. A password sign-in takes it as the identifier, in any letter case." },
+    number: {
+      type: "integer",
+      minimum: 1,
+      maximum: 2147483647,
+      description: "The person's user number: an integer of the install, unique among people and service accounts and never given out again. The compatible API gives it as the user's Id.",
+    },
     language: { type: "string", enum: ["sv", "en"], description: "Språk: sv (Svenska) or en (English). It applies in every company." },
   },
-  required: ["id", "name", "email", "language"],
+  required: ["id", "name", "email", "number", "language"],
   additionalProperties: false,
   description: "A person: their NortFox ID, the one login identity they use for every company.",
 };
@@ -877,6 +883,7 @@ const SCOPE = {
     "inbox",
     "archive",
     "deletevoucher",
+    "integrations",
   ],
   description:
     "A scope: what a token may be used for. Each operation that a token may call names one. companyinformation and profile are the established API's, as are the scopes that no operation names yet; companies, users and tokens are NortFox's own. A name is case-sensitive.",
@@ -902,7 +909,7 @@ const TOKEN_TOOLS = [
         name: { type: "string", minLength: 1, maxLength: 100, description: "The token's name, on one line, so its maker knows it again." },
         scopes: {
           minItems: 1,
-          maxItems: 17,
+          maxItems: 18,
           type: "array",
           items: SCOPE,
           description: "The token's scopes, one or more, each by its exact name. Each is kept once, in the order of the list of scopes.",
@@ -1032,7 +1039,7 @@ const AUTHORIZATION_STEP_TOOLS = [
         companyId: { ...UUID, description: "The id of the company the client works in: one where the person is an active member." },
         scopes: {
           minItems: 1,
-          maxItems: 17,
+          maxItems: 18,
           type: "array",
           items: SCOPE,
           description: "The scopes the person approves, one or more of those the request asks for. Each is kept once, in the order of the list of scopes.",
@@ -1060,12 +1067,50 @@ const AUTHORIZATION_STEP_TOOLS = [
   },
 ];
 
-/** The tools of the consents of the MCP clients, as tools/list gives them. */
+/** The scopes of the compatible API's clients (CLIENT_SCOPES). */
+const CLIENT_SCOPE_NAMES = [
+  "archive",
+  "article",
+  "assets",
+  "bookkeeping",
+  "companyinformation",
+  "connectfile",
+  "costcenter",
+  "currency",
+  "customer",
+  "deletevoucher",
+  "developerapi",
+  "inbox",
+  "invoice",
+  "offer",
+  "order",
+  "payment",
+  "price",
+  "print",
+  "profile",
+  "project",
+  "salary",
+  "settings",
+  "supplier",
+  "supplierinvoice",
+  "timereporting",
+  "warehouse",
+  "warehousecustomdocument",
+];
+
+/** A scope that a consent holds: those of SCOPE, then those of CLIENT_SCOPE_NAMES that it lacks. */
+const CONSENT_SCOPE = {
+  type: "string",
+  enum: [...SCOPE.enum, ...CLIENT_SCOPE_NAMES.filter((scope) => !SCOPE.enum.includes(scope))],
+  description: "A scope that a consent holds: one of an MCP client's scopes, or of a compatible client's. A name is case-sensitive.",
+};
+
+/** The tools of the consents of the MCP clients and the compatible clients, as tools/list gives them. */
 const CONSENT_TOOLS = [
   {
     name: "listConsents",
     title: "List the consents",
-    description: "Lists the live consents of MCP clients in the company you work in: your own, or every one for a system administrator.",
+    description: "Lists the live consents of MCP clients and compatible clients in the company you work in: your own, or every one for a system administrator.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1083,23 +1128,41 @@ const CONSENT_TOOLS = [
             type: "object",
             properties: {
               id: { ...UUID, description: "The consent's id, which revokeConsent takes." },
+              kind: {
+                type: "string",
+                enum: ["mcp", "user", "serviceAccount"],
+                description:
+                  "mcp for an MCP client's consent; user for a compatible client's that acts as the person who gave it; serviceAccount for a compatible client's service account in the company, which acts as the client itself.",
+              },
               client: {
                 type: "object",
                 properties: {
-                  clientId: { type: "string", description: "The client's id, nfk_ and 22 characters, which it registered itself with. It is public." },
-                  clientName: { type: "string", description: "The client's name, as it registered itself." },
+                  clientId: {
+                    type: "string",
+                    description:
+                      "The client's id. It is public: an MCP client's, nfk_ and 22 characters, which it registered itself with, or a compatible client's, nfg_ and 8 letters and digits.",
+                  },
+                  clientName: { type: "string", description: "The client's name: an MCP client's as it registered itself, a compatible client's as its system administrator gave it." },
                 },
                 required: ["clientId", "clientName"],
                 additionalProperties: false,
-                description: "An MCP client: a program that logs in to /mcp through NortFox's OAuth 2.1 server.",
+                description:
+                  "The client of a consent: an MCP client, a program that logs in to /mcp through NortFox's OAuth 2.1 server, or a client of the compatible API, which any company may have registered.",
               },
-              scopes: { type: "array", items: SCOPE, description: "The scopes approved, each once, in the order of the list of scopes." },
-              userId: { ...UUID, description: "The person who approved them, whom the client's tokens act as." },
+              scopes: {
+                type: "array",
+                items: CONSENT_SCOPE,
+                description: "The scopes approved, each once: an MCP client's in the order of the list of scopes, a compatible client's in the order the client asked for them.",
+              },
+              userId: {
+                ...UUID,
+                description: "The person who approved them: the one the client's tokens act as, for the kinds mcp and user, or the one who activated the service account.",
+              },
               approvedAt: { ...DATE_TIME, description: "When the person approved them." },
             },
-            required: ["id", "client", "scopes", "userId", "approvedAt"],
+            required: ["id", "kind", "client", "scopes", "userId", "approvedAt"],
             additionalProperties: false,
-            description: "A consent: the scopes a person approved for one MCP client in one company, who approved them and when.",
+            description: "A consent: the scopes a person approved for one client in one company, who approved them and when, and its kind.",
           },
           description: "The items of this page, in the list's order.",
         },
@@ -1115,11 +1178,182 @@ const CONSENT_TOOLS = [
   {
     name: "revokeConsent",
     title: "Revoke a consent",
-    description: "Revokes a consent of an MCP client in the company you work in: your own, or any for a system administrator.",
+    description: "Revokes a consent of an MCP client or a compatible client in the company you work in: your own, or any for a system administrator.",
     inputSchema: {
       type: "object",
       properties: { consentId: { ...UUID, description: "The consent's id." }, idempotencyKey: IDEMPOTENCY_KEY },
       required: ["consentId", "idempotencyKey"],
+      additionalProperties: false,
+    },
+    outputSchema: NO_OUTPUT,
+    annotations: { readOnlyHint: false },
+  },
+];
+
+/** A scope that a client of the compatible API may register. */
+const CLIENT_SCOPE = {
+  type: "string",
+  enum: CLIENT_SCOPE_NAMES,
+  description:
+    "A scope that a client of the compatible API may register and ask for: a scope name of the established API. A name for a module that NortFox does not have yet grants nothing. A name is case-sensitive.",
+};
+
+/** A client's id, as a path takes it. */
+const CLIENT_ID = { type: "string", pattern: "^nfg_[A-Za-z0-9]{8}$", description: "The client's id, nfg_ and 8 letters and digits." };
+
+/** The facts of a client that its system administrator gives and changes. */
+const CLIENT_NAME = { type: "string", minLength: 1, maxLength: 100, description: "The client's name, on one line, which the people who activate it see." };
+const REDIRECT_URI = {
+  type: "string",
+  description:
+    "The one redirect URI: https, or http to 127.0.0.1, [::1] or localhost, with no user, no fragment and nothing outside visible ASCII, of at most 2000 characters. The authorization step sends the browser only here.",
+};
+const CLIENT_SCOPES_INPUT = {
+  minItems: 1,
+  maxItems: 27,
+  type: "array",
+  items: CLIENT_SCOPE,
+  description: "The scopes the client may ask for, one or more, each by its exact name. Each is kept once, in the order of the list of client scopes.",
+};
+const PKCE_REQUIRED = { type: "boolean", description: "Whether the client must send a PKCE challenge at the authorization step." };
+const SERVICE_ACCOUNTS_ALLOWED = { type: "boolean", description: "Whether a company may activate the client as a service account, which acts as the client itself and as no person." };
+
+/** A client's fields, as the answers give them. */
+const CLIENT_FIELDS = {
+  clientId: { type: "string", pattern: "^nfg_[A-Za-z0-9]{8}$", description: "The client's id, nfg_ and 8 letters and digits, which NortFox gave it. It is public, and never changes." },
+  name: CLIENT_NAME,
+  redirectUri: REDIRECT_URI,
+  scopes: { type: "array", items: CLIENT_SCOPE, description: "The scopes the client may ask for, each once, in the order of the list of client scopes." },
+  pkceRequired: PKCE_REQUIRED,
+  serviceAccountsAllowed: SERVICE_ACCOUNTS_ALLOWED,
+  createdAt: { ...DATE_TIME, description: "When the client was registered." },
+};
+
+const CLIENT_REQUIRED = ["clientId", "name", "redirectUri", "scopes", "pkceRequired", "serviceAccountsAllowed", "createdAt"];
+
+/** A client as the answers give it, without its secret. */
+const CLIENT = {
+  type: "object",
+  properties: CLIENT_FIELDS,
+  required: CLIENT_REQUIRED,
+  additionalProperties: false,
+  description: "A client of the compatible API, registered in the company: a program that logs in with its client id and its secret. No answer but two gives the secret.",
+};
+
+/** A client with its secret, shown once. */
+const NEW_CLIENT = {
+  type: "object",
+  properties: {
+    ...CLIENT_FIELDS,
+    clientSecret: {
+      type: "string",
+      pattern: "^nfx_[A-Za-z0-9]{28}$",
+      description:
+        "The client's secret, nfx_ and 28 letters and digits: the program sends it with its client id in HTTP Basic. It is shown once, in this answer, and the server keeps only its hash.",
+    },
+  },
+  required: [...CLIENT_REQUIRED, "clientSecret"],
+  additionalProperties: false,
+  description: "A client with its secret, which only the answers of createClient and rotateClientSecret give.",
+};
+
+/** The tools of the compatible API's clients, as tools/list gives them: registering one and a new secret need a browser session. */
+const CLIENT_TOOLS = [
+  {
+    name: "createClient",
+    title: "Register a client",
+    description: "Registers a client of the compatible API. It needs a browser session, so this tool refuses a call that comes with a token.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: CLIENT_NAME,
+        redirectUri: REDIRECT_URI,
+        scopes: CLIENT_SCOPES_INPUT,
+        pkceRequired: PKCE_REQUIRED,
+        serviceAccountsAllowed: SERVICE_ACCOUNTS_ALLOWED,
+        idempotencyKey: SECRET_IDEMPOTENCY_KEY,
+      },
+      required: ["name", "redirectUri", "scopes", "pkceRequired", "serviceAccountsAllowed", "idempotencyKey"],
+      additionalProperties: false,
+    },
+    outputSchema: NEW_CLIENT,
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: "listClients",
+    title: "List the clients",
+    description: "Lists the clients of the compatible API that the company you work in registered, without their secrets.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        limit: { type: "integer", default: 100, description: "How many items a page holds: from 1 to 500. Any other whole number gives 100." },
+        cursor: { description: "Where the page starts: the nextCursor of the page before. Leave it out for the first page.", type: "string" },
+      },
+      additionalProperties: false,
+    },
+    outputSchema: {
+      type: "object",
+      properties: {
+        items: { type: "array", items: CLIENT, description: "The items of this page, in the list's order." },
+        nextCursor: { description: "Where the next page starts. It is absent on the last page.", type: "string" },
+        total: { type: "integer", minimum: 0, maximum: 9007199254740991, description: "How many items the whole list holds." },
+      },
+      required: ["items", "total"],
+      additionalProperties: false,
+      description: "A page of the list.",
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "getClient",
+    title: "Read a client",
+    description: "Gives one client of the compatible API of the company you work in, by its client id, without its secret.",
+    inputSchema: { type: "object", properties: { clientId: CLIENT_ID }, required: ["clientId"], additionalProperties: false },
+    outputSchema: CLIENT,
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "updateClient",
+    title: "Change a client",
+    description: "Changes a client of the compatible API of the company you work in: its name, redirect URI, scopes or settings.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        clientId: CLIENT_ID,
+        name: CLIENT_NAME,
+        redirectUri: REDIRECT_URI,
+        scopes: CLIENT_SCOPES_INPUT,
+        pkceRequired: PKCE_REQUIRED,
+        serviceAccountsAllowed: SERVICE_ACCOUNTS_ALLOWED,
+        idempotencyKey: IDEMPOTENCY_KEY,
+      },
+      required: ["clientId", "idempotencyKey"],
+      additionalProperties: false,
+    },
+    outputSchema: CLIENT,
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: "rotateClientSecret",
+    title: "Give a client a new secret",
+    description: "Gives a client of the compatible API a new secret. It needs a browser session, so this tool refuses a call that comes with a token.",
+    inputSchema: {
+      type: "object",
+      properties: { clientId: CLIENT_ID, idempotencyKey: SECRET_IDEMPOTENCY_KEY },
+      required: ["clientId", "idempotencyKey"],
+      additionalProperties: false,
+    },
+    outputSchema: NEW_CLIENT,
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: "deleteClient",
+    title: "Delete a client",
+    description: "Deletes a client of the compatible API of the company you work in. Every token it gave stops, in every company.",
+    inputSchema: {
+      type: "object",
+      properties: { clientId: CLIENT_ID, idempotencyKey: IDEMPOTENCY_KEY },
+      required: ["clientId", "idempotencyKey"],
       additionalProperties: false,
     },
     outputSchema: NO_OUTPUT,
@@ -2197,6 +2431,7 @@ const TOOLS = [
   ...TOKEN_TOOLS,
   ...AUTHORIZATION_STEP_TOOLS,
   ...CONSENT_TOOLS,
+  ...CLIENT_TOOLS,
   ...PROFILE_TOOLS,
   ...SIGNED_OUT_TOOLS,
   ...ACTIVITY_TOOLS,
@@ -2665,7 +2900,7 @@ describe("/mcp on the real server", () => {
         era === "2025" ? {} : { versionNegotiation: { mode: { pin: "2026-07-28" } } },
       );
       await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${String(server.port)}/mcp`), { requestInit: { headers: bearer("reader") } }));
-      expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(["getHealth", "getCompany", ...[...SIGN_IN_TOOLS, ...COMPANY_TOOLS, ...USER_TOOLS, ...INVITATION_TOOLS, ...TOKEN_TOOLS, ...AUTHORIZATION_STEP_TOOLS, ...CONSENT_TOOLS, ...PROFILE_TOOLS, ...SIGNED_OUT_TOOLS, ...ACTIVITY_TOOLS, ...BANKID_TOOLS, ...OIDC_TOOLS, ...APPEARANCE_TOOLS].map((tool) => tool.name)]);
+      expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(["getHealth", "getCompany", ...[...SIGN_IN_TOOLS, ...COMPANY_TOOLS, ...USER_TOOLS, ...INVITATION_TOOLS, ...TOKEN_TOOLS, ...AUTHORIZATION_STEP_TOOLS, ...CONSENT_TOOLS, ...CLIENT_TOOLS, ...PROFILE_TOOLS, ...SIGNED_OUT_TOOLS, ...ACTIVITY_TOOLS, ...BANKID_TOOLS, ...OIDC_TOOLS, ...APPEARANCE_TOOLS].map((tool) => tool.name)]);
       expect(await callTool(client, "getHealth")).toEqual({ isError: false, structured: { status: "ok", version: TEST_VERSION } });
       await client.close();
     } finally {

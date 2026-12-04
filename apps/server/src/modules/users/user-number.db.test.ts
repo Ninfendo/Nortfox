@@ -6,7 +6,8 @@
 // 0017 numbers the identities that an install already holds in the order
 // they were made, and from then the database stamps each new one's from one
 // sequence, which the service accounts share. No role gives or changes a
-// number. The people are made up.
+// number. getMe and getSession give it as user.number, through a session
+// and a token alike. The people are made up.
 
 import type { Client } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -14,6 +15,11 @@ import { addCompatibleClient, addServiceAccount } from "../../../test/clients.ts
 import { INSUFFICIENT_PRIVILEGE, UNIQUE_VIOLATION, emptyDatabase, expectError, expectRefusal, freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { DELETE_IDENTITY, addIdentity, asPerson } from "../../../test/identities.ts";
 import { aCompany } from "../../../test/memberships.ts";
+import { appPool, callTool, mcpClient, type AppPool } from "../../../test/api.ts";
+import { expectNoTokensButIssuedFromSignInApps, mcpLogin } from "../../../test/oauth.ts";
+import { expectNoSecretsAtRestFromSignInApps, getAs, jsonOf, signInApp, testClock, type SignInApp } from "../../../test/sign-in.ts";
+import { asToken, makeApiToken } from "../../../test/tokens.ts";
+import { apiCompany, type ApiCompany } from "../../../test/users.ts";
 import { migrate, readMigrations } from "../../db/migrate.ts";
 import { tableGuardProblems } from "../../db/table-guard.ts";
 
@@ -139,3 +145,47 @@ describe("the user number", () => {
   });
 });
 
+describe("the user number in getMe", () => {
+  let db: TestDatabase;
+  let app: Client;
+  let owner: Client;
+  let pool: AppPool;
+  let server: SignInApp;
+  let alfa: ApiCompany;
+
+  beforeAll(async () => {
+    db = await freshDatabase();
+    app = await db.connect("app");
+    owner = await db.connect("owner");
+    pool = appPool(db, 4);
+    server = signInApp(pool.database, { clock: testClock(new Date()) });
+    alfa = await apiCompany(server, { app, owner });
+  });
+
+  afterAll(async () => {
+    await pool.pool.end();
+    await db.close();
+  });
+
+  it("gives the person's number as user.number, through a session, an API token and an MCP token alike", async () => {
+    const number = await numberOf(owner, alfa.creator.id);
+    expect(number).toBeGreaterThan(0);
+    expect((await jsonOf<{ user: { number: number } }>(await getAs(server, alfa.session, "/v1/me"))).user.number).toBe(number);
+    expect((await jsonOf<{ user: { number: number } }>(await getAs(server, alfa.session, "/v1/session"))).user.number).toBe(number);
+    const { token } = await makeApiToken(server, alfa.session, { scopes: ["profile"] });
+    expect((await jsonOf<{ user: { number: number } }>(await asToken(server, token, "GET", "/v1/me"))).user.number).toBe(number);
+    const { tokens } = await mcpLogin(server, alfa.session, alfa.id, ["profile"]);
+    const client = await mcpClient(server.app, { token: tokens.access_token });
+    try {
+      expect(await callTool(client, "getMe")).toMatchObject({ isError: false, structured: { user: { id: alfa.creator.id, number } } });
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("leaves no token in an answer or a report, and no secret in clear in the database", async () => {
+    await server.app.afterAnswer.idle();
+    expectNoTokensButIssuedFromSignInApps();
+    await expectNoSecretsAtRestFromSignInApps(db);
+  });
+});

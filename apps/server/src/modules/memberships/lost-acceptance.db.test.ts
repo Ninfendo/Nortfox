@@ -58,7 +58,7 @@ import type { TransactionSettings } from "../../db/database.ts";
 
 /** The answer of acceptInvitation. */
 interface Acceptance {
-  readonly user: { readonly id: string; readonly name: string; readonly email: string; readonly language: string };
+  readonly user: { readonly id: string; readonly number: number; readonly name: string; readonly email: string; readonly language: string };
   readonly membership: { readonly id: string; readonly userId: string; readonly status: string; readonly workEmail: string; readonly adminLevel?: string };
   readonly totpEnrolment?: { readonly otpauthUri: string };
 }
@@ -238,7 +238,7 @@ describe("a lost answer of acceptInvitation", () => {
       // The way back: the system administrator disconnects the identity, which sends a new invitation to the member's work e-mail.
       const again = await disconnected(member, email);
       const accepted = await jsonOf<Acceptance>(await asNew(again, "Vera Nyberg", NEW_PASSWORD));
-      expect(accepted.user).toEqual({ id: accepted.user.id, name: "Vera Nyberg", email, language: "sv" });
+      expect(accepted.user).toEqual({ id: accepted.user.id, number: expect.any(Number) as unknown, name: "Vera Nyberg", email, language: "sv" });
       expect(accepted.user.id).not.toBe(old.id);
       expect(accepted.membership).toMatchObject({ id: member, userId: accepted.user.id, status: "active", workEmail: email, adminLevel: "admin" });
       // The old identity is deleted, with no address, and its login is gone: its password, its secret, its challenges and its reset links.
@@ -279,7 +279,7 @@ describe("a lost answer of acceptInvitation", () => {
       // inviteUser keeps the letter case as typed, so the new link's address differs from the old identity's.
       const { id: invited, token } = await invite(server, company.session, capitals, "Ylva Case");
       const accepted = await jsonOf<Acceptance>(await asNew(token, "Ylva Case", NEW_PASSWORD));
-      expect(accepted.user).toEqual({ id: accepted.user.id, name: "Ylva Case", email: capitals, language: "sv" });
+      expect(accepted.user).toEqual({ id: accepted.user.id, number: expect.any(Number) as unknown, name: "Ylva Case", email: capitals, language: "sv" });
       expect(accepted.membership).toMatchObject({ id: invited, userId: accepted.user.id, status: "active" });
       expect(await identityOf(old.id)).toEqual({ status: "deleted", email: null });
       expect(await loginRowsOf(old.id)).toEqual(NO_LOGIN_ROWS);

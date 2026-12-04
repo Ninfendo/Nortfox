@@ -15,10 +15,12 @@ export type {
   BankIdLoginStatus,
   BankIdOrder,
   BankIdVerificationStatus,
+  Client,
   Company,
   CompanyChoice,
   CompanySummary,
   Consent,
+  ConsentClient,
   EmailChange,
   FieldProblem,
   Health,
@@ -30,7 +32,7 @@ export type {
   Membership,
   MyAppearance,
   NewApiToken,
-  OAuthClient,
+  NewClient,
   OidcLink,
   OidcLinkStart,
   PasswordSignIn,
@@ -55,7 +57,7 @@ export type {
   VerifiedChangeBody,
   Operations
 } from "./generated.ts";
-export type { ChangeVerification, PermissionGroupKey, PermissionKey, Program, RightKey, Role, Scope, SysAdmin } from "./generated.ts";
+export type { ChangeVerification, ClientScope, ConsentScope, PermissionGroupKey, PermissionKey, Program, RightKey, Role, Scope, SysAdmin } from "./generated.ts";
 export { ApiError } from "./runtime.ts";
 export type { CallOptions, ClientOptions, FetchFunction, WriteOptions } from "./runtime.ts";
 
