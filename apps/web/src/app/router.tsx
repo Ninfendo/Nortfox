@@ -6,27 +6,18 @@
 // the established system. An address that the session's routes lack goes to
 // the session's start. While the session is read, nothing shows.
 
-import { useEffect } from "react";
 import { Navigate, Route, Routes } from "react-router";
 import { errorIdOf } from "../api/call.ts";
 import { CompaniesPage } from "../companies/companies-page.tsx";
 import { LoginPage } from "../login/login-page.tsx";
 import { StartPage } from "../start/start-page.tsx";
 import { texts } from "../texts.ts";
-import { chunksLoaded } from "./chunk-reload.tsx";
 import { ServerFailed } from "./failure.tsx";
 import { OutsidePage } from "./outside.tsx";
 import { useSession } from "./session.tsx";
 
 export function AppRoutes() {
   const { state, read } = useSession();
-  const settled = state.status !== "loading";
-  useEffect(() => {
-    // The page has loaded and shows a page: the next failed chunk may reload again (D46).
-    if (settled) {
-      chunksLoaded();
-    }
-  }, [settled]);
   switch (state.status) {
     case "loading":
       return null;

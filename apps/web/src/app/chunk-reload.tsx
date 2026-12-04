@@ -5,10 +5,12 @@
 // vite:preloadError. The page then reloads once, to get the new build, and
 // marks that in sessionStorage, which holds nothing else and no company's
 // data. A second failure shows the server-failed look, and the next good
-// load clears the mark (plan 2.1, D46). It is the one module that reloads
-// the page (eslint.config.js).
+// load of a code-split file clears the mark (plan 2.1, D46): loadChunk,
+// and lazyPage for a page. The session settles before any such file loads,
+// so it clears nothing. It is the one module that reloads the page
+// (eslint.config.js).
 
-import { useEffect, useState, type ReactNode } from "react";
+import { lazy, useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { texts } from "../texts.ts";
 import { ServerFailed } from "./failure.tsx";
 
@@ -48,6 +50,27 @@ export function chunksLoaded(storage: MarkStorage = sessionStorage): void {
   } catch {
     // A browser that keeps no mark has none to clear.
   }
+}
+
+/**
+ * A code-split file, loaded: a good load clears the mark, so a later
+ * failure may reload again. When the file fails, Vite tells the page with
+ * vite:preloadError, which ChunkGuard hears and keeps from throwing, and the
+ * import gives nothing. The page then reloads, or shows the server-failed
+ * look, and what waits for the file waits on.
+ */
+export async function loadChunk<T>(load: () => Promise<T>): Promise<T> {
+  const loaded: T | undefined = await load();
+  if (loaded === undefined) {
+    return new Promise<never>(() => undefined);
+  }
+  chunksLoaded();
+  return loaded;
+}
+
+/** A page in a code-split file (plan 2.1), as React.lazy makes it, loaded through loadChunk. */
+export function lazyPage<P extends object>(load: () => Promise<{ readonly default: ComponentType<P> }>) {
+  return lazy(() => loadChunk(load));
 }
 
 /** Shows its children, or the server-failed look once a chunk has failed twice. */

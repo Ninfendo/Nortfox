@@ -2,9 +2,9 @@
 
 // The brand logo files that an install adds (plan 2.14, D51, logo policy A):
 // the repository holds none, so every SVG text here is made up. Each file
-// must be an SVG document of at most 64 KB, with no script, no event
-// attribute, no DOCTYPE or entity, and no reference outside the file. The
-// check reads the text, with no XML parser, so it also refuses the spellings
+// must be an SVG document of at most 64 KB, with only the elements of a
+// still picture, no script, no event attribute, no DOCTYPE or entity, and
+// no reference outside the file. The check reads the text, with no XML parser, so it also refuses the spellings
 // that an SVG or CSS reader decodes into one of those. The shapes that the
 // brands' own files use pass: an XML declaration and a comment before the
 // root, a <style> with class rules, xmlns:xlink, a foreignObject with an
@@ -18,6 +18,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import { LOGO_MAX_BYTES, brandLogosOf, logoProblem } from "./brand-logos.ts";
 
 const SVG = 'xmlns="http://www.w3.org/2000/svg"';
+
+/** Why a file with a comment, a CDATA section or an element inside a <style> element fails. */
+const STYLE_MARKUP = "it holds a comment, a CDATA section or an element inside a <style> element";
 
 /** A made-up logo: a square in a made-up colour. */
 const PLAIN = `<svg ${SVG} viewBox="0 0 20 20"><rect width="20" height="20" fill="#3a6b5c"/></svg>`;
@@ -49,6 +52,24 @@ describe("logoProblem", () => {
     expect(logoProblem(`<svg ${SVG}/>`)).toBeUndefined();
   });
 
+  it("passes the elements of a still picture, and a comment that names another", () => {
+    const still = [
+      `<svg ${SVG} viewBox="0 0 40 40">`,
+      "<!-- No <set> or <iframe> runs in a comment. -->",
+      "<title>Made up</title><desc>A made-up logo.</desc><metadata/>",
+      '<defs><symbol id="dot"><circle r="2"/></symbol><marker id="tip"><polygon points="0,0 2,1 0,2"/></marker>',
+      '<pattern id="grid" width="4" height="4"><line x2="4"/><polyline points="0,0 1,1"/></pattern>',
+      '<radialGradient id="glow"><stop offset="0"/></radialGradient><mask id="hole"><ellipse rx="3" ry="2"/></mask>',
+      '<filter id="soft"><feGaussianBlur stdDeviation="1"/><feOffset dx="1"/><feFlood flood-color="#3a6b5c"/><feComposite in2="SourceGraphic"/>',
+      '<feMerge><feMergeNode in="SourceGraphic"/></feMerge><feColorMatrix type="saturate"/><feBlend mode="multiply"/><feDropShadow dx="1"/></filter></defs>',
+      '<g filter="url(#soft)" mask="url(#hole)"><use href="#dot"/><path d="M0 0h4" marker-end="url(#tip)"/><rect fill="url(#grid)"/></g>',
+      '<text x="1" y="9">NF<tspan dx="1">X</tspan></text><svg x="20"><rect width="9" height="9" fill="url(#glow)"/></svg>',
+      '<foreignObject width="9" height="9"><div xmlns="http://www.w3.org/1999/xhtml"><span></span></div></foreignObject>',
+      "</svg>",
+    ].join("\n");
+    expect(logoProblem(still)).toBeUndefined();
+  });
+
   const refused: readonly (readonly [string, string, string])[] = [
     ["a script", `<svg ${SVG}><script>alert(1)</script></svg>`, "it holds a script"],
     ["a script in capitals", `<svg ${SVG}><SCRIPT>alert(1)</SCRIPT></svg>`, "it holds a script"],
@@ -76,8 +97,46 @@ describe("logoProblem", () => {
     ["an escaped @import", `<svg ${SVG}><style>@\\69mport "https://example.org/x.css";</style></svg>`, "it holds a backslash, which CSS reads as an escape"],
     ["a character reference in a style attribute", `<svg ${SVG}><rect style="fill: u&#114;l(https://example.org/x)"/></svg>`, "it holds a character reference outside a data-* attribute"],
     ["a character reference in a <style> element", `<svg ${SVG}><style>.a { fill: u&#x72;l(https://example.org/x); }</style></svg>`, "it holds a character reference outside a data-* attribute"],
-    ["a comment that splits @import", `<svg ${SVG}><style>@imp<!---->ort "https://example.org/x.css";</style></svg>`, "it holds a comment or a CDATA section inside a <style> element"],
-    ["a CDATA section that splits @import", `<svg ${SVG}><style>@imp<![CDATA[ort]]> "https://example.org/x.css";</style></svg>`, "it holds a comment or a CDATA section inside a <style> element"],
+    ["a comment that splits @import", `<svg ${SVG}><style>@imp<!---->ort "https://example.org/x.css";</style></svg>`, STYLE_MARKUP],
+    ["a CDATA section that splits @import", `<svg ${SVG}><style>@imp<![CDATA[ort]]> "https://example.org/x.css";</style></svg>`, STYLE_MARKUP],
+    // A browser builds a style sheet from the <style> element's text alone, so an element in it joins the text on each side.
+    ["an element that splits @import", `<svg ${SVG}><style>@imp<g/>ort "https://example.org/x.css";</style></svg>`, STYLE_MARKUP],
+    ["an element that splits url(", `<svg ${SVG}><style>.a { fill: u<g/>rl(https://example.org/x); }</style></svg>`, STYLE_MARKUP],
+    // Text that looks like a data-* attribute, but is no attribute of a start tag, keeps the references in it.
+    [
+      "a character reference after a data-* look-alike in a <style> element",
+      `<svg ${SVG}><style>.z::after { content: 'data-x="'; } .a { fill: u&#114;l(https://example.org/x); } .y::after { content: '"'; }</style></svg>`,
+      "it holds a character reference outside a data-* attribute",
+    ],
+    [
+      "an @import with a character reference after a data-* look-alike in an attribute",
+      `<svg ${SVG} aria-label='data-x="'><style>@imp&#111;rt 'https://example.org/x.css';</style><rect role='"'/></svg>`,
+      "it holds a character reference outside a data-* attribute",
+    ],
+    [
+      "a character reference in a style attribute after a data-* look-alike",
+      `<svg ${SVG}><rect aria-label="data-x='" style="fill: u&#114;l(https://example.org/x)" role="'"/></svg>`,
+      "it holds a character reference outside a data-* attribute",
+    ],
+    // An animation writes an address into an attribute, and an HTML element in a foreignObject loads or leaves.
+    ["an animation that sets an href", `<svg ${SVG}><use href="#a"><set attributeName="href" to="https://example.org/x.svg#a"/></use><rect id="a"/></svg>`, "it holds <set>, an element that a logo may not hold"],
+    ["an animation of an href's values", `<svg ${SVG}><g><animate attributeName="href" values="https://example.org/"/><rect/></g></svg>`, "it holds <animate>, an element that a logo may not hold"],
+    ["a motion along a path", `<svg ${SVG}><rect><animateMotion path="M0 0h9"/></rect></svg>`, "it holds <animateMotion>, an element that a logo may not hold"],
+    ["a turning shape", `<svg ${SVG}><rect><animateTransform attributeName="transform" type="rotate" to="90"/></rect></svg>`, "it holds <animateTransform>, an element that a logo may not hold"],
+    ["a shape that goes away", `<svg ${SVG}><rect><discard begin="1s"/></rect></svg>`, "it holds <discard>, an element that a logo may not hold"],
+    ["a link", `<svg ${SVG}><a href="#a"><rect id="a"/></a></svg>`, "it holds <a>, an element that a logo may not hold"],
+    ["an image", `<svg ${SVG}><image href="#a"/></svg>`, "it holds <image>, an element that a logo may not hold"],
+    [
+      "a frame of HTML whose srcdoc holds a script",
+      `<svg ${SVG}><foreignObject><iframe xmlns="http://www.w3.org/1999/xhtml" srcdoc="&lt;script&gt;alert(1)&lt;/script&gt;"></iframe></foreignObject></svg>`,
+      "it holds <iframe>, an element that a logo may not hold",
+    ],
+    [
+      "a refresh to another page",
+      `<svg ${SVG}><foreignObject><meta xmlns="http://www.w3.org/1999/xhtml" http-equiv="refresh" content="0;url=https://example.org/"/></foreignObject></svg>`,
+      "it holds <meta>, an element that a logo may not hold",
+    ],
+    ["an element in capitals that is not on the list", `<svg ${SVG}><SET attributeName="href" to="https://example.org/"/></svg>`, "it holds <SET>, an element that a logo may not hold"],
   ];
 
   it.each(refused)("refuses %s, with the reason", (_what, text, reason) => {
@@ -131,7 +190,7 @@ describe("brandLogosOf", () => {
   it("stops the start at a file that fails, with its path and the reason", () => {
     const dir = logos({ "google.svg": PLAIN, "microsoft.svg": `<svg ${SVG} onload="x()"/>` });
     expect(() => brandLogosOf({ NORTFOX_BRAND_LOGOS_DIR: dir })).toThrow(
-      `The brand logo file ${join(dir, "microsoft.svg")} cannot be served: it holds an event attribute. A logo file is an SVG document of at most 64 KB, with no script, no event attribute, no DOCTYPE or entity, and no reference outside the file (deploy/README.md).`,
+      `The brand logo file ${join(dir, "microsoft.svg")} cannot be served: it holds an event attribute. A logo file is an SVG document of at most 64 KB, with only the elements of a still picture, no script, no event attribute, no DOCTYPE or entity, and no reference outside the file (deploy/README.md).`,
     );
   });
 

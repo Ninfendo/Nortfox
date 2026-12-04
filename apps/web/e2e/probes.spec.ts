@@ -27,6 +27,26 @@ test("fails a request to the server's path that is not the client's fetch: an im
   await asked;
 });
 
+test("fails a WebSocket to the server's path on the site's own origin", async ({ page }) => {
+  test.fail();
+  // A made-up page of the site's origin, which Playwright answers itself, opens the socket, as a page of the app might.
+  await page.route("**/probe-socket", (route) =>
+    route.fulfill({ status: 200, contentType: "text/html", body: '<script>new WebSocket(location.origin.replace(/^http/, "ws") + "/v1/session");</script>' }),
+  );
+  const opened = page.waitForEvent("websocket");
+  await page.goto("/probe-socket");
+  await opened;
+});
+
+test("fails a request that a window opened by the page makes: /v1 in a popup", async ({ page }) => {
+  test.fail();
+  const popup = page.waitForEvent("popup");
+  await page.evaluate(() => {
+    window.open("/v1/session");
+  });
+  await (await popup).waitForLoadState();
+});
+
 test("fails a request to another origin", async ({ page }) => {
   test.fail();
   await page.route("https://other.example/**", (route) => route.fulfill({ status: 200, contentType: "text/html", body: "<p></p>" }));

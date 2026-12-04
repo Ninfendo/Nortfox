@@ -7,7 +7,9 @@
 // title when it does not; a provider of the install's own gets NortFox's own
 // button with its name; BankID shows only with a provider, by the same rule.
 // The buttons come in the order BankID, Google, Microsoft, Apple, then the
-// others, all of one size, in view at 1280 by 800. Each goes to its start
+// others, all of one size. On the login page they come before the password
+// form, each in view without scrolling at 1280 by 800 and at 360 by 640, as
+// Apple asks (login.md). Each goes to its start
 // through goToServer. No image's address holds an id or a name from the
 // answer. The repository holds no logo: no image is loaded as a brand's.
 
@@ -17,6 +19,8 @@ import { en } from "@nortfox/i18n/en";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import { SIGNED_OUT, fakeClient } from "../../test/fake-client.ts";
+import { renderApp } from "../../test/render-app.tsx";
 import { leaving } from "../api/navigate.ts";
 import { SignInButtons } from "./sign-in-buttons.tsx";
 
@@ -110,15 +114,32 @@ describe("the sign-in buttons", () => {
     expect(english.t("login.with-google")).not.toBe(t("login.with-google"));
   });
 
-  it("are all of one size, and each is in view without scrolling at 1280 by 800", async () => {
+  it("are all of one size", async () => {
     await render(<SignInButtons methods={{ ...METHODS, bankId: true }} online />);
     const boxes = buttons().map((button) => button.getBoundingClientRect());
     expect(boxes).toHaveLength(5);
     for (const box of boxes) {
       expect(box.height).toBe(40);
       expect(box.width).toBe(boxes[0]?.width);
-      expect(box.bottom).toBeLessThanOrEqual(window.innerHeight);
     }
+  });
+
+  it.each([
+    [1280, 800],
+    [360, 640],
+  ])("come before the password form on the login page, each in view without scrolling at %i by %i", async (width, height) => {
+    await page.viewport(width, height);
+    const client = fakeClient({ getSession: () => Promise.reject(SIGNED_OUT()), getLoginMethods: () => Promise.resolve({ ...METHODS, bankId: true }) });
+    await renderApp(client, "/login");
+    await expect.element(page.getByRole("button", { name: t("login.with-bankid") })).toBeVisible();
+    const form = page.getByRole("button", { name: t("login.submit") }).element().closest("form");
+    expect(form).not.toBeNull();
+    expect(buttons()).toHaveLength(5);
+    for (const button of buttons()) {
+      expect(button.compareDocumentPosition(form as Node) & Node.DOCUMENT_POSITION_FOLLOWING, button.textContent).toBeTruthy();
+      expect(button.getBoundingClientRect().bottom, button.textContent).toBeLessThanOrEqual(window.innerHeight);
+    }
+    expect(document.scrollingElement?.scrollTop).toBe(0);
   });
 
   it("go to each provider's start through goToServer, with its id", async () => {

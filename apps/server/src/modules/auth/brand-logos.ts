@@ -16,14 +16,18 @@
 // instruction but the XML declaration, and no reference outside the file:
 // an attribute that holds an address (href, src, data and the like, with or
 // without a prefix) and a url() may point only to an #id in the file, no CSS
-// function may load a file, and there is no @import. The check reads the
-// text, with no XML parser, so it also refuses the spellings that an SVG or
-// CSS reader decodes into one of those: an element name with a prefix, such
-// as <s:script>; a backslash anywhere, which CSS reads as an escape, as in
-// u\72l( or @\69mport; a character reference outside a data-* attribute,
-// which the XML reader decodes in every other attribute and in a <style>
-// element's text; and a comment or a CDATA section inside a <style>
-// element, either of which can split a word such as @import. A browser runs
+// function may load a file, and there is no @import. It holds only the
+// elements of a still picture (STILL_ELEMENTS): no animation, which can
+// write an address into an attribute, and no link, image, frame or refresh.
+// The check reads the text, with no XML parser, so it also refuses the
+// spellings that an SVG or CSS reader decodes into one of those: an element
+// name with a prefix, such as <s:script>; a backslash anywhere, which CSS
+// reads as an escape, as in u\72l( or @\69mport; a character reference
+// outside a data-* attribute of a start tag, which the XML reader decodes
+// in every other attribute and in a <style> element's text; and a comment,
+// a CDATA section or an element inside a <style> element, any of which can
+// split a word such as @import, since a browser reads only the element's
+// text into the style sheet. A browser runs
 // no script of an SVG that an <img> shows, and the logo path's own CSP
 // refuses everything when the file is opened on its own (deploy/caddy/
 // Caddyfile): the check keeps a file that would be harmful anywhere else
@@ -55,14 +59,48 @@ const OWN_ID = new RegExp(String.raw`^#${NAME}$`);
 /** The CSS functions that load a file without url(). */
 const LOADING_FUNCTION = /(?:image-set|image|cross-fade|element|src)\s*\(/i;
 
-/** A data-* attribute with its value, in either quote. Its references stay text: no reader decodes them into a word that loads. */
-const DATA_ATTRIBUTE = new RegExp(String.raw`(?<![\w.:-])data-[\w.-]+\s*=\s*(?:"[^"]*"|'[^']*')`, "g");
+/** A start tag whose attributes the check can read: a name, and each attribute with its value in either quote. */
+const START_TAG = /<[A-Za-z_][\w.:-]*(?:\s+[^\s=/>]+\s*=\s*(?:"[^"]*"|'[^']*'))*\s*\/?>/g;
+
+/** An attribute of a start tag, with its name and its value. */
+const ATTRIBUTE = /\s+([^\s=/>]+)\s*=\s*(?:"[^"]*"|'[^']*')/g;
+
+/**
+ * The text without the data-* attributes of its start tags. The references
+ * in a data-* attribute stay text: no reader decodes them into a word that
+ * loads. Text that only looks like one, in a <style> element or in another
+ * attribute's value, stays, and so does a tag that the check cannot read.
+ */
+const withoutDataAttributes = (text: string): string =>
+  text.replace(START_TAG, (tag) => tag.replace(ATTRIBUTE, (attribute, name: string) => (name.startsWith("data-") ? "" : attribute)));
+
+/**
+ * The elements of a still picture, and the two of HTML that a
+ * foreignObject needs to draw: SVG's shapes, text, gradients, patterns,
+ * masks, filters and a <style>. Not an animation, which can write an
+ * address into an attribute, nor a link, an image, a frame, a refresh or
+ * anything else that loads or leaves. XML reads a name as it is written, so
+ * the list does too.
+ */
+const STILL_ELEMENTS = new Set([
+  ...["svg", "g", "defs", "symbol", "use", "title", "desc", "metadata", "style"],
+  ...["path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "text", "tspan", "textPath"],
+  ...["linearGradient", "radialGradient", "stop", "pattern", "clipPath", "mask", "marker", "filter"],
+  ...["feBlend", "feColorMatrix", "feComponentTransfer", "feComposite", "feConvolveMatrix", "feDiffuseLighting", "feDisplacementMap"],
+  ...["feDistantLight", "feDropShadow", "feFlood", "feFuncA", "feFuncB", "feFuncG", "feFuncR", "feGaussianBlur", "feImage", "feMerge"],
+  ...["feMergeNode", "feMorphology", "feOffset", "fePointLight", "feSpecularLighting", "feSpotLight", "feTile", "feTurbulence"],
+  ...["foreignObject", "div", "span"],
+]);
+
+/** The first element of the text, outside its comments, that is not on STILL_ELEMENTS. */
+const elementNotStill = (text: string): string | undefined =>
+  [...text.replace(/<!--[\s\S]*?-->/g, "").matchAll(/<([^\s/>!?]+)/g)].map((match) => String(match[1])).find((name) => !STILL_ELEMENTS.has(name));
 
 /** The text before the root that the file may have: the XML declaration, white space and comments. TextDecoder has dropped a byte order mark. */
 const PROLOGUE = /^(?:<\?xml\s[^?]*\?>)?(?:\s|<!--[\s\S]*?-->)*/;
 
 /** The rules the check runs, in order: the first that a file breaks is its reason. */
-const RULES: readonly { readonly breaks: (text: string) => boolean; readonly reason: string }[] = [
+const RULES: readonly { readonly breaks: (text: string) => boolean; readonly reason: string | ((text: string) => string) }[] = [
   { breaks: (text) => /<!(?!--|\[CDATA\[)/.test(text), reason: "it holds a DOCTYPE or an entity" },
   { breaks: (text) => text.replace(/^<\?xml\s[^?]*\?>/, "").includes("<?"), reason: "it holds a processing instruction" },
   { breaks: (text) => !/^<svg[\s/>]/.test(text.replace(PROLOGUE, "")), reason: "it is no SVG document: its root is not <svg>" },
@@ -70,10 +108,11 @@ const RULES: readonly { readonly breaks: (text: string) => boolean; readonly rea
   { breaks: (text) => new RegExp(String.raw`</?${NAME}:`).test(text), reason: "it holds an element with a prefixed name" },
   { breaks: (text) => new RegExp(String.raw`(?<![\w.:-])(?:${NAME}:)?on[a-z][\w.-]*\s*=`, "i").test(text), reason: "it holds an event attribute" },
   { breaks: (text) => text.includes("\\"), reason: "it holds a backslash, which CSS reads as an escape" },
-  { breaks: (text) => text.replace(DATA_ATTRIBUTE, "").includes("&#"), reason: "it holds a character reference outside a data-* attribute" },
+  { breaks: (text) => withoutDataAttributes(text).includes("&#"), reason: "it holds a character reference outside a data-* attribute" },
   {
-    breaks: (text) => [...text.matchAll(/<style\b[^>]*>([\s\S]*?)(?:<\/style|$)/gi)].some(([, css = ""]) => css.includes("<!--") || css.includes("<![CDATA[")),
-    reason: "it holds a comment or a CDATA section inside a <style> element",
+    // A browser builds a style sheet from a <style> element's text alone, so a comment, a CDATA section or an element joins the text on each side.
+    breaks: (text) => [...text.matchAll(/<style\b[^>]*>([\s\S]*?)(?:<\/style|$)/gi)].some(([, css = ""]) => css.includes("<")),
+    reason: "it holds a comment, a CDATA section or an element inside a <style> element",
   },
   { breaks: (text) => /@import/i.test(text), reason: "it holds an @import" },
   {
@@ -81,6 +120,10 @@ const RULES: readonly { readonly breaks: (text: string) => boolean; readonly rea
       [...text.matchAll(ADDRESS_ATTRIBUTE), ...text.matchAll(URL_FUNCTION)].some((match) => !OWN_ID.test(String(match[1] ?? match[2] ?? match[3]).trim())) ||
       LOADING_FUNCTION.test(text),
     reason: "it refers to something outside the file",
+  },
+  {
+    breaks: (text) => elementNotStill(text) !== undefined,
+    reason: (text) => `it holds <${String(elementNotStill(text))}>, an element that a logo may not hold`,
   },
 ];
 
@@ -96,7 +139,8 @@ export function logoProblem(file: string | Uint8Array): string | undefined {
   } catch {
     return "it is not text in UTF-8";
   }
-  return RULES.find((rule) => rule.breaks(text))?.reason;
+  const broken = RULES.find((rule) => rule.breaks(text));
+  return typeof broken?.reason === "function" ? broken.reason(text) : broken?.reason;
 }
 
 /** What brandLogosOf reads of the file system. */
@@ -150,7 +194,7 @@ export function brandLogosOf(env: Environment, folder: LogoFolder = DISK): Brand
     const problem = logoProblem(bytes);
     if (problem !== undefined) {
       throw new Error(
-        `The brand logo file ${path} cannot be served: ${problem}. A logo file is an SVG document of at most 64 KB, with no script, no event attribute, no DOCTYPE or entity, and no reference outside the file (deploy/README.md).`,
+        `The brand logo file ${path} cannot be served: ${problem}. A logo file is an SVG document of at most 64 KB, with only the elements of a still picture, no script, no event attribute, no DOCTYPE or entity, and no reference outside the file (deploy/README.md).`,
       );
     }
     return true;

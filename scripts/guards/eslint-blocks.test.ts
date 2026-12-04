@@ -107,7 +107,9 @@ describe("only the client calls the server, in every part of the repository", ()
     "export interface Probe {\n  globalThis: number;\n  window(): void;\n}",
     "declare global {\n  interface Window {\n    probe: number;\n  }\n}\nexport {};",
   ])("lets the global object before a dot, and the same word as a key, through: %j", async (code) => {
-    expect(await hits("apps/web/src/probe.ts", code)).toEqual([]);
+    // The web app's support, which the four rules hold: its source also
+    // refuses a member named window or self (no-way-to-server, plan 2.12).
+    expect(await hits("apps/web/test/probe.ts", code)).toEqual([]);
   });
 });
 

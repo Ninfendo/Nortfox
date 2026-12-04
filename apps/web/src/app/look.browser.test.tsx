@@ -4,10 +4,12 @@
 // that packages/ui's applyLook puts on the page (plan 2.2). I5's half (issue
 // #13; #140): the engine's default values, resolved and passed through
 // app/look.ts, give the default look. Mode "system" follows the browser's
-// colour scheme, and its change, through the query that the test passes in.
+// colour scheme, and its change: the browser's own, which the test turns
+// as the system's setting does, and a query that the test passes in.
 
 import { DEFAULT_APPEARANCE, resolveAppearance, type AppearanceValues } from "@nortfox/engine";
 import { afterEach, describe, expect, it } from "vitest";
+import { setColourScheme } from "../../test/colour-scheme.ts";
 import { DARK_SCHEME, lookOf, showAppearance, type SchemeQuery } from "./look.ts";
 
 /** A colour scheme query that the test turns, as the browser's own turns with the system's setting. */
@@ -50,11 +52,12 @@ function expectTokens(values: AppearanceValues, mode: "light" | "dark"): void {
 
 let stops: (() => void)[] = [];
 
-afterEach(() => {
+afterEach(async () => {
   for (const stop of stops) {
     stop();
   }
   stops = [];
+  await setColourScheme("light");
 });
 
 /** Shows an appearance, and stops following its scheme after the test. */
@@ -113,6 +116,21 @@ describe("showAppearance", () => {
     scheme.turn(false);
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(root.classList.contains("dark")).toBe(true);
+  });
+
+  it("follows the browser's own prefers-color-scheme with mode system, and its change", async () => {
+    const values: AppearanceValues = { ...DEFAULT_APPEARANCE, mode: "system" };
+    await setColourScheme("dark");
+    const shown = showAppearance(values);
+    stops.push(shown.stop);
+    await shown.ready;
+    expect(root.classList.contains("dark")).toBe(true);
+    expectTokens(values, "dark");
+    await setColourScheme("light");
+    await expect.poll(() => root.classList.contains("dark")).toBe(false);
+    expectTokens(values, "light");
+    await setColourScheme("dark");
+    await expect.poll(() => root.classList.contains("dark")).toBe(true);
   });
 
   it("does not follow the scheme with a fixed mode", async () => {

@@ -780,9 +780,47 @@ const screenTextRule = {
   },
 };
 
+/** A name that stands before a dot, as location in location.pathname: what is read from it is a member, which the selectors see. */
+const standsBeforeADot = (name) => name.parent.type === "MemberExpression" && name.parent.object === name && !name.parent.computed;
+
+/** A name bound to one of its own methods, as location in location.assign.bind(location): the method is a member, which the selectors see. */
+function bindsItsOwnMethod(name) {
+  const call = name.parent;
+  const callee = call.type === "CallExpression" && call.arguments.length === 1 && call.arguments[0] === name ? call.callee : undefined;
+  return (
+    callee?.type === "MemberExpression" &&
+    !callee.computed &&
+    callee.property.type === "Identifier" &&
+    callee.property.name === "bind" &&
+    callee.object.type === "MemberExpression" &&
+    callee.object.object.type === "Identifier" &&
+    callee.object.object.name === name.name
+  );
+}
+
+/** The tags of the elements that load a file, leave the page or post a form through an attribute (LOADING_ATTRIBUTE). */
+const LOADING_TAG = /^(a|area|audio|base|body|button|embed|form|frame|iframe|image|img|input|link|meta|object|portal|script|source|table|td|th|track|use|video|feImage)$/;
+
+/** The attributes that make an element load a file, leave the page or post a form, in any case, as a spread's keys may name them. */
+const LOADING_ATTRIBUTE = /^(src|srcset|imagesrcset|href|xlinkhref|xlink:href|data|poster|action|formaction|ping|background|srcdoc|httpequiv|http-equiv|codebase|archive|manifest|dangerouslysetinnerhtml)$/i;
+
 /**
- * A list of selectors, as no-restricted-syntax takes them, under a rule of
- * its own: a block that sets it leaves the four guards' options alone.
+ * A list of refusals under a rule of its own, so a block that sets it
+ * leaves the four guards' options alone. Each is one of three:
+ *
+ * - { selector, message }: a selector, as no-restricted-syntax takes it.
+ * - { global, message, beforeADot }: the global of that name, not a local
+ *   of the same name, which a selector cannot tell apart. With beforeADot it
+ *   may stand only before a dot, or be bound to its own method, so
+ *   const here = location and f(location) are refused, and
+ *   location.pathname is not; without, every use is refused.
+ * - { spread: true, message }: a spread attribute that gives an object,
+ *   through a const's name, a conditional or another spread (valuesOf),
+ *   with a key of LOADING_ATTRIBUTE, or a key that is not written; and on
+ *   an element of LOADING_TAG, a spread that gives anything lint cannot
+ *   read, such as a parameter. A spread of a parameter onto a component or
+ *   onto an element that loads nothing is let through: the component's own
+ *   file holds its elements.
  */
 const wayToServerRule = {
   meta: {
@@ -790,21 +828,88 @@ const wayToServerRule = {
     schema: {
       type: "array",
       items: {
-        type: "object",
-        properties: { selector: { type: "string" }, message: { type: "string" } },
-        required: ["selector", "message"],
-        additionalProperties: false,
+        anyOf: [
+          {
+            type: "object",
+            properties: { selector: { type: "string" }, message: { type: "string" } },
+            required: ["selector", "message"],
+            additionalProperties: false,
+          },
+          {
+            type: "object",
+            properties: { global: { type: "string" }, beforeADot: { type: "boolean" }, message: { type: "string" } },
+            required: ["global", "beforeADot", "message"],
+            additionalProperties: false,
+          },
+          {
+            type: "object",
+            properties: { spread: { const: true }, message: { type: "string" } },
+            required: ["spread", "message"],
+            additionalProperties: false,
+          },
+        ],
       },
     },
   },
   create(context) {
+    const { sourceCode } = context;
+    const keys = sourceCode.visitorKeys;
+    const constOf = (name) => constValue(sourceCode, name);
     const visitors = {};
-    for (const { selector, message } of context.options) {
+    const on = (selector, visit) => {
       const earlier = visitors[selector];
       visitors[selector] = (node) => {
         earlier?.(node);
-        context.report({ node, message });
+        visit(node);
       };
+    };
+    // Whether the objects that `value` gives as attributes hold a key that loads, or a key that is not written,
+    // or, with `unread`, whether `value` gives a value that lint cannot read, such as a parameter.
+    const givesLoading = (value, done, unread) =>
+      [...valuesOf(value, keys, constOf, isAttributes)].some(([found, path]) => {
+        if (!isAttributes(found, path)) {
+          return unread && valueFields(found, path, keys, constOf).length === 0;
+        }
+        if (done.has(found)) {
+          return false;
+        }
+        done.add(found);
+        return found.properties.some((property) => {
+          if (property.type === "SpreadElement") {
+            return givesLoading(property.argument, done, unread);
+          }
+          const key = propertyKey(property);
+          return key === ANY_KEY || LOADING_ATTRIBUTE.test(key);
+        });
+      });
+    for (const option of context.options) {
+      if ("selector" in option) {
+        on(option.selector, (node) => {
+          context.report({ node, message: option.message });
+        });
+      } else if ("global" in option) {
+        on("Program:exit", (program) => {
+          const scope = sourceCode.getScope(program);
+          const variable = scope.set.get(option.global);
+          const references = [
+            ...(variable !== undefined && variable.defs.length === 0 ? variable.references : []),
+            ...scope.through.filter((reference) => reference.identifier.name === option.global),
+          ];
+          for (const { identifier, isValueReference } of references) {
+            const passes = isValueReference === false || (option.beforeADot && (standsBeforeADot(identifier) || bindsItsOwnMethod(identifier)));
+            if (!passes) {
+              context.report({ node: identifier, message: option.message });
+            }
+          }
+        });
+      } else {
+        on("JSXSpreadAttribute", (node) => {
+          const tag = node.parent.name;
+          if (givesLoading(node.argument, new Set(), tag.type === "JSXIdentifier" && LOADING_TAG.test(tag.name))) {
+            context.report({ node, message: option.message });
+          }
+        });
+      }
     }
     return visitors;
   },
@@ -905,67 +1010,146 @@ const WAY_MEMBERS = `/^(${[...networkGlobals, "sendBeacon", "serviceWorker", "lo
 /** A member of any object by its name, written after a dot or as a string in brackets. */
 const memberNamed = (names) => `MemberExpression:matches([property.name=${names}], [property.value=${names}])`;
 
+/** A name written in any way that lint reads: as a name, a string or a template, so an import under another name, a destructuring, a passing on and a computed member all hold it. */
+const nameAnywhere = (name) => [`Identifier[name=${name}]`, `Literal[value=${name}]`, `TemplateElement[value.cooked=${name}]`];
+
+/** The global object by the other names that a member gives it: globalThis.window, window.self, document.defaultView, a frame's contentWindow. */
+const WINDOW_MEMBERS = "/^(window|self|frames|globalThis|opener|defaultView|contentWindow)$/";
+
+/** What open() is called on when it opens a window or a document: the global object, or a window or a document that a member gives. */
+const OPENS = ":matches([object.name=/^(window|globalThis|self|document|frames|top|parent|opener)$/], [object.property.name=/^(window|self|frames|top|parent|opener|defaultView|contentWindow|view|document|ownerDocument)$/])";
+
+/** The CSS that loads a file: url( and the other functions that load, and @import, in any case. */
+const CSS_LOADS = "/(url|image-set|-webkit-image-set|image|cross-fade|element|src)\\(|@import/i";
+
+/** The attributes that an element takes from a value only when it is written as it stands. */
+const WRITTEN_ATTRIBUTES = "/^(href|srcSet|imageSrcSet|data|poster|httpEquiv)$/";
+
+/** The attributes that no element takes: a form's post, a ping, the old ways to an address. */
+const REFUSED_ATTRIBUTES = "/^(action|formAction|ping|xlinkHref|background|codeBase|archive|manifest|srcdoc)$/i";
+
+/** The members that make an element load a file when they are set. */
+const LOADING_MEMBERS = "/^(src|srcset|href|data|poster|action|formAction|ping|background|codeBase|archive|imageSrcset)$/i";
+
+/** The attributes that setAttribute makes load a file, with or without the xlink prefix, and a style, which may. */
+const LOADING_ATTRIBUTE_NAMES = "/^(xlink:)?(src|srcset|imagesrcset|href|data|poster|action|formaction|ping|background|codebase|archive|srcdoc|http-equiv|style)$/i";
+
+/** A string, as a call's argument or a type may hold a tag's name, as a test's getByRole("link") does. A JSX variant such as variant="link" is no tag either. */
+const notATag = ':not(:matches(CallExpression, NewExpression) > .arguments, TSLiteralType > .literal, JSXAttribute[name.name="variant"] > .value)';
+
+/** A module that Vite makes into a worker: ?worker, ?sharedworker, and ?worker&inline. */
+const WORKER_MODULE = "/[?&](shared)?worker([&=]|$)/";
+
 /**
  * The browser's other ways to the server, and away from the page, in the
  * source of apps/web and packages/ui (plan 2.12, issue #13 I2). They are a
  * local rule's, no-way-to-server, beside the four guards, so each named
  * module of plan 2.12 drops only its one group in a block of its own, and
- * every other rule of its package holds. Each group is a list of
- * selectors, as no-restricted-syntax takes them:
+ * every other rule of its package holds. Each group is a list of refusals
+ * (wayToServerRule): selectors, as no-restricted-syntax takes them, globals
+ * and the spread attributes.
  *
  * - always: a network name, a service worker, the address or the
  *   Navigation API read as a member of any object, with or without ?., as
- *   in window.location or frame.contentWindow?.fetch; a change of the
- *   address, location = or location.href =; location.replace; window.open
- *   and open; an import() of a path of the site or an address; new Image and
- *   new Audio; innerHTML, outerHTML, insertAdjacentHTML and document.write;
- *   srcDoc; url( in a style; a JSX href, srcSet, data, poster or httpEquiv
- *   that is not written as it stands; a form's action and formAction, and
- *   React Router's <Form>, which posts; and a string that starts with a path
- *   of the server.
- * - navigate: location.assign, which only apps/web/src/api/navigate.ts calls.
- * - reload: location.reload, which only apps/web/src/app/chunk-reload.tsx calls (D46).
+ *   in window.location or frame.contentWindow?.fetch, or held in a string
+ *   or a template, as in w[NAME] with const NAME = "fetch" and
+ *   Reflect.get(w, "fetch"), or taken by a destructuring; the global object
+ *   by another name that a member gives, such as globalThis.window or
+ *   document.defaultView; the address itself anywhere but before a dot,
+ *   so const here = location, location = and Reflect.set(location, ...) are
+ *   refused, and location.pathname is not; location.href = and every other
+ *   change of the address; location.replace; open, by its own name or as a value,
+ *   and .open() of a window or a document by any path; React Router's
+ *   document navigations; an import() of a path of the site or an address,
+ *   and a module that Vite makes into a worker; importScripts; Image, Audio,
+ *   FontFace and CSSStyleSheet, by their own names or as members;
+ *   innerHTML, outerHTML, insertAdjacentHTML and document.write; srcDoc;
+ *   url( and the other CSS that loads, in any string or template; a JSX
+ *   href, srcSet, imageSrcSet, data, poster or httpEquiv that is not
+ *   written as it stands; a form's action and formAction, a ping, an
+ *   xlink:href and the old attributes that load, and React Router's <Form>,
+ *   which posts; a spread attribute that may give one of those, or a src
+ *   (the spread of wayToServerRule); and a string that starts with a path of
+ *   the server.
+ * - navigate: location.assign, and navigate.ts's own way out, leaving,
+ *   which only apps/web/src/api/navigate.ts uses.
+ * - reload: location.reload, and chunk-reload.tsx's own reloading, which
+ *   only apps/web/src/app/chunk-reload.tsx uses (D46).
  * - client: createClient, which only apps/web/src/api/client.ts calls.
  * - operationMap: the client's operation map, which only navigate.ts and
  *   apps/web/src/frame/menu.ts read (D27).
  * - leaveFor: the way back to an MCP client, which only the consent page,
- *   apps/web/src/oauth/, takes.
- * - link: createElement by any spelling, which only
- *   packages/ui/src/theme/apply.ts calls, for its <link>.
+ *   apps/web/src/oauth/, takes, and navigate.ts declares.
+ * - link: an element made by hand or set to load a file, which only
+ *   packages/ui/src/theme/apply.ts does, for its <link>: createElement and
+ *   React DOM's resource hints by any spelling, React's JSX runtime, a JSX
+ *   <link>, <style> or <script>, a tag's name as a value, an element's src,
+ *   href or another member that loads, set by an assignment, Object.assign
+ *   or setAttribute (with a name that loads or that is not written), a style
+ *   set through CSSOM, as theme/apply.ts sets the tokens, and a style
+ *   sheet's text. JSX gives an element its style.
  * - logoSrc: a JSX src that is not written as it stands, which only
  *   packages/ui/src/brands/logo.tsx gives, from its fixed map (D51).
  *
- * Like the other guards, it reads what is written. The browser suite's
- * fixture finds at run time what lint cannot see (apps/web/e2e/support).
+ * A name in the navigate, reload, client and leaveFor groups is refused
+ * wherever it is written: imported, under another name, passed on, read by
+ * a destructuring or as a computed member. Like the other guards, it reads
+ * what is written: a name built from parts at run time is not seen. The
+ * browser suite's fixture finds at run time what lint cannot see
+ * (apps/web/e2e/support).
  */
 const WAY_TO_SERVER = {
   always: [
     memberNamed(WAY_MEMBERS),
-    'AssignmentExpression[left.name="location"]',
+    `Literal[value=${WAY_MEMBERS}]:not(JSXAttribute > .value, TSLiteralType > .literal)`,
+    `TemplateElement[value.cooked=${WAY_MEMBERS}]`,
+    `ObjectPattern > Property:matches([key.name=${WAY_MEMBERS}], [key.value=${WAY_MEMBERS}])`,
+    memberNamed(WINDOW_MEMBERS),
+    { global: "location", beforeADot: true },
     'AssignmentExpression > MemberExpression.left[object.name="location"]',
     `${memberNamed('"replace"')}[object.name="location"]`,
-    `${memberNamed('"open"')}[object.name=/^(window|globalThis|self)$/]`,
-    'CallExpression[callee.type="Identifier"][callee.name="open"]',
+    { global: "open", beforeADot: false },
+    `${memberNamed('"open"')}${OPENS}`,
+    'JSXAttribute[name.name="reloadDocument"]',
+    ...nameAnywhere('"redirectDocument"'),
     "ImportExpression[source.value=/^(\\x2F|[A-Za-z][A-Za-z0-9+.-]*:)/]",
-    "NewExpression[callee.name=/^(Image|Audio)$/]",
+    `:matches(ImportDeclaration, ExportNamedDeclaration, ExportAllDeclaration, ImportExpression)[source.value=${WORKER_MODULE}]`,
+    ...["importScripts", "Image", "Audio", "FontFace", "CSSStyleSheet"].map((name) => ({ global: name, beforeADot: false })),
+    memberNamed("/^(Image|Audio|FontFace|CSSStyleSheet)$/"),
     memberNamed("/^(innerHTML|outerHTML|insertAdjacentHTML|srcdoc)$/"),
     `${memberNamed("/^(write|writeln)$/")}[object.name="document"]`,
-    "JSXAttribute[name.name=/^srcdoc$/i]",
-    'JSXAttribute[name.name="style"] :matches(Literal[value=/url\\(/i], TemplateElement[value.cooked=/url\\(/i])',
-    'JSXAttribute[name.name=/^(href|srcSet|data|poster|httpEquiv)$/][value.type="JSXExpressionContainer"]',
-    "JSXAttribute[name.name=/^(action|formAction)$/]",
+    `:matches(Literal[value=${CSS_LOADS}], TemplateElement[value.cooked=${CSS_LOADS}])`,
+    `JSXAttribute[name.name=${WRITTEN_ATTRIBUTES}][value.type="JSXExpressionContainer"]`,
+    `JSXAttribute[name.name=${REFUSED_ATTRIBUTES}]`,
+    'JSXAttribute[name.namespace.name="xlink"]',
+    { spread: true },
     'JSXOpeningElement[name.name="Form"]',
     `Literal[value=${SERVER_PATH}]`,
     `TemplateLiteral > TemplateElement:first-child[value.cooked=${SERVER_PATH}]`,
   ],
-  navigate: [`${memberNamed('"assign"')}[object.name="location"]`],
-  reload: [`${memberNamed('"reload"')}[object.name="location"]`],
-  client: ['ImportSpecifier[imported.name="createClient"]', memberNamed('"createClient"'), 'CallExpression[callee.name="createClient"]'],
+  navigate: [`${memberNamed('"assign"')}[object.name="location"]`, ...nameAnywhere('"leaving"')],
+  reload: [`${memberNamed('"reload"')}[object.name="location"]`, ...nameAnywhere('"reloading"')],
+  client: nameAnywhere('"createClient"'),
   operationMap: ["ImportDeclaration, ExportNamedDeclaration, ExportAllDeclaration, ImportExpression"].map(
     (nodes) => `:matches(${nodes})[source.value=/^@nortfox\\x2Fclient\\x2Foperation-map$/]`,
   ),
-  leaveFor: ['ImportSpecifier[imported.name="leaveFor"]', memberNamed('"leaveFor"')],
-  link: ["Identifier[name=/^createElement(NS)?$/]", "Literal[value=/^createElement(NS)?$/]"],
+  leaveFor: nameAnywhere('"leaveFor"'),
+  link: [
+    "Identifier[name=/^createElement(NS)?$/]",
+    "Literal[value=/^createElement(NS)?$/]",
+    `Identifier[name=${resourceHints}]`,
+    `Literal[value=${resourceHints}]`,
+    ":matches(ImportDeclaration, ExportNamedDeclaration, ExportAllDeclaration, ImportExpression)[source.value=/^react\\x2Fjsx(-dev)?-runtime$/]",
+    "JSXOpeningElement[name.name=/^(link|style|script)$/]",
+    `Literal[value=${loadingTags}]${notATag}`,
+    `TemplateLiteral[expressions.length=0]${notATag} > TemplateElement[value.cooked=${loadingTags}]`,
+    `AssignmentExpression > MemberExpression.left:matches([property.name=${LOADING_MEMBERS}], [property.value=${LOADING_MEMBERS}])`,
+    `CallExpression[callee.object.name="Object"][callee.property.name="assign"] > ObjectExpression.arguments > Property:matches([key.name=${LOADING_MEMBERS}], [key.value=${LOADING_MEMBERS}])`,
+    `CallExpression[callee.property.name="setAttribute"]:matches([arguments.0.type!="Literal"], [arguments.0.value=${LOADING_ATTRIBUTE_NAMES}])`,
+    `CallExpression[callee.property.name="setAttributeNS"]:matches([arguments.1.type!="Literal"], [arguments.1.value=${LOADING_ATTRIBUTE_NAMES}])`,
+    memberNamed("/^(setAttributeNode|setAttributeNodeNS|setNamedItem|setNamedItemNS|cssText|insertRule|adoptedStyleSheets|replaceSync|setProperty)$/"),
+    'AssignmentExpression > MemberExpression.left:matches([property.name="style"], [object.property.name="style"])',
+  ],
   logoSrc: ['JSXAttribute[name.name="src"][value.type="JSXExpressionContainer"]'],
 };
 
@@ -987,7 +1171,9 @@ function wayToServer(...allowed) {
     "error",
     ...Object.entries(WAY_TO_SERVER)
       .filter(([group]) => !allowed.includes(group))
-      .flatMap(([group, selectors]) => selectors.map((selector) => ({ selector, message: WAY_MESSAGES[group] }))),
+      .flatMap(([group, refusals]) =>
+        refusals.map((refusal) => ({ ...(typeof refusal === "string" ? { selector: refusal } : refusal), message: WAY_MESSAGES[group] })),
+      ),
   ];
 }
 
@@ -1045,6 +1231,13 @@ export default defineConfig(
     files: ["**/*.js"],
     extends: [tseslint.configs.disableTypeChecked],
     languageOptions: { globals: globals.node },
+  },
+  {
+    // Vite bundles a .jsx file, so lint reads it, with every rule of its
+    // folder: a pattern such as apps/web/src/** names no new kind of file.
+    // It is in no TypeScript project, so the type-aware rules are off.
+    files: ["**/*.jsx"],
+    extends: [tseslint.configs.disableTypeChecked],
   },
 
   // The guards, from broad to narrow. Each block sets all four rules.
@@ -1138,9 +1331,10 @@ export default defineConfig(
   },
   // The browser's other ways to the server, in the source of apps/web and
   // packages/ui (plan 2.12), and the named modules, each with its one thing.
-  { ...BROWSER_SOURCE, rules: { "nortfox/no-way-to-server": wayToServer() } },
+  // No comment in the source turns a rule off there, nor sets one.
+  { ...BROWSER_SOURCE, linterOptions: { noInlineConfig: true }, rules: { "nortfox/no-way-to-server": wayToServer() } },
   { files: ["apps/web/src/api/client.ts"], rules: { "nortfox/no-way-to-server": wayToServer("client") } },
-  { files: ["apps/web/src/api/navigate.ts"], rules: { "nortfox/no-way-to-server": wayToServer("navigate", "operationMap") } },
+  { files: ["apps/web/src/api/navigate.ts"], rules: { "nortfox/no-way-to-server": wayToServer("navigate", "operationMap", "leaveFor") } },
   { files: ["apps/web/src/frame/menu.ts"], rules: { "nortfox/no-way-to-server": wayToServer("operationMap") } },
   { files: ["apps/web/src/oauth/**"], ignores: ["**/*.test.*"], rules: { "nortfox/no-way-to-server": wayToServer("leaveFor") } },
   { files: ["apps/web/src/app/chunk-reload.tsx"], rules: { "nortfox/no-way-to-server": wayToServer("reload") } },

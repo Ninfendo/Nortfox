@@ -12,18 +12,19 @@
 import AxeBuilder from "@axe-core/playwright";
 import { sv, translator } from "@nortfox/i18n";
 import { expect, test } from "./support/fixture.ts";
-import { person, totpCode } from "./support/person.ts";
+import { person, unusedTotpCode } from "./support/person.ts";
 
 const { t } = translator("sv", sv);
 
 test("signs in with the password and a TOTP code through Caddy, and a logout ends the session (I1, I28)", async ({ page, baseURL }) => {
-  const { email, password, totpSecret } = person();
+  const signer = person();
+  const { email, password } = signer;
   await page.goto("/");
   await expect(page).toHaveURL(/\/login$/);
   await page.getByLabel(t("login.identifier")).fill(email);
   await page.getByLabel(t("login.password"), { exact: true }).fill(password);
   await page.getByRole("button", { name: t("login.submit") }).click();
-  await page.getByLabel(t("login.code")).fill(totpCode(totpSecret));
+  await page.getByLabel(t("login.code")).fill(unusedTotpCode(signer));
   await page.getByRole("button", { name: t("login.submit") }).click();
   await expect(page.getByRole("heading", { name: t("companies.title") })).toBeVisible();
   await expect(page).toHaveURL(/\/companies$/);

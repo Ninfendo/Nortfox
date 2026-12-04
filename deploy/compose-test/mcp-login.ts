@@ -273,12 +273,14 @@ async function firstSteps(browser: Browser, client: Operations): Promise<Company
   check(secret !== null, "the setup's otpauth URI holds no secret.");
   const signIn = await client.loginWithPassword({ identifier: PERSON.email, password: PERSON.password });
   check(signIn.outcome === "totp-required" && signIn.challenge !== undefined, `the password login answered ${signIn.outcome}, not the TOTP step.`);
-  await client.verifyTotp({ challenge: signIn.challenge, code: totpCode(base32Bytes(secret), Date.now()) });
+  const signedInAt = Date.now();
+  await client.verifyTotp({ challenge: signIn.challenge, code: totpCode(base32Bytes(secret), signedInAt) });
   check(browser.cookies.has("__Host-nortfox-session"), "the TOTP step set no session cookie.");
-  // The browser suite signs the same made-up person in on the login page, after this test (run.sh).
+  // The browser suite signs the same made-up person in on the login page, after this test (run.sh). The
+  // server takes each step of a secret once, so the file names the step used here, and the suite takes a later one.
   const personFile = process.env["NORTFOX_E2E_PERSON"];
   if (personFile !== undefined && personFile !== "") {
-    writeFileSync(personFile, JSON.stringify({ email: PERSON.email, password: PERSON.password, totpSecret: secret }), { mode: 0o600 });
+    writeFileSync(personFile, JSON.stringify({ email: PERSON.email, password: PERSON.password, totpSecret: secret, totpStepUsed: Math.floor(signedInAt / 30_000) }), { mode: 0o600 });
   }
   const company = await client.createCompany(COMPANY, { idempotencyKey: randomUUID() });
   check(company.name === COMPANY.name, `createCompany made ${company.name}.`);

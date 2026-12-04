@@ -46,6 +46,12 @@ export default defineConfig({
       headless: true,
       instances: [{ browser: "chromium" }],
       screenshotFailures: false,
+      commands: {
+        // The browser's own colour scheme, as the system's setting turns it (apps/web/test/colour-scheme.ts).
+        colourScheme: async ({ page }, scheme: "light" | "dark") => {
+          await page.emulateMedia({ colorScheme: scheme });
+        },
+      },
     },
     coverage: {
       provider: "v8",
