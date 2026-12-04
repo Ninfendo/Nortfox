@@ -1661,6 +1661,80 @@ describe("runOperation and a signed-in person's company", () => {
   });
 });
 
+/**
+ * The offset form of a list's page (plan 2.6): only the compatible surface
+ * sets it, for a list whose handler takes an offset. Its answer is the
+ * items and the total, with no cursor. Any other use of an offset is a fault
+ * of the surface, which throws before the database is asked.
+ */
+describe("runOperation with an offset", () => {
+  const ITEM = { id: "1e2d3c4b-5a69-4788-9a0b-1c2d3e4f5a6b", number: 1930, description: "Företagskonto" };
+
+  function offsetCall(offset: bigint, query: Record<string, unknown> = { limit: 12 }): OperationCall {
+    return { ...call(CONTEXT, query), offset };
+  }
+
+  it("gives a list whose handler takes an offset its page by limit and offset, and answers the items and the total with no cursor", async () => {
+    const { database, transactions } = recordingDatabase();
+    const pages: ListCall["page"][] = [];
+    const handler = handleList(
+      testListAccounts,
+      (listCall) => {
+        pages.push(listCall.page);
+        return Promise.resolve(ok({ items: [ITEM], total: 25, next: ["k"] }));
+      },
+      { offset: true },
+    );
+    expect(handler.offset).toBe(true);
+    expect(await runOperation(handler, offsetCall(24n), runnerDeps(database))).toEqual({ ok: true, status: 200, output: { items: [ITEM], total: 25 } });
+    expect(await runOperation(handler, offsetCall(9223372036854775807n, {}), runnerDeps(database))).toEqual({ ok: true, status: 200, output: { items: [ITEM], total: 25 } });
+    expect(pages).toEqual([
+      { limit: 12, offset: 24n },
+      { limit: 100, offset: 9223372036854775807n },
+    ]);
+    expect(transactions.map((transaction) => [transaction.mode, transaction.ended])).toEqual([
+      ["read", "commit"],
+      ["read", "commit"],
+    ]);
+  });
+
+  it("gives a list whose handler takes an offset a cursor's page when the call names no offset", async () => {
+    const { database } = recordingDatabase();
+    const pages: ListCall["page"][] = [];
+    const handler = handleList(
+      testListAccounts,
+      (listCall) => {
+        pages.push(listCall.page);
+        return Promise.resolve(ok({ items: [ITEM], total: 1 }));
+      },
+      { offset: true },
+    );
+    expect(await runOperation(handler, call(CONTEXT, { limit: 5 }), runnerDeps(database))).toEqual({ ok: true, status: 200, output: { items: [ITEM], total: 1 } });
+    expect(pages).toEqual([{ limit: 5 }]);
+  });
+
+  it("takes no offset by default", () => {
+    expect(handleList(testListAccounts, () => Promise.resolve(ok({ items: [], total: 0 }))).offset).toBe(false);
+    expect(testListAccountsHandler.offset).toBe(false);
+  });
+
+  it("throws for an offset to a list whose handler takes none, to an operation that is not a list, and with a cursor, before it asks the database", async () => {
+    const { database, transactions } = recordingDatabase();
+    await expect(runOperation(testListAccountsHandler, offsetCall(0n), runnerDeps(database))).rejects.toThrow(
+      "The call gives testListAccounts an offset, which only a list whose handler takes one gets.",
+    );
+    await expect(runOperation(getCompanyHandler, offsetCall(0n, {}), runnerDeps(database))).rejects.toThrow(
+      "The call gives getCompany an offset, which only a list whose handler takes one gets.",
+    );
+    const taking = handleList(testListAccounts, () => Promise.resolve(ok({ items: [], total: 0 })), { offset: true });
+    const cursor = signCursor(CURSOR_KEY, { operationId: "testListAccounts", companyId: COMPANY }, ["j"]);
+    await expect(runOperation(taking, offsetCall(0n, { cursor }), runnerDeps(database))).rejects.toThrow(
+      "The call gives testListAccounts an offset and a cursor; a page has one or the other.",
+    );
+    expect(transactions).toEqual([]);
+  });
+});
+
 /** A list of a signed-in person's own: one page in a read as the person, in no company, with cursors of the person's own. */
 describe("runOperation for a signed-in person's list", () => {
   const listMine = defineListOperation({

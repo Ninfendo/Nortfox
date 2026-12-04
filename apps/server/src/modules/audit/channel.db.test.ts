@@ -7,15 +7,18 @@
 // under another channel is refused, in a later statement or later in the
 // same statement. A write that sets no channel, such as one of the owner's
 // tools, records NULL. A write through the API records its request's actor,
-// kind and channel.
+// kind and channel: rest for /v1, mcp for /mcp, and compatible for the
+// compatible API, /3 (migration 0016).
 
 import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { appPool, buildTestApp, callTool, mcpClient, postVoucher, principalOf, testResolver, voucherBody } from "../../../test/api.ts";
+import { appPool, bearer, buildTestApp, callTool, mcpClient, postVoucher, principalOf, testResolver, voucherBody } from "../../../test/api.ts";
+import { TEST_BOOK_ROUTE } from "../../../test/compatible.ts";
 import { CHECK_VIOLATION, INSUFFICIENT_PRIVILEGE, expectError, freshDatabase, inTransaction, type TestDatabase } from "../../../test/database.ts";
 import { CHANNELS } from "../../../test/every-table.ts";
 import { addBooks, balanced, bookVoucher, someIntegration, someUser, writeVoucher, type Actor, type Books, type NewVoucher } from "../../../test/ledger.ts";
+import { COMPATIBLE_ROUTES } from "../compatible-api/routes.ts";
 
 const ANOTHER_CHANNEL = /A transaction keeps one channel/;
 
@@ -104,7 +107,7 @@ describe("the channel in the behandlingshistorik", () => {
   it("refuses an unknown channel, and writes nothing", async () => {
     const books = await addBooks(app);
     const before = await historyOf(books.company);
-    for (const channel of ["web", "REST", "Mcp", " rest", "rest ", "sie", "rest,mcp"]) {
+    for (const channel of ["web", "REST", "Mcp", " rest", "rest ", "sie", "rest,mcp", "Compatible", "COMPATIBLE", "compatible ", "compat", "3", "oauth-v1"]) {
       await expectError(
         inTransaction(app, { company: books.company, ...someUser(), channel }, () => app.query(RENAME, [books.year.id, channel])),
         CHECK_VIOLATION,
@@ -191,6 +194,37 @@ describe("the channel in the behandlingshistorik", () => {
         ),
       );
       expect(ofVoucher.rows.map((row) => row.table_name)).toEqual(["ledger.vouchers", "ledger.voucher_rows", "ledger.voucher_rows"]);
+    } finally {
+      await pool.pool.end();
+    }
+  });
+
+  it("records a write through the compatible API by an integration: its actor, the kind integration, its via and the channel compatible on every history row of the request", async () => {
+    const books = await addBooks(app);
+    const actor = randomUUID();
+    const token = randomUUID();
+    const pool = appPool(db, 1);
+    try {
+      const { hono } = buildTestApp({
+        database: pool.database,
+        compatibleRoutes: [...COMPATIBLE_ROUTES, TEST_BOOK_ROUTE],
+        resolve: testResolver({ integration: await principalOf(books.company, { personId: actor, kind: "integration", via: { kind: "api-token", id: token } }) }),
+      });
+      const written = await added(books.company, async () => {
+        const response = await hono.request("/3/testvouchers", { method: "POST", headers: bearer("integration") });
+        expect(response.status).toBe(201);
+        expect(await response.text()).toMatch(/^\{"TestVoucher":\{"Number":[0-9]+,"Amount":125\}\}$/);
+      });
+      // The voucher, its two rows and the counter's move: no key, since a compatible write stores none.
+      expect(written.map((row) => `${row.operation} ${row.table_name}`).sort()).toEqual([
+        "INSERT ledger.voucher_rows",
+        "INSERT ledger.voucher_rows",
+        "INSERT ledger.vouchers",
+        "UPDATE ledger.voucher_counters",
+      ]);
+      expect(new Set(written.map((row) => JSON.stringify([row.actor_id, row.actor_kind, row.via_kind, row.via_id, row.channel])))).toEqual(
+        new Set([JSON.stringify([actor, "integration", "api-token", token, "compatible"])]),
+      );
     } finally {
       await pool.pool.end();
     }

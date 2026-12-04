@@ -116,6 +116,35 @@ describe("GET /3/companyinformation", () => {
     expect(await read("empty", "/3/companyinformation/")).toEqual(await read("empty"));
   });
 
+  describe("its query (Q1, plan D43): it checks limit, page, offset and lastmodified, and ignores every other name", () => {
+    it("refuses limit=abc with 2002585, and lastmodified=abc with 2000734, as seen", async () => {
+      expect(await read("empty", "/3/companyinformation?limit=abc")).toEqual({
+        status: 400,
+        headers: [
+          ["cache-control", "no-store"],
+          ["content-type", "application/json"],
+        ],
+        text: `{"ErrorInformation":{"error":1,"message":"V${U}00e4rdet m${U}00e5ste vara ett heltal (abc).","code":2002585}}`,
+      });
+      expect((await read("empty", "/3/companyinformation?lastmodified=abc")).text).toBe('{"ErrorInformation":{"error":1,"message":"Ogiltig tidst\\u00e4mpel.","code":2000734}}');
+    });
+
+    it.each([
+      "limit=1",
+      "page=-1",
+      "foo=bar",
+      "FinancialYear=1",
+      "financialyear=99",
+      "financialyear=abc",
+      "financialyeardate=2026-06-15",
+      "financialyeardate=2025-06-15",
+      "financialyeardate=abc",
+      "sortorder=asc",
+    ])("gives the normal answer, byte for byte, for %s, as seen", async (search) => {
+      expect(await read("empty", `/3/companyinformation?${search}`)).toEqual(await read("empty"));
+    });
+  });
+
   it("runs the same handler as GET /v1/company, through the channel compatible", async () => {
     ran.length = 0;
     await read("empty");

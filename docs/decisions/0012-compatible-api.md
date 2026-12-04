@@ -1,6 +1,6 @@
 # 12. The compatible API
 
-Status: accepted, 2026-11-02. Amended 2026-11-02: the adapter's two PRs need no owner-ok label.
+Status: accepted, 2026-11-02. Amended 2026-11-02: the adapter's two PRs need no owner-ok label. Amended 2026-12-04, in slice 2e: not every established endpoint refuses an unknown query name; the company read and the read of the locked period ignore one, as the live checks of 2026-12-02 showed.
 
 ## Context
 
@@ -11,8 +11,8 @@ Many companies and their accountants use programs that talk to the established S
 - NortFox has a second API surface, the compatible API. It follows the established API: its paths, its resource and field names, its JSON shapes, its paging, its query parameters, its error format and codes, and its login flow ([decision 8](0008-authentication.md)). The query parameters are the ones the established API shares across its endpoints: the choice of fiscal year (`financialyear` and `financialyeardate`), `lastmodified`, the filters and the sorting.
 - A voucher booked with no fiscal year goes into the company's default year, as one booked through the established API goes into its preselected year ([plan, slice 3b](../plan.md#5-build-order)). That the preselected year is the year marked as the default is likely but not confirmed, and which year a read with no year uses is open. 3b's issue settles both.
 - A query parameter that an endpoint does not take is handled endpoint by endpoint, as the established API handles it. Each compatible endpoint does what its established endpoint does, and its tests pin only what was seen there:
-  - On every endpoint where an unknown or wrongly cased name was tried, such as `foo=bar` or `FinancialYear`, the established API refused it, with its error.
-  - The read of the locked period ignores `financialyear`, also with a year that does not exist. How it treats an unknown or wrongly cased name was not checked. 3b's issue checks it with a live read.
+  - Some endpoints refuse an unknown or wrongly cased name, such as `foo=bar` or `FinancialYear`, with the established error, as the voucher list does.
+  - Others ignore it, whatever its value. The company read checks the values of `limit`, `page`, `offset` and `lastmodified`, and ignores every other name. The read of the locked period ignores every name tried but `limit` and `lastmodified`, whose values it checks, and `financialyear` also with a year that does not exist; 3b builds it.
 - An integration that works with the established API then keeps its own code. It changes its addresses and its client credentials, and logs in once with the new client. A service account also gets its company's tenant id in NortFox.
 - One operation registry ([decision 3](0003-contract-first-rest-and-mcp.md)) serves the native API under `/v1`, the compatible API and MCP. A compatible endpoint maps its request onto an operation in the registry, and the operation's answer back onto the established API's shape. So each rule is enforced once, and every permission and every database check is the same on each surface.
 - The compatible API takes and gives money and exchange rates in the forms that the established API uses: a JSON number, and a string where the established endpoint takes or gives one ([decision 5](0005-money.md)). It reads each one exactly, from its own text in the request, never through a float. It writes each one in its answers from the exact value.
