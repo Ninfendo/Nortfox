@@ -70,6 +70,9 @@ describe("the table guard", () => {
       "access.catalogue_permissions",
       "access.catalogue_program_permissions",
       "access.catalogue_programs",
+      "access.compatible_client_secrets",
+      "access.compatible_clients",
+      "access.compatible_consents",
       "access.consents",
       "access.email_changes",
       "access.events",
@@ -95,6 +98,7 @@ describe("the table guard", () => {
       "access.recent_companies",
       "access.recovery_codes",
       "access.reset_tokens",
+      "access.service_accounts",
       "access.sessions",
       "access.setup_tokens",
       "access.totp_secrets",
@@ -619,6 +623,9 @@ describe("the table guard", () => {
         "access.catalogue_permissions",
         "access.catalogue_program_permissions",
         "access.catalogue_programs",
+        "access.compatible_client_secrets",
+        "access.compatible_clients",
+        "access.compatible_consents",
         "access.consents",
         "access.email_changes",
         "access.idempotency_keys",
@@ -639,6 +646,7 @@ describe("the table guard", () => {
         "access.recent_companies",
         "access.recovery_codes",
         "access.reset_tokens",
+        "access.service_accounts",
         "access.sessions",
         "access.setup_tokens",
         "access.totp_secrets",
@@ -676,6 +684,10 @@ describe("the table guard", () => {
       // A token is never deleted: the app reads, adds and revokes. So is a consent.
       expect(INSTALL_TABLES.get("access.api_tokens")).toMatchObject({ class: "company", column: "token_company_id", commands: ["SELECT", "INSERT", "UPDATE"] });
       expect(INSTALL_TABLES.get("access.consents")).toMatchObject({ class: "company", column: "consent_company_id", commands: ["SELECT", "INSERT", "UPDATE"] });
+      // A compatible client is soft deleted, and its consents are revoked: the app reads, adds and changes. A service account never changes, so the app only reads it.
+      expect(INSTALL_TABLES.get("access.compatible_clients")).toMatchObject({ class: "company", column: "client_company_id", commands: ["SELECT", "INSERT", "UPDATE"] });
+      expect(INSTALL_TABLES.get("access.compatible_consents")).toMatchObject({ class: "company", column: "consent_company_id", commands: ["SELECT", "INSERT", "UPDATE"] });
+      expect(INSTALL_TABLES.get("access.service_accounts")).toMatchObject({ class: "company", column: "account_company_id", commands: ["SELECT"] });
       for (const table of ["access.catalogue_programs", "access.catalogue_groups", "access.catalogue_permissions", "access.catalogue_program_permissions", "access.oauth_clients"]) {
         expect(INSTALL_TABLES.get(table), table).toMatchObject({ class: "public" });
       }
@@ -689,6 +701,7 @@ describe("the table guard", () => {
         "access.email_changes",
         "access.bankid_orders",
         "access.oidc_requests",
+        "access.compatible_client_secrets",
       ]) {
         expect(INSTALL_TABLES.get(table), table).toMatchObject({ class: "secret" });
       }

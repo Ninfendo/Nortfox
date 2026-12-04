@@ -294,6 +294,33 @@ export const INSTALL_TABLES: ReadonlyMap<string, InstallTable> = new Map<string,
     },
   ],
   [
+    "access.compatible_clients",
+    {
+      class: "company",
+      column: "client_company_id",
+      commands: ["SELECT", "INSERT", "UPDATE"],
+      why: "A client of the compatible API is registered in one company, and any company may activate it. Its trigger writes its entries in the registering company's behandlingshistorik, so the table keeps no history of its own. The app reads, registers, changes and deletes only its company's; another company reads a client its consents name only through a lookup function, by its id, its name and whether it is deleted.",
+    },
+  ],
+  [
+    "access.service_accounts",
+    {
+      class: "company",
+      column: "account_company_id",
+      commands: ["SELECT"],
+      why: "A service account is one compatible client's login in one company, with a user number. It is never deleted and never changes. The app reads only its company's.",
+    },
+  ],
+  [
+    "access.compatible_consents",
+    {
+      class: "company",
+      column: "consent_company_id",
+      commands: ["SELECT", "INSERT", "UPDATE"],
+      why: "A consent of a compatible client, a person's or a service account's, is bound to one company, whatever company registered the client. Its trigger writes its entries in the company's behandlingshistorik, so the table keeps no history of its own. The app reads, gives and revokes only its company's.",
+    },
+  ],
+  [
     "access.oauth_clients",
     {
       class: "public",
@@ -354,6 +381,10 @@ export const INSTALL_TABLES: ReadonlyMap<string, InstallTable> = new Map<string,
   [
     "access.oidc_requests",
     { class: "secret", why: "It holds the hashes of the OIDC requests' states, with their sealed code verifiers. Only the lookup functions read it." },
+  ],
+  [
+    "access.compatible_client_secrets",
+    { class: "secret", why: "It holds the hashes of the compatible clients' secrets. Only the lookup functions read and write it." },
   ],
 ]);
 
