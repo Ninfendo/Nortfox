@@ -3,10 +3,11 @@
 // Only theme/apply.ts makes an element that loads a file (plan 2.12). ESLint
 // reads only the code as written, so it lets through a tag's name that is
 // built at run time. The browser tests' setup (test/setup.ts) watches the
-// page while each test runs, and fails a test in which a <link>, <style> or
-// <script> is added, or a frame or a shadow root, which the watch does not
+// page, and after each test it fails the test when a <link>, <style> or
+// <script> was added, or a frame or a shadow root, which the watch does not
 // see into. These probes build each tag's name at run time, as lint cannot
-// read it, and show that the setup finds the element.
+// read it, and show that the setup finds the element. The probes of an
+// element that lands after a test's check are in late-elements.browser.test.tsx.
 
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -109,7 +110,7 @@ describe("the setup fails a test in which an element that loads a file is added 
     expect(() => {
       checkAddedElements();
     }).toThrow(
-      /added 1 element that packages\/ui does not make: <style><\/style>\. Only packages\/ui\/src\/theme\/apply\.ts makes a <link>, <style> or <script>/,
+      /^1 element that packages\/ui does not make was added in this test, or after the check of the test before it: <style><\/style>\. Only packages\/ui\/src\/theme\/apply\.ts makes a <link>, <style> or <script>/,
     );
   });
 
@@ -155,7 +156,7 @@ describe("a portal into a shadow root", () => {
     await render(<ShadowPortalProbe />);
     expect(() => {
       checkAddedElements();
-    }).toThrow(/added 1 element that packages\/ui does not make: a shadow root on <div>.*packages\/ui makes no frame and no shadow root/);
+    }).toThrow(/^1 element that packages\/ui does not make was added in this test, .*: a shadow root on <div>.*packages\/ui makes no frame and no shadow root/);
   });
 });
 
@@ -267,6 +268,51 @@ describe("an element appended to a frame's document", () => {
     const Tag = tag as "iframe";
     await render(<Tag />);
     expect(addedElements().map((element) => element.localName)).toEqual([tag]);
+  });
+});
+
+/**
+ * A component whose effect puts a box with an element in it on the page,
+ * made from HTML, so that a <script> runs, and takes the element out of the
+ * box at once, before the watch reads the box.
+ */
+function TakenOutProbe({ html }: { readonly html: string }) {
+  const host = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const box = document.createRange().createContextualFragment(`<div>${html}</div>`).firstElementChild;
+    if (host.current !== null && box !== null) {
+      host.current.append(box);
+      box.firstElementChild?.remove();
+    }
+  }, [html]);
+  return <div ref={host} />;
+}
+
+describe("an element that is put on the page inside a box and taken out at once", () => {
+  it.each([
+    [LINK, `<${LINK} rel="stylesheet" href="${EMPTY_SHEET}">`],
+    [STYLE, `<${STYLE}></${STYLE}>`],
+  ])("is found: a <%s>", async (tag, html) => {
+    const { container } = await render(<TakenOutProbe html={html} />);
+    // The box is on the page, and the element no longer in it.
+    const box = container.firstElementChild?.firstElementChild;
+    expect(box?.isConnected).toBe(true);
+    expect(box?.children).toHaveLength(0);
+    expect(addedElements().map((element) => element.localName)).toEqual([tag]);
+  });
+
+  it("is found: a <script>, which ran", async () => {
+    let ran = 0;
+    const count = () => {
+      ran += 1;
+    };
+    document.addEventListener("nortfox-probe-ran", count);
+    await render(<TakenOutProbe html={`<${SCRIPT}>document.dispatchEvent(new Event("nortfox-probe-ran"));</${SCRIPT}>`} />);
+    document.removeEventListener("nortfox-probe-ran", count);
+    expect(ran).toBe(1);
+    const added = addedElements();
+    expect(added.map((element) => element.localName)).toEqual([SCRIPT]);
+    expect(added[0]?.isConnected).toBe(false);
   });
 });
 

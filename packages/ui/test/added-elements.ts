@@ -4,10 +4,21 @@
 // element that loads a file. ESLint (elementsOnlyInApply in
 // eslint.config.js) reads only the code as written, so a tag's name built at
 // run time, such as "li" + "nk", passes it. So the setup of the browser tests
-// (setup.ts) watches the page with a MutationObserver while each test runs,
-// and a <link>, <style> or <script> that is added to it, in the head or the
-// body, fails the test, even when it is taken away again. Only the tests of
-// theme/apply.ts let its own links through (allowLookLinks).
+// (setup.ts) watches the page with one MutationObserver, from before the
+// test file loads to a short while after its last test, and a <link>,
+// <style> or <script> that is added to it, in the head or the body, fails a
+// test, even when it is taken away again. After each test the setup checks
+// what was added since the check before, so an element that lands between
+// two tests fails the next one. After the last test it waits a few frames
+// and a timer, and checks once more, so an element that lands then fails the
+// file. Only the tests of theme/apply.ts let its own links through
+// (allowLookLinks).
+//
+// The observer reads an added element's tree when its callback runs, not
+// when the element was added. So it also takes each element of FOUND from
+// the records' removed nodes, as one that was put inside an added element
+// and taken out again before the callback ran, unless it was on the page
+// when the watch started or a record added it.
 //
 // The observer sees only the page's own tree. A frame holds a document of
 // its own, and a shadow root a tree of its own, open or closed, where a
@@ -37,12 +48,41 @@ let lookLinksAllowed = false;
 /** The elements on which the test made a shadow root. */
 const shadowHosts = new WeakSet<Element>();
 
-/** Keeps each element of FOUND that the records add, also inside an added element. */
+/** Each element of FOUND that was on the page when the watch started. */
+let onPage = new WeakSet<Element>();
+
+/** Each element of FOUND that a record added, so that taking it away again is no new addition. */
+const seen = new WeakSet<Element>();
+
+/** The tags that a probe expects the check after the file's last test to find (expectLateElements). */
+let lateExpected: readonly string[] | undefined;
+
+/** The node, if it is an element of FOUND, and each element of FOUND inside it. */
+const foundIn = (node: Node): Element[] => (node instanceof Element ? [...(node.matches(FOUND) ? [node] : []), ...node.querySelectorAll(FOUND)] : []);
+
+/** Keeps an element that the check finds, but a link of theme/apply.ts where the test lets them through. */
+function keep(element: Element): void {
+  seen.add(element);
+  if (!(lookLinksAllowed && isLookLink(element))) {
+    found.push(element);
+  }
+}
+
+/**
+ * Keeps each element of FOUND that the records add, also inside an added
+ * element, and each that they take away, unless it was on the page when the
+ * watch started or a record added it.
+ */
 function collect(records: readonly MutationRecord[]): void {
   for (const record of records) {
     for (const node of record.addedNodes) {
-      if (node instanceof Element) {
-        found.push(...(node.matches(FOUND) ? [node] : []), ...node.querySelectorAll(FOUND));
+      for (const element of foundIn(node)) {
+        keep(element);
+      }
+    }
+    for (const node of record.removedNodes) {
+      for (const element of foundIn(node).filter((each) => !onPage.has(each) && !seen.has(each))) {
+        keep(element);
       }
     }
   }
@@ -122,28 +162,35 @@ function isLookLink(element: Element): boolean {
   return font !== null && Object.entries(FONTS).some(([id, { css }]) => id === font && css === href);
 }
 
-/** Starts to watch the page, the head and the body, for an added element that loads a file, a frame or a shadow root. */
+/**
+ * Starts the one watch of the page, the head and the body, for an added
+ * element that loads a file, a frame or a shadow root. It stays on until the
+ * check after the file's last test. A second call changes nothing.
+ */
 export function watchAddedElements(): void {
-  observer?.disconnect();
+  if (observer !== undefined) {
+    return;
+  }
   found = [];
+  onPage = new WeakSet(document.querySelectorAll(FOUND));
   observer = new MutationObserver(collect);
   observer.observe(document.documentElement, { childList: true, subtree: true });
 }
 
 /**
- * Stops watching, and gives each <link>, <style>, <script> or frame that was
- * added since the watch started, and the host of each shadow root that was
- * made, or the <template> that declared it, once, but the links of
- * theme/apply.ts where the test lets them through. A second call gives
- * nothing.
+ * Gives each <link>, <style>, <script> or frame that was added since the
+ * last call, and the host of each shadow root that was made, or the
+ * <template> that declared it, once, but the links of theme/apply.ts where
+ * the test lets them through. The watch stays on, so a second call gives
+ * only what was added after the first. A test that takes the list itself
+ * checks all of it, since the setup's check after the test does not see
+ * what it took.
  */
 export function addedElements(): Element[] {
   if (observer !== undefined) {
     collect(observer.takeRecords());
-    observer.disconnect();
-    observer = undefined;
   }
-  const added = [...new Set(found)].filter((element) => !(lookLinksAllowed && isLookLink(element)));
+  const added = [...new Set(found)];
   found = [];
   return added;
 }
@@ -152,20 +199,83 @@ export function addedElements(): Element[] {
 const named = (element: Element): string =>
   shadowHosts.has(element) ? `a shadow root on ${element.outerHTML.slice(0, 200)}` : element.outerHTML.slice(0, 200);
 
-/** Stops watching, and throws when a <link>, <style>, <script>, frame or shadow root was added. */
-export function checkAddedElements(): void {
+/** When the setup's check after a test says the elements were added. */
+const IN_A_TEST = "in this test, or after the check of the test before it";
+
+/** When the setup's check after the file's last test says the elements were added. */
+const AFTER_THE_LAST_TEST = "after the file's last test";
+
+/** Throws when a <link>, <style>, <script>, frame or shadow root was added since the last check, which `when` names. */
+export function checkAddedElements(when = IN_A_TEST): void {
   const added = addedElements();
   if (added.length > 0) {
-    const what = added.length === 1 ? "element" : "elements";
+    const [what, was] = added.length === 1 ? ["element", "was"] : ["elements", "were"];
     throw new Error(
-      `The test added ${String(added.length)} ${what} that packages/ui does not make: ${added.map(named).join(", ")}. Only packages/ui/src/theme/apply.ts makes a <link>, <style> or <script>, a <link> with an address from a ?url import (plan 2.12), and packages/ui makes no frame and no shadow root, since this check does not see into one.`,
+      `${String(added.length)} ${what} that packages/ui does not make ${was} added ${when}: ${added.map(named).join(", ")}. Only packages/ui/src/theme/apply.ts makes a <link>, <style> or <script>, a <link> with an address from a ?url import (plan 2.12), and packages/ui makes no frame and no shadow root, since this check does not see into one.`,
     );
   }
 }
 
+/** How long the check after a file's last test waits, besides a few frames, for an element that a timer adds late. */
+const LATE_MS = 250;
+
+/** Resolves at the next frame. */
+const nextFrame = (): Promise<void> =>
+  new Promise((resolve) => {
+    requestAnimationFrame(() => {
+      resolve();
+    });
+  });
+
 /**
- * Lets the links of theme/apply.ts through in the tests of the file or the
- * describe block that calls it: the tests that put a look on the page.
+ * The check after a file's last test. It waits a few frames and LATE_MS,
+ * then throws when an element was added since the last test's check, and
+ * stops the watch. When a probe expects elements (expectLateElements), it
+ * throws unless it finds just those.
+ */
+export async function checkLateElements(): Promise<void> {
+  await nextFrame();
+  await nextFrame();
+  await new Promise((resolve) => {
+    setTimeout(resolve, LATE_MS);
+  });
+  await nextFrame();
+  await nextFrame();
+  const expected = lateExpected;
+  lateExpected = undefined;
+  try {
+    if (expected === undefined) {
+      checkAddedElements(AFTER_THE_LAST_TEST);
+      return;
+    }
+    const tags = addedElements().map((element) => element.localName);
+    if (tags.join() !== expected.join()) {
+      throw new Error(`A probe expected the check after the file's last test to find ${JSON.stringify(expected)}, and it found ${JSON.stringify(tags)}.`);
+    }
+  } finally {
+    observer?.disconnect();
+    observer = undefined;
+  }
+}
+
+/**
+ * For a probe of the check after a file's last test: that check then
+ * expects to find just these elements, by tag name, in order, and fails the
+ * file when it finds others or none.
+ */
+export function expectLateElements(tags: readonly string[]): void {
+  lateExpected = tags;
+}
+
+/** The elements that a probe expects, until the check after the file's last test has taken them. */
+export function lateElementsExpected(): readonly string[] | undefined {
+  return lateExpected;
+}
+
+/**
+ * Lets the links of theme/apply.ts through when they are added while the
+ * file or the describe block that calls it runs: the tests that put a look
+ * on the page.
  */
 export function allowLookLinks(): void {
   beforeAll(() => {

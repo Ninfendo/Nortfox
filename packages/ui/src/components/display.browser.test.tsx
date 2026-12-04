@@ -94,8 +94,12 @@ describe("ScrollArea under UiProvider", () => {
       </ScrollArea>,
     );
     await expect.poll(() => document.querySelectorAll("style").length).toBeGreaterThan(before);
-    // The setup fails a test that adds a <style>, so this one takes the list of added elements itself.
-    expect(addedElements().map((element) => element.localName)).toContain("style");
+    // The setup fails a test that adds a <style>, so this one takes the list of added elements itself:
+    // Base UI's one <style>, and nothing else.
+    const added = addedElements();
+    expect(added).toHaveLength(1);
+    expect(added[0]?.localName).toBe("style");
+    expect(added[0]?.getAttribute("data-href")).toBe("base-ui-disable-scrollbar");
   });
 });
 

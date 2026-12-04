@@ -5,16 +5,19 @@
 // theme/apply.ts check that the engine's default values give the default
 // look.
 //
-// While each test runs, the page is watched: a <link>, <style> or <script>
-// that is added fails the test, since only theme/apply.ts makes one, and so
-// does a frame or a shadow root, which the watch does not see into
-// (added-elements.ts). The shadow roots are seen from here on, before the
-// test file loads.
+// From here on, before the test file loads, one watch is kept on the page
+// until a short while after the file's last test: a <link>, <style> or
+// <script> that is added fails a test, since only theme/apply.ts makes one,
+// and so does a frame or a shadow root, which the watch does not see into
+// (added-elements.ts). After each test the setup checks what was added since
+// the check before, so an element that lands between two tests fails the
+// next one. After the last test it waits a few frames and a timer, and
+// checks again, so an element that lands then fails the file.
 
-import { afterEach, beforeEach } from "vitest";
+import { afterAll, afterEach } from "vitest";
 import { applyLook } from "../src/theme/apply.ts";
 import "../src/theme/theme.css";
-import { checkAddedElements, seeShadowRoots, watchAddedElements } from "./added-elements.ts";
+import { checkAddedElements, checkLateElements, seeShadowRoots, watchAddedElements } from "./added-elements.ts";
 
 seeShadowRoots();
 
@@ -34,10 +37,12 @@ await applyLook({
   ],
 });
 
-beforeEach(() => {
-  watchAddedElements();
-});
+watchAddedElements();
 
 afterEach(() => {
   checkAddedElements();
+});
+
+afterAll(async () => {
+  await checkLateElements();
 });

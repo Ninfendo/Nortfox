@@ -845,10 +845,11 @@ const notATagValue = ":not(:matches(CallExpression, NewExpression) > .arguments,
  * const Tag = "link" or as="link", but as an argument of a call or as a
  * type. Like the screen-text rule, it reads what is written: a name built
  * from parts at run time is not seen. The browser tests of packages/ui cover
- * what it cannot read, at run time: their setup watches the page while each
- * test runs, and a <link>, <style> or <script> that is added fails the test,
- * and so does a frame or a shadow root, which the watch does not see into
- * (packages/ui/test/added-elements.ts).
+ * what it cannot read, at run time: their setup watches the page from before
+ * a file's first test to a short while after its last, and a <link>, <style>
+ * or <script> that is added fails a test, or the file when it lands after
+ * the last test, and so does a frame or a shadow root, which the watch does
+ * not see into (packages/ui/test/added-elements.ts).
  */
 const elementsOnlyInApply = {
   imports: [{ regex: "^react/jsx(-dev)?-runtime$", message: elementMessage }],
