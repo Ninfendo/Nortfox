@@ -7,7 +7,7 @@ One Docker Compose file runs an install ([decision 7](../docs/decisions/0007-sel
 | `postgres` | PostgreSQL 18 with pgBackRest, built from `postgres/Dockerfile`. It archives every WAL segment to two backup repositories: a local one and an off-site one. |
 | `migrate` | Built from `server/Dockerfile`. It applies `db/migrations` as the owner role, `nortfox_owner`, once PostgreSQL is healthy, and then stops. It never restarts. |
 | `server` | Built from `server/Dockerfile`. The API under `/v1`, the OAuth endpoints under `/v1/oauth` and MCP at `/mcp`, as the app role, `nortfox_app`, once the migrate step has finished. It publishes no port: only Caddy reaches it, on the stack's own network. |
-| `caddy` | The official Caddy image, pinned by its digest. HTTPS for the install's host name, with a certificate it gets itself. It passes the server's paths to the server, serves the web app's files for every other path, and sets the browser headers on every answer over HTTPS (Caddy, below). It is the only service that publishes a port. |
+| `caddy` | Built from `caddy/Dockerfile`: the official Caddy image, pinned by its digest, with the web app's build. HTTPS for the install's host name, with a certificate it gets itself. It passes the server's paths to the server, serves the web app's files for every other path, and sets the browser headers on every answer over HTTPS (Caddy, below). It is the only service that publishes a port. |
 
 You need Docker with Compose v2, and this repository. Run every command below from the `deploy` folder. Compose then reads `compose.yaml`, your `.env` and, if you add one, your `compose.override.yaml`.
 
@@ -134,9 +134,10 @@ The compose file gives the server these settings: the database's as `nortfox_app
 | `NORTFOX_TRUST_PROXY` | `1` when a proxy that adds `X-Forwarded-For`, such as Caddy, stands in front of the server, and `0` or unset when none does. With `1`, the server reads each request's address from the proxy's hop of that header, the last one, for the limit of each address and for a sign-in's entries ([docs/api.md](../docs/api.md)). Set it only when every request comes through the proxy: a client that reaches the server itself could write the header as it likes. Any other value stops the server at start. |
 | `NORTFOX_BANKID_PROVIDER` | The install's BankID provider. None ships before slice 2f, which brings the real one, so leave it unset: without one, BankID does not work, each BankID operation answers 422 `bankid-not-configured` ([docs/api.md](../docs/api.md)), and the other sign-ins do. Any value stops the server at start. No value selects the fake provider of the tests, which the server image does not hold. |
 | `NORTFOX_OIDC_PROVIDERS_FILE` | The file of the install's OIDC providers (The OIDC providers, below). Unset, the install has none. |
+| `NORTFOX_BRAND_LOGOS_DIR` | The folder of the install's brand logo files (Brand logos, below). Unset, the install has none. A path that is no folder, or a file that the server cannot read or that fails the check, stops the server at start. |
 | `PORT` | The port the server listens on. By default 4100. |
 
-The server connects to the database at start, for the key check below. `NORTFOX_OLD_SECRET_KEY_FILES`, `NORTFOX_TRUST_PROXY`, `NORTFOX_BANKID_PROVIDER`, `NORTFOX_OIDC_PROVIDERS_FILE` and `PORT` may be left out, and so may the mail settings (below), as a group.
+The server connects to the database at start, for the key check below. `NORTFOX_OLD_SECRET_KEY_FILES`, `NORTFOX_TRUST_PROXY`, `NORTFOX_BANKID_PROVIDER`, `NORTFOX_OIDC_PROVIDERS_FILE`, `NORTFOX_BRAND_LOGOS_DIR` and `PORT` may be left out, and so may the mail settings (below), as a group.
 
 ### The install secret
 
@@ -298,21 +299,57 @@ Caddy serves one site, the host name in `NORTFOX_SITE_ADDRESS`, over HTTPS (`cad
 | `/.well-known/openid-configuration` | The same metadata, for the clients that ask there first. |
 | `/3`, `/3/*` | The compatible API: the established API's paths over the same operations ([docs/api.md](../docs/api.md#the-compatible-api)). It answers each path there itself, in any letter case: one that it does not know gets its own routing error, never the page. |
 
-Every other path gets the web app's files, from `caddy/web`, and a path that is no file gets its page, `index.html`, as a single-page app is served: `/MCP`, `/V1/health`, `//v1/health`, `/v1%2fhealth`, `/v1/../mcp`, `/3x` and `/3/../v1/health` too. So a client that asks for one of the server's paths never gets the page in its place, and no other path reaches the server. Caddy matches the request's URI as it passes it on, with an expression, since its path matcher ignores letter case and cleans the path before it compares, while the server gets the path as it came. Until the web app comes, the page only says that NortFox runs.
+Every other path gets the web app's files, and a path outside `/assets/` and `/brand-logos/` that is no file gets its page, `index.html`, as a single-page app is served: `/MCP`, `/V1/health`, `//v1/health`, `/v1%2fhealth`, `/v1/../mcp`, `/3x` and `/3/../v1/health` too. So a client that asks for one of the server's paths never gets the page in its place, and no other path reaches the server. Caddy matches the request's URI as it passes it on, with an expression, since its path matcher ignores letter case and cleans the path before it compares, while the server gets the path as it came.
 
-Every answer over HTTPS carries these headers: the server's, the page's, and an error that Caddy writes itself, such as a 502 while the server restarts or a 405 for a method that a page does not take. Caddy sets them before it hands a request on. The server sets none of them:
+The web app's files are in Caddy's image, which `caddy/Dockerfile` builds: a Node stage builds the web app, with each font's licence beside it under `licenses/fonts/`, and writes a br, a zstd and a gzip copy of each text file, at the highest levels. Caddy serves those copies to a browser that takes them, and compresses nothing itself: no CPU per request, and never the server's answers, which hold secrets and echo input. A hashed file under `/assets/` that exists is cached for a year, as immutable. One that does not exist gets 404 with `Cache-Control: no-cache`, never the page, so a tab left open over an upgrade reloads once. Every other file, the page among them, is `no-cache`, so an upgrade shows at once. `docker compose up --build` builds the image again after an upgrade.
+
+Every answer over HTTPS carries these headers: the server's, the page's, and an error that Caddy writes itself, such as a 502 while the server restarts or a 405 for a method that a page does not take. Under `/brand-logos/`, the logo path's own CSP takes the place of the one below ([Brand logos](#brand-logos)). Caddy sets them before it hands a request on. The server sets none of them:
 
 | Header | Value | Why |
 | --- | --- | --- |
 | `Strict-Transport-Security` | `max-age=31536000` | A browser uses HTTPS alone for the host for a year. |
-| `Content-Security-Policy` | `frame-ancestors 'none'` | No site may show a page in a frame, so the consent page of the MCP login cannot be framed (RFC 9700, 4.16). |
+| `Content-Security-Policy` | `default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'` | The page loads scripts, styles, fonts and images, and connects, only to its own origin: no request to another site, no inline script or style, no plugin, no base address, and forms only to its origin. No site may show a page in a frame, so the consent page of the MCP login cannot be framed (RFC 9700, 4.16). |
 | `X-Frame-Options` | `DENY` | The same, for browsers that do not read the policy. |
 | `Referrer-Policy` | `no-referrer` | No link sends a `Referer`, which would take a token in a path, such as a setup link, an invitation or an authorization request, to another site. |
 | `X-Content-Type-Options` | `nosniff` | A browser takes each answer as the type it names. |
 
 The HTTP port, `NORTFOX_HTTP_PORT`, answers only with Caddy's own redirect to HTTPS, 308, which carries none of them: `Strict-Transport-Security` must never go over plain HTTP (RFC 6797, 7.2), and a redirect has no page to frame or sniff. The browser gets them with the HTTPS answer it goes to.
 
-Caddy writes `X-Forwarded-For` itself, with the address of the client it serves, so a client cannot choose the address that the server reads for its limits and its entries. Its log, JSON on the container's output, replaces every NortFox token in a request's URI with `REDACTED`, and the value of every `code` parameter too: a setup link, an invitation and an authorization request travel in a path, an OIDC provider brings the browser back with its authorization code in the query, and Caddy logs the URI of a request that it cannot pass to the server. It keeps no address of the client either: it drops the connection's address, the client's and any `X-Forwarded-For` that the client or a proxy before Caddy sent. A client's address is personal data, which NortFox keeps only in a sign-in's entries. It redacts the `Cookie` and `Authorization` headers by itself. It serves HTTP/1.1 and HTTP/2 over TCP: the compose file publishes no UDP port for HTTP/3. It never touches a trust store of the host. `scripts/guards/deploy.ts` pins the global options, the site, the server's paths and the five headers.
+Caddy writes `X-Forwarded-For` itself, with the address of the client it serves, so a client cannot choose the address that the server reads for its limits and its entries. Its log, JSON on the container's output, replaces every NortFox token in a request's URI with `REDACTED`, and the value of every `code` parameter too: a setup link, an invitation and an authorization request travel in a path, an OIDC provider brings the browser back with its authorization code in the query, and Caddy logs the URI of a request that it cannot pass to the server. It keeps no address of the client either: it drops the connection's address, the client's and any `X-Forwarded-For` that the client or a proxy before Caddy sent. A client's address is personal data, which NortFox keeps only in a sign-in's entries. It redacts the `Cookie` and `Authorization` headers by itself. It serves HTTP/1.1 and HTTP/2 over TCP: the compose file publishes no UDP port for HTTP/3. It never touches a trust store of the host. `scripts/guards/deploy.ts` pins the global options, the site, the server's paths, the five headers, the web app's handles and the logo path, and Caddy's image.
+
+### Brand logos
+
+The login page shows a Google, Microsoft, Apple or BankID button under its brand's rules, with the brand's logo. NortFox ships no brand's logo: each brand decides who may show it. So you add the logo files that each brand lets you use, if you want them, in one folder, with these names, each optional: `bankid.svg`, `google.svg`, `microsoft.svg` and `apple.svg`. You accept each brand's terms yourself. A brand whose file is missing gets NortFox's own button with the brand's title, such as `Logga in med Google`. The buttons show only for the providers that the install has (The OIDC providers), and BankID only with a BankID provider.
+
+| File | Where the brand offers it | What the button wants |
+| --- | --- | --- |
+| `google.svg` | Google's sign-in branding guidelines and their downloads | The standard full-colour G alone. Google's files hold it only inside whole buttons, so cut it out, which Google allows, unchanged. |
+| `microsoft.svg` | Microsoft's branding guidelines for Sign in with Microsoft | The symbol of four squares, unaltered: a file of 21 by 21, whose four squares are 19 px across together. Microsoft gives it for use in your app. |
+| `apple.svg` | Apple Design Resources, for Sign in with Apple | The logo artwork for custom buttons, black and uncropped. Apple licenses it only to members of its developer program. |
+| `bankid.svg` | BankID's brand pages | The original blue logo with its clear zone. BankID lets only parties with a BankID agreement show it. |
+
+Give the folder to the server and to Caddy in `deploy/compose.override.yaml`. The server checks each file at its start, and does not start at a file that fails: an SVG document of at most 64 KB, in UTF-8, whose XML declaration, if it has one, names no other encoding (a browser that gets the file without Caddy's UTF-8 charset decodes it with the one it names), with no control character that XML does not allow, no script, no event attribute, no DOCTYPE or entity, and no reference outside the file. It holds only the elements of a still picture: SVG's shapes, text, gradients, patterns, masks, filters and a `<style>`, and `div` and `span` in a `foreignObject`. So no animation, which can write an address into an attribute, and no link, image, frame or refresh. It also refuses a backslash, a character reference outside a `data-*` attribute, a prefixed element name, and a comment, a CDATA section or an element inside a `<style>` element, since a reader decodes those into the rest. The server runs as another user than you, so the files and the folder must be readable by any user: give each file mode 0644 and the folder mode 0755. A file that the server cannot read stops its start too:
+
+```sh
+chmod 0755 brand-logos
+chmod 0644 brand-logos/*.svg
+```
+
+`getLoginMethods` gives the brands whose file passed. Caddy serves the four names under `/brand-logos/`, `no-cache`, with UTF-8 as their charset, which wins over the encoding that a file's XML declaration names, with a CSP of their own that loads nothing and runs nothing, and 404 for any other path:
+
+```yaml
+services:
+  server:
+    environment:
+      NORTFOX_BRAND_LOGOS_DIR: /run/brand-logos
+    volumes:
+      - ./brand-logos:/run/brand-logos:ro
+  caddy:
+    volumes:
+      - ./brand-logos:/srv/brand-logos:ro
+```
+
+The server reads the folder only at its start, and Caddy serves the files as they are on disk. So change the folder only while the stack is stopped, and start it again after.
 
 The stack's network has IPv6 as well as IPv4 (`networks` in `compose.yaml`), so Docker hands a client that comes over IPv6 to Caddy with its own address. On a network of IPv4 alone, Docker's userland proxy carries such a client, and Caddy sees the network's gateway in its place: every IPv6 client would share one limit, and each of their sign-ins would record the gateway's address. Docker gives the network a subnet of its own, so the host needs Docker 27 or later, with `ip6tables` on, which is its default. The guard pins it.
 
@@ -394,7 +431,7 @@ It runs `backup-test/pitr.sh`. The test builds and starts PostgreSQL and the mig
 pnpm compose:test
 ```
 
-It runs `compose-test/run.sh`. The test builds and starts this whole compose file under a project of its own, `nortfox_probe_<random>`, or the name in `NORTFOX_COMPOSE_PROJECT`, with made-up secrets, a second local volume in place of the off-site repository, the site address `localhost`, and two free ports of the machine for Caddy's HTTPS and HTTP. The name must be a compose project name, as for the restore test. It checks that the migrate step finished, that the server is healthy and publishes no port, and that the setup command in the stack prints a link to the install's origin.
+It runs `compose-test/run.sh`. The test builds and starts this whole compose file under a project of its own, `nortfox_probe_<random>`, or the name in `NORTFOX_COMPOSE_PROJECT`, with made-up secrets, a second local volume in place of the off-site repository, the site address `localhost`, and two free ports of the machine for Caddy's HTTPS and HTTP. The name must be a compose project name, as for the restore test. It also gives Caddy a logo folder with a made-up logo, as an install's `compose.override.yaml` gives its own. It checks that the migrate step finished, that the server is healthy and publishes no port, and that the setup command in the stack prints a link to the install's origin.
 
 Then `compose-test/compatible-login.ts` runs against Caddy, trusting Caddy's own root certificate. `/3/companyinformation` with no token gets the server's 403 with 2000311 as JSON, never the web app's page, and with a made-up bearer token the server's 401. `/3/CompanyInformation` reaches the server, which answers 2000764. `/3x` and `/3/../v1/health` get the page. Each of the server's answers carries `Cache-Control: no-store`, and every answer the five headers.
 
@@ -405,13 +442,13 @@ Next `compose-test/mcp-login.ts` runs against Caddy in the same way:
 - The MCP SDK's client finds the login from `/mcp`, registers itself, and sends the person's browser to the authorization endpoint with PKCE. The script plays the browser: it approves the request for the company and hands the code to the client. The client's tool call `getCompany` gives the company, and its access token gets 401 on `/v1`.
 - With a made-up `X-Forwarded-For` on each request, the server's limit still counts the client's own address.
 
-Right after, a client at another address, inside Caddy's container, still gets the 20 requests of its own address: the server reads each client's address from the hop that Caddy adds, with `NORTFOX_TRUST_PROXY` 1. A path with a dot segment, sent as it is, gets the page. Caddy's HTTP port answers a redirect to the same path over HTTPS, 308, without `Strict-Transport-Security`. The server must refuse to start with another, made-up install key, for the key check. While the server is stopped, Caddy's 502 must carry the five headers, and Caddy's log of requests with made-up tokens in their URIs, and a made-up `X-Forwarded-For`, must hold none of the tokens and no address of the client. Last, the server starts again with its own key. The test also checks that the stack's network has IPv6. The test removes its containers, volumes and built images when it ends. It needs bash, Docker, Node and the workspace installed. CI runs it in the job `compose`.
+Right after, a client at another address, inside Caddy's container, still gets the 20 requests of its own address: the server reads each client's address from the hop that Caddy adds, with `NORTFOX_TRUST_PROXY` 1. A path with a dot segment, sent as it is, gets the page. Caddy's HTTP port answers a redirect to the same path over HTTPS, 308, without `Strict-Transport-Security`. The server must refuse to start with another, made-up install key, for the key check. While the server is stopped, Caddy's 502 must carry the five headers, and Caddy's log of requests with made-up tokens in their URIs, and a made-up `X-Forwarded-For`, must hold none of the tokens and no address of the client. The server then starts again with its own key. Last, `compose-test/web.ts` checks the web app's files through Caddy: the CSP, a hashed file's caching and its br copy, 404 with `no-cache` and no page for a missing hashed file, `no-cache` on the page, the page at the token pages' paths, 404 with no page for a missing logo and the made-up logo with the logo path's own CSP, and a POST form to an OIDC callback, as Apple sends it, which gets the server's 303 to the GET callback, not Caddy's 405 or the page. Then the browser suite, `apps/web/e2e`, runs with Playwright against the same stack: a sign-in with the password and a TOTP code through the login page, a logout after which the old cookie gets 401, axe on the login page, and every request only to the install's origin. The test also checks that the stack's network has IPv6. The test removes its containers, volumes and built images when it ends. It needs bash, Docker, Node, the workspace installed, and Playwright's Chromium (`pnpm exec playwright install --only-shell chromium`). CI runs it in the job `compose`.
 
 ## Moving a pin
 
-**Caddy** is pinned by its digest in `compose.yaml`, with its exact version in the tag. `scripts/guards/images.ts` fails without the digest, and `scripts/guards/deploy.ts` without an exact version. To move it, read the release notes, take the new digest of `caddy:<version>-alpine`, and run `pnpm compose:test`.
+**Caddy** is pinned by its digest in the last stage of `caddy/Dockerfile`, with its exact version in the tag. `scripts/guards/images.ts` fails without the digest, and `scripts/guards/deploy.ts` without an exact version. To move it, read the release notes, take the new digest of `caddy:<version>-alpine`, and run `pnpm compose:test`.
 
-**Node** in `server/Dockerfile` is pinned by its digest, with its exact version in the tag. `scripts/guards/deploy.ts` fails when the engines range in `package.json` does not allow that version, or when the two stages use two images.
+**Node** in `server/Dockerfile` is pinned by its digest, with its exact version in the tag. `caddy/Dockerfile` builds the web app in a first stage on the same image. `scripts/guards/deploy.ts` fails when the engines range in `package.json` does not allow that version, when the server's two stages use two images, or when Caddy's first stage uses another. So move Node in both files together, and run `pnpm compose:test`.
 
 **pgBackRest** comes from the PostgreSQL apt source at the version in `postgres/Dockerfile`. That source keeps a few versions, so an old pin can disappear from it, and the build then fails. To move the pin, list the versions:
 
@@ -424,4 +461,4 @@ Read the release notes of the new version, set it in `postgres/Dockerfile`, and 
 
 **PostgreSQL** is pinned by its digest in three places: `postgres/Dockerfile`, `test-database/compose.yaml` and the `build` job in `.github/workflows/ci.yml`. `scripts/guards/images.ts` fails when they differ. A new major version also changes `pg1-path` and the data folder.
 
-**pnpm** in `server/Dockerfile` is the version that `package.json` names. `scripts/guards/deploy.ts` fails when they differ.
+**pnpm** in `server/Dockerfile` and in `caddy/Dockerfile` is the version that `package.json` names. `scripts/guards/deploy.ts` fails when either differs. So move it in the three files together.

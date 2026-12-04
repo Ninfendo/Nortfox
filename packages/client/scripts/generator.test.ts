@@ -2,8 +2,9 @@
 
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { GENERATED_TS, OPENAPI_JSON } from "./files.ts";
-import { GeneratorError, generateClient } from "./generator.ts";
+import { OPERATION_MAP } from "../src/operation-map.ts";
+import { GENERATED_TS, OPENAPI_JSON, OPERATION_MAP_TS } from "./files.ts";
+import { GeneratorError, generateClient, generateOperationMap } from "./generator.ts";
 
 function documentWith(schemas: Record<string, unknown>, paths: Record<string, unknown> = {}): unknown {
   return { openapi: "3.1.0", components: { schemas }, paths };
@@ -62,6 +63,84 @@ describe("src/generated.ts", () => {
     const exported = /^export type \{([^}]*)\} from "\.\/generated\.ts";$/m.exec(index)?.[1]?.split(",").map((name) => name.trim()) ?? [];
     expect(declared.length).toBeGreaterThan(5);
     expect(exported).toEqual(declared);
+  });
+});
+
+describe("src/operation-map.ts", () => {
+  it("is what the generator writes from openapi.json", () => {
+    const document: unknown = JSON.parse(readFileSync(OPENAPI_JSON, "utf8"));
+    const committed = readFileSync(OPERATION_MAP_TS, "utf8").replaceAll("\r\n", "\n");
+    expect(
+      committed === generateOperationMap(document),
+      "packages/client/src/operation-map.ts is out of date. Run `pnpm openapi` and commit the result.",
+    ).toBe(true);
+  });
+
+  it("holds each operation of openapi.json by its id, with its method, path, success status and permission, and no other (plan D27)", () => {
+    const document = JSON.parse(readFileSync(OPENAPI_JSON, "utf8")) as {
+      paths: Record<string, Record<string, { operationId: string; responses: Record<string, unknown>; "x-nortfox": { permission: string } }>>;
+    };
+    const expected = Object.entries(document.paths).flatMap(([path, item]) =>
+      Object.entries(item).map(([method, entry]) => [
+        entry.operationId,
+        {
+          method: method.toUpperCase(),
+          path,
+          status: Number(Object.keys(entry.responses).find((status) => /^[23]/.test(status))),
+          permission: entry["x-nortfox"].permission,
+        },
+      ]),
+    );
+    expect(expected.length).toBeGreaterThan(60);
+    expect(OPERATION_MAP).toEqual(Object.fromEntries(expected));
+    expect(OPERATION_MAP.startOidcLogin).toEqual({ method: "GET", path: "/v1/auth/oidc/{provider}/start", status: 303, permission: "none" });
+    expect(OPERATION_MAP.getMe.permission).toBe("signed-in");
+  });
+});
+
+describe("generateOperationMap", () => {
+  const nortfox = (permission: string) => ({ "x-nortfox": { permission } });
+  const idParameter = [{ name: "id", in: "path", required: true, schema: { type: "string" } }];
+  const json = { content: { "application/json": { schema: { type: "string" } } } };
+
+  it("writes each operation's id, method, path, success status and permission, in the client's order", () => {
+    const source = generateOperationMap(
+      documentWith(
+        {},
+        {
+          "/v1/b/{id}": {
+            delete: { operationId: "deleteB", parameters: idParameter, responses: { "204": {} }, ...nortfox("b:write") },
+            get: { operationId: "getB", parameters: idParameter, responses: { "200": json }, ...nortfox("signed-in") },
+          },
+          "/v1/a": { get: { operationId: "startA", responses: { "303": json }, ...nortfox("none") } },
+        },
+      ),
+    );
+    expect(source).toContain("// SPDX-License-Identifier: MIT");
+    expect(source).toContain(
+      [
+        "export const OPERATION_MAP = {",
+        '  startA: { method: "GET", path: "/v1/a", status: 303, permission: "none" },',
+        '  getB: { method: "GET", path: "/v1/b/{id}", status: 200, permission: "signed-in" },',
+        '  deleteB: { method: "DELETE", path: "/v1/b/{id}", status: 204, permission: "b:write" },',
+        "} as const satisfies Readonly<Record<string, OperationEntry>>;",
+      ].join("\n"),
+    );
+    expect(source).toContain("export type OperationId = keyof typeof OPERATION_MAP;");
+  });
+
+  it("writes an empty map for a description with no operation", () => {
+    expect(generateOperationMap({ openapi: "3.1.0", paths: {} })).toContain("export const OPERATION_MAP = {\n} as const");
+  });
+
+  it("refuses an operation that names no permission, which a screen needs to know", () => {
+    expect(() => generateOperationMap(documentWith({}, { "/v1/x": getOperation({ type: "string" }) }))).toThrow(
+      new GeneratorError('paths["/v1/x"].get names no permission in x-nortfox, which the operation map needs.'),
+    );
+  });
+
+  it("refuses what the client refuses", () => {
+    expect(() => generateOperationMap({ openapi: "3.0.3", paths: {} })).toThrow(GeneratorError);
   });
 });
 

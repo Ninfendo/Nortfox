@@ -30,7 +30,7 @@
 // through: never a database error's detail, a token, a personnummer or an
 // e-mail address.
 
-import { PERMISSIONS, REGISTRY, registryProblems, type Operation } from "@nortfox/contract";
+import { PERMISSIONS, REGISTRY, registryProblems, type BrandLogo, type Operation } from "@nortfox/contract";
 import { SHADCN_THEMES, type ThemeData } from "@nortfox/engine";
 import { Hono } from "hono";
 import { AfterAnswerQueue } from "./api/after-answer.ts";
@@ -118,6 +118,12 @@ export interface AppOptions {
    * identity provider in the test's process (apps/server/test).
    */
   readonly oidc?: OidcProviders;
+  /**
+   * The brands whose logo file the install serves, which the server checked
+   * at start (modules/auth/brand-logos.ts). By default none, and the login
+   * page shows each brand's button as NortFox's own, with the brand's title.
+   */
+  readonly brandLogos?: readonly BrandLogo[];
   /**
    * The origin people open NortFox at, such as https://nortfox.example: the
    * issuer of the MCP login, and the origin of its resource, /mcp. Its web
@@ -234,6 +240,7 @@ export function createApp(options: AppOptions): ServerApp {
       mail: options.mail,
       bankId: options.bankId === undefined ? undefined : guardedBankId(options.bankId),
       oidc: options.oidc ?? new OidcProviders([]),
+      brandLogos: options.brandLogos ?? [],
       publicOrigin: options.publicOrigin,
       appearance: options.appearanceThemes ?? SHADCN_THEMES,
     },

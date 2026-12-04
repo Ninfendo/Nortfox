@@ -49,15 +49,20 @@
 //   and no name. An id is lower-case letters and digits in words joined by
 //   hyphens, at most 64 characters, and each id comes once. A secret file
 //   holds the secret on its one line.
+// - NORTFOX_BRAND_LOGOS_DIR: the folder of the install's brand logo files
+//   (modules/auth/brand-logos.ts): bankid.svg, google.svg, microsoft.svg and
+//   apple.svg, each optional. The server checks each file at start. With it
+//   unset the install has none, and each brand's button is NortFox's own.
 
 import { createPrivateKey, type KeyObject } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { OIDC_PROVIDER_ID } from "@nortfox/contract";
+import { OIDC_PROVIDER_ID, type BrandLogo } from "@nortfox/contract";
 import { INSTALL_SECRET_MIN_BYTES, InstallKey } from "./auth/install-key.ts";
 import { isOrigin } from "./auth/origin.ts";
 import type { Environment } from "./db/connect.ts";
 import { smtpSettingsOf, type SmtpSettings } from "./mail/smtp.ts";
 import type { BankIdProvider } from "./modules/auth/bankid/provider.ts";
+import { brandLogosOf, type LogoFolder } from "./modules/auth/brand-logos.ts";
 import type { OidcProviderEntry } from "./modules/auth/oidc.ts";
 
 export interface ServerConfig {
@@ -73,6 +78,8 @@ export interface ServerConfig {
   readonly bankId: BankIdProvider | undefined;
   /** The install's OIDC providers, from its providers file: none without one. */
   readonly oidc: readonly OidcProviderEntry[];
+  /** The brands whose logo file the install serves, each checked: none without a logo folder. */
+  readonly brandLogos: readonly BrandLogo[];
 }
 
 /** The install's BankID provider, from NORTFOX_BANKID_PROVIDER: none while it is unset. No provider ships yet, so any value stops the start. */
@@ -208,7 +215,7 @@ export function installKeyOf(env: Environment, readFile: (path: string) => strin
 }
 
 /** The server's settings from the environment. Throws on any that is missing or wrong. */
-export function serverConfig(env: Environment, readFile: (path: string) => string = (path) => readFileSync(path, "utf8")): ServerConfig {
+export function serverConfig(env: Environment, readFile: (path: string) => string = (path) => readFileSync(path, "utf8"), logoFolder?: LogoFolder): ServerConfig {
   const publicOrigin = publicOriginOf(env);
   return {
     publicOrigin,
@@ -217,6 +224,7 @@ export function serverConfig(env: Environment, readFile: (path: string) => strin
     trustProxy: trustProxyOf(env),
     bankId: bankIdProviderOf(env),
     oidc: oidcProvidersOf(env, readFile),
+    brandLogos: brandLogosOf(env, logoFolder),
   };
 }
 

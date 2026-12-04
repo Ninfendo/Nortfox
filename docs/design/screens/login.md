@@ -22,7 +22,7 @@ Pages: `/login` (with BankID), `/companies`, `/oauth/authorize`, `/invitations/<
 - **Failures** (rules.md section 5):
   - A refusal with a field pointer shows on its field. A refusal without one shows as one message at the top of the card (`--destructive-tint`, `circle-alert`), and focus moves to it.
   - 429 and 503: the server's text, `--warning-tint`, `clock`, no countdown.
-  - The server failed: `--destructive-tint`, `server-off`, what did not happen (`Servern svarade inte som väntat. Du är inte inloggad.`), `Försök igen`, and `Kopiera fel-ID` only when the answer carries an error id. A timeout after 30 seconds has no error id: `Servern svarade inte inom 30 sekunder. Du är inte inloggad.` and `Försök igen` only.
+  - The server failed: `--destructive-tint`, `server-off`, what did not happen (`Servern svarade inte som väntat. Du är inte inloggad.`), `Försök igen` (outline, so `Logga in` stays the one primary), and `Kopiera fel-ID` only when the answer carries an error id. A timeout after 30 seconds has no error id: `Servern svarade inte inom 30 sekunder. Du är inte inloggad.` and `Försök igen` only.
   - Offline: a bar at the top, `Du är offline. Inloggning kräver anslutning.`, and every sign-in action is `aria-disabled` with the reason `Kräver anslutning`.
 - **Loading.** A skeleton only after 300 ms. A busy button keeps its label and gains a spinner.
 - **Secrets stay in page memory:** the token in a link's address, the login challenge, a recovery code, a TOTP secret, the address that sends the browser back to an AI client. Never stored, logged or put into `Kopiera fel-ID`. A reload of a token page starts again from the address.
@@ -46,9 +46,9 @@ All four share one size and one weight: 40 px tall, full column width, 14/20 px 
 | Any other provider (`kind: oidc`) | `Logga in med {name}` | `--background` | 1 px `--border` | `--foreground` | Lucide `key-round`, no logo |
 
 - **Light and dark mode.** White buttons in both. Apple allows only its white style on dark backgrounds, and Google and Microsoft would be weaker than Apple in their dark themes, so all four use their light style everywhere. Apple's button is its white style with an outline in light mode and its plain white style, without the outline, in dark mode. The plain provider button follows the tokens.
-- **Logo files.** Each brand's own file, unchanged, served by the install: BankID's masterbrand v2 logo (SVG), Google's G from its sign-in assets (SVG), Microsoft's symbol (SVG, 21 × 21 with the 19 px squares), Apple's left-aligned logo artwork for custom buttons (black, sized to the button). Whether NortFox may ship each file is checked against its brand's terms before plan slice 2d builds the login page.
+- **Logo files.** NortFox ships no brand's logo (the owner's choice of 2026-12-03). The person who runs an install adds the files that each brand lets them use, unchanged, and the install serves them from its own origin, under `/brand-logos/`: BankID's masterbrand v2 logo, Google's G from its sign-in assets, Microsoft's symbol (a file of 21 × 21, whose four squares are 19 px across together) and Apple's left-aligned logo artwork for custom buttons (black, sized to the button), each an SVG ([deploy/README.md](../../../deploy/README.md), Brand logos). A brand whose file the install lacks gets NortFox's own button: the brand's title, such as `Logga in med Google`, in the look of the row for any other provider above.
 - **No provider code.** No provider script, button-image service or font is loaded. Each button is NortFox's own, built to these rules.
-- **BankID before plan slice 2f.** The button ships first without the logo: the label `Logga in med BankID` and an empty logo place of the same size, so the button does not change when 2f adds the file.
+- **BankID.** The button shows only with a BankID provider, which plan slice 2f brings. Without the install's BankID file it is NortFox's own button with `Logga in med BankID`, as for the other brands.
 - **Where they show.** The login page (all four and other providers); the consent page's sign-in form (all but BankID); the linked accounts in [profile.md](profile.md) as logo tiles on white, inside the frame in the person's own style.
 
 ### QR codes
@@ -70,7 +70,7 @@ BankID's animated QR code and the authenticator app's QR code: black on white, a
 
 ## 3. The login page (`/login`)
 
-**Methods.** `getLoginMethods` gives `bankId` and `oidcProviders` (`id`, `name`, `kind`). The password form always shows; BankID when `bankId` is true; one button per provider by its `kind` (section 2).
+**Methods.** `getLoginMethods` gives `bankId`, `oidcProviders` (`id`, `name`, `kind`) and `logos`, the brands whose logo file the install serves. The password form always shows; BankID when `bankId` is true; one button per provider by its `kind` (section 2). A brand's button shows its logo only when `logos` names the brand, and is NortFox's own button with the brand's title when it does not.
 
 **Order and layout.** Working default until the owner has seen the reference: the sign-in buttons first (BankID, Google, Microsoft, Apple, other providers), each at full width, one per row, then a divider `eller`, then the password form. With the password only, the page shows just the form, with no divider. Why buttons first: Apple's button stays in view at 360 px, and every logo stands at one size in one column.
 
@@ -93,7 +93,10 @@ BankID's animated QR code and the authenticator app's QR code: black on white, a
 **Refusals,** the server's text as one message on the form:
 - `sign-in-failed`: one answer for an unknown identifier, a deleted NortFox ID, a NortFox ID with no password and a wrong password, and at step 2 for a wrong code and an ended challenge. It never says which.
 - `too-many-attempts`, `too-many-requests`, `server-busy`: warning look, no countdown.
-- `oidc-account-not-linked`, shown when the page loads after the provider: `Google-kontot är inte kopplat till något NortFox ID. Logga in på annat sätt och koppla kontot under Hantera NortFox ID.`
+- A refused Google, Microsoft, Apple or other OIDC sign-in comes back to the page with its code alone, never its provider, and shows that code's text when the page loads (issue #132):
+  - `oidc-not-configured`: `Den här inloggningen finns inte på den här installationen. Logga in på annat sätt.`
+  - `sign-in-failed`: `Inloggningen misslyckades. Försök igen eller logga in på annat sätt.`
+  - `oidc-account-not-linked`: `Kontot är inte kopplat till något NortFox ID. Logga in på annat sätt och koppla kontot under Hantera NortFox ID.`
 
 **After sign-in** the company picker shows, also for a person with one company. A sign-in on the consent page or the invitation page stays on that page.
 

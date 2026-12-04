@@ -38,21 +38,30 @@
 #   headers, and Caddy's log of such a request holds no token of its path,
 #   no OIDC provider's code of its query, and no address of the client,
 #   neither its own nor an X-Forwarded-For it sent; with its own key the
-#   server starts again.
+#   server starts again;
+# - web.ts: the web app's files through Caddy, with their CSP, caching and
+#   compressed copies, the token pages' paths, the brand logos, from the
+#   made-up logo folder that this script makes, and a POST form to an OIDC
+#   callback, as Apple sends it (slice 2d, part 3b);
+# - the browser suite, apps/web/e2e, with Playwright's Chromium against the
+#   same stack: it signs in on the login page as the person that
+#   mcp-login.ts set up, with a TOTP code, and logs out.
 #
 # The containers, the volumes, the images it built and the secrets go when
 # the test ends, also when it fails. Run it with `pnpm compose:test`. It needs
 # bash, Docker with Compose v2, Node and the workspace installed
-# (pnpm install), and nothing that runs as its project:
+# (pnpm install), Playwright's Chromium (pnpm exec playwright install
+# --only-shell chromium), and nothing that runs as its project:
 # nortfox_probe_<random>, or the name in NORTFOX_COMPOSE_PROJECT.
 set -euo pipefail
 
 # Git Bash on Windows: pass every argument to docker as written. Paths go to
 # docker and node through native() below.
 export MSYS_NO_PATHCONV=1
-# The test sets every variable that the compose file reads itself.
+# The test sets every variable that the compose files read itself, so it unsets
+# each first: Compose takes a variable of the shell before one of --env-file.
 unset NORTFOX_REPO2_TYPE NORTFOX_REPO2_PATH NORTFOX_TEST_SECRETS NORTFOX_PUBLIC_ORIGIN NORTFOX_SITE_ADDRESS \
-  NORTFOX_HTTPS_PORT NORTFOX_HTTP_PORT NORTFOX_SMTP_URL NORTFOX_SMTP_PASSWORD_FILE NORTFOX_MAIL_FROM
+  NORTFOX_HTTPS_PORT NORTFOX_HTTP_PORT NORTFOX_SMTP_URL NORTFOX_SMTP_PASSWORD_FILE NORTFOX_MAIL_FROM NORTFOX_TEST_LOGOS
 
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd -- "$here/../.." && pwd)
@@ -111,7 +120,8 @@ expect() {
 # which answer it is.
 expect_browser_headers() {
   local header
-  for header in "strict-transport-security: max-age=31536000" "content-security-policy: frame-ancestors 'none'" \
+  for header in "strict-transport-security: max-age=31536000" \
+    "content-security-policy: default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" \
     "x-frame-options: DENY" "referrer-policy: no-referrer" "x-content-type-options: nosniff"; do
     grep --quiet --ignore-case --fixed-strings --line-regexp -- "$header" <<< "$2" || fail "$1 lacks the header $header."
   done
@@ -194,6 +204,13 @@ printf '[global]\n' > "$work/secrets/repo2.conf"
 # stays the test's own.
 chmod 0644 "$work/secrets"/*
 
+# The logo folder, as an install adds one (deploy/README.md, Brand logos),
+# with one made-up logo: the repository holds no brand's file.
+mkdir "$work/logos"
+printf '%s\n' '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><rect width="20" height="20" fill="#3a6b5c"/></svg>' > "$work/logos/google.svg"
+chmod 0755 "$work/logos"
+chmod 0644 "$work/logos/google.svg"
+
 https_port=$(free_port)
 http_port=$(free_port)
 while [[ "$http_port" == "$https_port" ]]; do
@@ -208,6 +225,7 @@ NORTFOX_PUBLIC_ORIGIN=$origin
 NORTFOX_SITE_ADDRESS=localhost
 NORTFOX_HTTPS_PORT=$https_port
 NORTFOX_HTTP_PORT=$http_port
+NORTFOX_TEST_LOGOS=$(native "$work/logos")
 EOF
 
 step "building and starting the stack as the project $project, with Caddy on $origin."
@@ -251,7 +269,8 @@ step "the compatible API through Caddy."
 NORTFOX_COMPOSE_ORIGIN=$origin node --conditions=@nortfox/source "$(native "$here/compatible-login.ts")"
 
 step "discovery, login and a tool call through Caddy."
-NORTFOX_COMPOSE_ORIGIN=$origin NORTFOX_SETUP_LINK=$link node --conditions=@nortfox/source "$(native "$here/mcp-login.ts")"
+NORTFOX_COMPOSE_ORIGIN=$origin NORTFOX_SETUP_LINK=$link NORTFOX_E2E_PERSON=$(native "$work/person.json") \
+  node --conditions=@nortfox/source "$(native "$here/mcp-login.ts")"
 
 # mcp-login.ts ends when the limit of this machine's address answers 429.
 # Right after it, a client at another address, inside Caddy's container,
@@ -347,4 +366,13 @@ for _ in $(seq 90); do
 done
 expect "the server's health after a start with its own key" "$health" healthy
 
-step "passed: the compatible API answers through Caddy, discovery, login and a tool call work through Caddy, Caddy's own answers carry the headers and its log no token and no client's address, and the server refuses another install key."
+step "the web app's files, the brand logos and a form callback through Caddy."
+NORTFOX_COMPOSE_ORIGIN=$origin NORTFOX_TEST_LOGOS=$(native "$work/logos") node "$(native "$here/web.ts")"
+
+# The server's limits started again with it, so the suite's sign-in has the
+# 20 requests of this machine's address.
+step "the browser suite against the stack."
+(cd "$root/apps/web" && NORTFOX_COMPOSE_ORIGIN=$origin NORTFOX_E2E_PERSON=$(native "$work/person.json") \
+  NODE_OPTIONS=--conditions=@nortfox/source pnpm exec playwright test --config e2e/playwright.config.ts)
+
+step "passed: the compatible API answers through Caddy, discovery, login and a tool call work through Caddy, Caddy's own answers carry the headers and its log no token and no client's address, the server refuses another install key, Caddy serves the web app and the logos, and the browser suite passes."

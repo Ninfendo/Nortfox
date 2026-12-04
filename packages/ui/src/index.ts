@@ -5,6 +5,8 @@
 // component is presentational: the web app passes the data and the texts in
 // (docs/plan.md, section 3; plan 2.2).
 
+export { BRANDS, BrandLogo, type Brand } from "./brands/logo.tsx";
+export { SignInButton, type SignInButtonProps } from "./brands/sign-in-button.tsx";
 export { cn, type WithClassName } from "./cn.ts";
 export { Button, buttonVariants, type ButtonProps } from "./components/button.tsx";
 export { Checkbox, RadioGroup, RadioGroupItem } from "./components/choice.tsx";

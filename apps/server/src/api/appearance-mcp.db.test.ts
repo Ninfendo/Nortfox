@@ -75,7 +75,7 @@ describe("the appearance and the login methods through MCP", () => {
     expect(await callTool(withProfile, "getAppearanceCatalogue")).toEqual({ isError: false, structured: await rest("/v1/appearance/catalogue") });
     const methods = await jsonOf(await server.send("/v1/auth/methods", { method: "GET" }));
     // The test's sign-in app has the fake BankID provider and no OIDC provider.
-    expect(methods).toEqual({ bankId: true, oidcProviders: [] });
+    expect(methods).toEqual({ bankId: true, oidcProviders: [], logos: [] });
     expect(await callTool(withProfile, "getLoginMethods")).toEqual({ isError: false, structured: methods });
     expect(await callTool(withoutProfile, "getLoginMethods")).toEqual({ isError: false, structured: methods });
   });

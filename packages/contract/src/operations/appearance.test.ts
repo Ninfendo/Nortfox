@@ -15,7 +15,7 @@ import { bodySchema, outputSchema } from "../operation.ts";
 import { fieldIssues } from "../problem.ts";
 import { jsonSchemaOf } from "../tool-schema.ts";
 import { AppearanceCatalogue, AppearanceValues, MyAppearance, getAppearanceCatalogue, getMyAppearance, resetMyAppearance, updateMyAppearance } from "./appearance.ts";
-import { LoginMethods, getLoginMethods } from "./auth.ts";
+import { BRAND_LOGOS, LoginMethods, getLoginMethods } from "./auth.ts";
 
 /** The field problems of a save's body, as /v1 and MCP answer them, without their texts. */
 function problemsOf(body: unknown): { code: string; pointer: string }[] {
@@ -104,10 +104,21 @@ describe("the shapes of the appearance and the login methods", () => {
 
   it("give each OIDC provider exactly its id, its name and its kind, and nothing secret", () => {
     const provider = { id: "google", name: "Google", kind: "google" };
-    expect(LoginMethods.safeParse({ bankId: false, oidcProviders: [provider] }).success).toBe(true);
+    expect(LoginMethods.safeParse({ bankId: false, oidcProviders: [provider], logos: [] }).success).toBe(true);
     for (const extra of [{ issuer: "https://accounts.google.com" }, { clientId: "abc" }, { tenants: [] }, { keyId: "K" }]) {
-      expect(LoginMethods.safeParse({ bankId: false, oidcProviders: [{ ...provider, ...extra }] }).success, JSON.stringify(extra)).toBe(false);
+      expect(LoginMethods.safeParse({ bankId: false, oidcProviders: [{ ...provider, ...extra }], logos: [] }).success, JSON.stringify(extra)).toBe(false);
     }
-    expect(LoginMethods.safeParse({ bankId: false, oidcProviders: [{ ...provider, kind: "github" }] }).success).toBe(false);
+    expect(LoginMethods.safeParse({ bankId: false, oidcProviders: [{ ...provider, kind: "github" }], logos: [] }).success).toBe(false);
+  });
+
+  it("give the brands whose logo file the install serves, by the four brands' names only (D51)", () => {
+    expect(BRAND_LOGOS).toEqual(["bankid", "google", "microsoft", "apple"]);
+    expect(LoginMethods.safeParse({ bankId: true, oidcProviders: [], logos: ["bankid", "google", "microsoft", "apple"] }).success).toBe(true);
+    expect(LoginMethods.safeParse({ bankId: false, oidcProviders: [], logos: ["github"] }).success).toBe(false);
+    expect(LoginMethods.safeParse({ bankId: false, oidcProviders: [], logos: ["/brand-logos/google.svg"] }).success).toBe(false);
+    expect(LoginMethods.safeParse({ bankId: false, oidcProviders: [] }).success).toBe(false);
+    const schema = jsonSchemaOf(LoginMethods, "output") as { properties: { logos: { items: { enum: string[] } } }; required: string[] };
+    expect(schema.properties.logos.items.enum).toEqual([...BRAND_LOGOS]);
+    expect(schema.required).toContain("logos");
   });
 });

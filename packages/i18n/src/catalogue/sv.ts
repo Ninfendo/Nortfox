@@ -12,7 +12,8 @@ export const sv = {
   // The app.
   "app.name": "NortFox",
 
-  // The page that shows the server's health, until slice 2d's login page takes its place.
+  // The server's health. The login page took the health page's place (slice
+  // 2d, part 3b); packages/ui's tests use these texts as samples.
   "health.checking": "Kontrollerar servern…",
   "health.up": "Servern är uppe. Version {version}.",
   "health.answered": "Servern svarade med status {status}.",
@@ -23,6 +24,47 @@ export const sv = {
   // Utseende (docs/design/app-shell.md and theming.md).
   "frame.menu": "Meny",
   "dialog.close": "Stäng",
+
+  // The pages outside the app (docs/design/screens/login.md, section 1): the
+  // skip link, the offline bar and the reason of an action that needs the
+  // server, and the server-failed look, which says what did not happen.
+  "outside.skip": "Hoppa till innehållet",
+  "outside.offline": "Du är offline. Inloggning kräver anslutning.",
+  "outside.needs-connection": "Kräver anslutning",
+  "outside.server-failed": "Servern svarade inte som väntat. Du är inte inloggad.",
+  "outside.timeout": "Servern svarade inte inom 30 sekunder. Du är inte inloggad.",
+  "outside.retry": "Försök igen",
+  "outside.copy-error-id": "Kopiera fel-ID",
+
+  // The login page (login.md, section 3). "Logga in" and the empty fields'
+  // texts are login.md's. The labels, "eller", the code step's words and
+  // the sign-in buttons' titles are provisional (login.md, Provisional
+  // words). The brands' titles follow each brand's rules (plan 2.4).
+  "login.identifier": "E-post eller personnummer",
+  "login.password": "Lösenord",
+  "login.show-password": "Visa lösenord",
+  "login.submit": "Logga in",
+  "login.identifier-missing": "Ange e-post eller personnummer.",
+  "login.password-missing": "Ange lösenord.",
+  "login.code-intro": "Öppna autentiseringsappen och skriv in koden med sex siffror.",
+  "login.code": "Kod",
+  "login.back": "Tillbaka",
+  "login.or": "eller",
+  "login.with-bankid": "Logga in med BankID",
+  "login.with-google": "Logga in med Google",
+  "login.with-microsoft": "Logga in med Microsoft",
+  "login.with-apple": "Logga in med Apple",
+  "login.with-provider": "Logga in med {name}",
+
+  // After the sign-in, until slice 2d's part 4 brings the company picker and
+  // the frame: their headings, and the logout (login.md, section 5; issue
+  // #13, open point 8).
+  "app.session-failed": "Servern svarade inte som väntat. Sidan kunde inte visas.",
+  "app.page-failed": "Sidan kunde inte laddas.",
+  "session.logout-failed": "Servern svarade inte som väntat. Du är fortfarande inloggad.",
+  "companies.title": "Välj företag",
+  "start.title": "Startsida",
+  "session.logout": "Logga ut från NortFox",
 
   // The display forms of docs/design/rules.md, section 1.
   "form.date-range": "{from} till {to}",
@@ -133,12 +175,13 @@ export const sv = {
   // A refused OIDC sign-in, which comes back to the login page or the consent
   // page with its code alone and no detail (docs/api.md, Signing in, OIDC):
   // oidc-login-refusal.<code>, one per code of the contract's
-  // OIDC_LOGIN_REFUSALS, which a server test checks. NortFox's own words,
-  // since the established system has no OIDC sign-in (provisional: part 3b
-  // checks them against docs/design/screens/login.md).
-  "oidc-login-refusal.oidc-not-configured": "Den här installationen har ingen OIDC-leverantör med det id:t, så en inloggning med den fungerar inte här.",
-  "oidc-login-refusal.sign-in-failed": "Inloggningen misslyckades: leverantörens svar är okänt, använt, har gått ut, hör till en annan leverantör, startades i en annan webbläsare eller avvisades av leverantören.",
-  "oidc-login-refusal.oidc-account-not-linked": "Inget NortFox ID har kopplat det här kontot hos leverantören. Logga in på ett annat sätt, och koppla först kontot till ditt NortFox ID.",
+  // OIDC_LOGIN_REFUSALS, which a server test checks. The page learns only
+  // the code, so no text names a provider (issue #132). NortFox's own words,
+  // since the established system has no OIDC sign-in, as login.md's
+  // Refusals give them.
+  "oidc-login-refusal.oidc-not-configured": "Den här inloggningen finns inte på den här installationen. Logga in på annat sätt.",
+  "oidc-login-refusal.sign-in-failed": "Inloggningen misslyckades. Försök igen eller logga in på annat sätt.",
+  "oidc-login-refusal.oidc-account-not-linked": "Kontot är inte kopplat till något NortFox ID. Logga in på annat sätt och koppla kontot under Hantera NortFox ID.",
 
   // The field problems of the server's answers: field.<text>, one per text of
   // the contract's FIELD_TEXTS. Each goes on from {field}: "Fältet /x", or

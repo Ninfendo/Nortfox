@@ -485,3 +485,29 @@ describe("the OIDC providers file", () => {
     );
   });
 });
+
+describe("the brand logo folder", () => {
+  // A made-up logo, as an install adds one (deploy/README.md); the repository holds no brand's file.
+  const LOGO = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2"><rect width="2" height="2" fill="#3a6b5c"/></svg>');
+  const FOLDER = "/run/brand-logos";
+  const folder = (names: Readonly<Record<string, Uint8Array>>) => ({
+    isFolder: (path: string) => path === FOLDER,
+    read: (path: string) => names[path.replaceAll("\\", "/")],
+  });
+
+  it("gives no brand while NORTFOX_BRAND_LOGOS_DIR is unset", () => {
+    expect(serverConfig(ENV, files(`7\n${SECRET}\n`)).brandLogos).toEqual([]);
+  });
+
+  it("gives the brands whose file the folder holds, each checked", () => {
+    const config = serverConfig({ ...ENV, NORTFOX_BRAND_LOGOS_DIR: FOLDER }, files(`7\n${SECRET}\n`), folder({ [`${FOLDER}/microsoft.svg`]: LOGO }));
+    expect(config.brandLogos).toEqual(["microsoft"]);
+  });
+
+  it("does not start with a logo file that fails the check", () => {
+    const bad = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"><script/></svg>');
+    expect(() => serverConfig({ ...ENV, NORTFOX_BRAND_LOGOS_DIR: FOLDER }, files(`7\n${SECRET}\n`), folder({ [`${FOLDER}/apple.svg`]: bad }))).toThrow(
+      "cannot be served: it holds a script.",
+    );
+  });
+});

@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The build job's check of the web app's build, apps/web/dist, after `pnpm
+// build` (plan 2.14): every rule of web-dist.ts, with the size budgets that
+// slice 2d's part 3b measured, and a budget of its own for each of the eight
+// style files. index.html does not load a style's file, since
+// packages/ui's applyLook adds its <link> at run time, so the budgets of
+// index.html's files never measure them.
+//
+// Measured on the build of part 3b: the first JavaScript file 441.7 kB
+// (133.9 kB with gzip), the first CSS file 29.2 kB, and the style files
+// 258.2 kB to 276.5 kB each. Each budget leaves room for the next parts, and
+// a part that needs more raises it in its own PR, with its reason.
+//
+//   node scripts/guards/web-dist-cli.ts
+
+import { fileURLToPath } from "node:url";
+import { readFontPins, type FontPins } from "../names/font-files.ts";
+import { readDist, webDistProblems, type Budgets, type Dist } from "./web-dist.ts";
+
+/** The budgets of the files that index.html loads, in bytes. */
+export const BUDGETS: Budgets = { initialJs: 512_000, initialCss: 48_000 };
+
+/** The budget of each style's file, in bytes. */
+export const STYLE_FILE_BUDGET = 320_000;
+
+/** The eight styles, whose files the build holds under their names (packages/ui/src/theme/apply.ts). */
+export const STYLES = ["vega", "nova", "maia", "lyra", "mira", "luma", "sera", "rhea"] as const;
+
+/** A style's built file: assets/<style>-<Vite's hash>.css. */
+const STYLE_FILE = new RegExp(`^assets/(${STYLES.join("|")})-[\\w-]{8}\\.css$`);
+
+/** What is wrong with the style files of a build: one over its budget, or a style with no file. */
+export function styleProblems(dist: Dist, budget: number): string[] {
+  const problems: string[] = [];
+  const found = new Set<string>();
+  for (const [path, bytes] of dist) {
+    const style = STYLE_FILE.exec(path)?.[1];
+    if (style === undefined) {
+      continue;
+    }
+    found.add(style);
+    if (bytes.length > budget) {
+      problems.push(`${path} is ${String(bytes.length)} bytes, over the budget of ${String(budget)} for a style's file.`);
+    }
+  }
+  for (const style of STYLES.filter((name) => !found.has(name))) {
+    problems.push(`The build holds no file of the style ${style}: applyLook could not load it.`);
+  }
+  return problems;
+}
+
+/** What is wrong with a build: web-dist.ts's rules with the measured budgets, and the style files'. */
+export function webDistCheck(dist: Dist, pins: FontPins): string[] {
+  return [...webDistProblems(dist, pins, BUDGETS), ...styleProblems(dist, STYLE_FILE_BUDGET)];
+}
+
+/** Checks the build, prints each problem, and gives the exit code. */
+export function main(readBuild: () => Dist, readPins: () => FontPins, io: { readonly out: (line: string) => void; readonly err: (line: string) => void }): number {
+  const dist = readBuild();
+  const problems = webDistCheck(dist, readPins());
+  for (const problem of problems) {
+    io.err(`web-dist: ${problem}`);
+  }
+  if (problems.length === 0) {
+    io.out(`web-dist: the build passed, with ${String(dist.size)} files.`);
+  }
+  return problems.length === 0 ? 0 : 1;
+}
+
+if (import.meta.main) {
+  const root = fileURLToPath(new URL("../..", import.meta.url));
+  process.exitCode = main(
+    () => readDist(`${root}apps/web/dist`),
+    () => readFontPins(root),
+    {
+      out: (line) => {
+        console.log(line);
+      },
+      err: (line) => {
+        console.error(line);
+      },
+    },
+  );
+}

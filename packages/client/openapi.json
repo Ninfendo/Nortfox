@@ -2636,11 +2636,25 @@
               "additionalProperties": false
             },
             "description": "The install's OIDC providers, in the order of its providers file."
+          },
+          "logos": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "bankid",
+                "google",
+                "microsoft",
+                "apple"
+              ]
+            },
+            "description": "The brands whose logo file the install serves at /brand-logos/<brand>.svg, each checked by the server at start, in the order bankid, google, microsoft, apple. The login page shows a brand's logo only when its brand is here; without it the brand's button is NortFox's own, with the brand's title."
           }
         },
         "required": [
           "bankId",
-          "oidcProviders"
+          "oidcProviders",
+          "logos"
         ],
         "additionalProperties": false,
         "description": "The sign-in methods the install has beside the password, which every install has."
@@ -13105,7 +13119,7 @@
           "auth"
         ],
         "summary": "List the sign-in methods",
-        "description": "Gives the sign-in methods the install has beside the password, which every install has: whether it has a BankID provider, and each OIDC provider of its providers file, in the file's order, with its id, its name and its kind. It gives nothing secret: no issuer, client id, client secret, key or tenant. Anyone may call it, also before sign-in.",
+        "description": "Gives the sign-in methods the install has beside the password, which every install has: whether it has a BankID provider, and each OIDC provider of its providers file, in the file's order, with its id, its name and its kind; and the brands whose logo file the install serves. It gives nothing secret: no issuer, client id, client secret, key or tenant. Anyone may call it, also before sign-in.",
         "x-nortfox": {
           "permission": "public",
           "scope": null,

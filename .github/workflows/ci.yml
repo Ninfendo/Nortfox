@@ -70,10 +70,15 @@ jobs:
           NORTFOX_TEST_DATABASE_URL: postgres://postgres@localhost:5432/postgres
       - name: Build
         run: pnpm build
+      # The web app's build: each font with its licence, no file of a font of
+      # its own but its committed ones, no data: URL or other site in its CSS,
+      # and the files within their size budgets (plan 2.14).
+      - name: The web app's build
+        run: node scripts/guards/web-dist-cli.ts
       - name: openapi.json and the client are up to date
         run: |
           pnpm openapi
-          git diff --exit-code -- packages/client/openapi.json packages/client/src/generated.ts
+          git diff --exit-code -- packages/client/openapi.json packages/client/src/generated.ts packages/client/src/operation-map.ts
 
   # The browser tests: the Vitest projects that run in Chromium's headless
   # shell, with the coverage floors of the parts they measure
@@ -151,13 +156,16 @@ jobs:
   # The compose test: the compose file of an install with the server and
   # Caddy, built and run with Docker on the runner. An MCP client finds the
   # login through Caddy, logs in and calls a tool, every answer carries the
-  # browser headers, and the server refuses to start with another install
-  # key (deploy/compose-test/run.sh). The client is the MCP SDK's, so the
-  # job installs the workspace. It needs no secret and no write scope.
+  # browser headers, the server refuses to start with another install key,
+  # Caddy serves the web app and the logos, and then the browser suite runs
+  # with Playwright's Chromium against the same stack, so the images are
+  # built once (deploy/compose-test/run.sh; plan D21). The clients are the
+  # MCP SDK's and Playwright's, so the job installs the workspace and the
+  # headless shell. It needs no secret and no write scope.
   compose:
     name: compose
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 35
     permissions:
       contents: read # check out the code
     steps:
@@ -171,7 +179,9 @@ jobs:
           cache: pnpm
       - name: Install
         run: pnpm install --frozen-lockfile
-      - name: MCP discovery, login and a tool call through Caddy
+      - name: Chromium's headless shell
+        run: pnpm exec playwright install --with-deps --only-shell chromium
+      - name: The stack through Caddy, and the browser suite against it
         run: bash deploy/compose-test/run.sh
 
   ci-ok:

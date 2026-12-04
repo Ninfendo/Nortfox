@@ -92,6 +92,7 @@ export {
   updateMyAppearance,
 } from "./operations/appearance.ts";
 export {
+  BRAND_LOGOS,
   BankIdLoginStatus,
   LoginMethods,
   OIDC_LOGIN_REFUSALS,
@@ -111,7 +112,7 @@ export {
   useRecoveryCode,
   verifyTotp,
 } from "./operations/auth.ts";
-export type { OidcLoginRefusal } from "./operations/auth.ts";
+export type { BrandLogo, OidcLoginRefusal } from "./operations/auth.ts";
 export { Invitation, InvitationAcceptance, acceptInvitation, getInvitation } from "./operations/invitations.ts";
 export {
   Company,

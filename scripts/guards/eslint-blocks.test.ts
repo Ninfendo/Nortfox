@@ -101,13 +101,15 @@ describe("only the client calls the server, in every part of the repository", ()
   });
 
   it.each([
-    "export const x = window.location.href;",
+    "export const x = window.document.title;",
     "const o = { window: 1, self: 2, global: 3 };\nexport const x = o.self + o.global;",
     "export class Probe {\n  window = 1;\n  self(): number {\n    return this.window;\n  }\n}",
     "export interface Probe {\n  globalThis: number;\n  window(): void;\n}",
     "declare global {\n  interface Window {\n    probe: number;\n  }\n}\nexport {};",
   ])("lets the global object before a dot, and the same word as a key, through: %j", async (code) => {
-    expect(await hits("apps/web/src/probe.ts", code)).toEqual([]);
+    // The web app's support, which the four rules hold: its source also
+    // refuses a member named window or self (no-way-to-server, plan 2.12).
+    expect(await hits("apps/web/test/probe.ts", code)).toEqual([]);
   });
 });
 

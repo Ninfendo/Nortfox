@@ -18,8 +18,11 @@
 # cleans the path before it compares, so it would pass other paths too.
 #
 # Every answer over HTTPS, the server's, the page's and Caddy's own errors,
-# carries five headers: HTTPS only for a year; no frame on any site, so the
-# consent page cannot be framed (RFC 9700, 4.16); no Referer, which would take
+# carries five headers: HTTPS only for a year; a Content-Security-Policy that
+# lets the page load scripts, styles, fonts and images, and connect, only to
+# its own origin, with no plugin, no base address, forms posted only to its
+# origin, and no frame on any site, so the consent page cannot be framed (RFC
+# 9700, 4.16); no frame in older browsers either; no Referer, which would take
 # a token in a path (a setup link, an invitation, an authorization request) to
 # another site; and no guessing of a content type. Caddy sets them before it
 # hands the request on, so an answer that Caddy writes itself, such as a 502
@@ -39,10 +42,29 @@
 # the connection's address, the client's, and an X-Forwarded-For that the
 # client or a proxy before Caddy sent.
 #
+# The web app's files are its build, in the image (deploy/caddy/Dockerfile),
+# with a br, a zstd and a gzip copy of each text file, which file_server
+# serves with precompressed: Caddy compresses nothing itself, and never the
+# server's answers, which hold secrets and echo input. A hashed file under
+# /assets/ that exists is cached for a year, as immutable; one that does not
+# exist gets 404 with no-cache, never the page, so a tab left open over an
+# upgrade reloads once (the web app's app/chunk-reload.tsx). Every other
+# file, the page among them, is no-cache, so an upgrade shows at once.
+#
+# The install's brand logos (deploy/README.md, Brand logos) are under
+# /brand-logos/, from the folder that compose.override.yaml mounts at
+# /srv/brand-logos, read-only: the four names alone, and 404 for any other
+# path and a missing file, never the page. The path's own CSP takes the
+# site's place there: a logo opened on its own loads nothing, runs nothing,
+# keeps only its inline styles, and no site can frame it. no-cache, since the
+# install may change a file while the stack is stopped. A logo goes out with
+# UTF-8 as its charset, which wins over the encoding that the file's XML
+# declaration names, so a browser reads the text that the server checked.
+#
 # scripts/guards/deploy.ts pins the global options, the site, the server's
-# paths and the five headers. It reads the file line by line: one directive
-# to a line, a block opened at the end of its line and closed on a line of
-# its own.
+# paths, the five headers, and the logos' and the web app's handles. It
+# reads the file line by line: one directive to a line, a block opened at
+# the end of its line and closed on a line of its own.
 {
 	# The stack never touches a trust store, and serves HTTP/1.1 and HTTP/2
 	# over TCP: the compose file publishes no UDP port for HTTP/3.
@@ -64,7 +86,7 @@
 {$NORTFOX_SITE_ADDRESS} {
 	header {
 		Strict-Transport-Security "max-age=31536000"
-		Content-Security-Policy "frame-ancestors 'none'"
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 		X-Frame-Options "DENY"
 		Referrer-Policy "no-referrer"
 		X-Content-Type-Options "nosniff"
@@ -78,9 +100,46 @@
 		reverse_proxy server:4100
 	}
 
+	@logo {
+		path /brand-logos/bankid.svg /brand-logos/google.svg /brand-logos/microsoft.svg /brand-logos/apple.svg
+	}
+
+	handle /brand-logos/* {
+		header Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; sandbox"
+		header Cache-Control "no-cache"
+		header @logo Content-Type "image/svg+xml; charset=utf-8"
+		route {
+			file_server @logo {
+				root /srv
+			}
+			respond 404
+		}
+	}
+
+	@asset {
+		path /assets/*
+		file {
+			root /srv
+		}
+	}
+
+	handle /assets/* {
+		root * /srv
+		route {
+			header Cache-Control "no-cache"
+			header @asset Cache-Control "public, max-age=31536000, immutable"
+			file_server {
+				precompressed br zstd gzip
+			}
+		}
+	}
+
 	handle {
 		root * /srv
+		header Cache-Control "no-cache"
 		try_files {path} /index.html
-		file_server
+		file_server {
+			precompressed br zstd gzip
+		}
 	}
 }

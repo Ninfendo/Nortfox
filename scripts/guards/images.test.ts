@@ -19,12 +19,13 @@ describe("the repository", () => {
     const postgres = uses.filter((use) => isPostgres(use.image)).map((use) => use.path);
     expect(postgres).toEqual(expect.arrayContaining([".github/workflows/ci.yml", "deploy/test-database/compose.yaml", "deploy/postgres/Dockerfile"]));
     const dockerfiles = uses.filter((use) => use.path.endsWith("Dockerfile")).map((use) => use.path);
-    expect(dockerfiles).toEqual(["deploy/postgres/Dockerfile", "deploy/server/Dockerfile", "deploy/server/Dockerfile"]);
+    expect(dockerfiles).toEqual(["deploy/caddy/Dockerfile", "deploy/caddy/Dockerfile", "deploy/postgres/Dockerfile", "deploy/server/Dockerfile", "deploy/server/Dockerfile"]);
   });
 
-  it("pins Caddy, the one image that the compose file of an install pulls, by its digest", () => {
-    const uses = imagesIn("deploy/compose.yaml", readFileSync(`${ROOT}/deploy/compose.yaml`, "utf8"));
-    expect(uses.map((use) => use.image)).toEqual([expect.stringMatching(/^caddy:\d+\.\d+\.\d+-alpine@sha256:[0-9a-f]{64}$/)]);
+  it("builds every image of an install's compose file, and pins the bases of Caddy's image by their digests", () => {
+    expect(imagesIn("deploy/compose.yaml", readFileSync(`${ROOT}/deploy/compose.yaml`, "utf8"))).toEqual([]);
+    const uses = imagesIn("deploy/caddy/Dockerfile", readFileSync(`${ROOT}/deploy/caddy/Dockerfile`, "utf8"));
+    expect(uses.map((use) => use.image)).toEqual([expect.stringMatching(/^node:\d+\.\d+\.\d+-bookworm-slim@sha256:[0-9a-f]{64}$/), expect.stringMatching(/^caddy:\d+\.\d+\.\d+-alpine@sha256:[0-9a-f]{64}$/)]);
     expect(imageProblems(uses)).toEqual([]);
   });
 });
