@@ -14,6 +14,7 @@
 //
 // Part 3b runs it in CI after the build.
 
+import { ownFontOf, ownFonts } from "@nortfox/engine";
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, posix, relative } from "node:path";
@@ -48,36 +49,6 @@ function withoutHash(file: string): { name: string; extension: string } {
 
 const sha256 = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
 
-/** A name in lower case with only its letters and digits, so "IBMPlexSans" and "ibm-plex-sans" compare alike. */
-const squashed = (name: string): string => name.toLowerCase().replaceAll(/[^a-z0-9]/g, "");
-
-/** What two names begin with alike. */
-function sharedStart(first: string, second: string): string {
-  let length = 0;
-  while (length < first.length && first[length] === second[length]) {
-    length += 1;
-  }
-  return first.slice(0, length);
-}
-
-/**
- * The fonts of packages/ui/fonts, each by its folder's name, and the starts
- * of a file name that mark a file of it: the folder's name, and what the
- * folder's name and a pinned file's own name begin with alike, if that is
- * four letters or more. So "playfair" marks Playfair, whose folder is
- * playfair-display and whose file is PlayfairRomanVF.
- */
-function ownFonts(pins: FontPins): { id: string; starts: string[] }[] {
-  const fonts = new Map<string, Set<string>>();
-  for (const pin of pins.values()) {
-    const id = posix.basename(posix.dirname(pin.path));
-    const starts = fonts.get(id) ?? new Set([squashed(id)]);
-    const shared = sharedStart(squashed(id), squashed(posix.basename(pin.path).replace(/\..*$/, "")));
-    fonts.set(id, shared.length >= 4 ? starts.add(shared) : starts);
-  }
-  return [...fonts].map(([id, starts]) => ({ id, starts: [...starts] }));
-}
-
 /** The problems with one font file, and its font's id when it is known. */
 function fontProblems(path: string, bytes: Uint8Array, pins: FontPins): { id?: string; problems: string[] } {
   const { name, extension } = withoutHash(path);
@@ -86,7 +57,9 @@ function fontProblems(path: string, bytes: Uint8Array, pins: FontPins): { id?: s
     const id = posix.basename(posix.dirname(pinned.path));
     return sha256(bytes) === pinned.sha256 ? { id, problems: [] } : { id, problems: [`${path} differs from ${pinned.path}, which ships unchanged, byte for byte (D4).`] };
   }
-  const ownId = ownFonts(pins).find((font) => font.starts.some((start) => squashed(name).startsWith(start)))?.id;
+  // The fonts of packages/ui/fonts, known by the names of their pinned files,
+  // as the build's plugin knows them by the files themselves (the engine's ownFonts).
+  const ownId = ownFontOf(name, ownFonts([...pins.values()].map((pin) => pin.path)));
   if (ownId !== undefined) {
     return { id: ownId, problems: [`${path} is a file of ${ownId}, which ships only as the files in packages/ui/fonts/${ownId}/ (D4).`] };
   }

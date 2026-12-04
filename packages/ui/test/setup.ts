@@ -1,12 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Each browser test of packages/ui runs under a look, as a screen does:
-// theme.css and the style Nova, with made-up token values. The default
-// look's own values come from packages/engine (slice 2d's part 2), and part
-// 5 tests that they give the default look.
+// theme.css and the style Nova, with made-up token values. The tests of
+// theme/apply.ts check that the engine's default values give the default
+// look.
+//
+// While each test runs, the page is watched: a <link>, <style> or <script>
+// that is added fails the test, since only theme/apply.ts makes one
+// (added-elements.ts).
 
+import { afterEach, beforeEach } from "vitest";
 import { applyLook } from "../src/theme/apply.ts";
 import "../src/theme/theme.css";
+import { checkAddedElements, watchAddedElements } from "./added-elements.ts";
 
 await applyLook({
   fonts: { body: "inter", heading: "inter", numbers: "inter" },
@@ -22,4 +28,12 @@ await applyLook({
     { name: "--ring", value: "oklch(0.7 0 0)" },
     { name: "--radius", value: "0.625rem" },
   ],
+});
+
+beforeEach(() => {
+  watchAddedElements();
+});
+
+afterEach(() => {
+  checkAddedElements();
 });

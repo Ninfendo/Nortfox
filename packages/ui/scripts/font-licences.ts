@@ -6,20 +6,29 @@
 // LICENSE, or the OFL.txt beside a font of packages/ui/fonts. A font file of
 // any other origin stops the build, and so does a Fontsource file of a font
 // that packages/ui/fonts holds, which ships only as the files there (D4).
-// scripts/guards/web-dist.ts checks the result. It runs in Node, at build
-// time, so the Node run tests it, as it does packages/client/scripts.
+// It knows such a font by the names of its files, with the engine's
+// ownFonts, as scripts/guards/web-dist.ts does, which checks the result.
+// It runs in Node, at build time, so the Node run tests it, as it does
+// packages/client/scripts.
 
+import { ownFontOf, ownFonts } from "@nortfox/engine";
 import { readdirSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { Plugin } from "vite";
 
 const FONT_FILE = /\.(woff2|woff|ttf|otf|eot)$/i;
 
-/** The fonts of packages/ui/fonts, by their folders' names. */
-const OWN_FONTS: ReadonlySet<string> = new Set(
-  readdirSync(new URL("../fonts/", import.meta.url), { withFileTypes: true })
+const FONTS_FOLDER = new URL("../fonts/", import.meta.url);
+
+/** The fonts of packages/ui/fonts, from the font files in each one's folder. */
+const OWN_FONTS = ownFonts(
+  readdirSync(FONTS_FOLDER, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
-    .map((entry) => entry.name),
+    .flatMap((folder) =>
+      readdirSync(new URL(`${folder.name}/`, FONTS_FOLDER))
+        .filter((name) => FONT_FILE.test(name))
+        .map((name) => `${folder.name}/${name}`),
+    ),
 );
 
 /** A font file's font: its id, where it comes from, and the licence file that goes with it. */
@@ -55,8 +64,11 @@ export function fontLicences(): Plugin {
           if (font === undefined) {
             this.error(`${name} is a font file whose licence the build does not know. A font comes from Fontsource or from packages/ui/fonts (plan 2.14).`);
           }
-          if (font.from === "fontsource" && OWN_FONTS.has(font.id)) {
-            this.error(`${name} is a file of ${font.id} from Fontsource. A font that packages/ui/fonts holds ships only as its files there (D4).`);
+          const own = font.from === "fontsource" ? ownFontOf(basename(name).replace(/\..*$/, ""), OWN_FONTS) : undefined;
+          if (own !== undefined) {
+            this.error(
+              `${name} is a file of ${font.id} from Fontsource, the font of packages/ui/fonts/${own}/. A font that packages/ui/fonts holds ships only as its files there (D4).`,
+            );
           }
           if (!copied.has(font.id)) {
             copied.add(font.id);

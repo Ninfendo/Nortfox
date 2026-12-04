@@ -794,12 +794,23 @@ const lucideByName = {
   syntax: dynamicImportsOf("^lucide-react/", lucideMessage),
 };
 
+/** Node's globals, which the browser does not have. */
+const nodeGlobals = ["process", "Buffer", "require", "module", "__dirname", "__filename", "global"];
+const nodeGlobalMessage =
+  "packages/ui runs in the browser: its source uses no Node global. Only its tests that run in Node, *.test.ts, and its scripts may.";
+
 /**
  * packages/ui's source and its browser tests run in the browser, so they
- * import no Node module. Its tests that run in Node and the build's plugin
- * in scripts/ read files, and may.
+ * import no Node module and use no Node global, by its own name or through
+ * the global object. Its tests that run in Node and the build's plugin in
+ * scripts/ read files, and may. packages/ui/tsconfig.browser.json checks the
+ * source's types without the Node types too.
  */
 const uiRunsInBrowser = {
+  globals: nodeGlobals.map((name) => ({ name, message: nodeGlobalMessage })),
+  properties: globalObjects.flatMap((object) =>
+    nodeGlobals.filter((name) => name !== object).map((property) => ({ object, property, message: nodeGlobalMessage })),
+  ),
   syntax: everyImportOf(
     `^(node:|(${nodeModuleNames.join("|")})(/|$))`,
     "packages/ui runs in the browser: its source imports no Node module. Only its tests that run in Node, *.test.ts, and its scripts may.",
@@ -833,7 +844,10 @@ const notATagValue = ":not(:matches(CallExpression, NewExpression) > .arguments,
  * name, is not imported; and a tag's name is no value, such as
  * const Tag = "link" or as="link", but as an argument of a call or as a
  * type. Like the screen-text rule, it reads what is written: a name built
- * from parts at run time is not seen.
+ * from parts at run time is not seen. The browser tests of packages/ui cover
+ * that at run time: their setup watches the page while each test runs, and a
+ * <link>, <style> or <script> that is added fails the test
+ * (packages/ui/test/added-elements.ts).
  */
 const elementsOnlyInApply = {
   imports: [{ regex: "^react/jsx(-dev)?-runtime$", message: elementMessage }],
@@ -931,8 +945,9 @@ export default defineConfig(
     },
   },
   {
-    // What runs in the browser imports no Node module: the source and the
-    // browser tests, but not the tests that run in Node (vitest.config.ts).
+    // What runs in the browser imports no Node module and uses no Node
+    // global: the source and the browser tests, but not the tests that run
+    // in Node (vitest.config.ts).
     files: ["packages/ui/src/**"],
     ignores: ["**/*.test.ts", "!**/*.browser.test.ts"],
     rules: guards(callsNoServer, uiImports, textFromCatalogue, lucideByName, noConsole, elementsOnlyInApply, uiRunsInBrowser),

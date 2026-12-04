@@ -4,6 +4,7 @@ import { sv, translator } from "@nortfox/i18n";
 import { describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import { addedElements } from "../../test/added-elements.ts";
 import "../theme/theme.css";
 import { Alert, AlertAction, AlertDescription, AlertTitle, Badge, ScrollArea, ScrollBar, Separator, Skeleton } from "./display.tsx";
 import { Initials, initialsOf } from "./initials.tsx";
@@ -93,6 +94,8 @@ describe("ScrollArea under UiProvider", () => {
       </ScrollArea>,
     );
     await expect.poll(() => document.querySelectorAll("style").length).toBeGreaterThan(before);
+    // The setup fails a test that adds a <style>, so this one takes the list of added elements itself.
+    expect(addedElements().map((element) => element.localName)).toContain("style");
   });
 });
 

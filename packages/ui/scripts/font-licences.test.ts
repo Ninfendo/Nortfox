@@ -87,9 +87,14 @@ describe("the build", () => {
     expect(existsSync(join(dist, "licenses"))).toBe(false);
   });
 
-  it.each(["@fontsource-variable/lora", "@fontsource/raleway"])(
-    "stops at a file from %s, since a font that packages/ui/fonts holds ships only as those files",
-    async (name) => {
+  it.each([
+    ["@fontsource-variable/lora", "lora"],
+    ["@fontsource/raleway", "raleway"],
+    // Named by what its folder's name and its file's name begin with alike, as scripts/guards/web-dist.ts knows it.
+    ["@fontsource-variable/playfair", "playfair-display"],
+  ])(
+    "stops at a file from %s, since %s of packages/ui/fonts ships only as those files",
+    async (name, folder) => {
       const own = mkdtempSync(join(tmpdir(), "nortfox-font-"));
       try {
         const id = name.slice(name.indexOf("/") + 1);
@@ -102,7 +107,7 @@ describe("the build", () => {
           `@font-face { font-family: "Probe"; src: url("./node_modules/${name}/files/${id}-latin-wght-normal.woff2") format("woff2"); }`,
         );
         await expect(buildPage([`${own.replaceAll("\\", "/")}/${id}.css`])).rejects.toThrow(
-          `is a file of ${id} from Fontsource. A font that packages/ui/fonts holds ships only as its files there (D4).`,
+          `is a file of ${id} from Fontsource, the font of packages/ui/fonts/${folder}/. A font that packages/ui/fonts holds ships only as its files there (D4).`,
         );
       } finally {
         rmSync(own, { recursive: true, force: true });
