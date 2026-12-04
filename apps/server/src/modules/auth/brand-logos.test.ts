@@ -64,6 +64,7 @@ describe("logoProblem", () => {
       '<feMerge><feMergeNode in="SourceGraphic"/></feMerge><feColorMatrix type="saturate"/><feBlend mode="multiply"/><feDropShadow dx="1"/></filter></defs>',
       '<g filter="url(#soft)" mask="url(#hole)"><use href="#dot"/><path d="M0 0h4" marker-end="url(#tip)"/><rect fill="url(#grid)"/></g>',
       '<text x="1" y="9">NF<tspan dx="1">X</tspan></text><svg x="20"><rect width="9" height="9" fill="url(#glow)"/></svg>',
+      "<text><![CDATA[A CDATA section holds <set> and <!-- as text.]]></text>",
       '<foreignObject width="9" height="9"><div xmlns="http://www.w3.org/1999/xhtml"><span></span></div></foreignObject>',
       "</svg>",
     ].join("\n");
@@ -137,6 +138,29 @@ describe("logoProblem", () => {
       "it holds <meta>, an element that a logo may not hold",
     ],
     ["an element in capitals that is not on the list", `<svg ${SVG}><SET attributeName="href" to="https://example.org/"/></svg>`, "it holds <SET>, an element that a logo may not hold"],
+    // A CDATA section is text: a comment's start or end in one opens or closes no comment.
+    [
+      "an animation between two CDATA sections that look like a comment",
+      `<svg ${SVG}><text><![CDATA[<!--]]></text><filter id="f"><feImage href="#r"><set attributeName="href" to="https://example.org/set.png"/></feImage></filter><rect id="r" filter="url(#f)"/><text><![CDATA[-->]]></text></svg>`,
+      "it holds <set>, an element that a logo may not hold",
+    ],
+    [
+      "a frame between two CDATA sections that look like a comment",
+      `<svg ${SVG}><text><![CDATA[<!--]]></text><foreignObject><iframe xmlns="http://www.w3.org/1999/xhtml" srcdoc="&lt;script&gt;alert(1)&lt;/script&gt;"></iframe></foreignObject><text><![CDATA[-->]]></text></svg>`,
+      "it holds <iframe>, an element that a logo may not hold",
+    ],
+    // A prefix is any name of XML, not only one in ASCII letters.
+    [
+      "an feImage's href with a prefix in another alphabet",
+      `<svg ${SVG} xmlns:é="http://www.w3.org/1999/xlink"><filter id="f"><feImage é:href="https://example.org/x.png"/></filter><rect filter="url(#f)"/></svg>`,
+      "it refers to something outside the file",
+    ],
+    [
+      "a use's href with a prefix that ends in another alphabet",
+      `<svg ${SVG} xmlns:aé="http://www.w3.org/1999/xlink"><use aé:href="https://example.org/y.svg#a"/></svg>`,
+      "it refers to something outside the file",
+    ],
+    ["an event attribute with a prefix in another alphabet", `<svg ${SVG} xmlns:é="http://example.org/e"><rect é:onclick="alert(1)"/></svg>`, "it holds an event attribute"],
   ];
 
   it.each(refused)("refuses %s, with the reason", (_what, text, reason) => {

@@ -8,6 +8,7 @@ import { ESLint } from "eslint";
 import { fileURLToPath } from "node:url";
 import tseslint from "typescript-eslint";
 import { describe, expect, it } from "vitest";
+import { SERVER_PATHS } from "./deploy.ts";
 
 const eslint = new ESLint({
   cwd: fileURLToPath(new URL("../..", import.meta.url)),
@@ -845,6 +846,7 @@ const CLIENT: Refusal = [WAY_RULE, "Only apps/web/src/api/client.ts makes the cl
 const OPERATION_MAP: Refusal = [WAY_RULE, "Only apps/web/src/api/navigate.ts and apps/web/src/frame/menu.ts read the client's operation map"];
 const LEAVE_FOR: Refusal = [WAY_RULE, "Only the consent page, apps/web/src/oauth/, sends the browser back to an MCP client"];
 const LINK: Refusal = [WAY_RULE, "Only packages/ui/src/theme/apply.ts makes an element that loads a file"];
+const CONSOLE_VALUE: Refusal = [WAY_RULE, "The web app and packages/ui write nothing to the console"];
 const LOGO_SRC: Refusal = [WAY_RULE, "Only packages/ui/src/brands/logo.tsx gives an element a src"];
 const NETWORK_GLOBAL: Refusal = ["no-restricted-globals", "Call the server through @nortfox/client. Only packages/client may use fetch."];
 const OTHER_WINDOW: Refusal = ["no-restricted-globals", "Call the server through @nortfox/client, and leave the page only through apps/web/src/api/navigate.ts"];
@@ -903,6 +905,16 @@ describe("no other way to the server from apps/web and packages/ui (issue #13, I
     // Navigation.
     ["location.assign", "export const go = (url: string) => { location.assign(url); };", NAVIGATE],
     ["location.replace", "export const go = (url: string) => { location.replace(url); };", WAY],
+    ["location by valueOf", "export const go = (url: string) => { (location.valueOf() as Location).assign(url); };", WAY],
+    ["location by valueOf, to reload", "export const again = () => { (location.valueOf() as Location).reload(); };", WAY],
+    ["location's href in an array pattern", "export const go = (url: string) => { [location.href] = [url]; };", WAY],
+    ["location's href in an object pattern", "export const go = (url: string) => { ({ a: location.href } = { a: url }); };", WAY],
+    ["location's href as the target of a for-of", "export const go = (url: string) => { for (location.href of [url]) { break; } };", WAY],
+    ["location's hash as the target of a for-in", "export const go = (keys: object) => { for (location.hash in keys) { break; } };", WAY],
+    ["location's href with a default in a pattern", "export const go = (url: string) => { [location.href = url] = []; };", WAY],
+    ["location's href as a rest", "export const go = (url: string) => { [...location.href] = [url]; };", WAY],
+    ["location's port counted up", "export const go = () => { location.port++; };", WAY],
+    ["Location's prototype", "export const x = Location.prototype;", WAY],
     ["location.reload", "location.reload();", RELOAD],
     ["location.href =", "export const go = (url: string) => { location.href = url; };", WAY],
     ["location =", "export const go = (url: string) => { location = url; };", WAY],
@@ -926,6 +938,19 @@ describe("no other way to the server from apps/web and packages/ui (issue #13, I
     ["open of an event's window", "export const go = (event: UIEvent, url: string) => { event.view?.open(url); };", WAY],
     ["React Router's document navigation", 'import { Link } from "react-router";\nexport const x = <Link reloadDocument to="/companies" />;', WAY],
     ["React Router's document redirect", 'import { redirectDocument } from "react-router";\nexport const go = (url: string) => redirectDocument(url);', WAY],
+    // A Link to another origin renders a plain anchor, which the router does not take.
+    ["a Link to an address from a value", 'import { Link } from "react-router";\nexport const show = (address: string) => <Link to={address} />;', WAY],
+    ["a NavLink to an address from a value", 'import { NavLink } from "react-router";\nexport const show = (address: string) => <NavLink to={address} />;', WAY],
+    ["a Link to an object from a value", 'import { Link } from "react-router";\nexport const show = (address: string) => <Link to={{ pathname: address }} />;', WAY],
+    ["a Link to a template that may start with two slashes", 'import { Link } from "react-router";\nexport const show = (address: string) => <Link to={`/${address}`} />;', WAY],
+    ["a Link to another site", 'import { Link } from "react-router";\nexport const x = <Link to="//example.org/x" />;', WAY],
+    ["a Link to an address with a scheme", 'import { Link } from "react-router";\nexport const x = <Link to="https://example.org/x" />;', WAY],
+    ["a Link with a target", 'import { Link } from "react-router";\nexport const x = <Link to="/companies" target="_blank" />;', WAY],
+    ["a spread on a Link", 'import { Link } from "react-router";\nexport const show = (props: { to: string }) => <Link {...props} />;', WAY],
+    ["a Link under another name", 'import { Link as Go } from "react-router";\nexport const show = (address: string) => <Go to={address} />;', WAY],
+    ["a Link through a namespace", 'import * as Router from "react-router";\nexport const show = (address: string) => <Router.NavLink to={address} />;', WAY],
+    ["a Link passed on as a value", 'import { Link } from "react-router";\nexport const Go = Link;', WAY],
+    ["a Link read from a namespace as a value", 'import * as Router from "react-router";\nexport const Go = Router.Link;', WAY],
     // Modules.
     ['import("/x.js")', 'export const x = import("/x.js");', WAY],
     ["import of an address", 'export const x = import("https://example.org/x.js");', WAY],
@@ -934,6 +959,12 @@ describe("no other way to the server from apps/web and packages/ui (issue #13, I
     ["a shared worker by Vite's ?sharedworker", 'export const x = import("./thread.ts?sharedworker");', WAY],
     ["a worker inlined by Vite", 'export { default } from "./thread.ts?worker&inline";', WAY],
     ["importScripts", "export const go = (url: string) => { importScripts(url); };", WAY],
+    ["an audio worklet's module", "export const go = async (context: AudioContext, path: string) => { await context.audioWorklet.addModule(path); };", WAY],
+    ["a paint worklet's module", "export const go = (url: string) => (CSS as unknown as { paintWorklet: Worklet }).paintWorklet.addModule(url);", WAY],
+    ["a worklet's module", "export const go = (w: Worklet, url: string) => w.addModule(url);", WAY],
+    ["a worklet's module by a computed name", 'export const go = (w: Worklet, url: string) => w["addModule"](url);', WAY],
+    ["a worklet by a destructuring", "export const go = (context: AudioContext) => { const { audioWorklet: w } = context; return w; };", WAY],
+    ["Worklet as a value", "export const x = Worklet;", WAY],
     // Elements that load.
     ["new Image().src", "export const go = (url: string) => { new Image().src = url; };", WAY],
     ["Image under another name", "const Picture = Image;\nexport const go = (url: string) => { new Picture().src = url; };", WAY],
@@ -947,6 +978,18 @@ describe("no other way to the server from apps/web and packages/ui (issue #13, I
     ["insertAdjacentHTML", 'export const set = (element: HTMLElement) => { element.insertAdjacentHTML("beforeend", "<img>"); };', WAY],
     ["document.write", 'document.write("<img>");', WAY],
     ["srcDoc", "export const x = <iframe srcDoc={''} />;", WAY],
+    // Other ways to put HTML from a value on the page: each loads what the HTML names.
+    ["setHTMLUnsafe", "export const set = (element: Element, html: string) => { element.setHTMLUnsafe(html); };", WAY],
+    ["setHTML", "export const set = (element: Element, html: string) => { element.setHTML(html); };", WAY],
+    ["createContextualFragment", "export const set = (element: Element, html: string) => { element.append(document.createRange().createContextualFragment(html)); };", WAY],
+    ["DOMParser", 'export const set = (element: Element, html: string) => { element.append(...new DOMParser().parseFromString(html, "text/html").body.childNodes); };', WAY],
+    ["parseFromString of a value", 'export const parse = (parser: { parseFromString(html: string, kind: string): Document }, html: string) => parser.parseFromString(html, "text/html");', WAY],
+    ["parseHTMLUnsafe", "export const set = (element: Element, html: string) => { element.append(Document.parseHTMLUnsafe(html).body); };", WAY],
+    ["innerHTML through Object.assign", "export const set = (element: Element, html: string) => { Object.assign(element, { innerHTML: html }); };", WAY],
+    ["innerHTML through Reflect.set", 'export const set = (element: Element, html: string) => { Reflect.set(element, "innerHTML", html); };', WAY],
+    ["outerHTML by a template", "export const set = (element: Record<string, string>, html: string) => { element[`outerHTML`] = html; };", WAY],
+    ["document under another name", "export const set = (html: string) => { const d = document; d.write(html); };", WAY],
+    ["insertHTML", 'export const set = (html: string) => { document.execCommand("insertHTML", false, html); };', WAY],
     ["an element's src", "export const go = (image: HTMLImageElement, url: string) => { image.src = url; };", LINK],
     ["an element's src through a ref", "export const go = (ref: { current: HTMLImageElement }, url: string) => { ref.current.src = url; };", LINK],
     ["an element's href", "export const go = (anchor: HTMLAnchorElement, url: string) => { anchor.href = url; anchor.click(); };", LINK],
@@ -977,6 +1020,16 @@ describe("no other way to the server from apps/web and packages/ui (issue #13, I
     ["a JSX formAction from a variable", "export const show = (url: string) => <button formAction={url} />;", WAY],
     ["a JSX poster from a variable", "export const show = (url: string) => <video poster={url} />;", WAY],
     ["a JSX ping", 'export const x = <a href="#content" ping="/x" />;', WAY],
+    ["a meta refresh to an address from a value", "export const show = (address: string) => <meta httpEquiv=\"refresh\" content={`0;url=${address}`} />;", WAY],
+    ["a meta refresh with the hyphenated name", "export const show = (address: string) => <meta http-equiv=\"refresh\" content={`0;url=${address}`} />;", WAY],
+    ["a meta refresh to a path of the server", 'export const x = <meta httpEquiv="refresh" content="0;url=/v1/me" />;', WAY],
+    ["SMIL's set, which writes an address", 'export const show = (url: string) => <svg><image width="1" height="1"><set attributeName="href" to={url} /></image></svg>;', WAY],
+    ["SMIL's animate", 'export const show = (url: string) => <svg><image width="1" height="1"><animate attributeName="href" values={url} /></image></svg>;', WAY],
+    ["cloneElement", 'import { cloneElement } from "react";\nexport const show = (url: string) => cloneElement(<img alt="" />, { src: url });', LINK],
+    ["React.cloneElement", 'import React from "react";\nexport const show = (url: string) => React.cloneElement(<img alt="" />, { src: url });', LINK],
+    ["an element's src through Reflect.set", 'export const go = (image: HTMLImageElement, url: string) => { Reflect.set(image, "src", url); };', LINK],
+    ["an element's href through Object.defineProperty", 'export const go = (anchor: HTMLAnchorElement, url: string) => { Object.defineProperty(anchor, "href", { value: url }); };', LINK],
+    ["a JSX src of the compatible API", 'export const x = <img src="/3/companyinformation" alt="" />;', WAY],
     ["a JSX xlinkHref", 'export const x = <image xlinkHref="/x.png" />;', WAY],
     ["a JSX xlink:href", 'export const x = <image xlink:href="/x.png" />;', WAY],
     ["a JSX background", 'export const x = <table background="/x.png" />;', WAY],
@@ -1019,11 +1072,57 @@ describe("no other way to the server from apps/web and packages/ui (issue #13, I
     expect(await refusals("apps/web/src/probe.tsx", 'import { ApiError } from "@nortfox/client";\nexport const x = ApiError;')).toEqual([]);
   });
 
+  it.each([
+    ["the console under another name", "export const tell = (token: string) => { const out = console; out.log(token); };"],
+    ["the console's method by a destructuring", "export const tell = (token: string) => { const { log } = console; log(token); };"],
+    ["the console in a sequence", "export const tell = (token: string) => { (0, console).log(token); };"],
+    ["the console in an array", "export const tell = (token: string) => { [console][0]?.log(token); };"],
+  ])("refuses %s", async (_name, code) => {
+    for (const path of PROBES) {
+      expect(await refusedBy(path, code, CONSOLE_VALUE), `${path}: ${code}\n${JSON.stringify(await refusals(path, code))}`).toBe(true);
+    }
+  });
+
+  it("lets a test spy on the console", async () => {
+    for (const path of ["apps/web/src/probe.browser.test.tsx", "packages/ui/src/probe.browser.test.tsx"]) {
+      const code = 'import { vi } from "vitest";\nexport const spy = () => vi.spyOn(console, "error");';
+      expect(await refusals(path, code), path).toEqual([]);
+    }
+  });
+
+  it("refuses a string of each path that Caddy passes to the server (scripts/guards/deploy.ts)", async () => {
+    for (const path of PROBES) {
+      for (const serverPath of SERVER_PATHS) {
+        const code = `export const path = "${serverPath.replace(/\*$/, "x")}";`;
+        expect(await refusedBy(path, code, WAY), `${path}: ${code}`).toBe(true);
+      }
+    }
+  });
+
+  it("refuses an attribute that loads in another letter case in a .jsx file, which no type check reads", async () => {
+    for (const path of ["apps/web/src/probe.jsx", "packages/ui/src/probe.jsx"]) {
+      expect(await refusedBy(path, "export const show = (url) => <img Src={url} alt='' />;", LOGO_SRC), path).toBe(true);
+      for (const code of [
+        "export const show = (url) => <img srcset={url} alt='' />;",
+        "export const show = (url) => <a HREF={url} />;",
+        "export const show = (url) => <object DATA={url} />;",
+        "export const show = (url) => <video Poster={url} />;",
+        "export const show = (url) => <meta HTTP-EQUIV='refresh' content={url} />;",
+      ]) {
+        expect(await refusedBy(path, code, WAY), `${path}: ${code}\n${JSON.stringify(await refusals(path, code))}`).toBe(true);
+      }
+    }
+  });
+
   it("lets through what calls nothing: a route's address, a fragment, a literal image, a read of the address, a navigation inside the app, a local of a refused name", async () => {
     for (const code of [
       'export const x = <a href="#content" />;',
       'export const x = <img src="/favicon.svg" alt="" />;',
       'import { Link } from "react-router";\nexport const x = <Link to="/companies" />;',
+      'import { NavLink } from "react-router";\nexport const x = <NavLink to="/" />;',
+      'import { Link } from "react-router";\nexport const show = (id: string) => <Link to={`/companies/${id}`} />;',
+      'import { Link } from "lucide-react";\nexport const x = <Link aria-hidden />;',
+      "export const x = [location.href, location.hash, location.origin, location.host, location.hostname, location.port, location.protocol];",
       "export const x = location.pathname;",
       "export const x = location?.search;",
       'export const path = "/login";',

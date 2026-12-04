@@ -809,11 +809,12 @@ const LOADING_ATTRIBUTE = /^(src|srcset|imagesrcset|href|xlinkhref|xlink:href|da
  * leaves the four guards' options alone. Each is one of three:
  *
  * - { selector, message }: a selector, as no-restricted-syntax takes it.
- * - { global, message, beforeADot }: the global of that name, not a local
- *   of the same name, which a selector cannot tell apart. With beforeADot it
- *   may stand only before a dot, or be bound to its own method, so
- *   const here = location and f(location) are refused, and
- *   location.pathname is not; without, every use is refused.
+ * - { global, message, beforeADot, members }: the global of that name, not
+ *   a local of the same name, which a selector cannot tell apart. With
+ *   beforeADot it may stand only before a dot, or be bound to its own
+ *   method, so const here = location and f(location) are refused, and
+ *   location.pathname is not; without, every use is refused. With members,
+ *   only those may follow the dot, so location.valueOf() is refused.
  * - { spread: true, message }: a spread attribute that gives an object,
  *   through a const's name, a conditional or another spread (valuesOf),
  *   with a key of LOADING_ATTRIBUTE, or a key that is not written; and on
@@ -837,7 +838,12 @@ const wayToServerRule = {
           },
           {
             type: "object",
-            properties: { global: { type: "string" }, beforeADot: { type: "boolean" }, message: { type: "string" } },
+            properties: {
+              global: { type: "string" },
+              beforeADot: { type: "boolean" },
+              members: { type: "array", items: { type: "string" } },
+              message: { type: "string" },
+            },
             required: ["global", "beforeADot", "message"],
             additionalProperties: false,
           },
@@ -895,8 +901,10 @@ const wayToServerRule = {
             ...(variable !== undefined && variable.defs.length === 0 ? variable.references : []),
             ...scope.through.filter((reference) => reference.identifier.name === option.global),
           ];
+          const listed = (name) => option.members === undefined || option.members.includes(name.parent.property.name);
           for (const { identifier, isValueReference } of references) {
-            const passes = isValueReference === false || (option.beforeADot && (standsBeforeADot(identifier) || bindsItsOwnMethod(identifier)));
+            const passes =
+              isValueReference === false || (option.beforeADot && ((standsBeforeADot(identifier) && listed(identifier)) || bindsItsOwnMethod(identifier)));
             if (!passes) {
               context.report({ node: identifier, message: option.message });
             }
@@ -1001,11 +1009,51 @@ const elementsOnlyInApply = {
 const wayMessage =
   "The web app and packages/ui reach the server only through the generated client's fetch, and leave the page only through apps/web/src/api/navigate.ts (plan 2.12).";
 
-/** A path of the server: /v1, /mcp, /openapi.json and /.well-known, as Caddy passes them on. */
-const SERVER_PATH = String.raw`/^\x2F(v1|mcp|openapi[.]json|[.]well-known)([\x2F?#]|$)/`;
+/**
+ * A path of the server: /v1, /mcp, /openapi.json, /.well-known and the
+ * compatible API's /3, as Caddy passes them on. eslint-rules.test.ts holds
+ * it to SERVER_PATHS of scripts/guards/deploy.ts, which pins the Caddyfile.
+ */
+const SERVER_PATH = String.raw`/^\x2F(v1|mcp|openapi[.]json|[.]well-known|3)([\x2F?#]|$)/`;
+
+/** A worklet loads a module from an address, as a worker does. */
+const worklets = ["Worklet", "addModule", "audioWorklet", "paintWorklet", "layoutWorklet", "animationWorklet"];
 
 /** The names that call the server or leave the page, read as a member of any object. */
-const WAY_MEMBERS = `/^(${[...networkGlobals, "sendBeacon", "serviceWorker", "location", "navigation"].join("|")})$/`;
+const WAY_MEMBERS = `/^(${[...networkGlobals, ...worklets, "sendBeacon", "serviceWorker", "location", "navigation"].join("|")})$/`;
+
+/** What may follow location's dot: a read of the address, and assign and reload, which the navigate and reload groups refuse but to their named modules. */
+const LOCATION_MEMBERS = ["href", "origin", "protocol", "host", "hostname", "port", "pathname", "search", "hash", "assign", "reload"];
+
+/** Where a member is written to: an assignment, ++ or --, a pattern of a destructuring, and a for-in or for-of. */
+const WRITTEN_TO = [
+  "AssignmentExpression > .left",
+  "UpdateExpression > .argument",
+  "ArrayPattern > .elements",
+  "ObjectPattern > Property > .value",
+  ":matches(ForOfStatement, ForInStatement) > .left",
+  "AssignmentPattern > .left",
+  "RestElement > .argument",
+].join(", ");
+
+/** The ways to put HTML from a value on the page, and the parsers that make it, in any case. */
+const HTML_SINKS =
+  "/^(innerHTML|outerHTML|insertAdjacentHTML|srcdoc|setHTML|setHTMLUnsafe|parseHTMLUnsafe|createContextualFragment|parseFromString|insertHTML|DOMParser)$/i";
+
+/** React Router's links, which render an <a> with the address of their to. */
+const ROUTER_LINKS = "/^(Link|NavLink)$/";
+
+/** A JSX element of a router link, by its own name or through a namespace. */
+const ROUTER_LINK = `JSXOpeningElement:matches([name.name=${ROUTER_LINKS}], [name.property.name=${ROUTER_LINKS}])`;
+
+/** A path of the app as it stands: one slash, then no slash or backslash, either of which makes it another site's address. */
+const APP_PATH = String.raw`/^\x2F([^\x2F\\]|$)/`;
+
+/** The start of a template of a path of the app: one slash, then a character that is no slash or backslash, so what follows cannot make it another site's. */
+const APP_PATH_START = String.raw`/^\x2F[^\x2F\\]/`;
+
+/** SMIL's animations, which write a value, an address too, into an attribute. */
+const ANIMATIONS = "/^(set|animate|animateMotion|animateTransform|animateColor)$/";
 
 /** A member of any object by its name, written after a dot or as a string in brackets. */
 const memberNamed = (names) => `MemberExpression:matches([property.name=${names}], [property.value=${names}])`;
@@ -1022,11 +1070,11 @@ const OPENS = ":matches([object.name=/^(window|globalThis|self|document|frames|t
 /** The CSS that loads a file: url( and the other functions that load, and @import, in any case. */
 const CSS_LOADS = "/(url|image-set|-webkit-image-set|image|cross-fade|element|src)\\(|@import/i";
 
-/** The attributes that an element takes from a value only when it is written as it stands. */
-const WRITTEN_ATTRIBUTES = "/^(href|srcSet|imageSrcSet|data|poster|httpEquiv)$/";
+/** The attributes that an element takes from a value only when it is written as it stands, in any case: React writes Src as src. */
+const WRITTEN_ATTRIBUTES = "/^(href|srcSet|imageSrcSet|data|poster)$/i";
 
-/** The attributes that no element takes: a form's post, a ping, the old ways to an address. */
-const REFUSED_ATTRIBUTES = "/^(action|formAction|ping|xlinkHref|background|codeBase|archive|manifest|srcdoc)$/i";
+/** The attributes that no element takes: a form's post, a ping, a refresh, the old ways to an address. */
+const REFUSED_ATTRIBUTES = "/^(action|formAction|ping|xlinkHref|background|codeBase|archive|manifest|srcdoc|httpEquiv|http-equiv)$/i";
 
 /** The members that make an element load a file when they are set. */
 const LOADING_MEMBERS = "/^(src|srcset|href|data|poster|action|formAction|ping|background|codeBase|archive|imageSrcset)$/i";
@@ -1057,20 +1105,28 @@ const WORKER_MODULE = "/[?&](shared)?worker([&=]|$)/";
  *   by another name that a member gives, such as globalThis.window or
  *   document.defaultView; the address itself anywhere but before a dot,
  *   so const here = location, location = and Reflect.set(location, ...) are
- *   refused, and location.pathname is not; location.href = and every other
- *   change of the address; location.replace; open, by its own name or as a value,
- *   and .open() of a window or a document by any path; React Router's
- *   document navigations; an import() of a path of the site or an address,
- *   and a module that Vite makes into a worker; importScripts; Image, Audio,
- *   FontFace and CSSStyleSheet, by their own names or as members;
- *   innerHTML, outerHTML, insertAdjacentHTML and document.write; srcDoc;
- *   url( and the other CSS that loads, in any string or template; a JSX
- *   href, srcSet, imageSrcSet, data, poster or httpEquiv that is not
- *   written as it stands; a form's action and formAction, a ping, an
+ *   refused, and location.pathname is not; after its dot only a read of the
+ *   address (LOCATION_MEMBERS), so location.valueOf() and location.replace
+ *   are refused; Location; a member of location written to in any way: an
+ *   assignment, ++, a destructuring's pattern, a for-in or for-of; open, by
+ *   its own name or as a value, and .open() of a window or a document by any
+ *   path; React Router's document navigations, and a <Link> or <NavLink>
+ *   whose to is not a path of the app as it stands (APP_PATH), or a template
+ *   that starts with one, or that has a target or a spread, and either link
+ *   under another name or as a value; an import() of a path of the site or
+ *   an address, and a module that Vite makes into a worker; a worklet's
+ *   module; importScripts; Image, Audio, FontFace, CSSStyleSheet, DOMParser
+ *   and Worklet, by their own names or as members; innerHTML and the other
+ *   ways to put HTML on the page (HTML_SINKS), as members, strings or keys;
+ *   document anywhere but before a dot, and document.write; srcDoc; url(
+ *   and the other CSS that loads, in any string or template; a JSX href,
+ *   srcSet, imageSrcSet, data or poster that is not written as it stands,
+ *   in any case; a form's action and formAction, a ping, an httpEquiv, an
  *   xlink:href and the old attributes that load, and React Router's <Form>,
- *   which posts; a spread attribute that may give one of those, or a src
- *   (the spread of wayToServerRule); and a string that starts with a path of
- *   the server.
+ *   which posts; SMIL's animations, which write an address into an
+ *   attribute; a spread attribute that may give one of those, or a src (the
+ *   spread of wayToServerRule); and a string that starts with a path of the
+ *   server.
  * - navigate: location.assign, and navigate.ts's own way out, leaving,
  *   which only apps/web/src/api/navigate.ts uses.
  * - reload: location.reload, and chunk-reload.tsx's own reloading, which
@@ -1080,16 +1136,21 @@ const WORKER_MODULE = "/[?&](shared)?worker([&=]|$)/";
  *   apps/web/src/frame/menu.ts read (D27).
  * - leaveFor: the way back to an MCP client, which only the consent page,
  *   apps/web/src/oauth/, takes, and navigate.ts declares.
+ * - console: the console anywhere but before a dot, so no token reaches it
+ *   under another name or by a destructuring; no-console refuses the rest.
+ *   No module drops it. The tests may spy on it.
  * - link: an element made by hand or set to load a file, which only
- *   packages/ui/src/theme/apply.ts does, for its <link>: createElement and
- *   React DOM's resource hints by any spelling, React's JSX runtime, a JSX
- *   <link>, <style> or <script>, a tag's name as a value, an element's src,
- *   href or another member that loads, set by an assignment, Object.assign
- *   or setAttribute (with a name that loads or that is not written), a style
- *   set through CSSOM, as theme/apply.ts sets the tokens, and a style
- *   sheet's text. JSX gives an element its style.
- * - logoSrc: a JSX src that is not written as it stands, which only
- *   packages/ui/src/brands/logo.tsx gives, from its fixed map (D51).
+ *   packages/ui/src/theme/apply.ts does, for its <link>: createElement,
+ *   cloneElement and React DOM's resource hints by any spelling, React's
+ *   JSX runtime, a JSX <link>, <style> or <script>, a tag's name as a value,
+ *   an element's src, href or another member that loads, set by an
+ *   assignment, Object.assign, Object.defineProperty or defineProperties,
+ *   Reflect.set or defineProperty, or setAttribute (with a name that loads
+ *   or that is not written), a style set through CSSOM, as theme/apply.ts
+ *   sets the tokens, and a style sheet's text. JSX gives an element its
+ *   style.
+ * - logoSrc: a JSX src that is not written as it stands, in any case, which
+ *   only packages/ui/src/brands/logo.tsx gives, from its fixed map (D51).
  *
  * A name in the navigate, reload, client and leaveFor groups is refused
  * wherever it is written: imported, under another name, passed on, read by
@@ -1105,23 +1166,31 @@ const WAY_TO_SERVER = {
     `TemplateElement[value.cooked=${WAY_MEMBERS}]`,
     `ObjectPattern > Property:matches([key.name=${WAY_MEMBERS}], [key.value=${WAY_MEMBERS}])`,
     memberNamed(WINDOW_MEMBERS),
-    { global: "location", beforeADot: true },
-    'AssignmentExpression > MemberExpression.left[object.name="location"]',
-    `${memberNamed('"replace"')}[object.name="location"]`,
+    { global: "location", beforeADot: true, members: LOCATION_MEMBERS },
+    { global: "Location", beforeADot: false },
+    `MemberExpression[object.name="location"]:matches(${WRITTEN_TO})`,
     { global: "open", beforeADot: false },
     `${memberNamed('"open"')}${OPENS}`,
     'JSXAttribute[name.name="reloadDocument"]',
     ...nameAnywhere('"redirectDocument"'),
+    `${ROUTER_LINK} > JSXAttribute[name.name="to"]:not([value.type="Literal"][value.value=${APP_PATH}], [value.expression.type="TemplateLiteral"][value.expression.quasis.0.value.cooked=${APP_PATH_START}])`,
+    `${ROUTER_LINK} > :matches(JSXAttribute[name.name="target"], JSXSpreadAttribute)`,
+    `ImportDeclaration[source.value=/^react-router/] > ImportSpecifier[imported.name=${ROUTER_LINKS}]:not([local.name=${ROUTER_LINKS}])`,
+    `Identifier[name=${ROUTER_LINKS}]:not(ImportSpecifier > *, :matches(VariableDeclarator, FunctionDeclaration, ClassDeclaration) > .id, TSTypeQuery > .exprName)`,
     "ImportExpression[source.value=/^(\\x2F|[A-Za-z][A-Za-z0-9+.-]*:)/]",
     `:matches(ImportDeclaration, ExportNamedDeclaration, ExportAllDeclaration, ImportExpression)[source.value=${WORKER_MODULE}]`,
-    ...["importScripts", "Image", "Audio", "FontFace", "CSSStyleSheet"].map((name) => ({ global: name, beforeADot: false })),
+    ...["importScripts", "Image", "Audio", "FontFace", "CSSStyleSheet", "DOMParser", "Worklet"].map((name) => ({ global: name, beforeADot: false })),
     memberNamed("/^(Image|Audio|FontFace|CSSStyleSheet)$/"),
-    memberNamed("/^(innerHTML|outerHTML|insertAdjacentHTML|srcdoc)$/"),
+    memberNamed(HTML_SINKS),
+    `:matches(Literal[value=${HTML_SINKS}]:not(JSXAttribute > .value, TSLiteralType > .literal), TemplateElement[value.cooked=${HTML_SINKS}])`,
+    `Property:matches([key.name=${HTML_SINKS}], [key.value=${HTML_SINKS}])`,
+    { global: "document", beforeADot: true },
     `${memberNamed("/^(write|writeln)$/")}[object.name="document"]`,
     `:matches(Literal[value=${CSS_LOADS}], TemplateElement[value.cooked=${CSS_LOADS}])`,
     `JSXAttribute[name.name=${WRITTEN_ATTRIBUTES}][value.type="JSXExpressionContainer"]`,
     `JSXAttribute[name.name=${REFUSED_ATTRIBUTES}]`,
     'JSXAttribute[name.namespace.name="xlink"]',
+    `JSXOpeningElement[name.name=${ANIMATIONS}]`,
     { spread: true },
     'JSXOpeningElement[name.name="Form"]',
     `Literal[value=${SERVER_PATH}]`,
@@ -1134,9 +1203,11 @@ const WAY_TO_SERVER = {
     (nodes) => `:matches(${nodes})[source.value=/^@nortfox\\x2Fclient\\x2Foperation-map$/]`,
   ),
   leaveFor: nameAnywhere('"leaveFor"'),
+  console: [{ global: "console", beforeADot: true }],
   link: [
     "Identifier[name=/^createElement(NS)?$/]",
     "Literal[value=/^createElement(NS)?$/]",
+    ...nameAnywhere('"cloneElement"'),
     `Identifier[name=${resourceHints}]`,
     `Literal[value=${resourceHints}]`,
     ":matches(ImportDeclaration, ExportNamedDeclaration, ExportAllDeclaration, ImportExpression)[source.value=/^react\\x2Fjsx(-dev)?-runtime$/]",
@@ -1144,13 +1215,14 @@ const WAY_TO_SERVER = {
     `Literal[value=${loadingTags}]${notATag}`,
     `TemplateLiteral[expressions.length=0]${notATag} > TemplateElement[value.cooked=${loadingTags}]`,
     `AssignmentExpression > MemberExpression.left:matches([property.name=${LOADING_MEMBERS}], [property.value=${LOADING_MEMBERS}])`,
-    `CallExpression[callee.object.name="Object"][callee.property.name="assign"] > ObjectExpression.arguments > Property:matches([key.name=${LOADING_MEMBERS}], [key.value=${LOADING_MEMBERS}])`,
+    `CallExpression[callee.object.name="Object"][callee.property.name=/^(assign|defineProperties)$/] > ObjectExpression.arguments > Property:matches([key.name=${LOADING_MEMBERS}], [key.value=${LOADING_MEMBERS}])`,
+    `CallExpression:matches([callee.object.name="Reflect"][callee.property.name=/^(set|defineProperty)$/], [callee.object.name="Object"][callee.property.name="defineProperty"]):matches([arguments.1.type!="Literal"], [arguments.1.value=${LOADING_MEMBERS}])`,
     `CallExpression[callee.property.name="setAttribute"]:matches([arguments.0.type!="Literal"], [arguments.0.value=${LOADING_ATTRIBUTE_NAMES}])`,
     `CallExpression[callee.property.name="setAttributeNS"]:matches([arguments.1.type!="Literal"], [arguments.1.value=${LOADING_ATTRIBUTE_NAMES}])`,
     memberNamed("/^(setAttributeNode|setAttributeNodeNS|setNamedItem|setNamedItemNS|cssText|insertRule|adoptedStyleSheets|replaceSync|setProperty)$/"),
     'AssignmentExpression > MemberExpression.left:matches([property.name="style"], [object.property.name="style"])',
   ],
-  logoSrc: ['JSXAttribute[name.name="src"][value.type="JSXExpressionContainer"]'],
+  logoSrc: ['JSXAttribute[name.name=/^src$/i][value.type="JSXExpressionContainer"]'],
 };
 
 /** What each group says when it refuses. */
@@ -1161,6 +1233,7 @@ const WAY_MESSAGES = {
   client: "Only apps/web/src/api/client.ts makes the client: take it from ClientContext (plan 2.12).",
   operationMap: "Only apps/web/src/api/navigate.ts and apps/web/src/frame/menu.ts read the client's operation map (plan 2.12, D27).",
   leaveFor: "Only the consent page, apps/web/src/oauth/, sends the browser back to an MCP client (plan 2.12).",
+  console: "The web app and packages/ui write nothing to the console, so no token from an address reaches it (plan 2.12): not under another name either.",
   link: "Only packages/ui/src/theme/apply.ts makes an element that loads a file, with an address from a ?url import (plan 2.12). Render elements with JSX.",
   logoSrc: "Only packages/ui/src/brands/logo.tsx gives an element a src that is not written as it stands: a brand logo's fixed address (plan 2.12, D51).",
 };

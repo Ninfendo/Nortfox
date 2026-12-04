@@ -10,7 +10,8 @@
 // server's text; the server failed shows what did not happen. The page
 // offers the password, a button for each OIDC provider, which goes through
 // goToServer, and BankID only with a provider. The texts come from the
-// catalogue; the server's are the catalogue's problem texts.
+// catalogue. The server's details are made up, so a test tells the server's
+// text from one that the page would pick by the problem's code.
 
 import type { LoginMethods, Operations } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
@@ -58,13 +59,13 @@ afterEach(() => {
 
 describe("the password", () => {
   it("shows sign-in-failed on the form with its detail, and focus moves to it (I3)", async () => {
-    const loginWithPassword = vi.fn(() => Promise.reject(refusal(422, "sign-in-failed", t("problem.sign-in-failed"))));
+    const loginWithPassword = vi.fn(() => Promise.reject(refusal(422, "sign-in-failed", "Made-up detail of sign-in-failed.")));
     await renderApp(loginClient({ loginWithPassword }).client, "/login");
     await fillPassword();
     await submit().click();
-    const message = page.getByRole("alert").getByText(t("problem.sign-in-failed"));
+    const message = page.getByRole("alert").getByText("Made-up detail of sign-in-failed.");
     await expect.element(message).toBeVisible();
-    await expect.poll(() => document.activeElement?.textContent).toContain(t("problem.sign-in-failed"));
+    await expect.poll(() => document.activeElement?.textContent).toContain("Made-up detail of sign-in-failed.");
     expect(loginWithPassword).toHaveBeenCalledWith({ identifier: "elin@example.com", password: "made-up password of the test" }, expect.objectContaining({ signal: expect.any(AbortSignal) as AbortSignal }));
   });
 
@@ -99,7 +100,7 @@ describe("the password", () => {
   });
 
   it("shows a field problem on its field, and one that names no field of the form on the form", async () => {
-    const detail = t("problem.invalid-request");
+    const detail = "Made-up detail of invalid-request.";
     const loginWithPassword = vi
       .fn()
       .mockRejectedValueOnce(refusal(400, "invalid-request", detail, { errors: [{ code: "too-long", detail: t("login.identifier-missing"), pointer: "/identifier" }] }))
@@ -126,12 +127,19 @@ describe("the password", () => {
     await expect.element(password()).toHaveAttribute("type", "password");
   });
 
-  it("has one primary, Logga in, in each step", async () => {
+  it("has one primary, Logga in, in each step, and when the server failed", async () => {
     const primaries = () => [...document.querySelectorAll(".cn-button-variant-default")].map((button) => button.textContent);
-    await renderApp(loginClient({ loginWithPassword: () => Promise.resolve({ outcome: "totp-required", challenge: CHALLENGE }) }).client, "/login");
+    const loginWithPassword = vi
+      .fn()
+      .mockRejectedValueOnce(refusal(500, "internal-error", "Made-up detail of internal-error.", { errorId: ERROR_ID }))
+      .mockResolvedValue({ outcome: "totp-required", challenge: CHALLENGE });
+    await renderApp(loginClient({ loginWithPassword }).client, "/login");
     await expect.element(submit()).toBeVisible();
     expect(primaries()).toEqual([t("login.submit")]);
     await fillPassword();
+    await submit().click();
+    await expect.element(page.getByRole("alert").getByText(t("outside.server-failed"))).toBeVisible();
+    expect(primaries()).toEqual([t("login.submit")]);
     await submit().click();
     await expect.element(page.getByLabelText(t("login.code"))).toBeVisible();
     expect(primaries()).toEqual([t("login.submit")]);
@@ -164,14 +172,14 @@ describe("the code", () => {
   it("shows a wrong code's refusal on the form, a field problem of the code on its field, and goes back to the password", async () => {
     const verifyTotp = vi
       .fn()
-      .mockRejectedValueOnce(refusal(422, "sign-in-failed", t("problem.sign-in-failed")))
-      .mockRejectedValueOnce(refusal(400, "invalid-request", t("problem.invalid-request"), { errors: [{ code: "pattern", detail: t("login.code-intro"), pointer: "/code" }] }));
+      .mockRejectedValueOnce(refusal(422, "sign-in-failed", "Made-up detail of sign-in-failed for a code."))
+      .mockRejectedValueOnce(refusal(400, "invalid-request", "Made-up detail of invalid-request.", { errors: [{ code: "pattern", detail: t("login.code-intro"), pointer: "/code" }] }));
     await renderApp(loginClient({ loginWithPassword: () => Promise.resolve({ outcome: "totp-required", challenge: CHALLENGE }), verifyTotp }).client, "/login");
     await fillPassword();
     await submit().click();
     await page.getByLabelText(t("login.code")).fill("000000");
     await submit().click();
-    await expect.element(page.getByRole("alert").getByText(t("problem.sign-in-failed"))).toBeVisible();
+    await expect.element(page.getByRole("alert").getByText("Made-up detail of sign-in-failed for a code.")).toBeVisible();
     await page.getByLabelText(t("login.code")).fill("12");
     await submit().click();
     await expect.element(page.getByLabelText(t("login.code"))).toHaveAttribute("aria-invalid", "true");
@@ -185,9 +193,9 @@ describe("the code", () => {
 describe("the refusals", () => {
   it("show 429 and 503 with the server's text, in the warning look", async () => {
     for (const [status, code, detail] of [
-      [429, "too-many-attempts", t("problem.too-many-attempts")],
-      [429, "too-many-requests", t("problem.too-many-requests")],
-      [503, "server-busy", t("problem.server-busy")],
+      [429, "too-many-attempts", "Made-up detail of too-many-attempts."],
+      [429, "too-many-requests", "Made-up detail of too-many-requests."],
+      [503, "server-busy", "Made-up detail of server-busy."],
     ] as const) {
       const app = await renderApp(loginClient({ loginWithPassword: () => Promise.reject(refusal(status, code, detail)) }).client, "/login");
       await fillPassword();
@@ -200,10 +208,10 @@ describe("the refusals", () => {
   });
 
   it("show a 403 with the server's text", async () => {
-    await renderApp(loginClient({ loginWithPassword: () => Promise.reject(refusal(403, "origin-not-allowed", t("problem.origin-not-allowed"))) }).client, "/login");
+    await renderApp(loginClient({ loginWithPassword: () => Promise.reject(refusal(403, "origin-not-allowed", "Made-up detail of origin-not-allowed.")) }).client, "/login");
     await fillPassword();
     await submit().click();
-    await expect.element(page.getByRole("alert").getByText(t("problem.origin-not-allowed"))).toBeVisible();
+    await expect.element(page.getByRole("alert").getByText("Made-up detail of origin-not-allowed.")).toBeVisible();
   });
 
   it("show what did not happen when the server failed, with Försök igen, which sends again, and Kopiera fel-ID", async () => {
@@ -239,7 +247,7 @@ describe("the refusals", () => {
   });
 
   it("give each failure its look, or none: the server failed and a timeout say what did not happen", () => {
-    const problem = { type: "about:blank", title: "Made up", status: 422, detail: t("problem.sign-in-failed"), code: "sign-in-failed" };
+    const problem = { type: "about:blank", title: "Made up", status: 422, detail: "Made-up detail of sign-in-failed.", code: "sign-in-failed" };
     expect(messageOf({ kind: "refused", status: 422, problem })).toEqual({ look: "refusal", text: problem.detail });
     expect(messageOf({ kind: "refused", status: 429, problem })).toEqual({ look: "warning", text: problem.detail });
     expect(messageOf({ kind: "not-allowed", problem })).toEqual({ look: "refusal", text: problem.detail });

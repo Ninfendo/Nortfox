@@ -15,10 +15,13 @@
 // script, no event attribute, no DOCTYPE or entity, no processing
 // instruction but the XML declaration, and no reference outside the file:
 // an attribute that holds an address (href, src, data and the like, with or
-// without a prefix) and a url() may point only to an #id in the file, no CSS
-// function may load a file, and there is no @import. It holds only the
-// elements of a still picture (STILL_ELEMENTS): no animation, which can
-// write an address into an attribute, and no link, image, frame or refresh.
+// without a prefix, in any alphabet) and a url() may point only to an #id in
+// the file, no CSS function may load a file, and there is no @import. It
+// holds only the elements of a still picture (STILL_ELEMENTS): no
+// animation, which can write an address into an attribute, and no link,
+// image, frame or refresh. The list reads comments and CDATA sections in the
+// order of the text, so neither hides an element by holding the other's
+// start or end.
 // The check reads the text, with no XML parser, so it also refuses the
 // spellings that an SVG or CSS reader decodes into one of those: an element
 // name with a prefix, such as <s:script>; a backslash anywhere, which CSS
@@ -44,11 +47,14 @@ export const LOGO_MAX_BYTES = 64 * 1024;
 /** A name of the XML grammar, without a prefix. */
 const NAME = String.raw`[A-Za-z_][\w.-]*`;
 
+/** An attribute's prefix, if it has one: any characters of a name, in any alphabet, before a colon, as XML takes them. */
+const PREFIX = String.raw`(?:[^\s=<>"'/]*:)?`;
+
 /** The attributes that hold an address. Each may point only to an #id in the file. */
 const ADDRESS_ATTRIBUTES = ["href", "src", "data", "srcset", "action", "formaction", "poster", "background", "ping", "cite", "code", "codebase", "archive", "longdesc", "usemap", "manifest", "base"];
 
 /** An attribute that holds an address, with or without a prefix, and its value in either quote. */
-const ADDRESS_ATTRIBUTE = new RegExp(String.raw`(?<![\w.:-])(?:${NAME}:)?(?:${ADDRESS_ATTRIBUTES.join("|")})\s*=\s*(?:"([^"]*)"|'([^']*)')`, "gi");
+const ADDRESS_ATTRIBUTE = new RegExp(String.raw`(?<![\w.:-])${PREFIX}(?:${ADDRESS_ATTRIBUTES.join("|")})\s*=\s*(?:"([^"]*)"|'([^']*)')`, "gi");
 
 /** A url() and its argument, quoted or not. */
 const URL_FUNCTION = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))/gi;
@@ -92,9 +98,16 @@ const STILL_ELEMENTS = new Set([
   ...["foreignObject", "div", "span"],
 ]);
 
-/** The first element of the text, outside its comments, that is not on STILL_ELEMENTS. */
+/**
+ * A comment, a CDATA section or the name of an element. One pass reads
+ * them in the order of the text, as XML does, so a comment's start or end in
+ * a CDATA section, which is text, opens or closes no comment.
+ */
+const MARKUP = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<([^\s/>!?]+)/g;
+
+/** The first element of the text, outside its comments and CDATA sections, that is not on STILL_ELEMENTS. */
 const elementNotStill = (text: string): string | undefined =>
-  [...text.replace(/<!--[\s\S]*?-->/g, "").matchAll(/<([^\s/>!?]+)/g)].map((match) => String(match[1])).find((name) => !STILL_ELEMENTS.has(name));
+  [...text.matchAll(MARKUP)].flatMap(([, name]) => (name === undefined ? [] : [name])).find((name) => !STILL_ELEMENTS.has(name));
 
 /** The text before the root that the file may have: the XML declaration, white space and comments. TextDecoder has dropped a byte order mark. */
 const PROLOGUE = /^(?:<\?xml\s[^?]*\?>)?(?:\s|<!--[\s\S]*?-->)*/;
@@ -106,7 +119,7 @@ const RULES: readonly { readonly breaks: (text: string) => boolean; readonly rea
   { breaks: (text) => !/^<svg[\s/>]/.test(text.replace(PROLOGUE, "")), reason: "it is no SVG document: its root is not <svg>" },
   { breaks: (text) => /<script\b/i.test(text), reason: "it holds a script" },
   { breaks: (text) => new RegExp(String.raw`</?${NAME}:`).test(text), reason: "it holds an element with a prefixed name" },
-  { breaks: (text) => new RegExp(String.raw`(?<![\w.:-])(?:${NAME}:)?on[a-z][\w.-]*\s*=`, "i").test(text), reason: "it holds an event attribute" },
+  { breaks: (text) => new RegExp(String.raw`(?<![\w.:-])${PREFIX}on[a-z][\w.-]*\s*=`, "i").test(text), reason: "it holds an event attribute" },
   { breaks: (text) => text.includes("\\"), reason: "it holds a backslash, which CSS reads as an escape" },
   { breaks: (text) => withoutDataAttributes(text).includes("&#"), reason: "it holds a character reference outside a data-* attribute" },
   {

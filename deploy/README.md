@@ -7,7 +7,7 @@ One Docker Compose file runs an install ([decision 7](../docs/decisions/0007-sel
 | `postgres` | PostgreSQL 18 with pgBackRest, built from `postgres/Dockerfile`. It archives every WAL segment to two backup repositories: a local one and an off-site one. |
 | `migrate` | Built from `server/Dockerfile`. It applies `db/migrations` as the owner role, `nortfox_owner`, once PostgreSQL is healthy, and then stops. It never restarts. |
 | `server` | Built from `server/Dockerfile`. The API under `/v1`, the OAuth endpoints under `/v1/oauth` and MCP at `/mcp`, as the app role, `nortfox_app`, once the migrate step has finished. It publishes no port: only Caddy reaches it, on the stack's own network. |
-| `caddy` | The official Caddy image, pinned by its digest. HTTPS for the install's host name, with a certificate it gets itself. It passes the server's paths to the server, serves the web app's files for every other path, and sets the browser headers on every answer over HTTPS (Caddy, below). It is the only service that publishes a port. |
+| `caddy` | Built from `caddy/Dockerfile`: the official Caddy image, pinned by its digest, with the web app's build. HTTPS for the install's host name, with a certificate it gets itself. It passes the server's paths to the server, serves the web app's files for every other path, and sets the browser headers on every answer over HTTPS (Caddy, below). It is the only service that publishes a port. |
 
 You need Docker with Compose v2, and this repository. Run every command below from the `deploy` folder. Compose then reads `compose.yaml`, your `.env` and, if you add one, your `compose.override.yaml`.
 
@@ -324,7 +324,7 @@ The login page shows a Google, Microsoft, Apple or BankID button under its brand
 | File | Where the brand offers it | What the button wants |
 | --- | --- | --- |
 | `google.svg` | Google's sign-in branding guidelines and their downloads | The standard full-colour G alone. Google's files hold it only inside whole buttons, so cut it out, which Google allows, unchanged. |
-| `microsoft.svg` | Microsoft's branding guidelines for Sign in with Microsoft | The symbol of four squares, unaltered, 21 by 21 with 19 px squares. Microsoft gives it for use in your app. |
+| `microsoft.svg` | Microsoft's branding guidelines for Sign in with Microsoft | The symbol of four squares, unaltered: a file of 21 by 21, whose four squares are 19 px across together. Microsoft gives it for use in your app. |
 | `apple.svg` | Apple Design Resources, for Sign in with Apple | The logo artwork for custom buttons, black and uncropped. Apple licenses it only to members of its developer program. |
 | `bankid.svg` | BankID's brand pages | The original blue logo with its clear zone. BankID lets only parties with a BankID agreement show it. |
 
@@ -446,9 +446,9 @@ Right after, a client at another address, inside Caddy's container, still gets t
 
 ## Moving a pin
 
-**Caddy** is pinned by its digest in `compose.yaml`, with its exact version in the tag. `scripts/guards/images.ts` fails without the digest, and `scripts/guards/deploy.ts` without an exact version. To move it, read the release notes, take the new digest of `caddy:<version>-alpine`, and run `pnpm compose:test`.
+**Caddy** is pinned by its digest in the last stage of `caddy/Dockerfile`, with its exact version in the tag. `scripts/guards/images.ts` fails without the digest, and `scripts/guards/deploy.ts` without an exact version. To move it, read the release notes, take the new digest of `caddy:<version>-alpine`, and run `pnpm compose:test`.
 
-**Node** in `server/Dockerfile` is pinned by its digest, with its exact version in the tag. `scripts/guards/deploy.ts` fails when the engines range in `package.json` does not allow that version, or when the two stages use two images.
+**Node** in `server/Dockerfile` is pinned by its digest, with its exact version in the tag. `caddy/Dockerfile` builds the web app in a first stage on the same image. `scripts/guards/deploy.ts` fails when the engines range in `package.json` does not allow that version, when the server's two stages use two images, or when Caddy's first stage uses another. So move Node in both files together, and run `pnpm compose:test`.
 
 **pgBackRest** comes from the PostgreSQL apt source at the version in `postgres/Dockerfile`. That source keeps a few versions, so an old pin can disappear from it, and the build then fails. To move the pin, list the versions:
 
@@ -461,4 +461,4 @@ Read the release notes of the new version, set it in `postgres/Dockerfile`, and 
 
 **PostgreSQL** is pinned by its digest in three places: `postgres/Dockerfile`, `test-database/compose.yaml` and the `build` job in `.github/workflows/ci.yml`. `scripts/guards/images.ts` fails when they differ. A new major version also changes `pg1-path` and the data folder.
 
-**pnpm** in `server/Dockerfile` is the version that `package.json` names. `scripts/guards/deploy.ts` fails when they differ.
+**pnpm** in `server/Dockerfile` and in `caddy/Dockerfile` is the version that `package.json` names. `scripts/guards/deploy.ts` fails when either differs. So move it in the three files together.

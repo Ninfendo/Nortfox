@@ -39,6 +39,18 @@ describe("SignInButton", () => {
     }
   });
 
+  it("draws each logo at its size of login.md, section 2: Microsoft's 21 px file, so its squares are 19 px", async () => {
+    const sizes = { bankid: { height: 20 }, google: { width: 20, height: 20 }, microsoft: { width: 21, height: 21 }, apple: { height: 38 } } as const;
+    for (const brand of BRANDS) {
+      const shown = await render(<SignInButton brand={brand} logo label={t("login.with-google")} />);
+      // Without an image the container's size is read, which fails the check.
+      const style = getComputedStyle(shown.container.querySelector("img") ?? shown.container);
+      const box = { width: Number.parseFloat(style.width), height: Number.parseFloat(style.height) };
+      expect(box, brand).toMatchObject(sizes[brand]);
+      await shown.unmount();
+    }
+  });
+
   it("is NortFox's own button with a key and no image, without the brand's file, and for a provider of the install's own", async () => {
     for (const props of [{ brand: "microsoft" as const }, { brand: "bankid" as const, logo: false }, {}]) {
       const shown = await render(<SignInButton {...props} label={t("login.with-microsoft")} />);

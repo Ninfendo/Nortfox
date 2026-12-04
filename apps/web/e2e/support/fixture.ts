@@ -2,10 +2,10 @@
 
 // The fixture of every spec (issue #13, G1; plan 2.18). It fails the test on:
 //
-// - a request to a path of the server, /v1, /mcp, /openapi.json or
-//   /.well-known, that is not a fetch, which the generated client makes,
-//   but a document navigation to an operation that answers 303, such as an
-//   OIDC sign-in's start (plan 2.12);
+// - a request to a path of the server, /v1, /mcp, /openapi.json,
+//   /.well-known or the compatible API's /3, that is not a fetch, which the
+//   generated client makes, but a document navigation to an operation that
+//   answers 303, such as an OIDC sign-in's start (plan 2.12);
 // - a request to another origin, but a way out that the spec declares, such
 //   as the consent page's return to an MCP client;
 // - a WebSocket, to the site's own origin too, since the app opens none, but
@@ -32,8 +32,8 @@ declare global {
   }
 }
 
-/** A path of the server, as Caddy passes it on (deploy/caddy/Caddyfile). */
-const SERVER_PATH = /^\/(v1|mcp|openapi\.json|\.well-known)(\/|$)/;
+/** A path of the server, as Caddy passes it on (deploy/caddy/Caddyfile). scripts/guards/deploy.test.ts holds it to the deploy guard's SERVER_PATHS. */
+const SERVER_PATH = /^\/(v1|mcp|openapi\.json|\.well-known|3)(\/|$)/;
 
 /** The paths of the operations that answer 303, which the browser goes to itself. */
 const REDIRECTS = Object.values(OPERATION_MAP)

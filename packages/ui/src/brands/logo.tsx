@@ -21,11 +21,11 @@ const LOGO_ADDRESSES: Readonly<Record<Brand, string>> = {
   apple: "/brand-logos/apple.svg",
 };
 
-/** Each logo's size on its button (docs/design/screens/login.md, section 2). */
+/** Each logo's size on its button (docs/design/screens/login.md, section 2). Microsoft's file is 21 by 21 with its four squares 19 px across, so it is drawn at 21 px. */
 const LOGO_SIZES: Readonly<Record<Brand, string>> = {
   bankid: "h-5 w-auto",
   google: "size-5",
-  microsoft: "size-[19px]",
+  microsoft: "size-[21px]",
   apple: "h-[38px] w-auto",
 };
 

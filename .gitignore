@@ -12,5 +12,7 @@ coverage/
 test-results/
 playwright-report/
 
-# The secrets of an install (deploy/README.md).
+# The secrets of an install, and its brand logo files, which never enter the
+# repository (deploy/README.md: The secrets, and Brand logos).
 deploy/secrets/
+deploy/brand-logos/

@@ -4,6 +4,7 @@
 // migrate step, the server and Caddy in front of it, and a copy with any of
 // them changed fails.
 
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -26,6 +27,7 @@ import {
   backupTestProblems,
   CSP,
   LOGO_CSP,
+  LOGO_FILES,
   caddyImageProblems,
   caddyfileProblems,
   composeProblems,
@@ -731,6 +733,49 @@ describe("deploy/README.md's Caddy section", () => {
 
   it("lists exactly the five headers with their values, in the guard's order", () => {
     expect(table(["Header", "Value", "Why"]).map((cells) => [...names(cells[0]), ...names(cells[1])])).toEqual(BROWSER_HEADERS.map(([name, value]) => [name, value]));
+  });
+
+  it("lists exactly the logo files that Caddy serves and the server checks", () => {
+    const files = table(["File", "Where the brand offers it", "What the button wants"]).flatMap((cells) => names(cells[0]));
+    expect(files.toSorted()).toEqual(LOGO_FILES.toSorted());
+  });
+});
+
+// The browser suite's fixture fails a test on a request to the server's
+// paths that is not the client's fetch (issue #13, G1). Its pattern must know
+// every path that Caddy passes to the server, so a path that a slice adds to
+// the Caddyfile reaches the fixture in the same change.
+describe("the browser suite's fixture", () => {
+  const FIXTURE = "apps/web/e2e/support/fixture.ts";
+
+  /** The fixture's pattern of the server's paths, as its source writes it. */
+  function serverPath(): RegExp {
+    const found = /^const SERVER_PATH = \/(.+)\/([a-z]*);$/m.exec(file(FIXTURE));
+    expect(found, `${FIXTURE} has no line "const SERVER_PATH = /.../;".`).not.toBeNull();
+    return new RegExp(String(found?.[1]), found?.[2]);
+  }
+
+  it("knows each path that Caddy passes to the server", () => {
+    const pattern = serverPath();
+    for (const path of SERVER_PATHS) {
+      expect(pattern.test(path.replace(/\*$/, "x")), path).toBe(true);
+    }
+  });
+
+  it("knows no path of the web app as the server's", () => {
+    const pattern = serverPath();
+    for (const path of ["/", "/login", "/companies", "/30", "/v10", "/brand-logos/google.svg", "/assets/index.js"]) {
+      expect(pattern.test(path), path).toBe(false);
+    }
+  });
+});
+
+// deploy/README.md has an install put its brand logo files in deploy/brand-logos,
+// inside the checkout, beside the secrets. No brand logo enters the
+// repository (D51, logo policy A), so git ignores both folders.
+describe("the install's own files", () => {
+  it.each(["deploy/secrets/app-db-password", "deploy/brand-logos/google.svg"])("are ignored by git: %s", (path) => {
+    expect(() => execFileSync("git", ["check-ignore", "--quiet", "--no-index", path], { cwd: ROOT })).not.toThrow();
   });
 });
 
