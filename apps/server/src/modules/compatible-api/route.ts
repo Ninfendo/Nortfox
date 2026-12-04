@@ -12,7 +12,8 @@
 
 import type { Operation } from "@nortfox/contract";
 import type { OperationCall, OutputOf } from "../../api/operation.ts";
-import type { CatalogueEntry } from "./errors/catalogue.ts";
+import type { BodyRules, BodyValues } from "./body/fields.ts";
+import type { CatalogueEntry, CodedEntry } from "./errors/catalogue.ts";
 import type { QueryRules } from "./query/names.ts";
 import type { MetaInformation, PagingVariant } from "./query/paging.ts";
 import type { QueryValues } from "./query/read.ts";
@@ -27,6 +28,14 @@ export interface RouteRequest {
   readonly query: QueryValues;
   /** The company's fiscal year that financialyeardate or financialyear names; undefined when the query names none, and the operation decides. */
   readonly year: FiscalYearFound | undefined;
+  /** The body's fields, each set or cleared, for a route that reads a body: a field left out, or one that changes nothing, is absent. */
+  readonly body: BodyValues | undefined;
+}
+
+/** The answer of a field problem of the operation: the row, such as 2000996, and the established field it names. */
+export interface FieldAnswer {
+  readonly entry: CodedEntry;
+  readonly field: string;
 }
 
 /** What a route's output mapper gets besides the output: a list's MetaInformation, and the install's origin, for an item's @url. */
@@ -49,6 +58,10 @@ export interface CompatibleRoute<Op extends Operation = Operation> {
   readonly refusals?: Readonly<Record<string, CatalogueEntry>>;
   /** The shared names whose values the route checks, and what it does with any other name (plan 2.9). */
   readonly query: QueryRules;
+  /** The body that the route reads: its wrapper, its fields in the read answer's order, and whether it creates or changes (plan 2.10). */
+  readonly body?: BodyRules;
+  /** The answer of a field problem that the operation finds, by the operation's pointer, such as /amount. */
+  readonly fieldProblems?: Readonly<Record<string, FieldAnswer>>;
   /** A route to a list pages it by an offset, and answers a page past the last with page 1 again, or refuses it with 2001889 (plan 2.6). */
   readonly paging?: PagingVariant;
   /** The operation's input, from the request. */

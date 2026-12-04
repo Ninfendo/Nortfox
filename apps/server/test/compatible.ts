@@ -11,6 +11,10 @@
 //   the fake database of shapes.ts: thing 1 is Kontorsmaterial at 125.00,
 //   thing 666 makes the handler throw, and any other number names nothing.
 // - The write books a voucher of 125.00 on a real database.
+// - The write and the change of a thing keep the things in the app's
+//   memory, so the app runs them on the fake database, and record the
+//   input they got: the body's amounts, rates, texts and dates as the
+//   compatible reader read them.
 // - The list of a company's accounts reads a real database, by the offset
 //   of its page, on two routes: one answers a page past the last with page
 //   1 again, the other refuses it.
@@ -20,7 +24,8 @@ import { message } from "@nortfox/i18n";
 import { z } from "zod";
 import { handleData, handleList, ok, refused, type Handler } from "../src/api/operation.ts";
 import type { AppOptions, ServerApp } from "../src/app.ts";
-import type { CodedEntry } from "../src/modules/compatible-api/errors/catalogue.ts";
+import type { BodyRules, BodyValues } from "../src/modules/compatible-api/body/fields.ts";
+import { CATALOGUE, type CodedEntry } from "../src/modules/compatible-api/errors/catalogue.ts";
 import { compatibleRoute, type CompatibleRoute } from "../src/modules/compatible-api/route.ts";
 import { COMPATIBLE_ROUTES } from "../src/modules/compatible-api/routes.ts";
 import { itemUrl } from "../src/modules/compatible-api/query/year.ts";
@@ -209,27 +214,204 @@ export const TEST_LIST_ROUTE: CompatibleRoute = compatibleRoute({
 /** The same list on a route that refuses a page past the last with 2001889. */
 export const TEST_LIST_REFUSING_ROUTE: CompatibleRoute = { ...TEST_LIST_ROUTE, path: "/3/testpagedaccounts", paging: "refuse" };
 
-/** The registry of the compatible tests' app: the test registry and the test-only operations. */
-export const COMPATIBLE_TEST_REGISTRY: readonly Operation[] = [...TEST_REGISTRY, testReadNumbered, testListYearAccounts];
+/** An exact decimal as the test-only things' operations take and give it: the JSON number grammar with no exponent. */
+const Decimal = z.string().regex(/^-?(0|[1-9][0-9]*)(\.[0-9]+)?$/);
 
-/** The handlers of the compatible tests' app: the test handlers and the test-only ones. */
-export function compatibleTestHandlers(log: NumberedLog = { asked: [] }): Handler[] {
-  return [...testHandlers(), testReadNumberedHandler(log), testListYearAccountsHandler];
+/** An amount of a test-only thing: at most four places after the point. */
+const Amount = z.string().regex(/^-?(0|[1-9][0-9]*)(\.[0-9]{1,4})?$/);
+
+/** What the test-only write and change of a thing take: each field optional; null clears it. */
+export const TestThingFields = z.strictObject({
+  name: z.string().min(1).max(100).nullable().optional().meta({ description: "The thing's name." }),
+  amount: Amount.nullable().optional().meta({ description: "The thing's amount, with at most four places." }),
+  rate: Decimal.nullable().optional().meta({ description: "The thing's rate, with any places." }),
+  date: z.iso.date().nullable().optional().meta({ description: "The thing's date." }),
+});
+
+/** A thing as the test-only write and change give it. */
+export const TestThing = z.strictObject({
+  number: z.int().meta({ description: "The thing's number." }),
+  name: z.string().nullable().meta({ description: "The thing's name." }),
+  amount: Amount.nullable().meta({ description: "The thing's amount." }),
+  rate: Decimal.nullable().meta({ description: "The thing's rate." }),
+  date: z.iso.date().nullable().meta({ description: "The thing's date." }),
+});
+
+type Thing = z.infer<typeof TestThing>;
+
+/** A write that makes a thing, only for the tests. */
+export const testCreateThing = defineOperation({
+  id: "testCreateThing",
+  method: "post",
+  path: "/v1/test-things",
+  tags: ["test"],
+  summary: "Make a thing",
+  description: "Makes a thing. Only the tests serve it.",
+  body: TestThingFields,
+  output: TestThing,
+  status: 201,
+  permission: "test:write",
+  scope: "bookkeeping",
+  tool: "Makes a thing. Only the tests serve it.",
+  writes: true,
+});
+
+/** A write that changes a thing by its number, only for the tests: a field left out stays, and null clears it. */
+export const testChangeThing = defineOperation({
+  id: "testChangeThing",
+  method: "put",
+  path: "/v1/test-things/{number}",
+  tags: ["test"],
+  summary: "Change a thing",
+  description: "Changes a thing by its number. Only the tests serve it.",
+  params: z.strictObject({ number: z.string().regex(/^-?[0-9]+$/).meta({ description: "The thing's number." }) }),
+  body: TestThingFields,
+  output: TestThing,
+  permission: "test:write",
+  scope: "bookkeeping",
+  tool: "Changes a thing by its number. Only the tests serve it.",
+  writes: true,
+});
+
+/** The things that the test-only writes made, in the app's memory, and the inputs they got, in order. */
+export interface ThingStore {
+  readonly things: Map<number, Thing>;
+  readonly inputs: z.infer<typeof TestThingFields>[];
+}
+
+export function thingStore(): ThingStore {
+  return { things: new Map(), inputs: [] };
+}
+
+/** The handlers of the test-only write and change, which keep the things in `store`, on the fake database. */
+export function thingHandlers(store: ThingStore): Handler[] {
+  const create = handleData(testCreateThing, (_call, { body }) => {
+    store.inputs.push(body);
+    const thing: Thing = { number: store.things.size + 1, name: body.name ?? null, amount: body.amount ?? null, rate: body.rate ?? null, date: body.date ?? null };
+    store.things.set(thing.number, thing);
+    return Promise.resolve(ok(thing));
+  });
+  const change = handleData(testChangeThing, (_call, { params, body }) => {
+    store.inputs.push(body);
+    const thing = store.things.get(Number(params.number));
+    if (thing === undefined) {
+      return Promise.resolve(refused({ code: "test-thing-not-found", detail: message("problem.invalid-request") }));
+    }
+    const changed: Thing = {
+      ...thing,
+      ...(body.name === undefined ? {} : { name: body.name }),
+      ...(body.amount === undefined ? {} : { amount: body.amount }),
+      ...(body.rate === undefined ? {} : { rate: body.rate }),
+      ...(body.date === undefined ? {} : { date: body.date }),
+    };
+    store.things.set(thing.number, changed);
+    return Promise.resolve(ok(changed));
+  });
+  return [create, change];
+}
+
+/** The fields of a thing's body, in the order of its read answer: two read-only, a text, two numbers that take strings too, and a date. */
+const THING_FIELDS: BodyRules["fields"] = {
+  "@url": { kind: "text", readOnly: true },
+  Number: { kind: "number", readOnly: true },
+  Name: { kind: "text" },
+  Amount: { kind: "number", string: true },
+  AmountText: { kind: "text", readOnly: true },
+  Rate: { kind: "number", string: true },
+  Date: { kind: "date" },
+};
+
+/** The operation's input from a thing's body: a cleared field is null, and one left out is absent. */
+function thingInput(body: BodyValues | undefined): z.infer<typeof TestThingFields> {
+  const input: Record<string, unknown> = {};
+  for (const [field, key] of [
+    ["Name", "name"],
+    ["Amount", "amount"],
+    ["Rate", "rate"],
+    ["Date", "date"],
+  ] as const) {
+    const value = body?.get(field);
+    if (value !== undefined) {
+      input[key] = value.kind === "clear" ? null : value.kind === "number" ? value.value.toJSONText() : value.value;
+    }
+  }
+  return input;
+}
+
+/** A thing in the established shape: its amount as a number and as a string. */
+function thingAnswer(thing: Thing, origin: string): unknown {
+  const amount = thing.amount === null ? undefined : ExactDecimal.parse(thing.amount);
+  const rate = thing.rate === null ? undefined : ExactDecimal.parse(thing.rate);
+  return {
+    TestThing: {
+      "@url": `${origin}/3/testthings/${String(thing.number)}`,
+      Number: thing.number,
+      Name: thing.name ?? "",
+      Amount: amount ?? null,
+      AmountText: thing.amount ?? "",
+      Rate: rate ?? null,
+      Date: thing.date,
+    },
+  };
+}
+
+/** A field problem of the things' operations: an amount with more places than they keep. */
+const THING_FIELD_PROBLEMS = { "/amount": { entry: CATALOGUE.notAFloat, field: "Amount" } };
+
+/** POST /3/testthings: makes a thing from its body. */
+export const TEST_CREATE_ROUTE: CompatibleRoute = compatibleRoute({
+  method: "POST",
+  path: "/3/testthings",
+  operation: testCreateThing,
+  query: { names: [], others: "refuse" },
+  body: { wrapper: "TestThing", fields: THING_FIELDS, mode: "create" },
+  fieldProblems: THING_FIELD_PROBLEMS,
+  input: ({ body }) => ({ query: {}, body: thingInput(body) }),
+  output: (thing, { origin }) => thingAnswer(thing, origin),
+});
+
+/** PUT /3/testthings/{number}: changes a thing by its body. */
+export const TEST_CHANGE_ROUTE: CompatibleRoute = compatibleRoute({
+  method: "PUT",
+  path: "/3/testthings/{number}",
+  operation: testChangeThing,
+  unknownId: NOT_FOUND_ROW,
+  refusals: { "test-thing-not-found": NOT_FOUND_ROW },
+  query: { names: [], others: "refuse" },
+  body: { wrapper: "TestThing", fields: THING_FIELDS, mode: "change" },
+  fieldProblems: THING_FIELD_PROBLEMS,
+  input: ({ ids, body }) => ({ params: { number: String(ids["number"]) }, query: {}, body: thingInput(body) }),
+  output: (thing, { origin }) => thingAnswer(thing, origin),
+});
+
+/** The registry of the compatible tests' app: the test registry and the test-only operations. */
+export const COMPATIBLE_TEST_REGISTRY: readonly Operation[] = [...TEST_REGISTRY, testReadNumbered, testListYearAccounts, testCreateThing, testChangeThing];
+
+/** The handlers of the compatible tests' app: the test handlers and the test-only ones, with the things in `store`. */
+export function compatibleTestHandlers(log: NumberedLog = { asked: [] }, store: ThingStore = thingStore()): Handler[] {
+  return [...testHandlers(), testReadNumberedHandler(log), testListYearAccountsHandler, ...thingHandlers(store)];
 }
 
 /** The routes of the compatible tests' app: the shipped ones and the test-only ones. */
-export const COMPATIBLE_TEST_ROUTES: readonly CompatibleRoute[] = [...COMPATIBLE_ROUTES, TEST_NUMBERED_ROUTE, TEST_LIST_ROUTE, TEST_LIST_REFUSING_ROUTE];
+export const COMPATIBLE_TEST_ROUTES: readonly CompatibleRoute[] = [
+  ...COMPATIBLE_ROUTES,
+  TEST_NUMBERED_ROUTE,
+  TEST_LIST_ROUTE,
+  TEST_LIST_REFUSING_ROUTE,
+  TEST_CREATE_ROUTE,
+  TEST_CHANGE_ROUTE,
+];
 
 /**
- * The test app with the shipped routes and the test-only one, on the fake
+ * The test app with the shipped routes and the test-only ones, on the fake
  * database unless the options give another. `log` records what the
- * test-only read was asked.
+ * test-only read was asked, and `store` keeps the test-only things.
  */
-export function compatibleTestApp(options: Pick<AppOptions, "resolve"> & Partial<AppOptions>, log: NumberedLog = { asked: [] }): ServerApp {
+export function compatibleTestApp(options: Pick<AppOptions, "resolve"> & Partial<AppOptions>, log: NumberedLog = { asked: [] }, store: ThingStore = thingStore()): ServerApp {
   return buildTestApp({
     database: fakeDatabase(),
     registry: COMPATIBLE_TEST_REGISTRY,
-    handlers: compatibleTestHandlers(log),
+    handlers: compatibleTestHandlers(log, store),
     compatibleRoutes: COMPATIBLE_TEST_ROUTES,
     ...options,
   });
