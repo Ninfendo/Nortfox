@@ -31,7 +31,7 @@ import {
 import type { MailMessage } from "../mail/mailer.ts";
 import { emailCodeMail, invitationLink, invitationMail, resetLink, resetMail } from "../mail/texts.ts";
 import { base32Encode, newTotpSecret, otpauthUri } from "./totp.ts";
-import { newToken } from "./tokens.ts";
+import { newToken, TOKEN_LETTERS, type TokenKind } from "./tokens.ts";
 import { newClientId, newClientSecret } from "./client-credentials.ts";
 
 describe("the scan of a database row", () => {
@@ -461,6 +461,14 @@ describe("the scans and a compatible client's secret", () => {
       expect(tokensIn(JSON.stringify({ id: "0d1a5c3e-1234-4567-8901-123456789012", details: { secret: leak } }))).toEqual([leak]);
     }
     expect(tokensIn(`${secret} ${newToken("session")}`)).toHaveLength(2);
+  });
+
+  it("still find a token of 43 characters of every other kind, whole, in a text and on a link's line", () => {
+    for (const kind of Object.keys(TOKEN_LETTERS) as TokenKind[]) {
+      const token = newToken(kind);
+      expect(tokensIn(JSON.stringify({ kind, note: `${token} and more` })), kind).toEqual([token]);
+      expect(LINK_LINE.exec(`${MAIL_ORIGIN}/x/${token}`)?.[1], kind).toBe(token);
+    }
   });
 
   it("find such a secret in a mail, as a token, also on a link's own line beside another", () => {
