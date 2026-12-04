@@ -19,6 +19,9 @@ const LIST: QueryRules = {
   sortFields: ["number", "description"],
 };
 
+/** A list that reads every shared name, the year's too. */
+const WITH_YEAR: QueryRules = { ...LIST, names: [...LIST.names, "financialyeardate", "financialyear"] };
+
 /** The company read's rules (plan D43): it checks four values and ignores every other name. */
 const IGNORING: QueryRules = { names: ["limit", "page", "offset", "lastmodified"], others: "ignore" };
 
@@ -99,8 +102,8 @@ describe("a query's names", () => {
     });
   });
 
-  it("checks the values in their order: limit, page, offset, filter, sortby, sortorder, lastmodified", () => {
-    const all = "limit=a&page=b&offset=c&filter=d&sortby=e&sortorder=f&lastmodified=g";
+  it("checks the values in their order: limit, page, offset, filter, sortby, sortorder, lastmodified, financialyeardate, financialyear", () => {
+    const all = "limit=a&page=b&offset=c&filter=d&sortby=e&sortorder=f&lastmodified=g&financialyeardate=h&financialyear=i";
     const problems = [
       notAnInteger("a"),
       notAnInteger("b"),
@@ -109,11 +112,23 @@ describe("a query's names", () => {
       refusal(2000865, "Ett felaktigt fält för sortering har använts."),
       refusal(2000866, "Felaktig sorteringsordning har angivits."),
       refusal(2000734, "Ogiltig tidstämpel."),
+      refusal(2000302, "Failed to format date. Not given in any of the valid formats."),
+      refusal(2000647, "Endast numeriskt id är tillåtet."),
     ];
     const pairs = all.split("&");
     for (const [index, problem] of problems.entries()) {
       // The pairs from this one on, sent last first, still give this one's problem.
-      expect(read(`?${pairs.slice(index).reverse().join("&")}`)).toEqual(problem);
+      expect(read(`?${pairs.slice(index).reverse().join("&")}`, WITH_YEAR)).toEqual(problem);
     }
+  });
+
+  it("checks lastmodified before the year's values, in either order of the pairs", () => {
+    const badTimestamp = refusal(2000734, "Ogiltig tidstämpel.");
+    for (const year of ["financialyeardate=abc", "financialyeardate=20260615", "financialyear=abc", "financialyear=12345678901"]) {
+      expect(read(`?lastmodified=abc&${year}`, WITH_YEAR), year).toEqual(badTimestamp);
+      expect(read(`?${year}&lastmodified=abc`, WITH_YEAR), year).toEqual(badTimestamp);
+    }
+    expect(read("?financialyeardate=abc", WITH_YEAR)).toEqual(refusal(2000302, "Failed to format date. Not given in any of the valid formats."));
+    expect(read("?financialyear=abc", WITH_YEAR)).toEqual(refusal(2000647, "Endast numeriskt id är tillåtet."));
   });
 });

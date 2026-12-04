@@ -10,7 +10,7 @@
 // route names for its field.
 
 import fc from "fast-check";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { bearer, testResolver, tokenPrincipalOf } from "../../../../test/api.ts";
 import { compatibleTestApp, thingStore, type ThingStore } from "../../../../test/compatible.ts";
 import type { ServerApp } from "../../../app.ts";
@@ -37,6 +37,11 @@ describe("the money reader", () => {
       undefined,
       store,
     );
+  });
+
+  // Each test, in any order and also run alone, reports nothing.
+  afterAll(() => {
+    expect(reports).toEqual([]);
   });
 
   /** Posts a thing with `fields`, written as JSON text, and gives the answer and the input that the write got. */
@@ -87,6 +92,10 @@ describe("the money reader", () => {
     ["1e999999999", "1e999999999"],
     ["1e999999999 as a string", '"1e999999999"'],
     ["35 significant digits", "12345678901234567890123456789012345"],
+    ["35 significant digits, 17 before the point and 18 after", "12345678901234567.890123456789012345"],
+    ["35 significant digits, 17 before the point and 18 after, as a string", '"12345678901234567.890123456789012345"'],
+    ["35 negative significant digits, 19 before the point and 16 after", "-1234567890123456789.0123456789012345"],
+    ["35 negative significant digits, 19 before the point and 16 after, as a string", '"-1234567890123456789.0123456789012345"'],
     ["a digit 35 places after the point", `0.${"0".repeat(34)}1`],
     ["100,000 digits", "9".repeat(100_000)],
   ])("refuses %s with 2000996, naming the field, and writes nothing", async (_case, value) => {
@@ -97,10 +106,6 @@ describe("the money reader", () => {
   it("answers an amount that the operation cannot keep with the route's answer for its field, 2000996", async () => {
     // The test-only write keeps at most four places.
     expect(await post('"Amount":100.12345')).toEqual({ answer: notAFloat("Amount"), input: undefined });
-  });
-
-  it("reports none of these", () => {
-    expect(reports).toEqual([]);
   });
 
   it("finds no value changed among random decimals, sent as numbers and as strings", async () => {

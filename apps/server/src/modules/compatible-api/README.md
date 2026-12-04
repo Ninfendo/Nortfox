@@ -39,8 +39,12 @@ Where a fact about Fortnox's API was not seen, NortFox takes a default, and chan
 - A path id past PostgreSQL's `integer`. NortFox gives the endpoint's answer for an id that names nothing.
 - A bearer token that was revoked. NortFox gives the 401 of a token that names nothing.
 - `page=abc` and `offset=abc` on `GET /3/companyinformation`. NortFox refuses them with 2002585, as it refuses `limit=abc`, which was seen.
+- A name sent twice with a bad value first, such as `limit=abc&limit=1`. Only the last value counts, as was seen with two good values, so NortFox passes it.
+- A negative `limit`, `page` or `offset` past PostgreSQL's `bigint`, such as one of 20 digits. NortFox refuses it with 2001357, as it refuses a positive one, which was seen.
+- A page whose rows to skip, (page − 1) × limit, pass `bigint`. NortFox counts it as a page past the last: page 1 again on one list, and 2001889 on another, as the list answers such a page.
+- `financialyear` just past PostgreSQL's `integer`, such as `2147483648`. NortFox refuses it with 1000029, as it refuses one of 11 digits, which was seen. The bound is inferred.
 - The forms of `financialyeardate` beyond the ones seen. NortFox refuses `2026-6-15` and `2026/06/15` with 2000302.
-- Which instant a `lastmodified` time in the hour that is skipped when summer time starts stands for. NortFox takes the same wall time an hour later.
-- The forms of a number in a body: an exponent, a leading `+`, spaces, a decimal comma, `-0`. NortFox takes the JSON number grammar, in a string too, so `1e2` is 100 and `-0` is 0. It refuses `+5`, a space before a digit and `1,5` with 2000996, and so it does a number of more than 34 significant digits, or with one more than 34 places from the point.
+- Which instant a `lastmodified` time stands for when the clocks change. In the hour that repeats when summer time ends, NortFox takes the first of its two instants. In the hour that is skipped when summer time starts, it takes the same wall time an hour later.
+- The forms of a number in a body: an exponent, a leading `+`, spaces, a decimal comma, `-0`. NortFox takes the JSON number grammar, as a number and in a string, so `1e2` is 100 and `-0` is 0. In a string, `"+5"`, `" 5"` and `"1,5"` get 2000996, naming the field. As a number, `+5` and `1,5` are not JSON, so they get 2002115, and a space before a number is JSON's whitespace. A number of more than 34 significant digits, or with one more than 34 places from the point, gets 2000996, as a number and in a string.
 - A body past 1 MiB. NortFox refuses it with 2002115, as it refuses a body that it cannot read.
 - A body of whitespace alone. NortFox reads it as an empty body, 2001392.

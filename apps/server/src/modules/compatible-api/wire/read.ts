@@ -8,6 +8,16 @@
 // makes a key __proto__ a plain key of its object, and the readers that
 // follow read objects with Object.hasOwn and never spread them.
 //
+// The body is parsed twice. A reviver that keeps each number's text is
+// called once for each value, and costs about fifty plain parses: about
+// half a second of the one Node process for 1 MiB of numbers, on Node 24.19.
+// So a plain parse comes first, and refuses text that is not JSON. The
+// checks of the wrapper and of the fields' names read no number, so they
+// run on its value (body/read.ts). Only a body that passes them is parsed
+// again with the reviver (exactValue). The reviver recurses, so a body
+// nested some ten thousand levels deep fails there, and gets 2002115, as
+// text that it cannot read.
+//
 // The body is read as bytes up to /v1's limit, 1 MiB, and decoded as UTF-8:
 // a Content-Length past the limit is refused before a byte is read, and a
 // body without one as it comes. Bytes that are not UTF-8, and text that is
@@ -73,8 +83,15 @@ async function bodyBytes(request: Request): Promise<Uint8Array | undefined> {
   return Buffer.concat(chunks);
 }
 
-/** The body as JSON with its numbers as text, undefined for an empty body, or 2002115. */
-export async function readJsonBody(request: Request): Promise<Step<unknown>> {
+/** A body that is JSON: its text, and its value by a plain parse, in which each number is a float. */
+export interface JsonBody {
+  readonly text: string;
+  /** The value for the checks that read no number; undefined for an empty body. */
+  readonly plain: unknown;
+}
+
+/** The body as JSON by a plain parse, with its text, or 2002115. */
+export async function readJsonBody(request: Request): Promise<Step<JsonBody>> {
   let text: string;
   try {
     const bytes = await bodyBytes(request);
@@ -86,10 +103,19 @@ export async function readJsonBody(request: Request): Promise<Step<unknown>> {
     return fails(CATALOGUE.notJson);
   }
   if (BLANK.test(text)) {
-    return passes(undefined);
+    return passes({ text, plain: undefined });
   }
   try {
-    return passes(parseWithSource(text, numbersAsText));
+    return passes({ text, plain: JSON.parse(text) as unknown });
+  } catch {
+    return fails(CATALOGUE.notJson);
+  }
+}
+
+/** The value of a body that passed its checks, with each number as its own text, or 2002115 for one nested too deep for the reviver. */
+export function exactValue(body: JsonBody): Step<unknown> {
+  try {
+    return passes(parseWithSource(body.text, numbersAsText));
   } catch {
     return fails(CATALOGUE.notJson);
   }

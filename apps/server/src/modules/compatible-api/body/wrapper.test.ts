@@ -10,6 +10,7 @@
 import { describe, expect, it } from "vitest";
 import { compatibleTestApp } from "../../../../test/compatible.ts";
 import { bearer, testResolver, tokenPrincipalOf } from "../../../../test/api.ts";
+import { BODY_LIMIT } from "../../../api/v1.ts";
 import { JsonNumber } from "../wire/read.ts";
 import type { BodyRules } from "./fields.ts";
 import { wrappedFields } from "./wrapper.ts";
@@ -98,5 +99,32 @@ describe("the body's checks through a test-only write", () => {
       '400 {"ErrorInformation":{"error":1,"message":"F\\u00e4ltet Number \\u00e4r endast l\\u00e4sbart.","code":2000321}}',
     );
     expect(await post('{"TestThing":')).toBe('400 {"ErrorInformation":{"error":1,"message":"Error deserializing JSON: JSON_ERROR_SYNTAX","code":2002115}}');
+    // A body nested 100,000 deep: the plain parse takes it, so the wrapper's check refuses one with no wrapper; the reader that keeps each number's text recurses, and cannot read one that passes.
+    const deep = `${"[".repeat(100_000)}${"]".repeat(100_000)}`;
+    expect(await post(deep)).toBe('400 {"ErrorInformation":{"error":1,"message":"Ingen eller felaktig typ av data.","code":2001392}}');
+    expect(await post(`{"TestThing":{"Name":${deep}}}`)).toBe('400 {"ErrorInformation":{"error":1,"message":"Error deserializing JSON: JSON_ERROR_SYNTAX","code":2002115}}');
+  });
+
+  // The reader that keeps each number's text costs about fifty plain parses:
+  // half a second for a body of 1 MiB of numbers. These checks read no
+  // number, so they run on a plain parse first, and such a body is refused
+  // within a fixed time.
+  it.each([
+    ["another wrapper", "Other", 2001392],
+    ["an unknown field", "TestThing", 2001399],
+    ["a read-only field", "TestThing", 2000321],
+  ])("refuses a body of almost 1 MiB of numbers with %s within a fixed time", async (_case, wrapper, code) => {
+    const numbers = `[${Array.from({ length: 515_000 }, () => "1").join(",")}]`;
+    const inner = code === 2001392 ? numbers : `{"${code === 2001399 ? "Colour" : "Number"}":${numbers}}`;
+    const body = `{"${wrapper}":${inner}}`;
+    expect(body.length).toBeGreaterThan(BODY_LIMIT - 20_000);
+    expect(body.length).toBeLessThanOrEqual(BODY_LIMIT);
+    const app = compatibleTestApp({ resolve: testResolver({ writer: await tokenPrincipalOf("3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f", { scopes: ["bookkeeping"] }) }) });
+    const started = performance.now();
+    const answer = await app.hono.request("/3/testthings", { method: "POST", headers: { ...bearer("writer"), "content-type": "application/json" }, body });
+    const text = await answer.text();
+    expect(performance.now() - started).toBeLessThan(250);
+    expect(answer.status).toBe(400);
+    expect(text).toContain(`"code":${String(code)}`);
   });
 });

@@ -112,6 +112,10 @@ describe("ExactDecimal.parse", () => {
     expect(read(`0.${digits}`)).toBe(`0.${digits}`);
     expect(read(`0.${digits}5`)).toBeUndefined();
     expect(read(`${digits.slice(0, 17)}.${digits.slice(17)}`)).toBe(`${digits.slice(0, 17)}.${digits.slice(17)}`);
+    // 35 digits whose places all lie within 34 of the point: only the count of digits refuses them.
+    expect(read("12345678901234567.890123456789012345")).toBeUndefined();
+    expect(read("-1234567890123456789.0123456789012345")).toBeUndefined();
+    expect(read("1234567890123456789012345678901234.5e-10")).toBeUndefined();
     // Zeros before the first significant digit and after the last are no significant digits.
     expect(read(`000${digits}`)).toBeUndefined();
     expect(read(`${digits}.000000`)).toBe(digits);

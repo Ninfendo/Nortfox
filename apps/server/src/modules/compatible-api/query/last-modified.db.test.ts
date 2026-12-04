@@ -4,10 +4,12 @@
 // row matches when its last change, to the whole second in Swedish local
 // time, is at or after the value. So a row changed at 21:47:56.4 Swedish
 // time is listed for 21:47:56 and for 21:47, and not for 21:47:57, whatever
-// time zone the server and the database run in. The rows' Swedish times come
-// from PostgreSQL's own time zone data, not from the code under test. A
-// value in the future gives an empty list. The company and its accounts are
-// made up.
+// time zone the server and the database run in. The rows' last changes are
+// set to fixed instants, Q6's own example on 2026-11-01, so no run falls in
+// the hour that repeats when summer time ends, whose wall times name two
+// instants. PostgreSQL's own time zone data, not the code under test, shows
+// that they are those Swedish times. A value in the future gives an empty
+// list. The company and its accounts are made up.
 
 import { Pool, type Client } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -41,16 +43,19 @@ describe("lastmodified on a compatible list", () => {
     const who = someUser();
     company = await addCompany(app, who);
     const year = await addFiscalYear(app, company, { from: "2090-01-01", to: "2090-12-31" }, who);
-    const first = await addAccount(app, company, year.id, { number: 3001, description: "Konto ett" }, who);
-    // The second account changes in a later second than the first.
-    await app.query(
-      `DO $wait$ BEGIN
-         WHILE pg_catalog.date_trunc('second', pg_catalog.clock_timestamp()) <= pg_catalog.date_trunc('second', $1::timestamptz) LOOP
-           PERFORM pg_catalog.pg_sleep(0.05);
-         END LOOP;
-       END $wait$`.replace("$1::timestamptz", `'${first.modified_at}'::timestamptz`),
-    );
+    await addAccount(app, company, year.id, { number: 3001, description: "Konto ett" }, who);
     await addAccount(app, company, year.id, { number: 3002, description: "Konto två" }, who);
+    // The trigger stamps a change with the database's clock, so it is off while the superuser sets the two instants.
+    const superuser = await db.admin();
+    await superuser.query("BEGIN");
+    await superuser.query("SET LOCAL session_replication_role = replica");
+    await superuser.query(
+      `UPDATE ledger.accounts SET modified_at = CASE number
+         WHEN 3001 THEN pg_catalog.timezone('Europe/Stockholm', '2026-11-01 21:47:56.4'::timestamp)
+         ELSE pg_catalog.timezone('Europe/Stockholm', '2026-11-01 21:47:58'::timestamp) END`,
+    );
+    await superuser.query("COMMIT");
+    await superuser.end();
     changed = await inTransaction(app, { company }, async () => {
       const found = await app.query<Changed>(
         `SELECT number,
@@ -97,9 +102,11 @@ describe("lastmodified on a compatible list", () => {
     return { numbers: body.TestAccounts.map((account) => account.Number), meta: body.MetaInformation };
   }
 
-  it("holds two accounts changed in two seconds", () => {
-    expect(changed.map((row) => row.number)).toEqual([3001, 3002]);
-    expect(String(changed[0]?.second) < String(changed[1]?.second)).toBe(true);
+  it("holds two accounts changed at Q6's Swedish times, as PostgreSQL writes them", () => {
+    expect(changed).toEqual([
+      { number: 3001, second: "2026-11-01 21:47:56", minute: "2026-11-01 21:47", next: "2026-11-01 21:47:57" },
+      { number: 3002, second: "2026-11-01 21:47:58", minute: "2026-11-01 21:47", next: "2026-11-01 21:47:59" },
+    ]);
   });
 
   it.each(["UTC", "America/New_York", "Asia/Kolkata"])("lists a row for its second and its minute, and not for the next second, with the server and the database in %s", async (timeZone) => {

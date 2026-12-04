@@ -109,27 +109,33 @@ describe("every code of the compatible catalogue", () => {
     return { status: answer.status, type: answer.headers.get("content-type"), text: await answer.text() };
   }
 
-  it.each(Object.entries(CASES))("gives %s through a request, with its status, its shape and its message", async (_name, { status, text, ...request }) => {
+  // Each test counts its own reports, so it holds in any order, and run alone.
+  it.each(Object.entries(CASES))("gives %s through a request, with its status, its shape and its message, and reports the server's error alone", async (name, { status, text, ...request }) => {
+    const before = reports.length;
     expect(await send(request)).toEqual({ status, type: "application/json", text });
+    expect(reports.length - before).toBe(name === "systemException" ? 1 : 0);
   });
 
-  it("gives the 401 of a token that names nothing", async () => {
+  it("gives the 401 of a token that names nothing, and reports nothing", async () => {
+    const before = reports.length;
     expect(await send({ path: "/3/companyinformation", token: "unknown" })).toEqual({ status: 401, type: "application/json", text: '{"message":"unauthorized"}' });
+    expect(reports.length).toBe(before);
   });
 
-  it("gives a 404 capitalised, through the test-only row with 2000424", async () => {
+  it("gives a 404 capitalised, through the test-only row with 2000424, and reports nothing", async () => {
+    const before = reports.length;
     expect(await send({ path: "/3/testthings/2" })).toEqual({
       status: 404,
       type: "application/json",
       text: `{"ErrorInformation":{"Error":1,"Message":"Kan inte hitta bokf${U}00f6rings${U}00e5ret.","Code":2000424}}`,
     });
+    expect(reports.length).toBe(before);
   });
 
-  it("gives each code by its row, and reports the server's error alone", () => {
+  it("gives each code by its row", () => {
     for (const [name, { text }] of Object.entries(CASES)) {
       expect(text, name).toContain(String(CATALOGUE[name as keyof typeof CATALOGUE].code));
     }
-    expect(reports).toHaveLength(1);
   });
 
   it("has a request for each code of the catalogue", () => {
