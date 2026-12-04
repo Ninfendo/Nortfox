@@ -120,6 +120,42 @@ describe("logoProblem", () => {
       `<svg ${SVG}><rect aria-label="data-x='" style="fill: u&#114;l(https://example.org/x)" role="'"/></svg>`,
       "it holds a character reference outside a data-* attribute",
     ],
+    // A start tag in a comment or a CDATA section is text, and a quoted value holds no '<', so no look-alike's value runs through real markup.
+    [
+      "a url( with a character reference in a <style> element between comments that hold a data-* look-alike",
+      `<svg ${SVG} viewBox="0 0 9 9"><!-- <g data-x="--><style>.a{fill:u&#114;l(https://example.org/x)}</style><rect class='a' width='9' height='9'/><!--"> --></svg>`,
+      "it holds a character reference outside a data-* attribute",
+    ],
+    [
+      "an @import with a character reference in a <style> element between comments that hold a data-* look-alike",
+      `<svg ${SVG}><!-- <g data-x="--><style>@imp&#111;rt 'https://example.org/x.css';</style><!--"> --></svg>`,
+      "it holds a character reference outside a data-* attribute",
+    ],
+    [
+      "a url( with a character reference in a style attribute between comments that hold a data-* look-alike",
+      `<svg ${SVG}><!-- <g data-x="--><rect style='fill: u&#114;l(https://example.org/y)'/><!--"> --></svg>`,
+      "it holds a character reference outside a data-* attribute",
+    ],
+    [
+      "a url( with a character reference in a fill attribute between comments that hold a data-* look-alike",
+      `<svg ${SVG}><!-- <g data-x="--><rect fill='u&#114;l(https://example.org/z)'/><!--"> --></svg>`,
+      "it holds a character reference outside a data-* attribute",
+    ],
+    [
+      "an image-set( with a character reference in a style attribute between comments that hold a data-* look-alike",
+      `<svg ${SVG}><!-- <g data-x="--><rect style='fill: imag&#101;-set(https://example.org/q 1x)'/><!--"> --></svg>`,
+      "it holds a character reference outside a data-* attribute",
+    ],
+    [
+      "a url( with a character reference in a <style> element between CDATA sections that hold a data-* look-alike",
+      `<svg ${SVG}><text><![CDATA[<g data-x="]]></text><style>.a{fill:u&#114;l(https://example.org/x)}</style><rect class='a'/><text><![CDATA[">]]></text></svg>`,
+      "it holds a character reference outside a data-* attribute",
+    ],
+    [
+      "a url( with a character reference in a fill attribute between CDATA sections that hold a data-* look-alike",
+      `<svg ${SVG}><text><![CDATA[<g data-x="]]></text><rect fill='u&#114;l(https://example.org/z)'/><text><![CDATA[">]]></text></svg>`,
+      "it holds a character reference outside a data-* attribute",
+    ],
     // An animation writes an address into an attribute, and an HTML element in a foreignObject loads or leaves.
     ["an animation that sets an href", `<svg ${SVG}><use href="#a"><set attributeName="href" to="https://example.org/x.svg#a"/></use><rect id="a"/></svg>`, "it holds <set>, an element that a logo may not hold"],
     ["an animation of an href's values", `<svg ${SVG}><g><animate attributeName="href" values="https://example.org/"/><rect/></g></svg>`, "it holds <animate>, an element that a logo may not hold"],
@@ -168,8 +204,10 @@ describe("logoProblem", () => {
     expect(logoProblem(text)).toBe(reason);
   });
 
-  // A browser decodes the file with the encoding that its XML declaration
-  // names, since Caddy sends no charset. In ISO-2022-JP the escape ESC ( B
+  // Caddy sends a logo with charset=utf-8, which wins over the XML
+  // declaration (deploy/caddy/Caddyfile). A browser that gets the file in
+  // another way, with no charset, decodes it with the encoding that the
+  // declaration names. In ISO-2022-JP the escape ESC ( B
   // reads as nothing and ESC $ B turns the next bytes into two-byte letters,
   // so the check, which reads UTF-8, would see other words than the browser.
   const ESC = "\u001b";

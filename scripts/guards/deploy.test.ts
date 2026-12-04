@@ -879,6 +879,20 @@ describe("deploy/README.md's compose test", () => {
   });
 });
 
+// The compose test sets each variable that the compose files read itself.
+// Compose takes a variable of the shell before one of --env-file, so run.sh
+// unsets each first, and one left in the caller's shell decides nothing.
+describe("the compose test's variables", () => {
+  it("unsets in run.sh each variable that the compose files read", () => {
+    const read = new Set(
+      ["deploy/compose.yaml", "deploy/compose-test/compose.yaml"].flatMap((path) => [...file(path).matchAll(/\$\{?([A-Z_][A-Z0-9_]*)/g)].map((match) => String(match[1]))),
+    );
+    const unset = /^unset ((?:\\\r?\n|[^\n])*)$/m.exec(file("deploy/compose-test/run.sh"))?.[1]?.split(/[\s\\]+/).filter((name) => name !== "") ?? [];
+    expect(read.size).toBeGreaterThan(0);
+    expect([...read].filter((name) => !unset.includes(name)).sort()).toEqual([]);
+  });
+});
+
 describe("the server image's Node", () => {
   const ENGINES = 'the engines range in package.json is ">=24.7 <25"';
   const EXACT =

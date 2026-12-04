@@ -163,13 +163,14 @@ export function LoginForm({ refusal, online, onSignedIn, onOffline }: LoginFormP
             }}
             id={`${id}-${name}`}
             name={name}
-            className="h-10"
+            className={name === "code" ? "h-10 font-num tabular-nums tracking-wider" : "h-10"}
             {...input}
             value={values[name]}
             aria-invalid={error !== undefined}
             aria-describedby={error === undefined ? undefined : `${id}-${name}-error`}
             onChange={(event) => {
-              setValues({ ...values, [name]: event.target.value });
+              // The one-time code keeps its first six digits: a paste of "123 456" gives 123456 (rules.md section 3).
+              setValues({ ...values, [name]: name === "code" ? event.target.value.replace(/\D/g, "").slice(0, 6) : event.target.value });
             }}
           />
           {after}

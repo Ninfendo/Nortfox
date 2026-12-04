@@ -849,6 +849,7 @@ const LINK: Refusal = [WAY_RULE, "Only packages/ui/src/theme/apply.ts makes an e
 const CONSOLE_VALUE: Refusal = [WAY_RULE, "The web app and packages/ui write nothing to the console"];
 const LOGO_SRC: Refusal = [WAY_RULE, "Only packages/ui/src/brands/logo.tsx gives an element a src"];
 const TESTS: Refusal = [WAY_RULE, "The source of apps/web and packages/ui imports no test"];
+const OWN_SOURCE: Refusal = [WAY_RULE, "The source of apps/web and packages/ui loads by a path only the files of its own src folder"];
 const PATH_TO_PART: Refusal = ["nortfox/no-path-to-another-part", "Import another part of the repository by its package name, never by a path."];
 const NETWORK_GLOBAL: Refusal = ["no-restricted-globals", "Call the server through @nortfox/client. Only packages/client may use fetch."];
 const OTHER_WINDOW: Refusal = ["no-restricted-globals", "Call the server through @nortfox/client, and leave the page only through apps/web/src/api/navigate.ts"];
@@ -1237,6 +1238,79 @@ describe("no other way to the server from apps/web and packages/ui (issue #13, I
         expect(await refusedBy(path, code, TESTS), `${path}: ${code}`).toBe(true);
       }
     }
+  });
+
+  // The browser guard reads only apps/web/src and packages/ui/src. A folder
+  // beside src, such as apps/web/lib, gets only the network rules, and the
+  // compose test may use fetch, so the source loads nothing outside its own
+  // src folder by a path, in any way that loads a module.
+  it.each([
+    ["apps/web/src/probe-escape.ts", "../lib/away.ts"],
+    ["apps/web/src/api/probe-escape.ts", "../../lib/away.ts"],
+    ["apps/web/src/probe-escape.tsx", "../../../deploy/compose-test/send.js"],
+    ["apps/web/src/probe-escape.ts", "./../vite.config.ts"],
+    ["apps/web/src/probe-escape.ts", ".."],
+    ["apps/web/src/probe-escape.jsx", "../lib/away.ts"],
+    ["packages/ui/src/probe-escape.ts", "../lib/away.ts"],
+    ["packages/ui/src/brands/probe-escape.tsx", "../../lib/away.ts"],
+    ["packages/ui/src/probe-escape.ts", "../scripts/font-licences.ts"],
+    ["packages/ui/src/probe-escape.ts", "../../../deploy/compose-test/send.js"],
+    ["packages/ui/src/probe-escape.jsx", "../lib/away.ts?raw"],
+  ])("refuses %s loading %s, outside its own src folder", async (path, from) => {
+    for (const code of [
+      `import { go } from "${from}";\nexport const x = go;`,
+      `import "${from}";`,
+      `export { go } from "${from}";`,
+      `export * from "${from}";`,
+      `export const x = import("${from}");`,
+      `export const x = require("${from}");`,
+      ...(path.endsWith(".jsx") ? [] : [`export type X = import("${from}").Go;`, `import go = require("${from}");\nexport const x = go;`]),
+    ]) {
+      expect(await refusedBy(path, code, OWN_SOURCE), `${path}: ${code}`).toBe(true);
+    }
+  });
+
+  it("lets the source load the files of its own src folder by a path", async () => {
+    for (const [path, from] of [
+      ["apps/web/src/api/probe.ts", "../app/session.tsx"],
+      ["apps/web/src/probe.ts", "./../src/texts.ts"],
+      ["apps/web/src/probe.ts", "./words.json?raw"],
+      ["packages/ui/src/theme/probe.ts", "../fonts/fonts.ts"],
+      ["packages/ui/src/fonts/probe.ts", "./css/inter.css?url"],
+    ] as const) {
+      const found = await refusals(path, `import { x } from "${from}";\nexport const y = x;`);
+      expect(found.filter((refusal) => refusal.message.includes(OWN_SOURCE[1])), `${path}: ${from}`).toEqual([]);
+    }
+  });
+
+  // Vite loads each file that a glob's pattern finds, as an import does, and
+  // a pattern may climb out of src or name a test. No module uses one.
+  it.each([
+    ["apps/web/src/probe.ts", 'import.meta.glob("../lib/*.ts", { eager: true })'],
+    ["apps/web/src/probe.ts", 'import.meta.glob("../test/*.ts", { eager: true })'],
+    ["apps/web/src/probe.ts", 'import.meta.glob("./**/*.browser.test.tsx", { eager: true })'],
+    ["apps/web/src/probe.ts", 'import.meta.glob("../e2e/support/*.ts")'],
+    ["apps/web/src/probe.ts", 'import.meta.glob("../../../deploy/compose-test/*.js", { eager: true })'],
+    ["apps/web/src/probe.ts", 'import.meta.glob(["./api/*.ts", "!./api/call.ts"])'],
+    ["apps/web/src/probe.ts", 'import.meta["glob"]("../lib/*.ts")'],
+    ["apps/web/src/probe.jsx", 'import.meta.glob("../lib/*.ts", { eager: true })'],
+    ["packages/ui/src/probe.ts", 'import.meta.glob("../lib/*.ts", { eager: true })'],
+    ["packages/ui/src/probe.ts", 'import.meta.glob("../scripts/*.ts")'],
+    ["packages/ui/src/probe.ts", 'import.meta.glob("../../../deploy/compose-test/*.js", { eager: true })'],
+  ])("refuses in %s the glob %s", async (path, glob) => {
+    const code = `export const modules = ${glob};`;
+    expect(await refusedBy(path, code, OWN_SOURCE), `${path}: ${code}\n${JSON.stringify(await refusals(path, code))}`).toBe(true);
+  });
+
+  it("refuses @nortfox/ui/vite, the build's plugin, in the source", async () => {
+    for (const code of [
+      'import { fontLicences } from "@nortfox/ui/vite";\nexport const x = fontLicences;',
+      'export { fontLicences } from "@nortfox/ui/vite";',
+      'export const x = import("@nortfox/ui/vite");',
+    ]) {
+      expect(await refusedBy("apps/web/src/probe.ts", code, OWN_SOURCE), code).toBe(true);
+    }
+    expect(await refusedBy("apps/web/vite.config.ts", 'import { fontLicences } from "@nortfox/ui/vite";\nexport const x = fontLicences;', OWN_SOURCE)).toBe(false);
   });
 
   it("leaves the tests that a run runs to the four guards: they make the elements they check", async () => {

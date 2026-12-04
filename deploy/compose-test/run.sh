@@ -58,9 +58,10 @@ set -euo pipefail
 # Git Bash on Windows: pass every argument to docker as written. Paths go to
 # docker and node through native() below.
 export MSYS_NO_PATHCONV=1
-# The test sets every variable that the compose file reads itself.
+# The test sets every variable that the compose files read itself, so it unsets
+# each first: Compose takes a variable of the shell before one of --env-file.
 unset NORTFOX_REPO2_TYPE NORTFOX_REPO2_PATH NORTFOX_TEST_SECRETS NORTFOX_PUBLIC_ORIGIN NORTFOX_SITE_ADDRESS \
-  NORTFOX_HTTPS_PORT NORTFOX_HTTP_PORT NORTFOX_SMTP_URL NORTFOX_SMTP_PASSWORD_FILE NORTFOX_MAIL_FROM
+  NORTFOX_HTTPS_PORT NORTFOX_HTTP_PORT NORTFOX_SMTP_URL NORTFOX_SMTP_PASSWORD_FILE NORTFOX_MAIL_FROM NORTFOX_TEST_LOGOS
 
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd -- "$here/../.." && pwd)

@@ -169,6 +169,27 @@ describe("the code", () => {
     expect(verifyTotp).toHaveBeenCalledWith({ challenge: CHALLENGE, code: "123456" }, expect.objectContaining({ signal: expect.any(AbortSignal) as AbortSignal }));
   });
 
+  it("drops spaces and other characters from a pasted or typed code, and shows tabular digits with a little letter spacing (rules.md section 3)", async () => {
+    const verifyTotp = vi.fn((): Promise<void> => Promise.resolve());
+    await renderApp(loginClient({ loginWithPassword: () => Promise.resolve({ outcome: "totp-required", challenge: CHALLENGE }), verifyTotp }).client, "/login");
+    await fillPassword();
+    await submit().click();
+    const code = page.getByLabelText(t("login.code"));
+    await code.fill("123 456");
+    await expect.element(code).toHaveValue("123456");
+    await code.fill("");
+    await userEvent.type(code, "12-3 4a56");
+    await expect.element(code).toHaveValue("123456");
+    await code.fill("123 456 7");
+    await expect.element(code).toHaveValue("123456");
+    const look = getComputedStyle(code.element());
+    expect(look.fontVariantNumeric).toBe("tabular-nums");
+    expect(look.letterSpacing).not.toBe("normal");
+    await submit().click();
+    await expect.poll(() => verifyTotp.mock.calls.length).toBe(1);
+    expect(verifyTotp).toHaveBeenCalledWith({ challenge: CHALLENGE, code: "123456" }, expect.objectContaining({ signal: expect.any(AbortSignal) as AbortSignal }));
+  });
+
   it("shows a wrong code's refusal on the form, a field problem of the code on its field, and goes back to the password", async () => {
     const verifyTotp = vi
       .fn()

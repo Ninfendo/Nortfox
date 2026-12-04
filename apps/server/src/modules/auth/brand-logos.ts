@@ -12,8 +12,9 @@
 // NortFox's own button with the brand's title.
 //
 // A file must be an SVG document of at most 64 KB, in UTF-8, whose XML
-// declaration, if it has one, names no other encoding, since a browser
-// decodes the file with the one it names. It holds no control character
+// declaration, if it has one, names no other encoding, since a browser that
+// gets the file without Caddy's charset decodes it with the one it names.
+// It holds no control character
 // that XML does not allow, no script, no event attribute, no DOCTYPE or
 // entity, no processing instruction but the XML declaration, and no
 // reference outside the file:
@@ -30,7 +31,9 @@
 // name with a prefix, such as <s:script>; a backslash anywhere, which CSS
 // reads as an escape, as in u\72l( or @\69mport; a character reference
 // outside a data-* attribute of a start tag, which the XML reader decodes
-// in every other attribute and in a <style> element's text; and a comment,
+// in every other attribute and in a <style> element's text (a start tag in
+// a comment or a CDATA section is text, so its data-* attribute is no
+// attribute); and a comment,
 // a CDATA section or an element inside a <style> element, any of which can
 // split a word such as @import, since a browser reads only the element's
 // text into the style sheet. A browser runs
@@ -68,20 +71,31 @@ const OWN_ID = new RegExp(String.raw`^#${NAME}$`);
 /** The CSS functions that load a file without url(). */
 const LOADING_FUNCTION = /(?:image-set|image|cross-fade|element|src)\s*\(/i;
 
-/** A start tag whose attributes the check can read: a name, and each attribute with its value in either quote. */
-const START_TAG = /<[A-Za-z_][\w.:-]*(?:\s+[^\s=/>]+\s*=\s*(?:"[^"]*"|'[^']*'))*\s*\/?>/g;
+/** An attribute's value in either quote. XML lets no value hold a '<', so a value never runs on into the next tag. */
+const VALUE = String.raw`(?:"[^"<]*"|'[^'<]*')`;
+
+/**
+ * A comment, a CDATA section, or a start tag whose attributes the check can
+ * read: a name, and each attribute with its value in either quote. One pass
+ * reads them in the order of the text, as MARKUP does, so a start tag in a
+ * comment or a CDATA section, which is text, is no tag.
+ */
+const COMMENT_OR_START_TAG = new RegExp(String.raw`<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<[A-Za-z_][\w.:-]*(?:\s+[^\s=/>]+\s*=\s*${VALUE})*\s*\/?>`, "g");
 
 /** An attribute of a start tag, with its name and its value. */
-const ATTRIBUTE = /\s+([^\s=/>]+)\s*=\s*(?:"[^"]*"|'[^']*')/g;
+const ATTRIBUTE = new RegExp(String.raw`\s+([^\s=/>]+)\s*=\s*${VALUE}`, "g");
 
 /**
  * The text without the data-* attributes of its start tags. The references
  * in a data-* attribute stay text: no reader decodes them into a word that
- * loads. Text that only looks like one, in a <style> element or in another
- * attribute's value, stays, and so does a tag that the check cannot read.
+ * loads. Text that only looks like one, in a comment, a CDATA section, a
+ * <style> element or another attribute's value, stays, and so does a tag
+ * that the check cannot read.
  */
 const withoutDataAttributes = (text: string): string =>
-  text.replace(START_TAG, (tag) => tag.replace(ATTRIBUTE, (attribute, name: string) => (name.startsWith("data-") ? "" : attribute)));
+  text.replace(COMMENT_OR_START_TAG, (found) =>
+    found.startsWith("<!") ? found : found.replace(ATTRIBUTE, (attribute, name: string) => (name.startsWith("data-") ? "" : attribute)),
+  );
 
 /**
  * The elements of a still picture, and the two of HTML that a
@@ -120,11 +134,13 @@ const declarationOf = (text: string): string => /^<\?xml\s[^?]*\?>/.exec(text)?.
 
 /**
  * Whether the XML declaration names an encoding other than UTF-8. Caddy
- * sends the file with no charset, so a browser decodes it with the encoding
- * that the declaration names, and in ISO-2022-JP an escape that the check
- * reads as a character reads as nothing, or turns the next bytes into other
- * letters. A browser finds the word encoding anywhere in the declaration, so
- * each one must give UTF-8, quoted, in any case.
+ * sends a logo with charset=utf-8, which wins over the declaration
+ * (deploy/caddy/Caddyfile). A browser that gets the file in another way,
+ * with no charset, decodes it with the encoding that the declaration names,
+ * and in ISO-2022-JP an escape that the check reads as a character reads as
+ * nothing, or turns the next bytes into other letters. A browser finds the
+ * word encoding anywhere in the declaration, so each one must give UTF-8,
+ * quoted, in any case.
  */
 const namesAnotherEncoding = (text: string): boolean =>
   /encoding/i.test(declarationOf(text).replace(/encoding\s*=\s*(["'])utf-8\1/gi, ""));

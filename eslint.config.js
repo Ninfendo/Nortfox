@@ -115,6 +115,16 @@ function partOf(path) {
   return first === "scripts" ? "scripts" : "root";
 }
 
+/**
+ * The src folder of the package of apps/ or packages/ that a file is in, as
+ * apps/web/src for apps/web/src/login/login-page.tsx. For any other file,
+ * its own folder.
+ */
+function sourceFolderOf(filename) {
+  const [first, second, third] = relative(ROOT, filename).split(sep);
+  return (first === "apps" || first === "packages") && second !== undefined && third === "src" ? resolve(ROOT, first, second, "src") : dirname(filename);
+}
+
 const pathMessage = "Import another part of the repository by its package name, never by a path.";
 
 /**
@@ -881,6 +891,10 @@ const LOADING_ATTRIBUTE = /^(src|srcset|imagesrcset|href|xlinkhref|xlink:href|da
  *   read, such as a parameter. A spread of a parameter onto a component or
  *   onto an element that loads nothing is let through: the component's own
  *   file holds its elements.
+ * - { ownSource: true, message }: a path that starts with a dot and,
+ *   resolved from its file's folder, lands outside the file's own src
+ *   folder (sourceFolderOf), in each way to load a module: an import, a
+ *   re-export, import(), require(), and a type's import().
  */
 const wayToServerRule = {
   meta: {
@@ -910,6 +924,12 @@ const wayToServerRule = {
             type: "object",
             properties: { spread: { const: true }, message: { type: "string" } },
             required: ["spread", "message"],
+            additionalProperties: false,
+          },
+          {
+            type: "object",
+            properties: { ownSource: { const: true }, message: { type: "string" } },
+            required: ["ownSource", "message"],
             additionalProperties: false,
           },
         ],
@@ -968,6 +988,26 @@ const wayToServerRule = {
               context.report({ node: identifier, message: option.message });
             }
           }
+        });
+      } else if ("ownSource" in option) {
+        const own = sourceFolderOf(context.filename);
+        const check = (node) => {
+          if (node?.type !== "Literal" || typeof node.value !== "string" || !node.value.startsWith(".")) {
+            return;
+          }
+          const target = relative(own, resolve(dirname(context.filename), node.value.replace(/[?#].*$/s, "")));
+          if (target === ".." || target.startsWith(`..${sep}`) || isAbsolute(target)) {
+            context.report({ node, message: option.message });
+          }
+        };
+        on("ImportDeclaration, ExportNamedDeclaration, ExportAllDeclaration, ImportExpression, TSImportType", (node) => {
+          check(node.source);
+        });
+        on('CallExpression[callee.name="require"]', (node) => {
+          check(node.arguments[0]);
+        });
+        on("TSExternalModuleReference", (node) => {
+          check(node.expression);
         });
       } else {
         on("JSXSpreadAttribute", (node) => {
@@ -1236,6 +1276,14 @@ const GLOBAL_OBJECT = "/^(window|globalThis|self|global)$/";
  * - tests: an import of a test, a test's support or the browser suite,
  *   which the browser guard does not read and where fetch may be. No module
  *   drops it.
+ * - ownSource: a path to a file outside the file's own src folder, such as
+ *   apps/web/lib, packages/ui/scripts or deploy/compose-test, in any way
+ *   that loads a module (the ownSource of wayToServerRule); import.meta.glob,
+ *   whose patterns Vite loads as imports and which may climb out of src or
+ *   name a test; and @nortfox/ui/vite, the build's plugin in
+ *   packages/ui/scripts. The browser guard reads only apps/web/src and
+ *   packages/ui/src, so the source reaches no file that it does not read.
+ *   No module drops it.
  * - link: an element made by hand or set to load a file, which only
  *   packages/ui/src/theme/apply.ts does, for its <link>: createElement,
  *   cloneElement and React DOM's resource hints by any spelling, React's
@@ -1314,6 +1362,12 @@ const WAY_TO_SERVER = {
   leaveFor: nameAnywhere('"leaveFor"'),
   console: [{ global: "console", beforeADot: true }],
   tests: [`${LOADS_A_MODULE}[source.value=${TEST_MODULE}]`],
+  ownSource: [
+    { ownSource: true },
+    `${memberNamed("/^glob/")}[object.type="MetaProperty"][object.meta.name="import"]`,
+    `:matches(${LOADS_A_MODULE}, TSImportType)[source.value=/^@nortfox\\x2Fui\\x2Fvite$/]`,
+    'CallExpression[callee.name="require"][arguments.0.value=/^@nortfox\\x2Fui\\x2Fvite$/]',
+  ],
   link: [
     "Identifier[name=/^createElement(NS)?$/]",
     "Literal[value=/^createElement(NS)?$/]",
@@ -1346,6 +1400,8 @@ const WAY_MESSAGES = {
   console: "The web app and packages/ui write nothing to the console, so no token from an address reaches it (plan 2.12): not under another name either.",
   tests:
     "The source of apps/web and packages/ui imports no test, no test's support and nothing of the browser suite: the browser guard does not read them, and the suite may use fetch (plan 2.12).",
+  ownSource:
+    "The source of apps/web and packages/ui loads by a path only the files of its own src folder, uses no import.meta.glob, and does not load @nortfox/ui/vite, the build's plugin: the browser guard reads no other file (plan 2.12).",
   link: "Only packages/ui/src/theme/apply.ts makes an element that loads a file, with an address from a ?url import (plan 2.12). Render elements with JSX.",
   logoSrc: "Only packages/ui/src/brands/logo.tsx gives an element a src that is not written as it stands: a brand logo's fixed address (plan 2.12, D51).",
 };

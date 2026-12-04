@@ -48,6 +48,22 @@ describe("the frame of the pages outside the app", () => {
     expect(card.paddingTop).toBe("32px");
   });
 
+  it("shows no card at 599 px", async () => {
+    const { main, card, name } = await renderFrame(599, 800);
+    expect(name.paddingTop).toBe("24px");
+    expect(main.maxWidth).toBe("none");
+    expect(card.borderTopWidth).toBe("0px");
+    expect(card.paddingTop).toBe("0px");
+  });
+
+  it("shows the column of 400 px with its card from 600 px", async () => {
+    const { main, card, name } = await renderFrame(600, 800);
+    expect(name.paddingTop).toBe("40px");
+    expect(main.maxWidth).toBe("400px");
+    expect(card.borderTopWidth).toBe("1px");
+    expect(card.paddingTop).toBe("32px");
+  });
+
   it("shows the skip link when it has focus, as the first Tab stop", async () => {
     await renderFrame(1280, 800);
     const skip = page.getByRole("link", { name: t("outside.skip") }).element();
