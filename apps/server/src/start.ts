@@ -26,10 +26,9 @@ export interface RunningServer {
 /**
  * Serves a built app. Port 0 picks a free port. It first checks the app's
  * routes, so it finds one added anywhere after createApp: a route under /v1
- * that is not in the registry, a route under /3 or /oauth-v1 that is not the
- * compatible API's, or a compatible route that does not call a registry
- * operation with a scope stops the server before it listens. Its close stops the
- * listener, waits for the open connections, and then for every request that
+ * that is not in the registry, or a route under /3 or /oauth-v1 that is not
+ * the compatible API's, stops the server before it listens. Its close stops
+ * the listener, waits for the open connections, and then for every request that
  * still runs and the work queued for after the answers, such as the entries
  * of a failed sign-in, so a stop that ends the database pool next loses none
  * of it. A request whose client has left has no connection to wait for, but

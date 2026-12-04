@@ -12,8 +12,8 @@
 // checks what it is given: the registry guard runs on the registry, each
 // operation must have exactly one handler, each compatible route must call
 // an operation of the registry that names a scope, and each allowed origin
-// must be an origin as a browser sends it. It never listens; startServer does that,
-// after it checks the app's routes under /v1, /3 and /oauth-v1.
+// must be an origin as a browser sends it. It never listens; startServer
+// does that, after it checks the app's routes under /v1, /3 and /oauth-v1.
 //
 // /v1, /mcp and /3 share the runner's dependencies, above all the idempotency
 // keys in flight, so a key that a REST request holds gives 409 to an MCP
