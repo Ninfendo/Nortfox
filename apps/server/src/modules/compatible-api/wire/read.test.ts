@@ -126,6 +126,23 @@ describe("readJsonBody", () => {
     expect(read.ok && exactValue(read.value)).toEqual(NOT_JSON);
   });
 
+  // The reviver recurses on the stack. The deepest value that it reads is
+  // about 1,700 levels on Node 24.19 on Windows, and about 2,000 to 2,300 on
+  // Node 24.22 on Linux. The band is wide, so no platform fails it, and a
+  // large change in Node's stack, or a reader that does not recurse, shows
+  // here.
+  it("keeps the numbers of a value nested 1,000 deep, and refuses one nested 4,000 deep with 2002115", async () => {
+    const nested = (depth: number): string => `{"a":${"[".repeat(depth)}1${"]".repeat(depth)}}`;
+    const shallow = await exact(post(nested(1_000)));
+    expect(outcome(shallow)).toBe("read");
+    let value = shallow.ok ? (shallow.value as { a: unknown }).a : undefined;
+    for (let depth = 0; depth < 1_000; depth += 1) {
+      value = (value as unknown[])[0];
+    }
+    expect(value).toEqual(new JsonNumber("1"));
+    expect(await exact(post(nested(4_000)))).toEqual(NOT_JSON);
+  });
+
   it.each(['{"a":', "abc", "{'a':1}", '{"a":1,}', '{"a":01}', '{"a":.5}', '{"a":NaN}', "{} {}", '"\\x"'])("refuses %s, which is no JSON, with 2002115", async (text) => {
     expect(await readJsonBody(post(text))).toEqual(NOT_JSON);
   });

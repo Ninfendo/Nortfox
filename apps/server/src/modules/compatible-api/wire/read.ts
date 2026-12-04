@@ -14,9 +14,12 @@
 // So a plain parse comes first, and refuses text that is not JSON. The
 // checks of the wrapper and of the fields' names read no number, so they
 // run on its value (body/read.ts). Only a body that passes them is parsed
-// again with the reviver (exactValue). The reviver recurses, so a body
-// nested some ten thousand levels deep fails there, and gets 2002115, as
-// text that it cannot read.
+// again with the reviver (exactValue). The reviver recurses on the stack, so
+// a value nested too deep in a field that the body may set fails there, and
+// gets 2002115, as text that it cannot read. The bound is Node's stack: a
+// value nested more than about 1,700 levels deep fails on Node 24.19 on
+// Windows, and one more than about 2,000 to 2,300 levels deep on Node 24.22
+// on Linux. wire/read.test.ts pins a wide band.
 //
 // The body is read as bytes up to /v1's limit, 1 MiB, and decoded as UTF-8:
 // a Content-Length past the limit is refused before a byte is read, and a

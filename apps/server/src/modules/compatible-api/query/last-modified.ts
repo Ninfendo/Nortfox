@@ -15,8 +15,10 @@
 //
 // It maps to the operation's modifiedSince input: a row matches when its
 // last change, to the whole second, is at or after the instant. A time
-// before the first instant of year 1, which PostgreSQL's timestamptz cannot
-// hold, is read as that instant: no row changed before it.
+// before the first instant of year 1 is read as that instant. The operation
+// takes modifiedSince as ISO text, and such a time's text has the year 0000.
+// PostgreSQL refuses that text, though its timestamptz holds the instant as
+// a BC date. No row changed before it.
 
 import { CATALOGUE } from "../errors/catalogue.ts";
 import { fails, passes, type Step } from "../step.ts";
