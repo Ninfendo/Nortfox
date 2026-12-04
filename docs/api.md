@@ -7,7 +7,7 @@ The server has two ways in, built from one list of operations:
 - **REST under `/v1`.** Its description is at `/openapi.json`, and the repository commits it as `packages/client/openapi.json`. The TypeScript client in `packages/client` is generated from it.
 - **MCP at `/mcp`.** Each operation is an MCP tool. An MCP client logs in through OAuth (OAuth for MCP clients, below).
 
-The compatible API, which follows the established system's API so that an existing integration keeps its own code, comes in slice 2e ([decision 12](decisions/0012-compatible-api.md)). It calls the same operations.
+The compatible API, under `/3`, follows the established system's API so that an existing integration keeps its own code ([decision 12](decisions/0012-compatible-api.md)). It calls the same operations (The compatible API, below). Slice 2e builds it in parts.
 
 ## Operations
 
@@ -676,6 +676,26 @@ The tool of an operation that serves the browser's session, such as a sign-in, i
 The arguments take JSON's own types: on MCP, `limit` is a JSON number, and the key is the argument as it is, without the header's quotes.
 
 `/mcp` checks the `Origin` header before anything else, as the MCP specification asks against DNS rebinding. A request whose `Origin` the install does not allow gets 403 `origin-not-allowed`, and nothing runs for it. A request with no `Origin`, as a program that is not a browser sends, is not refused for that. The install allows one browser origin, its own, `NORTFOX_PUBLIC_ORIGIN`.
+
+## The compatible API
+
+The compatible API serves the established system's API on the install's own host, so a program written for it keeps its own code: it changes its addresses and its client credentials, and logs in once with the new client ([decision 12](decisions/0012-compatible-api.md)). Its paths are those of the established API, `/3/...`, and its login's, `/oauth-v1/...`. Each endpoint calls an operation of the registry, the same one as its `/v1` path, and adds no rule of its own ([decision 3](decisions/0003-contract-first-rest-and-mcp.md)). Its code and its one docs page, which says what changes for such a program, live in `apps/server/src/modules/compatible-api`. Slice 2e builds it in parts: this section grows with each.
+
+| Method and path | Scope | Operation |
+| --- | --- | --- |
+| `GET /3/companyinformation` | `companyinformation` | `getCompany` |
+
+**Routing.** The server answers every path under `/3` itself, never with the app's problem details. A path is matched as it came, in its exact letter case and with its escapes, after one trailing slash is dropped: `/3/companyinformation/` is `/3/companyinformation`. No route, a path in another case and a method that the path does not take get 400 with `{"error":1,"message":"No such route.(method: <method>, path: <path>)","code":2000764}`, which names the method and the path without its leading slash and its query. HEAD, OPTIONS and PATCH have no route: HEAD gets the 400 with no body. No answer has `Allow` or a CORS header. A path id that must be an integer and is not gets 400 with the same bare shape and 2004968; one past PostgreSQL's `integer` gets the endpoint's answer for an id that names nothing, and never reaches the operation. The route guard pins the one route that serves `/3`, as it pins the OAuth endpoints and the form POSTs under `/v1`, and createApp refuses a route of the table that does not call an operation of the registry with a scope.
+
+**The steps.** A request is checked in this order, and gets the first problem only: the route, the token, the scope and the permission, then the `Accept` and the `Content-Type`. Then the operation runs, with the actor kind `integration` and the channel `compatible`, and with no idempotency key: a write runs on every call. The query, the year and the body come with the slice's next parts.
+
+**The token.** The compatible API reads `Authorization: Bearer <token>` alone, and never the session cookie. A request without a bearer token gets 403 with `{"ErrorInformation":{"Error":1,"Message":"Kan inte logga in, access-token eller client-secret saknas.","Code":2000311}}`. A bearer token that names no live compatible access token gets 401 with `{"message":"unauthorized"}`, no code and no `WWW-Authenticate`: an API token of `/v1`, an MCP client's token and a session's token too. The compatible login comes with the slice's part 4b, so until then every bearer token gets the 401. A token without the endpoint's scope gets 400 with 2000663, and so does a call that the person's role may not make.
+
+**The format.** The compatible API speaks JSON only. An `Accept` that allows no JSON gets 400 with 1000030: one whose most specific range that covers `application/json` has a weight of 0, or that has none, as `application/xml`. A request with a body whose `Content-Type` is not `application/json` gets 400 with 1000031, a GET too; a body with no `Content-Type` is read as JSON. A request has a body when its headers name one: `Transfer-Encoding`, or a `Content-Length` that is not 0. So an empty POST with `Content-Length: 0`, or a DELETE with neither header, is not refused for its `Content-Type`.
+
+**Answers on the wire.** Every answer under `/3` is `application/json`, with no charset, and carries `Cache-Control: no-store`, as every answer on `/v1` does; Caddy adds its five headers. It has no `ETag`, `Last-Modified`, `Retry-After` or rate-limit header. The body is compact JSON: `/` is written `\/`, and each UTF-16 code unit past ASCII as `\u` and four lower-case hex digits, so `ä` is `\u00e4`. `&` stays `&`. An amount is written from its exact value, as a JSON number with no trailing zero and no exponent: `125`, `200.5`, `100.13`.
+
+**Errors.** Each error has a numeric code and a fixed text, the established API's, the same whatever the person's language; the texts of `/v1` never reach the compatible API. There are four shapes: a 404, and the 403 of a request with no token, `{"ErrorInformation":{"Error":1,"Message":...,"Code":...}}`; a 400, and the 500 of a server error, `{"ErrorInformation":{"error":1,"message":...,"code":...}}`; the routing and path-id errors bare, `{"error":1,"message":...,"code":...}`; and the 401's `{"message":"unauthorized"}`. A server error is 500 with 1000003, `System exception`, and the server's report of it holds an error id that the answer does not carry.
 
 ## The assistant
 

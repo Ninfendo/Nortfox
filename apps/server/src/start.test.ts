@@ -206,6 +206,20 @@ describe("startServer", () => {
     // Nothing listens on the port: it is free to take.
     await closeListener(await listenOn(port));
   });
+
+  it("refuses an app with a /3 route added after createApp, and listens on nothing", async () => {
+    const free = await listenOn(0);
+    const address = free.address();
+    const port = typeof address === "object" && address !== null ? address.port : 0;
+    await closeListener(free);
+
+    const stray = app();
+    stray.hono.get("/3/stray", (c) => c.text("stray"));
+    await expect(startServer({ app: stray, port })).rejects.toThrow(
+      "The app serves routes under /3 or /oauth-v1 that are not the compatible API's:\n- GET /3/stray is a route under /3 that is not the compatible API's catch-all.",
+    );
+    await closeListener(await listenOn(port));
+  });
 });
 
 describe("readServerVersion", () => {

@@ -24,7 +24,7 @@ import type { CompanyAccess, ContextResolver, Principal, PrincipalKind } from ".
 import { KeysInFlight } from "../src/api/idempotency.ts";
 import { CompanyTurns } from "../src/api/turns.ts";
 import { handleData, handleList, ok, refused, type Handler, type OutputOf, type RunnerDeps, type Services } from "../src/api/operation.ts";
-import { assertV1Routes } from "../src/api/route-guard.ts";
+import { assertCompatibleRoutes, assertV1Routes } from "../src/api/route-guard.ts";
 import { createApp, type AppOptions, type ServerApp } from "../src/app.ts";
 import { InstallKey } from "../src/auth/install-key.ts";
 import { PasswordHasher, type PasswordCost } from "../src/auth/password.ts";
@@ -472,7 +472,7 @@ export function appPoolRewriting(db: TestDatabase, max: number, rewrite: (text: 
   return { pool, database: databaseOver(pool, (error) => errors.push(error)), errors };
 }
 
-/** The test app: the test registry and handlers, the passwords at the tests' small cost, the test public origin, and the routes checked as startServer checks them. */
+/** The test app: the test registry and handlers, the passwords at the tests' small cost, the test public origin, and the routes under /v1, /3 and /oauth-v1 checked as startServer checks them. */
 export function buildTestApp(options: Pick<AppOptions, "database" | "resolve"> & Partial<AppOptions>): ServerApp {
   const app = createApp({
     version: TEST_VERSION,
@@ -486,6 +486,7 @@ export function buildTestApp(options: Pick<AppOptions, "database" | "resolve"> &
     ...options,
   });
   assertV1Routes(app);
+  assertCompatibleRoutes(app);
   return app;
 }
 

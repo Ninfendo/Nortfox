@@ -13,6 +13,11 @@
 #   with no port of its own, and Caddy in front of it, on a network with
 #   IPv6, so Docker hands an IPv6 client to Caddy with its own address;
 # - the setup command prints the first identity's link in the running stack;
+# - compatible-login.ts, with Caddy's root certificate: the compatible API
+#   under /3 answers the server's JSON through Caddy, its 2000311 with no
+#   token and its 2000764 for a path in other letters, while /3x and a path
+#   under /3 with a dot segment get the web app's page, each answer with the
+#   five browser headers;
 # - mcp-login.ts, with Caddy's root certificate: the OAuth discovery paths
 #   answer the server's JSON through Caddy, never the web app's page, every
 #   answer over HTTPS carries the five browser headers, and an MCP client
@@ -242,6 +247,9 @@ for _ in $(seq 60); do
 done
 expect "the server's answer through Caddy over HTTPS" "$answers" yes
 
+step "the compatible API through Caddy."
+NORTFOX_COMPOSE_ORIGIN=$origin node --conditions=@nortfox/source "$(native "$here/compatible-login.ts")"
+
 step "discovery, login and a tool call through Caddy."
 NORTFOX_COMPOSE_ORIGIN=$origin NORTFOX_SETUP_LINK=$link node --conditions=@nortfox/source "$(native "$here/mcp-login.ts")"
 
@@ -339,4 +347,4 @@ for _ in $(seq 90); do
 done
 expect "the server's health after a start with its own key" "$health" healthy
 
-step "passed: discovery, login and a tool call work through Caddy, Caddy's own answers carry the headers and its log no token and no client's address, and the server refuses another install key."
+step "passed: the compatible API answers through Caddy, discovery, login and a tool call work through Caddy, Caddy's own answers carry the headers and its log no token and no client's address, and the server refuses another install key."

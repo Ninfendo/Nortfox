@@ -1,0 +1,40 @@
+# The compatible API
+
+NortFox serves a second API beside `/v1`: the paths and the answers of Fortnox's API, so a program written for Fortnox keeps working with NortFox ([decision 12](../../../../../docs/decisions/0012-compatible-api.md)). This page tells such a program what changes. It is the one page of NortFox that names Fortnox. Everywhere else, NortFox calls it "the established system". The rules of the compatible API are in [docs/api.md](../../../../../docs/api.md#the-compatible-api).
+
+Slice 2e builds this API in six parts. This page grows with each part, and with each later slice that adds an endpoint. Part 1 brings the paths, the errors, the answers on the wire and the first endpoint. The login comes with parts 3 to 5, so until then no program can call an endpoint with a token.
+
+## What changes for a program
+
+- **The addresses.** Fortnox's two hosts become the install's own host, with the same paths:
+
+  | Fortnox | NortFox |
+  | --- | --- |
+  | `https://api.fortnox.se/3/...` | `https://<your NortFox host>/3/...` |
+  | `https://apps.fortnox.se/oauth-v1/...` | `https://<your NortFox host>/oauth-v1/...` |
+
+- **The login** (parts 3 to 5). A system administrator of the company registers the program as a client in NortFox, in a browser session. The program gets a new client id and secret, and logs in once with them, by the same flow as with Fortnox. A service account needs the company's tenant id in NortFox, which `DatabaseNumber` of `GET /3/companyinformation` gives.
+
+## The endpoints that exist
+
+| Method and path | Scope | What it calls |
+| --- | --- | --- |
+| `GET /3/companyinformation` | `companyinformation` | `getCompany`, the same operation as `GET /v1/company` |
+
+## What NortFox does differently
+
+- **JSON only.** A request whose `Accept` allows no JSON gets 400 with 1000030, also one that asks only for XML. Fortnox answers such a request in XML. NortFox may add XML in a slice of its own.
+- **`Cache-Control: no-store` on every answer.** Fortnox sends it only at its login. The answers hold company data and personal data, so no cache may keep them. A program does not notice the header.
+- **No licence errors.** NortFox sells no licences, so no endpoint refuses a call for one.
+- **Every token is looked up on every request** (part 4b). So a revoked consent and a deleted client stop their access tokens at once, not when they expire.
+- **The forms of a client's id and secret** (part 3). A client id is `nfg_` and 8 letters and digits, and a secret `nfx_` and 28: the lengths of Fortnox's, with NortFox's prefix, so NortFox's scans find a secret that leaks. A program that takes only letters and digits in these fields refuses the `_`.
+
+## What waits on a check
+
+Where a fact about Fortnox's API was not seen, NortFox takes a default, and changes it once a check shows the fact:
+
+- Which `Accept` values Fortnox refuses. NortFox refuses one that allows no JSON.
+- A `Content-Type` that is not JSON with no body. Fortnox refuses such a body on a GET with 1000031, as seen; NortFox refuses a body only, and passes the header alone. A request has a body when `Transfer-Encoding` or a `Content-Length` that is not 0 names one.
+- The order of the checks. Fortnox was seen to check the route before the token, and the scope before the query. NortFox checks the `Accept` and the `Content-Type` after the token and the scope. A path id that is not an integer gets 2004968 with the route, before the token. A path id past `integer` gets its answer after the format.
+- A path id past PostgreSQL's `integer`. NortFox gives the endpoint's answer for an id that names nothing.
+- A bearer token that was revoked. NortFox gives the 401 of a token that names nothing.

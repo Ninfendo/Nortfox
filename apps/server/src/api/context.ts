@@ -15,7 +15,8 @@
 // nothing when the request names no actor. It never reads the body. The
 // surface tells the resolver which surface asks, and adds the channel to the
 // principal. The server's resolver (auth/resolver.ts) reads an API token or
-// the session cookie on /v1, and an MCP client's access token on /mcp. The
+// the session cookie on /v1, an MCP client's access token on /mcp, and a
+// compatible access token on /3, where it never reads the cookie. The
 // tests pass their own resolver. No setting turns on a fixed actor.
 //
 // A token, an API token or an MCP client's, is an integration in its one
@@ -175,7 +176,7 @@ export interface CompanyContext extends RequestContext {
 /**
  * Reads the principal from a request's headers, or gives undefined when the
  * request names no actor. `surface` is the surface that asks: rest for /v1,
- * mcp for /mcp, which take different credentials.
+ * mcp for /mcp and compatible for /3, which take different credentials.
  */
 export type ContextResolver = (request: Request, surface: Channel) => Promise<Principal | undefined>;
 

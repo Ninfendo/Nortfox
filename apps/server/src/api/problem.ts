@@ -39,7 +39,7 @@ export function languageOf(principal: { readonly language: Language } | undefine
   return principal?.language ?? "sv";
 }
 
-/** What the server tells of an error it did not expect: the error, and the id that its answer carries. */
+/** What the server tells of an error it did not expect: the error, and the error id of a 500. /v1's 500 carries that id. /3's 500 carries none, so its id is a new one. */
 export type Reporter = (error: unknown, errorId?: string) => void;
 
 /** A refusal as an HTTP answer: its status, its problem details and its headers. */

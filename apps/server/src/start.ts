@@ -2,7 +2,7 @@
 
 import { serve } from "@hono/node-server";
 import type { AddressInfo } from "node:net";
-import { assertV1Routes } from "./api/route-guard.ts";
+import { assertCompatibleRoutes, assertV1Routes } from "./api/route-guard.ts";
 import type { ServerApp } from "./app.ts";
 
 export const DEFAULT_PORT = 4100;
@@ -25,9 +25,10 @@ export interface RunningServer {
 
 /**
  * Serves a built app. Port 0 picks a free port. It first checks the app's
- * routes: a route under /v1 that is not in the registry, added anywhere after
- * createApp, stops the server before it listens. Its close stops the
- * listener, waits for the open connections, and then for every request that
+ * routes, so it finds one added anywhere after createApp: a route under /v1
+ * that is not in the registry, or a route under /3 or /oauth-v1 that is not
+ * the compatible API's, stops the server before it listens. Its close stops
+ * the listener, waits for the open connections, and then for every request that
  * still runs and the work queued for after the answers, such as the entries
  * of a failed sign-in, so a stop that ends the database pool next loses none
  * of it. A request whose client has left has no connection to wait for, but
@@ -38,6 +39,7 @@ export function startServer(options: { readonly app: ServerApp; readonly port: n
   return new Promise((resolve) => {
     // A throw here rejects the promise, before anything listens.
     assertV1Routes(options.app);
+    assertCompatibleRoutes(options.app);
     const { hono, afterAnswer } = options.app;
     const fetch = async (request: Request, env: unknown): Promise<Response> => {
       const running = afterAnswer.batch();

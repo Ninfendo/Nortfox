@@ -3,16 +3,19 @@
 // The app: /v1 from the registry, /mcp with a tool for each of its
 // operations, the MCP login's metadata documents and OAuth endpoints, which
 // the install's public origin issues (api/oauth.ts), the form POSTs of an
-// OIDC provider's answer (api/oidc-callbacks.ts), the API description at
+// OIDC provider's answer (api/oidc-callbacks.ts), the compatible API under /3
+// (modules/compatible-api: the established API's paths and answers over the
+// same operations, decision 12), the API description at
 // /openapi.json, and problem details for an unknown path and for an error
 // the server did not expect. The operations that run before sign-in and the
 // OAuth routes share one limit per address (api/rate-limit.ts). createApp
 // checks what it is given: the registry guard runs on the registry, each
-// operation must have exactly one handler, and each allowed origin must be
-// an origin as a browser sends it. It never listens; startServer does that,
-// after it checks the app's /v1 routes.
+// operation must have exactly one handler, each compatible route must call
+// an operation of the registry that names a scope, and each allowed origin
+// must be an origin as a browser sends it. It never listens; startServer
+// does that, after it checks the app's routes under /v1, /3 and /oauth-v1.
 //
-// /v1 and /mcp share the runner's dependencies, above all the idempotency
+// /v1, /mcp and /3 share the runner's dependencies, above all the idempotency
 // keys in flight, so a key that a REST request holds gives 409 to an MCP
 // call, and the other way round. They share the allowed origins too: /v1's
 // cross-site check and /mcp's Origin check take the same list. The install
@@ -21,10 +24,11 @@
 // every password, at most as many at once as the host has cores. The
 // install's mail, when it has one set up, sends the invitations.
 //
-// An error that the server did not expect goes to the reporter, with the
-// error id that its 500 carries. The default one logs only what
-// api/report.ts lets through: never a database error's detail, a token, a
-// personnummer or an e-mail address.
+// An error that the server did not expect goes to the reporter, with an
+// error id: the one that /v1's 500 carries, and a new one for /3's 500,
+// which carries none. The default one logs only what api/report.ts lets
+// through: never a database error's detail, a token, a personnummer or an
+// e-mail address.
 
 import { PERMISSIONS, REGISTRY, registryProblems, type Operation } from "@nortfox/contract";
 import { SHADCN_THEMES, type ThemeData } from "@nortfox/engine";
@@ -47,6 +51,9 @@ import type { Database } from "./db/database.ts";
 import type { InstallMail } from "./mail/mailer.ts";
 import { guardedBankId, type BankIdProvider } from "./modules/auth/bankid/provider.ts";
 import { OidcProviders } from "./modules/auth/oidc.ts";
+import { mountCompatible } from "./modules/compatible-api/mount.ts";
+import type { CompatibleRoute } from "./modules/compatible-api/route.ts";
+import { COMPATIBLE_ROUTES } from "./modules/compatible-api/routes.ts";
 import { loginFormRoute, mountLinkForm } from "./api/oidc-callbacks.ts";
 import { serverHandlers } from "./handlers.ts";
 import { openApiDocument } from "./openapi.ts";
@@ -65,9 +72,15 @@ export interface AppOptions {
   readonly registry?: readonly Operation[];
   /** One handler per operation. By default the server's own. */
   readonly handlers?: readonly Handler[];
+  /**
+   * The compatible API's routes under /3, each a registry operation's. By
+   * default the table that ships (modules/compatible-api/routes.ts). A test
+   * passes its own test-only routes (plan D44).
+   */
+  readonly compatibleRoutes?: readonly CompatibleRoute[];
   /** The permissions an operation may need besides "public". By default the contract's. */
   readonly permissions?: readonly string[];
-  /** Told of every error that answers 500, with the id that its answer carries, and of work after an answer that fails. By default the safe report on console.error (api/report.ts). */
+  /** Told of every error that answers 500, with an error id: the one that /v1's 500 carries, or a new one for /3's 500, which carries none. Also told of work after an answer that fails. By default the safe report on console.error (api/report.ts). */
   readonly report?: Reporter;
   /** The server's clock. By default the system's. */
   readonly now?: () => Date;
@@ -235,6 +248,7 @@ export function createApp(options: AppOptions): ServerApp {
   mountLinkForm(hono, callbacks);
   mountOAuth(hono, { database: options.database, now, publicOrigin: options.publicOrigin, trustProxy, limit: deps.limit });
   mountMcp(hono, handlers, { ...deps, version: options.version });
+  mountCompatible(hono, options.compatibleRoutes ?? COMPATIBLE_ROUTES, handlers, deps);
   // The description is rendered once, at start.
   const description = JSON.stringify(openApiDocument(registry, options.version));
   hono.get("/openapi.json", () => new Response(description, { headers: { "Content-Type": "application/json" } }));

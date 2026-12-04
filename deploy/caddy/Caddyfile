@@ -6,9 +6,11 @@
 # certificate authority for a public name, and from its own for localhost.
 #
 # The server's paths go to the server: the API under /v1, the OAuth endpoints
-# among them, MCP at /mcp, the API's description, and the OAuth discovery
-# paths under /.well-known/. Every other path gets the web app's files, and a
-# path that is no file gets the web app's page, index.html, as a single-page
+# among them, MCP at /mcp, the API's description, the OAuth discovery
+# paths under /.well-known/, and the compatible API under /3, which answers
+# each path there that it does not know itself. Every other path gets the
+# web app's files, and a path that is no file gets the web app's page,
+# index.html, as a single-page
 # app is served. So a client that asks the server never gets the page in its
 # place, and the compose test can tell the two apart. @server matches the
 # request's URI as Caddy passes it to the server, letter case and all, and
@@ -69,7 +71,7 @@
 	}
 
 	@server {
-		expression `{http.request.uri}.matches("^(/v1|/v1/[^?]*|/mcp|/openapi[.]json|/[.]well-known/oauth-protected-resource|/[.]well-known/oauth-protected-resource/[^?]*|/[.]well-known/oauth-authorization-server|/[.]well-known/oauth-authorization-server/[^?]*|/[.]well-known/openid-configuration)([?].*)?$") && !{http.request.uri}.matches("^[^?]*/([.]|%2[Ee])([.]|%2[Ee])?([/?]|$)")`
+		expression `{http.request.uri}.matches("^(/v1|/v1/[^?]*|/mcp|/openapi[.]json|/[.]well-known/oauth-protected-resource|/[.]well-known/oauth-protected-resource/[^?]*|/[.]well-known/oauth-authorization-server|/[.]well-known/oauth-authorization-server/[^?]*|/[.]well-known/openid-configuration|/3|/3/[^?]*)([?].*)?$") && !{http.request.uri}.matches("^[^?]*/([.]|%2[Ee])([.]|%2[Ee])?([/?]|$)")`
 	}
 
 	handle @server {

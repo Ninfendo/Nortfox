@@ -72,8 +72,13 @@ import { CompanyAccess, InvitationEntry, LiveMembership, ResolvedMembership } fr
 /** The kinds of actor the database knows. */
 export type ActorKind = "user" | "system" | "integration";
 
-/** The clients a request comes through, which the behandlingshistorik records. */
-export type Channel = "rest" | "mcp";
+/**
+ * The clients a request comes through, which the behandlingshistorik
+ * records: /v1, /mcp, and the compatible API, /3 (slice 2e). The
+ * history's check takes rest and mcp; the migration of 2e's part 2 adds
+ * compatible, before the first compatible write. A read writes no history.
+ */
+export type Channel = "rest" | "mcp" | "compatible";
 
 /** What an integration acts through (decision 2): an API token, or an MCP client. */
 export type ViaKind = "api-token" | "mcp-client";

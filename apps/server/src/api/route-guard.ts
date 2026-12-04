@@ -9,8 +9,14 @@
 // at a registry path, nor a pinned route. It runs where the app is served:
 // startServer runs it before it listens, and the test app builders run it,
 // so a route added after createApp, anywhere, stops the server.
+//
+// The compatible API (slice 2e) serves /3 through one catch-all and
+// /oauth-v1 through the endpoints that this file pins, and the guard names
+// any other route there. Its route table is checked where createApp mounts
+// it: each row calls a registry operation that names a scope.
 
 import type { Operation } from "@nortfox/contract";
+import type { CompatibleRoute } from "../modules/compatible-api/route.ts";
 
 /** A route as Hono lists it. */
 export interface Route {
@@ -84,5 +90,87 @@ export function assertV1Routes(app: RoutedApp): void {
   const problems = v1RouteProblems(app.hono.routes, app.registry);
   if (problems.length > 0) {
     throw new Error(`The app serves routes under /v1 that are not in the registry:\n${problems.map((problem) => `- ${problem}`).join("\n")}`);
+  }
+}
+
+/**
+ * The routes of the compatible API (slice 2e; plan 2.3): one catch-all for
+ * /3, which routes each established path to its row of the route table
+ * (modules/compatible-api/request.ts), and the endpoints of /oauth-v1, which
+ * come with the slice's login. Each is pinned here, by its exact method and
+ * path, so a new one is a change of this list.
+ */
+export const PINNED_COMPATIBLE_ROUTES: readonly Route[] = [
+  { method: "ALL", path: "/3" },
+  { method: "ALL", path: "/3/*" },
+];
+
+/** The first segment of a route's path. */
+function firstSegment(path: string): string {
+  return path.replace(/^\//, "").replace(/\/.*$/s, "");
+}
+
+/**
+ * Each route whose first segment is 3 or oauth-v1 and that is not pinned. A
+ * route whose first segment is a parameter or a wildcard could serve a /v1
+ * path too, so v1RouteProblems names it.
+ */
+export function compatibleRouteProblems(routes: readonly Route[]): string[] {
+  const pinned = new Set(PINNED_COMPATIBLE_ROUTES.map((route) => `${route.method} ${route.path}`));
+  return routes
+    .filter((route) => !pinned.has(`${route.method} ${route.path}`))
+    .flatMap((route) => {
+      switch (firstSegment(route.path)) {
+        case "3":
+          return [`${route.method} ${route.path} is a route under /3 that is not the compatible API's catch-all.`];
+        case "oauth-v1":
+          return [`${route.method} ${route.path} is a route under /oauth-v1 that the compatible API does not pin.`];
+        default:
+          return [];
+      }
+    });
+}
+
+/** An established path: /3, then segments that are each a name in lower case or digits, or a path id, {name}. */
+const COMPATIBLE_PATH = /^\/3(\/([a-z0-9]+|\{[A-Za-z]+\}))+$/;
+
+/**
+ * What is wrong with a table of compatible routes, for `operations`, the
+ * registry the app serves: a row whose path is not an established path, a
+ * method and path that come twice, an operation that is not in the
+ * registry, one that names no scope, which no token may call, and a path id
+ * with no answer for an id that names nothing. createApp refuses such a
+ * table (modules/compatible-api/mount.ts).
+ */
+export function compatibleTableProblems(table: readonly CompatibleRoute[], operations: readonly Operation[]): string[] {
+  const seen = new Set<string>();
+  return table.flatMap((row) => {
+    const name = `${row.method} ${row.path}`;
+    const problems: string[] = [];
+    if (!COMPATIBLE_PATH.test(row.path)) {
+      problems.push(`The compatible route ${name} is not a path under /3/ with a name or a {name} in each segment.`);
+    }
+    if (seen.has(name)) {
+      problems.push(`The compatible route ${name} comes twice.`);
+    }
+    seen.add(name);
+    if (!operations.includes(row.operation)) {
+      problems.push(`The compatible route ${name} calls ${row.operation.operationId}, which is not in the registry.`);
+    }
+    if (row.operation["x-nortfox"].scope === null) {
+      problems.push(`The compatible route ${name} calls ${row.operation.operationId}, which names no scope.`);
+    }
+    if (row.path.includes("{") && row.unknownId === undefined) {
+      problems.push(`The compatible route ${name} has a path id and no answer for an id that names nothing.`);
+    }
+    return problems;
+  });
+}
+
+/** Throws when the app serves a route under /3 or /oauth-v1 that is not the compatible API's. */
+export function assertCompatibleRoutes(app: Pick<RoutedApp, "hono">): void {
+  const problems = compatibleRouteProblems(app.hono.routes);
+  if (problems.length > 0) {
+    throw new Error(`The app serves routes under /3 or /oauth-v1 that are not the compatible API's:\n${problems.map((problem) => `- ${problem}`).join("\n")}`);
   }
 }

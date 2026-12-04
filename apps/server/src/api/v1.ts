@@ -128,7 +128,7 @@ export interface V1Deps extends RunnerDeps {
   readonly resolve: ContextResolver;
   /** The browser origins of the install, each as a browser serialises it: /v1's cross-site check and /mcp's Origin check. */
   readonly allowedOrigins: ReadonlySet<string>;
-  /** Told of every error that answers 500, with the id that its answer carries, and of work after an answer that fails. */
+  /** Told of every error that answers 500, with an error id: the one that /v1's 500 carries, or a new one for /3's 500, which carries none. Also told of work after an answer that fails. */
   readonly report: Reporter;
   /** Where each call's work for after its answer goes. */
   readonly afterAnswer: AfterAnswerQueue;
