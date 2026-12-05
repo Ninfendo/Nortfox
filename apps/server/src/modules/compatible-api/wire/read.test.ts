@@ -6,17 +6,23 @@
 // then, once they pass, with each number kept as its own text, never a
 // float. Bytes that are not UTF-8, and text that is not JSON, get 2002115.
 // A body that ends early is the client's failure: 2002115 too, never a
-// fault of the server. A body past the limit gets 2002115: by its
-// Content-Length before a byte is read, or by its bytes once they pass the
-// limit, whatever ends it. A key __proto__ is a plain key. A body of no bytes,
-// or of whitespace alone, is empty, which the wrapper's check refuses.
+// fault of the server. A body past the limit gets 413 Content Too Large with
+// no body, as the owner chose on 2026-12-05 (#152): by its Content-Length
+// before a byte is read, or by its bytes once they pass the limit, whatever
+// ends it, and the reader stops there. A key __proto__ is a plain key. A body
+// of no bytes, or of whitespace alone, is empty, which the wrapper's check
+// refuses.
 
 import { describe, expect, it } from "vitest";
 import { BODY_LIMIT } from "../../../api/v1.ts";
 import type { Step } from "../step.ts";
+import { NO_BODY } from "./json.ts";
 import { JsonNumber, exactValue, readJsonBody } from "./read.ts";
 
 const NOT_JSON = { ok: false, answer: { status: 400, body: { ErrorInformation: { error: 1, message: "Error deserializing JSON: JSON_ERROR_SYNTAX", code: 2002115 } } } };
+
+/** A body past the limit: 413 Content Too Large, with no body. */
+const TOO_LARGE = { ok: false, answer: { status: 413, body: NO_BODY } };
 
 function post(body: string | Uint8Array | ReadableStream<Uint8Array> | null, headers: Record<string, string> = {}): Request {
   return new Request("https://nortfox.example/3/testthings", { method: "POST", body, headers, ...(body instanceof ReadableStream ? { duplex: "half" } : {}) });
@@ -76,8 +82,11 @@ function json(size: number): string {
 }
 
 /** A step in a few words, so that a failing check never prints a body of 1 MiB. */
-function outcome(step: { readonly ok: boolean; readonly answer?: unknown }): string {
-  return step.ok ? "read" : JSON.stringify(step.answer);
+function outcome(step: { readonly ok: boolean; readonly answer?: { readonly status: number; readonly body: unknown } }): string {
+  if (step.ok) {
+    return "read";
+  }
+  return step.answer?.body === NO_BODY ? `${String(step.answer.status)} with no body` : JSON.stringify(step.answer);
 }
 
 /** A body stream that sends `count` chunks and then closes, and counts how often it is asked for more. */
@@ -183,12 +192,12 @@ describe("readJsonBody", () => {
     expect(await readJsonBody(post(" \t\r\n "))).toEqual({ ok: true, value: { text: " \t\r\n ", plain: undefined } });
   });
 
-  it("refuses a body whose Content-Length is past /v1's limit with 2002115, before a byte is read, and reads one at the limit", async () => {
+  it("refuses a body whose Content-Length is past /v1's limit with 413 and no body, before a byte is read, and reads one at the limit", async () => {
     // A stream that would give a good body: only its Content-Length refuses it, and it is never read.
     const short = sending('{"a":1}');
     const refused = post(short.stream, { "content-length": String(BODY_LIMIT + 1) });
     expect(refused.headers.get("content-length")).toBe(String(BODY_LIMIT + 1));
-    expect(await readJsonBody(refused)).toEqual(NOT_JSON);
+    expect(await readJsonBody(refused)).toEqual(TOO_LARGE);
     expect(refused.bodyUsed).toBe(false);
     // The same body with no Content-Length is read to its end.
     const control = sending('{"a":1}');
@@ -202,15 +211,15 @@ describe("readJsonBody", () => {
     expect(outcome(await readJsonBody(atLimit))).toBe("read");
   });
 
-  it("refuses a body with no Content-Length with 2002115 once its bytes pass /v1's limit, and stops reading it", async () => {
+  it("refuses a body with no Content-Length with 413 and no body once its bytes pass /v1's limit, and stops reading it", async () => {
     // Good JSON one byte past the limit: only its size refuses it.
     const past = post(json(BODY_LIMIT + 1));
     expect(past.headers.get("content-length")).toBeNull();
-    expect(outcome(await readJsonBody(past))).toBe(outcome(NOT_JSON));
+    expect(outcome(await readJsonBody(past))).toBe("413 with no body");
     expect(outcome(await readJsonBody(post(json(BODY_LIMIT))))).toBe("read");
     // A stream of 2 MiB of JSON's whitespace that closes as it should: it is read up to the limit and cancelled.
     const chunked = closing(2 * CHUNKS_TO_LIMIT);
-    expect(outcome(await readJsonBody(post(chunked.stream)))).toBe(outcome(NOT_JSON));
+    expect(outcome(await readJsonBody(post(chunked.stream)))).toBe("413 with no body");
     expect(chunked.cancelled()).toBe(true);
     // It is asked for the chunk that passes the limit, and at most one more, never for the rest.
     expect(chunked.pulls()).toBeLessThanOrEqual(CHUNKS_TO_LIMIT + 2);
@@ -223,8 +232,22 @@ describe("readJsonBody", () => {
     expect(whole.cancelled()).toBe(false);
   });
 
-  it("gives a body past /v1's limit that then ends early 2002115", async () => {
-    const chunks = Array.from({ length: CHUNKS_TO_LIMIT + 1 }, () => CHUNK);
-    expect(await readJsonBody(post(endingEarly(chunks)))).toEqual(NOT_JSON);
+  it("gives a body that passes /v1's limit before it ends early 413, and one that ends early at the limit 2002115", async () => {
+    // The chunk that passes the limit comes before the failure, so the reader stops there and never meets it.
+    const past = Array.from({ length: CHUNKS_TO_LIMIT + 1 }, () => CHUNK);
+    expect(await readJsonBody(post(endingEarly(past)))).toEqual(TOO_LARGE);
+    // A body of the limit's size that then fails cannot be read: 2002115, as a shorter one.
+    const atLimit = Array.from({ length: CHUNKS_TO_LIMIT }, () => CHUNK);
+    expect(await readJsonBody(post(endingEarly(atLimit)))).toEqual(NOT_JSON);
+  });
+
+  it("keeps 2002115 for a body of exactly the limit's size that it cannot read", async () => {
+    // Bytes that are not UTF-8, sent with their Content-Length, and text that is not JSON, 1 MiB of each.
+    const notUtf8 = new Uint8Array(BODY_LIMIT).fill(0x20);
+    notUtf8[0] = 0xff;
+    expect(await readJsonBody(post(notUtf8, { "content-length": String(BODY_LIMIT) }))).toEqual(NOT_JSON);
+    const notJson = `{"a":${" ".repeat(BODY_LIMIT - 5)}`;
+    expect(notJson.length).toBe(BODY_LIMIT);
+    expect(await readJsonBody(post(notJson))).toEqual(NOT_JSON);
   });
 });

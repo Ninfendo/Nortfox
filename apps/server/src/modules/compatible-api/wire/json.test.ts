@@ -4,11 +4,12 @@
 // wire form. application/json with no charset and Cache-Control: no-store,
 // and no other header of its own; compact JSON; / as \/; each code unit past
 // ASCII as \u and four lower-case hex digits; & as it is; an exact number
-// with no trailing zero and no exponent.
+// with no trailing zero and no exponent. An answer with no body, the 413 of
+// a body past 1 MiB, has the same two headers and no body.
 
 import { describe, expect, it } from "vitest";
 import { ExactDecimal } from "./decimal.ts";
-import { wireResponse, wireText } from "./json.ts";
+import { NO_BODY, wireResponse, wireText } from "./json.ts";
 
 /** The start of an escape, a backslash and u, so each expected escape below names its code unit in hex. */
 const U = "\\u";
@@ -68,5 +69,16 @@ describe("wireResponse", () => {
       ["content-type", "application/json"],
     ]);
     expect(await response.text()).toBe(String.raw`{"ErrorInformation":{"error":1,"message":"Ogiltig parameter i anropet.","code":2000588}}`);
+  });
+
+  it("writes no body for an answer that has none, with the same two headers", async () => {
+    const response = wireResponse({ status: 413, body: NO_BODY });
+    expect(response.status).toBe(413);
+    expect(response.body).toBeNull();
+    expect([...response.headers]).toEqual([
+      ["cache-control", "no-store"],
+      ["content-type", "application/json"],
+    ]);
+    expect(await response.text()).toBe("");
   });
 });

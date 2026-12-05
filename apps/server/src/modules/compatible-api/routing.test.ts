@@ -11,11 +11,13 @@
 // with 2004968, and one past PostgreSQL's integer the route's answer for an
 // id that names nothing, without asking the operation. An error in a route
 // is answered 500 with 1000003, never with problem details, and reported
-// with an error id. No path under /3 gets the app's problem 404.
+// with an error id. No path under /3 gets the app's problem 404, and a body
+// past 1 MiB gets 413 with no body, never /v1's problem 413.
 
 import { beforeAll, describe, expect, it } from "vitest";
 import { bearer, testResolver, tokenPrincipalOf } from "../../../test/api.ts";
 import { FAILING_NUMBER, KNOWN_NUMBER, compatibleTestApp, type NumberedLog } from "../../../test/compatible.ts";
+import { BODY_LIMIT } from "../../api/v1.ts";
 import type { ServerApp } from "../../app.ts";
 
 const COMPANY = "0f5e7a3b-2c4d-4e6f-8a9b-1c2d3e4f5a6b";
@@ -122,9 +124,16 @@ describe("the compatible routing", () => {
       expect([...answer.headers.keys()]).toEqual(["cache-control", "content-type"]);
     });
 
-    it("never gives a path under /3 the app's problem 404", async () => {
+    it("never gives a path under /3 the app's problem details: no problem 404, and no problem 413 for a body past 1 MiB", async () => {
       for (const path of ["/3", "/3/", "/3/nosuch", "/3/v1/health"]) {
         expect((await read(app.hono.request(path))).type).toBe("application/json");
+      }
+      // A body past the limit, by its Content-Length and by its bytes: 413 with the wire's two headers and no body.
+      const json = { ...bearer("reader"), "content-type": "application/json" };
+      const counted = app.hono.request("/3/testthings", { method: "POST", headers: { ...json, "content-length": String(BODY_LIMIT + 1) }, body: "{}" });
+      const streamed = app.hono.request("/3/testthings", { method: "POST", headers: json, body: " ".repeat(BODY_LIMIT + 1) });
+      for (const answer of [await read(counted), await read(streamed)]) {
+        expect(answer).toEqual({ status: 413, headers: ["cache-control", "content-type"], type: "application/json", cache: "no-store", text: "" });
       }
     });
   });

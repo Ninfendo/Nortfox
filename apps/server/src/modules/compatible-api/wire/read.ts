@@ -21,19 +21,22 @@
 // Windows, and one more than about 2,000 to 2,300 levels deep on Node 24.22
 // on Linux. wire/read.test.ts pins a wide band.
 //
-// The body is read as bytes up to /v1's limit, 1 MiB, and decoded as UTF-8:
-// a Content-Length past the limit is refused before a byte is read, and a
-// body without one as it comes. Bytes that are not UTF-8, and text that is
-// not JSON, get 2002115. A body that ends early, as when its client closes
-// the connection, is the client's failure and gets 2002115 too, never a
-// reported fault of the server (#89). A body past the limit gets 2002115 as
-// well: NortFox's default, since the established answer was not seen. A body
-// of no bytes, or of JSON's whitespace alone, is empty, and the wrapper's
-// check refuses it (body/wrapper.ts).
+// The body is read as bytes up to /v1's limit, 1 MiB, and decoded as UTF-8.
+// A body past the limit gets 413 Content Too Large with no body, by the HTTP
+// standard (RFC 9110, 15.5.14), as the owner chose on 2026-12-05 (#152): a
+// Content-Length past the limit before a byte is read, and a body without
+// one as it comes, and the reader stops there. The established answer was
+// not seen. /v1 answers 413 too, but with problem details, which never reach
+// /3. Bytes that are not UTF-8, and text that is not JSON, get 2002115. A
+// body that ends early, as when its client closes the connection, is the
+// client's failure and gets 2002115 too, never a reported fault of the
+// server (#89). A body of no bytes, or of JSON's whitespace alone, is empty,
+// and the wrapper's check refuses it (body/wrapper.ts).
 
 import { BODY_LIMIT } from "../../../api/v1.ts";
 import { CATALOGUE } from "../errors/catalogue.ts";
 import { fails, passes, type Step } from "../step.ts";
+import { NO_BODY } from "./json.ts";
 
 /** A JSON number of a body, as its own text. */
 export class JsonNumber {
@@ -93,13 +96,16 @@ export interface JsonBody {
   readonly plain: unknown;
 }
 
-/** The body as JSON by a plain parse, with its text, or 2002115. */
+/** A body past the limit: 413 Content Too Large, with no body. */
+const TOO_LARGE: Step<never> = { ok: false, answer: { status: 413, body: NO_BODY } };
+
+/** The body as JSON by a plain parse, with its text, or 413 for a body past the limit, or 2002115. */
 export async function readJsonBody(request: Request): Promise<Step<JsonBody>> {
   let text: string;
   try {
     const bytes = await bodyBytes(request);
     if (bytes === undefined) {
-      return fails(CATALOGUE.notJson);
+      return TOO_LARGE;
     }
     text = UTF8.decode(bytes);
   } catch {
