@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The compatible reader of a request's body (issue #14, The body 1; plan
-// 2.10). It reads the body's bytes up to /v1's limit, as UTF-8, and parses
-// it as JSON twice: first plainly, for the checks that read no number, and
-// then, once they pass, with each number kept as its own text, never a
-// float. Bytes that are not UTF-8, and text that is not JSON, get 2002115.
+// 2.10). It reads the body's bytes up to /v1's limit, as UTF-8, and reads
+// the text once with the JSON reader of NortFox's own (#150), with each
+// number kept as its own text, never a float, and a value nested deep read
+// whole. Bytes that are not UTF-8, and text that is not JSON, get 2002115.
 // A body that ends early is the client's failure: 2002115 too, never a
 // fault of the server. A body past the limit gets 413 Content Too Large with
 // no body, as the owner chose on 2026-12-05 (#152): by its Content-Length
@@ -13,11 +13,11 @@
 // of no bytes, or of whitespace alone, is empty, which the wrapper's check
 // refuses.
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { BODY_LIMIT } from "../../../api/v1.ts";
-import type { Step } from "../step.ts";
 import { NO_BODY } from "./json.ts";
-import { JsonNumber, exactValue, readJsonBody } from "./read.ts";
+import { JsonNumber } from "./parse.ts";
+import { readJsonBody } from "./read.ts";
 
 const NOT_JSON = { ok: false, answer: { status: 400, body: { ErrorInformation: { error: 1, message: "Error deserializing JSON: JSON_ERROR_SYNTAX", code: 2002115 } } } };
 
@@ -62,12 +62,6 @@ function sending(text: string): { readonly stream: ReadableStream<Uint8Array>; p
   return { stream, pulls: () => pulls };
 }
 
-/** The body's value with each number as its own text, or the answer of its first problem. */
-async function exact(request: Request): Promise<Step<unknown>> {
-  const read = await readJsonBody(request);
-  return read.ok ? exactValue(read.value) : read;
-}
-
 /** A chunk of 64 KiB of JSON's whitespace. */
 const CHUNK = new Uint8Array(64 * 1024).fill(0x20);
 
@@ -110,46 +104,49 @@ function closing(count: number): { readonly stream: ReadableStream<Uint8Array>; 
 }
 
 describe("readJsonBody", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("keeps each number as its own text, and strings, booleans and null as they are", async () => {
-    const read = await exact(post('{"a":1.10,"b":[1e999999999,-0,200.50],"c":"200.50","d":true,"e":null}'));
+    const read = await readJsonBody(post('{"a":1.10,"b":[1e999999999,-0,200.50],"c":"200.50","d":true,"e":null}'));
     expect(read).toEqual({
       ok: true,
       value: { a: new JsonNumber("1.10"), b: [new JsonNumber("1e999999999"), new JsonNumber("-0"), new JsonNumber("200.50")], c: "200.50", d: true, e: null },
     });
   });
 
-  it("parses the body plainly first, and keeps its text, for the checks that read no number", async () => {
-    const text = '{"a":1.10,"b":[1e999999999,-0],"c":"200.50","d":true,"e":null}';
-    expect(await readJsonBody(post(text))).toEqual({ ok: true, value: { text, plain: { a: 1.1, b: [Number.POSITIVE_INFINITY, -0], c: "200.50", d: true, e: null } } });
+  it("reads the body once, never with JSON.parse", async () => {
+    const parse = vi.spyOn(JSON, "parse");
+    const [good, bad] = ['{"a":[1.10,{"b":-0}]}', '{"a":01}'];
+    expect(await readJsonBody(post(good))).toEqual({ ok: true, value: { a: [new JsonNumber("1.10"), { b: new JsonNumber("-0") }] } });
+    expect(await readJsonBody(post(bad))).toEqual(NOT_JSON);
+    // Vitest's own work between two awaits may call JSON.parse too, so only the bodies' texts count.
+    const texts = parse.mock.calls.map(([text]) => text);
+    expect(texts).not.toContain(good);
+    expect(texts).not.toContain(bad);
   });
 
   it("keeps a number of 100,000 digits as its text", async () => {
     const digits = "9".repeat(100_000);
-    const read = await exact(post(`{"a":${digits}}`));
+    const read = await readJsonBody(post(`{"a":${digits}}`));
     expect(read.ok && (read.value as { a: JsonNumber }).a.text).toBe(digits);
   });
 
-  it("takes a body nested 100,000 deep by its plain parse, and refuses it with 2002115 when its numbers are kept, which recurses", async () => {
-    const read = await readJsonBody(post(`{"a":${"[".repeat(100_000)}${"]".repeat(100_000)}}`));
-    expect(read.ok).toBe(true);
-    expect(read.ok && exactValue(read.value)).toEqual(NOT_JSON);
-  });
-
-  // The reviver recurses on the stack. The deepest value that it reads is
-  // about 1,700 levels on Node 24.19 on Windows, and about 2,000 to 2,300 on
-  // Node 24.22 on Linux. The band is wide, so no platform fails it, and a
-  // large change in Node's stack, or a reader that does not recurse, shows
-  // here.
-  it("keeps the numbers of a value nested 1,000 deep, and refuses one nested 4,000 deep with 2002115", async () => {
-    const nested = (depth: number): string => `{"a":${"[".repeat(depth)}1${"]".repeat(depth)}}`;
-    const shallow = await exact(post(nested(1_000)));
-    expect(outcome(shallow)).toBe("read");
-    let value = shallow.ok ? (shallow.value as { a: unknown }).a : undefined;
-    for (let depth = 0; depth < 1_000; depth += 1) {
-      value = (value as unknown[])[0];
+  // The reviver that kept each number's text before #150 recursed on the
+  // stack, and refused a value nested more than about 1,700 to 2,300 levels
+  // deep with 2002115, by the platform. The reader reads without recursion,
+  // as JSON.parse does, so the depth that a body of 1 MiB can hold is read.
+  it("keeps the numbers of values nested 1,000, 4,000 and 100,000 deep, as JSON.parse reads them", async () => {
+    for (const depth of [1_000, 4_000, 100_000]) {
+      const read = await readJsonBody(post(`{"a":${"[".repeat(depth)}1${"]".repeat(depth)}}`));
+      expect(outcome(read)).toBe("read");
+      let value = read.ok ? (read.value as { a: unknown }).a : undefined;
+      for (let level = 0; level < depth; level += 1) {
+        value = (value as unknown[])[0];
+      }
+      expect(value).toEqual(new JsonNumber("1"));
     }
-    expect(value).toEqual(new JsonNumber("1"));
-    expect(await exact(post(nested(4_000)))).toEqual(NOT_JSON);
   });
 
   it.each(['{"a":', "abc", "{'a':1}", '{"a":1,}', '{"a":01}', '{"a":.5}', '{"a":NaN}', "{} {}", '"\\x"'])("refuses %s, which is no JSON, with 2002115", async (text) => {
@@ -163,9 +160,9 @@ describe("readJsonBody", () => {
   });
 
   it("reads UTF-8 text, a byte order mark before it included", async () => {
-    expect(await exact(post('{"Name":"Grå"}'))).toEqual({ ok: true, value: { Name: "Grå" } });
+    expect(await readJsonBody(post('{"Name":"Grå"}'))).toEqual({ ok: true, value: { Name: "Grå" } });
     const marked = new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode('{"a":1}')]);
-    expect(await exact(post(marked))).toEqual({ ok: true, value: { a: new JsonNumber("1") } });
+    expect(await readJsonBody(post(marked))).toEqual({ ok: true, value: { a: new JsonNumber("1") } });
   });
 
   it("gives a body that ends early 2002115, as the client's failure", async () => {
@@ -175,21 +172,18 @@ describe("readJsonBody", () => {
 
   it("reads __proto__ as a plain key, and gives the object no other prototype", async () => {
     const read = await readJsonBody(post('{"__proto__":{"polluted":1},"a":2}'));
-    const kept = read.ok ? exactValue(read.value) : read;
-    // The plain parse's value, and the one with the numbers kept.
-    for (const value of [read.ok ? read.value.plain : undefined, kept.ok ? kept.value : undefined] as Record<string, unknown>[]) {
-      expect(Object.hasOwn(value, "__proto__")).toBe(true);
-      expect(Object.keys(value)).toEqual(["__proto__", "a"]);
-      expect(Object.getPrototypeOf(value)).toBe(Object.prototype);
-      expect((value as { polluted?: unknown }).polluted).toBeUndefined();
-    }
+    const value = (read.ok ? read.value : undefined) as Record<string, unknown>;
+    expect(Object.hasOwn(value, "__proto__")).toBe(true);
+    expect(Object.keys(value)).toEqual(["__proto__", "a"]);
+    expect(Object.getPrototypeOf(value)).toBe(Object.prototype);
+    expect((value as { polluted?: unknown }).polluted).toBeUndefined();
     expect(({} as { polluted?: unknown }).polluted).toBeUndefined();
   });
 
   it("gives a body of no bytes, or of whitespace alone, as empty", async () => {
-    expect(await readJsonBody(post(null))).toEqual({ ok: true, value: { text: "", plain: undefined } });
-    expect(await readJsonBody(post(""))).toEqual({ ok: true, value: { text: "", plain: undefined } });
-    expect(await readJsonBody(post(" \t\r\n "))).toEqual({ ok: true, value: { text: " \t\r\n ", plain: undefined } });
+    expect(await readJsonBody(post(null))).toEqual({ ok: true, value: undefined });
+    expect(await readJsonBody(post(""))).toEqual({ ok: true, value: undefined });
+    expect(await readJsonBody(post(" \t\r\n "))).toEqual({ ok: true, value: undefined });
   });
 
   it("refuses a body whose Content-Length is past /v1's limit with 413 and no body, before a byte is read, and reads one at the limit", async () => {
@@ -202,7 +196,7 @@ describe("readJsonBody", () => {
     // The same body with no Content-Length is read to its end.
     const control = sending('{"a":1}');
     const sent = post(control.stream);
-    expect(await readJsonBody(sent)).toEqual({ ok: true, value: { text: '{"a":1}', plain: { a: 1 } } });
+    expect(await readJsonBody(sent)).toEqual({ ok: true, value: { a: new JsonNumber("1") } });
     expect(sent.bodyUsed).toBe(true);
     expect(control.pulls()).toBe(2);
     // A Content-Length of the limit itself is read.
@@ -223,12 +217,11 @@ describe("readJsonBody", () => {
     expect(chunked.cancelled()).toBe(true);
     // It is asked for the chunk that passes the limit, and at most one more, never for the rest.
     expect(chunked.pulls()).toBeLessThanOrEqual(CHUNKS_TO_LIMIT + 2);
-    // The same stream of the limit's size is read whole, as an empty body.
+    // The same stream of the limit's size is read whole, to the pull that closes it, as an empty body.
     const whole = closing(CHUNKS_TO_LIMIT);
     const read = await readJsonBody(post(whole.stream));
-    expect(outcome(read)).toBe("read");
-    expect(read.ok && read.value.text.length).toBe(BODY_LIMIT);
-    expect(read.ok && read.value.plain).toBeUndefined();
+    expect(read).toEqual({ ok: true, value: undefined });
+    expect(whole.pulls()).toBe(CHUNKS_TO_LIMIT + 1);
     expect(whole.cancelled()).toBe(false);
   });
 
