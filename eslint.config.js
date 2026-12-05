@@ -2,7 +2,7 @@
 
 import js from "@eslint/js";
 import { builtinModules } from "node:module";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { dirname, extname, isAbsolute, relative, resolve, sep } from "node:path";
 import { defineConfig, globalIgnores } from "eslint/config";
 import globals from "globals";
 import tseslint from "typescript-eslint";
@@ -165,7 +165,20 @@ const pathsStayInTheirPart = {
 
 const callServerMessage = "Call the server through @nortfox/client. Only packages/client may use fetch.";
 // caches: the Cache API's add and addAll send a request for each address they take.
-const networkGlobals = ["fetch", "XMLHttpRequest", "EventSource", "WebSocket", "fetchLater", "WebTransport", "RTCPeerConnection", "Worker", "SharedWorker", "caches"];
+// webkitRTCPeerConnection: Chromium's alias of RTCPeerConnection.
+const networkGlobals = [
+  "fetch",
+  "XMLHttpRequest",
+  "EventSource",
+  "WebSocket",
+  "fetchLater",
+  "WebTransport",
+  "RTCPeerConnection",
+  "webkitRTCPeerConnection",
+  "Worker",
+  "SharedWorker",
+  "caches",
+];
 const networkNames = `/^(${networkGlobals.join("|")})$/`;
 
 /**
@@ -867,6 +880,219 @@ function bindsItsOwnMethod(name) {
   );
 }
 
+/**
+ * A definition that the build drops: a declare line, a function's signature
+ * with no body, or a type-only import. A name with only such definitions is
+ * still the global at run time, as in declare const fetch: typeof
+ * globalThis.fetch.
+ */
+function isAmbient(def) {
+  if (def.type === "ImportBinding") {
+    return def.node.importKind === "type" || def.parent?.importKind === "type";
+  }
+  return def.node.type === "TSDeclareFunction" || def.node.declare === true || def.parent?.declare === true;
+}
+
+/**
+ * The kinds of file that the source may load by a path, in their own case:
+ * those that lint reads, a style sheet and JSON. Vite bundles a file of a
+ * kind it does not know, such as evil.TS, as JavaScript, and lint reads it
+ * not. A file of any kind may be loaded with ?url or ?raw, which give its
+ * address or its text.
+ */
+const SOURCE_KINDS = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".css", ".json"]);
+
+/** A component's name: a capital first letter and a lower-case letter after it, as in Button, not FONTS. */
+const isComponentName = (name) => typeof name === "string" && /^[A-Z]/u.test(name) && /[a-z]/u.test(name);
+
+/** The name of a function as a component would have it: its own, or that of the const it is assigned to. */
+function functionName(fn) {
+  if (fn.id?.type === "Identifier") {
+    return fn.id.name;
+  }
+  return fn.parent.type === "VariableDeclarator" && fn.parent.id.type === "Identifier" ? fn.parent.id.name : undefined;
+}
+
+/** A component by a name or a member that has a component's name, as Button and DialogPrimitive.Root. */
+const namesAComponent = (node) =>
+  (node.type === "Identifier" && isComponentName(node.name)) ||
+  (node.type === "MemberExpression" && !node.computed && node.property.type === "Identifier" && isComponentName(node.property.name));
+
+/**
+ * Whether a variable may hold a component, so each of its uses is read
+ * (standsAsAComponent): an import whose own name or local name is a
+ * component's, a function with a component's name, and a const with a
+ * component's name that holds a function or another component, as
+ * const Combobox = ComboboxPrimitive.Root.
+ */
+function isComponentVariable(variable) {
+  const [def] = variable.defs;
+  if (def?.type === "ImportBinding") {
+    return isComponentName(variable.name) || isComponentName(def.node.imported?.name ?? def.node.imported?.value);
+  }
+  if (def === undefined || !isComponentName(variable.name)) {
+    return false;
+  }
+  return def.type === "FunctionName" || (def.type === "Variable" && def.node.init !== null && (FUNCTION_VALUE.has(def.node.init.type) || namesAComponent(def.node.init)));
+}
+
+/** The variable that a name reads, from the innermost scope out, or undefined. */
+function variableOf(sourceCode, name) {
+  for (let scope = sourceCode.getScope(name); scope !== null; scope = scope.upper) {
+    const variable = scope.set.get(name.name);
+    if (variable !== undefined) {
+      return variable;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Whether `node`, spread whole (`path` is empty), is a component's own
+ * props: the first parameter of a function with a component's name, or the
+ * rest of that parameter's pattern, as props in function Button({ className,
+ * ...props }). A component's props come from where it is used as JSX, whose
+ * attributes and spreads the guard reads, since a component stands nowhere
+ * else (standsAsAComponent), as long as the component keeps them as they
+ * came (keepsProps). A default export may be imported under any name, so
+ * its props do not pass.
+ */
+function isComponentProps(sourceCode, node, path) {
+  if (path.length > 0 || node.type !== "Identifier") {
+    return false;
+  }
+  const variable = variableOf(sourceCode, node);
+  const def = variable?.defs[0];
+  if (def?.type !== "Parameter" || !isComponentName(functionName(def.node)) || def.node.parent.type === "ExportDefaultDeclaration") {
+    return false;
+  }
+  const [first] = def.node.params;
+  const isProps = def.name === first || (def.name.parent.type === "RestElement" && def.name.parent.parent === first && first.type === "ObjectPattern");
+  return isProps && variable.references.every(({ identifier }) => keepsProps(identifier));
+}
+
+/**
+ * Whether a use of a component's props leaves them as JSX gave them: a
+ * spread, a member that is read, or an argument of mergeProps. A component
+ * that sets, passes on or merges into its props, as in Object.assign(props,
+ * JSON.parse(text)), may give them any key.
+ */
+function keepsProps(name) {
+  const { parent } = name;
+  switch (parent.type) {
+    case "JSXSpreadAttribute":
+      return true;
+    case "CallExpression":
+      return parent.callee !== name && calleeName(parent) === "mergeProps";
+    case "MemberExpression":
+      return parent.object === name && !isWrittenTo(parent);
+    default:
+      return false;
+  }
+}
+
+/** Whether a node is written to: assigned, counted, deleted, or a target of a pattern, a for-in or a for-of (WRITTEN_TO). */
+function isWrittenTo(node) {
+  const { parent } = node;
+  switch (parent.type) {
+    case "AssignmentExpression":
+    case "AssignmentPattern":
+      return parent.left === node;
+    case "UpdateExpression":
+    case "RestElement":
+    case "ArrayPattern":
+      return true;
+    case "UnaryExpression":
+      return parent.operator === "delete";
+    case "Property":
+      return parent.value === node && parent.parent.type === "ObjectPattern";
+    case "ForOfStatement":
+    case "ForInStatement":
+      return parent.left === node;
+    default:
+      return false;
+  }
+}
+
+/** The members whose call runs a function with arguments of its caller's choosing. */
+const CALLS_A_FUNCTION = new Set(["call", "apply", "bind"]);
+
+/**
+ * Whether a component, by a name or a member, stands where it can be given
+ * props only by JSX: after new, before a dot of another member (but call,
+ * apply and bind), with instanceof, in a type, as the value of a const with
+ * a component's name (whose own uses are read), or passed on by an export
+ * under a component's name. Anywhere else it is a value that may be called
+ * with any object, as in Button({ formAction }) or rows.map(Row), or
+ * imported under any name, as by export default. JSX names it with a
+ * JSXIdentifier, which is no use here.
+ */
+function standsAsAComponent(node) {
+  const { parent } = node;
+  switch (parent.type) {
+    case "NewExpression":
+      return parent.callee === node;
+    case "BinaryExpression":
+      return parent.operator === "instanceof" && parent.right === node;
+    case "TSTypeQuery":
+    case "TSQualifiedName":
+      return true;
+    case "ExportSpecifier":
+      return isComponentName(parent.exported.name ?? parent.exported.value);
+    case "VariableDeclarator":
+      return parent.init === node && parent.parent.kind === "const" && parent.id.type === "Identifier" && isComponentName(parent.id.name);
+    case "MemberExpression":
+      if (parent.object !== node || parent.computed || parent.property.type !== "Identifier" || CALLS_A_FUNCTION.has(parent.property.name)) {
+        return false;
+      }
+      return !isComponentName(parent.property.name) || standsAsAComponent(parent);
+    default:
+      return false;
+  }
+}
+
+/** The places where a namespace import stands as no value: in a type. */
+const NAMESPACE_KEPT = new Set(["TSTypeQuery", "TSQualifiedName"]);
+
+/**
+ * Whether a name of `variable` (`name`) gives a component as a value, which
+ * may then be called with any object (standsAsAComponent): a variable that
+ * may hold one (isComponentVariable), used anywhere else; a member of any
+ * import with a component's name, as ui.Button(props); and a namespace
+ * import anywhere but before a dot or in a type, or by a computed member, so
+ * const all = ui, export { ui } and ui[name] are refused.
+ */
+function givesAComponent(variable, name) {
+  if (isComponentVariable(variable)) {
+    return !standsAsAComponent(name);
+  }
+  const [def] = variable.defs;
+  if (def?.type !== "ImportBinding") {
+    return false;
+  }
+  const { parent } = name;
+  const namespace = def.node.type === "ImportNamespaceSpecifier";
+  if (parent.type !== "MemberExpression" || parent.object !== name) {
+    return namespace && !NAMESPACE_KEPT.has(parent.type);
+  }
+  if (parent.computed) {
+    return namespace;
+  }
+  return isComponentName(parent.property.name) && !standsAsAComponent(parent);
+}
+
+/** The name that a call calls: a name, or a member's name after a dot. */
+function calleeName(call) {
+  const { callee } = call;
+  if (callee.type === "Identifier") {
+    return callee.name;
+  }
+  return callee.type === "MemberExpression" && !callee.computed && callee.property.type === "Identifier" ? callee.property.name : undefined;
+}
+
+/** Base UI's useRender, which makes an element with the props it takes, and mergeProps, which merges such props (wayToServerRule's spread). */
+const PROPS_HELPERS = "/^(useRender|mergeProps)$/";
+
 /** The tags of the elements that load a file, leave the page or post a form through an attribute (LOADING_ATTRIBUTE). */
 const LOADING_TAG = /^(a|area|audio|base|body|button|embed|form|frame|iframe|image|img|input|link|meta|object|portal|script|source|table|td|th|track|use|video|feImage)$/;
 
@@ -875,26 +1101,39 @@ const LOADING_ATTRIBUTE = /^(src|srcset|imagesrcset|href|xlinkhref|xlink:href|da
 
 /**
  * A list of refusals under a rule of its own, so a block that sets it
- * leaves the four guards' options alone. Each is one of three:
+ * leaves the four guards' options alone. Each is one of four:
  *
  * - { selector, message }: a selector, as no-restricted-syntax takes it.
  * - { global, message, beforeADot, members }: the global of that name, not
- *   a local of the same name, which a selector cannot tell apart. With
- *   beforeADot it may stand only before a dot, or be bound to its own
- *   method, so const here = location and f(location) are refused, and
- *   location.pathname is not; without, every use is refused. With members,
- *   only those may follow the dot, so location.valueOf() is refused.
+ *   a local of the same name, which a selector cannot tell apart. A name
+ *   whose every definition the build drops, such as declare const fetch or
+ *   a type-only import, is still the global (isAmbient). With beforeADot it
+ *   may stand only before a dot, or be bound to its own method, so const
+ *   here = location and f(location) are refused, and location.pathname is
+ *   not; without, every use is refused. With members, only those may follow
+ *   the dot, so location.valueOf() is refused.
  * - { spread: true, message }: a spread attribute that gives an object,
  *   through a const's name, a conditional or another spread (valuesOf),
- *   with a key of LOADING_ATTRIBUTE, or a key that is not written; and on
- *   an element of LOADING_TAG, a spread that gives anything lint cannot
- *   read, such as a parameter. A spread of a parameter onto a component or
- *   onto an element that loads nothing is let through: the component's own
- *   file holds its elements.
+ *   with a key of LOADING_ATTRIBUTE, or a key that is not written; and a
+ *   spread that gives anything lint cannot read, such as a call's result or
+ *   a parameter, on any element, components among them, which may pass it
+ *   on to the DOM. A component's own props, spread whole onto a component or
+ *   onto an element that loads nothing, and only spread, read or merged by
+ *   mergeProps, are let through (isComponentProps): they come from where the
+ *   component is used as JSX, whose attributes and spreads the guard reads.
+ *   Base UI's useRender and mergeProps are read as such a spread, and are
+ *   only called, under their own names. So a component is used only as JSX
+ *   (givesAComponent): a component, or a member of an import with a
+ *   component's name, stands only after new, before a dot, with instanceof,
+ *   in a type, as the value of a const with a component's name, or in an
+ *   export under a component's name, and a namespace import only before a
+ *   dot. Button({ formAction }), rows.map(Row), const go = Button and
+ *   export default Button are refused.
  * - { ownSource: true, message }: a path that starts with a dot and,
  *   resolved from its file's folder, lands outside the file's own src
- *   folder (sourceFolderOf), in each way to load a module: an import, a
- *   re-export, import(), require(), and a type's import().
+ *   folder (sourceFolderOf), or names a kind of file that is not in
+ *   SOURCE_KINDS, without ?url or ?raw, in each way to load a module: an
+ *   import, a re-export, import(), require(), and a type's import().
  */
 const wayToServerRule = {
   meta: {
@@ -949,11 +1188,15 @@ const wayToServerRule = {
       };
     };
     // Whether the objects that `value` gives as attributes hold a key that loads, or a key that is not written,
-    // or, with `unread`, whether `value` gives a value that lint cannot read, such as a parameter.
-    const givesLoading = (value, done, unread) =>
+    // or whether `value` gives a value that lint cannot read, such as a call's result or a parameter: with
+    // `propsPass`, a component's own props pass (isComponentProps).
+    const givesLoading = (value, done, propsPass) =>
       [...valuesOf(value, keys, constOf, isAttributes)].some(([found, path]) => {
         if (!isAttributes(found, path)) {
-          return unread && valueFields(found, path, keys, constOf).length === 0;
+          // A literal and the global undefined give no key.
+          const none = found.type === "Literal" || (found.type === "Identifier" && found.name === "undefined" && (variableOf(sourceCode, found)?.defs.length ?? 0) === 0);
+          const unread = !none && valueFields(found, path, keys, constOf).length === 0;
+          return unread && !(propsPass && isComponentProps(sourceCode, found, path));
         }
         if (done.has(found)) {
           return false;
@@ -961,7 +1204,7 @@ const wayToServerRule = {
         done.add(found);
         return found.properties.some((property) => {
           if (property.type === "SpreadElement") {
-            return givesLoading(property.argument, done, unread);
+            return givesLoading(property.argument, done, propsPass);
           }
           const key = propertyKey(property);
           return key === ANY_KEY || LOADING_ATTRIBUTE.test(key);
@@ -976,9 +1219,15 @@ const wayToServerRule = {
         on("Program:exit", (program) => {
           const scope = sourceCode.getScope(program);
           const variable = scope.set.get(option.global);
+          // A name whose every definition the build drops is still the global (isAmbient).
+          const hidden = sourceCode.scopeManager.scopes.flatMap((inner) => {
+            const local = inner.set.get(option.global);
+            return local !== undefined && local.defs.length > 0 && local.defs.every(isAmbient) ? local.references : [];
+          });
           const references = [
             ...(variable !== undefined && variable.defs.length === 0 ? variable.references : []),
             ...scope.through.filter((reference) => reference.identifier.name === option.global),
+            ...hidden,
           ];
           const listed = (name) => option.members === undefined || option.members.includes(name.parent.property.name);
           for (const { identifier, isValueReference } of references) {
@@ -995,8 +1244,11 @@ const wayToServerRule = {
           if (node?.type !== "Literal" || typeof node.value !== "string" || !node.value.startsWith(".")) {
             return;
           }
-          const target = relative(own, resolve(dirname(context.filename), node.value.replace(/[?#].*$/s, "")));
-          if (target === ".." || target.startsWith(`..${sep}`) || isAbsolute(target)) {
+          const [, file, query = ""] = /^([^?#]*)(?:\?([^#]*))?/su.exec(node.value);
+          const target = relative(own, resolve(dirname(context.filename), file));
+          const params = new URLSearchParams(query);
+          const asset = params.has("url") || params.has("raw");
+          if (target === ".." || target.startsWith(`..${sep}`) || isAbsolute(target) || !(asset || SOURCE_KINDS.has(extname(file)))) {
             context.report({ node, message: option.message });
           }
         };
@@ -1012,8 +1264,40 @@ const wayToServerRule = {
       } else {
         on("JSXSpreadAttribute", (node) => {
           const tag = node.parent.name;
-          if (givesLoading(node.argument, new Set(), tag.type === "JSXIdentifier" && LOADING_TAG.test(tag.name))) {
+          if (givesLoading(node.argument, new Set(), !(tag.type === "JSXIdentifier" && LOADING_TAG.test(tag.name)))) {
             context.report({ node, message: option.message });
+          }
+        });
+        // Base UI's useRender makes an element with the props it takes, and mergeProps merges such props:
+        // each is read as a spread onto a component. A mergeProps call is read where it stands.
+        const readProps = (value) => {
+          if (!(value.type === "CallExpression" && calleeName(value) === "mergeProps") && givesLoading(value, new Set(), true)) {
+            context.report({ node: value, message: option.message });
+          }
+        };
+        on("CallExpression", (node) => {
+          const name = calleeName(node);
+          if (name === "mergeProps") {
+            node.arguments.forEach(readProps);
+          } else if (name === "useRender") {
+            const [options] = node.arguments;
+            if (options?.type !== "ObjectExpression" || options.properties.some((property) => property.type !== "Property" || propertyKey(property) === ANY_KEY)) {
+              context.report({ node, message: option.message });
+            } else {
+              options.properties.filter((property) => propertyKey(property) === "props").forEach((property) => {
+                readProps(property.value);
+              });
+            }
+          }
+        });
+        // A component is used only as JSX, so its props come from attributes and spreads that the guard reads.
+        on("Program:exit", () => {
+          for (const variable of sourceCode.scopeManager.scopes.flatMap((scope) => scope.variables)) {
+            for (const reference of variable.references) {
+              if (reference.isValueReference && !reference.init && reference.identifier.type === "Identifier" && givesAComponent(variable, reference.identifier)) {
+                context.report({ node: reference.identifier, message: option.message });
+              }
+            }
           }
         });
       }
@@ -1135,9 +1419,14 @@ const WRITTEN_TO = [
   "RestElement > .argument",
 ].join(", ");
 
-/** The ways to put HTML from a value on the page, and the parsers that make it, in any case. */
+/**
+ * The ways to put HTML from a value on the page, and the parsers that make
+ * it, in any case: setHTML, parseHTML, the methods that insert HTML beside or
+ * in an element (appendHTML, beforeHTML, streamHTML and the others), and the
+ * Unsafe form of each.
+ */
 const HTML_SINKS =
-  "/^(innerHTML|outerHTML|insertAdjacentHTML|srcdoc|setHTML|setHTMLUnsafe|parseHTMLUnsafe|createContextualFragment|parseFromString|insertHTML|DOMParser)$/i";
+  "/^(innerHTML|outerHTML|insertAdjacentHTML|srcdoc|createContextualFragment|parseFromString|insertHTML|DOMParser|(set|parse|append|prepend|before|after|replaceWith|stream|streamAppend|streamPrepend|streamBefore|streamAfter|streamReplaceWith)HTML(Unsafe)?)$/i";
 
 /** React Router's links, which render an <a> with the address of their to. */
 const ROUTER_LINKS = "/^(Link|NavLink)$/";
@@ -1175,8 +1464,13 @@ const WRITTEN_ATTRIBUTES = "/^(href|srcSet|imageSrcSet|data|poster)$/i";
 /** The attributes that no element takes: a form's post, a ping, a refresh, the old ways to an address. */
 const REFUSED_ATTRIBUTES = "/^(action|formAction|ping|xlinkHref|background|codeBase|archive|manifest|srcdoc|httpEquiv|http-equiv)$/i";
 
-/** The members that make an element load a file when they are set. */
-const LOADING_MEMBERS = "/^(src|srcset|href|data|poster|action|formAction|ping|background|codeBase|archive|imageSrcset)$/i";
+/**
+ * The members that make an element load a file when they are set: an
+ * address, each part of a link's address (a link sets its href from them),
+ * and baseVal, which sets an SVG element's href.
+ */
+const LOADING_MEMBERS =
+  "/^(src|srcset|href|data|poster|action|formAction|ping|background|codeBase|archive|imageSrcset|protocol|username|password|host|hostname|port|pathname|search|hash|baseVal)$/i";
 
 /** The attributes that setAttribute makes load a file, with or without the xlink prefix, and a style, which may. */
 const LOADING_ATTRIBUTE_NAMES = "/^(xlink:)?(src|srcset|imagesrcset|href|data|poster|action|formaction|ping|background|codebase|archive|srcdoc|http-equiv|style)$/i";
@@ -1194,11 +1488,13 @@ const ADDRESS_MODULE = "/^(\\x2F|[A-Za-z][A-Za-z0-9+.-]*:)/";
 const LOADS_A_MODULE = ":matches(ImportDeclaration, ExportNamedDeclaration, ExportAllDeclaration, ImportExpression)";
 
 /**
- * A test, a test's support or the browser suite: a file name with .test. or
- * .spec., or a folder named test, tests or e2e. The browser guard does not
- * read them, and the suite may use fetch.
+ * A test, a test's support or the browser suite: a file name with .test or
+ * .spec before a dot, a query, a slash or its end, as Vite and the type check
+ * find ./x.browser.test without its extension, or a folder named test, tests
+ * or e2e, in any case, as a disk that ignores case finds it. The browser
+ * guard does not read them, and the suite may use fetch.
  */
-const TEST_MODULE = "/(^|\\x2F)(test|tests|e2e)(\\x2F|$)|[.](test|spec)[.]/";
+const TEST_MODULE = "/(^|\\x2F)(test|tests|e2e)(\\x2F|$)|[.](test|spec)([.?#\\x2F]|$)/i";
 
 /** The ways to write HTML into any document, to a frame's document or one made from HTML, and execCommand, which inserts an image or a link by its address. */
 const DOCUMENT_WRITES = "/^(write|writeln|execCommand|contentDocument|createHTMLDocument)$/";
@@ -1211,6 +1507,22 @@ const DATA_ROUTERS =
 const GLOBAL_OBJECT = "/^(window|globalThis|self|global)$/";
 
 /**
+ * React Router's internals and React's: a name that starts with UNSAFE_ or
+ * unstable_ and goes on in camel case, as theirs do, not a constant such as
+ * UNSAFE_VALUE. Among them are the navigation contexts, whose navigator is
+ * the browser's history, and the history factories: history.push leaves for
+ * any site and go(0) reloads, with no check of where it goes. The app uses
+ * none.
+ */
+const UNSAFE_NAMES = "/^(UNSAFE|unstable)_[A-Za-z0-9]*[a-z]/";
+
+/** A declaration that the build drops, so a name it declares is still the browser's own global at run time (isAmbient). */
+const AMBIENT = [":matches(VariableDeclaration, ClassDeclaration, TSEnumDeclaration)[declare=true]", "TSDeclareFunction", "TSModuleDeclaration"];
+
+/** A namespace passed on by export * as, whose members, components among them, an importer may read by any key. */
+const NAMESPACE_EXPORT = "ExportAllDeclaration[exported.type]";
+
+/**
  * The browser's other ways to the server, and away from the page, in the
  * source of apps/web and packages/ui (plan 2.12, issue #13 I2). They are a
  * local rule's, no-way-to-server, beside the four guards, so each named
@@ -1219,8 +1531,13 @@ const GLOBAL_OBJECT = "/^(window|globalThis|self|global)$/";
  * (wayToServerRule): selectors, as no-restricted-syntax takes them, globals
  * and the spread attributes.
  *
- * - always: a network name (the Cache API's caches among them), a
- *   service worker, the address or the Navigation API read as a member of
+ * - always: a declaration that the build drops (AMBIENT): a declare line,
+ *   a function's signature, a namespace and declare global, so no
+ *   declaration hides a global, and the network names and the other
+ *   windows as globals here too, where a type-only import hides none
+ *   (isAmbient); a network name (the Cache API's caches and
+ *   webkitRTCPeerConnection, Chromium's alias of RTCPeerConnection, among
+ *   them), a service worker, the address or the Navigation API read as a member of
  *   any object, with or without ?., as
  *   in window.location or frame.contentWindow?.fetch, or held in a string
  *   or a template, as in w[NAME] with const NAME = "fetch" and
@@ -1238,15 +1555,22 @@ const GLOBAL_OBJECT = "/^(window|globalThis|self|global)$/";
  *   Router's document navigations, its data routers by any spelling, whose
  *   loaders send the browser to any address that a redirect gives (the app
  *   uses its declarative routers, D19), and an import of its redirect or
- *   replace; a <Link> or <NavLink>
+ *   replace; React Router's and React's names that start with UNSAFE_ or
+ *   unstable_ (UNSAFE_NAMES), by any spelling, among them the navigation
+ *   contexts and the history factories, whose push leaves for any site and
+ *   whose go(0) reloads; React Router's Router and a navigator given to a
+ *   router; a <Link> or <NavLink>
  *   whose to is not a path of the app as it stands (APP_PATH), or a template
  *   that starts with one, or that has a target or a spread, and either link
  *   under another name or as a value; an import, a re-export or an
  *   import() of a path of the site or an address, which Vite leaves for the
  *   browser to load, and a module that Vite makes into a worker; a worklet's
- *   module; importScripts; Image, Audio, FontFace, CSSStyleSheet, DOMParser
- *   and Worklet, by their own names or as members; innerHTML and the other
- *   ways to put HTML on the page (HTML_SINKS), as members, strings or keys;
+ *   module; importScripts; Image, Audio, FontFace, CSSStyleSheet, DOMParser,
+ *   Worklet and Notification, whose icon, image and badge load, by their
+ *   own names or as members, and a service worker's showNotification;
+ *   innerHTML and the other ways to put HTML on the page (HTML_SINKS):
+ *   setHTML, parseHTML, the methods that insert HTML and the Unsafe form of
+ *   each, as members, strings or keys;
  *   document anywhere but before a dot; write and writeln of any
  *   document, execCommand, a frame's contentDocument and
  *   createHTMLDocument, as members, strings or keys; srcDoc; url(
@@ -1255,9 +1579,13 @@ const GLOBAL_OBJECT = "/^(window|globalThis|self|global)$/";
  *   in any case; a form's action and formAction, a ping, an httpEquiv, an
  *   xlink:href and the old attributes that load, and React Router's <Form>,
  *   which posts; SMIL's animations, which write an address into an
- *   attribute; a spread attribute that may give one of those, or a src (the
- *   spread of wayToServerRule); and a string that starts with a path of the
- *   server.
+ *   attribute; a spread attribute that may give one of those, or a src, or
+ *   that gives anything lint cannot read but a component's own props, the
+ *   props that Base UI's useRender and mergeProps take, read the same way,
+ *   and a component used as anything but JSX (the spread of
+ *   wayToServerRule); useRender and mergeProps under another name or as a
+ *   value; a namespace passed on by export * as; and a string that starts with a
+ *   path of the server.
  * - navigate: location.assign, and navigate.ts's own way out, leaving,
  *   which only apps/web/src/api/navigate.ts uses.
  * - reload: location.reload, and chunk-reload.tsx's own reloading,
@@ -1274,11 +1602,13 @@ const GLOBAL_OBJECT = "/^(window|globalThis|self|global)$/";
  *   under another name or by a destructuring; no-console refuses the rest.
  *   No module drops it. The tests may spy on it.
  * - tests: an import of a test, a test's support or the browser suite,
- *   which the browser guard does not read and where fetch may be. No module
- *   drops it.
+ *   which the browser guard does not read and where fetch may be, with or
+ *   without its extension, in any case (TEST_MODULE). No module drops it.
  * - ownSource: a path to a file outside the file's own src folder, such as
- *   apps/web/lib, packages/ui/scripts or deploy/compose-test, in any way
- *   that loads a module (the ownSource of wayToServerRule); import.meta.glob,
+ *   apps/web/lib, packages/ui/scripts or deploy/compose-test, or to a kind
+ *   of file that lint does not read, such as evil.TS or a name with no
+ *   extension (SOURCE_KINDS; any file with ?url or ?raw), in any way that
+ *   loads a module (the ownSource of wayToServerRule); import.meta.glob,
  *   whose patterns Vite loads as imports and which may climb out of src or
  *   name a test; and @nortfox/ui/vite, the build's plugin in
  *   packages/ui/scripts. The browser guard reads only apps/web/src and
@@ -1288,10 +1618,13 @@ const GLOBAL_OBJECT = "/^(window|globalThis|self|global)$/";
  *   packages/ui/src/theme/apply.ts does, for its <link>: createElement,
  *   cloneElement and React DOM's resource hints by any spelling, React's
  *   JSX runtime, a JSX <link>, <style> or <script>, a tag's name as a value,
- *   an element's src, href or another member that loads, set by an
- *   assignment, Object.assign, Object.defineProperty or defineProperties,
- *   Reflect.set or defineProperty, or setAttribute (with a name that loads
- *   or that is not written), a style set through CSSOM, as theme/apply.ts
+ *   an element's src, href or another member that loads (LOADING_MEMBERS:
+ *   each part of a link's address too, and an SVG element's href.baseVal),
+ *   written to in any way (an assignment, ++, a destructuring's pattern, a
+ *   for-in or for-of), or set by Object.assign, Object.defineProperty or
+ *   defineProperties, Reflect.set or defineProperty, or setAttribute (with
+ *   a name that loads or that is not written), an attribute's node, whose
+ *   value sets the attribute, a style set through CSSOM, as theme/apply.ts
  *   sets the tokens, and a style sheet's text. JSX gives an element its
  *   style.
  * - logoSrc: a JSX src that is not written as it stands, in any case, which
@@ -1310,6 +1643,9 @@ const GLOBAL_OBJECT = "/^(window|globalThis|self|global)$/";
  */
 const WAY_TO_SERVER = {
   always: [
+    ...AMBIENT,
+    // The network names and the other windows as globals here too, so a declaration or a type-only import hides none (isAmbient).
+    ...[...networkGlobals, ...otherWindows].map((name) => ({ global: name, beforeADot: false })),
     memberNamed(WAY_MEMBERS),
     `Literal[value=${WAY_MEMBERS}]:not(JSXAttribute > .value, TSLiteralType > .literal)`,
     `TemplateElement[value.cooked=${WAY_MEMBERS}]`,
@@ -1323,8 +1659,11 @@ const WAY_TO_SERVER = {
     'JSXAttribute[name.name="reloadDocument"]',
     ...nameAnywhere('"redirectDocument"'),
     ...nameAnywhere(DATA_ROUTERS),
-    "ImportDeclaration[source.value=/^react-router/] > ImportSpecifier[imported.name=/^(redirect|replace)$/]",
-    "ExportNamedDeclaration[source.value=/^react-router/] > ExportSpecifier[local.name=/^(redirect|replace)$/]",
+    ...nameAnywhere(UNSAFE_NAMES),
+    // React Router's Router takes any navigator, whose push it calls.
+    "ImportDeclaration[source.value=/^react-router/] > ImportSpecifier[imported.name=/^(Router|redirect|replace)$/]",
+    'JSXAttribute[name.name="navigator"]',
+    "ExportNamedDeclaration[source.value=/^react-router/] > ExportSpecifier[local.name=/^(Router|redirect|replace)$/]",
     { global: "history", beforeADot: false },
     { global: "History", beforeADot: false },
     `MemberExpression[object.name=${GLOBAL_OBJECT}]:matches([property.name="history"], [property.value="history"])`,
@@ -1334,8 +1673,8 @@ const WAY_TO_SERVER = {
     `Identifier[name=${ROUTER_LINKS}]:not(ImportSpecifier > *, :matches(VariableDeclarator, FunctionDeclaration, ClassDeclaration) > .id, TSTypeQuery > .exprName)`,
     `${LOADS_A_MODULE}[source.value=${ADDRESS_MODULE}]`,
     `${LOADS_A_MODULE}[source.value=${WORKER_MODULE}]`,
-    ...["importScripts", "Image", "Audio", "FontFace", "CSSStyleSheet", "DOMParser", "Worklet"].map((name) => ({ global: name, beforeADot: false })),
-    memberNamed("/^(Image|Audio|FontFace|CSSStyleSheet)$/"),
+    ...["importScripts", "Image", "Audio", "FontFace", "CSSStyleSheet", "DOMParser", "Worklet", "Notification"].map((name) => ({ global: name, beforeADot: false })),
+    memberNamed("/^(Image|Audio|FontFace|CSSStyleSheet|Notification|showNotification)$/"),
     memberNamed(HTML_SINKS),
     `:matches(Literal[value=${HTML_SINKS}]:not(JSXAttribute > .value, TSLiteralType > .literal), TemplateElement[value.cooked=${HTML_SINKS}])`,
     `Property:matches([key.name=${HTML_SINKS}], [key.value=${HTML_SINKS}])`,
@@ -1349,6 +1688,11 @@ const WAY_TO_SERVER = {
     'JSXAttribute[name.namespace.name="xlink"]',
     `JSXOpeningElement[name.name=${ANIMATIONS}]`,
     { spread: true },
+    // useRender and mergeProps keep their names and are only called, so the spread's check reads what they take.
+    `ImportSpecifier:matches([imported.name=${PROPS_HELPERS}], [imported.value=${PROPS_HELPERS}]):not([local.name=${PROPS_HELPERS}])`,
+    `Identifier[name=${PROPS_HELPERS}]:not(CallExpression > .callee, ImportSpecifier > *, TSQualifiedName > .left, TSTypeQuery > .exprName, MemberExpression > .property)`,
+    `MemberExpression[property.name=${PROPS_HELPERS}]:not(CallExpression > .callee)`,
+    NAMESPACE_EXPORT,
     'JSXOpeningElement[name.name="Form"]',
     `Literal[value=${SERVER_PATH}]`,
     `TemplateLiteral > TemplateElement:first-child[value.cooked=${SERVER_PATH}]`,
@@ -1378,12 +1722,13 @@ const WAY_TO_SERVER = {
     "JSXOpeningElement[name.name=/^(link|style|script)$/]",
     `Literal[value=${loadingTags}]${notATag}`,
     `TemplateLiteral[expressions.length=0]${notATag} > TemplateElement[value.cooked=${loadingTags}]`,
-    `AssignmentExpression > MemberExpression.left:matches([property.name=${LOADING_MEMBERS}], [property.value=${LOADING_MEMBERS}])`,
+    `${memberNamed(LOADING_MEMBERS)}:matches(${WRITTEN_TO})`,
     `CallExpression[callee.object.name="Object"][callee.property.name=/^(assign|defineProperties)$/] > ObjectExpression.arguments > Property:matches([key.name=${LOADING_MEMBERS}], [key.value=${LOADING_MEMBERS}])`,
     `CallExpression:matches([callee.object.name="Reflect"][callee.property.name=/^(set|defineProperty)$/], [callee.object.name="Object"][callee.property.name="defineProperty"]):matches([arguments.1.type!="Literal"], [arguments.1.value=${LOADING_MEMBERS}])`,
     `CallExpression[callee.property.name="setAttribute"]:matches([arguments.0.type!="Literal"], [arguments.0.value=${LOADING_ATTRIBUTE_NAMES}])`,
     `CallExpression[callee.property.name="setAttributeNS"]:matches([arguments.1.type!="Literal"], [arguments.1.value=${LOADING_ATTRIBUTE_NAMES}])`,
-    memberNamed("/^(setAttributeNode|setAttributeNodeNS|setNamedItem|setNamedItemNS|cssText|insertRule|adoptedStyleSheets|replaceSync|setProperty)$/"),
+    // An attribute's node sets the attribute through its value.
+    memberNamed("/^(setAttributeNode|setAttributeNodeNS|setNamedItem|setNamedItemNS|getAttributeNode|getAttributeNodeNS|getNamedItem|getNamedItemNS|attributes|cssText|insertRule|adoptedStyleSheets|replaceSync|setProperty)$/"),
     'AssignmentExpression > MemberExpression.left:matches([property.name="style"], [object.property.name="style"])',
   ],
   logoSrc: ['JSXAttribute[name.name=/^src$/i][value.type="JSXExpressionContainer"]'],
@@ -1401,7 +1746,7 @@ const WAY_MESSAGES = {
   tests:
     "The source of apps/web and packages/ui imports no test, no test's support and nothing of the browser suite: the browser guard does not read them, and the suite may use fetch (plan 2.12).",
   ownSource:
-    "The source of apps/web and packages/ui loads by a path only the files of its own src folder, uses no import.meta.glob, and does not load @nortfox/ui/vite, the build's plugin: the browser guard reads no other file (plan 2.12).",
+    "The source of apps/web and packages/ui loads by a path only the files of its own src folder, of a kind that lint reads, a style sheet or JSON (any file with ?url or ?raw), uses no import.meta.glob, and does not load @nortfox/ui/vite, the build's plugin: the browser guard reads no other file (plan 2.12).",
   link: "Only packages/ui/src/theme/apply.ts makes an element that loads a file, with an address from a ?url import (plan 2.12). Render elements with JSX.",
   logoSrc: "Only packages/ui/src/brands/logo.tsx gives an element a src that is not written as it stands: a brand logo's fixed address (plan 2.12, D51).",
 };

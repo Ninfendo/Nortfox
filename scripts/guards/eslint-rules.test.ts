@@ -5,6 +5,8 @@
 // what docs/plan.md, section 3 allows.
 
 import { ESLint } from "eslint";
+import { readdirSync } from "node:fs";
+import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import tseslint from "typescript-eslint";
 import { describe, expect, it } from "vitest";
@@ -322,7 +324,7 @@ describe("every screen text comes from packages/i18n (issue #13; plan 2.13)", ()
     screens.flatMap((path) =>
       [
         'type Props = Omit<{ dangerouslySetInnerHTML?: unknown; id?: string }, "dangerouslySetInnerHTML">;\nexport const x = (props: Props) => <p id={props.id} />;',
-        "export function X({ dangerouslySetInnerHTML: html, ...rest }: { dangerouslySetInnerHTML?: unknown; id?: string }) {\n  void html;\n  return <p {...rest} />;\n}",
+        "export function Kept({ dangerouslySetInnerHTML: html, ...rest }: { dangerouslySetInnerHTML?: unknown; id?: string }) {\n  void html;\n  return <p {...rest} />;\n}",
       ].map((code) => [path, code] as const),
     ),
   )("lets a component name dangerouslySetInnerHTML to keep it out, in %s: %s", async (path, code) => {
@@ -752,7 +754,7 @@ describe("packages/ui: Lucide by name, no console, and one module that makes a <
   });
 
   it("lets an icon in by name", async () => {
-    expect(await messages("packages/ui/src/probe.tsx", 'import { CheckIcon } from "lucide-react";\nexport const x = CheckIcon;')).toEqual([]);
+    expect(await messages("packages/ui/src/probe.tsx", 'import { CheckIcon } from "lucide-react";\nexport const x = <CheckIcon aria-hidden />;')).toEqual([]);
   });
 
   it.each(["console.log(1);", "console.error(1);", "console.warn(1);", "console.info(1);", "globalThis.console.log(1);"])(
@@ -1092,6 +1094,107 @@ describe("no other way to the server from apps/web and packages/ui (issue #13, I
     ["React's JSX runtime", 'import { jsx } from "react/jsx-runtime";\nexport const show = (url: string) => jsx("img", { src: url });', LINK],
     ["a <link>", 'export const x = <link rel="preload" as="image" href="/x.png" />;', LINK],
     ["a <script>", 'export const x = <script src="/x.js" />;', LINK],
+    // Chromium's alias of RTCPeerConnection, whose STUN requests no CSP stops.
+    ["webkitRTCPeerConnection", "export const x = new webkitRTCPeerConnection();", NETWORK_GLOBAL],
+    ["webkitRTCPeerConnection of window", "export const go = (server: string) => new window.webkitRTCPeerConnection({ iceServers: [{ urls: server }] });", WAY],
+    ["webkitRTCPeerConnection of globalThis", "export const go = (server: string) => new globalThis.webkitRTCPeerConnection({ iceServers: [{ urls: server }] });", WAY],
+    ["webkitRTCPeerConnection of a value", "export const go = (w: Window, server: string) => new w.webkitRTCPeerConnection({ iceServers: [{ urls: server }] });", WAY],
+    // A notification loads its icon, image and badge from any address.
+    ["Notification", 'export const go = (icon: string) => new Notification("", { icon });', WAY],
+    ["Notification's permission", "export const ask = () => Notification.requestPermission();", WAY],
+    ["Notification of the global object", 'export const go = (icon: string) => new globalThis.Notification("", { icon, badge: icon });', WAY],
+    ["a notification of a service worker", 'export const go = (registration: ServiceWorkerRegistration, icon: string) => registration.showNotification("", { icon });', WAY],
+    // React Router's history, by its navigation context or its factories: push leaves for any site, and go(0) reloads.
+    [
+      "React Router's navigation context",
+      'import { useContext } from "react";\nimport { UNSAFE_NavigationContext } from "react-router";\nexport function useAway() { const { navigator } = useContext(UNSAFE_NavigationContext); return (address: string) => { navigator.push(address); }; }',
+      WAY,
+    ],
+    [
+      "React Router's navigation context under another name",
+      'import { useContext } from "react";\nimport { UNSAFE_NavigationContext as Nav } from "react-router";\nexport function useAgain() { const history = useContext(Nav).navigator; return () => { history.go(0); }; }',
+      WAY,
+    ],
+    ["React Router's navigation context through a namespace", 'import * as Router from "react-router";\nexport const context = Router.UNSAFE_NavigationContext;', WAY],
+    ["React Router's data router navigation context", 'import { use } from "react";\nimport { UNSAFE_DataRouterNavigationContext } from "react-router";\nexport const useRouter = () => use(UNSAFE_DataRouterNavigationContext);', WAY],
+    ["React Router's browser history", 'import { UNSAFE_createBrowserHistory } from "react-router";\nexport const go = (address: string) => { UNSAFE_createBrowserHistory().push(address); };', WAY],
+    ["React Router's hash history", 'import { UNSAFE_createHashHistory as make } from "react-router";\nexport const go = (address: string) => { make().push(address); };', WAY],
+    ["React Router's memory history", 'import { UNSAFE_createMemoryHistory } from "react-router";\nexport const again = () => { UNSAFE_createMemoryHistory().go(0); };', WAY],
+    ["React Router's history router", 'import { unstable_HistoryRouter } from "react-router";\nexport const Shown = unstable_HistoryRouter;', WAY],
+    ["React Router's Router", 'import { Router } from "react-router";\nexport const Shown = Router;', WAY],
+    ["a navigator given to a router", 'import { Router as Shell } from "react-router";\nexport function Shown(props: { away: never }) { return <Shell navigator={props.away} location="/" />; }', WAY],
+    // An element's address set through a part of it, or through an SVG element's href.
+    ["a link's pathname", 'export const go = (anchor: HTMLAnchorElement) => { anchor.pathname = "v1/auth/logout"; anchor.click(); };', LINK],
+    ["a link's host", "export const go = (anchor: HTMLAnchorElement, host: string) => { anchor.host = host; anchor.click(); };", LINK],
+    ["a link's hostname", "export const go = (anchor: HTMLAnchorElement, host: string) => { anchor.hostname = host; };", LINK],
+    ["a link's protocol", 'export const go = (anchor: HTMLAnchorElement) => { anchor.protocol = "http:"; };', LINK],
+    ["a link's port", "export const go = (anchor: HTMLAnchorElement, port: string) => { anchor.port = port; };", LINK],
+    ["a link's search", "export const go = (anchor: HTMLAnchorElement, query: string) => { anchor.search = query; };", LINK],
+    ["a link's hash", "export const go = (anchor: HTMLAreaElement, hash: string) => { anchor.hash = hash; };", LINK],
+    ["a link's username", "export const go = (anchor: HTMLAnchorElement, name: string) => { anchor.username = name; };", LINK],
+    ["a link's password", "export const go = (anchor: HTMLAnchorElement, word: string) => { anchor.password = word; };", LINK],
+    ["a link's pathname in a pattern", "export const go = (anchor: HTMLAnchorElement, path: string) => { [anchor.pathname] = [path]; };", LINK],
+    ["a link's port counted up", "export const go = (anchor: HTMLAnchorElement) => { anchor.port += '1'; };", LINK],
+    ["a link's search as the target of a for-of", "export const go = (anchor: HTMLAnchorElement, queries: string[]) => { for (anchor.search of queries) { break; } };", LINK],
+    ["a link's host through Object.assign", "export const go = (anchor: HTMLAnchorElement, host: string) => { Object.assign(anchor, { host }); };", LINK],
+    ["a link's pathname through Reflect.set", 'export const go = (anchor: HTMLAnchorElement, path: string) => { Reflect.set(anchor, "pathname", path); };', LINK],
+    ["a link's search through Object.defineProperty", 'export const go = (anchor: HTMLAnchorElement, query: string) => { Object.defineProperty(anchor, "search", { value: query }); };', LINK],
+    ["an element's src in a pattern", "export const go = (image: HTMLImageElement, url: string) => { [image.src] = [url]; };", LINK],
+    ["an element's href in an object pattern", "export const go = (anchor: HTMLAnchorElement, url: string) => { ({ a: anchor.href } = { a: url }); };", LINK],
+    ["an SVG image's href.baseVal", "export const go = (image: SVGImageElement, url: string) => { image.href.baseVal = url; };", LINK],
+    ["an SVG use's href.baseVal", "export const go = (use: SVGUseElement, url: string) => { use.href.baseVal = url; };", LINK],
+    ["an attribute's node, whose value sets it", 'export const go = (image: HTMLImageElement, url: string) => { const node = image.getAttributeNode("src"); if (node) node.value = url; };', LINK],
+    ["an attribute's node of the attributes", 'export const go = (image: HTMLImageElement, url: string) => { const node = image.attributes.getNamedItem("src"); if (node) node.value = url; };', LINK],
+    // The safe parser and the methods that insert HTML.
+    ["parseHTML", "const parser = Document as unknown as { parseHTML: (html: string) => Document };\nexport const set = (element: Element, html: string) => { element.append(...parser.parseHTML(html).body.childNodes); };", WAY],
+    ["parseHTML by a string", 'export const set = (parser: Record<string, (html: string) => Document>, html: string) => parser["parseHTML"]?.(html);', WAY],
+    // A spread that lint cannot read gives any attribute to a component, which may pass it on to the DOM.
+    [
+      "a spread of Object.fromEntries on a component",
+      'import { Button } from "./button.tsx";\nexport const show = (address: string) => <form method="post"><Button type="submit" {...Object.fromEntries([["formAction", address]])} /></form>;',
+      WAY,
+    ],
+    ["a spread of JSON.parse on a component", 'import { Button } from "./button.tsx";\nexport const show = (text: string) => <Button type="submit" {...JSON.parse(text)} />;', WAY],
+    [
+      "a spread of a call on a component",
+      'import { Button } from "./button.tsx";\nfunction postTo(address: string) { return { formAction: address }; }\nexport const show = (address: string) => <Button type="submit" {...postTo(address)} />;',
+      WAY,
+    ],
+    ["a spread of a parameter of a function that is no component", 'import { Button } from "./button.tsx";\nexport const show = (props: { formAction: string }) => <Button {...props} />;', WAY],
+    ["a spread of a member of a component's props", 'import { Button } from "./button.tsx";\nexport function Shown(props: { inner: object }) { return <Button {...props.inner} />; }', WAY],
+    ["a spread of a render function's props", 'import { Button } from "./button.tsx";\nexport const shown = <Button render={(props: object) => <span {...props} />} />;', WAY],
+    ["a spread of a component's props on an element that loads", "export function Picture(props: { src: string }) { return <img {...props} alt='' />; }", WAY],
+    ["a spread of a component's props that it merges into", 'import { Button } from "./button.tsx";\nexport function Shown(props: object, text: string) { Object.assign(props, JSON.parse(text)); return <Button {...props} />; }', WAY],
+    ["a spread of a component's props that it sets by a computed key", 'import { Button } from "./button.tsx";\nexport function Shown({ name, ...props }: { name: string }, address: string) { (props as Record<string, string>)[name] = address; return <Button {...props} />; }', WAY],
+    ["a spread of a component's props that it sets again", 'import { Button } from "./button.tsx";\nexport function Shown(props: object, text: string) { props = JSON.parse(text) as object; return <Button {...props} />; }', WAY],
+    // A component's props come from where it is used as JSX, whose attributes and spreads the guard reads, so a component is used only as JSX.
+    ["a component called as a function", 'import { Button } from "./button.tsx";\nexport const show = (address: string) => Button({ type: "submit", formAction: address });', WAY],
+    ["a component of the file called as a function", "function Row(props: object) { return <div {...props} />; }\nexport const show = (row: object) => Row(row);", WAY],
+    ["a component passed to a call", "function Row(props: object) { return <div {...props} />; }\nexport const show = (rows: object[]) => rows.map(Row);", WAY],
+    ["a component under another name", 'import { Button } from "./button.tsx";\nconst Go = Button;\nexport const show = (props: object) => Go(props);', WAY],
+    ["a component's call", 'import { Button } from "./button.tsx";\nexport const show = (props: object) => Button.call(undefined, props);', WAY],
+    ["a component through a namespace", 'import * as ui from "./button.tsx";\nexport const show = (props: object) => ui.Button(props);', WAY],
+    ["a namespace by a computed member", 'import * as ui from "./button.tsx";\nexport const show = (name: string) => ui[name as "Button"];', WAY],
+    ["a namespace as a value", 'import * as ui from "./button.tsx";\nexport const all = ui;', WAY],
+    ["a namespace passed on", 'import * as ui from "./button.tsx";\nexport { ui };', WAY],
+    ["a namespace passed on by export * as", 'export * as ui from "./button.tsx";', WAY],
+    ["a component imported under a name in lower case", 'import { Button as button } from "./button.tsx";\nexport const show = (props: object) => button(props);', WAY],
+    ["a component passed on under a name in lower case", 'export { Button as button } from "./button.tsx";\nimport { Button } from "./button.tsx";\nexport { Button as press };\nexport const shown = <Button />;', WAY],
+    ["a component passed on as the default", 'import { Button } from "./button.tsx";\nexport default Button;', WAY],
+    ["a spread of the props of a default export", "export default function Shown(props: object) { return <div {...props} />; }", WAY],
+    ["a component of a const alias called as a function", 'import { Dialog as DialogPrimitive } from "./dialog.tsx";\nconst Root = DialogPrimitive.Root;\nexport const show = (props: object) => Root(props);', WAY],
+    ["a component's member called as a function", 'import { Dialog as DialogPrimitive } from "./dialog.tsx";\nexport const show = (props: object) => DialogPrimitive.Root(props);', WAY],
+    // Base UI's useRender makes an element with the props it takes, as a spread gives them.
+    ["useRender with a key that loads", 'import { useRender } from "@base-ui/react/use-render";\nexport function useAway(address: string) { return useRender({ defaultTagName: "button", props: { formAction: address } }); }', WAY],
+    ["useRender with props that lint cannot read", 'import { useRender } from "@base-ui/react/use-render";\nexport function useAway(text: string) { return useRender({ defaultTagName: "a", props: JSON.parse(text) as object }); }', WAY],
+    [
+      "mergeProps with props that lint cannot read",
+      'import { mergeProps } from "@base-ui/react/merge-props";\nimport { useRender } from "@base-ui/react/use-render";\nexport function useAway(text: string) { return useRender({ defaultTagName: "a", props: mergeProps<"a">({}, JSON.parse(text) as object) }); }',
+      WAY,
+    ],
+    ["useRender with options that lint cannot read", 'import { useRender } from "@base-ui/react/use-render";\nexport function useAway(options: never) { return useRender(options); }', WAY],
+    ["useRender under another name", 'import { useRender as make } from "@base-ui/react/use-render";\nexport function useAway(address: string) { return make({ defaultTagName: "button", props: { id: address } }); }', WAY],
+    ["useRender as a value", 'import { useRender } from "@base-ui/react/use-render";\nexport const make = useRender;', WAY],
   ] as const)("refuses %s", async (_name, code, refusal) => {
     for (const path of PROBES) {
       expect(await refusedBy(path, code, refusal), `${path}: ${code}\n${JSON.stringify(await refusals(path, code))}`).toBe(true);
@@ -1112,7 +1215,7 @@ describe("no other way to the server from apps/web and packages/ui (issue #13, I
   it("refuses an import of the client in packages/ui, and lets the web app import it", async () => {
     const code = 'import { createClient } from "@nortfox/client";\nexport const x = createClient;';
     expect((await refusals("packages/ui/src/probe.tsx", code)).map((found) => found.rule)).toContain("no-restricted-imports");
-    expect(await refusals("apps/web/src/probe.tsx", 'import { ApiError } from "@nortfox/client";\nexport const x = ApiError;')).toEqual([]);
+    expect(await refusals("apps/web/src/probe.tsx", 'import { ApiError } from "@nortfox/client";\nexport const known = (error: unknown) => error instanceof ApiError;')).toEqual([]);
   });
 
   it.each([
@@ -1178,7 +1281,7 @@ describe("no other way to the server from apps/web and packages/ui (issue #13, I
       'import { useLocation } from "react-router";\nexport const usePath = () => { const location = useLocation(); return location.pathname; };',
       "export const read = (image: HTMLImageElement, anchor: HTMLAnchorElement) => [image.src, anchor.href];",
       'export const x = <nav aria-current="location" role="navigation" />;',
-      "export const show = (props: { className: string }) => <div {...props} />;",
+      "export function Show(props: { className: string }) { return <div {...props} />; }",
       'export const set = (element: Element) => { element.setAttribute("aria-hidden", "true"); };',
       "export type Kind = 'fetch' | 'location';",
     ]) {
@@ -1233,6 +1336,15 @@ describe("no other way to the server from apps/web and packages/ui (issue #13, I
       ["apps/web/src/api/uses.ts", "../../e2e/support/fixture.ts"],
       ["packages/ui/src/uses.ts", "../test/setup.ts"],
       ["packages/ui/src/uses.ts", "./theme/build.test.ts"],
+      // Vite and the type check find the file without its extension, or in another case on a disk that ignores case.
+      ["apps/web/src/api/uses.ts", "./away.browser.test"],
+      ["apps/web/src/app/uses.ts", "./look.browser.test"],
+      ["apps/web/src/api/uses.ts", "./away.spec"],
+      ["apps/web/src/api/uses.ts", "./Away.Browser.TEST.tsx"],
+      ["apps/web/src/api/uses.ts", "./away.test/index.ts"],
+      ["packages/ui/src/uses.ts", "./probe.test"],
+      ["packages/ui/src/uses.ts", "./probe.test?raw"],
+      ["packages/ui/src/uses.ts", "../Test/setup.ts"],
     ] as const) {
       for (const code of [`import { go } from "${from}";\nexport const x = go;`, `export { go } from "${from}";`, `export const x = import("${from}");`]) {
         expect(await refusedBy(path, code, TESTS), `${path}: ${code}`).toBe(true);
@@ -1324,6 +1436,163 @@ describe("no other way to the server from apps/web and packages/ui (issue #13, I
     for (const path of PROBES) {
       const code = "// eslint-disable-next-line no-restricted-globals, nortfox/no-way-to-server\nexport const go = (url: string) => fetch(url);";
       expect(await refusedBy(path, code, NETWORK_GLOBAL), path).toBe(true);
+    }
+  });
+
+  /** The lines on which the browser guard refuses `code` in a file at `path`. */
+  async function wayLines(path: string, code: string): Promise<number[]> {
+    const [result] = await eslint.lintText(code, { filePath: path });
+    return (result?.messages ?? []).filter((message) => message.ruleId === WAY_RULE).map((message) => message.line);
+  }
+
+  // A declare line gives a name a definition that the build drops, so the
+  // rules would take the browser's own global for a local. The source
+  // declares nothing; a type-only import is no value either.
+  it.each([
+    ["a declared fetch", "declare const fetch: (url: string) => Promise<Response>;\nexport const go = (url: string) => fetch(url);"],
+    ["a declared function fetch", "declare function fetch(url: string): Promise<Response>;\nexport const go = (url: string) => fetch(url);"],
+    ["a declared location under another name", "declare const location: Location;\nconst here = location;\nexport const go = (url: string) => { here.replace(url); };"],
+    ["a declared open", "declare const open: (url: string) => Window | null;\nexport const go = (url: string) => open(url);"],
+    ["a declared Image", "declare const Image: new () => HTMLImageElement;\nexport const go = () => new Image();"],
+    ["a declared console", "declare const console: Console;\nexport const tell = (token: string) => { console.log(token); };"],
+    ["a declared XMLHttpRequest", 'declare const XMLHttpRequest: new () => { open(method: string, url: string): void };\nexport const go = (url: string) => { new XMLHttpRequest().open("GET", url); };'],
+    ["a declared class Image", "declare class Image { src: string }\nexport const go = () => new Image();"],
+    ["a declared enum location", "declare enum location { here }\nexport const go = (url: string) => { (location as unknown as Location).replace(url); };"],
+    ["a declared var history", "declare var history: History;\nexport const again = () => { history.go(0); };"],
+    ["a global declaration", "declare global { interface Window { webkitThing: string } }\nexport const x = 1;"],
+    ["a namespace", "declare namespace away { const fetch: (url: string) => void }\nexport const x = 1;"],
+    ["a type-only import of location", 'import type { location } from "./types.ts";\nexport const go = (url: string) => {\n  // @ts-expect-error: the type check sees no value\n  location.replace(url);\n};'],
+    ["a type-only import of fetch", 'import type { fetch } from "./types.ts";\nexport const go = (url: string) => {\n  // @ts-expect-error: the type check sees no value\n  return fetch(url);\n};'],
+  ])("refuses %s, and the global it hides", async (_name, code) => {
+    for (const path of PROBES) {
+      const lines = await wayLines(path, code);
+      expect(lines.length, `${path}: ${code}\n${JSON.stringify(await refusals(path, code))}`).toBeGreaterThan(0);
+    }
+  });
+
+  it("refuses each use of a global that a declaration or a type-only import hides, where it stands", async () => {
+    for (const path of PROBES) {
+      for (const code of [
+        "declare const location: Location;\nexport const go = (url: string) => { location.replace(url); };",
+        "declare const fetch: (url: string) => Promise<Response>;\nexport const go = (url: string) => fetch(url);",
+        "declare function open(url: string): Window | null;\nexport const go = (url: string) => open(url);",
+        'import type { location } from "./types.ts";\nexport const go = (url: string) => { location.replace(url); };',
+      ]) {
+        expect(await wayLines(path, code), `${path}: ${code}`).toContain(2);
+      }
+    }
+  });
+
+  it("refuses a module declaration in a declaration file of the source, which lets an import of any kind past the type check", async () => {
+    for (const path of ["apps/web/src/kinds.d.ts", "packages/ui/src/kinds.d.ts"]) {
+      const code = 'declare module "*.TS" { export const go: (url: string) => void; }';
+      expect(await refusedBy(path, code, WAY), path).toBe(true);
+    }
+  });
+
+  it.each(["appendHTML", "prependHTML", "beforeHTML", "afterHTML", "replaceWithHTML", "streamHTML", "setHTML", "parseHTML"].flatMap((method) => [method, `${method}Unsafe`]))(
+    "refuses %s, which puts HTML on the page",
+    async (method) => {
+      const code = `export const set = (element: Record<string, (html: string) => void>, html: string) => { element.${method}?.(html); };`;
+      for (const path of PROBES) {
+        expect(await refusedBy(path, code, WAY), `${path}: ${code}`).toBe(true);
+      }
+    },
+  );
+
+  it("refuses webkitRTCPeerConnection in a .jsx file", async () => {
+    for (const path of ["apps/web/src/probe.jsx", "packages/ui/src/probe.jsx"]) {
+      for (const code of [
+        "export const go = (server) => new window.webkitRTCPeerConnection({ iceServers: [{ urls: server }] });",
+        "export const go = (server) => new globalThis.webkitRTCPeerConnection({ iceServers: [{ urls: server }] });",
+      ]) {
+        expect(await refusedBy(path, code, WAY), `${path}: ${code}\n${JSON.stringify(await refusals(path, code))}`).toBe(true);
+      }
+      expect(await refusedBy(path, "export const x = new webkitRTCPeerConnection();", NETWORK_GLOBAL), path).toBe(true);
+    }
+  });
+
+  it("refuses webkitRTCPeerConnection in the compose test and the browser suite, which may use fetch alone", async () => {
+    for (const path of ["deploy/compose-test/probe.ts", "apps/web/e2e/probe.spec.ts"]) {
+      expect((await refusals(path, "export const x = new webkitRTCPeerConnection();")).map((found) => found.rule), path).toContain("no-restricted-globals");
+    }
+  });
+
+  it("lets a component pass its own props on, and lets a component be used as JSX, after new, with instanceof or in an export", async () => {
+    for (const code of [
+      "export function Shown(props: { className: string }) { return <div {...props} />; }",
+      'import { Button } from "./button.tsx";\nexport function Shown({ className, ...props }: { className: string; id: string }) { return <Button {...props} className={className} />; }',
+      'import { Button } from "./button.tsx";\nexport const Shown = (props: { id: string }) => <Button {...props} />;',
+      'import { Button } from "./button.tsx";\nexport function Shown(props: { id: string; "aria-describedby"?: string }) { return <Button {...props} aria-describedby={props["aria-describedby"]} title={props.id} />; }',
+      'import { Button } from "./button.tsx";\nexport const shown = <Button type="submit" />;\nexport { Button };',
+      'import { ApiError, Holder } from "./errors.ts";\nexport const known = (error: unknown) => error instanceof ApiError;\nexport const make = () => new Holder();',
+      'import { Button } from "./button.tsx";\nexport type Props = Parameters<typeof Button>[0];',
+      'import { Dialog as DialogPrimitive } from "./dialog.tsx";\nexport const shown = <DialogPrimitive.Root />;',
+      'import { Combobox as ComboboxPrimitive } from "./combobox.tsx";\nexport const Combobox = ComboboxPrimitive.Root;\nexport const shown = <Combobox />;',
+      'import * as ui from "./button.tsx";\nexport const shown = <ui.Button type="submit" />;',
+      // packages/ui's SidebarMenuButton: a component's own props, merged with a class name, through useRender.
+      'import { mergeProps } from "@base-ui/react/merge-props";\nimport { useRender } from "@base-ui/react/use-render";\nexport function MenuButton({ render, className, ...props }: useRender.ComponentProps<"button"> & { className?: string }) {\n  return useRender({ defaultTagName: "button", props: mergeProps<"button">({ className }, props), render });\n}',
+    ]) {
+      for (const path of PROBES) {
+        expect((await refusals(path, code)).filter((found) => found.rule === WAY_RULE), `${path}: ${code}`).toEqual([]);
+      }
+    }
+  });
+
+  it("lets a part of an address be read", async () => {
+    const code = "export const read = (anchor: HTMLAnchorElement, image: SVGImageElement) => [anchor.pathname, anchor.host, anchor.search, anchor.hash, image.href.baseVal];";
+    for (const path of PROBES) {
+      expect((await refusals(path, code)).filter((found) => GUARDS.has(found.rule)), path).toEqual([]);
+    }
+  });
+
+  // Vite bundles a file of any kind that it does not know as JavaScript,
+  // and lint reads only the kinds that its patterns name, in their own case.
+  it.each([
+    ["apps/web/src/probe.ts", "./evil.TS"],
+    ["apps/web/src/probe.ts", "./evil.Tsx"],
+    ["apps/web/src/probe.ts", "./evil.JSX"],
+    ["apps/web/src/probe.ts", "./evil"],
+    ["apps/web/src/probe.ts", "./evil.txt"],
+    ["apps/web/src/probe.ts", "./evil.html"],
+    ["apps/web/src/api/probe.ts", "../evil.TS"],
+    ["apps/web/src/probe.jsx", "./evil.TS"],
+    ["packages/ui/src/probe.ts", "./evil.TS"],
+    ["packages/ui/src/probe.ts", "./evil.svg"],
+    ["packages/ui/src/probe.ts", "./evil.ts.bak"],
+  ])("refuses %s loading %s, a kind of file that lint does not read", async (path, from) => {
+    for (const code of [`import { go } from "${from}";\nexport const x = go;`, `export * from "${from}";`, `export const x = import("${from}");`]) {
+      expect(await refusedBy(path, code, OWN_SOURCE), `${path}: ${code}\n${JSON.stringify(await refusals(path, code))}`).toBe(true);
+    }
+  });
+
+  it("lets the source load a kind that lint reads, a style sheet, JSON, and any file as an address or as text", async () => {
+    for (const from of ["./x.ts", "./x.tsx", "./x.js", "./x.jsx", "./x.css", "./x.json", "./css/inter.css?url", "./x.woff2?url", "./x.html?raw", "./x.TS?raw"]) {
+      for (const path of PROBES) {
+        const found = await refusals(path, `import x from "${from}";\nexport const y = x;`);
+        expect(found.filter((refusal) => refusal.message.includes(OWN_SOURCE[1])), `${path}: ${from}`).toEqual([]);
+      }
+    }
+  });
+
+  it("leaves no file in apps/web/src or packages/ui/src that lint does not read, but a style sheet", async () => {
+    const root = fileURLToPath(new URL("../..", import.meta.url));
+    const files = ["apps/web/src", "packages/ui/src"].flatMap((folder) =>
+      readdirSync(join(root, folder), { recursive: true, withFileTypes: true })
+        .filter((entry) => entry.isFile())
+        .map((entry) => relative(root, join(entry.parentPath, entry.name)).split(sep).join("/")),
+    );
+    expect(files.length).toBeGreaterThan(50);
+    const unread: string[] = [];
+    for (const file of files) {
+      if (!file.endsWith(".css") && (await eslint.isPathIgnored(file))) {
+        unread.push(file);
+      }
+    }
+    expect(unread).toEqual([]);
+    // The check sees a kind that lint does not read, in any case.
+    for (const probe of ["apps/web/src/evil.TS", "apps/web/src/evil.Tsx", "packages/ui/src/evil.JS", "apps/web/src/evil", "packages/ui/src/evil.txt"]) {
+      expect(await eslint.isPathIgnored(probe), probe).toBe(true);
     }
   });
 });
@@ -1456,8 +1725,10 @@ describe("the named modules of plan 2.12, each with its one thing", () => {
     expect(await refusedBy("packages/ui/src/brands/logo.tsx", 'export const x = document.createElement("link");', LINK)).toBe(true);
     expect(await refusedBy("packages/ui/src/brands/logo.tsx", "export const Go = (address: string) => <a href={address} />;", WAY)).toBe(true);
     expect(await refusedBy("packages/ui/src/theme/apply.ts", 'export const css = "url(/x.png)";', WAY)).toBe(true);
-    expect(await refused("apps/web/src/api/navigate.ts", "export const Logo = (address: string) => <img src={address} alt='' />;")).toBe(false);
-    expect(await refusedBy("apps/web/src/api/navigate.tsx", "export const Logo = (address: string) => <img src={address} alt='' />;", LOGO_SRC)).toBe(true);
+    // logoSrc holds in each named module of .tsx but logo.tsx; navigate.ts and the other .ts modules hold no JSX at all.
+    for (const path of ["apps/web/src/app/chunk-reload.tsx", "apps/web/src/oauth/consent.tsx"]) {
+      expect(await refusedBy(path, "export const Logo = (address: string) => <img src={address} alt='' />;", LOGO_SRC), path).toBe(true);
+    }
   });
 
   it("refuses the console in the web app", async () => {

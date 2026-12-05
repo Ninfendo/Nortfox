@@ -164,7 +164,9 @@ export function LoginForm({ refusal, online, onSignedIn, onOffline }: LoginFormP
             id={`${id}-${name}`}
             name={name}
             className={name === "code" ? "h-10 font-num tabular-nums tracking-wider" : "h-10"}
-            {...input}
+            type={input.type}
+            autoComplete={input.autoComplete}
+            inputMode={input.inputMode}
             value={values[name]}
             aria-invalid={error !== undefined}
             aria-describedby={error === undefined ? undefined : `${id}-${name}-error`}

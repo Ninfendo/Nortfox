@@ -60,6 +60,30 @@ describe("SignInButton", () => {
     }
   });
 
+  it("has the colours of NortFox's own button, in light and dark mode, without the brand's file (L2)", async () => {
+    for (const props of [{ brand: "microsoft" as const }, { brand: "bankid" as const, logo: false }]) {
+      await render(
+        <div>
+          <SignInButton {...props} label={t("login.with-microsoft")} />
+          <SignInButton label={t("login.with-google")} />
+        </div>,
+      );
+      const brand = page.getByRole("button", { name: t("login.with-microsoft") }).element();
+      const own = page.getByRole("button", { name: t("login.with-google") }).element();
+      for (const dark of [false, true]) {
+        root.classList.toggle("dark", dark);
+        // Let the buttons' transitions reach the mode's colours: the layout starts them, then each finishes.
+        own.getBoundingClientRect();
+        await Promise.all(document.getAnimations().map((animation) => animation.finished));
+        expect(coloursOf(brand), `${props.brand}, dark ${String(dark)}`).toEqual(coloursOf(own));
+      }
+      // In dark mode NortFox's own button is not the brands' white.
+      expect(coloursOf(brand).fill, props.brand).not.toBe("rgb(255, 255, 255)");
+      root.classList.remove("dark");
+      document.body.replaceChildren();
+    }
+  });
+
   it("gives each brand its colours, white in light and dark mode, and Apple no border in dark mode", async () => {
     const expected = {
       bankid: { fill: "rgb(255, 255, 255)", text: "rgb(31, 31, 31)", border: "rgb(116, 119, 117)" },
