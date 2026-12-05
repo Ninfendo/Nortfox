@@ -7,9 +7,9 @@
 // fiscal year, then the body. Seen on the established API: the route
 // before the token and the values, and a missing scope before an unknown
 // name and before a bad value, on a list that refuses both. The rest is
-// NortFox's default. After the body comes a path id past PostgreSQL's
-// integer, which stands for the endpoint's own answer. The company and its
-// year are made up.
+// NortFox's default. A body past 1 MiB gets 413 in the body's place (#152).
+// After the body comes a path id past PostgreSQL's integer, which stands
+// for the endpoint's own answer. The company and its year are made up.
 
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -17,6 +17,7 @@ import { appPool, bearer, buildTestApp, testResolver, tokenPrincipalOf, type App
 import { COMPATIBLE_TEST_REGISTRY, COMPATIBLE_TEST_ROUTES, compatibleTestHandlers } from "../../../test/compatible.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { addCompany, addFiscalYear, someUser } from "../../../test/ledger.ts";
+import { BODY_LIMIT } from "../../api/v1.ts";
 import type { ServerApp } from "../../app.ts";
 
 const CODE = /"[Cc]ode":([0-9]+)/;
@@ -112,8 +113,17 @@ describe("the order of a compatible request's checks, on a real database", () =>
     );
   });
 
+  it("the year before a body past 1 MiB, which gets 413 with no body in the body's place", async () => {
+    const past = { ...bearer("reader"), ...JSON_BODY, "content-length": String(BODY_LIMIT + 1) };
+    expect(await outcome("POST", "/3/testyearthings?financialyear=99", past, "{}")).toBe("400 2000689");
+    expect(await outcome("POST", "/3/testyearthings?financialyeardate=2099-01-01", past, "{}")).toBe("400 2001415");
+    expect(await outcome("POST", "/3/testyearthings?financialyear=1", past, "{}")).toBe("413 ");
+    expect(await outcome("POST", "/3/testyearthings?financialyear=1", { ...bearer("reader"), ...JSON_BODY }, " ".repeat(BODY_LIMIT + 1))).toBe("413 ");
+  });
+
   it("the body before a path id past PostgreSQL's integer", async () => {
     expect(await outcome("PUT", "/3/testthings/2147483648", { ...bearer("reader"), ...JSON_BODY }, '{"Other":{}}')).toBe("400 2001392");
     expect(await outcome("PUT", "/3/testthings/2147483648", { ...bearer("reader"), ...JSON_BODY }, '{"TestThing":{}}')).toBe("404 2000424");
+    expect(await outcome("PUT", "/3/testthings/2147483648", { ...bearer("reader"), ...JSON_BODY, "content-length": String(BODY_LIMIT + 1) }, "{}")).toBe("413 ");
   });
 });

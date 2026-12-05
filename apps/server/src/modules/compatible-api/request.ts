@@ -22,8 +22,9 @@
 // 6. The query's values, in their order (query/read.ts).
 // 7. The fiscal year that the query names: it must be one of the company's,
 //    which a short read transaction of its own checks (query/year.ts).
-// 8. The body, for a route that reads one: its JSON, its wrapper, its
-//    fields' names and their values (body/read.ts).
+// 8. The body, for a route that reads one: its size, its JSON, its wrapper,
+//    its fields' names and their values (body/read.ts). A body past 1 MiB
+//    gets 413 with no body (wire/read.ts, #152).
 // 9. A path id past PostgreSQL's integer gets the route's answer for an id
 //    that names nothing, and never reaches the operation (plan D52): after
 //    every check of the request, since it stands for the endpoint's own
