@@ -351,14 +351,19 @@ describe("the tables of the compatible API's clients", () => {
     it("lets a company see of another company's client only its id, its name and whether it is deleted, and only for a client its consents name (D55)", async () => {
       const shown = await addCompatibleClient(app, alfa.id, alfa.asOwner, { name: "Bokslutsprogrammet" }, T0);
       await addCompatibleConsent(app, beta.id, gunnarInBeta, gunnar, { clientRowId: shown.row.id });
+      // Alfa's own consent names Alfa's other client, so a consent of some company names it: still not one of Beta's.
+      await addCompatibleConsent(app, alfa.id, alfa.membership, alfa.asOwner, { clientRowId: alfaOther.row.id });
       // Beta cannot read Alfa's client row, nor any of Alfa's other clients.
       expect(await asMember(app, beta.id, gunnar, "SELECT id FROM access.compatible_clients WHERE id = $1", [shown.row.id])).toEqual([]);
       const seen = await asMember<{ id: string; client_id: string; name: string; deleted: boolean }>(app, beta.id, gunnar, "SELECT * FROM access.compatible_consent_clients() ORDER BY name");
       expect(Object.keys(seen[0] ?? {})).toEqual(["id", "client_id", "name", "deleted"]);
       expect(seen.find((row) => row.id === shown.row.id)).toEqual({ id: shown.row.id, client_id: shown.row.client_id, name: "Bokslutsprogrammet", deleted: false });
-      // Alfa's other client, which no consent of Beta names, is not given; nor is Beta's own client, which no consent of Beta names.
+      // Alfa's other client, which Alfa's consent names and no consent of Beta, is not given; nor is Beta's own client, which no consent of Beta names.
       expect(seen.map((row) => row.id)).not.toContain(alfaOther.row.id);
       expect(seen.map((row) => row.id)).not.toContain(betaClient.row.id);
+      // Alfa gets the client its own consent names alone, and not the one that only Beta's consent names.
+      const seenInAlfa = await asMember<{ id: string }>(app, alfa.id, alfa.asOwner, "SELECT id FROM access.compatible_consent_clients()");
+      expect(seenInAlfa.map((row) => row.id)).toEqual([alfaOther.row.id]);
       // No column gives the redirect URI, the scopes, the settings or the company.
       expect(JSON.stringify(seen)).not.toContain("program.example.com");
       expect(JSON.stringify(seen)).not.toContain(alfa.id);

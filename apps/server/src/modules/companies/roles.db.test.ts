@@ -51,7 +51,7 @@ const APP_PRIVILEGES: Readonly<Record<string, readonly string[]>> = {
   "access.email_changes": [],
   "access.events": ["INSERT", "SELECT"],
   "access.idempotency_keys": ["INSERT", "SELECT"],
-  // UPDATE by column: every column but bankid_enabled_at (migration 0013, IDENTITY_UPDATE_COLUMNS below).
+  // UPDATE by column: every column but bankid_enabled_at (migration 0013) and number (migration 0017), IDENTITY_UPDATE_COLUMNS below.
   "access.identities": ["SELECT"],
   "access.install_keys": [],
   "access.invitation_links": [],
@@ -97,7 +97,7 @@ const APP_PRIVILEGES: Readonly<Record<string, readonly string[]>> = {
   "meta.schema_migrations": [],
 };
 
-/** The columns of access.identities that the app may update: every one but bankid_enabled_at, which only the owner's function sets (migration 0013). */
+/** The columns of access.identities that the app may update: every one but bankid_enabled_at, which only the owner's function sets (migration 0013), and number, the user number, which no role changes (migration 0017). */
 const IDENTITY_UPDATE_COLUMNS = ["id", "name", "email", "personal_identity_number", "mobile", "language", "two_step", "status", "created_at", "deleted_at"];
 
 /** A reader's privileges: SELECT on each company table, and nothing on an install-wide table. */
@@ -502,7 +502,7 @@ describe("the database roles", () => {
     }
   });
 
-  it("gives the app UPDATE of access.identities by column, on every column but the time BankID was turned on, and no other privilege by column", async () => {
+  it("gives the app UPDATE of access.identities by column, on every column but the time BankID was turned on and the user number, and no other privilege by column", async () => {
     const found = await owner.query<{ relation: string; column: string; grantee: string; privilege: string }>(
       `SELECT c.oid::pg_catalog.regclass::text AS relation, a.attname::text AS column, pg_catalog.pg_get_userbyid(g.grantee)::text AS grantee, g.privilege_type AS privilege
        FROM pg_catalog.pg_class AS c

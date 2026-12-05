@@ -113,7 +113,9 @@ CREATE INDEX compatible_clients_company ON access.compatible_clients (client_com
 -- - a client's id, its company and its registration never change;
 -- - a client is deleted once: deleted_at, which the statement that deletes it
 --   gives by the server's clock, is set once, and after it nothing of the
---   client changes.
+--   client changes;
+-- - the statement that deletes a client changes nothing else of it, so each
+--   change of a field writes its own client-changed entry (below).
 -- A refusal of a given or changed field is immutable_field, with the field.
 CREATE FUNCTION access.compatible_clients_rules() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER
@@ -140,12 +142,15 @@ BEGIN
       PERFORM ledger.refuse('immutable_field', jsonb_build_object('field', field, 'operation', 'update'));
     END IF;
   END LOOP;
-  IF OLD.deleted_at IS NOT NULL THEN
-    FOREACH field IN ARRAY ARRAY['name', 'redirect_uri', 'scopes', 'pkce_required', 'service_accounts_allowed', 'deleted_at'] LOOP
+  IF OLD.deleted_at IS NOT NULL OR NEW.deleted_at IS NOT NULL THEN
+    FOREACH field IN ARRAY ARRAY['name', 'redirect_uri', 'scopes', 'pkce_required', 'service_accounts_allowed'] LOOP
       IF (to_jsonb(NEW) -> field) IS DISTINCT FROM (to_jsonb(OLD) -> field) THEN
         PERFORM ledger.refuse('immutable_field', jsonb_build_object('field', field, 'operation', 'update'));
       END IF;
     END LOOP;
+  END IF;
+  IF OLD.deleted_at IS NOT NULL AND NEW.deleted_at IS DISTINCT FROM OLD.deleted_at THEN
+    PERFORM ledger.refuse('immutable_field', jsonb_build_object('field', 'deleted_at', 'operation', 'update'));
   END IF;
   RETURN NEW;
 END
@@ -158,16 +163,18 @@ CREATE TRIGGER compatible_clients_rules BEFORE INSERT OR UPDATE OR DELETE ON acc
 -- one when it is registered (client-registered, at its created_at), one
 -- for each change of its name, its redirect URI, its scopes or its two
 -- settings (client-changed, with each changed field's old and new value),
--- and one when it is deleted (client-deleted, at its deleted_at). Each is a
--- row of access.events in the client's company, in the program Användare
--- (users), about no person. Its insert's history row is the entry, with the
--- transaction's actor, kind and via, and the time. The entry goes through
--- the owner's company policy on access.events, so a client whose company is
--- not the transaction's is refused here too, also as the owner. A statement
--- that changes nothing writes none. A deletion writes in the registering
--- company alone: the companies that activated the client get no row (the
--- owner's choice A of 2026-12-01, open point 12). A new secret writes its
--- entry in access.renew_compatible_client_secret (below).
+-- and one when it is deleted (client-deleted, at its deleted_at). The rules
+-- above let the deleting statement change no other field, so a deletion
+-- hides no change. Each is a row of access.events in the client's company,
+-- in the program Användare (users), about no person. Its insert's history
+-- row is the entry, with the transaction's actor, kind and via, and the
+-- time. The entry goes through the owner's company policy on access.events,
+-- so a client whose company is not the transaction's is refused here too,
+-- also as the owner. A statement that changes nothing writes none. A
+-- deletion writes in the registering company alone: the companies that
+-- activated the client get no row (the owner's choice A of 2026-12-01, open
+-- point 12). A new secret writes its entry in
+-- access.renew_compatible_client_secret (below).
 CREATE FUNCTION access.compatible_clients_entries() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp

@@ -654,7 +654,7 @@ describe("the table guard", () => {
       for (const [table, entry] of INSTALL_TABLES) {
         expect(entry.why, table).toMatch(/^[A-Z].*\.$/);
       }
-      // The app updates the identities by column: every column but the time BankID was turned on, from migration 0013 on.
+      // The app updates the identities by column: every column but the time BankID was turned on, from migration 0013 on, and the user number of 0017.
       expect(INSTALL_TABLES.get("access.identities")).toEqual({
         class: "person",
         column: "id",

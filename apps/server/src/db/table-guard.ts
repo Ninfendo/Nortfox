@@ -204,7 +204,7 @@ export type InstallTable =
   | { readonly class: "public"; readonly why: string }
   | { readonly class: "secret"; readonly why: string };
 
-/** The columns of access.identities that the app may update: every one but bankid_enabled_at, which only the first BankID login's password step sets. */
+/** The columns of access.identities that the app may update: every one but bankid_enabled_at (0013), which only the first BankID login's password step sets, and number (0017), the user number, which the database stamps and no role changes. */
 const IDENTITY_UPDATE_COLUMNS = ["id", "name", "email", "personal_identity_number", "mobile", "language", "two_step", "status", "created_at", "deleted_at"];
 
 /** The install-wide tables, each with its class and why it belongs to no company. A test pins the list. */
@@ -216,9 +216,9 @@ export const INSTALL_TABLES: ReadonlyMap<string, InstallTable> = new Map<string,
       column: "id",
       commands: ["SELECT", "UPDATE"],
       // From migration 0013, which made access.bankid_orders: the trigger runs as the owner and cannot tell the owner's function
-      // that turns BankID on from the app, so the app's UPDATE leaves that column out.
+      // that turns BankID on from the app, so the app's UPDATE leaves that column out. Migration 0017's user number is left out too.
       updateColumns: { columns: IDENTITY_UPDATE_COLUMNS, since: "access.bankid_orders" },
-      why: "A login identity is one person's, for every company. The app reads and changes only the person's own, never the time BankID was turned on, and only the database's own functions make one.",
+      why: "A login identity is one person's, for every company. The app reads and changes only the person's own, never the time BankID was turned on or the user number, and only the database's own functions make one.",
     },
   ],
   [

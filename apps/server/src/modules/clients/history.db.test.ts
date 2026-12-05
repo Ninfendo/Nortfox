@@ -115,6 +115,36 @@ describe("the entries of the compatible API's clients and consents", () => {
     expect(entries.filter((entry) => entry.heading === "client-secret-renewed")).toHaveLength(1);
   });
 
+  it("refuses a statement that deletes a client and changes another field of it, for every role, so no change goes unwritten", async () => {
+    const made = await addCompatibleClient(app, alfa.id, alfa.asOwner, { name: "Lagerprogrammet", scopes: ["warehouse"], pkceRequired: false, serviceAccountsAllowed: true }, T0);
+    const { client_id: clientId, id } = made.row;
+    for (const [column, value] of [
+      ["name", "Annat"],
+      ["redirect_uri", "https://annat.example.org/callback"],
+      ["scopes", ["warehouse", "bookkeeping", "invoice"]],
+      ["pkce_required", true],
+      ["service_accounts_allowed", false],
+    ] as const) {
+      const sql = `UPDATE access.compatible_clients SET ${column} = $2, deleted_at = $3 WHERE id = $1`;
+      await expectRefusal(asMember(app, alfa.id, alfa.asOwner, sql, [id, value, T1]), "immutable_field", { field: column, operation: "update" });
+      await expectRefusal(inTransaction(owner, { company: alfa.id, ...alfa.asOwner }, () => owner.query(sql, [id, value, T1])), "immutable_field", { field: column, operation: "update" });
+    }
+    // The client is live and as it was, and its one entry is its registration.
+    const kept = await superuser.query("SELECT name, redirect_uri, scopes, pkce_required, service_accounts_allowed, deleted_at FROM access.compatible_clients WHERE id = $1", [id]);
+    expect(kept.rows).toEqual([
+      { name: "Lagerprogrammet", redirect_uri: "https://program.example.com/callback", scopes: ["warehouse"], pkce_required: false, service_accounts_allowed: true, deleted_at: null },
+    ]);
+    expect((await entriesOf(clientId)).map((entry) => entry.heading)).toEqual(["client-registered"]);
+    // A change and then a deletion, each in its own statement, write both entries.
+    await asMember(app, alfa.id, alfa.asOwner, "UPDATE access.compatible_clients SET name = 'Annat' WHERE id = $1", [id]);
+    await asMember(app, alfa.id, alfa.asOwner, "UPDATE access.compatible_clients SET deleted_at = $2 WHERE id = $1", [id, T1]);
+    expect((await entriesOf(clientId)).map((entry) => [entry.heading, entry.details["name"]])).toEqual([
+      ["client-registered", "Lagerprogrammet"],
+      ["client-changed", "Annat"],
+      ["client-deleted", "Annat"],
+    ]);
+  });
+
   it("writes a client's deletion in the registering company alone: a company that activated it gets no row (Q6's A)", async () => {
     const made = await addCompatibleClient(app, alfa.id, alfa.asOwner, { name: "Kassasystemet" }, T0);
     const account = await addServiceAccount(owner, beta.id, made.row.id);
