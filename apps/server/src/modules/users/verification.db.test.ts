@@ -362,7 +362,7 @@ describe("a change of login data", () => {
   it("updateMe changes the name and the mobile number, keeps what it is not given, and null takes the mobile number away; its own address opens no change", async () => {
     const { person, session } = await signedIn();
     const set = await jsonOf(await profile.updateMe(server, session, { name: "Alva Lind", mobile: "070-174 06 40", ...verification(person.password) }));
-    expect(set).toEqual({ user: { id: person.id, name: "Alva Lind", email: person.email, language: "sv" }, mobile: "070-174 06 40", twoStep: "new_device_90_days" });
+    expect(set).toEqual({ user: { id: person.id, number: expect.any(Number) as unknown, name: "Alva Lind", email: person.email, language: "sv" }, mobile: "070-174 06 40", twoStep: "new_device_90_days" });
     // A change of the language alone keeps the name and the mobile number.
     expect(await jsonOf(await profile.updateMe(server, session, { language: "en" }))).toMatchObject({ user: { name: "Alva Lind", language: "en" }, mobile: "070-174 06 40" });
     // The person's own address, given again, opens no change and sends no mail.
@@ -1140,6 +1140,8 @@ describe("a change of login data", () => {
       joinedCompanyOf: () => Promise.reject(new Error("No operation that changes login data takes another company.")),
       tokenOf: () => Promise.reject(new Error("No operation that changes login data takes an API token.")),
       authorizationRequest: () => Promise.reject(new Error("No operation that changes login data takes an authorization request.")),
+      // rotateClientSecret is refused a token before it reads its arguments.
+      clientOf: () => Promise.resolve("nfg_Refused1"),
       consentOf: () => Promise.reject(new Error("No operation that changes login data takes a consent.")),
       emailCodeOf: (person) => openEmailChange(server, company.session, person.password, "alva.ny@example.com"),
       totpCodeOf: async (person) => codeAt(server, await enrolNewTotp(server, company.session, person.password)),
@@ -1170,16 +1172,21 @@ describe("a change of login data", () => {
       return bankIdSignIn(server, server.bankId, { ...person, personalIdentityNumber: await numberOf(person.id) });
     }
 
-    /** T12's seventeen operations that need a browser session, though they do not serve it: those that change login data, and four that tell of the person's other companies or start a new way in. */
-    const SESSION_ONLY = ["createApiToken", "listRecentCompanies", "listMyActivity", "startOidcLink", ...LOGIN_DATA_OPERATIONS];
+    /**
+     * T12's seventeen operations that need a browser session, though they do
+     * not serve it: those that change login data, and four that tell of the
+     * person's other companies or start a new way in; and slice 2e's two that
+     * answer with a client's secret.
+     */
+    const SESSION_ONLY = ["createApiToken", "listRecentCompanies", "listMyActivity", "startOidcLink", ...LOGIN_DATA_OPERATIONS, "createClient", "rotateClientSecret"];
 
-    it("covers the registry's seventeen operations that need a browser session", () => {
+    it("covers the registry's nineteen operations that need a browser session", () => {
       expect([...SESSION_ONLY].sort()).toEqual(
         REGISTRY.filter((operation) => operation["x-nortfox"].session === "only")
           .map((operation) => operation.operationId)
           .sort(),
       );
-      expect(SESSION_ONLY).toHaveLength(17);
+      expect(SESSION_ONLY).toHaveLength(19);
     });
 
     it.each(SESSION_ONLY.map((id) => [id] as const))("%s refuses an API token with every scope, and an MCP token with every scope, with session-required, and changes nothing", async (id) => {

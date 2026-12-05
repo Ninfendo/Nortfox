@@ -37,7 +37,7 @@ const SCHEMAS: Readonly<Record<string, readonly string[]>> = {
     "email",
   ],
   // Slice 2c, part 1: the login identity.
-  User: ["id", "name", "email", "language"],
+  User: ["id", "name", "email", "number", "language"],
   Me: ["user", "personalIdentityNumber", "mobile", "twoStep", "emailChange", "oidcLinks", "company", "membership", "permissions"],
   Session: ["user", "company", "method"],
   // Slice 2c, part 2: the companies and the memberships.
@@ -61,9 +61,9 @@ const SCHEMAS: Readonly<Record<string, readonly string[]>> = {
   // Slice 2c, part 4: the API tokens.
   ApiToken: ["id", "name", "scopes", "userId", "createdAt"],
   NewApiToken: ["id", "name", "scopes", "userId", "createdAt", "token"],
-  // Slice 2c, part 5: the MCP login and its consents.
-  OAuthClient: ["clientId", "clientName"],
-  Consent: ["id", "client", "scopes", "userId", "approvedAt"],
+  // Slice 2c, part 5: the MCP login and its consents; slice 2e, part 3, widened them to the compatible clients.
+  ConsentClient: ["clientId", "clientName"],
+  Consent: ["id", "kind", "client", "scopes", "userId", "approvedAt"],
   AuthorizationRequest: ["clientName", "redirectHost", "scopes", "companies"],
   AuthorizationRedirect: ["redirectTo"],
   // Slice 2c, part 6: the person's own login data.
@@ -86,6 +86,9 @@ const SCHEMAS: Readonly<Record<string, readonly string[]>> = {
   MyAppearance: ["source", "values"],
   AppearanceCatalogue: ["style", "base", "accent", "chart", "mode", "radius", "menu", "menuAccent", "body", "heading", "density", "rowTint", "numberFormat", "locks"],
   LoginMethods: ["bankId", "oidcProviders"],
+  // Slice 2e, part 3: the clients of the compatible API.
+  Client: ["clientId", "name", "redirectUri", "scopes", "pkceRequired", "serviceAccountsAllowed", "createdAt"],
+  NewClient: ["clientId", "name", "redirectUri", "scopes", "pkceRequired", "serviceAccountsAllowed", "createdAt", "clientSecret"],
 };
 
 /**
@@ -120,6 +123,7 @@ const VALUES: Readonly<Record<string, readonly (string | number)[]>> = {
     "inbox",
     "archive",
     "deletevoucher",
+    "integrations",
   ],
   // Slice 2c, part 6.
   "AccountEvent.kind": [
@@ -156,6 +160,70 @@ const VALUES: Readonly<Record<string, readonly (string | number)[]>> = {
   // Slice 2d, part 2.
   "AppearanceValues.numberFormat": ["browser", "space-comma", "comma-point"],
   "MyAppearance.source": ["company", "own"],
+  // Slice 2e, part 3.
+  ClientScope: [
+    "archive",
+    "article",
+    "assets",
+    "bookkeeping",
+    "companyinformation",
+    "connectfile",
+    "costcenter",
+    "currency",
+    "customer",
+    "deletevoucher",
+    "developerapi",
+    "inbox",
+    "invoice",
+    "offer",
+    "order",
+    "payment",
+    "price",
+    "print",
+    "profile",
+    "project",
+    "salary",
+    "settings",
+    "supplier",
+    "supplierinvoice",
+    "timereporting",
+    "warehouse",
+    "warehousecustomdocument",
+  ],
+  ConsentScope: [
+    "companyinformation",
+    "profile",
+    "companies",
+    "users",
+    "tokens",
+    "bookkeeping",
+    "settings",
+    "costcenter",
+    "project",
+    "currency",
+    "supplier",
+    "supplierinvoice",
+    "payment",
+    "connectfile",
+    "inbox",
+    "archive",
+    "deletevoucher",
+    "integrations",
+    "article",
+    "assets",
+    "customer",
+    "developerapi",
+    "invoice",
+    "offer",
+    "order",
+    "price",
+    "print",
+    "salary",
+    "timereporting",
+    "warehouse",
+    "warehousecustomdocument",
+  ],
+  "Consent.kind": ["mcp", "user", "serviceAccount"],
 };
 
 /** The fields that hold a schema that a term names, as Schema.field, each with that schema. */
@@ -176,7 +244,7 @@ const REFERENCES: Readonly<Record<string, string>> = {
   "RoleDefinition.adminLevel": "SysAdmin",
   "RoleDefinition.program": "Program",
   // Slice 2c, part 5.
-  "Consent.client": "OAuthClient",
+  "Consent.client": "ConsentClient",
   // Slice 2c, part 6.
   "Profile.user": "User",
   "Profile.emailChange": "EmailChange",
@@ -192,11 +260,14 @@ const LISTS: Readonly<Record<string, string>> = {
   "ApiToken.scopes": "Scope",
   "NewApiToken.scopes": "Scope",
   // Slice 2c, part 5.
-  "Consent.scopes": "Scope",
+  "Consent.scopes": "ConsentScope",
   "AuthorizationRequest.scopes": "Scope",
   "AuthorizationRequest.companies": "CompanySummary",
   // Slice 2c, part 6.
   "AccountActivity.events": "AccountEvent",
+  // Slice 2e, part 3.
+  "Client.scopes": "ClientScope",
+  "NewClient.scopes": "ClientScope",
   // Slice 2c, part 7.
   "Me.oidcLinks": "OidcLink",
 };
@@ -211,6 +282,8 @@ const TERMS: readonly (readonly [string, readonly string[]])[] = [
   ["Företag / company", ["Company", "CompanySummary"]],
   ["Organisationsnummer / organisation number", ["Company.organizationNumber"]],
   ["(no screen word) / tenant id", ["Company.databaseNumber"]],
+  // Slice 2e, part 3: the user number, which the compatible API gives as the user's Id.
+  ["(no screen word) / user number", ["User.number"]],
   [
     "Användare / user",
     [
@@ -281,8 +354,23 @@ const TERMS: readonly (readonly [string, readonly string[]])[] = [
     "(no screen word) / API token",
     ["ApiToken", "ApiToken.id", "ApiToken.name", "ApiToken.scopes", "ApiToken.userId", "ApiToken.createdAt", "NewApiToken", "NewApiToken.token"],
   ],
-  ["(no screen word) / scope", ["Scope", "ApiToken.scopes", "Consent.scopes", "AuthorizationRequest.scopes"]],
-  ["(no screen word) / MCP client", ["OAuthClient", "OAuthClient.clientId", "OAuthClient.clientName", "Consent.client"]],
+  ["(no screen word) / scope", ["Scope", "ClientScope", "ConsentScope", "ApiToken.scopes", "Consent.scopes", "AuthorizationRequest.scopes", "Client.scopes"]],
+  ["(no screen word) / MCP client", ["ConsentClient", "ConsentClient.clientId", "ConsentClient.clientName", "Consent.client"]],
+  [
+    "Integration / compatible client",
+    [
+      "Client",
+      "Client.clientId",
+      "Client.name",
+      "Client.redirectUri",
+      "Client.scopes",
+      "Client.pkceRequired",
+      "Client.serviceAccountsAllowed",
+      "Client.createdAt",
+      "NewClient",
+      "NewClient.clientSecret",
+    ],
+  ],
   ["Utseende, Mitt utseende / appearance", ["MyAppearance", "MyAppearance.source", "MyAppearance.values", "AppearanceValues", "AppearanceCatalogue", "AppearanceCatalogue.locks"]],
   ["Talformat / number format", ["AppearanceValues.numberFormat"]],
   ["(no screen word) / sign-in methods", ["LoginMethods", "LoginMethods.bankId", "LoginMethods.oidcProviders"]],
@@ -291,6 +379,7 @@ const TERMS: readonly (readonly [string, readonly string[]])[] = [
     [
       "Consent",
       "Consent.id",
+      "Consent.kind",
       "Consent.client",
       "Consent.scopes",
       "Consent.userId",

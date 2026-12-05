@@ -88,7 +88,7 @@ describe("a new personal e-mail address", () => {
     const { person, session } = await signedIn();
     const answer = await jsonOf(await profile.updateMe(server, session, { email: "alva.ny@example.com", ...verification(person.password) }));
     expect(answer).toEqual({
-      user: { id: person.id, name: "Alva Berg", email: person.email, language: "sv" },
+      user: { id: person.id, number: expect.any(Number) as unknown, name: "Alva Berg", email: person.email, language: "sv" },
       twoStep: "new_device_90_days",
       emailChange: { email: "alva.ny@example.com", expiresAt: new Date(server.clock.now().getTime() + 20 * MINUTE).toISOString() },
     });
@@ -107,7 +107,7 @@ describe("a new personal e-mail address", () => {
     expect(await jsonOf(await profile.confirmPersonalEmail(server, session, wrongCode(code)), 422)).toEqual(CODE_FAILED);
     expect(await addressOf(person.id)).toBe(person.email);
     const confirmed = await jsonOf(await profile.confirmPersonalEmail(server, session, code));
-    expect(confirmed).toEqual({ user: { id: person.id, name: "Alva Berg", email: "alva.ny@example.com", language: "sv" }, twoStep: "new_device_90_days" });
+    expect(confirmed).toEqual({ user: { id: person.id, number: expect.any(Number) as unknown, name: "Alva Berg", email: "alva.ny@example.com", language: "sv" }, twoStep: "new_device_90_days" });
     expect(await addressOf(person.id)).toBe("alva.ny@example.com");
     // The code works once.
     expect(await jsonOf(await profile.confirmPersonalEmail(server, session, code), 422)).toEqual(CODE_FAILED);

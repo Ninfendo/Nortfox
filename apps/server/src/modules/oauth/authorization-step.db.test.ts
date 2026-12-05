@@ -549,7 +549,7 @@ describe("the person's step of the MCP login", () => {
       type: "about:blank",
       title: "Unprocessable Content",
       status: 422,
-      detail: "En session från en inloggning med BankID skapar ingen API-token och godkänner ingen MCP-klient. Logga in med lösenordet för att göra det.",
+      detail: "En session från en inloggning med BankID skapar ingen API-token, registrerar ingen klient, ger ingen klient en ny hemlighet och godkänner ingen MCP-klient. Logga in med lösenordet för att göra det.",
       code: "bankid-session-not-allowed",
     });
     const after = await superuser.query<{ rows: string }>(

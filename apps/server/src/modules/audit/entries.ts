@@ -38,6 +38,15 @@
 //   the client, while that person is an active member of the consent's
 //   company, with the consent's id, the client's id and name, and the kind of
 //   token (modules/oauth/revoke.ts).
+// - A client of the compatible API registered, changed, given a new secret
+//   and deleted: Rubrik "Integration registrerad", "Integration ändrad",
+//   "Ny hemlighet för integration" and "Integration borttagen"
+//   (client-registered, client-changed, client-secret-renewed,
+//   client-deleted), about no person, in the registering company; and a
+//   consent of such a client given and revoked: "Integration aktiverad" and
+//   "Integration inaktiverad" (client-consent-given, client-consent-revoked),
+//   about the person who gave it. NortFox's own headings, provisional,
+//   which the database writes (db/migrations/0017_compatible_clients.sql).
 
 import type { RequestFacts } from "../../api/operation.ts";
 import type { SecondStep, SignInMethod } from "../../api/context.ts";
@@ -59,6 +68,12 @@ export const ENTRY_WORDS = {
     "consent-given": "MCP-samtycke givet",
     "consent-revoked": "MCP-samtycke återkallat",
     "mcp-token-revoked": "MCP-token återkallad",
+    "client-registered": "Integration registrerad",
+    "client-changed": "Integration ändrad",
+    "client-secret-renewed": "Ny hemlighet för integration",
+    "client-deleted": "Integration borttagen",
+    "client-consent-given": "Integration aktiverad",
+    "client-consent-revoked": "Integration inaktiverad",
   },
   events: { "sign-in": "Inloggning via NortFox ID" },
   details: {

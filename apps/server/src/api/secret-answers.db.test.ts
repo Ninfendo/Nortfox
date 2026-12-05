@@ -38,6 +38,7 @@ import {
   type SignInApp,
 } from "../../test/sign-in.ts";
 import { tokenHash } from "../auth/tokens.ts";
+import { clientBody, sendSecretWrite } from "../../test/clients.ts";
 
 /** What createApiToken answers: the token's facts, and the token, shown once. */
 const MadeToken = z.strictObject({
@@ -217,6 +218,33 @@ describe("a write whose answer holds a secret", () => {
     const repeated = await jsonOf(await collectVerification(server, bankIdSession, first.orderId, "collect-once"), 409);
     expect(repeated).toEqual(shownOnceWith({ status: "pending", hintCode: "outstandingTransaction" }));
     expect(JSON.stringify(await keptPersonAnswers("collect-once"))).not.toContain(started.qrStartToken);
+  });
+
+  // A compatible client's secret (slice 2e, L17): registering a client and giving it a new secret answer with it, once.
+  it("keeps the answers of createClient's and rotateClientSecret's keys without the secret, refuses their repeats with answer-shown-once, and makes nothing twice", async () => {
+    const first = await sendSecretWrite(server, session, "/v1/clients", clientBody({ name: "Lönesystemet" }), "register-payroll");
+    expect(first.status).toBe(201);
+    const { clientSecret, ...client } = first.body;
+    expect(clientSecret).toMatch(/^nfx_[A-Za-z0-9]{28}$/);
+    expect(await keptAnswers("register-payroll")).toEqual([client]);
+    const again = await writeAs(server, session, "POST", "/v1/clients", clientBody({ name: "Lönesystemet" }), { key: "register-payroll" });
+    expect(await jsonOf(again, 409)).toMatchObject({ code: "answer-shown-once", answer: client });
+    const path = `/v1/clients/${String(client["clientId"])}/secret`;
+    const renewed = await sendSecretWrite(server, session, path, undefined, "renew-payroll");
+    expect(renewed.status).toBe(200);
+    expect(await keptAnswers("renew-payroll")).toEqual([client]);
+    const repeated = await writeAs(server, session, "POST", path, undefined, { key: "renew-payroll" });
+    expect(await jsonOf(repeated, 409)).toMatchObject({ code: "answer-shown-once", answer: client });
+    // Two secrets in all: the first, replaced, and the one new secret; the repeat made none.
+    const rows = await superuser.query(
+      "SELECT s.replaced_at IS NULL AS live, count(*)::integer AS count FROM access.compatible_client_secrets AS s JOIN access.compatible_clients AS c ON c.id = s.compatible_client_id WHERE c.name = 'Lönesystemet' GROUP BY 1 ORDER BY 1",
+    );
+    expect(rows.rows).toEqual([
+      { live: false, count: 1 },
+      { live: true, count: 1 },
+    ]);
+    expect(tokensIn(await keptAnswers("register-payroll"))).toEqual([]);
+    expect(tokensIn(await keptAnswers("renew-payroll"))).toEqual([]);
   });
 
   it("leaves no token in any answer but the first, nor in the database: the kept answers and the behandlingshistorik hold none", async () => {

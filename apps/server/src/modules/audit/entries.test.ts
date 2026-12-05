@@ -62,6 +62,12 @@ describe("signInEntryDetails", () => {
       "consent-given": "MCP-samtycke givet",
       "consent-revoked": "MCP-samtycke återkallat",
       "mcp-token-revoked": "MCP-token återkallad",
+      "client-registered": "Integration registrerad",
+      "client-changed": "Integration ändrad",
+      "client-secret-renewed": "Ny hemlighet för integration",
+      "client-deleted": "Integration borttagen",
+      "client-consent-given": "Integration aktiverad",
+      "client-consent-revoked": "Integration inaktiverad",
     });
   });
 });

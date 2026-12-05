@@ -66,6 +66,8 @@ describe("authorize with a token", () => {
       "getAuthorizationRequest",
       "approveAuthorizationRequest",
       "denyAuthorizationRequest",
+      "createClient",
+      "rotateClientSecret",
       "updateMe",
       "confirmPersonalEmail",
       "addPersonalIdentityNumber",

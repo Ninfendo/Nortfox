@@ -209,6 +209,7 @@ describe("own and all API tokens", () => {
     const own = await consentOf(first.session, mine);
     expect(own).toEqual({
       id: expect.any(String) as unknown,
+      kind: "mcp",
       client: { clientId: mine.clientId, clientName: "Testklienten" },
       scopes: ["companyinformation"],
       userId: first.id,

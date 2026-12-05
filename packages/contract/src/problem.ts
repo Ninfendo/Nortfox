@@ -254,6 +254,7 @@ export const PROBLEM_CODES = {
   "authorization-request-invalid": 422,
   "scope-not-requested": 422,
   "consent-not-found": 422,
+  "client-not-found": 422,
   "verification-required": 422,
   "verification-failed": 422,
   "personal-identity-number-set": 422,

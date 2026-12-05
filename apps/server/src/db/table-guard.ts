@@ -204,7 +204,7 @@ export type InstallTable =
   | { readonly class: "public"; readonly why: string }
   | { readonly class: "secret"; readonly why: string };
 
-/** The columns of access.identities that the app may update: every one but bankid_enabled_at, which only the first BankID login's password step sets. */
+/** The columns of access.identities that the app may update: every one but bankid_enabled_at (0013), which only the first BankID login's password step sets, and number (0017), the user number, which the database stamps and no role changes. */
 const IDENTITY_UPDATE_COLUMNS = ["id", "name", "email", "personal_identity_number", "mobile", "language", "two_step", "status", "created_at", "deleted_at"];
 
 /** The install-wide tables, each with its class and why it belongs to no company. A test pins the list. */
@@ -216,9 +216,9 @@ export const INSTALL_TABLES: ReadonlyMap<string, InstallTable> = new Map<string,
       column: "id",
       commands: ["SELECT", "UPDATE"],
       // From migration 0013, which made access.bankid_orders: the trigger runs as the owner and cannot tell the owner's function
-      // that turns BankID on from the app, so the app's UPDATE leaves that column out.
+      // that turns BankID on from the app, so the app's UPDATE leaves that column out. Migration 0017's user number is left out too.
       updateColumns: { columns: IDENTITY_UPDATE_COLUMNS, since: "access.bankid_orders" },
-      why: "A login identity is one person's, for every company. The app reads and changes only the person's own, never the time BankID was turned on, and only the database's own functions make one.",
+      why: "A login identity is one person's, for every company. The app reads and changes only the person's own, never the time BankID was turned on or the user number, and only the database's own functions make one.",
     },
   ],
   [
@@ -294,6 +294,33 @@ export const INSTALL_TABLES: ReadonlyMap<string, InstallTable> = new Map<string,
     },
   ],
   [
+    "access.compatible_clients",
+    {
+      class: "company",
+      column: "client_company_id",
+      commands: ["SELECT", "INSERT", "UPDATE"],
+      why: "A client of the compatible API is registered in one company, and any company may activate it. Its trigger writes its entries in the registering company's behandlingshistorik, so the table keeps no history of its own. The app reads, registers, changes and deletes only its company's; another company reads a client its consents name only through a lookup function, by its id, its name and whether it is deleted.",
+    },
+  ],
+  [
+    "access.service_accounts",
+    {
+      class: "company",
+      column: "account_company_id",
+      commands: ["SELECT"],
+      why: "A service account is one compatible client's login in one company, with a user number. It is never deleted and never changes. The app reads only its company's.",
+    },
+  ],
+  [
+    "access.compatible_consents",
+    {
+      class: "company",
+      column: "consent_company_id",
+      commands: ["SELECT", "INSERT", "UPDATE"],
+      why: "A consent of a compatible client, a person's or a service account's, is bound to one company, whatever company registered the client. Its trigger writes its entries in the company's behandlingshistorik, so the table keeps no history of its own. The app reads, gives and revokes only its company's.",
+    },
+  ],
+  [
     "access.oauth_clients",
     {
       class: "public",
@@ -354,6 +381,10 @@ export const INSTALL_TABLES: ReadonlyMap<string, InstallTable> = new Map<string,
   [
     "access.oidc_requests",
     { class: "secret", why: "It holds the hashes of the OIDC requests' states, with their sealed code verifiers. Only the lookup functions read it." },
+  ],
+  [
+    "access.compatible_client_secrets",
+    { class: "secret", why: "It holds the hashes of the compatible clients' secrets. Only the lookup functions read and write it." },
   ],
 ]);
 

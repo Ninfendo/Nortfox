@@ -112,6 +112,14 @@ export const User = z
     id: z.uuid().meta({ description: "The person's id. The person stays the actor of every entry they made." }),
     name: personal(z.string().meta({ description: "The person's name." })),
     email: personal(z.string().meta({ description: "The person's personal e-mail address. A password sign-in takes it as the identifier, in any letter case." })),
+    number: z
+      .int()
+      .min(1)
+      .max(2147483647)
+      .meta({
+        description:
+          "The person's user number: an integer of the install, unique among people and service accounts and never given out again. The compatible API gives it as the user's Id.",
+      }),
     language: z.enum(LANGUAGES).meta({ description: "Språk: sv (Svenska) or en (English). It applies in every company." }),
   })
   .meta({ id: "User", description: "A person: their NortFox ID, the one login identity they use for every company." });

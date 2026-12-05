@@ -232,6 +232,7 @@ describe("the session operations on /mcp", () => {
       logins.set(opened.request, opened.binding);
       return opened.request;
     },
+    clientOf: () => Promise.reject(new Error("No operation that serves the browser's session takes a client of the compatible API.")),
     consentOf: () => Promise.reject(new Error("No operation that serves the browser's session takes a consent.")),
     emailCodeOf: () => Promise.reject(new Error("No operation that serves the browser's session takes the code of a new e-mail address.")),
     totpCodeOf: () => Promise.reject(new Error("No operation that serves the browser's session takes a code of a new TOTP secret.")),

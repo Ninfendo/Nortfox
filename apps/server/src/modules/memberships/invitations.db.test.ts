@@ -55,7 +55,7 @@ import { invitationLink, invitationMail } from "../../mail/texts.ts";
 
 /** The answer of acceptInvitation. */
 interface Acceptance {
-  readonly user: { readonly id: string; readonly name: string; readonly email: string; readonly language: string };
+  readonly user: { readonly id: string; readonly number: number; readonly name: string; readonly email: string; readonly language: string };
   readonly membership: { readonly id: string; readonly companyId: string; readonly userId: string; readonly status: string; readonly workEmail: string };
   readonly totpEnrolment?: { readonly otpauthUri: string };
 }
@@ -600,7 +600,7 @@ describe("invitations", () => {
       const response = await asNew(token, "Vera Nyberg", "veras-lösenord!");
       expect(setCookiesOf(response)).toEqual({});
       const accepted = await jsonOf<Acceptance>(response);
-      expect(accepted.user).toEqual({ id: accepted.user.id, name: "Vera Nyberg", email: "vera.ny@example.com", language: "sv" });
+      expect(accepted.user).toEqual({ id: accepted.user.id, number: expect.any(Number) as unknown, name: "Vera Nyberg", email: "vera.ny@example.com", language: "sv" });
       expect(accepted.membership).toMatchObject({ id, companyId: company.id, userId: accepted.user.id, status: "active", workEmail: "vera.ny@example.com", roles: [] });
       const uri = new URL(accepted.totpEnrolment?.otpauthUri ?? "");
       expect([uri.protocol, uri.host, decodeURIComponent(uri.pathname)]).toEqual(["otpauth:", "totp", "/NortFox:vera.ny@example.com"]);
@@ -652,7 +652,7 @@ describe("invitations", () => {
       expect(setCookiesOf(response)).toEqual({});
       const accepted = await jsonOf<Acceptance>(response);
       expect(accepted.totpEnrolment).toBeUndefined();
-      expect(accepted.user).toEqual({ id: person.id, name: "Alva Berg", email: "yngve.eget@example.com", language: "sv" });
+      expect(accepted.user).toEqual({ id: person.id, number: expect.any(Number) as unknown, name: "Alva Berg", email: "yngve.eget@example.com", language: "sv" });
       expect(accepted.membership).toMatchObject({ id, userId: person.id, status: "active", workEmail: "yngve.arbete@example.com" });
       // The session chooses the company from now on.
       expect((await chooseCompany(server, session, company.id)).status).toBe(200);
