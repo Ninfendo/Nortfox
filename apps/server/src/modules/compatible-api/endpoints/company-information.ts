@@ -10,9 +10,11 @@
 // for the other five address fields, as seen for a company with no address
 // (check point 14). getCompany's phone and e-mail have no key here.
 //
-// It takes no query parameter of its own. The established read checks the
-// values of limit, page, offset and lastmodified and ignores every other
-// name (plan D43); part 2 of the slice adds those checks.
+// It takes no query parameter of its own. As the established read does, it
+// checks the values of limit, page, offset and lastmodified, uses none, and
+// ignores every other name whatever its value (plan D43): limit=abc gets
+// 2002585 and lastmodified=abc 2000734, as seen; page=abc and offset=abc get
+// 2002585 by the same rule, not seen there.
 
 import { getCompany } from "@nortfox/contract";
 import { compatibleRoute } from "../route.ts";
@@ -21,6 +23,7 @@ export const companyInformationRoute = compatibleRoute({
   method: "GET",
   path: "/3/companyinformation",
   operation: getCompany,
+  query: { names: ["limit", "page", "offset", "lastmodified"], others: "ignore" },
   input: () => ({ query: {}, body: undefined }),
   output: (company) => ({
     CompanyInformation: {

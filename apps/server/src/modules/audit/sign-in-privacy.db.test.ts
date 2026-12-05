@@ -56,6 +56,7 @@ import { deleteIdentity, someEmail } from "../../../test/identities.ts";
 import { TestIdentityProvider } from "../../../test/identity-provider.ts";
 import { addCompanyWithOwner } from "../../../test/ledger.ts";
 import { addMembership, asMember } from "../../../test/memberships.ts";
+import { makeClient } from "../../../test/clients.ts";
 import { approveThroughStep, authorizeOverHttp, expectNoTokensButIssuedFromSignInApps, logInThroughStep, registerOverHttp, someVerifier } from "../../../test/oauth.ts";
 import { linkAccount, oidcLinkOf, oidcLinkedOf, oidcLoginOf, oidcSignIn } from "../../../test/oidc.ts";
 import { OPERATION_ARGUMENTS, restRequestOf, type ArgumentsFixture } from "../../../test/operation-arguments.ts";
@@ -131,6 +132,9 @@ interface Numbered {
 
 /** An id that names nothing: a token or a consent of a person in no company, who can make neither. */
 const NOWHERE = "0b1c2d3e-4f50-4617-8899-aabbccddeeff";
+
+/** A client id that names no client, for a person in no company. */
+const NOWHERE_CLIENT = "nfg_Nowhere1";
 
 /** A BankID order id that names no order: a verification of a person whose BankID is not on. */
 const NO_ORDER = `nfb_${"A".repeat(43)}`;
@@ -438,6 +442,8 @@ describe("no operation answers another person's personnummer or sign-in address"
         logins.set(opened.request, opened.binding);
         return opened.request;
       },
+      // A client of the person's company, which a system administrator there registers; none for the person in no company.
+      clientOf: async () => (person.home === undefined ? NOWHERE_CLIENT : (await makeClient(server, await administratorSession(person.home), { name: "Att ändra" })).clientId),
       consentOf: async () => {
         if (person.home === undefined) {
           return NOWHERE;
@@ -614,8 +620,9 @@ describe("no operation answers another person's personnummer or sign-in address"
         headers: { ...(init.headers as Record<string, string>), ...cookieHeader({ session, ...(login === undefined ? {} : { login }) }), origin: TEST_ORIGIN },
       };
       const from = { incoming: { socket: { remoteAddress: addressOf(person.index, "requests") } } };
-      // createApiToken's answer holds its token, as it must: as makeApiToken, it goes past the sign-in app's record, so the closing scan of the other answers stays strict.
-      const response = id === "createApiToken" ? await server.app.hono.request(path, request, from) : await server.send(path, request, from);
+      // The answers of createApiToken, createClient and rotateClientSecret hold a token or a secret, as they must: as makeApiToken and makeClient, they go past the sign-in app's record, so the closing scan of the other answers stays strict.
+      const showsSecret = id === "createApiToken" || id === "createClient" || id === "rotateClientSecret";
+      const response = showsSecret ? await server.app.hono.request(path, request, from) : await server.send(path, request, from);
       const text = await response.text();
       expect(response.status, `${id} by REST for ${who}: ${text}`).not.toBe(401);
       await expectNothingOfOthers(person, text, `${id} by REST for ${who}`);

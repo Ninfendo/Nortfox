@@ -44,11 +44,14 @@ const APP_PRIVILEGES: Readonly<Record<string, readonly string[]>> = {
   "access.catalogue_permissions": ["SELECT"],
   "access.catalogue_program_permissions": ["SELECT"],
   "access.catalogue_programs": ["SELECT"],
+  "access.compatible_client_secrets": [],
+  "access.compatible_clients": ["INSERT", "SELECT", "UPDATE"],
+  "access.compatible_consents": ["INSERT", "SELECT", "UPDATE"],
   "access.consents": ["INSERT", "SELECT", "UPDATE"],
   "access.email_changes": [],
   "access.events": ["INSERT", "SELECT"],
   "access.idempotency_keys": ["INSERT", "SELECT"],
-  // UPDATE by column: every column but bankid_enabled_at (migration 0013, IDENTITY_UPDATE_COLUMNS below).
+  // UPDATE by column: every column but bankid_enabled_at (migration 0013) and number (migration 0017), IDENTITY_UPDATE_COLUMNS below.
   "access.identities": ["SELECT"],
   "access.install_keys": [],
   "access.invitation_links": [],
@@ -70,6 +73,7 @@ const APP_PRIVILEGES: Readonly<Record<string, readonly string[]>> = {
   "access.recent_companies": ["INSERT", "SELECT", "UPDATE"],
   "access.recovery_codes": [],
   "access.reset_tokens": [],
+  "access.service_accounts": ["SELECT"],
   "access.sessions": [],
   "access.setup_tokens": [],
   "access.totp_secrets": [],
@@ -93,7 +97,7 @@ const APP_PRIVILEGES: Readonly<Record<string, readonly string[]>> = {
   "meta.schema_migrations": [],
 };
 
-/** The columns of access.identities that the app may update: every one but bankid_enabled_at, which only the owner's function sets (migration 0013). */
+/** The columns of access.identities that the app may update: every one but bankid_enabled_at, which only the owner's function sets (migration 0013), and number, the user number, which no role changes (migration 0017). */
 const IDENTITY_UPDATE_COLUMNS = ["id", "name", "email", "personal_identity_number", "mobile", "language", "two_step", "status", "created_at", "deleted_at"];
 
 /** A reader's privileges: SELECT on each company table, and nothing on an install-wide table. */
@@ -107,6 +111,9 @@ const READER_PRIVILEGES: Readonly<Record<string, readonly string[]>> = {
   "access.catalogue_permissions": [],
   "access.catalogue_program_permissions": [],
   "access.catalogue_programs": [],
+  "access.compatible_client_secrets": [],
+  "access.compatible_clients": [],
+  "access.compatible_consents": [],
   "access.consents": [],
   "access.email_changes": [],
   "access.events": ["SELECT"],
@@ -132,6 +139,7 @@ const READER_PRIVILEGES: Readonly<Record<string, readonly string[]>> = {
   "access.recent_companies": [],
   "access.recovery_codes": [],
   "access.reset_tokens": [],
+  "access.service_accounts": [],
   "access.sessions": [],
   "access.setup_tokens": [],
   "access.totp_secrets": [],
@@ -173,6 +181,8 @@ const CALLABLE_FUNCTIONS: Readonly<Record<string, readonly string[]>> = {
     "access.claim_email_change_attempt",
     "access.clear_attempts",
     "access.company_people",
+    "access.compatible_client_by_secret",
+    "access.compatible_consent_clients",
     "access.complete_bankid_login",
     "access.complete_bankid_verification",
     "access.complete_setup",
@@ -224,6 +234,7 @@ const CALLABLE_FUNCTIONS: Readonly<Record<string, readonly string[]>> = {
     "access.redeem_oauth_refresh_token",
     "access.register_oauth_client",
     "access.remember_device",
+    "access.renew_compatible_client_secret",
     "access.revoke_oauth_token",
     "access.session_by_token",
     "access.session_lives",
@@ -427,6 +438,26 @@ describe("the database roles", () => {
     ],
     ["unlink an OIDC account by hand", "DELETE FROM access.oidc_links"],
     ["turn BankID on by hand", "UPDATE access.identities SET bankid_enabled_at = pg_catalog.clock_timestamp()"],
+    // The clients of the compatible API (migration 0017).
+    ["give a person another user number", "UPDATE access.identities SET number = 1"],
+    ["give out the next user number", "SELECT nextval('access.user_number_seq')"],
+    ["call the trigger that stamps a user number", "SELECT access.stamp_user_number()"],
+    ["delete a compatible client", "DELETE FROM access.compatible_clients"],
+    ["empty the compatible clients", "TRUNCATE access.compatible_clients"],
+    ["call the trigger that keeps the compatible clients' rules", "SELECT access.compatible_clients_rules()"],
+    ["call the trigger that writes a compatible client's entries", "SELECT access.compatible_clients_entries()"],
+    ["switch the compatible clients' entries off", "ALTER TABLE access.compatible_clients DISABLE TRIGGER compatible_clients_entries"],
+    ["read the compatible clients' secrets", "SELECT * FROM access.compatible_client_secrets"],
+    ["replace a compatible client's secret by hand", "UPDATE access.compatible_client_secrets SET replaced_at = pg_catalog.clock_timestamp()"],
+    ["make a service account by hand", "INSERT INTO access.service_accounts (account_company_id, compatible_client_id) VALUES (pg_catalog.gen_random_uuid(), pg_catalog.gen_random_uuid())"],
+    ["change a service account", "UPDATE access.service_accounts SET created_at = pg_catalog.clock_timestamp()"],
+    ["delete a service account", "DELETE FROM access.service_accounts"],
+    ["call the trigger that keeps the service accounts' rules", "SELECT access.service_accounts_rules()"],
+    ["delete a compatible consent", "DELETE FROM access.compatible_consents"],
+    ["empty the compatible consents", "TRUNCATE access.compatible_consents"],
+    ["call the trigger that keeps the compatible consents' rules", "SELECT access.compatible_consents_rules()"],
+    ["call the trigger that writes a compatible consent's entries", "SELECT access.compatible_consents_entries()"],
+    ["switch the compatible consents' rules off", "ALTER TABLE access.compatible_consents DISABLE TRIGGER compatible_consents_rules"],
     // The rekey command runs as the owner (migration 0014): the app lists no sealed value, moves none, counts no key's rows and retires no key id.
     ["list every person's sealed values, as only the rekey command does", "SELECT * FROM access.sealed_values_to_move(0)"],
     ["move a sealed value, as only the rekey command does", `SELECT access.move_sealed_value('totp-secret', '${randomUUID()}', '\\x0100', '\\x0101')`],
@@ -463,15 +494,15 @@ describe("the database roles", () => {
         );
         expect(found.rows.map((row) => row.privilege), `${role} on ${table}`).toEqual(wanted[table]);
       }
-      const sequence = await owner.query<{ may: boolean }>(
-        "SELECT pg_catalog.has_sequence_privilege($1, 'ledger.database_number_seq', 'USAGE, SELECT, UPDATE') AS may",
-        [role],
-      );
-      expect(sequence.rows[0]?.may).toBe(false);
+      // The tenant id and the user number come from sequences that only the database's triggers draw from.
+      for (const name of ["ledger.database_number_seq", "access.user_number_seq"]) {
+        const sequence = await owner.query<{ may: boolean }>("SELECT pg_catalog.has_sequence_privilege($1, $2, 'USAGE, SELECT, UPDATE') AS may", [role, name]);
+        expect(sequence.rows[0]?.may, `${role} on ${name}`).toBe(false);
+      }
     }
   });
 
-  it("gives the app UPDATE of access.identities by column, on every column but the time BankID was turned on, and no other privilege by column", async () => {
+  it("gives the app UPDATE of access.identities by column, on every column but the time BankID was turned on and the user number, and no other privilege by column", async () => {
     const found = await owner.query<{ relation: string; column: string; grantee: string; privilege: string }>(
       `SELECT c.oid::pg_catalog.regclass::text AS relation, a.attname::text AS column, pg_catalog.pg_get_userbyid(g.grantee)::text AS grantee, g.privilege_type AS privilege
        FROM pg_catalog.pg_class AS c

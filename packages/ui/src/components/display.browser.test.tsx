@@ -4,6 +4,7 @@ import { sv, translator } from "@nortfox/i18n";
 import { describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import { addedElements } from "../../test/added-elements.ts";
 import "../theme/theme.css";
 import { Alert, AlertAction, AlertDescription, AlertTitle, Badge, ScrollArea, ScrollBar, Separator, Skeleton } from "./display.tsx";
 import { Initials, initialsOf } from "./initials.tsx";
@@ -93,6 +94,12 @@ describe("ScrollArea under UiProvider", () => {
       </ScrollArea>,
     );
     await expect.poll(() => document.querySelectorAll("style").length).toBeGreaterThan(before);
+    // The setup fails a test that adds a <style>, so this one takes the list of added elements itself:
+    // Base UI's one <style>, and nothing else.
+    const added = addedElements();
+    expect(added).toHaveLength(1);
+    expect(added[0]?.localName).toBe("style");
+    expect(added[0]?.getAttribute("data-href")).toBe("base-ui-disable-scrollbar");
   });
 });
 

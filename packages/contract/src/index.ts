@@ -211,7 +211,8 @@ export type { SignInMethod } from "./operations/session.ts";
 export { Health, getHealth } from "./operations/status.ts";
 export { ApiToken, NewApiToken, ScopeKey, createApiToken, listApiTokens, revokeApiToken } from "./operations/tokens.ts";
 export { AuthorizationRedirect, AuthorizationRequest, approveAuthorizationRequest, denyAuthorizationRequest, getAuthorizationRequest } from "./operations/oauth.ts";
-export { Consent, OAuthClient, listConsents, revokeConsent } from "./operations/consents.ts";
+export { CONSENT_KINDS, Consent, ConsentClient, ConsentScopeKey, listConsents, revokeConsent } from "./operations/consents.ts";
+export { CLIENT_ID, CLIENT_SECRET, Client, ClientScope, NewClient, createClient, deleteClient, getClient, listClients, rotateClientSecret, updateClient } from "./operations/clients.ts";
 export { Cursor, LIMIT, Limit, effectiveLimit, pageOf } from "./paging.ts";
 export {
   PASSWORD_MAX_LENGTH,
@@ -228,8 +229,8 @@ export { ATEXT, ATEXT_END, EMAIL_MAX, INVITED_PATTERN, MAILBOX, MAILBOX_PATTERN,
 export { FIELD_PROBLEM_CODES, FIELD_TEXTS, FieldProblem, PROBLEM_CODES, Problem, fieldIssue, fieldIssues, jsonPointer } from "./problem.ts";
 export type { FieldIssue, FieldProblemCode, FieldText, JsonValue, ProblemCode } from "./problem.ts";
 export { REGISTRY } from "./registry.ts";
-export { SCOPES } from "./scopes.ts";
-export type { Scope } from "./scopes.ts";
+export { CLIENT_SCOPES, CONSENT_SCOPES, SCOPES } from "./scopes.ts";
+export type { ClientScope as ClientScopeName, ConsentScope, Scope } from "./scopes.ts";
 export { CHALLENGES, SECURITY_SCHEMES, SESSION_COOKIE, bearerChallenge } from "./security.ts";
 export type { BearerError, SecurityScheme } from "./security.ts";
 export { registryProblems } from "./registry-guard.ts";

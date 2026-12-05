@@ -46,6 +46,8 @@ export interface ArgumentsFixture {
    * request's operations.
    */
   readonly authorizationRequest: () => Promise<string>;
+  /** A live client of the compatible API of the company that companyOf made last for `person`, registered with createClient as the app does: its client id. */
+  readonly clientOf: (person: TestIdentity) => Promise<string>;
   /** A live consent of `person` in the company that companyOf made last for them, given through the person's step of the MCP login: the consent's id. */
   readonly consentOf: (person: TestIdentity) => Promise<string>;
   /** The code of a live change of `person`'s personal e-mail address, opened with updateMe as the app does: the code that the mail to the new address holds. */
@@ -153,6 +155,20 @@ export const OPERATION_ARGUMENTS: Readonly<Record<string, ArgumentsOf>> = {
   denyAuthorizationRequest: async (fixture) => ({ requestId: await fixture.authorizationRequest(), idempotencyKey: "deny-the-request" }),
   listConsents: none,
   revokeConsent: async (fixture, actor) => ({ consentId: await fixture.consentOf(actorOf(actor)), idempotencyKey: "revoke-the-consent" }),
+  createClient: () =>
+    Promise.resolve({
+      name: "Testprogrammet",
+      redirectUri: "https://program.example.com/callback",
+      scopes: ["bookkeeping"],
+      pkceRequired: false,
+      serviceAccountsAllowed: false,
+      idempotencyKey: "register-the-client",
+    }),
+  listClients: none,
+  getClient: async (fixture, actor) => ({ clientId: await fixture.clientOf(actorOf(actor)) }),
+  updateClient: async (fixture, actor) => ({ clientId: await fixture.clientOf(actorOf(actor)), name: "Testprogrammet två", idempotencyKey: "change-the-client" }),
+  rotateClientSecret: async (fixture, actor) => ({ clientId: await fixture.clientOf(actorOf(actor)), idempotencyKey: "renew-the-secret" }),
+  deleteClient: async (fixture, actor) => ({ clientId: await fixture.clientOf(actorOf(actor)), idempotencyKey: "delete-the-client" }),
   updateMe: () => Promise.resolve({ language: "en", idempotencyKey: "change-my-language" }),
   confirmPersonalEmail: async (fixture, actor) => ({ code: await fixture.emailCodeOf(actorOf(actor)), idempotencyKey: "confirm-my-email" }),
   addPersonalIdentityNumber: (_fixture, actor) =>

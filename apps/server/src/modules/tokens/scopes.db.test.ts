@@ -20,6 +20,7 @@ import { OPERATION_ARGUMENTS, type ArgumentsFixture } from "../../../test/operat
 import { rightCheck, withRightChecks } from "../../../test/rights.ts";
 import { approveThroughStep, expectNoTokensButIssuedFromSignInApps } from "../../../test/oauth.ts";
 import { expectNoSecretsAtRestFromSignInApps, getAs, jsonOf, signInApp, testClock, type SignInApp, type TestIdentity } from "../../../test/sign-in.ts";
+import { makeClient } from "../../../test/clients.ts";
 import { callWithToken, makeApiToken } from "../../../test/tokens.ts";
 import { apiCompany, calls, invite, newMember, sessionIn, type ApiCompany, type TestMember } from "../../../test/users.ts";
 
@@ -44,6 +45,7 @@ describe("a token without the operation's scope", () => {
   let invited: string;
   let ownersToken: string;
   let ownersConsent: string;
+  let ownersClient: string;
 
   beforeAll(async () => {
     db = await freshDatabase();
@@ -63,6 +65,7 @@ describe("a token without the operation's scope", () => {
     await approveThroughStep(server, company.session, company.id);
     const [consent] = (await jsonOf<{ items: { id: string }[] }>(await getAs(server, company.session, "/v1/consents"))).items;
     ownersConsent = consent?.id ?? "";
+    ownersClient = (await makeClient(server, company.session)).clientId;
   });
 
   afterAll(async () => {
@@ -82,6 +85,7 @@ describe("a token without the operation's scope", () => {
     joinedCompanyOf: () => Promise.resolve(company.id),
     tokenOf: () => Promise.resolve(ownersToken),
     authorizationRequest: () => Promise.reject(new Error("No operation with a scope takes an authorization request.")),
+    clientOf: () => Promise.resolve(ownersClient),
     consentOf: () => Promise.resolve(ownersConsent),
     emailCodeOf: () => Promise.reject(new Error("No operation with a scope takes the code of a new e-mail address.")),
     totpCodeOf: () => Promise.reject(new Error("No operation with a scope takes a code of a new TOTP secret.")),
@@ -107,6 +111,8 @@ describe("a token without the operation's scope", () => {
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.invitations AS t),
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.api_tokens AS t),
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.consents AS t),
+         (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.compatible_clients AS t),
+         (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.compatible_client_secrets AS t),
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.idempotency_keys AS t),
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM ledger.idempotency_keys AS t),
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.identity_id) FROM access.appearances AS t),
@@ -141,6 +147,10 @@ describe("a token without the operation's scope", () => {
       ["revokeApiToken", "tokens"],
       ["listConsents", "tokens"],
       ["revokeConsent", "tokens"],
+      ["listClients", "integrations"],
+      ["getClient", "integrations"],
+      ["updateClient", "integrations"],
+      ["deleteClient", "integrations"],
       ["getMyAppearance", "profile"],
       ["updateMyAppearance", "profile"],
       ["resetMyAppearance", "profile"],

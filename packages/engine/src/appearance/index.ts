@@ -3,7 +3,9 @@
 // The appearance (docs/design/theming.md; plan D14): the catalogue's ids, the
 // default, the resolution of a person's values to each mode's tokens with
 // the locks and the AA adjustment, and the contrast check. The server and
-// the web both resolve with it, so both see the same theme.
+// the web both resolve with it, so both see the same theme. The fonts that
+// packages/ui/fonts holds, by the names of their files, have their own
+// entry, @nortfox/engine/font-files (font-files.ts).
 
 export {
   APPEARANCE_SETTINGS,

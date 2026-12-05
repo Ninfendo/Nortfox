@@ -9,8 +9,10 @@
     "jsx": "react-jsx",
     // Vite's types for ?url imports and CSS. The Node types are for the tests
     // that run in Node and read the vendored and font files, and for the
-    // build's plugin in scripts. ESLint refuses an import of a Node module in
-    // the rest of src, which runs in the browser (eslint.config.js).
+    // build's plugin in scripts. ESLint refuses an import of a Node module and
+    // a Node global in the rest of src, which runs in the browser
+    // (eslint.config.js), and tsconfig.browser.json checks that source
+    // without the Node types.
     "types": ["vite/client", "node"],
     "allowImportingTsExtensions": true
   },

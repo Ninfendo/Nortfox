@@ -246,6 +246,7 @@ describe("an API token", () => {
       joinedCompanyOf: () => Promise.resolve(alfa.id),
       tokenOf: () => Promise.reject(new Error("No such operation takes a token.")),
       authorizationRequest: async () => (await authorizeOverHttp(server, await registerOverHttp(server), someVerifier())).request,
+      clientOf: () => Promise.resolve("nfg_Refused1"),
       consentOf: () => Promise.reject(new Error("No such operation takes a consent.")),
       emailCodeOf: (person) => openEmailChange(server, alfa.session, person.password, "alva.ny.adress@example.com"),
       totpCodeOf: async (person) => codeAt(server, await enrolNewTotp(server, alfa.session, person.password)),
@@ -275,6 +276,8 @@ describe("an API token", () => {
         "getAuthorizationRequest",
         "approveAuthorizationRequest",
         "denyAuthorizationRequest",
+        "createClient",
+        "rotateClientSecret",
         "updateMe",
         "confirmPersonalEmail",
         "addPersonalIdentityNumber",
@@ -324,7 +327,7 @@ describe("an API token", () => {
       type: "about:blank",
       title: "Unprocessable Content",
       status: 422,
-      detail: "En session från en inloggning med BankID skapar ingen API-token och godkänner ingen MCP-klient. Logga in med lösenordet för att göra det.",
+      detail: "En session från en inloggning med BankID skapar ingen API-token, registrerar ingen klient, ger ingen klient en ny hemlighet och godkänner ingen MCP-klient. Logga in med lösenordet för att göra det.",
       code: "bankid-session-not-allowed",
     });
     const after = await superuser.query<{ rows: string }>(

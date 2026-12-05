@@ -16,10 +16,16 @@
 // characters and a lone surrogate so, in lower case. JSON text has no / and
 // no character past ASCII outside a string, so the pass changes no token.
 // The text is never HTML-encoded: & stays &.
+//
+// One answer has no body: the 413 of a body past 1 MiB (wire/read.ts). It
+// carries the same two headers, so no answer on /3 is ever problem details.
 
 import { ExactDecimal } from "./decimal.ts";
 
-/** An answer of the compatible surface: its status and the body that the writer writes. */
+/** The body of an answer that has none. */
+export const NO_BODY: unique symbol = Symbol("no body");
+
+/** An answer of the compatible surface: its status and the body that the writer writes, or NO_BODY. */
 export interface CompatibleAnswer {
   readonly status: number;
   readonly body: unknown;
@@ -48,7 +54,7 @@ export function wireText(value: unknown): string {
   return JSON.stringify(value, exactNumbers).replace(ESCAPED, escape);
 }
 
-/** The HTTP answer: the status, the wire's two headers and the written body. */
+/** The HTTP answer: the status, the wire's two headers and the written body, or none. */
 export function wireResponse(answer: CompatibleAnswer): Response {
-  return new Response(wireText(answer.body), { status: answer.status, headers: WIRE_HEADERS });
+  return new Response(answer.body === NO_BODY ? null : wireText(answer.body), { status: answer.status, headers: WIRE_HEADERS });
 }

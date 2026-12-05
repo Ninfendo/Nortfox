@@ -21,7 +21,7 @@ import { noNul, singleLine, wellFormed } from "../text.ts";
 export const ScopeKey = z.enum(SCOPES).meta({
   id: "Scope",
   description:
-    "A scope: what a token may be used for. Each operation that a token may call names one. companyinformation and profile are the established API's, as are the scopes that no operation names yet; companies, users and tokens are NortFox's own. A name is case-sensitive.",
+    "A scope: what a token may be used for. Each operation that a token may call names one. companyinformation and profile are the established API's, as are the scopes that no operation names yet; companies, users, tokens and integrations are NortFox's own. A name is case-sensitive.",
 });
 
 /** An API token as the lists give it: never the token itself. */

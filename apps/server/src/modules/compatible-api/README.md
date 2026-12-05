@@ -2,7 +2,7 @@
 
 NortFox serves a second API beside `/v1`: the paths and the answers of Fortnox's API, so a program written for Fortnox keeps working with NortFox ([decision 12](../../../../../docs/decisions/0012-compatible-api.md)). This page tells such a program what changes. It is the one page of NortFox that names Fortnox. Everywhere else, NortFox calls it "the established system". The rules of the compatible API are in [docs/api.md](../../../../../docs/api.md#the-compatible-api).
 
-Slice 2e builds this API in six parts. This page grows with each part, and with each later slice that adds an endpoint. Part 1 brings the paths, the errors, the answers on the wire and the first endpoint. The login comes with parts 3 to 5, so until then no program can call an endpoint with a token.
+Slice 2e builds this API in six parts. This page grows with each part, and with each later slice that adds an endpoint. Part 1 brings the paths, the errors, the answers on the wire and the first endpoint. Part 2 brings the shared query parameters, paging, the fiscal year, `lastmodified`, the body and the money reader, as [docs/api.md](../../../../../docs/api.md#the-compatible-api) gives them. The login comes with parts 3 to 5, so until then no program can call an endpoint with a token.
 
 ## What changes for a program
 
@@ -28,6 +28,7 @@ Slice 2e builds this API in six parts. This page grows with each part, and with 
 - **No licence errors.** NortFox sells no licences, so no endpoint refuses a call for one.
 - **Every token is looked up on every request** (part 4b). So a revoked consent and a deleted client stop their access tokens at once, not when they expire.
 - **The forms of a client's id and secret** (part 3). A client id is `nfg_` and 8 letters and digits, and a secret `nfx_` and 28: the lengths of Fortnox's, with NortFox's prefix, so NortFox's scans find a secret that leaks. A program that takes only letters and digits in these fields refuses the `_`.
+- **A body past 1 MiB gets 413 Content Too Large, with no body.** That is the HTTP standard's answer, and NortFox's other APIs give it too. It has no error code, and carries `Content-Type: application/json` and `Cache-Control: no-store`, as every answer does. NortFox refuses a `Content-Length` past 1 MiB before it reads a byte, and a body without one once its bytes pass 1 MiB. Fortnox's answer to such a body was not seen, so it may differ. A body that NortFox cannot read still gets 2002115.
 
 ## What waits on a check
 
@@ -35,6 +36,15 @@ Where a fact about Fortnox's API was not seen, NortFox takes a default, and chan
 
 - Which `Accept` values Fortnox refuses. NortFox refuses one that allows no JSON.
 - A `Content-Type` that is not JSON with no body. Fortnox refuses such a body on a GET with 1000031, as seen; NortFox refuses a body only, and passes the header alone. A request has a body when `Transfer-Encoding` or a `Content-Length` that is not 0 names one.
-- The order of the checks. Fortnox was seen to check the route before the token, and the scope before the query. NortFox checks the `Accept` and the `Content-Type` after the token and the scope. A path id that is not an integer gets 2004968 with the route, before the token. A path id past `integer` gets its answer after the format.
+- The order of the checks. Fortnox was seen to check the route before the token, and the scope before the query. NortFox checks the `Accept` and the `Content-Type` after the token and the scope. A path id that is not an integer gets 2004968 with the route, before the token. After the format come the query's names, their values, the fiscal year and the body, as the issue sets them. A body past 1 MiB gets its 413 in the body's place. A path id past `integer` gets its answer after the body.
 - A path id past PostgreSQL's `integer`. NortFox gives the endpoint's answer for an id that names nothing.
 - A bearer token that was revoked. NortFox gives the 401 of a token that names nothing.
+- `page=abc` and `offset=abc` on `GET /3/companyinformation`. NortFox refuses them with 2002585, as it refuses `limit=abc`, which was seen.
+- A name sent twice with a bad value first, such as `limit=abc&limit=1`. Only the last value counts, as was seen with two good values, so NortFox passes it.
+- A negative `limit`, `page` or `offset` past PostgreSQL's `bigint`, such as one of 20 digits. NortFox refuses it with 2001357, as it refuses a positive one, which was seen.
+- A page whose rows to skip, (page − 1) × limit, pass `bigint`. NortFox counts it as a page past the last: page 1 again on one list, and 2001889 on another, as the list answers such a page.
+- `financialyear` just past PostgreSQL's `integer`, such as `2147483648`. NortFox refuses it with 1000029, as it refuses one of 11 digits, which was seen. The bound is inferred.
+- The forms of `financialyeardate` beyond the ones seen. NortFox refuses `2026-6-15` and `2026/06/15` with 2000302.
+- Which instant a `lastmodified` time stands for when the clocks change. In the hour that repeats when summer time ends, NortFox takes the first of its two instants. In the hour that is skipped when summer time starts, it takes the same wall time an hour later.
+- The forms of a number in a body: an exponent, a leading `+`, spaces, a decimal comma, `-0`. NortFox takes the JSON number grammar, as a number and in a string, so `1e2` is 100 and `-0` is 0. In a string, `"+5"`, `" 5"` and `"1,5"` get 2000996, naming the field. As a number, `+5` and `1,5` are not JSON, so they get 2002115, and a space before a number is JSON's whitespace. A number of more than 34 significant digits, with one more than 34 places from the point, or with an exponent of more than 6 digits, gets 2000996, as a number and in a string. So `1.5e000001` is 15, and `1.5e0000001` gets 2000996.
+- A body of whitespace alone. NortFox reads it as an empty body, 2001392.

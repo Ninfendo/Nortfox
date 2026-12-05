@@ -380,6 +380,9 @@ importers:
       '@nortfox/client':
         specifier: workspace:*
         version: link:packages/client
+      '@nortfox/engine':
+        specifier: workspace:*
+        version: link:packages/engine
       '@tailwindcss/vite':
         specifier: 'catalog:'
         version: 4.3.5(vite@8.3.8(@types/node@24.19.2)(jiti@2.7.0)(yaml@2.9.1))
@@ -689,6 +692,9 @@ importers:
       '@fontsource/instrument-serif':
         specifier: 'catalog:'
         version: 5.3.0
+      '@nortfox/engine':
+        specifier: workspace:*
+        version: link:../engine
       '@nortfox/i18n':
         specifier: workspace:*
         version: link:../i18n

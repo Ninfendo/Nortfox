@@ -463,3 +463,64 @@ describe("packages/ui runs in the browser: its source imports no Node module", (
     expect(messages).toContain(CALL_SERVER);
   });
 });
+
+describe("packages/ui runs in the browser: its source uses no Node global (#141)", () => {
+  const NODE_GLOBAL = "packages/ui runs in the browser: its source uses no Node global";
+
+  /** The files of packages/ui that run in the browser: its source and its browser tests. */
+  const BROWSER_FILES = [
+    "packages/ui/src/probe.ts",
+    "packages/ui/src/components/probe.tsx",
+    "packages/ui/src/theme/apply.ts",
+    "packages/ui/src/probe.browser.test.ts",
+    "packages/ui/src/components/probe.browser.test.tsx",
+  ];
+
+  /** Node's globals by their own names. */
+  const bareNames = [
+    'export const mode = (): string | undefined => process.env["NODE_ENV"];',
+    "export const size = (text: string): number => Buffer.byteLength(text);",
+    'export const path = require.resolve("react");',
+    "export const exported: unknown = module.exports;",
+    "export const folder = __dirname;",
+    "export const file = __filename;",
+    "export const host: unknown = global.navigator;",
+  ];
+
+  /** Node's globals read from the global object. */
+  const throughTheGlobalObject = [
+    'export const mode: unknown = globalThis.process.env["NODE_ENV"];',
+    "export const bytes: unknown = window.Buffer;",
+    "export const load: unknown = self.require;",
+  ];
+
+  // The global object with a key in brackets is refused everywhere, as a way past the network ban.
+  const inBrackets = 'export const host: unknown = globalThis["process"];';
+
+  it.each(BROWSER_FILES.flatMap((path) => [...bareNames, ...throughTheGlobalObject, inBrackets].map((code) => [path, code] as const)))("refuses %s: %s", async (path, code) => {
+    const found = await hits(path, code);
+    expect(found.some((hit) => hit.message.includes(NODE_GLOBAL)), JSON.stringify(found)).toBe(true);
+  });
+
+  it.each(
+    [
+      "packages/ui/src/probe.test.ts",
+      "packages/ui/src/vendor.test.ts",
+      "packages/ui/src/fonts/fonts.test.ts",
+      "packages/ui/src/theme/build.test.ts",
+      "packages/ui/scripts/probe.ts",
+      "packages/ui/scripts/probe.test.ts",
+    ].flatMap((path) => [...bareNames, ...throughTheGlobalObject].map((code) => [path, code] as const)),
+  )("lets %s, which runs in Node, use them: %s", async (path, code) => {
+    expect(await hits(path, code)).toEqual([]);
+  });
+
+  it.each([
+    "const module = { id: 1 };\nexport const id = module.id;",
+    "export const process = (step: number): number => step + 1;",
+    "export const steps = { process: 1, require: 2 };\nexport const total = steps.process + steps.require;",
+    "export interface Job {\n  process(): void;\n  readonly module: string;\n}",
+  ])("lets a name of the file's own, or the same word as a key, through: %j", async (code) => {
+    expect(await hits("packages/ui/src/components/probe.tsx", code)).toEqual([]);
+  });
+});

@@ -114,6 +114,7 @@ export const en = {
   "problem.authorization-request-invalid": "The authorization request does not work: it is unknown, approved or denied already, past its 10 minutes, or started in another browser.",
   "problem.scope-not-requested": "The client did not ask for the scope that {pointer} names: approve only scopes that the request asks for.",
   "problem.consent-not-found": "The company has no live consent with the id that consentId names that the actor may revoke.",
+  "problem.client-not-found": "The company has no live client with the client id that clientId names.",
   "problem.verification-required": "A change of login data needs a verification: the person's password, sent with the change.",
   "problem.verification-failed": "The verification failed: the password is wrong.",
   "problem.verification-failed.code": "The verification failed: the code is wrong, or it has ended.",
@@ -127,7 +128,7 @@ export const en = {
   "problem.bankid-unknown-person": "No NortFox ID has the personnummer that signed in the BankID app. Add your personnummer to your NortFox ID first, signed in another way.",
   "problem.bankid-login-required": "A BankID verification needs a session from a BankID login. Give the password as the verification instead.",
   "problem.password-verification-required": "BankID may not approve this change: a change that gives out another way to sign in needs the password.",
-  "problem.bankid-session-not-allowed": "A session from a BankID login makes no API token and approves no MCP client. Sign in with the password to do it.",
+  "problem.bankid-session-not-allowed": "A session from a BankID login makes no API token, registers no client, gives no client a new secret and approves no MCP client. Sign in with the password to do it.",
   "problem.oidc-not-configured": "This install has no OIDC provider of that id set up, so a sign-in or a link with it does not work here.",
   "problem.oidc-link-failed": "The link failed: the provider's answer fits no link that this session started for this provider within 10 minutes and has not used, or the provider refused its code. Start the link again.",
   "problem.oidc-account-taken": "Another NortFox ID has linked this account of the provider.",
@@ -251,6 +252,7 @@ export const en = {
   "permission.tokens:all": "All API tokens",
   "permission.consents:own": "Own consents",
   "permission.consents:all": "All consents",
+  "permission.clients:admin": "Manage integrations",
   "permission.vouchers.view": "Vouchers",
   "permission.vouchers.book": "Book",
   "permission.vouchers.delete": "Delete",
@@ -333,6 +335,7 @@ export const en = {
   "scope.inbox": "Inbox",
   "scope.archive": "Archive",
   "scope.deletevoucher": "Delete vouchers",
+  "scope.integrations": "Integrations",
 
   // The appearance (provisional, as every English screen word).
   "appearance.style.vega": "Vega",

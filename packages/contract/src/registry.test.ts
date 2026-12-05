@@ -16,7 +16,7 @@ describe("REGISTRY", () => {
     expect(registryProblems(REGISTRY, Object.keys(PERMISSIONS))).toEqual([]);
   });
 
-  it("holds getHealth and getCompany, the browser's sign-in, the person's own operations, the companies, the catalogue, the users and their programs, the invitations, the API tokens, the MCP login's step, the consents, the changes of the person's own login data, the recovery code, the password reset, Kontoaktivitet, the deletion of the identity, the appearance and the login methods", () => {
+  it("holds getHealth and getCompany, the browser's sign-in, the person's own operations, the companies, the catalogue, the users and their programs, the invitations, the API tokens, the MCP login's step, the consents, the clients of the compatible API, the changes of the person's own login data, the recovery code, the password reset, Kontoaktivitet, the deletion of the identity, the appearance and the login methods", () => {
     expect(
       REGISTRY.map((entry) => {
         const { permission, assistant, writes, list, session, company, personalOutput } = entry["x-nortfox"];
@@ -193,6 +193,13 @@ describe("REGISTRY", () => {
       ],
       ["listConsents", "GET /v1/consents", "consents:own", { assistant: false, writes: false, list: true, session: null, company: "credential", personalOutput: [] }],
       ["revokeConsent", "DELETE /v1/consents/{consentId}", "consents:own", { assistant: false, writes: true, list: false, session: null, company: "credential", personalOutput: [] }],
+      // The clients of the compatible API (slice 2e, plan 2.12): clients:admin; registering and a new secret need a browser session.
+      ["createClient", "POST /v1/clients", "clients:admin", { assistant: false, writes: true, list: false, session: "only", company: "credential", personalOutput: [] }],
+      ["listClients", "GET /v1/clients", "clients:admin", { assistant: false, writes: false, list: true, session: null, company: "credential", personalOutput: [] }],
+      ["getClient", "GET /v1/clients/{clientId}", "clients:admin", { assistant: false, writes: false, list: false, session: null, company: "credential", personalOutput: [] }],
+      ["updateClient", "PATCH /v1/clients/{clientId}", "clients:admin", { assistant: false, writes: true, list: false, session: null, company: "credential", personalOutput: [] }],
+      ["rotateClientSecret", "POST /v1/clients/{clientId}/secret", "clients:admin", { assistant: false, writes: true, list: false, session: "only", company: "credential", personalOutput: [] }],
+      ["deleteClient", "DELETE /v1/clients/{clientId}", "clients:admin", { assistant: false, writes: true, list: false, session: null, company: "credential", personalOutput: [] }],
       ...(["updateMe", "confirmPersonalEmail", "addPersonalIdentityNumber"] as const).map((id) => [
         id,
         { updateMe: "PATCH /v1/me", confirmPersonalEmail: "POST /v1/me/email/confirm", addPersonalIdentityNumber: "POST /v1/me/personal-identity-number" }[id],
@@ -302,8 +309,14 @@ describe("REGISTRY", () => {
         "Approves an MCP client's authorization request. It serves the browser's sign-in, so this tool refuses every call: an MCP client can never approve its own consent.",
       denyAuthorizationRequest:
         "Denies an MCP client's authorization request. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
-      listConsents: "Lists the live consents of MCP clients in the company you work in: your own, or every one for a system administrator.",
-      revokeConsent: "Revokes a consent of an MCP client in the company you work in: your own, or any for a system administrator.",
+      listConsents: "Lists the live consents of MCP clients and compatible clients in the company you work in: your own, or every one for a system administrator.",
+      revokeConsent: "Revokes a consent of an MCP client or a compatible client in the company you work in: your own, or any for a system administrator.",
+      createClient: "Registers a client of the compatible API. It needs a browser session, so this tool refuses a call that comes with a token.",
+      listClients: "Lists the clients of the compatible API that the company you work in registered, without their secrets.",
+      getClient: "Gives one client of the compatible API of the company you work in, by its client id, without its secret.",
+      updateClient: "Changes a client of the compatible API of the company you work in: its name, redirect URI, scopes or settings.",
+      rotateClientSecret: "Gives a client of the compatible API a new secret. It needs a browser session, so this tool refuses a call that comes with a token.",
+      deleteClient: "Deletes a client of the compatible API of the company you work in. Every token it gave stops, in every company.",
       updateMe:
         "Changes your own name, personal e-mail address, mobile number and language. It needs a browser session, so this tool refuses a call that comes with a token.",
       confirmPersonalEmail:
@@ -366,9 +379,9 @@ describe("REGISTRY", () => {
     expect(me.properties["permissions"]?.description).toContain("A token holds its person's there now, on every request.");
   });
 
-  it("tells, in the description, that a session from a BankID login makes no API token and approves no MCP client (the owner's choice G)", () => {
+  it("tells, in the description, that a session from a BankID login makes no API token, registers no client, gives none a new secret and approves no MCP client (the owner's choices G and N)", () => {
     const descriptions = Object.fromEntries(REGISTRY.map((entry) => [entry.operationId, entry.description]));
-    for (const id of ["createApiToken", "approveAuthorizationRequest"]) {
+    for (const id of ["createApiToken", "approveAuthorizationRequest", "createClient", "rotateClientSecret"]) {
       expect(descriptions[id], id).toContain("A session from a BankID login gets 422 bankid-session-not-allowed, and nothing changes.");
     }
   });
@@ -419,6 +432,12 @@ describe("REGISTRY", () => {
       denyAuthorizationRequest: { scope: null, session: "flow", secretOutput: ["/redirectTo"] },
       listConsents: { scope: "tokens", session: null, secretOutput: [] },
       revokeConsent: { scope: "tokens", session: null, secretOutput: [] },
+      createClient: { scope: null, session: "only", secretOutput: ["/clientSecret"] },
+      listClients: { scope: "integrations", session: null, secretOutput: [] },
+      getClient: { scope: "integrations", session: null, secretOutput: [] },
+      updateClient: { scope: "integrations", session: null, secretOutput: [] },
+      rotateClientSecret: { scope: null, session: "only", secretOutput: ["/clientSecret"] },
+      deleteClient: { scope: "integrations", session: null, secretOutput: [] },
       updateMe: { scope: null, session: "only", secretOutput: [] },
       confirmPersonalEmail: { scope: null, session: "only", secretOutput: [] },
       addPersonalIdentityNumber: { scope: null, session: "only", secretOutput: [] },
@@ -543,8 +562,10 @@ describe("REGISTRY", () => {
         "Grant, narrow, move and remove the members' programs, and set their Rapporter and Register/Övrigt rights. A program administrator does it only for the programs they administer.",
       "tokens:own": "Make API tokens of your own in the company, in a browser session, and list and revoke them.",
       "tokens:all": "List and revoke every API token of the company, beside your own. No operation needs it by itself: it widens what tokens:own gives.",
-      "consents:own": "List and revoke the consents you gave MCP clients in the company.",
+      "consents:own": "List and revoke the consents you gave MCP clients and clients of the compatible API in the company.",
       "consents:all": "List and revoke every consent of the company, beside your own. No operation needs it by itself: it widens what consents:own gives.",
+      "clients:admin":
+        "Register the company's clients of the compatible API and give one a new secret, in a browser session, list, read, change and delete them, and activate a client's service account in the company.",
     });
   });
 

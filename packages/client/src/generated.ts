@@ -459,6 +459,45 @@ export type ChangeVerification = {
 };
 
 /**
+ * A client of the compatible API, registered in the company: a program that logs in with its client id and its secret. No answer but two gives the secret.
+ */
+export interface Client {
+  /**
+   * The client's id, nfg_ and 8 letters and digits, which NortFox gave it. It is public, and never changes.
+   */
+  readonly clientId: string;
+  /**
+   * The client's name, on one line, which the people who activate it see.
+   */
+  readonly name: string;
+  /**
+   * The one redirect URI: https, or http to 127.0.0.1, [::1] or localhost, with no user, no fragment and nothing outside visible ASCII, of at most 2000 characters. The authorization step sends the browser only here.
+   */
+  readonly redirectUri: string;
+  /**
+   * The scopes the client may ask for, each once, in the order of the list of client scopes.
+   */
+  readonly scopes: readonly ClientScope[];
+  /**
+   * Whether the client must send a PKCE challenge at the authorization step.
+   */
+  readonly pkceRequired: boolean;
+  /**
+   * Whether a company may activate the client as a service account, which acts as the client itself and as no person.
+   */
+  readonly serviceAccountsAllowed: boolean;
+  /**
+   * When the client was registered.
+   */
+  readonly createdAt: string;
+}
+
+/**
+ * A scope that a client of the compatible API may register and ask for: a scope name of the established API. A name for a module that NortFox does not have yet grants nothing. A name is case-sensitive.
+ */
+export type ClientScope = "archive" | "article" | "assets" | "bookkeeping" | "companyinformation" | "connectfile" | "costcenter" | "currency" | "customer" | "deletevoucher" | "developerapi" | "inbox" | "invoice" | "offer" | "order" | "payment" | "price" | "print" | "profile" | "project" | "salary" | "settings" | "supplier" | "supplierinvoice" | "timereporting" | "warehouse" | "warehousecustomdocument";
+
+/**
  * A company: its id, name, organisation number and tenant id, and its postal and visiting addresses and contact details when they are set.
  */
 export interface Company {
@@ -551,20 +590,24 @@ export interface CompanySummary {
 }
 
 /**
- * A consent: the scopes a person approved for one MCP client in one company, who approved them and when.
+ * A consent: the scopes a person approved for one client in one company, who approved them and when, and its kind.
  */
 export interface Consent {
   /**
    * The consent's id, which revokeConsent takes.
    */
   readonly id: string;
-  readonly client: OAuthClient;
   /**
-   * The scopes approved, each once, in the order of the list of scopes.
+   * mcp for an MCP client's consent; user for a compatible client's that acts as the person who gave it; serviceAccount for a compatible client's service account in the company, which acts as the client itself.
    */
-  readonly scopes: readonly Scope[];
+  readonly kind: "mcp" | "user" | "serviceAccount";
+  readonly client: ConsentClient;
   /**
-   * The person who approved them, whom the client's tokens act as.
+   * The scopes approved, each once: an MCP client's in the order of the list of scopes, a compatible client's in the order the client asked for them.
+   */
+  readonly scopes: readonly ConsentScope[];
+  /**
+   * The person who approved them: the one the client's tokens act as, for the kinds mcp and user, or the one who activated the service account.
    */
   readonly userId: string;
   /**
@@ -572,6 +615,25 @@ export interface Consent {
    */
   readonly approvedAt: string;
 }
+
+/**
+ * The client of a consent: an MCP client, a program that logs in to /mcp through NortFox's OAuth 2.1 server, or a client of the compatible API, which any company may have registered.
+ */
+export interface ConsentClient {
+  /**
+   * The client's id. It is public: an MCP client's, nfk_ and 22 characters, which it registered itself with, or a compatible client's, nfg_ and 8 letters and digits.
+   */
+  readonly clientId: string;
+  /**
+   * The client's name: an MCP client's as it registered itself, a compatible client's as its system administrator gave it.
+   */
+  readonly clientName: string;
+}
+
+/**
+ * A scope that a consent holds: one of an MCP client's scopes, or of a compatible client's. A name is case-sensitive.
+ */
+export type ConsentScope = "companyinformation" | "profile" | "companies" | "users" | "tokens" | "bookkeeping" | "settings" | "costcenter" | "project" | "currency" | "supplier" | "supplierinvoice" | "payment" | "connectfile" | "inbox" | "archive" | "deletevoucher" | "integrations" | "article" | "assets" | "customer" | "developerapi" | "invoice" | "offer" | "order" | "price" | "print" | "salary" | "timereporting" | "warehouse" | "warehousecustomdocument";
 
 /**
  * A new personal e-mail address that waits for its code: it takes the place of the person's address only once confirmPersonalEmail takes the code.
@@ -859,17 +921,41 @@ export interface NewApiToken {
 }
 
 /**
- * An MCP client: a program that logs in to /mcp through NortFox's OAuth 2.1 server.
+ * A client with its secret, which only the answers of createClient and rotateClientSecret give.
  */
-export interface OAuthClient {
+export interface NewClient {
   /**
-   * The client's id, nfk_ and 22 characters, which it registered itself with. It is public.
+   * The client's id, nfg_ and 8 letters and digits, which NortFox gave it. It is public, and never changes.
    */
   readonly clientId: string;
   /**
-   * The client's name, as it registered itself.
+   * The client's name, on one line, which the people who activate it see.
    */
-  readonly clientName: string;
+  readonly name: string;
+  /**
+   * The one redirect URI: https, or http to 127.0.0.1, [::1] or localhost, with no user, no fragment and nothing outside visible ASCII, of at most 2000 characters. The authorization step sends the browser only here.
+   */
+  readonly redirectUri: string;
+  /**
+   * The scopes the client may ask for, each once, in the order of the list of client scopes.
+   */
+  readonly scopes: readonly ClientScope[];
+  /**
+   * Whether the client must send a PKCE challenge at the authorization step.
+   */
+  readonly pkceRequired: boolean;
+  /**
+   * Whether a company may activate the client as a service account, which acts as the client itself and as no person.
+   */
+  readonly serviceAccountsAllowed: boolean;
+  /**
+   * When the client was registered.
+   */
+  readonly createdAt: string;
+  /**
+   * The client's secret, nfx_ and 28 letters and digits: the program sends it with its client id in HTTP Basic. It is shown once, in this answer, and the server keeps only its hash.
+   */
+  readonly clientSecret: string;
 }
 
 /**
@@ -1177,9 +1263,9 @@ export interface RoleDefinition {
 }
 
 /**
- * A scope: what a token may be used for. Each operation that a token may call names one. companyinformation and profile are the established API's, as are the scopes that no operation names yet; companies, users and tokens are NortFox's own. A name is case-sensitive.
+ * A scope: what a token may be used for. Each operation that a token may call names one. companyinformation and profile are the established API's, as are the scopes that no operation names yet; companies, users, tokens and integrations are NortFox's own. A name is case-sensitive.
  */
-export type Scope = "companyinformation" | "profile" | "companies" | "users" | "tokens" | "bookkeeping" | "settings" | "costcenter" | "project" | "currency" | "supplier" | "supplierinvoice" | "payment" | "connectfile" | "inbox" | "archive" | "deletevoucher";
+export type Scope = "companyinformation" | "profile" | "companies" | "users" | "tokens" | "bookkeeping" | "settings" | "costcenter" | "project" | "currency" | "supplier" | "supplierinvoice" | "payment" | "connectfile" | "inbox" | "archive" | "deletevoucher" | "integrations";
 
 /**
  * The browser's session: the person it signed in, how, and the company it works in once one is chosen.
@@ -1232,6 +1318,10 @@ export interface User {
    * The person's personal e-mail address. A password sign-in takes it as the identifier, in any letter case.
    */
   readonly email: string;
+  /**
+   * The person's user number: an integer of the install, unique among people and service accounts and never given out again. The compatible API gives it as the user's Id.
+   */
+  readonly number: number;
   /**
    * Språk: sv (Svenska) or en (English). It applies in every company.
    */
@@ -1720,6 +1810,202 @@ export interface Operations {
   ): Promise<void>;
 
   /**
+   * List the clients
+   *
+   * Lists the company's clients of the compatible API, in the order they were registered, without their secrets. A deleted client is not listed.
+   *
+   * `GET /v1/clients`
+   *
+   * Needs the permission `clients:admin`, in the company that the credential names.
+   *
+   * A token needs the scope `integrations`.
+   *
+   * Credential: the cookie `__Host-nortfox-session`, or a bearer token in `Authorization`, which the option `token` sends.
+   */
+  listClients(
+    input?: {
+      /**
+       * How many items a page holds: from 1 to 500. Any other whole number gives 100.
+       */
+      readonly limit?: number;
+      /**
+       * Where the page starts: the nextCursor of the page before. Leave it out for the first page.
+       */
+      readonly cursor?: string;
+    },
+    options?: CallOptions,
+  ): Promise<{
+  /**
+   * The items of this page, in the list's order.
+   */
+  readonly items: readonly Client[];
+  /**
+   * Where the next page starts. It is absent on the last page.
+   */
+  readonly nextCursor?: string;
+  /**
+   * How many items the whole list holds.
+   */
+  readonly total: number;
+}>;
+
+  /**
+   * Register a client
+   *
+   * Registers a client of the compatible API in the company the session works in, with its name, its redirect URI, its scopes and its two settings. NortFox gives it its client id and its secret. The answer shows the secret once; the server keeps only its hash, and a repeat with the key gets 409 answer-shown-once, with the client and no secret. It needs a browser session, so a token never gets a client's secret: a token is refused it with 403 session-required. A session from a BankID login gets 422 bankid-session-not-allowed, and nothing changes.
+   *
+   * `POST /v1/clients`
+   *
+   * Needs the permission `clients:admin`, in the company that the credential names.
+   *
+   * Credential: the cookie `__Host-nortfox-session`.
+   *
+   * Needs a browser session: a token is refused it with 403 `session-required`.
+   *
+   * The answer holds a secret, which no other answer gives: `/clientSecret`. A repeat with its idempotency key gets 409 `answer-shown-once`, without the secret.
+   */
+  createClient(
+    input: {
+      /**
+       * The client's name, on one line, which the people who activate it see.
+       */
+      readonly name: string;
+      /**
+       * The one redirect URI: https, or http to 127.0.0.1, [::1] or localhost, with no user, no fragment and nothing outside visible ASCII, of at most 2000 characters. The authorization step sends the browser only here.
+       */
+      readonly redirectUri: string;
+      /**
+       * The scopes the client may ask for, one or more, each by its exact name. Each is kept once, in the order of the list of client scopes.
+       */
+      readonly scopes: readonly ClientScope[];
+      /**
+       * Whether the client must send a PKCE challenge at the authorization step.
+       */
+      readonly pkceRequired: boolean;
+      /**
+       * Whether a company may activate the client as a service account, which acts as the client itself and as no person.
+       */
+      readonly serviceAccountsAllowed: boolean;
+    },
+    options: WriteOptions,
+  ): Promise<NewClient>;
+
+  /**
+   * Read a client
+   *
+   * Reads one of the company's clients of the compatible API, without its secret. A client of another company, a deleted client and an id that names none get the same 422 client-not-found.
+   *
+   * `GET /v1/clients/{clientId}`
+   *
+   * Needs the permission `clients:admin`, in the company that the credential names.
+   *
+   * A token needs the scope `integrations`.
+   *
+   * Credential: the cookie `__Host-nortfox-session`, or a bearer token in `Authorization`, which the option `token` sends.
+   */
+  getClient(
+    input: {
+      /**
+       * The client's id, nfg_ and 8 letters and digits.
+       */
+      readonly clientId: string;
+    },
+    options?: CallOptions,
+  ): Promise<Client>;
+
+  /**
+   * Delete a client
+   *
+   * Deletes one of the company's clients of the compatible API. Every token it gave is refused from the next request on, in every company that activated it, and those companies' lists of consents show its consents no more. The company's behandlingshistorik records the deletion. A client of another company, a deleted client and an id that names none get the same 422 client-not-found.
+   *
+   * `DELETE /v1/clients/{clientId}`
+   *
+   * Needs the permission `clients:admin`, in the company that the credential names.
+   *
+   * A token needs the scope `integrations`.
+   *
+   * Credential: the cookie `__Host-nortfox-session`, or a bearer token in `Authorization`, which the option `token` sends.
+   */
+  deleteClient(
+    input: {
+      /**
+       * The client's id, nfg_ and 8 letters and digits.
+       */
+      readonly clientId: string;
+    },
+    options: WriteOptions,
+  ): Promise<void>;
+
+  /**
+   * Change a client
+   *
+   * Changes one of the company's clients of the compatible API: any of its name, its redirect URI, its scopes and its two settings. A field left out stays. Every consent and service account of the client keeps what it was given: a program gets new scopes with a new activation. A client of another company, a deleted client and an id that names none get the same 422 client-not-found.
+   *
+   * `PATCH /v1/clients/{clientId}`
+   *
+   * Needs the permission `clients:admin`, in the company that the credential names.
+   *
+   * A token needs the scope `integrations`.
+   *
+   * Credential: the cookie `__Host-nortfox-session`, or a bearer token in `Authorization`, which the option `token` sends.
+   */
+  updateClient(
+    input: {
+      /**
+       * The client's id, nfg_ and 8 letters and digits.
+       */
+      readonly clientId: string;
+    } & {
+      /**
+       * The client's name, on one line, which the people who activate it see.
+       */
+      readonly name?: string;
+      /**
+       * The one redirect URI: https, or http to 127.0.0.1, [::1] or localhost, with no user, no fragment and nothing outside visible ASCII, of at most 2000 characters. The authorization step sends the browser only here.
+       */
+      readonly redirectUri?: string;
+      /**
+       * The scopes the client may ask for, one or more, each by its exact name. Each is kept once, in the order of the list of client scopes.
+       */
+      readonly scopes?: readonly ClientScope[];
+      /**
+       * Whether the client must send a PKCE challenge at the authorization step.
+       */
+      readonly pkceRequired?: boolean;
+      /**
+       * Whether a company may activate the client as a service account, which acts as the client itself and as no person.
+       */
+      readonly serviceAccountsAllowed?: boolean;
+    },
+    options: WriteOptions,
+  ): Promise<Client>;
+
+  /**
+   * Give a client a new secret
+   *
+   * Gives one of the company's clients of the compatible API a new secret. The old one is refused from then on. The answer shows the new secret once; the server keeps only its hash, and a repeat with the key gets 409 answer-shown-once, with the client and no secret. A client of another company, a deleted client and an id that names none get the same 422 client-not-found. It needs a browser session, so a token never gets a client's secret: a token is refused it with 403 session-required. A session from a BankID login gets 422 bankid-session-not-allowed, and nothing changes.
+   *
+   * `POST /v1/clients/{clientId}/secret`
+   *
+   * Needs the permission `clients:admin`, in the company that the credential names.
+   *
+   * Credential: the cookie `__Host-nortfox-session`.
+   *
+   * Needs a browser session: a token is refused it with 403 `session-required`.
+   *
+   * The answer holds a secret, which no other answer gives: `/clientSecret`. A repeat with its idempotency key gets 409 `answer-shown-once`, without the secret.
+   */
+  rotateClientSecret(
+    input: {
+      /**
+       * The client's id, nfg_ and 8 letters and digits.
+       */
+      readonly clientId: string;
+    },
+    options: WriteOptions,
+  ): Promise<NewClient>;
+
+  /**
    * List your companies
    *
    * Lists the companies where the signed-in person is an active member, by name, with the person's system administrator's level in each. query keeps the companies whose name holds it, in any letter case, or whose organisation number holds it, with or without the hyphen. Through a token it lists the token's company alone.
@@ -1871,7 +2157,7 @@ export interface Operations {
   /**
    * List the consents
    *
-   * Lists the live consents of the company, in the order they were given: the actor's own, or every one of the company for a system administrator. A revoked consent is not listed.
+   * Lists the live consents of the company, of MCP clients and of compatible clients, service accounts included, in the order they were given: the actor's own, or every one of the company for a system administrator. A revoked consent, and one of a deleted client, is not listed.
    *
    * `GET /v1/consents`
    *
@@ -1911,7 +2197,7 @@ export interface Operations {
   /**
    * Revoke a consent
    *
-   * Revokes a live consent of the company: the actor's own, or any of the company's for a system administrator. Every token it gave is refused from the next request on. Any other id, also one of a revoked consent or of another's for a member, gets 422 consent-not-found.
+   * Revokes a live consent of the company: the actor's own, or any of the company's for a system administrator. Every token it gave is refused from the next request on. Any other id, also one of a revoked consent, of a deleted client's or of another's for a member, gets 422 consent-not-found.
    *
    * `DELETE /v1/consents/{consentId}`
    *
@@ -3162,6 +3448,25 @@ export function createOperations(send: Send): Operations {
     resetPassword: async (input, options) => { await send({ method: "POST", path: "/v1/auth/password/reset", body: true, answer: "none" }, input, options); },
     useRecoveryCode: async (input, options) => { await send({ method: "POST", path: "/v1/auth/recovery", body: true, answer: "none" }, input, options); },
     verifyTotp: async (input, options) => { await send({ method: "POST", path: "/v1/auth/totp", body: true, answer: "none" }, input, options); },
+    listClients: async (input, options) => (await send({ method: "GET", path: "/v1/clients", query: ["limit", "cursor"] }, input, options)) as {
+  /**
+   * The items of this page, in the list's order.
+   */
+  readonly items: readonly Client[];
+  /**
+   * Where the next page starts. It is absent on the last page.
+   */
+  readonly nextCursor?: string;
+  /**
+   * How many items the whole list holds.
+   */
+  readonly total: number;
+},
+    createClient: async (input, options) => (await send({ method: "POST", path: "/v1/clients", body: true, key: true }, input, options)) as NewClient,
+    getClient: async (input, options) => (await send({ method: "GET", path: "/v1/clients/{clientId}", params: ["clientId"] }, input, options)) as Client,
+    deleteClient: async (input, options) => { await send({ method: "DELETE", path: "/v1/clients/{clientId}", params: ["clientId"], key: true, answer: "none" }, input, options); },
+    updateClient: async (input, options) => (await send({ method: "PATCH", path: "/v1/clients/{clientId}", params: ["clientId"], body: true, key: true }, input, options)) as Client,
+    rotateClientSecret: async (input, options) => (await send({ method: "POST", path: "/v1/clients/{clientId}/secret", params: ["clientId"], key: true }, input, options)) as NewClient,
     listCompanies: async (input, options) => (await send({ method: "GET", path: "/v1/companies", query: ["query", "limit", "cursor"] }, input, options)) as {
   /**
    * The items of this page, in the list's order.

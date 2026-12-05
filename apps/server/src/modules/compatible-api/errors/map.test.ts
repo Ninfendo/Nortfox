@@ -26,6 +26,8 @@ const ROUTE: CompatibleRoute = compatibleRoute({
   path: "/3/companyinformation",
   operation: getCompany,
   refusals: { "test-not-found": NOT_FOUND },
+  fieldProblems: { "/amount": { entry: CATALOGUE.notAFloat, field: "Amount" } },
+  query: { names: [], others: "ignore" },
   input: () => ({ query: {}, body: undefined }),
   output: (company) => company,
 });
@@ -44,6 +46,11 @@ describe("refusalAnswer", () => {
     ["a call that the person's role may not make (check point 15)", { kind: "permission-missing", permission: "company:read" }, compatibleError(CATALOGUE.scopeMissing)],
     ["a credential that names no actor, as the runner gives a handler's credential-ended", { kind: "authentication-required", challenge: "Bearer" }, compatibleError(UNAUTHORIZED)],
     [
+      "a field problem at a pointer that the route maps, naming its established field",
+      { kind: "invalid", problems: [fieldIssue("not-valid", "/amount", { value: "1.23456" }), fieldIssue("unknown-parameter", "/foo", { value: "bar" })] },
+      compatibleError(CATALOGUE.notAFloat, { field: "Amount" }),
+    ],
+    [
       "a rule's refusal whose code the route names",
       { kind: "rule", refusal: { code: "test-not-found", detail: message("problem.sign-in-failed") } },
       compatibleError(NOT_FOUND),
@@ -58,7 +65,10 @@ describe("refusalAnswer", () => {
     ["a busy server", { kind: "server-busy", retryAfterSeconds: 1 }],
     ["a rule's refusal whose code the route does not name", { kind: "rule", refusal: { code: "company-not-available", detail: message("problem.sign-in-failed") } }],
     ["a rule's code that only the prototype of the route's refusals holds", { kind: "rule", refusal: { code: "toString", detail: message("problem.sign-in-failed") } }],
-    ["field problems, which no route of the slice maps yet", { kind: "invalid", problems: [fieldIssue("unknown-parameter", "/foo", { value: "bar" })] }],
+    ["a field problem whose pointer the route does not map", { kind: "invalid", problems: [fieldIssue("unknown-parameter", "/foo", { value: "bar" })] }],
+    ["a field problem below a pointer that the route maps", { kind: "invalid", problems: [fieldIssue("not-valid", "/amount/amount", { value: "1.234" })] }],
+    ["a field problem at a pointer that only the prototype of the route's answers holds", { kind: "invalid", problems: [fieldIssue("not-valid", "toString", { value: "x" })] }],
+    ["no field problem at all", { kind: "invalid", problems: [] }],
     ["a token's call of an operation that needs a browser session", { kind: "session-required" }],
     ["a credential that names no company", { kind: "company-required" }],
     ["a key in use, which no compatible call has", { kind: "idempotency-key-in-use" }],
@@ -80,8 +90,15 @@ describe("refusalAnswer", () => {
 
   it("answers a rule's refusal on a route that names no code with 500 and 1000003", () => {
     const { reports, report } = reporter();
-    const bare: CompatibleRoute = { method: ROUTE.method, path: ROUTE.path, operation: ROUTE.operation, input: ROUTE.input, output: ROUTE.output };
+    const bare: CompatibleRoute = { method: ROUTE.method, path: ROUTE.path, operation: ROUTE.operation, query: ROUTE.query, input: ROUTE.input, output: ROUTE.output };
     expect(refusalAnswer({ kind: "rule", refusal: { code: "test-not-found", detail: message("problem.sign-in-failed") } }, bare, report)).toEqual(SYSTEM_EXCEPTION);
+    expect(reports).toHaveLength(1);
+  });
+
+  it("answers a field problem on a route that names no field's answer with 500 and 1000003", () => {
+    const { reports, report } = reporter();
+    const bare: CompatibleRoute = { method: ROUTE.method, path: ROUTE.path, operation: ROUTE.operation, query: ROUTE.query, input: ROUTE.input, output: ROUTE.output };
+    expect(refusalAnswer({ kind: "invalid", problems: [fieldIssue("not-valid", "/amount", { value: "1.23456" })] }, bare, report)).toEqual(SYSTEM_EXCEPTION);
     expect(reports).toHaveLength(1);
   });
 

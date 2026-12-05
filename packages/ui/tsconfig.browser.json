@@ -1,0 +1,13 @@
+{
+  // The source that runs in the browser, checked without the Node types, so
+  // a component that reads process or calls Buffer fails the type check, as
+  // it fails lint (eslint.config.js). The tests stay in tsconfig.json: the
+  // browser tests import Vitest, whose types bring Node's in, and ESLint
+  // holds them to the same rule.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["vite/client"]
+  },
+  "include": ["src"],
+  "exclude": ["src/**/*.test.ts", "src/**/*.test.tsx"]
+}

@@ -42,7 +42,7 @@ const APPROVAL_READ_ONLY = [
 const MANUAL_ONLY = ["register.anonymise-fiscal-year", "register.removed-users", "register.delete-processing-history"];
 
 /** What a system administrator holds, the owner and the admin alike: a member's own, the company's details, its users and their programs. */
-const SYSTEM_ADMINISTRATOR = ["company:read", "company:update", "consents:all", "consents:own", "programs:grant", "tokens:all", "tokens:own", "users:admin", "users:read"];
+const SYSTEM_ADMINISTRATOR = ["clients:admin", "company:read", "company:update", "consents:all", "consents:own", "programs:grant", "tokens:all", "tokens:own", "users:admin", "users:read"];
 
 /** The program of each role that is one. */
 const PROGRAM_OF = { bookkeeper: "bookkeeping", approver: "approval-read", viewer: "read", auditor: "auditor" } as const satisfies Partial<Record<Role, Program>>;

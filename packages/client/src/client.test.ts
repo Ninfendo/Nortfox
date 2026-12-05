@@ -308,6 +308,7 @@ describe("createClient", () => {
     const back = { redirectTo: "http://127.0.0.1:33418/callback?error=access_denied&iss=https%3A%2F%2Fnortfox.example" };
     const consent = {
       id: "5f6a7b8c-9d0e-4f1a-8b2c-3d4e5f6a7b8c",
+      kind: "mcp",
       client: { clientId: `nfk_${"B".repeat(22)}`, clientName: "Kodassistenten" },
       scopes: ["profile"],
       userId: "4e5f6a7b-8c9d-4e0f-9a1b-2c3d4e5f6a7b",
@@ -338,6 +339,65 @@ describe("createClient", () => {
       [`https://nortfox.example/v1/oauth/requests/${request}/deny`, { method: "POST", headers: { accept: "application/json", "idempotency-key": "deny-1" } }],
       ["https://nortfox.example/v1/consents", { method: "GET", headers: { accept: "application/json" } }],
       [`https://nortfox.example/v1/consents/${consent.id}`, { method: "DELETE", headers: { accept: "application/json", "idempotency-key": "revoke-1" } }],
+    ]);
+  });
+
+  it("sends each operation of the compatible API's clients as its operation takes it", async () => {
+    const client = {
+      clientId: "nfg_Ab3dE5gH",
+      name: "Lönesystemet",
+      redirectUri: "https://program.example.com/callback",
+      scopes: ["bookkeeping", "salary"],
+      pkceRequired: true,
+      serviceAccountsAllowed: false,
+      createdAt: "2090-03-15T10:00:00.000Z",
+    };
+    const made = { ...client, clientSecret: "the-client-secret" };
+    const changed = { ...client, name: "Personalsystemet" };
+    const answers: Response[] = [
+      Response.json(made, { status: 201 }),
+      Response.json({ items: [client], total: 1 }),
+      Response.json(client),
+      Response.json(changed),
+      Response.json(made),
+      new Response(null, { status: 204 }),
+    ];
+    const calls: [string, RequestInit][] = [];
+    const api = createClient({
+      baseUrl: "https://nortfox.example",
+      fetch: (input, init) => {
+        calls.push([input, init]);
+        return Promise.resolve(answers.shift() ?? Response.json({}));
+      },
+    });
+    const { clientId } = client;
+    await expect(
+      api.createClient(
+        { name: "Lönesystemet", redirectUri: client.redirectUri, scopes: ["bookkeeping", "salary"], pkceRequired: true, serviceAccountsAllowed: false },
+        { idempotencyKey: "register-1" },
+      ),
+    ).resolves.toEqual(made);
+    await expect(api.listClients({ limit: 10 })).resolves.toEqual({ items: [client], total: 1 });
+    await expect(api.getClient({ clientId })).resolves.toEqual(client);
+    await expect(api.updateClient({ clientId, name: "Personalsystemet" }, { idempotencyKey: "change-1" })).resolves.toEqual(changed);
+    await expect(api.rotateClientSecret({ clientId }, { idempotencyKey: "renew-1" })).resolves.toEqual(made);
+    await expect(api.deleteClient({ clientId }, { idempotencyKey: "delete-1" })).resolves.toBeUndefined();
+    const json = { accept: "application/json", "content-type": "application/json" };
+    const one = `https://nortfox.example/v1/clients/${clientId}`;
+    expect(calls).toEqual([
+      [
+        "https://nortfox.example/v1/clients",
+        {
+          method: "POST",
+          headers: { ...json, "idempotency-key": "register-1" },
+          body: '{"name":"Lönesystemet","redirectUri":"https://program.example.com/callback","scopes":["bookkeeping","salary"],"pkceRequired":true,"serviceAccountsAllowed":false}',
+        },
+      ],
+      ["https://nortfox.example/v1/clients?limit=10", { method: "GET", headers: { accept: "application/json" } }],
+      [one, { method: "GET", headers: { accept: "application/json" } }],
+      [one, { method: "PATCH", headers: { ...json, "idempotency-key": "change-1" }, body: '{"name":"Personalsystemet"}' }],
+      [`${one}/secret`, { method: "POST", headers: { accept: "application/json", "idempotency-key": "renew-1" } }],
+      [one, { method: "DELETE", headers: { accept: "application/json", "idempotency-key": "delete-1" } }],
     ]);
   });
 

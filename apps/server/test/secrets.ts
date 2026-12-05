@@ -5,8 +5,9 @@
 //
 // - expectNoTokens reads what the server gave or told: answers, problems,
 //   tool results and what the reporter received. It fails on any token of
-//   NortFox's (nf, a letter, an underscore and 43 characters) that the test
-//   did not expect there. A login challenge in the answer of
+//   NortFox's (nf, a letter, an underscore and 43 characters), or a
+//   compatible client's secret (nfx_ and 28 letters and digits), that the
+//   test did not expect there. A login challenge in the answer of
 //   loginWithPassword is expected, a BankID order's id (nfb_) in the answer
 //   of the start that gives it, and an MCP login's code and tokens in the
 //   answer that issues each (test/oauth.ts), in that answer only; an OIDC
@@ -73,8 +74,13 @@ import { base32Encode } from "../src/auth/totp.ts";
 import type { MailMessage } from "../src/mail/mailer.ts";
 import type { TestDatabase } from "./database.ts";
 
-/** A token of any kind, anywhere in a text. */
-export const ANY_TOKEN = /nf[a-z]_[A-Za-z0-9_-]{43}/g;
+/**
+ * A token of any kind, anywhere in a text: nf, a letter, an underscore and
+ * 43 characters, or a compatible client's secret, nfx_ and 28 letters and
+ * digits (slice 2e, D17). The range takes both, and a public client id,
+ * nfg_ and 8, is no secret.
+ */
+export const ANY_TOKEN = /nf[a-z]_[A-Za-z0-9_-]{28,43}/g;
 
 /** A value as the scan reads it: an Error by its message, stack and causes; anything else as JSON, or as text. */
 function textOf(value: unknown): string {
@@ -356,8 +362,8 @@ export function expectNoSecretsInAnswers(bodies: readonly string[], reports: rea
   expect(totpInReports.length, "A TOTP secret reached a report.").toBe(0);
 }
 
-/** A line of a mail that is a link, and its token: the one secret of a mail that carries a link. */
-const LINK_LINE = /^https:\/\/\S+\/(nf[a-z]_[A-Za-z0-9_-]{43})$/;
+/** A line of a mail that is a link, and its token: the one secret of a mail that carries a link. It takes the lengths that ANY_TOKEN takes. */
+export const LINK_LINE = /^https:\/\/\S+\/(nf[a-z]_[A-Za-z0-9_-]{28,43})$/;
 
 /** A line of a mail that is a code of six digits: the one secret of a mail that carries a code. */
 const CODE_LINE = /^[0-9]{6}$/;

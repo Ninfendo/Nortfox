@@ -19,7 +19,7 @@
     }
   },
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.browser.json"
   },
   "dependencies": {
     "@base-ui/react": "catalog:",
@@ -43,6 +43,7 @@
     "@fontsource-variable/roboto-slab": "catalog:",
     "@fontsource-variable/space-grotesk": "catalog:",
     "@fontsource/instrument-serif": "catalog:",
+    "@nortfox/engine": "workspace:*",
     "@nortfox/i18n": "workspace:*",
     "class-variance-authority": "catalog:",
     "clsx": "catalog:",
