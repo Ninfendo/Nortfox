@@ -456,6 +456,23 @@ describe("the two kinds of BankID order", () => {
       expect(await sessionsOf(person.id)).toEqual([]);
     });
 
+    it("refuses a wrong nonce on a held order for this device too, and fails it; the right nonce cannot use it after (PL5)", async () => {
+      const person = await bankIdPerson();
+      const order = await standLogin("this-device", "203.0.113.28");
+      const nonce = await standNonce(order.orderId);
+      await standComplete(order.orderId, person.personalIdentityNumber, "203.0.113.28");
+      expect(await jsonOf(await collectLogin(standServer, order.orderId, order.login))).toEqual({ status: "pending" });
+      expect(await orderRow(order.orderId)).toMatchObject({ status: "signed", identity_id: person.id, personal_identity_number: person.personalIdentityNumber });
+      expect(await problemIn(await collectLogin(standServer, order.orderId, order.login, {}, { nonce: `nfn_${randomBytes(32).toString("base64url")}` }))).toEqual(
+        ORDER_FAILED,
+      );
+      expect(await orderRow(order.orderId)).toMatchObject({ status: "failed", identity_id: null, personal_identity_number: null });
+      const collects = await standCollects(order.orderId);
+      expect(await jsonOf(await collectLogin(standServer, order.orderId, order.login, {}, { nonce }))).toEqual({ status: "failed" });
+      expect(await standCollects(order.orderId)).toBe(collects);
+      expect(await sessionsOf(person.id)).toEqual([]);
+    });
+
     it("refuses the right nonce from another browser, which fails nothing, and the order completes in its own (PL5)", async () => {
       const person = await bankIdPerson();
       const order = await standLogin("this-device", "203.0.113.22");
