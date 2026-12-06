@@ -217,6 +217,30 @@ describe("Sidebar", () => {
     await expect.poll(() => screen.container.querySelector("[data-slot=sidebar-container]")).not.toBeNull();
   });
 
+  it("opens the sheet again only from its toggle: one left open on a narrow screen is closed when the screen widens", async () => {
+    await page.viewport(700, 800);
+    const screen = await render(
+      <SidebarProvider>
+        <Frame />
+      </SidebarProvider>,
+    );
+    const trigger = page.getByRole("button", { name: MENU });
+    await trigger.click();
+    await expect.element(page.getByRole("dialog", { name: MAIN })).toBeVisible();
+    await page.viewport(1000, 800);
+    await expect.poll(() => screen.container.querySelector("[data-slot=sidebar-container]")).not.toBeNull();
+    expect(page.getByRole("dialog").elements()).toEqual([]);
+    await expect.element(trigger).toHaveAttribute("aria-expanded", "true");
+    await page.viewport(700, 800);
+    await expect.poll(() => screen.container.querySelector("[data-slot=sidebar-container]")).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(page.getByRole("dialog").elements()).toEqual([]);
+    expect(document.activeElement?.closest("[role=dialog]") ?? null).toBeNull();
+    await expect.element(trigger).toHaveAttribute("aria-expanded", "false");
+    await trigger.click();
+    await expect.element(page.getByRole("dialog", { name: MAIN })).toBeVisible();
+  });
+
   it.each([
     [360, 288],
     [320, 272],

@@ -521,8 +521,10 @@ const TEST_COMPOSE_KEYS: ReadonlyMap<string, readonly string[] | "any"> = new Ma
  * What is wrong with a test's compose file, which the test runs on top of
  * deploy/compose.yaml: its own project name, the file of each of the
  * install's secrets, made up by `script`, and a local volume as the off-site
- * repository, and nothing else. So the test runs the install's own settings
- * and never reads an install's own secrets.
+ * repository; and in the compose test's file alone, Caddy's logo folder and
+ * the mail sink, Mailpit, with its one pinned image and its web port on
+ * 127.0.0.1. Nothing else. So the test runs the install's own settings and
+ * never reads an install's own secrets.
  */
 function testComposeProblems(path: string, name: string, script: string, text: string, compose: string): string[] {
   const lines = yamlLines(text);

@@ -5,21 +5,25 @@
 // the session takes as it is, with no getSession. The cache of A goes, and
 // the new cache holds nothing of A. No page loads: the route stays where it
 // exists in B, and a route that names a record of A lands on Startsida,
-// with no render of that route in B. A read of the session that began
-// before the switch and answers after it is dropped. The browser suite
+// with no render of that route in B, also when another tab's news or a read
+// on the tab's return moves the tab to B. After the tab's own switch, focus
+// goes to the switcher of B, or to "Öppna menyn" when the switch came from
+// the sheet, which closes. A read of the session that began before the
+// switch and answers after it is dropped. The browser suite
 // checks the page, storage and the Cache API through Caddy
 // (e2e/switch.spec.ts).
 
 import type { Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
 import { useQuery } from "@tanstack/react-query";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
 import { MemoryRouter, useLocation } from "react-router";
 import { COMPANY, COMPANY_B, SESSION_IN_B, SESSION_IN_COMPANY, choiceOf, companiesPage, deferred, fakeClient, meIn } from "../../test/fake-client.ts";
 import { renderSession, seenCaches } from "../../test/session-probe.tsx";
 import { AppRoutes } from "../app/router.tsx";
 import { useSession } from "../app/session.tsx";
+import { TAB_CHANNEL } from "../app/tabs.ts";
 import type { MenuItem } from "../frame/menu.ts";
 
 const { t } = translator("sv", sv);
@@ -63,6 +67,10 @@ async function renderSwitch(path: string) {
   recordRenders.length = 0;
   let current = SESSION_IN_COMPANY;
   const getSession = vi.fn(() => Promise.resolve(current));
+  /** Moves the server's session, as another tab's choice does. */
+  const moveTo = (session: Session) => {
+    current = session;
+  };
   const selectCompany = vi.fn<(input: { readonly companyId: string }, options: { readonly idempotencyKey: string }) => Promise<Session>>(() => {
     current = SESSION_IN_B;
     return Promise.resolve(SESSION_IN_B);
@@ -87,7 +95,7 @@ async function renderSwitch(path: string) {
   await page.getByTestId("company-data").click();
   await expect.poll(() => document.hasFocus()).toBe(true);
   await new Promise((resolve) => setTimeout(resolve, 100));
-  return { getSession, selectCompany };
+  return { getSession, selectCompany, moveTo };
 }
 
 async function switchToB() {
@@ -98,6 +106,10 @@ async function switchToB() {
 
 // The sidebar beside the content, with the switcher in view.
 beforeEach(async () => {
+  await page.viewport(1280, 800);
+});
+
+afterEach(async () => {
   await page.viewport(1280, 800);
 });
 
@@ -142,6 +154,66 @@ describe("a switch of company", () => {
       expect(keys).not.toContain("record");
     },
   );
+
+  it.each(["another tab's news", "the tab's return"])(
+    "lands on Startsida from a route that names a record of A when %s moves the tab to B, and that route never renders in B (D54, D41)",
+    async (how) => {
+      const { moveTo } = await renderSwitch("/test/record");
+      expect(recordRenders.length).toBeGreaterThan(0);
+      moveTo(SESSION_IN_B);
+      const other = new BroadcastChannel(TAB_CHANNEL);
+      if (how === "another tab's news") {
+        other.postMessage({ news: "company" });
+      } else {
+        window.dispatchEvent(new Event("focus"));
+      }
+      await expect.element(page.getByRole("button", { name: new RegExp(`^${COMPANY_B.name}`) })).toBeVisible();
+      await expect.poll(() => here).toBe("/");
+      await expect.element(page.getByTestId("company-data")).toHaveTextContent(COMPANY_B.name);
+      expect(recordRenders.filter((render) => render.endsWith(COMPANY_B.name))).toEqual([]);
+      const keys = JSON.stringify(seenCaches.at(-1)?.getQueryCache().getAll().map((query) => query.queryKey));
+      expect(keys).not.toContain("record");
+      other.close();
+      // The landing is one move: the person may open the route in B afterwards.
+      await page.getByRole("navigation").getByRole("link", { name: t("companies.all") }).click();
+      await expect.poll(() => here).toBe("/test/record");
+      await expect.poll(() => recordRenders.at(-1)).toBe(`/test/record in ${COMPANY_B.name}`);
+    },
+  );
+
+  it("keeps the route that names a record when the tab's session stays in its company", async () => {
+    await renderSwitch("/test/record");
+    const other = new BroadcastChannel(TAB_CHANNEL);
+    other.postMessage({ news: "company" });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(here).toBe("/test/record");
+    expect(recordRenders.filter((render) => !render.endsWith(COMPANY.name))).toEqual([]);
+    other.close();
+  });
+
+  it("puts focus on the switcher of B after a switch made with the keys at 1280 px", async () => {
+    await renderSwitch("/");
+    await page.getByRole("button", { name: new RegExp(`^${COMPANY.name}`) }).click();
+    await expect.element(page.getByRole("combobox")).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    const switcherOfB = page.getByRole("button", { name: new RegExp(`^${COMPANY_B.name}`) });
+    await expect.element(switcherOfB).toBeVisible();
+    await expect.element(switcherOfB).toHaveFocus();
+  });
+
+  it("puts focus on Öppna menyn after a switch from the sheet at 360 px, where the sheet closes", async () => {
+    await page.viewport(360, 740);
+    await renderSwitch("/");
+    await page.getByRole("button", { name: t("frame.open-menu"), exact: true }).click();
+    const switcherOfA = page.getByRole("dialog").getByRole("button", { name: new RegExp(`^${COMPANY.name}`) });
+    await expect.element(switcherOfA).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("combobox")).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    await expect.element(page.getByTestId("company-data")).toHaveTextContent(COMPANY_B.name);
+    expect(page.getByRole("dialog").elements()).toEqual([]);
+    await expect.element(page.getByRole("button", { name: t("frame.open-menu"), exact: true })).toHaveFocus();
+  });
 
   it("stays in B when a read of the session that began before the switch answers after it", async () => {
     const { getSession } = await renderSwitch("/");

@@ -6,14 +6,18 @@
 // and the picker's page. The company is not in the address: the session
 // holds it, as in the established system. The routes are keyed by the
 // person and the company, so a switch, or another tab's, leaves nothing of
-// the old company on the page (plan 2.1). An address that the session's routes lack goes to
-// the session's start, through go.tsx, which takes a path of the app only.
+// the old company on the page (plan 2.1). The route stays where the person
+// or the company changed, but one that names a record lands on Startsida
+// (D54), however the change came: the tab's own switch, another tab's news,
+// or a read on the tab's return. An address that the session's routes lack
+// goes to the session's start, through go.tsx, which takes a path of the
+// app only.
 // While the session is read, nothing shows. When it cannot be read, the
 // server-failed look shows, and its "Försök igen" is busy while the session
 // is read again: one read at a time (plan 2.9).
 
 import { Suspense, useState } from "react";
-import { Route, Routes } from "react-router";
+import { Route, Routes, useLocation } from "react-router";
 import { errorIdOf } from "../api/call.ts";
 import { LoginPage } from "../login/login-page.tsx";
 import type { FrameProps } from "../frame/frame.tsx";
@@ -22,7 +26,7 @@ import { lazyPage } from "./chunk-reload.tsx";
 import { ServerFailed } from "./failure.tsx";
 import { GoTo } from "./go.tsx";
 import { OutsidePage } from "./outside.tsx";
-import { useSession } from "./session.tsx";
+import { keyOf, useSession } from "./session.tsx";
 
 /**
  * The company picker's page and the frame, each in a file of its own, so
@@ -33,9 +37,21 @@ import { useSession } from "./session.tsx";
 const CompaniesPage = lazyPage(() => import("../companies/companies-page.tsx"));
 const Frame = lazyPage(() => import("../frame/frame.tsx"));
 
+/**
+ * The person and the company of the routes, and the address where they last
+ * changed, until the app moves from it: from there the frame lands on
+ * Startsida when the address names a record.
+ */
+interface Moved {
+  readonly key: string | undefined;
+  readonly at: string | undefined;
+}
+
 /** The routes; a test may give the frame its own menu, pages and place (FrameProps). */
 export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
   const { state, read } = useSession();
+  const { pathname } = useLocation();
+  const [moved, setMoved] = useState<Moved>({ key: undefined, at: undefined });
   const [retrying, setRetrying] = useState(false);
   // A busy button takes no click, so the session is read once at a time.
   const retry = () => {
@@ -63,7 +79,13 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
     case "signed-in": {
       const { session } = state;
       const { company } = session;
-      const key = `${session.user.id}/${company?.id ?? ""}`;
+      const key = keyOf(session);
+      // React renders again at once with the new state, before the routes render.
+      if (moved.key !== key) {
+        setMoved({ key, at: moved.key === undefined ? undefined : pathname });
+      } else if (moved.at !== undefined && moved.at !== pathname) {
+        setMoved({ key, at: undefined });
+      }
       return (
         <Routes key={key}>
           <Route
@@ -81,7 +103,7 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
               path="*"
               element={
                 <Suspense fallback={null}>
-                  <Frame session={{ ...session, company }} menu={frame.menu} pages={frame.pages} place={frame.place} />
+                  <Frame session={{ ...session, company }} moved={moved.at === pathname} menu={frame.menu} pages={frame.pages} place={frame.place} />
                 </Suspense>
               }
             />

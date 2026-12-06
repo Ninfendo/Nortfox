@@ -5,7 +5,7 @@ import { mergeProps } from "@base-ui/react/merge-props";
 import { useRender } from "@base-ui/react/use-render";
 import { cva, type VariantProps } from "class-variance-authority";
 import { PanelLeftIcon } from "lucide-react";
-import { createContext, use, useCallback, useMemo, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from "react";
+import { createContext, use, useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from "react";
 import { cn } from "../cn.ts";
 import { Button, type ButtonProps } from "./button.tsx";
 import { Dialog, SheetContent, SheetTitle } from "./dialog.tsx";
@@ -68,7 +68,10 @@ export type SidebarProviderProps = ComponentProps<"div"> & {
 /**
  * Holds whether the sidebar is open. shadcn's sidebar also kept that in a
  * cookie and toggled it with Ctrl+B; NortFox's keeps it in memory only and
- * adds no key of its own, since a route lists the keys it serves (D29).
+ * adds no key of its own, since a route lists the keys it serves (D29). A
+ * sheet that is open when the screen widens closes, so it opens on a
+ * narrow screen only from its toggle, never by itself when the screen
+ * narrows again (app-shell.md).
  */
 export function SidebarProvider({
   defaultOpen = true,
@@ -82,6 +85,11 @@ export function SidebarProvider({
 }: SidebarProviderProps) {
   const narrow = useMediaQuery(narrowQuery);
   const [openNarrow, setOpenNarrow] = useState(false);
+  useEffect(() => {
+    if (!narrow) {
+      setOpenNarrow(false);
+    }
+  }, [narrow]);
   const [ownOpen, setOwnOpen] = useState(defaultOpen);
   const open = openProp ?? ownOpen;
   const setOpen = useCallback(

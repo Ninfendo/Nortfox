@@ -12,15 +12,18 @@
 // the rows shown (D30). Choosing a row lands on Startsida, in one move with
 // the new session, so the picker does not render again in the new company.
 // What went wrong with a row's action shows under the row the person used
-// alone, though the company may stand in both lists. A failure of the lists
-// stands in their place, and the search stays. A person with no company
-// sees the empty state.
+// alone, though the company may stand in both lists, and it is the failure
+// of the last action the person took there. A leave takes the row away,
+// and the focus of its menu with it: focus goes to the row now in its
+// place, or the one before it, or to the search field, or, after the last
+// company, to the page's heading. A failure of the lists stands in their
+// place, and the search stays; a failure of "Senaste" counts only while it
+// shows. A person with no company sees the empty state.
 
 import type { CompanyChoice, CompanySummary, Session } from "@nortfox/client";
 import { FieldError, Input } from "@nortfox/ui";
 import { useQueryClient } from "@tanstack/react-query";
-import { startTransition, useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { failureOf } from "../api/call.ts";
+import { startTransition, useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { useGo } from "../app/go.tsx";
 import { LogoutButton } from "../app/logout.tsx";
 import { OutsidePage } from "../app/outside.tsx";
@@ -29,7 +32,7 @@ import { texts } from "../texts.ts";
 import { refusalTextOf, useChoose } from "./choose.ts";
 import { CompanyName } from "./company-name.tsx";
 import { RowMenu, useLeave } from "./leave.tsx";
-import { ListFailure, queryProblemOf } from "./list-failure.tsx";
+import { ListFailure, listFailureOf, queryProblemOf } from "./list-failure.tsx";
 import { PAGE_ROWS, SEARCH_MAX_LENGTH, useCompanyPages, useRecentCompanies, useSearch } from "./lists.ts";
 import { RowFailure } from "./row-failure.tsx";
 
@@ -39,21 +42,30 @@ interface Row {
   readonly choice: CompanyChoice;
 }
 
+/** The row the person used last, and what for: a choice of its company, or a leave. */
+interface Acted {
+  readonly row: string;
+  readonly action: "choose" | "leave";
+}
+
 export default function CompaniesPage({ session }: { readonly session: Session }) {
   const { user } = session;
+  const heading = useRef<HTMLHeadingElement>(null);
   return (
     <OutsidePage wide>
-      <h1 className="text-2xl font-semibold">{texts.t("companies.title")}</h1>
+      <h1 ref={heading} tabIndex={-1} className="text-2xl font-semibold outline-none">
+        {texts.t("companies.title")}
+      </h1>
       <p className="text-muted-foreground">
         {user.name}, {user.email}
       </p>
       <LogoutButton />
-      <Picker session={session} />
+      <Picker session={session} heading={heading} />
     </OutsidePage>
   );
 }
 
-function Picker({ session }: { readonly session: Session }) {
+function Picker({ session, heading }: { readonly session: Session; readonly heading: RefObject<HTMLHeadingElement | null> }) {
   const { t } = texts;
   const go = useGo();
   const cache = useQueryClient();
@@ -90,8 +102,8 @@ function Picker({ session }: { readonly session: Session }) {
     [session.company?.id, loggedOut, cache],
   );
   const { departure, leave } = useLeave(onLeft);
-  // The row the person used last: a company can stand in both lists, and its failure shows under that row alone.
-  const [acted, setActed] = useState<string | undefined>(undefined);
+  // The row the person used last: a company can stand in both lists, and the failure of that action shows under that row alone.
+  const [acted, setActed] = useState<Acted | undefined>(undefined);
   const searchId = useId();
 
   const kept = (choices: readonly CompanyChoice[]) => choices.filter(({ company }) => !left.includes(company.id));
@@ -113,6 +125,17 @@ function Picker({ session }: { readonly session: Session }) {
     rowButtons.current[index]?.focus();
   };
   const current = Math.min(active, Math.max(rows.length - 1, 0));
+  // The index of the row whose leave the person chose last, until that leave has taken the row away.
+  const leftFrom = useRef<number | undefined>(undefined);
+  const lastRow = rows.length - 1;
+  useEffect(() => {
+    const index = leftFrom.current;
+    leftFrom.current = undefined;
+    // Focus that the person put elsewhere meanwhile stays there.
+    if (index !== undefined && document.activeElement === document.body) {
+      (rowButtons.current[Math.min(index, lastRow)] ?? searchRef.current ?? heading.current)?.focus();
+    }
+  }, [left]);
 
   const more = useRef<HTMLDivElement>(null);
   const { hasNextPage, isFetchingNextPage, fetchNextPage } = pages;
@@ -138,7 +161,7 @@ function Picker({ session }: { readonly session: Session }) {
       {leftName !== undefined && t("companies.left", { company: leftName })}
     </p>
   );
-  const listFailure = recent.isError || pages.isError ? failureOf(recent.error ?? pages.error) : undefined;
+  const listFailure = listFailureOf(recent, pages, searching);
   const queryProblem = queryProblemOf(listFailure);
   if (listFailure === undefined && !searching && total === 0) {
     return (
@@ -173,10 +196,12 @@ function Picker({ session }: { readonly session: Session }) {
       {shown.map((row, place) => {
         const index = offset + place;
         const { company } = row.choice;
-        const used = row.key === acted;
-        const failure = !used ? undefined : choice?.companyId === company.id ? choice.failure : departure?.companyId === company.id ? departure.failure : undefined;
+        const used = acted?.row === row.key ? acted.action : undefined;
+        const chosen = choice?.companyId === company.id ? choice : undefined;
+        const departed = departure?.companyId === company.id ? departure : undefined;
+        const failure = used === "choose" ? chosen?.failure : used === "leave" ? departed?.failure : undefined;
         const retry = () => {
-          if (choice?.companyId === company.id) {
+          if (used === "choose") {
             choose(company.id);
           } else {
             leave(company);
@@ -196,10 +221,10 @@ function Picker({ session }: { readonly session: Session }) {
                 }}
                 onKeyDown={onRowKey(index)}
                 onClick={() => {
-                  setActed(row.key);
+                  setActed({ row: row.key, action: "choose" });
                   choose(company.id);
                 }}
-                aria-busy={used && choice?.companyId === company.id && choice.failure === undefined ? true : undefined}
+                aria-busy={used === "choose" && chosen !== undefined && chosen.failure === undefined ? true : undefined}
                 className="flex min-w-0 flex-1 items-center gap-3 rounded-md p-2 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <CompanyName choice={row.choice} />
@@ -208,7 +233,8 @@ function Picker({ session }: { readonly session: Session }) {
                 company={company}
                 tabIndex={index === current ? 0 : -1}
                 onLeave={() => {
-                  setActed(row.key);
+                  setActed({ row: row.key, action: "leave" });
+                  leftFrom.current = index;
                   leave(company);
                 }}
               />
@@ -216,7 +242,7 @@ function Picker({ session }: { readonly session: Session }) {
             {failure !== undefined && (
               <RowFailure
                 failure={failure}
-                failedText={choice?.companyId === company.id ? t("companies.choose-failed") : t("companies.leave-failed")}
+                failedText={used === "choose" ? t("companies.choose-failed") : t("companies.leave-failed")}
                 refusalText={refusalTextOf}
                 onRetry={retry}
               />

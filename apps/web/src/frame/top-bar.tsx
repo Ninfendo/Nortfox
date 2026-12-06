@@ -11,7 +11,7 @@
 // under the top bar, which has no room for it (frame.tsx).
 
 import { SidebarTrigger, useSidebar } from "@nortfox/ui";
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { LogoutAction, type Logout } from "../app/logout.tsx";
 import { texts } from "../texts.ts";
 
@@ -22,14 +22,16 @@ export interface TopBarProps {
   readonly place?: ReactNode;
   /** The logout of the button that stands where the user menu will go. */
   readonly logout: Logout;
+  /** The toggle, which the frame puts focus on after the tab's own switch from the sheet. */
+  readonly toggleRef?: Ref<HTMLButtonElement>;
 }
 
-export function TopBar({ title, place, logout }: TopBarProps) {
+export function TopBar({ title, place, logout, toggleRef }: TopBarProps) {
   const { t } = texts;
   const { narrow } = useSidebar();
   return (
     <header className="flex h-[52px] shrink-0 items-center gap-2 border-b border-border bg-background px-4 max-md:px-2">
-      <SidebarTrigger label={narrow ? t("frame.open-menu") : t("frame.menu")} className="shrink-0" />
+      <SidebarTrigger ref={toggleRef} label={narrow ? t("frame.open-menu") : t("frame.menu")} className="shrink-0" />
       <span aria-hidden className="h-5 w-px shrink-0 bg-border" />
       <h1 className="min-w-0 flex-1 truncate text-base font-semibold">{title}</h1>
       <div className="shrink-0">

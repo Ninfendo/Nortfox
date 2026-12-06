@@ -15,14 +15,18 @@
 // is min(288px, 85%) wide. An entry whose operation's permission the
 // session lacks is hidden, and its address shows the you-may-not look with
 // the permission's label and that a system administrator of the company can
-// grant it, naming no person. A group shows when one of its entries does.
+// grant it, naming no person; nothing of its page renders and none of its
+// reads runs, neither then nor while the permissions load. A group shows
+// when one of its entries does.
 
 import type { Me, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
+import { useQuery } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { COMPANY, SESSION_IN_COMPANY, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
+import { StartPage } from "../start/start-page.tsx";
 import type { MenuItem } from "./menu.ts";
 
 const { t } = translator("sv", sv);
@@ -34,10 +38,30 @@ const TEST_MENU: readonly MenuItem[] = [
   { id: "settings", label: "menu.settings", entries: [{ id: "own", path: "/test/own", label: "companies.title", operation: null }] },
 ];
 
+/** Each read of the test entry's page. */
+const usersReads: string[] = [];
+
+/** The test entry's page: a mark of its own, and a read of the data that its permission guards, which the test counts. */
+function UsersPage() {
+  useQuery({
+    queryKey: ["made-up", "users"],
+    queryFn: () => {
+      usersReads.push("listUsers");
+      return Promise.resolve({ users: [] });
+    },
+  });
+  return <p data-testid="users-page">{t("permission.users:read")}</p>;
+}
+
+const TEST_PAGES = { start: <StartPage />, users: <UsersPage /> };
+
+const usersPage = () => document.querySelector("[data-testid=users-page]");
+
 /** Shows the app at `path`, in COMPANY, with the given permissions and the test menu. */
 async function renderFrame(path: string, permissions: readonly string[], session: Session = SESSION_IN_COMPANY) {
+  usersReads.length = 0;
   const client = fakeClient({ getSession: () => Promise.resolve(session), getMe: () => Promise.resolve(meIn(session, permissions)) });
-  return renderApp(client, path, { menu: TEST_MENU });
+  return renderApp(client, path, { menu: TEST_MENU, pages: TEST_PAGES });
 }
 
 const toggle = (name: string) => page.getByRole("button", { name, exact: true });
@@ -240,12 +264,17 @@ describe("the frame", () => {
     expect(text).not.toContain(SESSION_IN_COMPANY.user.email);
     expect(text).not.toMatch(/@/);
     expect(app.location()).toBe("/test/users");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(usersPage()).toBeNull();
+    expect(usersReads).toEqual([]);
   });
 
   it("shows the page of an entry whose permission the session has", async () => {
     await renderFrame("/test/users", ["users:read"]);
     await expect.element(page.getByRole("heading", { level: 1, name: t("permission.users:read") })).toBeVisible();
+    await expect.element(page.getByTestId("users-page")).toBeVisible();
     expect(document.querySelector("[data-look=not-allowed]")).toBeNull();
+    await expect.poll(() => usersReads).toEqual(["listUsers"]);
   });
 
   it("shows a group when one of its entries shows, whatever permission has the group's name (plan 2.6)", async () => {
@@ -275,13 +304,19 @@ describe("the frame", () => {
   });
 
   it("shows nothing of an entry that needs a permission while the permissions load", async () => {
+    usersReads.length = 0;
     const me = deferred<Me>();
     const client = fakeClient({ getSession: () => Promise.resolve(SESSION_IN_COMPANY), getMe: () => me.promise });
-    await renderApp(client, "/test/users", { menu: TEST_MENU });
+    await renderApp(client, "/test/users", { menu: TEST_MENU, pages: TEST_PAGES });
     await expect.element(page.getByRole("heading", { level: 1, name: t("permission.users:read") })).toBeVisible();
+    await new Promise((resolve) => setTimeout(resolve, 100));
     expect(document.querySelector("[data-look=not-allowed]")).toBeNull();
+    expect(usersPage()).toBeNull();
+    expect(usersReads).toEqual([]);
     me.resolve(meIn(SESSION_IN_COMPANY, []));
     await expect.poll(() => document.querySelector("[data-look=not-allowed]")).not.toBeNull();
+    expect(usersPage()).toBeNull();
+    expect(usersReads).toEqual([]);
   });
 
   it("shows the server-failed look when the permissions cannot be read, and Försök igen reads them again", async () => {

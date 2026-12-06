@@ -8,9 +8,11 @@
 // as the picker's does. Without a search: "Senaste" and up to 12 rows of
 // "Alla företag", with the count line when there are more; with one, the
 // matches, up to 12. The current company has a check. Up and Down move,
-// Enter switches, Esc closes and gives focus back to the button, and "Alla
-// företag" at its foot opens the picker's page. A failure of the lists
-// stands in their place, and the search stays. A switch calls
+// and the list scrolls to keep the active row in view; Enter switches, Esc
+// closes and gives focus back to the button, and "Alla företag" at its
+// foot opens the picker's page. A failure of the lists stands in their
+// place, and the search stays; a failure of "Senaste" counts only while it
+// shows, so not during a search. A switch calls
 // selectCompany with a key; the frame takes the session it answers. When
 // the sidebar is collapsed to its icons, the button shows the initials
 // alone, and keeps the name and the number for a screen reader.
@@ -18,13 +20,12 @@
 import type { Company, CompanyChoice, Session } from "@nortfox/client";
 import { FieldError, initialsOf, Popover, PopoverContent, PopoverTrigger } from "@nortfox/ui";
 import { CheckIcon, ChevronsUpDown } from "lucide-react";
-import { useCallback, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type Ref, type RefObject } from "react";
 import { Link } from "react-router";
-import { failureOf } from "../api/call.ts";
 import { texts } from "../texts.ts";
 import { refusalTextOf, useChoose } from "./choose.ts";
 import { CompanyName } from "./company-name.tsx";
-import { ListFailure, queryProblemOf } from "./list-failure.tsx";
+import { ListFailure, listFailureOf, queryProblemOf } from "./list-failure.tsx";
 import { POPOVER_ROWS, SEARCH_MAX_LENGTH, useCompanyPages, useRecentCompanies, useSearch } from "./lists.ts";
 import { RowFailure } from "./row-failure.tsx";
 
@@ -33,9 +34,11 @@ export interface CompanySwitcherProps {
   readonly company: Company;
   /** The session that selectCompany answered, for the frame to take. */
   readonly onChosen: (session: Session) => void;
+  /** The switcher's button, which the frame puts focus on after the tab's own switch. */
+  readonly buttonRef?: Ref<HTMLButtonElement>;
 }
 
-export function CompanySwitcher({ company, onChosen }: CompanySwitcherProps) {
+export function CompanySwitcher({ company, onChosen, buttonRef }: CompanySwitcherProps) {
   const [open, setOpen] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const chosen = useCallback(
@@ -48,6 +51,7 @@ export function CompanySwitcher({ company, onChosen }: CompanySwitcherProps) {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
+        ref={buttonRef}
         render={
           <button
             type="button"
@@ -90,7 +94,12 @@ function Lists({ company, onChosen, search }: { readonly company: Company; reado
   const allChoices = first?.items ?? [];
   const options = [...recentChoices, ...allChoices];
   const optionId = (index: number) => `${id}-option-${String(index)}`;
-  const onKey = (event: KeyboardEvent<HTMLInputElement>) => {
+  // The browser scrolls to no row that aria-activedescendant names, so the
+  // switcher does: the row that Enter would choose stays in view.
+  useEffect(() => {
+    document.getElementById(`${id}-option-${String(active)}`)?.scrollIntoView({ block: "nearest" });
+  }, [id, active]);
+  const onKey =(event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "ArrowDown" && options.length > 0) {
       event.preventDefault();
       setActive((index) => Math.min(index + 1, options.length - 1));
@@ -138,7 +147,7 @@ function Lists({ company, onChosen, search }: { readonly company: Company; reado
     </div>
   );
   const total = first?.total;
-  const listFailure = recent.isError || pages.isError ? failureOf(recent.error ?? pages.error) : undefined;
+  const listFailure = listFailureOf(recent, pages, searching);
   const queryProblem = queryProblemOf(listFailure);
   return (
     <>

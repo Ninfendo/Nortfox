@@ -13,10 +13,15 @@
 // switch takes the session that selectCompany answers; the route stays, but
 // one that names a record of the old company lands on Startsida (D54), in
 // one move with the new session, so that route never renders in the new
-// company. The router keys the frame by the person and the company, so a
-// switch leaves nothing of the old company in it. When the sidebar is
-// collapsed to its icons, each entry's label shows as a tooltip
-// (app-shell.md). A failed logout shows under the top bar.
+// company. A change of company that another tab's news or a read on the
+// tab's return brings lands there too, before that route renders (the
+// router's `moved`). The router keys the frame by the person and the
+// company, so a switch leaves nothing of the old company in it. After the
+// tab's own switch, focus goes to the new frame's company switcher, or to
+// the toggle when the switcher is in the closed sheet; a switch heard from
+// another tab moves no focus. When the sidebar is collapsed to its icons,
+// each entry's label shows as a tooltip (app-shell.md). A failed logout
+// shows under the top bar.
 
 import type { Company, Session } from "@nortfox/client";
 import type { TextKey } from "@nortfox/i18n";
@@ -40,7 +45,7 @@ import {
 } from "@nortfox/ui";
 import { useQuery } from "@tanstack/react-query";
 import { Dot, House } from "lucide-react";
-import { startTransition, useCallback, useId, type ReactNode } from "react";
+import { startTransition, useCallback, useEffect, useId, useRef, type ReactNode } from "react";
 import { Link, matchPath, Route, Routes, useLocation } from "react-router";
 import { call, errorIdOf, failureOf } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
@@ -48,7 +53,7 @@ import { ServerFailed } from "../app/failure.tsx";
 import { appPath, GoTo, useGo } from "../app/go.tsx";
 import { LogoutFailure, useLogout } from "../app/logout.tsx";
 import { NotAllowed } from "../app/not-allowed.tsx";
-import { useSession } from "../app/session.tsx";
+import { keyOf, useSession } from "../app/session.tsx";
 import { CompanySwitcher } from "../companies/switcher.tsx";
 import { StartPage } from "../start/start-page.tsx";
 import { texts } from "../texts.ts";
@@ -73,7 +78,21 @@ function textOf(key: TextKey): string {
   return texts.text({ key });
 }
 
-export default function Frame({ session, menu = MENU, pages = PAGES, place }: FrameProps & { readonly session: SessionInCompany }) {
+/**
+ * The person and the company of the frame that the tab's own switch made,
+ * until that frame mounts: it puts focus on its company switcher then, or on
+ * the toggle when the switcher is in the closed sheet.
+ */
+let switchedTo: string | undefined;
+
+export interface FrameOwnProps {
+  /** The session, in its company. */
+  readonly session: SessionInCompany;
+  /** Whether the app stands where the person or the company changed (router.tsx): a route that names a record lands on Startsida from there. */
+  readonly moved: boolean;
+}
+
+export default function Frame({ session, moved, menu = MENU, pages = PAGES, place }: FrameProps & FrameOwnProps) {
   const { t } = texts;
   const client = useClient();
   const go = useGo();
@@ -84,6 +103,17 @@ export default function Frame({ session, menu = MENU, pages = PAGES, place }: Fr
   const permissions = me.data?.permissions ?? [];
   const entries = entriesOf(menu);
   const current = entries.find((entry) => matchPath({ path: entry.path, end: true }, pathname) !== null);
+  const key = keyOf(session);
+  const switcherButton = useRef<HTMLButtonElement>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
+  // The switch's button went with the old frame: focus would fall to the page.
+  useEffect(() => {
+    const mine = switchedTo === key;
+    switchedTo = undefined;
+    if (mine) {
+      (switcherButton.current ?? toggle.current)?.focus();
+    }
+  }, [key]);
   // The move and the new session are one update: the router moves in a
   // transition, so the session alone would first render the old address in
   // the new company.
@@ -93,11 +123,15 @@ export default function Frame({ session, menu = MENU, pages = PAGES, place }: Fr
         if (current?.namesRecord === true) {
           go("/");
         }
+        switchedTo = keyOf(chosen);
         chose(chosen);
       });
     },
     [current, go, chose],
   );
+  if (moved && current?.namesRecord === true) {
+    return <GoTo to="/" replace />;
+  }
   return (
     <SidebarProvider narrowQuery={NARROW_SCREEN} className="h-svh overflow-hidden">
       <a
@@ -108,7 +142,7 @@ export default function Frame({ session, menu = MENU, pages = PAGES, place }: Fr
       </a>
       <Sidebar label={t("frame.menu")}>
         <SidebarHeader className="p-2">
-          <CompanySwitcher company={session.company} onChosen={onChosen} />
+          <CompanySwitcher company={session.company} onChosen={onChosen} buttonRef={switcherButton} />
         </SidebarHeader>
         <SidebarContent>
           <TooltipProvider>
@@ -117,7 +151,7 @@ export default function Frame({ session, menu = MENU, pages = PAGES, place }: Fr
         </SidebarContent>
       </Sidebar>
       <SidebarInset className="h-svh min-w-0">
-        <TopBar title={current === undefined ? "" : textOf(current.label)} place={place} logout={logout} />
+        <TopBar title={current === undefined ? "" : textOf(current.label)} place={place} logout={logout} toggleRef={toggle} />
         <main id="content" tabIndex={-1} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-6 outline-none max-md:p-4">
           <LogoutFailure logout={logout} />
           {me.isError && (

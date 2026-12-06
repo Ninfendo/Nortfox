@@ -6,12 +6,14 @@
 // and never wider than the screen less 32 px (D54), with focus in its
 // search. Without a search it shows "Senaste" and up to 12 rows of "Alla
 // företag", with the count line when there are more; with one, the matches,
-// up to 12. The current company has a check. Up and Down move, Enter
-// switches, Esc closes and gives focus back to the switcher, and "Alla
-// företag" at its foot opens the picker's page. The search takes at most
-// the 200 characters that listCompanies takes, and a refusal whose pointer
-// is the query shows on it. The switch itself, its cache and its route, is
-// switch.browser.test.tsx's.
+// up to 12. The current company has a check, and the count line shows only
+// while there are more rows than it shows. Up and Down move, and the active
+// row stays in view; Enter switches, Esc closes and gives focus back to the
+// switcher, and "Alla företag" at its foot opens the picker's page. The
+// search takes at most the 200 characters that listCompanies takes, and a
+// refusal whose pointer is the query shows on it. A failure of Senaste
+// hides no search's matches. The switch itself, its cache, its route and
+// the focus after it, is switch.browser.test.tsx's.
 
 import type { Company, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
@@ -99,6 +101,10 @@ describe("the company switcher", () => {
     await expect.element(page.getByText(t("companies.count-search-more", { shown: 12, total: 14 }))).toBeVisible();
     await expect.element(option(COMPANY.name)).toHaveAttribute("aria-checked", "true");
     await expect.element(option(COMPANY_B.name)).toHaveAttribute("aria-checked", "false");
+    // The check that a sighted person sees, on the current company's row alone.
+    expect(option(COMPANY.name).element().querySelectorAll("svg.lucide-check")).toHaveLength(1);
+    const checked = page.getByRole("option").elements().filter((row) => row.querySelector("svg.lucide-check") !== null);
+    expect(checked).toEqual([option(COMPANY.name).element()]);
   });
 
   it("shows the matches of a search in place of the lists, up to 12, with the count line", async () => {
@@ -110,6 +116,21 @@ describe("the company switcher", () => {
     await expect.element(page.getByText(t("companies.count", { shown: 12, total: 40 }))).toBeVisible();
     expect(page.getByRole("group", { name: t("companies.recent") }).elements()).toEqual([]);
     expect(page.getByRole("option").elements()).toHaveLength(12);
+  });
+
+  it("shows no count line while every row shows, with a search and without", async () => {
+    const companies = [COMPANY, ...madeUpCompanies(5)];
+    await renderSwitcher(companies);
+    await open();
+    await expect.poll(() => page.getByRole("option").elements().length).toBe(6);
+    const counts = () => [6, 5, 0].flatMap((total) => [t("companies.count-search-more", { shown: total, total }), t("companies.count", { shown: total, total })]);
+    expect(counts().filter((text) => document.body.textContent.includes(text))).toEqual([]);
+    await search().fill("Nummer");
+    await expect.poll(() => page.getByRole("option").elements().length).toBe(5);
+    expect(counts().filter((text) => document.body.textContent.includes(text))).toEqual([]);
+    await search().fill("Zeta");
+    await expect.element(page.getByText(t("companies.no-match", { text: "Zeta" }))).toBeVisible();
+    expect(counts().filter((text) => document.body.textContent.includes(text))).toEqual([]);
   });
 
   it("says that no company matches a search with no hits", async () => {
@@ -137,6 +158,32 @@ describe("the company switcher", () => {
     expect(selectCompany.mock.calls[0]?.[0]).toEqual({ companyId: COMPANY_B.id });
     expect(selectCompany.mock.calls[0]?.[1]).toMatchObject({ idempotencyKey: expect.stringMatching(UUID) as string });
     await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
+  });
+
+  it.each([
+    [320, 568],
+    [1280, 800],
+  ])("keeps the active row in view as Down and Up move at %i px", async (width, height) => {
+    await page.viewport(width, height);
+    await renderSwitcher([COMPANY, ...madeUpCompanies(13)], [...madeUpCompanies(2, 50), COMPANY_B]);
+    await open();
+    await expect.poll(() => page.getByRole("option").elements().length).toBe(15);
+    const list = page.getByRole("listbox").element();
+    const inView = () => {
+      const active = document.getElementById(search().element().getAttribute("aria-activedescendant") ?? "");
+      const box = active?.getBoundingClientRect();
+      const shown = list.getBoundingClientRect();
+      return box !== undefined && box.top >= shown.top - 1 && box.bottom <= shown.bottom + 1;
+    };
+    for (let press = 0; press < 15; press += 1) {
+      await userEvent.keyboard("{ArrowDown}");
+      await expect.poll(inView).toBe(true);
+    }
+    expect(search().element().getAttribute("aria-activedescendant")).toBe(page.getByRole("option").nth(14).element().id);
+    for (let press = 0; press < 14; press += 1) {
+      await userEvent.keyboard("{ArrowUp}");
+      await expect.poll(inView).toBe(true);
+    }
   });
 
   it("switches nothing with Enter before a row is chosen", async () => {
@@ -203,6 +250,27 @@ describe("the company switcher", () => {
     fail = false;
     await page.getByRole("dialog").getByRole("button", { name: t("outside.retry") }).click();
     await expect.element(option(COMPANY_B.name)).toBeVisible();
+  });
+
+  it("shows a search's matches when Senaste failed, since Senaste hides while a search runs", async () => {
+    const detail = "Made-up detail of service-unavailable.";
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION_IN_COMPANY),
+      listCompanies: (input) => Promise.resolve(companiesPage([COMPANY, COMPANY_B].filter((company) => company.name.includes(input?.query ?? "")))),
+      listRecentCompanies: () => Promise.reject(refusal(503, "service-unavailable", detail)),
+    });
+    await renderSession(
+      client,
+      <MemoryRouter initialEntries={["/"]}>
+        <Shown onChosen={() => undefined} />
+      </MemoryRouter>,
+    );
+    await open();
+    await expect.element(page.getByRole("dialog").getByRole("alert")).toHaveTextContent(detail);
+    await search().fill("My");
+    await expect.element(option(COMPANY_B.name)).toBeVisible();
+    expect(page.getByRole("dialog").getByRole("alert").elements()).toEqual([]);
+    expect(page.getByRole("option").elements()).toHaveLength(1);
   });
 
   it("takes at most 200 characters in its search, and shows a refusal of the query on the search field", async () => {

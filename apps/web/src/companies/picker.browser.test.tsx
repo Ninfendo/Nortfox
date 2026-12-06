@@ -14,7 +14,7 @@
 // under the row that the person used alone. The search takes at most the
 // 200 characters that listCompanies takes, and a failure of the lists
 // keeps it: a refusal shows the server's text, on the field when its
-// pointer is the query. Who is signed in and the logout show in every
+// pointer is the query. A failure of Senaste hides no search's matches. Who is signed in and the logout show in every
 // state.
 
 import type { Company, Session } from "@nortfox/client";
@@ -174,6 +174,9 @@ describe("the company picker's page", () => {
     expect(listCompanies.mock.calls[1]?.[0]).toEqual({ limit: 40, cursor: "page-2" });
     await expect.element(rowOf("Testbolaget Nummer 50 AB")).toBeVisible();
     expect(page.getByText(t("companies.count", { shown: 40, total: 50 })).elements()).toEqual([]);
+    // With every row shown, the heading row's status says nothing.
+    await expect.poll(() => heading.parentElement?.querySelector("[role=status]")?.textContent).toBe("");
+    expect(page.getByText(t("companies.count", { shown: 50, total: 50 })).elements()).toEqual([]);
   });
 
   it("says Hämtar fler företag while the next page loads", async () => {
@@ -247,6 +250,23 @@ describe("the company picker's page", () => {
     lists.resolve(companiesPage([COMPANY]));
     await page.getByRole("button", { name: t("outside.retry") }).click();
     await expect.element(rowOf(COMPANY.name)).toBeVisible();
+  });
+
+  it("shows a search's matches when Senaste failed, since Senaste hides while a search runs", async () => {
+    const detail = "Made-up detail of service-unavailable.";
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION),
+      listCompanies: (input) => Promise.resolve(companiesPage([COMPANY, COMPANY_B].filter((company) => company.name.includes(input?.query ?? "")))),
+      listRecentCompanies: () => Promise.reject(refusal(503, "service-unavailable", detail)),
+    });
+    await renderApp(client, "/companies");
+    await expect.element(page.getByRole("alert")).toHaveTextContent(detail);
+    await search().fill("My");
+    await expect.element(rowOf(COMPANY_B.name)).toBeVisible();
+    expect(page.getByRole("alert").elements()).toEqual([]);
+    expect(rowOf(COMPANY.name).elements()).toEqual([]);
+    await search().fill("");
+    await expect.element(page.getByRole("alert")).toHaveTextContent(detail);
   });
 
   it("moves with Down and Up between the search and the rows, which are one Tab stop", async () => {

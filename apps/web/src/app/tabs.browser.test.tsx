@@ -5,12 +5,15 @@
 // BroadcastChannel, and never hears its own news. A tab that hears one, or
 // that gains focus or becomes visible, reads the session again before
 // anything else; when the person or the company differs, it drops its
-// cache, so nothing of the old company stays. News or a return that comes
-// while a read runs, or while the tab's own choice runs, brings one more
-// read after it, and an answer older than the tab's own change is dropped.
-// A read after news that fails, but for a 401, shows the session-failed
-// look. The news holds no data, and anything else on the channel is no
-// news. The browser suite shows two real tabs through Caddy
+// cache, so nothing of the old company stays. The tab hears news from its
+// start: while its first read runs and while the failed look shows too.
+// News or a return that comes while a read runs, or while the tab's own
+// choice runs, brings one more read after it, and an answer older than the
+// tab's own change is dropped. A read whose answer comes while the tab's own
+// choice runs is read again once the choice has ended, since the choice may
+// fail. A read after news that fails, but for a 401, shows the
+// session-failed look. The news holds no data, and anything else on the
+// channel is no news. The browser suite shows two real tabs through Caddy
 // (e2e/tabs.spec.ts).
 
 import type { Company, Session } from "@nortfox/client";
@@ -295,6 +298,118 @@ describe("the other tabs", () => {
     // The other tab's choice came last on the server.
     held[0]?.resolve(SESSION_IN_C);
     await expect.poll(() => api?.state).toEqual({ status: "signed-in", session: SESSION_IN_C });
+    other.close();
+  });
+
+  it("reads once more when another tab's news comes while the first read runs, and shows the last session (T1)", async () => {
+    const held: ReturnType<typeof deferred<Session>>[] = [];
+    const getSession = vi.fn(() => {
+      const one = deferred<Session>();
+      held.push(one);
+      return one.promise;
+    });
+    await renderSession(fakeClient({ getSession }), <Grab />);
+    await expect.poll(() => getSession.mock.calls.length).toBe(1);
+    const other = anotherTab();
+    other.post({ news: "company" });
+    await pause();
+    // The server read the session before the other tab's choice.
+    held[0]?.resolve(SESSION_IN_COMPANY);
+    await expect.poll(() => getSession.mock.calls.length).toBe(2);
+    held[1]?.resolve(SESSION_IN_C);
+    await expect.poll(() => api?.state).toEqual({ status: "signed-in", session: SESSION_IN_C });
+    other.close();
+  });
+
+  it("hears another tab while the session-failed look shows, and while its read again runs (T1)", async () => {
+    const held: ReturnType<typeof deferred<Session>>[] = [];
+    const getSession = vi.fn(() => {
+      if (getSession.mock.calls.length === 1) {
+        return Promise.reject(refusal(500, "internal-error", "Made-up detail of internal-error."));
+      }
+      const one = deferred<Session>();
+      held.push(one);
+      return one.promise;
+    });
+    await renderSession(fakeClient({ getSession }), <Grab />);
+    await expect.poll(shownStatus).toBe("failed");
+    const other = anotherTab();
+    // A logout in another tab: the tab shows the login page.
+    other.post({ news: "signed-out" });
+    await expect.poll(() => getSession.mock.calls.length).toBe(2);
+    held[0]?.reject(SIGNED_OUT());
+    await expect.poll(shownStatus).toBe("signed-out");
+    // A sign-in and a choice in another tab while the tab's own read runs, as "Försök igen" makes it.
+    const read = api?.read();
+    await expect.poll(() => getSession.mock.calls.length).toBe(3);
+    other.post({ news: "company" });
+    await pause();
+    held[1]?.resolve(SESSION_IN_COMPANY);
+    await read;
+    await expect.poll(() => getSession.mock.calls.length).toBe(4);
+    held[2]?.resolve(SESSION_IN_C);
+    await expect.poll(() => api?.state).toEqual({ status: "signed-in", session: SESSION_IN_C });
+    other.close();
+  });
+
+  it("drops the answer of its own read when the tab's session changed meanwhile", async () => {
+    const { answer, held } = heldReads(SESSION_IN_COMPANY);
+    const { getSession } = await renderTab(answer);
+    const read = api?.read();
+    await expect.poll(() => getSession.mock.calls.length).toBe(2);
+    api?.loggedOut();
+    await expect.poll(shownStatus).toBe("signed-out");
+    held[0]?.resolve(SESSION_IN_COMPANY);
+    await read;
+    await pause();
+    expect(shownStatus()).toBe("signed-out");
+  });
+
+  it.each(["before", "after"])("reads again when the tab's own choice fails, after another tab's news was read while it ran: the read answers %s the choice fails", async (order) => {
+    const { answer, held } = heldReads(SESSION_IN_COMPANY);
+    const chosen = deferred<Session>();
+    const { getSession } = await renderTab(answer, () => chosen.promise);
+    const other = anotherTab();
+    other.post({ news: "company" });
+    await expect.poll(() => getSession.mock.calls.length).toBe(2);
+    choose?.(COMPANY_B.id);
+    await pause();
+    const refused = refusal(422, "company-not-available", "Made-up detail of company-not-available.");
+    // The server read the session after the other tab's choice of C, and refused this tab's choice of B.
+    if (order === "before") {
+      held[0]?.resolve(SESSION_IN_C);
+      await pause();
+      chosen.reject(refused);
+    } else {
+      chosen.reject(refused);
+      await pause();
+      held[0]?.resolve(SESSION_IN_C);
+    }
+    await expect.poll(() => getSession.mock.calls.length).toBe(3);
+    held[1]?.resolve(SESSION_IN_C);
+    await expect.poll(() => api?.state).toEqual({ status: "signed-in", session: SESSION_IN_C });
+    other.close();
+  });
+
+  it("takes the choice's session when another tab's news was read while the choice ran, and the choice succeeded", async () => {
+    const { answer, held } = heldReads(SESSION_IN_COMPANY);
+    const chosen = deferred<Session>();
+    const { getSession } = await renderTab(answer, () => chosen.promise);
+    const other = anotherTab();
+    other.post({ news: "company" });
+    await expect.poll(() => getSession.mock.calls.length).toBe(2);
+    choose?.(COMPANY_B.id);
+    await pause();
+    // The server read the session after the other tab's choice of C, and then took this tab's choice of B.
+    held[0]?.resolve(SESSION_IN_C);
+    await pause();
+    expect(api?.state).toEqual({ status: "signed-in", session: SESSION_IN_COMPANY });
+    chosen.resolve(SESSION_IN_B);
+    await expect.poll(() => api?.state).toEqual({ status: "signed-in", session: SESSION_IN_B });
+    await expect.poll(() => getSession.mock.calls.length).toBe(3);
+    held[1]?.resolve(SESSION_IN_B);
+    await pause();
+    expect(api?.state).toEqual({ status: "signed-in", session: SESSION_IN_B });
     other.close();
   });
 
