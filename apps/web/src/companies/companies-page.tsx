@@ -1,24 +1,320 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// The company picker's page, /companies (docs/design/screens/login.md,
-// section 5), as a page of its own without the frame. Slice 2d's part 4
-// brings its search and lists; until then it holds its heading, who is
-// signed in, and the logout.
+// The company picker's page, /companies (issue #13, I15 to I18 and I21;
+// plan 2.5; docs/design/screens/login.md, section 5): a page of its own,
+// without the frame, after every login and from the switcher's "Alla
+// företag". Its heading, who is signed in and "Logga ut från NortFox" show
+// in every state. Focus starts in the search field; Down moves to the first
+// row. The rows are one Tab stop: Up and Down move between them, Enter
+// chooses, and each row's menu follows its row in the Tab order. "Senaste"
+// hides while a search runs. "Alla företag" loads more as the page scrolls,
+// and its heading row carries the count line while the total is more than
+// the rows shown (D30). Choosing a row lands on Startsida, in one move with
+// the new session, so the picker does not render again in the new company.
+// What went wrong with a row's action shows under the row the person used
+// alone, though the company may stand in both lists, and it is the failure
+// of the last action the person took there. A leave takes the row away,
+// and the focus of its menu with it: focus goes to the row now in its
+// place, or the one before it, or to the search field, or, after the last
+// company, to the page's heading. A failure of the lists stands in their
+// place, and the search stays; a failure of "Senaste" counts only while it
+// shows. A person with no company sees the empty state.
 
-import type { Session } from "@nortfox/client";
+import type { CompanyChoice, CompanySummary, Session } from "@nortfox/client";
+import { FieldError, Input } from "@nortfox/ui";
+import { useQueryClient } from "@tanstack/react-query";
+import { startTransition, useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useGo } from "../app/go.tsx";
 import { LogoutButton } from "../app/logout.tsx";
 import { OutsidePage } from "../app/outside.tsx";
+import { useSession } from "../app/session.tsx";
 import { texts } from "../texts.ts";
+import { refusalTextOf, useChoose } from "./choose.ts";
+import { CompanyName } from "./company-name.tsx";
+import { RowMenu, useLeave } from "./leave.tsx";
+import { ListFailure, listFailureOf, queryProblemOf } from "./list-failure.tsx";
+import { PAGE_ROWS, SEARCH_MAX_LENGTH, useCompanyPages, useRecentCompanies, useSearch } from "./lists.ts";
+import { RowFailure } from "./row-failure.tsx";
 
-export function CompaniesPage({ session }: { readonly session: Session }) {
+/** A row of one of the two lists. */
+interface Row {
+  readonly key: string;
+  readonly choice: CompanyChoice;
+}
+
+/** The row the person used last, and what for: a choice of its company, or a leave. */
+interface Acted {
+  readonly row: string;
+  readonly action: "choose" | "leave";
+}
+
+export default function CompaniesPage({ session }: { readonly session: Session }) {
   const { user } = session;
+  const heading = useRef<HTMLHeadingElement>(null);
   return (
-    <OutsidePage>
-      <h1 className="text-2xl font-semibold">{texts.t("companies.title")}</h1>
+    <OutsidePage wide>
+      <h1 ref={heading} tabIndex={-1} className="text-2xl font-semibold outline-none">
+        {texts.t("companies.title")}
+      </h1>
       <p className="text-muted-foreground">
         {user.name}, {user.email}
       </p>
       <LogoutButton />
+      <Picker session={session} heading={heading} />
     </OutsidePage>
+  );
+}
+
+function Picker({ session, heading }: { readonly session: Session; readonly heading: RefObject<HTMLHeadingElement | null> }) {
+  const { t } = texts;
+  const go = useGo();
+  const cache = useQueryClient();
+  const { chose, loggedOut } = useSession();
+  const { typed, setTyped, query } = useSearch();
+  const searching = query !== "";
+  const recent = useRecentCompanies(!searching);
+  const pages = useCompanyPages(query, PAGE_ROWS);
+  const [left, setLeft] = useState<readonly string[]>([]);
+  const [leftName, setLeftName] = useState<string | undefined>(undefined);
+  // The move to Startsida and the new session are one update: the router
+  // moves in a transition, so the session alone would first render this
+  // page again in the new company.
+  const onChosen = useCallback(
+    (chosen: Session) => {
+      startTransition(() => {
+        go("/");
+        chose(chosen);
+      });
+    },
+    [go, chose],
+  );
+  const { choice, choose } = useChoose(onChosen);
+  const onLeft = useCallback(
+    (company: CompanySummary) => {
+      if (company.id === session.company?.id) {
+        loggedOut();
+        return;
+      }
+      setLeft((ids) => [...ids, company.id]);
+      setLeftName(company.name);
+      void cache.invalidateQueries({ queryKey: ["companies"] });
+    },
+    [session.company?.id, loggedOut, cache],
+  );
+  const { departure, leave } = useLeave(onLeft);
+  // The row the person used last: a company can stand in both lists, and the failure of that action shows under that row alone.
+  const [acted, setActed] = useState<Acted | undefined>(undefined);
+  const searchId = useId();
+
+  const kept = (choices: readonly CompanyChoice[]) => choices.filter(({ company }) => !left.includes(company.id));
+  const recentRows: readonly Row[] = searching ? [] : kept(recent.data ?? []).map((one) => ({ key: `recent:${one.company.id}`, choice: one }));
+  const allChoices = kept(pages.data?.pages.flatMap((one) => one.items) ?? []);
+  const allRows: readonly Row[] = allChoices.map((one) => ({ key: `all:${one.company.id}`, choice: one }));
+  const rows = [...recentRows, ...allRows];
+  const loaded = pages.data?.pages.flatMap((one) => one.items).length ?? 0;
+  const first = pages.data?.pages[0];
+  // The total less the rows that the person has left meanwhile, until the lists are read again.
+  const total = first === undefined ? undefined : first.total - (loaded - allChoices.length);
+
+  const [active, setActive] = useState(0);
+  const rowButtons = useRef<(HTMLButtonElement | null)[]>([]);
+  const searchRef = useRef<HTMLInputElement>(null);
+  /** Moves to a row: each caller gives the index of a row that is there. */
+  const focusRow = (index: number) => {
+    setActive(index);
+    rowButtons.current[index]?.focus();
+  };
+  const current = Math.min(active, Math.max(rows.length - 1, 0));
+  // The index of the row whose leave the person chose last, until that leave has taken the row away.
+  const leftFrom = useRef<number | undefined>(undefined);
+  const lastRow = rows.length - 1;
+  useEffect(() => {
+    const index = leftFrom.current;
+    leftFrom.current = undefined;
+    // Focus that the person put elsewhere meanwhile stays there.
+    if (index !== undefined && document.activeElement === document.body) {
+      (rowButtons.current[Math.min(index, lastRow)] ?? searchRef.current ?? heading.current)?.focus();
+    }
+  }, [left]);
+
+  const more = useRef<HTMLDivElement>(null);
+  const { hasNextPage, isFetchingNextPage, fetchNextPage } = pages;
+  useEffect(() => {
+    const end = more.current;
+    if (end === null || !hasNextPage) {
+      return undefined;
+    }
+    const watch = new IntersectionObserver((seen) => {
+      if (seen.some((entry) => entry.isIntersecting) && !isFetchingNextPage) {
+        void fetchNextPage();
+      }
+    });
+    watch.observe(end);
+    return () => {
+      watch.disconnect();
+    };
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
+
+  const listFailure = listFailureOf(recent, pages, searching);
+  const queryProblem = queryProblemOf(listFailure);
+  const empty = listFailure === undefined && !searching && total === 0;
+
+  const onSearchKey = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "ArrowDown" && rows.length > 0) {
+      event.preventDefault();
+      focusRow(0);
+    }
+  };
+  const onRowKey = (index: number) => (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      focusRow(Math.min(index + 1, rows.length - 1));
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      if (index === 0) {
+        searchRef.current?.focus();
+      } else {
+        focusRow(index - 1);
+      }
+    }
+  };
+  const list = (shown: readonly Row[], offset: number) => (
+    <ul className="flex flex-col gap-1">
+      {shown.map((row, place) => {
+        const index = offset + place;
+        const { company } = row.choice;
+        const used = acted?.row === row.key ? acted.action : undefined;
+        const chosen = choice?.companyId === company.id ? choice : undefined;
+        const departed = departure?.companyId === company.id ? departure : undefined;
+        const failure = used === "choose" ? chosen?.failure : used === "leave" ? departed?.failure : undefined;
+        const retry = () => {
+          if (used === "choose") {
+            choose(company.id);
+          } else {
+            leave(company);
+          }
+        };
+        return (
+          <li key={row.key} className="flex flex-col gap-2">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                ref={(element) => {
+                  rowButtons.current[index] = element;
+                }}
+                tabIndex={index === current ? 0 : -1}
+                onFocus={() => {
+                  setActive(index);
+                }}
+                onKeyDown={onRowKey(index)}
+                onClick={() => {
+                  setActed({ row: row.key, action: "choose" });
+                  choose(company.id);
+                }}
+                aria-busy={used === "choose" && chosen !== undefined && chosen.failure === undefined ? true : undefined}
+                className="flex min-w-0 flex-1 items-center gap-3 rounded-md p-2 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <CompanyName choice={row.choice} />
+              </button>
+              <RowMenu
+                company={company}
+                tabIndex={index === current ? 0 : -1}
+                onLeave={() => {
+                  setActed({ row: row.key, action: "leave" });
+                  leftFrom.current = index;
+                  leave(company);
+                }}
+              />
+            </div>
+            {failure !== undefined && (
+              <RowFailure
+                failure={failure}
+                failedText={used === "choose" ? t("companies.choose-failed") : t("companies.leave-failed")}
+                refusalText={refusalTextOf}
+                onRetry={retry}
+              />
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+
+  const shownCount = allRows.length;
+  const lists =
+    listFailure === undefined ? (
+      <>
+        {recentRows.length > 0 && <Section title={t("companies.recent")}>{list(recentRows, 0)}</Section>}
+        {pages.data !== undefined && (
+          <Section
+            title={t("companies.all")}
+            heading={
+              <p role="status" className="text-sm text-muted-foreground">
+                {total !== undefined && total > shownCount && <span>{t("companies.count", { shown: shownCount, total })}</span>}
+                {isFetchingNextPage && <span> {t("companies.loading-more")}</span>}
+              </p>
+            }
+          >
+            {searching && total === 0 ? <p>{t("companies.no-match", { text: query })}</p> : list(allRows, recentRows.length)}
+            <div ref={more} />
+          </Section>
+        )}
+      </>
+    ) : (
+      <ListFailure
+        failure={listFailure}
+        onRetry={() => {
+          void recent.refetch();
+          void pages.refetch();
+        }}
+      />
+    );
+  // The confirmation of a leave is one status in every state, the empty
+  // state after the last company too: a screen reader reads a status whose
+  // text changes, and may not read one that comes with its text in it.
+  return (
+    <div className="flex flex-col gap-4">
+      {!empty && (
+        <div className="flex flex-col gap-1">
+          <Input
+            ref={searchRef}
+            type="search"
+            autoFocus
+            value={typed}
+            maxLength={SEARCH_MAX_LENGTH}
+            onChange={(event) => {
+              setTyped(event.target.value);
+            }}
+            onKeyDown={onSearchKey}
+            aria-label={t("companies.search")}
+            aria-invalid={queryProblem !== undefined}
+            aria-describedby={queryProblem === undefined ? undefined : `${searchId}-error`}
+            placeholder={t("companies.search")}
+            className="h-10"
+          />
+          <FieldError id={`${searchId}-error`}>{queryProblem}</FieldError>
+        </div>
+      )}
+      <p role="status" className="text-sm text-muted-foreground">
+        {leftName !== undefined && t("companies.left", { company: leftName })}
+      </p>
+      {empty ? <p>{t("companies.none")}</p> : lists}
+    </div>
+  );
+}
+
+/** A list with its heading, a region named by it. The heading row may carry more, such as the count line. */
+function Section({ title, heading, children }: { readonly title: string; readonly heading?: ReactNode; readonly children: ReactNode }) {
+  const id = useId();
+  return (
+    <section aria-labelledby={id} className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h2 id={id} className="text-sm font-medium text-muted-foreground">
+          {title}
+        </h2>
+        {heading}
+      </div>
+      {children}
+    </section>
   );
 }

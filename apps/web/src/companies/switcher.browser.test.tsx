@@ -1,0 +1,385 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The company switcher at the top of the sidebar (issue #13; plan 2.5;
+// docs/design/app-shell.md, Company switcher): the current company's
+// initials, name and organisation number. It opens a popover, 300 px wide
+// and never wider than the screen less 32 px (D54), with focus in its
+// search. Without a search it shows "Senaste" and up to 12 rows of "Alla
+// företag", with the count line when there are more; with one, the matches,
+// up to 12. The current company has a check, and the count line shows only
+// while there are more rows than it shows. Up and Down move, and the active
+// row stays in view; Enter switches, Esc closes and gives focus back to the
+// switcher, and "Alla företag" at its foot opens the picker's page. The
+// search takes at most the 200 characters that listCompanies takes, and a
+// refusal whose pointer is the query shows on it. A failure of Senaste
+// hides no search's matches. While a failure stands in place of the lists,
+// the keys reach no row and no count line shows. The switch itself, its cache, its route and
+// the focus after it, is switch.browser.test.tsx's.
+
+import type { Company, Session } from "@nortfox/client";
+import { sv, translator } from "@nortfox/i18n";
+import { initialsOf } from "@nortfox/ui";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { MemoryRouter, useLocation } from "react-router";
+import { COMPANY, COMPANY_B, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, choiceOf, companiesPage, fakeClient, madeUpCompanies, refusal } from "../../test/fake-client.ts";
+import { renderSession } from "../../test/session-probe.tsx";
+import { useSession } from "../app/session.tsx";
+import { SEARCH_MAX_LENGTH } from "./lists.ts";
+import { CompanySwitcher } from "./switcher.tsx";
+
+const { t } = translator("sv", sv);
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+type ListInput = { readonly query?: string; readonly limit?: number; readonly cursor?: string } | undefined;
+
+let here = "";
+
+/** The switcher of the session's company, and where the app is. */
+function Shown({ onChosen }: { readonly onChosen: (session: Session) => void }) {
+  const { state } = useSession();
+  const location = useLocation();
+  here = location.pathname;
+  return state.status === "signed-in" && state.session.company !== undefined ? <CompanySwitcher company={state.session.company} onChosen={onChosen} /> : null;
+}
+
+/** The switcher of a person with the given companies, in a session that works in COMPANY. */
+async function renderSwitcher(companies: readonly Company[], recent: readonly Company[] = [], onChosen: (session: Session) => void = () => undefined) {
+  const listCompanies = vi.fn((input: ListInput) => {
+    const query = input?.query;
+    const found = query === undefined ? companies : companies.filter((company) => company.name.includes(query));
+    return Promise.resolve(companiesPage(found.slice(0, input?.limit ?? 100), found.length));
+  });
+  const selectCompany = vi.fn<(input: { readonly companyId: string }, options: { readonly idempotencyKey: string }) => Promise<Session>>((input) =>
+    Promise.resolve<Session>({ ...SESSION, company: companies.find((company) => company.id === input.companyId) ?? COMPANY }),
+  );
+  const client = fakeClient({
+    getSession: () => Promise.resolve(SESSION_IN_COMPANY),
+    listCompanies,
+    listRecentCompanies: () => Promise.resolve({ companies: recent.map((company) => choiceOf(company)) }),
+    selectCompany,
+  });
+  here = "/";
+  await renderSession(
+    client,
+    <MemoryRouter initialEntries={["/"]}>
+      <Shown onChosen={onChosen} />
+    </MemoryRouter>,
+  );
+  return { listCompanies, selectCompany };
+}
+
+const switcher = () => page.getByRole("button", { name: new RegExp(`^${COMPANY.name}`) });
+const search = () => page.getByRole("combobox", { name: t("companies.search") });
+const option = (name: string) => page.getByRole("option", { name: new RegExp(`^${name}`) });
+
+async function open() {
+  await switcher().click();
+  await expect.element(search()).toHaveFocus();
+}
+
+afterEach(async () => {
+  await page.viewport(1280, 800);
+});
+
+describe("the company switcher", () => {
+  it("shows the current company's initials, name and organisation number, and opens with focus in its search", async () => {
+    await renderSwitcher([COMPANY, COMPANY_B]);
+    await expect.element(switcher()).toHaveTextContent(`${initialsOf(COMPANY.name)}${COMPANY.name}${COMPANY.organizationNumber}`);
+    await open();
+    await expect.element(page.getByRole("dialog", { name: t("companies.switch") })).toBeVisible();
+  });
+
+  it("lists Senaste and 12 rows of Alla företag, with the count line, and a check on the current company", async () => {
+    const companies = [COMPANY, ...madeUpCompanies(13)];
+    const { listCompanies } = await renderSwitcher(companies, [COMPANY_B]);
+    await open();
+    await expect.element(page.getByRole("group", { name: t("companies.recent") }).getByRole("option")).toHaveAccessibleName(new RegExp(`^${COMPANY_B.name}`));
+    const all = page.getByRole("group", { name: t("companies.all") }).getByRole("option");
+    await expect.poll(() => all.elements().length).toBe(12);
+    expect(listCompanies).toHaveBeenCalledWith({ limit: 12 }, expect.anything());
+    await expect.element(page.getByText(t("companies.count-search-more", { shown: 12, total: 14 }))).toBeVisible();
+    await expect.element(option(COMPANY.name)).toHaveAttribute("aria-checked", "true");
+    await expect.element(option(COMPANY_B.name)).toHaveAttribute("aria-checked", "false");
+    // The check that a sighted person sees, on the current company's row alone.
+    expect(option(COMPANY.name).element().querySelectorAll("svg.lucide-check")).toHaveLength(1);
+    const checked = page.getByRole("option").elements().filter((row) => row.querySelector("svg.lucide-check") !== null);
+    expect(checked).toEqual([option(COMPANY.name).element()]);
+  });
+
+  it("shows the matches of a search in place of the lists, up to 12, with the count line", async () => {
+    const companies = [COMPANY, ...madeUpCompanies(40)];
+    const { listCompanies } = await renderSwitcher(companies, [COMPANY_B]);
+    await open();
+    await search().fill("Nummer");
+    await expect.poll(() => listCompanies.mock.calls.at(-1)?.[0]).toEqual({ query: "Nummer", limit: 12 });
+    await expect.element(page.getByText(t("companies.count", { shown: 12, total: 40 }))).toBeVisible();
+    expect(page.getByRole("group", { name: t("companies.recent") }).elements()).toEqual([]);
+    expect(page.getByRole("option").elements()).toHaveLength(12);
+  });
+
+  it("shows no count line while every row shows, with a search and without", async () => {
+    const companies = [COMPANY, ...madeUpCompanies(5)];
+    await renderSwitcher(companies);
+    await open();
+    await expect.poll(() => page.getByRole("option").elements().length).toBe(6);
+    const counts = () => [6, 5, 0].flatMap((total) => [t("companies.count-search-more", { shown: total, total }), t("companies.count", { shown: total, total })]);
+    expect(counts().filter((text) => document.body.textContent.includes(text))).toEqual([]);
+    await search().fill("Nummer");
+    await expect.poll(() => page.getByRole("option").elements().length).toBe(5);
+    expect(counts().filter((text) => document.body.textContent.includes(text))).toEqual([]);
+    await search().fill("Zeta");
+    await expect.element(page.getByText(t("companies.no-match", { text: "Zeta" }))).toBeVisible();
+    expect(counts().filter((text) => document.body.textContent.includes(text))).toEqual([]);
+  });
+
+  it("says that no company matches a search with no hits", async () => {
+    await renderSwitcher([COMPANY, COMPANY_B]);
+    await open();
+    await search().fill("Zeta");
+    await expect.element(page.getByText(t("companies.no-match", { text: "Zeta" }))).toBeVisible();
+  });
+
+  it("moves with Up and Down, and switches with Enter: selectCompany with a key, once", async () => {
+    const onChosen = vi.fn();
+    const { selectCompany } = await renderSwitcher([COMPANY, COMPANY_B], [], onChosen);
+    await open();
+    await expect.element(option(COMPANY_B.name)).toBeVisible();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(search()).toHaveAttribute("aria-activedescendant", option(COMPANY.name).element().id);
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+    await expect.element(search()).toHaveAttribute("aria-activedescendant", option(COMPANY_B.name).element().id);
+    await userEvent.keyboard("{ArrowUp}");
+    await expect.element(search()).toHaveAttribute("aria-activedescendant", option(COMPANY.name).element().id);
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    await expect.poll(() => onChosen.mock.calls.length).toBe(1);
+    expect(onChosen.mock.calls[0]?.[0]).toEqual({ ...SESSION, company: COMPANY_B });
+    expect(selectCompany).toHaveBeenCalledTimes(1);
+    expect(selectCompany.mock.calls[0]?.[0]).toEqual({ companyId: COMPANY_B.id });
+    expect(selectCompany.mock.calls[0]?.[1]).toMatchObject({ idempotencyKey: expect.stringMatching(UUID) as string });
+    await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
+  });
+
+  it.each([
+    [320, 568],
+    [1280, 800],
+  ])("keeps the active row in view as Down and Up move at %i px", async (width, height) => {
+    await page.viewport(width, height);
+    await renderSwitcher([COMPANY, ...madeUpCompanies(13)], [...madeUpCompanies(2, 50), COMPANY_B]);
+    await open();
+    await expect.poll(() => page.getByRole("option").elements().length).toBe(15);
+    const list = page.getByRole("listbox").element();
+    const inView = () => {
+      const active = document.getElementById(search().element().getAttribute("aria-activedescendant") ?? "");
+      const box = active?.getBoundingClientRect();
+      const shown = list.getBoundingClientRect();
+      return box !== undefined && box.top >= shown.top - 1 && box.bottom <= shown.bottom + 1;
+    };
+    for (let press = 0; press < 15; press += 1) {
+      await userEvent.keyboard("{ArrowDown}");
+      await expect.poll(inView).toBe(true);
+    }
+    expect(search().element().getAttribute("aria-activedescendant")).toBe(page.getByRole("option").nth(14).element().id);
+    for (let press = 0; press < 14; press += 1) {
+      await userEvent.keyboard("{ArrowUp}");
+      await expect.poll(inView).toBe(true);
+    }
+  });
+
+  it("switches nothing with Enter before a row is chosen", async () => {
+    const { selectCompany } = await renderSwitcher([COMPANY, COMPANY_B]);
+    await open();
+    await expect.element(option(COMPANY_B.name)).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(selectCompany).not.toHaveBeenCalled();
+    await expect.element(page.getByRole("dialog")).toBeVisible();
+  });
+
+  it("switches with a click on a row", async () => {
+    const onChosen = vi.fn();
+    await renderSwitcher([COMPANY, COMPANY_B], [], onChosen);
+    await open();
+    await option(COMPANY_B.name).click();
+    await expect.poll(() => onChosen.mock.calls.length).toBe(1);
+  });
+
+  it("closes with Esc, and focus goes back to the switcher", async () => {
+    await renderSwitcher([COMPANY, COMPANY_B]);
+    await open();
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
+    await expect.element(switcher()).toHaveFocus();
+  });
+
+  it("opens the picker's page from Alla företag at its foot", async () => {
+    await renderSwitcher([COMPANY, COMPANY_B]);
+    await open();
+    await page.getByRole("dialog").getByRole("link", { name: t("companies.all") }).click();
+    await expect.poll(() => here).toBe("/companies");
+  });
+
+  it("is 300 px wide, and no wider than the screen less 32 px at 320 px (D54)", async () => {
+    await renderSwitcher([COMPANY, COMPANY_B]);
+    await open();
+    expect(page.getByRole("dialog").element().getBoundingClientRect().width).toBe(300);
+    await userEvent.keyboard("{Escape}");
+    await page.viewport(320, 640);
+    await open();
+    const box = page.getByRole("dialog").element().getBoundingClientRect();
+    expect(box.width).toBeLessThanOrEqual(320 - 32);
+    expect(box.left).toBeGreaterThanOrEqual(0);
+    expect(box.right).toBeLessThanOrEqual(320);
+  });
+
+  it("shows the server-failed look when the lists cannot be read, and Försök igen reads them again", async () => {
+    let fail = true;
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION_IN_COMPANY),
+      listCompanies: () => (fail ? Promise.reject(refusal(500, "internal-error", t("problem.internal-error"))) : Promise.resolve(companiesPage([COMPANY, COMPANY_B]))),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+    });
+    await renderSession(
+      client,
+      <MemoryRouter initialEntries={["/"]}>
+        <Shown onChosen={() => undefined} />
+      </MemoryRouter>,
+    );
+    await open();
+    await expect.element(page.getByRole("dialog").getByText(t("companies.list-failed"))).toBeVisible();
+    fail = false;
+    await page.getByRole("dialog").getByRole("button", { name: t("outside.retry") }).click();
+    await expect.element(option(COMPANY_B.name)).toBeVisible();
+  });
+
+  it("shows a search's matches when Senaste failed, since Senaste hides while a search runs", async () => {
+    const detail = "Made-up detail of service-unavailable.";
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION_IN_COMPANY),
+      listCompanies: (input) => Promise.resolve(companiesPage([COMPANY, COMPANY_B].filter((company) => company.name.includes(input?.query ?? "")))),
+      listRecentCompanies: () => Promise.reject(refusal(503, "service-unavailable", detail)),
+    });
+    await renderSession(
+      client,
+      <MemoryRouter initialEntries={["/"]}>
+        <Shown onChosen={() => undefined} />
+      </MemoryRouter>,
+    );
+    await open();
+    await expect.element(page.getByRole("dialog").getByRole("alert")).toHaveTextContent(detail);
+    await search().fill("My");
+    await expect.element(option(COMPANY_B.name)).toBeVisible();
+    expect(page.getByRole("dialog").getByRole("alert").elements()).toEqual([]);
+    expect(page.getByRole("option").elements()).toHaveLength(1);
+  });
+
+  it("moves to no row and switches to none while a failure of the lists stands in their place", async () => {
+    const detail = "Made-up detail of service-unavailable.";
+    const onChosen = vi.fn();
+    const selectCompany = vi.fn(() => Promise.resolve<Session>(SESSION_IN_B));
+    // Senaste holds a company, but the list of all companies failed, so no row shows.
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION_IN_COMPANY),
+      listCompanies: () => Promise.reject(refusal(503, "service-unavailable", detail)),
+      listRecentCompanies: () => Promise.resolve({ companies: [choiceOf(COMPANY_B)] }),
+      selectCompany,
+    });
+    await renderSession(
+      client,
+      <MemoryRouter initialEntries={["/"]}>
+        <Shown onChosen={onChosen} />
+      </MemoryRouter>,
+    );
+    await open();
+    await expect.element(page.getByRole("dialog").getByRole("alert")).toHaveTextContent(detail);
+    expect(page.getByRole("option").elements()).toEqual([]);
+    await userEvent.keyboard("{ArrowDown}");
+    expect(search().element().getAttribute("aria-activedescendant")).toBeNull();
+    await userEvent.keyboard("{Enter}");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(selectCompany).not.toHaveBeenCalled();
+    expect(onChosen).not.toHaveBeenCalled();
+    // No list shows, so the search names none.
+    expect(search().element().getAttribute("aria-expanded")).toBe("false");
+    expect(search().element().getAttribute("aria-controls")).toBeNull();
+  });
+
+  it("shows no count line while a failure of the lists stands in their place", async () => {
+    const detail = "Made-up detail of service-unavailable.";
+    // Alla företag holds more companies than the popover shows, but Senaste failed, so no row shows.
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION_IN_COMPANY),
+      listCompanies: (input) => Promise.resolve(companiesPage([COMPANY, ...madeUpCompanies(14)].slice(0, input?.limit ?? 100), 15)),
+      listRecentCompanies: () => Promise.reject(refusal(503, "service-unavailable", detail)),
+    });
+    await renderSession(
+      client,
+      <MemoryRouter initialEntries={["/"]}>
+        <Shown onChosen={() => undefined} />
+      </MemoryRouter>,
+    );
+    await open();
+    await expect.element(page.getByRole("dialog").getByRole("alert")).toHaveTextContent(detail);
+    expect(page.getByRole("option").elements()).toEqual([]);
+    expect(document.body.textContent).not.toContain(t("companies.count-search-more", { shown: 12, total: 15 }));
+  });
+
+  it("takes at most 200 characters in its search, and shows a refusal of the query on the search field", async () => {
+    const detail = "Made-up detail of the query's limit.";
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION_IN_COMPANY),
+      listCompanies: (input) =>
+        input?.query === undefined
+          ? Promise.resolve(companiesPage([COMPANY, COMPANY_B]))
+          : Promise.reject(refusal(400, "invalid-request", "Made-up detail of invalid-request.", { errors: [{ code: "too-long", detail, pointer: "/query" }] })),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+    });
+    await renderSession(
+      client,
+      <MemoryRouter initialEntries={["/"]}>
+        <Shown onChosen={() => undefined} />
+      </MemoryRouter>,
+    );
+    await open();
+    expect((search().element() as HTMLInputElement).maxLength).toBe(SEARCH_MAX_LENGTH);
+    await expect.element(search()).toHaveAttribute("aria-invalid", "false");
+    await search().fill("Lambda");
+    await expect.element(search()).toHaveAttribute("aria-invalid", "true");
+    const described = document.getElementById(search().element().getAttribute("aria-describedby") ?? "");
+    expect(described?.textContent).toBe(detail);
+    expect(page.getByRole("dialog").getByText(t("companies.list-failed")).elements()).toEqual([]);
+    expect(page.getByRole("dialog").getByRole("button", { name: t("outside.retry") }).elements()).toEqual([]);
+  });
+
+  it("shows a refused switch in the popover, and Försök igen sends the same key", async () => {
+    const keys: string[] = [];
+    const onChosen = vi.fn();
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION_IN_COMPANY),
+      listCompanies: () => Promise.resolve(companiesPage([COMPANY, COMPANY_B])),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+      selectCompany: (_input, { idempotencyKey }) => {
+        keys.push(idempotencyKey);
+        if (keys.length === 1) {
+          return Promise.reject(refusal(422, "company-not-available", t("problem.company-not-available", { field: "companyId" }), { pointer: "/companyId" }));
+        }
+        return keys.length === 2 ? Promise.reject(refusal(500, "internal-error", t("problem.internal-error"))) : Promise.resolve({ ...SESSION, company: COMPANY_B });
+      },
+    });
+    await renderSession(
+      client,
+      <MemoryRouter initialEntries={["/"]}>
+        <Shown onChosen={onChosen} />
+      </MemoryRouter>,
+    );
+    await open();
+    await option(COMPANY_B.name).click();
+    await expect.element(page.getByRole("dialog").getByText(t("companies.not-available"))).toBeVisible();
+    await option(COMPANY_B.name).click();
+    await expect.element(page.getByRole("dialog").getByText(t("companies.choose-failed"))).toBeVisible();
+    await page.getByRole("dialog").getByRole("button", { name: t("outside.retry") }).click();
+    await expect.poll(() => onChosen.mock.calls.length).toBe(1);
+    expect(new Set(keys).size).toBe(1);
+  });
+});

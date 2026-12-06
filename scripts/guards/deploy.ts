@@ -508,9 +508,10 @@ export function composeProblems(text: string): string[] {
 /** What may stand at each place in a test's compose file. */
 const TEST_COMPOSE_KEYS: ReadonlyMap<string, readonly string[] | "any"> = new Map<string, readonly string[] | "any">([
   ["", ["name", "services", "secrets", "volumes"]],
-  ["services", ["postgres", "caddy"]],
+  ["services", ["postgres", "caddy", "mailpit"]],
   ["services.postgres", ["volumes"]],
   ["services.caddy", ["volumes"]],
+  ["services.mailpit", ["image", "ports"]],
   ["secrets", "any"],
   ["secrets.*", ["file"]],
   ["volumes", "any"],
@@ -520,8 +521,10 @@ const TEST_COMPOSE_KEYS: ReadonlyMap<string, readonly string[] | "any"> = new Ma
  * What is wrong with a test's compose file, which the test runs on top of
  * deploy/compose.yaml: its own project name, the file of each of the
  * install's secrets, made up by `script`, and a local volume as the off-site
- * repository, and nothing else. So the test runs the install's own settings
- * and never reads an install's own secrets.
+ * repository; and in the compose test's file alone, Caddy's logo folder and
+ * the mail sink, Mailpit, with its one pinned image and its web port on
+ * 127.0.0.1. Nothing else. So the test runs the install's own settings and
+ * never reads an install's own secrets.
  */
 function testComposeProblems(path: string, name: string, script: string, text: string, compose: string): string[] {
   const lines = yamlLines(text);
@@ -540,7 +543,7 @@ function testComposeProblems(path: string, name: string, script: string, text: s
       } else {
         problems.push(
           `${path}:${String(entry.line)} sets ${at}. On top of deploy/compose.yaml the test sets only its project name, ` +
-            "its secrets' files, the off-site volume and, in the compose test, its logo folder, so it runs the install's own settings.",
+            "its secrets' files, the off-site volume and, in the compose test, its logo folder and its mail sink, so it runs the install's own settings.",
         );
       }
     }
@@ -554,6 +557,18 @@ function testComposeProblems(path: string, name: string, script: string, text: s
     problems.push(
       `${path}: services.caddy.volumes may be set only by the compose test, to ${TEST_LOGOS} at /srv/brand-logos, read-only, alone: ` +
         "the made-up logo that run.sh writes, as an install's compose.override.yaml mounts its logo folder.",
+    );
+  }
+  const sink = entryAt(lines, ["services", "mailpit"]);
+  if (
+    sink !== undefined &&
+    (path !== COMPOSE_TEST_COMPOSE ||
+      entryIn(sink.block, "image")?.value !== MAIL_SINK_IMAGE ||
+      !sameLines(trimmed(entryIn(sink.block, "ports")), [`- 127.0.0.1:${TEST_MAIL_PORT}:8025`]))
+  ) {
+    problems.push(
+      `${path}: services.mailpit may be set only by the compose test, as the image ${MAIL_SINK_IMAGE} alone, with its web port 8025 on ` +
+        `127.0.0.1:${TEST_MAIL_PORT} alone: the mail sink that the browser suite reads (plan D40).`,
     );
   }
   const files = keysIn(entryAt(lines, ["secrets"])?.block ?? []);
@@ -570,6 +585,17 @@ function testComposeProblems(path: string, name: string, script: string, text: s
 
 /** The compose test's logo folder, which run.sh makes with a made-up logo (deploy/compose-test/run.sh). */
 const TEST_LOGOS = "${NORTFOX_TEST_LOGOS:?run.sh sets NORTFOX_TEST_LOGOS}";
+
+/**
+ * The compose test's mail sink (plan D40): Mailpit, pinned by its digest,
+ * which takes the server's mail on its SMTP port 1025 inside the stack, and
+ * gives the browser suite its web API on 127.0.0.1 only, at the port that
+ * run.sh picks. An install runs none.
+ */
+export const MAIL_SINK_IMAGE = "axllent/mailpit:v1.34.1@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d";
+
+/** The port of this machine where run.sh puts the mail sink's web API. */
+const TEST_MAIL_PORT = "${NORTFOX_TEST_MAIL_PORT:?run.sh sets NORTFOX_TEST_MAIL_PORT}";
 
 /** What is wrong with deploy/backup-test/compose.yaml, given deploy/compose.yaml; empty when nothing is. */
 export function backupTestProblems(text: string, compose: string): string[] {

@@ -1,0 +1,267 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The app's frame (issue #13; plan 2.6, 2.7 and 2.15; docs/design/
+// app-shell.md), in a code-split file of its own. The sidebar holds the
+// company switcher on top and the menu; the top bar the toggle, the page's
+// title and the place for slice 3r; the content area scrolls on its own.
+// Under 768 px the sidebar is a sheet over the page, a modal dialog whose
+// focus starts on the company switcher, and choosing an item closes it
+// (D54). The permissions are getMe's, read once the company is chosen: an
+// entry the session lacks is hidden, and its address shows the you-may-not
+// look (D44). The current entry is the one whose address matches, as the
+// routes match it: with a trailing slash or in another letter case too. A
+// switch takes the session that selectCompany answers; the route stays, but
+// one that names a record of the old company lands on Startsida (D54), in
+// one move with the new session, so that route never renders in the new
+// company. A change of company that another tab's news or a read on the
+// tab's return brings lands there too, before that route renders (the
+// router's `moved`). The router keys the frame by the person and the
+// company, so a switch leaves nothing of the old company in it. After the
+// tab's own switch, focus goes to the new frame's company switcher, or to
+// the toggle when the switcher is in the closed sheet; a switch heard from
+// another tab moves no focus. When the sidebar is collapsed to its icons,
+// each entry's label shows as a tooltip (app-shell.md). A failed logout
+// shows under the top bar.
+
+import type { Company, Session } from "@nortfox/client";
+import type { TextKey } from "@nortfox/i18n";
+import {
+  NARROW_SCREEN,
+  Sidebar,
+  SidebarContent,
+  SidebarGroup,
+  SidebarGroupLabel,
+  SidebarHeader,
+  SidebarInset,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarProvider,
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+  useSidebar,
+} from "@nortfox/ui";
+import { useQuery } from "@tanstack/react-query";
+import { Dot, House } from "lucide-react";
+import { startTransition, useCallback, useEffect, useId, useRef, type ReactNode } from "react";
+import { Link, matchPath, Route, Routes, useLocation } from "react-router";
+import { call, errorIdOf, failureOf } from "../api/call.ts";
+import { useClient } from "../api/client.ts";
+import { ServerFailed } from "../app/failure.tsx";
+import { appPath, GoTo, useGo } from "../app/go.tsx";
+import { LogoutFailure, useLogout } from "../app/logout.tsx";
+import { NotAllowed } from "../app/not-allowed.tsx";
+import { keyOf, useSession } from "../app/session.tsx";
+import { CompanySwitcher } from "../companies/switcher.tsx";
+import { StartPage } from "../start/start-page.tsx";
+import { texts } from "../texts.ts";
+import { MENU, allows, entriesOf, isGroup, permissionOf, shownItems, type MenuEntry, type MenuItem } from "./menu.ts";
+import { TopBar } from "./top-bar.tsx";
+
+/** The pages of the frame, by their menu entry's id. */
+const PAGES: Readonly<Record<string, ReactNode>> = { start: <StartPage /> };
+
+/** What a test may give the frame in place of slice 2d's own: its menu, its pages, and what the top bar's place holds. */
+export interface FrameProps {
+  readonly menu?: readonly MenuItem[] | undefined;
+  readonly pages?: Readonly<Record<string, ReactNode>> | undefined;
+  readonly place?: ReactNode;
+}
+
+/** A session that works in a company. */
+export type SessionInCompany = Session & { readonly company: Company };
+
+/** A text of the catalogue by a key that the menu holds or that is made at run time, such as a permission's label (D37). */
+function textOf(key: TextKey): string {
+  return texts.text({ key });
+}
+
+/**
+ * The person and the company of the frame that the tab's own switch made,
+ * until that frame mounts: it puts focus on its company switcher then, or on
+ * the toggle when the switcher is in the closed sheet.
+ */
+let switchedTo: string | undefined;
+
+export interface FrameOwnProps {
+  /** The session, in its company. */
+  readonly session: SessionInCompany;
+  /** Whether the app stands where the person or the company changed (router.tsx): a route that names a record lands on Startsida from there. */
+  readonly moved: boolean;
+}
+
+export default function Frame({ session, moved, menu = MENU, pages = PAGES, place }: FrameProps & FrameOwnProps) {
+  const { t } = texts;
+  const client = useClient();
+  const go = useGo();
+  const { chose } = useSession();
+  const { pathname } = useLocation();
+  const logout = useLogout();
+  const me = useQuery({ queryKey: ["me"], queryFn: ({ signal }) => call((options) => client.getMe(options), { signal }) });
+  const permissions = me.data?.permissions ?? [];
+  const entries = entriesOf(menu);
+  const current = entries.find((entry) => matchPath({ path: entry.path, end: true }, pathname) !== null);
+  const key = keyOf(session);
+  const switcherButton = useRef<HTMLButtonElement>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
+  // The switch's button went with the old frame: focus would fall to the page.
+  useEffect(() => {
+    const mine = switchedTo === key;
+    switchedTo = undefined;
+    if (mine) {
+      (switcherButton.current ?? toggle.current)?.focus();
+    }
+  }, [key]);
+  // The move and the new session are one update: the router moves in a
+  // transition, so the session alone would first render the old address in
+  // the new company.
+  const onChosen = useCallback(
+    (chosen: Session) => {
+      startTransition(() => {
+        if (current?.namesRecord === true) {
+          go("/");
+        }
+        switchedTo = keyOf(chosen);
+        chose(chosen);
+      });
+    },
+    [current, go, chose],
+  );
+  if (moved && current?.namesRecord === true) {
+    return <GoTo to="/" replace />;
+  }
+  return (
+    <SidebarProvider narrowQuery={NARROW_SCREEN} className="h-svh overflow-hidden">
+      <a
+        href="#content"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-background focus:px-3 focus:py-2"
+      >
+        {t("outside.skip")}
+      </a>
+      <Sidebar label={t("frame.menu")}>
+        <SidebarHeader className="p-2">
+          <CompanySwitcher company={session.company} onChosen={onChosen} buttonRef={switcherButton} />
+        </SidebarHeader>
+        <SidebarContent>
+          <TooltipProvider>
+            <MenuNav items={shownItems(menu, permissions)} current={current} />
+          </TooltipProvider>
+        </SidebarContent>
+      </Sidebar>
+      <SidebarInset className="h-svh min-w-0">
+        <TopBar title={current === undefined ? "" : textOf(current.label)} place={place} logout={logout} toggleRef={toggle} />
+        <main id="content" tabIndex={-1} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-6 outline-none max-md:p-4">
+          <LogoutFailure logout={logout} />
+          {me.isError && (
+            <ServerFailed
+              text={t("frame.me-failed")}
+              errorId={errorIdOf(failureOf(me.error))}
+              onRetry={() => {
+                void me.refetch();
+              }}
+            />
+          )}
+          <Routes>
+            {entries.map((entry) => (
+              <Route key={entry.id} path={entry.path} element={<EntryPage entry={entry} permissions={permissions} loaded={me.isSuccess} page={pages[entry.id]} />} />
+            ))}
+            <Route path="*" element={<GoTo to="/" replace />} />
+          </Routes>
+        </main>
+      </SidebarInset>
+    </SidebarProvider>
+  );
+}
+
+/** An entry's page, or the you-may-not look when the session lacks its permission. Nothing while the permissions load. */
+function EntryPage({ entry, permissions, loaded, page }: { readonly entry: MenuEntry; readonly permissions: readonly string[]; readonly loaded: boolean; readonly page: ReactNode }) {
+  const { t } = texts;
+  if (allows(entry, permissions)) {
+    return page;
+  }
+  if (!loaded) {
+    return null;
+  }
+  return (
+    <NotAllowed>
+      <p className="font-medium">{t("not-allowed.page", { page: textOf(entry.label) })}</p>
+      <p>{t("not-allowed.needs", { permission: textOf(`permission.${permissionOf(entry)}` as TextKey) })}</p>
+    </NotAllowed>
+  );
+}
+
+/** The menu: its entries and groups, the current entry marked. Choosing an entry closes the sheet on a narrow screen. */
+function MenuNav({ items, current }: { readonly items: readonly MenuItem[]; readonly current: MenuEntry | undefined }) {
+  const { t } = texts;
+  return (
+    <nav aria-label={t("frame.menu")} className="flex flex-col">
+      {items.map((item) =>
+        isGroup(item) ? (
+          <Group key={item.id} label={textOf(item.label)}>
+            {item.entries.map((entry) => (
+              <Entry key={entry.id} entry={entry} current={entry === current} />
+            ))}
+          </Group>
+        ) : (
+          <SidebarGroup key={item.id} className="p-2">
+            <SidebarMenu>
+              <Entry entry={item} current={item === current} />
+            </SidebarMenu>
+          </SidebarGroup>
+        ),
+      )}
+    </nav>
+  );
+}
+
+function Group({ label, children }: { readonly label: string; readonly children: ReactNode }) {
+  const id = useId();
+  return (
+    <SidebarGroup role="group" aria-labelledby={id} className="p-2">
+      <SidebarGroupLabel id={id} className="px-2 py-1 text-xs font-medium text-sidebar-secondary">
+        {label}
+      </SidebarGroupLabel>
+      <SidebarMenu>{children}</SidebarMenu>
+    </SidebarGroup>
+  );
+}
+
+/** An entry's icon, which stays when the sidebar is collapsed to its icons: Startsida's house (app-shell.md). */
+function EntryIcon({ id }: { readonly id: string }) {
+  return id === "start" ? <House aria-hidden /> : <Dot aria-hidden />;
+}
+
+/** An entry of the menu: its link, and its label as a tooltip while the sidebar is collapsed to its icons. */
+function Entry({ entry, current }: { readonly entry: MenuEntry; readonly current: boolean }) {
+  const { setOpenNarrow, state, narrow } = useSidebar();
+  const label = textOf(entry.label);
+  return (
+    <SidebarMenuItem>
+      <Tooltip disabled={state === "expanded" || narrow}>
+        <SidebarMenuButton
+          isActive={current}
+          className="data-active:bg-nav-active-bg data-active:text-nav-active-fg"
+          render={
+            <TooltipTrigger
+              render={
+                <Link
+                  to={appPath(entry.path)}
+                  aria-current={current ? "page" : undefined}
+                  onClick={() => {
+                    setOpenNarrow(false);
+                  }}
+                />
+              }
+            />
+          }
+        >
+          <EntryIcon id={entry.id} />
+          <span>{label}</span>
+        </SidebarMenuButton>
+        <TooltipContent side="right">{label}</TooltipContent>
+      </Tooltip>
+    </SidebarMenuItem>
+  );
+}

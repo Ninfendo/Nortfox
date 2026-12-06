@@ -20,6 +20,7 @@ import { page, userEvent } from "vitest/browser";
 import { NO_METHODS, SESSION, SIGNED_OUT, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { leaving } from "../api/navigate.ts";
+import { TAB_CHANNEL } from "../app/tabs.ts";
 import { messageOf } from "./login-form.tsx";
 
 const { t } = translator("sv", sv);
@@ -82,6 +83,28 @@ describe("the password", () => {
     await userEvent.keyboard("{Enter}");
     await expect.element(page.getByRole("heading", { name: t("companies.title") })).toBeVisible();
     expect(app.location()).toBe("/companies");
+  });
+
+  it("tells the browser's other tabs of the sign-in (D41)", async () => {
+    const heard: unknown[] = [];
+    const other = new BroadcastChannel(TAB_CHANNEL);
+    other.addEventListener("message", (event: MessageEvent<unknown>) => {
+      heard.push(event.data);
+    });
+    const { client, signIn } = loginClient({
+      loginWithPassword: () => {
+        signIn();
+        return Promise.resolve({ outcome: "signed-in" });
+      },
+      listCompanies: () => Promise.resolve({ items: [], total: 0 }),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+    });
+    await renderApp(client, "/login");
+    await fillPassword();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("heading", { name: t("companies.title") })).toBeVisible();
+    await expect.poll(() => heard).toEqual([{ news: "signed-in" }]);
+    other.close();
   });
 
   it("says what is missing in each empty field, on the field, and sends nothing", async () => {
@@ -293,6 +316,9 @@ describe("the refusals", () => {
       getLoginMethods: () => Promise.resolve(NO_METHODS),
       loginWithPassword,
       verifyTotp,
+      // The company picker's lists, which the page shows after the sign-in.
+      listCompanies: () => Promise.resolve({ items: [], total: 0 }),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
     });
     const app = await renderApp(client, "/login");
     await fillPassword();

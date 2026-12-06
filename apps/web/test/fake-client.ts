@@ -5,7 +5,7 @@
 // A refusal is the client's own ApiError with made-up problem details. The
 // people and companies are made up, with test values only.
 
-import { ApiError, type Company, type LoginMethods, type Operations, type Problem, type Session } from "@nortfox/client";
+import { ApiError, type Company, type CompanyChoice, type LoginMethods, type Me, type Operations, type Problem, type Session, type SysAdmin } from "@nortfox/client";
 
 /** A client whose methods are those given; a call of any other fails the test. */
 export function fakeClient(methods: Partial<Operations>): Operations {
@@ -37,6 +37,51 @@ export const SESSION: Session = {
 };
 
 export const SESSION_IN_COMPANY: Session = { ...SESSION, company: COMPANY };
+
+/** Another made-up person, in the same company: a change of person with no change of company. */
+export const ANOTHER_IN_COMPANY: Session = {
+  user: { id: "3f5b7d9a-2c4e-4a6b-8d0f-1e3a5c7b9d2f", number: 8, name: "Måns Ek Fjällsta", email: "mans@example.com", language: "sv" },
+  method: "password-email",
+  company: COMPANY,
+};
+
+/** A second company of the same person, for a switch. */
+export const COMPANY_B: Company = { id: "8d3f5a7c-2e4b-4c6d-9e8f-1a3b5c7d9e0f", name: "Testbolaget My AB", organizationNumber: "599999-0129", databaseNumber: 2 };
+
+export const SESSION_IN_B: Session = { ...SESSION, company: COMPANY_B };
+
+/** A company as a list of companies gives it, with the person's admin level there when the person has one. */
+export function choiceOf({ id, name, organizationNumber, databaseNumber }: Company, adminLevel?: SysAdmin): CompanyChoice {
+  const company = { id, name, organizationNumber, databaseNumber };
+  return adminLevel === undefined ? { company } : { company, adminLevel };
+}
+
+/** Made-up companies, each with a name of its own and one of the two test organisation numbers. */
+export function madeUpCompanies(count: number, from = 1): Company[] {
+  return Array.from({ length: count }, (_, index) => {
+    const number = from + index;
+    const hex = number.toString(16).padStart(12, "0");
+    return {
+      id: `0c0ffee0-0000-4000-8000-${hex}`,
+      name: `Testbolaget Nummer ${String(number)} AB`,
+      organizationNumber: number % 2 === 0 ? "599999-0129" : "556000-0167",
+      databaseNumber: 100 + number,
+    };
+  });
+}
+
+/** One page of listCompanies: the given companies, the total and the next page's cursor. */
+export function companiesPage(companies: readonly Company[], total = companies.length, nextCursor?: string) {
+  const items = companies.map((company) => choiceOf(company));
+  return nextCursor === undefined ? { items, total } : { items, total, nextCursor };
+}
+
+/** getMe in the session's company, with the given permissions. */
+export function meIn(session: Session, permissions: readonly string[]): Me {
+  return session.company === undefined
+    ? { user: session.user, twoStep: "new_device_90_days", permissions: [] }
+    : { user: session.user, twoStep: "new_device_90_days", company: session.company, permissions };
+}
 
 export const NO_METHODS: LoginMethods = { bankId: false, oidcProviders: [], logos: [] };
 

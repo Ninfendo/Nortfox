@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { sv, translator } from "@nortfox/i18n";
-import { Component, type ReactNode } from "react";
+import { Component, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import {
+  NARROW_SCREEN,
   Sidebar,
   SidebarContent,
   SidebarFooter,
@@ -60,6 +61,30 @@ function Frame({ collapsible }: { readonly collapsible?: "offcanvas" | "icon" | 
   );
 }
 
+/** An entry that closes the sheet, as a link to a page does. */
+function CloseEntry() {
+  const { setOpenNarrow } = useSidebar();
+  return (
+    <SidebarMenuButton
+      onClick={() => {
+        setOpenNarrow(false);
+      }}
+    >
+      {ENTRY}
+    </SidebarMenuButton>
+  );
+}
+
+/** A field that shows with focus once the sheet has closed, as a page that opens with focus in its field does. */
+function FieldAfterSheet() {
+  const { openNarrow } = useSidebar();
+  const [opened, setOpened] = useState(false);
+  if (openNarrow && !opened) {
+    setOpened(true);
+  }
+  return opened && !openNarrow ? <input aria-label={CURRENT} autoFocus /> : null;
+}
+
 /** Shows the message of an error that its children throw while they render. */
 class Catch extends Component<{ readonly children: ReactNode }, { readonly message?: string }> {
   override state: { readonly message?: string } = {};
@@ -106,6 +131,18 @@ describe("Sidebar", () => {
     const wrapper = screen.container.querySelector<HTMLElement>("[data-slot=sidebar-wrapper]");
     expect(wrapper?.style.getPropertyValue("--sidebar-width")).toBe("16rem");
     expect(wrapper?.style.getPropertyValue("--sidebar-width-icon")).toBe("3.5rem");
+  });
+
+  it("lets a group's hidden label take no pointer when the sidebar is collapsed to its icons", async () => {
+    await render(
+      <SidebarProvider narrowQuery={NEVER_NARROW}>
+        <Frame />
+      </SidebarProvider>,
+    );
+    const label = page.getByText(GROUP).element();
+    expect(getComputedStyle(label).pointerEvents).toBe("auto");
+    await page.getByRole("button", { name: MENU }).click();
+    await expect.poll(() => getComputedStyle(label).pointerEvents).toBe("none");
   });
 
   it("marks the current entry, and renders an entry as the link it is given", async () => {
@@ -189,6 +226,100 @@ describe("Sidebar", () => {
     await expect.poll(() => screen.container.querySelector("[data-slot=sidebar-container]")).toBeNull();
     await page.viewport(1280, 800);
     await expect.poll(() => screen.container.querySelector("[data-slot=sidebar-container]")).not.toBeNull();
+  });
+
+  it("is a sheet under 768 px by default, and beside the content from 768 px (app-shell.md, D54)", async () => {
+    expect(NARROW_SCREEN).toBe("(max-width: 767.98px)");
+    await page.viewport(767, 800);
+    const screen = await render(
+      <SidebarProvider>
+        <Frame />
+      </SidebarProvider>,
+    );
+    expect(screen.container.querySelector("[data-slot=sidebar-container]")).toBeNull();
+    await page.viewport(768, 800);
+    await expect.poll(() => screen.container.querySelector("[data-slot=sidebar-container]")).not.toBeNull();
+  });
+
+  it("opens the sheet again only from its toggle: one left open on a narrow screen is closed when the screen widens", async () => {
+    await page.viewport(700, 800);
+    const screen = await render(
+      <SidebarProvider>
+        <Frame />
+      </SidebarProvider>,
+    );
+    const trigger = page.getByRole("button", { name: MENU });
+    await trigger.click();
+    await expect.element(page.getByRole("dialog", { name: MAIN })).toBeVisible();
+    await page.viewport(1000, 800);
+    await expect.poll(() => screen.container.querySelector("[data-slot=sidebar-container]")).not.toBeNull();
+    expect(page.getByRole("dialog").elements()).toEqual([]);
+    await expect.element(trigger).toHaveAttribute("aria-expanded", "true");
+    await page.viewport(700, 800);
+    await expect.poll(() => screen.container.querySelector("[data-slot=sidebar-container]")).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(page.getByRole("dialog").elements()).toEqual([]);
+    expect(document.activeElement?.closest("[role=dialog]") ?? null).toBeNull();
+    await expect.element(trigger).toHaveAttribute("aria-expanded", "false");
+    await trigger.click();
+    await expect.element(page.getByRole("dialog", { name: MAIN })).toBeVisible();
+  });
+
+  it("gives focus back to the toggle that opened the sheet when Esc closes it, also when the click gave the toggle no focus", async () => {
+    await render(
+      <SidebarProvider narrowQuery={ALWAYS_NARROW}>
+        <Frame />
+      </SidebarProvider>,
+    );
+    const trigger = page.getByRole("button", { name: MENU });
+    await expect.element(trigger).toBeVisible();
+    // Safari, and Firefox on macOS, give a button no focus when it is clicked or tapped.
+    (trigger.element() as HTMLElement).click();
+    await expect.element(page.getByRole("dialog", { name: MAIN })).toBeVisible();
+    await expect.poll(() => document.activeElement?.closest("[role=dialog]") ?? null).not.toBeNull();
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
+    await expect.element(trigger).toHaveFocus();
+  });
+
+  it("leaves focus on a field of the page that took it as the sheet closed", async () => {
+    await render(
+      <SidebarProvider narrowQuery={ALWAYS_NARROW}>
+        <Sidebar label={MAIN}>
+          <SidebarContent>
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <CloseEntry />
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarContent>
+        </Sidebar>
+        <SidebarInset>
+          <SidebarTrigger label={MENU} />
+          <FieldAfterSheet />
+        </SidebarInset>
+      </SidebarProvider>,
+    );
+    await page.getByRole("button", { name: MENU }).click();
+    await page.getByRole("dialog", { name: MAIN }).getByRole("button", { name: ENTRY }).click();
+    await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await expect.element(page.getByRole("textbox", { name: CURRENT })).toHaveFocus();
+  });
+
+  it.each([
+    [360, 288],
+    [320, 272],
+    [700, 288],
+  ])("makes the sheet min(288px, 85 percent) wide, whatever width the style gives a sheet: at %i px it is %i px", async (width, wanted) => {
+    await page.viewport(width, 800);
+    await render(
+      <SidebarProvider>
+        <Frame />
+      </SidebarProvider>,
+    );
+    await page.getByRole("button", { name: MENU }).click();
+    await expect.poll(() => page.getByRole("dialog", { name: MAIN }).element().getBoundingClientRect().width).toBe(wanted);
   });
 
   it("needs its provider", async () => {

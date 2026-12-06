@@ -5,7 +5,7 @@ import { mergeProps } from "@base-ui/react/merge-props";
 import { useRender } from "@base-ui/react/use-render";
 import { cva, type VariantProps } from "class-variance-authority";
 import { PanelLeftIcon } from "lucide-react";
-import { createContext, use, useCallback, useMemo, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from "react";
+import { createContext, use, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties, type RefObject } from "react";
 import { cn } from "../cn.ts";
 import { Button, type ButtonProps } from "./button.tsx";
 import { Dialog, SheetContent, SheetTitle } from "./dialog.tsx";
@@ -14,8 +14,12 @@ import { Dialog, SheetContent, SheetTitle } from "./dialog.tsx";
 const SIDEBAR_WIDTH = "16rem";
 const SIDEBAR_WIDTH_ICON = "3.5rem";
 
-/** Under this width the sidebar is a sheet over the content (plan 2.15). The frame may give another. */
-export const NARROW_SCREEN = "(max-width: 1023.98px)";
+/**
+ * Under 768 px the sidebar is a sheet over the page (docs/design/app-shell.md,
+ * The frame at phone width; plan 2.15, D54), as Tailwind's md starts the
+ * sidebar beside the content at 768 px. The frame may give another.
+ */
+export const NARROW_SCREEN = "(max-width: 767.98px)";
 
 interface SidebarState {
   readonly state: "expanded" | "collapsed";
@@ -25,6 +29,8 @@ interface SidebarState {
   readonly setOpenNarrow: (open: boolean) => void;
   readonly narrow: boolean;
   readonly toggleSidebar: () => void;
+  /** The toggle that the person used last, where focus goes back when the sheet closes. */
+  readonly opener: RefObject<HTMLElement | null>;
 }
 
 const SidebarContext = createContext<SidebarState | null>(null);
@@ -64,7 +70,11 @@ export type SidebarProviderProps = ComponentProps<"div"> & {
 /**
  * Holds whether the sidebar is open. shadcn's sidebar also kept that in a
  * cookie and toggled it with Ctrl+B; NortFox's keeps it in memory only and
- * adds no key of its own, since a route lists the keys it serves (D29).
+ * adds no key of its own, since a route lists the keys it serves (D29). A
+ * sheet that is open when the screen widens closes, so it opens on a
+ * narrow screen only from its toggle, never by itself when the screen
+ * narrows again (app-shell.md). It keeps the toggle that the person used
+ * last, for the sheet to give focus back to.
  */
 export function SidebarProvider({
   defaultOpen = true,
@@ -78,6 +88,12 @@ export function SidebarProvider({
 }: SidebarProviderProps) {
   const narrow = useMediaQuery(narrowQuery);
   const [openNarrow, setOpenNarrow] = useState(false);
+  const opener = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!narrow) {
+      setOpenNarrow(false);
+    }
+  }, [narrow]);
   const [ownOpen, setOwnOpen] = useState(defaultOpen);
   const open = openProp ?? ownOpen;
   const setOpen = useCallback(
@@ -96,7 +112,7 @@ export function SidebarProvider({
   }, [narrow, open, setOpen]);
   const state = open ? "expanded" : "collapsed";
   const value = useMemo<SidebarState>(
-    () => ({ state, open, setOpen, openNarrow, setOpenNarrow, narrow, toggleSidebar }),
+    () => ({ state, open, setOpen, openNarrow, setOpenNarrow, narrow, toggleSidebar, opener }),
     [state, open, setOpen, openNarrow, narrow, toggleSidebar],
   );
   const widths = { "--sidebar-width": SIDEBAR_WIDTH, "--sidebar-width-icon": SIDEBAR_WIDTH_ICON, ...style } as CSSProperties;
@@ -126,8 +142,17 @@ export type SidebarProps = ComponentProps<"div"> & {
   readonly label: string;
 };
 
+/**
+ * The sidebar. On a narrow screen it is a sheet, min(288px, 85%) wide
+ * (app-shell.md), which a style's own width for a sheet does not change.
+ * When the sheet closes, focus goes back to the toggle that opened it
+ * (app-shell.md): the sheet names it, since Safari, and Firefox on macOS,
+ * give a button no focus when it is clicked or tapped, so the focus before
+ * the sheet opened may be nowhere. Focus that left the sheet as it closed,
+ * such as for a field of the page that the person chose, stays there.
+ */
 export function Sidebar({ side = "left", collapsible = "icon", label, className, children, ...props }: SidebarProps) {
-  const { narrow, state, openNarrow, setOpenNarrow } = useSidebar();
+  const { narrow, state, openNarrow, setOpenNarrow, opener } = useSidebar();
   if (collapsible === "none") {
     return (
       <div data-slot="sidebar" {...props} className={cn("flex h-full w-(--sidebar-width) flex-col bg-sidebar text-sidebar-foreground", className)}>
@@ -145,7 +170,12 @@ export function Sidebar({ side = "left", collapsible = "icon", label, className,
           {...props}
           side={side}
           showCloseButton={false}
-          className={cn("w-(--sidebar-width) bg-sidebar p-0 text-sidebar-foreground", className)}
+          finalFocus={() => {
+            const focused = document.activeElement;
+            const left = focused !== document.body && focused?.closest("[data-slot=sidebar]") === null;
+            return left ? false : opener.current;
+          }}
+          className={cn("w-[min(288px,85%)]! bg-sidebar p-0 text-sidebar-foreground", className)}
         >
           <SheetTitle className="sr-only">{label}</SheetTitle>
           <div className="flex h-full w-full flex-col">{children}</div>
@@ -183,9 +213,9 @@ export function Sidebar({ side = "left", collapsible = "icon", label, className,
   );
 }
 
-/** The button that opens and closes the sidebar. Its name, "Meny" on NortFox's screens, comes from the caller. */
+/** The button that opens and closes the sidebar. Its name, "Meny" on a wide screen and "Öppna menyn" on a narrow one on NortFox's screens, comes from the caller. */
 export function SidebarTrigger({ className, onClick, label, ...props }: Omit<ButtonProps, "aria-label" | "children"> & { readonly label: string }) {
-  const { toggleSidebar, open, openNarrow, narrow } = useSidebar();
+  const { toggleSidebar, open, openNarrow, narrow, opener } = useSidebar();
   return (
     <Button
       data-sidebar="trigger"
@@ -198,6 +228,7 @@ export function SidebarTrigger({ className, onClick, label, ...props }: Omit<But
       className={cn("cn-sidebar-trigger", className)}
       onClick={(event) => {
         onClick?.(event);
+        opener.current = event.currentTarget;
         toggleSidebar();
       }}
     >
@@ -233,13 +264,18 @@ export function SidebarGroup({ className, ...props }: ComponentProps<"div">) {
   return <div data-slot="sidebar-group" data-sidebar="group" {...props} className={cn("cn-sidebar-group relative flex w-full min-w-0 flex-col", className)} />;
 }
 
+/**
+ * A group's label. When the sidebar is collapsed to its icons, the style
+ * hides it and moves it up over the entry above it, so it then takes no
+ * pointer: that entry keeps its hover and its clicks.
+ */
 export function SidebarGroupLabel({ className, ...props }: ComponentProps<"div">) {
   return (
     <div
       data-slot="sidebar-group-label"
       data-sidebar="group-label"
       {...props}
-      className={cn("cn-sidebar-group-label flex shrink-0 items-center outline-hidden [&>svg]:shrink-0", className)}
+      className={cn("cn-sidebar-group-label flex shrink-0 items-center outline-hidden group-data-[collapsible=icon]:pointer-events-none [&>svg]:shrink-0", className)}
     />
   );
 }

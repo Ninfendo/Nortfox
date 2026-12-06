@@ -1,0 +1,463 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The company picker's page, /companies (issue #13, I15, I17 and I18; plan
+// 2.5; docs/design/screens/login.md, section 5): a page of its own, without
+// the frame. Focus starts in the search field, whose query goes to
+// listCompanies as typed, once per pause of 200 ms. "Senaste" comes from
+// listRecentCompanies and hides while a search runs. "Alla företag" loads
+// more as the page scrolls, and the count line shows when the total is more
+// than the rows shown. A row shows the initials, the name, the organisation
+// number and "Systemadministratör" where the person has an admin level
+// (D7). Up and Down move between the rows, Enter chooses: selectCompany with
+// a key, whose answer the session takes as it is, and the page lands on
+// Startsida, with no second render of the picker. A failure of a row shows
+// under the row that the person used alone. The search takes at most the
+// 200 characters that listCompanies takes, and a failure of the lists
+// keeps it: a refusal shows the server's text, on the field when its
+// pointer is the query. A failure of Senaste hides no search's matches. Who is signed in and the logout show in every
+// state.
+
+import type { Company, Session } from "@nortfox/client";
+import { sv, translator } from "@nortfox/i18n";
+import { initialsOf } from "@nortfox/ui";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import {
+  COMPANY,
+  COMPANY_B,
+  NO_METHODS,
+  SESSION,
+  SIGNED_OUT,
+  SESSION_IN_COMPANY,
+  choiceOf,
+  companiesPage,
+  deferred,
+  fakeClient,
+  madeUpCompanies,
+  meIn,
+  refusal,
+} from "../../test/fake-client.ts";
+import { renderApp } from "../../test/render-app.tsx";
+import { SEARCH_MAX_LENGTH, SEARCH_PAUSE_MS, searchWait } from "./lists.ts";
+
+const { t } = translator("sv", sv);
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+type ListInput = { readonly query?: string; readonly limit?: number; readonly cursor?: string } | undefined;
+
+/** A client of a person with the given companies, of which `recent` were chosen last. */
+function pickerClient(companies: readonly Company[], recent: readonly Company[] = [], session: Session = SESSION) {
+  const listCompanies = vi.fn((input: ListInput) => {
+    const query = input?.query;
+    const digits = (text: string) => text.replaceAll("-", "");
+    const found =
+      query === undefined ? companies : companies.filter((company) => company.name.includes(query.trim()) || digits(company.organizationNumber).includes(digits(query)));
+    return Promise.resolve(companiesPage(found.slice(0, input?.limit ?? 100), found.length));
+  });
+  const selectCompany = vi.fn<(input: { readonly companyId: string }, options: { readonly idempotencyKey: string }) => Promise<Session>>((input) =>
+    Promise.resolve<Session>({ ...SESSION, company: companies.find((company) => company.id === input.companyId) ?? COMPANY }),
+  );
+  const getSession = vi.fn(() => Promise.resolve(session));
+  const listRecentCompanies = vi.fn(() => Promise.resolve({ companies: recent.map((company) => choiceOf(company)) }));
+  const client = fakeClient({
+    getSession,
+    listCompanies,
+    listRecentCompanies,
+    selectCompany,
+    getMe: () => Promise.resolve(meIn(SESSION_IN_COMPANY, [])),
+  });
+  return { client, listCompanies, listRecentCompanies, selectCompany, getSession };
+}
+
+const search = () => page.getByRole("searchbox", { name: t("companies.search") });
+const rowOf = (name: string) => page.getByRole("button", { name: new RegExp(`^${name}`) });
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("the company picker's page", () => {
+  it("lists the person's companies, Senaste first, with focus in the search field (I15)", async () => {
+    const { client, listCompanies } = pickerClient([COMPANY, COMPANY_B], [COMPANY_B]);
+    const app = await renderApp(client, "/companies");
+    await expect.element(page.getByRole("heading", { name: t("companies.recent") })).toBeVisible();
+    await expect.element(page.getByRole("heading", { name: t("companies.all") })).toBeVisible();
+    await expect.element(search()).toHaveFocus();
+    const recent = page.getByRole("region", { name: t("companies.recent") });
+    const all = page.getByRole("region", { name: t("companies.all") });
+    expect(recent.getByRole("button", { name: new RegExp(`^${COMPANY_B.name}`) }).elements()).toHaveLength(1);
+    expect(all.getByRole("button", { name: new RegExp(`^${COMPANY.name}`) }).elements()).toHaveLength(1);
+    expect(all.getByRole("button", { name: new RegExp(`^${COMPANY_B.name}`) }).elements()).toHaveLength(1);
+    expect(listCompanies).toHaveBeenCalledWith({ limit: 40 }, expect.anything());
+    expect(app.location()).toBe("/companies");
+  });
+
+  it("shows a row's initials, name, organisation number and Systemadministratör only where the person has an admin level (D7)", async () => {
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION),
+      listCompanies: () => Promise.resolve({ items: [choiceOf(COMPANY, "owner"), choiceOf(COMPANY_B)], total: 2 }),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+    });
+    await renderApp(client, "/companies");
+    const owned = rowOf(COMPANY.name);
+    await expect.element(owned).toHaveTextContent(`${initialsOf(COMPANY.name)}${COMPANY.name}${COMPANY.organizationNumber}${t("companies.system-administrator")}`);
+    await expect.element(rowOf(COMPANY_B.name)).toHaveTextContent(`${initialsOf(COMPANY_B.name)}${COMPANY_B.name}${COMPANY_B.organizationNumber}`);
+    expect(rowOf(COMPANY_B.name).element().textContent).not.toContain(t("companies.system-administrator"));
+    expect(page.getByRole("heading", { name: t("companies.recent") }).elements()).toEqual([]);
+  });
+
+  it("sends the query as typed, and hides Senaste while a search runs (I15)", async () => {
+    const { client, listCompanies } = pickerClient([COMPANY, COMPANY_B], [COMPANY_B]);
+    await renderApp(client, "/companies");
+    await expect.element(page.getByRole("heading", { name: t("companies.recent") })).toBeVisible();
+    listCompanies.mockClear();
+    await search().fill("5999990129");
+    await expect.poll(() => listCompanies.mock.calls.length).toBe(1);
+    expect(listCompanies.mock.calls[0]?.[0]).toEqual({ query: "5999990129", limit: 40 });
+    await expect.element(rowOf(COMPANY_B.name)).toBeVisible();
+    expect(page.getByRole("heading", { name: t("companies.recent") }).elements()).toEqual([]);
+    expect(rowOf(COMPANY.name).elements()).toEqual([]);
+    await search().fill(" Lambda ");
+    await expect.poll(() => listCompanies.mock.calls.at(-1)?.[0]).toEqual({ query: " Lambda ", limit: 40 });
+  });
+
+  it("asks the server once per pause of 200 ms, not once per key (I15)", async () => {
+    const { client, listCompanies } = pickerClient([COMPANY, COMPANY_B]);
+    await renderApp(client, "/companies");
+    await expect.element(rowOf(COMPANY.name)).toBeVisible();
+    listCompanies.mockClear();
+    // The test's own wait: each key starts one, and the test ends them.
+    const waits = new Map<number, { readonly end: () => void; readonly ms: number }>();
+    let next = 0;
+    vi.spyOn(searchWait, "start").mockImplementation((end, ms) => {
+      next += 1;
+      waits.set(next, { end, ms });
+      return next;
+    });
+    vi.spyOn(searchWait, "stop").mockImplementation((wait) => {
+      waits.delete(wait);
+    });
+    for (const text of ["L", "La", "Lam"]) {
+      await search().fill(text);
+    }
+    // Each key stopped the wait of the key before it: one wait is left, of 200 ms, and no call has gone.
+    expect([...waits.values()].map((wait) => wait.ms)).toEqual([SEARCH_PAUSE_MS]);
+    expect(SEARCH_PAUSE_MS).toBe(200);
+    expect(listCompanies).not.toHaveBeenCalled();
+    for (const wait of waits.values()) {
+      wait.end();
+    }
+    await expect.poll(() => listCompanies.mock.calls.length).toBe(1);
+    expect(listCompanies.mock.calls[0]?.[0]).toEqual({ query: "Lam", limit: 40 });
+  });
+
+  it("shows the count line while the total is more than the rows shown, and loads more as the page scrolls (I15, D30)", async () => {
+    const companies = madeUpCompanies(50);
+    const listCompanies = vi.fn((input: ListInput) =>
+      Promise.resolve(input?.cursor === undefined ? companiesPage(companies.slice(0, 40), 50, "page-2") : companiesPage(companies.slice(40), 50)),
+    );
+    const client = fakeClient({ getSession: () => Promise.resolve(SESSION), listCompanies, listRecentCompanies: () => Promise.resolve({ companies: [] }) });
+    await renderApp(client, "/companies");
+    await expect.element(page.getByRole("status").getByText(t("companies.count", { shown: 40, total: 50 }))).toBeVisible();
+    expect(page.getByRole("region", { name: t("companies.all") }).getByRole("listitem").elements()).toHaveLength(40);
+    // The heading row carries the count (login.md, section 5): beside the heading, above the rows.
+    const heading = page.getByRole("heading", { name: t("companies.all") }).element();
+    const count = page.getByRole("status").filter({ hasText: t("companies.count", { shown: 40, total: 50 }) }).element();
+    expect(heading.parentElement?.contains(count)).toBe(true);
+    const [headingBox, countBox, firstRow] = [heading.getBoundingClientRect(), count.getBoundingClientRect(), rowOf("Testbolaget Nummer 1 AB").element().getBoundingClientRect()];
+    expect(countBox.top).toBeLessThan(headingBox.bottom);
+    expect(countBox.bottom).toBeGreaterThan(headingBox.top);
+    expect(countBox.bottom).toBeLessThanOrEqual(firstRow.top);
+    rowOf("Testbolaget Nummer 40 AB").element().scrollIntoView();
+    await expect.poll(() => listCompanies.mock.calls.length).toBe(2);
+    expect(listCompanies.mock.calls[1]?.[0]).toEqual({ limit: 40, cursor: "page-2" });
+    await expect.element(rowOf("Testbolaget Nummer 50 AB")).toBeVisible();
+    expect(page.getByText(t("companies.count", { shown: 40, total: 50 })).elements()).toEqual([]);
+    // With every row shown, the heading row's status says nothing.
+    await expect.poll(() => heading.parentElement?.querySelector("[role=status]")?.textContent).toBe("");
+    expect(page.getByText(t("companies.count", { shown: 50, total: 50 })).elements()).toEqual([]);
+  });
+
+  it("says Hämtar fler företag while the next page loads", async () => {
+    const companies = madeUpCompanies(41);
+    const next = deferred<ReturnType<typeof companiesPage>>();
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION),
+      listCompanies: (input) => (input?.cursor === undefined ? Promise.resolve(companiesPage(companies.slice(0, 40), 41, "page-2")) : next.promise),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+    });
+    await renderApp(client, "/companies");
+    await expect.element(rowOf("Testbolaget Nummer 40 AB")).toBeInTheDocument();
+    rowOf("Testbolaget Nummer 40 AB").element().scrollIntoView();
+    await expect.element(page.getByText(t("companies.loading-more"))).toBeVisible();
+    next.resolve(companiesPage(companies.slice(40), 41));
+    await expect.element(rowOf("Testbolaget Nummer 41 AB")).toBeVisible();
+    expect(page.getByText(t("companies.loading-more")).elements()).toEqual([]);
+  });
+
+  it("says that no company matches a search with no hits", async () => {
+    const { client } = pickerClient([COMPANY]);
+    await renderApp(client, "/companies");
+    await search().fill("Zeta");
+    await expect.element(page.getByText(t("companies.no-match", { text: "Zeta" }))).toBeVisible();
+    // With no row to move to, Down keeps focus in the search.
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(search()).toHaveFocus();
+  });
+
+  it("shows the empty state, who is signed in and the logout to a person with no company (I17)", async () => {
+    const { client } = pickerClient([]);
+    await renderApp(client, "/companies");
+    await expect.element(page.getByText(t("companies.none"))).toBeVisible();
+    await expect.element(page.getByText(`${SESSION.user.name}, ${SESSION.user.email}`)).toBeVisible();
+    await expect.element(page.getByRole("button", { name: t("session.logout") })).toBeVisible();
+    expect(search().elements()).toEqual([]);
+  });
+
+  it("is a page of its own, with no frame (I18)", async () => {
+    const { client } = pickerClient([COMPANY, COMPANY_B]);
+    await renderApp(client, "/companies");
+    await expect.element(rowOf(COMPANY.name)).toBeVisible();
+    expect(document.querySelector("[data-slot=sidebar], [data-slot=sidebar-wrapper]")).toBeNull();
+    expect(page.getByRole("navigation").elements()).toEqual([]);
+    expect(page.getByRole("button", { name: t("frame.menu") }).elements()).toEqual([]);
+    expect(page.getByRole("button", { name: t("frame.open-menu") }).elements()).toEqual([]);
+    expect(page.getByRole("heading", { level: 1 }).elements().map((heading) => heading.textContent)).toEqual([t("companies.title")]);
+  });
+
+  it("shows who is signed in and the logout while the lists load, and when they fail", async () => {
+    const lists = deferred<ReturnType<typeof companiesPage>>();
+    let fail = false;
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION),
+      listCompanies: () => (fail ? Promise.reject(refusal(500, "internal-error", t("problem.internal-error"))) : lists.promise),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+    });
+    const app = await renderApp(client, "/companies");
+    await expect.element(page.getByRole("heading", { name: t("companies.title") })).toBeVisible();
+    await expect.element(page.getByText(`${SESSION.user.name}, ${SESSION.user.email}`)).toBeVisible();
+    await expect.element(page.getByRole("button", { name: t("session.logout") })).toBeVisible();
+    await app.shown.unmount();
+    fail = true;
+    await renderApp(client, "/companies");
+    await expect.element(page.getByRole("alert").getByText(t("companies.list-failed"))).toBeVisible();
+    await expect.element(page.getByText(`${SESSION.user.name}, ${SESSION.user.email}`)).toBeVisible();
+    await expect.element(page.getByRole("button", { name: t("session.logout") })).toBeVisible();
+    // The failure stands in place of the lists: the search stays.
+    await expect.element(search()).toBeVisible();
+    fail = false;
+    lists.resolve(companiesPage([COMPANY]));
+    await page.getByRole("button", { name: t("outside.retry") }).click();
+    await expect.element(rowOf(COMPANY.name)).toBeVisible();
+  });
+
+  it("shows a search's matches when Senaste failed, since Senaste hides while a search runs", async () => {
+    const detail = "Made-up detail of service-unavailable.";
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION),
+      listCompanies: (input) => Promise.resolve(companiesPage([COMPANY, COMPANY_B].filter((company) => company.name.includes(input?.query ?? "")))),
+      listRecentCompanies: () => Promise.reject(refusal(503, "service-unavailable", detail)),
+    });
+    await renderApp(client, "/companies");
+    await expect.element(page.getByRole("alert")).toHaveTextContent(detail);
+    await search().fill("My");
+    await expect.element(rowOf(COMPANY_B.name)).toBeVisible();
+    expect(page.getByRole("alert").elements()).toEqual([]);
+    expect(rowOf(COMPANY.name).elements()).toEqual([]);
+    await search().fill("");
+    await expect.element(page.getByRole("alert")).toHaveTextContent(detail);
+  });
+
+  it("moves with Down and Up between the search and the rows, which are one Tab stop", async () => {
+    const { client } = pickerClient([COMPANY, COMPANY_B], [COMPANY_B]);
+    await renderApp(client, "/companies");
+    await expect.element(search()).toHaveFocus();
+    await expect.element(rowOf(COMPANY.name)).toBeVisible();
+    const rows = page.getByRole("listitem").getByRole("button", { name: /^T/ });
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(rows.nth(0)).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(rows.nth(1)).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}");
+    await expect.element(rows.nth(2)).toHaveFocus();
+    await userEvent.keyboard("{ArrowUp}");
+    await expect.element(rows.nth(1)).toHaveFocus();
+    expect(rows.elements().map((row) => row.tabIndex)).toEqual([-1, 0, -1]);
+    // The row's own menu follows it in the Tab order, and the next Tab leaves the rows.
+    await userEvent.tab();
+    await expect.element(page.getByRole("button", { name: t("companies.row-menu", { company: COMPANY.name }) })).toHaveFocus();
+    await userEvent.tab({ shift: true });
+    await userEvent.keyboard("{ArrowUp}{ArrowUp}");
+    await expect.element(search()).toHaveFocus();
+  });
+
+  it("chooses with Enter: selectCompany with a key, the session takes its answer, and the page lands on Startsida", async () => {
+    const { client, selectCompany, getSession } = pickerClient([COMPANY, COMPANY_B], [], SESSION);
+    const app = await renderApp(client, "/companies");
+    await expect.element(rowOf(COMPANY_B.name)).toBeVisible();
+    // The search's focus gives the test's frame focus, and a tab that gains focus reads the session (D41): that read
+    // comes first, so the choice's own calls are counted alone.
+    await expect.poll(() => document.hasFocus()).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const reads = getSession.mock.calls.length;
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+    await expect.poll(() => app.location()).toBe("/");
+    expect(selectCompany).toHaveBeenCalledTimes(1);
+    expect(selectCompany.mock.calls[0]?.[0]).toEqual({ companyId: COMPANY_B.id });
+    expect(selectCompany.mock.calls[0]?.[1]).toMatchObject({ idempotencyKey: expect.stringMatching(UUID) as string });
+    expect(getSession).toHaveBeenCalledTimes(reads);
+    await expect.element(page.getByRole("heading", { level: 1, name: t("start.title") })).toBeVisible();
+  });
+
+  it("sends one choice at a time", async () => {
+    const answer = deferred<Session>();
+    const selectCompany = vi.fn(() => answer.promise);
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION),
+      listCompanies: () => Promise.resolve(companiesPage([COMPANY, COMPANY_B])),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+      selectCompany,
+      getMe: () => Promise.resolve(meIn(SESSION_IN_COMPANY, [])),
+    });
+    const app = await renderApp(client, "/companies");
+    await rowOf(COMPANY.name).click();
+    await rowOf(COMPANY_B.name).click();
+    await rowOf(COMPANY.name).click();
+    expect(selectCompany).toHaveBeenCalledTimes(1);
+    answer.resolve(SESSION_IN_COMPANY);
+    await expect.poll(() => app.location()).toBe("/");
+  });
+
+  it("shows the login page when the choice finds the session ended", async () => {
+    let signedIn = true;
+    const client = fakeClient({
+      getSession: () => (signedIn ? Promise.resolve(SESSION) : Promise.reject(SIGNED_OUT())),
+      getLoginMethods: () => Promise.resolve(NO_METHODS),
+      listCompanies: () => Promise.resolve(companiesPage([COMPANY])),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+      selectCompany: () => {
+        signedIn = false;
+        return Promise.reject(SIGNED_OUT());
+      },
+    });
+    const app = await renderApp(client, "/companies");
+    await rowOf(COMPANY.name).click();
+    await expect.element(page.getByRole("button", { name: t("login.submit") })).toBeVisible();
+    expect(app.location()).toBe("/login");
+  });
+
+  it("shows company-not-available under the row, and keeps the row", async () => {
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION),
+      listCompanies: () => Promise.resolve(companiesPage([COMPANY, COMPANY_B])),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+      selectCompany: () => Promise.reject(refusal(422, "company-not-available", t("problem.company-not-available", { field: "companyId" }), { pointer: "/companyId" })),
+    });
+    const app = await renderApp(client, "/companies");
+    await rowOf(COMPANY_B.name).click();
+    const item = page.getByRole("listitem").filter({ hasText: COMPANY_B.name });
+    await expect.element(item.getByText(t("companies.not-available"))).toBeVisible();
+    await expect.element(rowOf(COMPANY_B.name)).toBeVisible();
+    expect(app.location()).toBe("/companies");
+  });
+
+  it("shows the server-failed look under the row when the choice fails, and Försök igen sends the same key", async () => {
+    const keys: string[] = [];
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION),
+      listCompanies: () => Promise.resolve(companiesPage([COMPANY])),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+      selectCompany: (_input, { idempotencyKey }) => {
+        keys.push(idempotencyKey);
+        return keys.length === 1 ? Promise.reject(refusal(500, "internal-error", t("problem.internal-error"))) : Promise.resolve(SESSION_IN_COMPANY);
+      },
+      getMe: () => Promise.resolve(meIn(SESSION_IN_COMPANY, [])),
+    });
+    const app = await renderApp(client, "/companies");
+    await rowOf(COMPANY.name).click();
+    await expect.element(page.getByRole("alert").getByText(t("companies.choose-failed"))).toBeVisible();
+    await page.getByRole("button", { name: t("outside.retry") }).click();
+    await expect.poll(() => app.location()).toBe("/");
+    expect(keys).toHaveLength(2);
+    expect(keys[1]).toBe(keys[0]);
+  });
+
+  it("mounts the picker no second time after a choice: one listCompanies and one listRecentCompanies", async () => {
+    const { client, listCompanies, listRecentCompanies } = pickerClient([COMPANY, COMPANY_B], [COMPANY_B]);
+    const app = await renderApp(client, "/companies");
+    await expect.element(page.getByRole("region", { name: t("companies.all") }).getByRole("button", { name: new RegExp(`^${COMPANY.name}`) })).toBeVisible();
+    await expect.poll(() => document.hasFocus()).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(listCompanies).toHaveBeenCalledTimes(1);
+    expect(listRecentCompanies).toHaveBeenCalledTimes(1);
+    await page.getByRole("region", { name: t("companies.all") }).getByRole("button", { name: new RegExp(`^${COMPANY.name}`) }).click();
+    await expect.poll(() => app.location()).toBe("/");
+    await expect.element(page.getByRole("heading", { level: 1, name: t("start.title") })).toBeVisible();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(listCompanies).toHaveBeenCalledTimes(1);
+    expect(listRecentCompanies).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a failed choice of a company in both lists under the row that the person used alone", async () => {
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION),
+      listCompanies: () => Promise.resolve(companiesPage([COMPANY, COMPANY_B])),
+      listRecentCompanies: () => Promise.resolve({ companies: [choiceOf(COMPANY_B)] }),
+      selectCompany: () => Promise.reject(refusal(422, "company-not-available", t("problem.company-not-available", { field: "companyId" }), { pointer: "/companyId" })),
+    });
+    await renderApp(client, "/companies");
+    const recent = page.getByRole("region", { name: t("companies.recent") });
+    await recent.getByRole("button", { name: new RegExp(`^${COMPANY_B.name}`) }).click();
+    await expect.element(recent.getByRole("alert")).toHaveTextContent(t("companies.not-available"));
+    expect(page.getByRole("alert").elements()).toHaveLength(1);
+    expect(document.querySelectorAll("[aria-busy=true]")).toHaveLength(0);
+  });
+
+  it("takes at most the 200 characters that listCompanies takes in its search", async () => {
+    const { client } = pickerClient([COMPANY]);
+    await renderApp(client, "/companies");
+    await expect.element(search()).toBeVisible();
+    expect(SEARCH_MAX_LENGTH).toBe(200);
+    expect((search().element() as HTMLInputElement).maxLength).toBe(SEARCH_MAX_LENGTH);
+  });
+
+  it("shows a refusal of the search on the search field, with the server's text and no Försök igen", async () => {
+    const detail = "Made-up detail of the query's limit.";
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION),
+      listCompanies: (input) =>
+        input?.query === undefined
+          ? Promise.resolve(companiesPage([COMPANY]))
+          : Promise.reject(refusal(400, "invalid-request", "Made-up detail of invalid-request.", { errors: [{ code: "too-long", detail, pointer: "/query" }] })),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+    });
+    await renderApp(client, "/companies");
+    await expect.element(rowOf(COMPANY.name)).toBeVisible();
+    await search().fill("Lambda");
+    await expect.element(search()).toHaveAttribute("aria-invalid", "true");
+    const described = document.getElementById(search().element().getAttribute("aria-describedby") ?? "");
+    expect(described?.textContent).toBe(detail);
+    expect(page.getByText(t("companies.list-failed")).elements()).toEqual([]);
+    expect(page.getByRole("button", { name: t("outside.retry") }).elements()).toEqual([]);
+    await search().fill("");
+    await expect.element(rowOf(COMPANY.name)).toBeVisible();
+    await expect.element(search()).toHaveAttribute("aria-invalid", "false");
+  });
+
+  it.each([
+    ["a busy server", "warning", refusal(503, "service-unavailable", "Made-up detail of service-unavailable.")],
+    ["a problem of another parameter", "refusal", refusal(400, "invalid-request", "Made-up detail of invalid-request.", { errors: [{ code: "bad", detail: "Made-up detail of the cursor.", pointer: "/cursor" }] })],
+  ])("shows a refusal of the lists for %s with the server's text in place of the lists, and keeps the search", async (_name, look, refused) => {
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION),
+      listCompanies: () => Promise.reject(refused),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+    });
+    await renderApp(client, "/companies");
+    await expect.element(page.getByRole("alert")).toHaveTextContent(refused.problem?.detail ?? "");
+    await expect.element(page.getByRole("alert")).toHaveAttribute("data-look", look);
+    await expect.element(search()).toHaveAttribute("aria-invalid", "false");
+    expect(page.getByText(t("companies.list-failed")).elements()).toEqual([]);
+  });
+});

@@ -67,6 +67,15 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
+  /*
+   * The sidebar's secondary text, such as an organisation number: its
+   * foreground at 68 % over the sidebar (docs/design/app-shell.md), which
+   * the engine's SIDEBAR_SECONDARY_ALPHA checks in every shipped combination.
+   * The current menu entry's colours, by the menu accent (plan 2.10).
+   */
+  --color-sidebar-secondary: color-mix(in srgb, var(--sidebar-foreground) 68%, transparent);
+  --color-nav-active-bg: var(--nav-active-bg);
+  --color-nav-active-fg: var(--nav-active-fg);
   /* NortFox's two status pairs (docs/design/theming.md). */
   --color-ok-tint: var(--ok-tint);
   --color-ok-ink: var(--ok-ink);

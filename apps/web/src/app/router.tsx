@@ -1,28 +1,57 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The app's routes, from the session (plan 2.1): signed out, the login page;
-// signed in with no company, the company picker's page; with a company,
-// Startsida. The company is not in the address: the session holds it, as in
-// the established system. An address that the session's routes lack goes to
-// the session's start, through go.tsx, which takes a path of the app only.
+// signed in with no company, the company picker's page; with a company, the
+// frame, in a code-split file, at Startsida and the menu's other addresses,
+// and the picker's page. The company is not in the address: the session
+// holds it, as in the established system. The routes are keyed by the
+// person and the company, so a switch, or another tab's, leaves nothing of
+// the old company on the page (plan 2.1). The route stays where the person
+// or the company changed, but one that names a record lands on Startsida
+// (D54), however the change came: the tab's own switch, another tab's news,
+// or a read on the tab's return. An address that the session's routes lack
+// goes to the session's start, through go.tsx, which takes a path of the
+// app only.
 // While the session is read, nothing shows. When it cannot be read, the
 // server-failed look shows, and its "Försök igen" is busy while the session
 // is read again: one read at a time (plan 2.9).
 
-import { useState } from "react";
-import { Route, Routes } from "react-router";
+import { Suspense, useState } from "react";
+import { Route, Routes, useLocation } from "react-router";
 import { errorIdOf } from "../api/call.ts";
-import { CompaniesPage } from "../companies/companies-page.tsx";
 import { LoginPage } from "../login/login-page.tsx";
-import { StartPage } from "../start/start-page.tsx";
+import type { FrameProps } from "../frame/frame.tsx";
 import { texts } from "../texts.ts";
+import { lazyPage } from "./chunk-reload.tsx";
 import { ServerFailed } from "./failure.tsx";
 import { GoTo } from "./go.tsx";
 import { OutsidePage } from "./outside.tsx";
-import { useSession } from "./session.tsx";
+import { keyOf, useSession } from "./session.tsx";
 
-export function AppRoutes() {
+/**
+ * The company picker's page and the frame, each in a file of its own, so
+ * the first file holds the login page and stays within its budget
+ * (scripts/guards/web-dist-cli.ts): the picker's lists, its menus and the
+ * switcher load after the sign-in.
+ */
+const CompaniesPage = lazyPage(() => import("../companies/companies-page.tsx"));
+const Frame = lazyPage(() => import("../frame/frame.tsx"));
+
+/**
+ * The person and the company of the routes, and the address where they last
+ * changed, until the app moves from it: from there the frame lands on
+ * Startsida when the address names a record.
+ */
+interface Moved {
+  readonly key: string | undefined;
+  readonly at: string | undefined;
+}
+
+/** The routes; a test may give the frame its own menu, pages and place (FrameProps). */
+export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
   const { state, read } = useSession();
+  const { pathname } = useLocation();
+  const [moved, setMoved] = useState<Moved>({ key: undefined, at: undefined });
   const [retrying, setRetrying] = useState(false);
   // A busy button takes no click, so the session is read once at a time.
   const retry = () => {
@@ -49,12 +78,36 @@ export function AppRoutes() {
       );
     case "signed-in": {
       const { session } = state;
-      const start = session.company === undefined ? "/companies" : "/";
+      const { company } = session;
+      const key = keyOf(session);
+      // React renders again at once with the new state, before the routes render.
+      if (moved.key !== key) {
+        setMoved({ key, at: moved.key === undefined ? undefined : pathname });
+      } else if (moved.at !== undefined && moved.at !== pathname) {
+        setMoved({ key, at: undefined });
+      }
       return (
-        <Routes>
-          <Route path="/companies" element={<CompaniesPage session={session} />} />
-          {session.company !== undefined && <Route path="/" element={<StartPage />} />}
-          <Route path="*" element={<GoTo to={start} replace />} />
+        <Routes key={key}>
+          <Route
+            path="/companies"
+            element={
+              <Suspense fallback={null}>
+                <CompaniesPage session={session} />
+              </Suspense>
+            }
+          />
+          {company === undefined ? (
+            <Route path="*" element={<GoTo to="/companies" replace />} />
+          ) : (
+            <Route
+              path="*"
+              element={
+                <Suspense fallback={null}>
+                  <Frame session={{ ...session, company }} moved={moved.at === pathname} menu={frame.menu} pages={frame.pages} place={frame.place} />
+                </Suspense>
+              }
+            />
+          )}
         </Routes>
       );
     }

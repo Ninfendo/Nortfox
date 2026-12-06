@@ -1,0 +1,358 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// "Koppla bort användaren" (issue #13, I21's screen half; plan 2.5 and D31;
+// login.md, section 5): the row's menu "Fler val för {företag}" holds it.
+// It calls leaveCompany at once, with a key and no confirmation, and the
+// row leaves both lists with "Du är bortkopplad från {företag}.", in a status
+// that is there before the leave, also when the empty state follows. The last
+// system administrator's refusal shows the you-may-not look under the row
+// with the server's text, and the row stays. A row shows the failure of
+// the last action the person took there, a choice or a leave. After a leave
+// with the keys, focus goes to the row now in its place, or the one before
+// it, or to the search field, or to the page's heading after the last
+// company; focus that the person moved meanwhile stays. Leaving the
+// company the session is in ends the session, the login page shows, and
+// the other tabs hear of it.
+// The server's side is slice 2c's, and the browser suite's
+// (e2e/companies.spec.ts).
+
+import type { Company } from "@nortfox/client";
+import { sv, translator } from "@nortfox/i18n";
+import { describe, expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { COMPANY, COMPANY_B, NO_METHODS, SESSION, SESSION_IN_COMPANY, SIGNED_OUT, choiceOf, companiesPage, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
+import { renderApp } from "../../test/render-app.tsx";
+import { TAB_CHANNEL } from "../app/tabs.ts";
+
+const { t } = translator("sv", sv);
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+const rowOf = (name: string) => page.getByRole("button", { name: new RegExp(`^${name}`) });
+
+/** Opens a row's menu and chooses "Koppla bort användaren". */
+async function leave(company: Company) {
+  await page.getByRole("button", { name: t("companies.row-menu", { company: company.name }) }).first().click();
+  await page.getByRole("menuitem", { name: t("companies.leave") }).click();
+}
+
+describe("Koppla bort användaren", () => {
+  it("leaves with a key, and the row leaves both lists (I21)", async () => {
+    let member = [COMPANY, COMPANY_B];
+    const leaveCompany = vi.fn<(input: { readonly companyId: string }, options: { readonly idempotencyKey: string }) => Promise<void>>((input) => {
+      member = member.filter((company) => company.id !== input.companyId);
+      return Promise.resolve();
+    });
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION),
+      listCompanies: () => Promise.resolve(companiesPage(member)),
+      listRecentCompanies: () => Promise.resolve({ companies: member.filter((company) => company.id === COMPANY_B.id).map((company) => choiceOf(company)) }),
+      leaveCompany,
+    });
+    await renderApp(client, "/companies");
+    await expect.element(page.getByRole("region", { name: t("companies.recent") }).getByRole("button", { name: new RegExp(`^${COMPANY_B.name}`) })).toBeVisible();
+    await leave(COMPANY_B);
+    await expect.element(page.getByRole("status").getByText(t("companies.left", { company: COMPANY_B.name }))).toBeVisible();
+    await expect.poll(() => rowOf(COMPANY_B.name).elements().length).toBe(0);
+    await expect.element(rowOf(COMPANY.name)).toBeVisible();
+    expect(leaveCompany).toHaveBeenCalledTimes(1);
+    expect(leaveCompany.mock.calls[0]?.[0]).toEqual({ companyId: COMPANY_B.id });
+    expect(leaveCompany.mock.calls[0]?.[1]).toMatchObject({ idempotencyKey: expect.stringMatching(UUID) as string });
+  });
+
+  it("shows the empty state, and the confirmation, once the person has left the last company", async () => {
+    let member = [COMPANY];
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION),
+      listCompanies: () => Promise.resolve(companiesPage(member)),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+      leaveCompany: () => {
+        member = [];
+        return Promise.resolve();
+      },
+    });
+    await renderApp(client, "/companies");
+    await expect.element(rowOf(COMPANY.name)).toBeVisible();
+    // A live region that comes with its text already in it may not be read: the confirmation's status is there before the leave.
+    const statuses = [...document.querySelectorAll("[role=status]")];
+    await leave(COMPANY);
+    await expect.element(page.getByText(t("companies.none"))).toBeVisible();
+    await expect.element(page.getByRole("status").getByText(t("companies.left", { company: COMPANY.name }))).toBeVisible();
+    const confirmation = [...document.querySelectorAll("[role=status]")].find((status) => status.textContent === t("companies.left", { company: COMPANY.name }));
+    expect(statuses).toContain(confirmation);
+    await expect.element(page.getByRole("button", { name: t("session.logout") })).toBeVisible();
+  });
+
+  it("shows a refusal for a company in both lists under the row that the person used alone", async () => {
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION),
+      listCompanies: () => Promise.resolve({ items: [choiceOf(COMPANY), choiceOf(COMPANY_B, "owner")], total: 2 }),
+      listRecentCompanies: () => Promise.resolve({ companies: [choiceOf(COMPANY_B, "owner")] }),
+      leaveCompany: () => Promise.reject(refusal(422, "last-system-administrator", t("problem.last-system-administrator"))),
+    });
+    await renderApp(client, "/companies");
+    const recent = page.getByRole("region", { name: t("companies.recent") });
+    await recent.getByRole("button", { name: t("companies.row-menu", { company: COMPANY_B.name }) }).click();
+    await page.getByRole("menuitem", { name: t("companies.leave") }).click();
+    await expect.element(recent.getByRole("alert")).toHaveTextContent(t("problem.last-system-administrator"));
+    expect(page.getByRole("alert").elements()).toHaveLength(1);
+  });
+
+  it("shows the last system administrator's refusal in the you-may-not look under the row, and keeps the row (I21, D31)", async () => {
+    const detail = t("problem.last-system-administrator");
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION),
+      listCompanies: () => Promise.resolve({ items: [choiceOf(COMPANY, "owner")], total: 1 }),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+      leaveCompany: () => Promise.reject(refusal(422, "last-system-administrator", detail)),
+    });
+    await renderApp(client, "/companies");
+    await leave(COMPANY);
+    const item = page.getByRole("listitem").filter({ hasText: COMPANY.name });
+    const look = item.getByRole("alert");
+    await expect.element(look).toHaveTextContent(detail);
+    expect(look.element().getAttribute("data-look")).toBe("not-allowed");
+    expect(page.getByRole("button", { name: t("outside.retry") }).elements()).toEqual([]);
+    await expect.element(rowOf(COMPANY.name)).toBeVisible();
+  });
+
+  it.each([
+    ["the first of two rows", [COMPANY, COMPANY_B], 0, COMPANY_B.name],
+    ["the last of two rows", [COMPANY, COMPANY_B], 1, COMPANY.name],
+  ] as const)("keeps focus in the picker after a leave with the keys from %s: on the row now in its place, or the one before it", async (_case, companies, index, focused) => {
+    for (const answer of ["at once", "later"]) {
+      let member: readonly Company[] = companies;
+      const client = fakeClient({
+        getSession: () => Promise.resolve(SESSION),
+        listCompanies: () => Promise.resolve(companiesPage(member)),
+        listRecentCompanies: () => Promise.resolve({ companies: [] }),
+        leaveCompany: async (input) => {
+          if (answer === "later") {
+            await new Promise((resolve) => setTimeout(resolve, 100));
+          }
+          member = member.filter((company) => company.id !== input.companyId);
+        },
+      });
+      const app = await renderApp(client, "/companies");
+      await expect.element(rowOf(COMPANY_B.name)).toBeVisible();
+      await userEvent.keyboard(index === 0 ? "{ArrowDown}" : "{ArrowDown}{ArrowDown}");
+      await userEvent.tab();
+      await expect.element(page.getByRole("button", { name: t("companies.row-menu", { company: companies[index].name }) })).toHaveFocus();
+      await userEvent.keyboard("{Enter}");
+      await expect.element(page.getByRole("menuitem", { name: t("companies.leave") })).toBeVisible();
+      await userEvent.keyboard("{Enter}");
+      await expect.element(page.getByRole("status").getByText(t("companies.left", { company: companies[index].name }))).toBeVisible();
+      await expect.element(rowOf(focused)).toHaveFocus();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await expect.element(rowOf(focused)).toHaveFocus();
+      await app.shown.unmount();
+    }
+  });
+
+  it("leaves the focus where the person put it while the leave ran", async () => {
+    const answer = deferred<undefined>();
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION),
+      listCompanies: () => Promise.resolve(companiesPage([COMPANY, COMPANY_B])),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+      leaveCompany: () => answer.promise,
+    });
+    await renderApp(client, "/companies");
+    await leave(COMPANY);
+    await page.getByRole("searchbox").click();
+    await expect.element(page.getByRole("searchbox")).toHaveFocus();
+    answer.resolve(undefined);
+    await expect.element(page.getByRole("status").getByText(t("companies.left", { company: COMPANY.name }))).toBeVisible();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await expect.element(page.getByRole("searchbox")).toHaveFocus();
+  });
+
+  it("puts focus on the search field after a leave of a search's last match, and on the page's heading after the last company", async () => {
+    let member: readonly Company[] = [COMPANY, COMPANY_B];
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION),
+      listCompanies: (input) => Promise.resolve(companiesPage(member.filter((company) => company.name.includes(input?.query ?? "")))),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+      leaveCompany: (input) => {
+        member = member.filter((company) => company.id !== input.companyId);
+        return Promise.resolve();
+      },
+    });
+    await renderApp(client, "/companies");
+    await page.getByRole("searchbox").fill("My");
+    await expect.poll(() => rowOf(COMPANY.name).elements().length).toBe(0);
+    await userEvent.keyboard("{ArrowDown}");
+    await userEvent.tab();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("menuitem", { name: t("companies.leave") })).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText(t("companies.no-match", { text: "My" }))).toBeVisible();
+    await expect.element(page.getByRole("searchbox")).toHaveFocus();
+    await page.getByRole("searchbox").fill("");
+    await expect.element(rowOf(COMPANY.name)).toBeVisible();
+    await userEvent.keyboard("{ArrowDown}");
+    await userEvent.tab();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("menuitem", { name: t("companies.leave") })).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText(t("companies.none"))).toBeVisible();
+    await expect.element(page.getByRole("heading", { level: 1, name: t("companies.title") })).toHaveFocus();
+  });
+
+  it("shows the failure of the row's last action: a refused leave after a failed choice of the same row (login.md, section 5)", async () => {
+    const detail = t("problem.last-system-administrator");
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION),
+      listCompanies: () => Promise.resolve({ items: [choiceOf(COMPANY, "owner")], total: 1 }),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+      selectCompany: () => Promise.reject(refusal(500, "internal-error", t("problem.internal-error"))),
+      leaveCompany: () => Promise.reject(refusal(422, "last-system-administrator", detail)),
+    });
+    await renderApp(client, "/companies");
+    await rowOf(COMPANY.name).click();
+    await expect.element(page.getByRole("alert").getByText(t("companies.choose-failed"))).toBeVisible();
+    await leave(COMPANY);
+    const look = page.getByRole("listitem").filter({ hasText: COMPANY.name }).getByRole("alert");
+    await expect.element(look).toHaveTextContent(detail);
+    expect(look.element().getAttribute("data-look")).toBe("not-allowed");
+    expect(page.getByRole("alert").elements()).toHaveLength(1);
+  });
+
+  it.each([
+    ["a failed choice, then a failed leave", "leave", t("companies.leave-failed")],
+    ["a failed leave, then a failed choice", "choose", t("companies.choose-failed")],
+  ] as const)("sends the row's last action again with Försök igen, after %s, with its own key", async (_case, last, text) => {
+    const chosen: string[] = [];
+    const left: string[] = [];
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION),
+      listCompanies: () => Promise.resolve(companiesPage([COMPANY])),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+      selectCompany: (_input, { idempotencyKey }) => {
+        chosen.push(idempotencyKey);
+        return Promise.reject(refusal(500, "internal-error", t("problem.internal-error")));
+      },
+      leaveCompany: (_input, { idempotencyKey }) => {
+        left.push(idempotencyKey);
+        return Promise.reject(refusal(500, "internal-error", t("problem.internal-error")));
+      },
+    });
+    await renderApp(client, "/companies");
+    const choose = async () => {
+      await rowOf(COMPANY.name).click();
+      await expect.poll(() => chosen.length).toBeGreaterThan(0);
+    };
+    const leaveIt = async () => {
+      await leave(COMPANY);
+      await expect.poll(() => left.length).toBeGreaterThan(0);
+    };
+    if (last === "leave") {
+      await choose();
+      await leaveIt();
+    } else {
+      await leaveIt();
+      await choose();
+    }
+    await expect.element(page.getByRole("alert").getByText(text)).toBeVisible();
+    expect(page.getByRole("alert").elements()).toHaveLength(1);
+    const [choices, leaves] = [chosen.length, left.length];
+    await page.getByRole("button", { name: t("outside.retry") }).click();
+    await expect.poll(() => (last === "leave" ? left.length : chosen.length)).toBe((last === "leave" ? leaves : choices) + 1);
+    expect(last === "leave" ? chosen.length : left.length).toBe(last === "leave" ? choices : leaves);
+    const keys = last === "leave" ? left : chosen;
+    expect(keys.at(-1)).toBe(keys[0]);
+  });
+
+  it("shows the server-failed look under the row, and Försök igen sends the same key", async () => {
+    const keys: string[] = [];
+    let member = [COMPANY, COMPANY_B];
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION),
+      listCompanies: () => Promise.resolve(companiesPage(member)),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+      leaveCompany: (input, { idempotencyKey }) => {
+        keys.push(idempotencyKey);
+        if (keys.length === 1) {
+          return Promise.reject(refusal(500, "internal-error", t("problem.internal-error")));
+        }
+        member = member.filter((company) => company.id !== input.companyId);
+        return Promise.resolve();
+      },
+    });
+    await renderApp(client, "/companies");
+    await leave(COMPANY_B);
+    await expect.element(page.getByRole("alert").getByText(t("companies.leave-failed"))).toBeVisible();
+    await page.getByRole("button", { name: t("outside.retry") }).click();
+    await expect.poll(() => rowOf(COMPANY_B.name).elements().length).toBe(0);
+    expect(keys).toHaveLength(2);
+    expect(keys[1]).toBe(keys[0]);
+  });
+
+  it("shows the login page after the person leaves the company the session works in", async () => {
+    let signedIn = true;
+    const client = fakeClient({
+      getSession: () => (signedIn ? Promise.resolve(SESSION_IN_COMPANY) : Promise.reject(SIGNED_OUT())),
+      getLoginMethods: () => Promise.resolve(NO_METHODS),
+      listCompanies: () => Promise.resolve(companiesPage([COMPANY, COMPANY_B])),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+      leaveCompany: () => {
+        signedIn = false;
+        return Promise.resolve();
+      },
+    });
+    const app = await renderApp(client, "/companies");
+    // The leave ends the session on the server, so the other tabs hear of it.
+    const other = new BroadcastChannel(TAB_CHANNEL);
+    const heard: unknown[] = [];
+    other.addEventListener("message", (event: MessageEvent<unknown>) => {
+      heard.push(event.data);
+    });
+    await leave(COMPANY);
+    await expect.element(page.getByRole("button", { name: t("login.submit") })).toBeVisible();
+    expect(app.location()).toBe("/login");
+    await expect.poll(() => heard).toEqual([{ news: "signed-out" }]);
+    other.close();
+  });
+
+  it("sends one leave at a time", async () => {
+    let answer: () => void = () => undefined;
+    const leaveCompany = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION),
+      listCompanies: () => Promise.resolve(companiesPage([COMPANY, COMPANY_B])),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+      leaveCompany,
+    });
+    await renderApp(client, "/companies");
+    await leave(COMPANY);
+    await leave(COMPANY_B);
+    expect(leaveCompany).toHaveBeenCalledTimes(1);
+    answer();
+    await expect.element(page.getByRole("status").getByText(t("companies.left", { company: COMPANY.name }))).toBeVisible();
+  });
+
+  it.each([
+    ["a 403", () => refusal(403, "permission-missing", "Made-up detail of permission-missing."), "not-allowed"],
+    ["a 429 in the warning look", () => refusal(429, "too-many-requests", "Made-up detail of too-many-requests."), "warning"],
+    ["a refusal that the page has no words for", () => refusal(422, "made-up-rule", "Made-up detail of made-up-rule."), "refusal"],
+  ])("shows %s under the row with the server's text, and keeps the row", async (_case, answer, look) => {
+    const refused = answer();
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION),
+      listCompanies: () => Promise.resolve(companiesPage([COMPANY])),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+      leaveCompany: () => Promise.reject(refused),
+    });
+    await renderApp(client, "/companies");
+    await leave(COMPANY);
+    const shown = page.getByRole("listitem").filter({ hasText: COMPANY.name }).getByRole("alert");
+    await expect.element(shown).toHaveTextContent(refused.problem?.detail ?? "");
+    expect(shown.element().getAttribute("data-look")).toBe(look);
+    await expect.element(rowOf(COMPANY.name)).toBeVisible();
+  });
+});

@@ -12,7 +12,8 @@
 import AxeBuilder from "@axe-core/playwright";
 import { sv, translator } from "@nortfox/i18n";
 import { expect, test } from "./support/fixture.ts";
-import { person, unusedTotpCode } from "./support/person.ts";
+import { freshCode, remember } from "./support/people.ts";
+import { person } from "./support/person.ts";
 
 const { t } = translator("sv", sv);
 
@@ -24,10 +25,13 @@ test("signs in with the password and a TOTP code through Caddy, and a logout end
   await page.getByLabel(t("login.identifier")).fill(email);
   await page.getByLabel(t("login.password"), { exact: true }).fill(password);
   await page.getByRole("button", { name: t("login.submit") }).click();
-  await page.getByLabel(t("login.code")).fill(unusedTotpCode(signer));
+  // A step that no sign-in has used, and that the server takes now: the global setup may have used the next one.
+  const fresh = await freshCode(signer);
+  await page.getByLabel(t("login.code")).fill(fresh.code);
   await page.getByRole("button", { name: t("login.submit") }).click();
   await expect(page.getByRole("heading", { name: t("companies.title") })).toBeVisible();
   await expect(page).toHaveURL(/\/companies$/);
+  remember("owner", { totpStepUsed: fresh.step });
 
   const session = (await page.context().cookies()).find((cookie) => cookie.name === "__Host-nortfox-session");
   expect(session).toBeDefined();

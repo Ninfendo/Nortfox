@@ -1,0 +1,216 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The company switcher at the top of the sidebar, "Byt företag" (issue #13;
+// plan 2.5; docs/design/app-shell.md, Company switcher). Its button shows
+// the current company's initials on the menu's primary colour, its name and
+// its organisation number. It opens a popover, 300 px wide and never wider
+// than the screen less 32 px (D54), with focus in its search, which works
+// as the picker's does. Without a search: "Senaste" and up to 12 rows of
+// "Alla företag", with the count line when there are more; with one, the
+// matches, up to 12. The current company has a check. Up and Down move,
+// and the list scrolls to keep the active row in view; Enter switches, Esc
+// closes and gives focus back to the button, and "Alla företag" at its
+// foot opens the picker's page. A failure of the lists stands in their
+// place, and the search stays; a failure of "Senaste" counts only while it
+// shows, so not during a search. While the failure shows, no row and no
+// count line show, and the keys reach no row. A switch calls selectCompany
+// with a key; the frame takes the session it answers. When the sidebar is
+// collapsed to its icons, the button shows the initials alone, and keeps
+// the name and the number for a screen reader.
+
+import type { Company, CompanyChoice, Session } from "@nortfox/client";
+import { FieldError, initialsOf, Popover, PopoverContent, PopoverTrigger } from "@nortfox/ui";
+import { CheckIcon, ChevronsUpDown } from "lucide-react";
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type Ref, type RefObject } from "react";
+import { Link } from "react-router";
+import { texts } from "../texts.ts";
+import { refusalTextOf, useChoose } from "./choose.ts";
+import { CompanyName } from "./company-name.tsx";
+import { ListFailure, listFailureOf, queryProblemOf } from "./list-failure.tsx";
+import { POPOVER_ROWS, SEARCH_MAX_LENGTH, useCompanyPages, useRecentCompanies, useSearch } from "./lists.ts";
+import { RowFailure } from "./row-failure.tsx";
+
+export interface CompanySwitcherProps {
+  /** The company the session works in. */
+  readonly company: Company;
+  /** The session that selectCompany answered, for the frame to take. */
+  readonly onChosen: (session: Session) => void;
+  /** The switcher's button, which the frame puts focus on after the tab's own switch. */
+  readonly buttonRef?: Ref<HTMLButtonElement>;
+}
+
+export function CompanySwitcher({ company, onChosen, buttonRef }: CompanySwitcherProps) {
+  const [open, setOpen] = useState(false);
+  const search = useRef<HTMLInputElement>(null);
+  const chosen = useCallback(
+    (session: Session) => {
+      setOpen(false);
+      onChosen(session);
+    },
+    [onChosen],
+  );
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        ref={buttonRef}
+        render={
+          <button
+            type="button"
+            className="flex w-full min-w-0 items-center gap-2 overflow-hidden rounded-md p-2 text-left outline-none group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0.5 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+          />
+        }
+      >
+        <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-md bg-sidebar-primary text-xs font-medium text-sidebar-primary-foreground">
+          {initialsOf(company.name)}
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col group-data-[collapsible=icon]:sr-only">
+          <span className="truncate text-sm font-medium">{company.name}</span>
+          <span className="truncate text-xs text-sidebar-secondary">{company.organizationNumber}</span>
+        </span>
+        <ChevronsUpDown aria-hidden className="size-4 shrink-0 group-data-[collapsible=icon]:hidden" />
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        initialFocus={search}
+        aria-label={texts.t("companies.switch")}
+        className="w-[300px] max-w-[calc(100vw-2rem)] gap-2 p-2"
+      >
+        <Lists company={company} onChosen={chosen} search={search} />
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function Lists({ company, onChosen, search }: { readonly company: Company; readonly onChosen: (session: Session) => void; readonly search: RefObject<HTMLInputElement | null> }) {
+  const { t } = texts;
+  const id = useId();
+  const { typed, setTyped, query } = useSearch();
+  const searching = query !== "";
+  const recent = useRecentCompanies(!searching);
+  const pages = useCompanyPages(query, POPOVER_ROWS);
+  const { choice, choose } = useChoose(onChosen);
+  const [active, setActive] = useState(-1);
+  const listFailure = listFailureOf(recent, pages, searching);
+  const queryProblem = queryProblemOf(listFailure);
+  // While a failure stands in place of the lists, no row shows: the keys reach none, and no count line shows.
+  const shown = listFailure === undefined;
+  const recentChoices: readonly CompanyChoice[] = searching || !shown ? [] : (recent.data ?? []);
+  const first = shown ? pages.data?.pages[0] : undefined;
+  const allChoices = first?.items ?? [];
+  const options = [...recentChoices, ...allChoices];
+  const optionId = (index: number) => `${id}-option-${String(index)}`;
+  // The browser scrolls to no row that aria-activedescendant names, so the
+  // switcher does: the row that Enter would choose stays in view.
+  useEffect(() => {
+    document.getElementById(`${id}-option-${String(active)}`)?.scrollIntoView({ block: "nearest" });
+  }, [id, active]);
+  const onKey =(event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "ArrowDown" && options.length > 0) {
+      event.preventDefault();
+      setActive((index) => Math.min(index + 1, options.length - 1));
+    } else if (event.key === "ArrowUp" && options.length > 0) {
+      event.preventDefault();
+      setActive((index) => Math.max(index - 1, 0));
+    } else if (event.key === "Enter") {
+      const picked = options[active];
+      if (picked !== undefined) {
+        event.preventDefault();
+        choose(picked.company.id);
+      }
+    }
+  };
+  const rows = (choices: readonly CompanyChoice[], offset: number) =>
+    choices.map((one, place) => {
+        const index = offset + place;
+        const current = one.company.id === company.id;
+        return (
+          <div
+            key={`${String(offset)}:${one.company.id}`}
+            id={optionId(index)}
+            role="option"
+            aria-selected={index === active}
+            aria-checked={current}
+            onClick={() => {
+              choose(one.company.id);
+            }}
+            onPointerMove={() => {
+              setActive(index);
+            }}
+            className="flex cursor-default items-center gap-2 rounded-md p-2 aria-selected:bg-accent aria-selected:text-accent-foreground"
+          >
+            <CompanyName choice={one} />
+            {current && <CheckIcon aria-hidden className="size-4 shrink-0" />}
+          </div>
+        );
+      });
+  const group = (name: string, title: string, choices: readonly CompanyChoice[], offset: number) => (
+    <div role="group" aria-labelledby={`${id}-${name}`} className="flex flex-col">
+      <div id={`${id}-${name}`} role="presentation" className="px-2 py-1 text-xs font-medium text-muted-foreground">
+        {title}
+      </div>
+      {rows(choices, offset)}
+    </div>
+  );
+  const total = first?.total;
+  return (
+    <>
+      <input
+        ref={search}
+        type="text"
+        role="combobox"
+        aria-expanded={shown}
+        aria-controls={shown ? `${id}-list` : undefined}
+        aria-autocomplete="list"
+        aria-activedescendant={active >= 0 && active < options.length ? optionId(active) : undefined}
+        aria-label={t("companies.search")}
+        aria-invalid={queryProblem !== undefined}
+        aria-describedby={queryProblem === undefined ? undefined : `${id}-error`}
+        placeholder={t("companies.search")}
+        value={typed}
+        maxLength={SEARCH_MAX_LENGTH}
+        onChange={(event) => {
+          setTyped(event.target.value);
+          setActive(-1);
+        }}
+        onKeyDown={onKey}
+        className="h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring aria-invalid:border-destructive"
+      />
+      <FieldError id={`${id}-error`} className="px-2">
+        {queryProblem}
+      </FieldError>
+      {listFailure !== undefined ? (
+        <ListFailure
+          failure={listFailure}
+          onRetry={() => {
+            void recent.refetch();
+            void pages.refetch();
+          }}
+        />
+      ) : (
+        <div id={`${id}-list`} role="listbox" aria-label={t("companies.switch")} className="flex max-h-[60svh] flex-col gap-1 overflow-y-auto">
+          {recentChoices.length > 0 && group("recent", t("companies.recent"), recentChoices, 0)}
+          {searching ? rows(allChoices, 0) : allChoices.length > 0 && group("all", t("companies.all"), allChoices, recentChoices.length)}
+        </div>
+      )}
+      {searching && total === 0 && <p className="px-2 text-sm">{t("companies.no-match", { text: query })}</p>}
+      {total !== undefined && total > allChoices.length && (
+        <p className="px-2 text-xs text-muted-foreground">
+          {searching ? t("companies.count", { shown: allChoices.length, total }) : t("companies.count-search-more", { shown: allChoices.length, total })}
+        </p>
+      )}
+      {choice?.failure !== undefined && (
+        <RowFailure
+          failure={choice.failure}
+          failedText={t("companies.choose-failed")}
+          refusalText={refusalTextOf}
+          onRetry={() => {
+            choose(choice.companyId);
+          }}
+        />
+      )}
+      <Link to="/companies" className="rounded-md p-2 text-sm font-medium hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
+        {t("companies.all")}
+      </Link>
+    </>
+  );
+}

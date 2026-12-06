@@ -5,7 +5,8 @@
 // e-mail address, the password, the TOTP secret and the step of the code
 // that the compose test used. And the six digits of that secret (RFC 6238),
 // as the person's authenticator app gives them. The server takes each step
-// of a secret once, so a sign-in takes a step that no sign-in has used.
+// of a secret once, so a sign-in takes a step that no sign-in has used
+// (people.ts, freshCode).
 
 import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -53,14 +54,4 @@ export function totpCodeAt(secret: string, step: number): string {
   const mac = createHmac("sha1", base32Bytes(secret)).update(counter).digest();
   const offset = (mac.at(-1) ?? 0) & 0x0f;
   return String((mac.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, "0");
-}
-
-/**
- * A code of the person's secret that no sign-in has used: the code of now,
- * or, while now is still the step that the compose test used, the code of
- * the next step, which the server takes too (its window is one step on
- * each side).
- */
-export function unusedTotpCode({ totpSecret, totpStepUsed }: Person, at: number = Date.now()): string {
-  return totpCodeAt(totpSecret, Math.max(totpStep(at), totpStepUsed + 1));
 }

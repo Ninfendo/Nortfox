@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// What went wrong with a row's action, under the row (login.md, section 5;
+// rules.md, section 5): a refusal in its own words or the server's, a 429
+// and a 503 in the warning look (plan 2.1), the you-may-not look for a 403
+// and for the last system administrator's refusal (D31), and the
+// server-failed look with "Försök igen" for the rest. A 401 shows nothing
+// here: the login page follows. The lists of the picker and the switcher
+// show their failure the same way (list-failure.tsx).
+
+import { CircleAlert, Clock } from "lucide-react";
+import { errorIdOf, type Failure } from "../api/call.ts";
+import { ServerFailed } from "../app/failure.tsx";
+import { NotAllowed } from "../app/not-allowed.tsx";
+
+export interface RowFailureProps {
+  readonly failure: Failure;
+  /** What did not happen, for the server-failed look. */
+  readonly failedText: string;
+  /** The text of a refusal by its code, when the screen has its own words for it; undefined for the server's text. */
+  readonly refusalText: (code: string) => string | undefined;
+  readonly onRetry: () => void;
+}
+
+export function RowFailure({ failure, failedText, refusalText, onRetry }: RowFailureProps) {
+  if (failure.kind === "signed-out") {
+    return null;
+  }
+  if (failure.kind === "not-allowed" || (failure.kind === "refused" && failure.problem.code === "last-system-administrator")) {
+    return <NotAllowed alert>{failure.problem.detail}</NotAllowed>;
+  }
+  if (failure.kind === "refused") {
+    const wait = failure.status === 429 || failure.status === 503;
+    return (
+      <p
+        role="alert"
+        data-look={wait ? "warning" : "refusal"}
+        className={
+          wait
+            ? "flex items-start gap-2 rounded-lg bg-warning-tint p-3 text-warning-ink"
+            : "flex items-start gap-2 rounded-lg bg-[var(--destructive-tint)] p-3 text-[var(--destructive-ink)]"
+        }
+      >
+        {wait ? <Clock aria-hidden className="mt-0.5 size-4 shrink-0" /> : <CircleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />}
+        <span>{refusalText(failure.problem.code) ?? failure.problem.detail}</span>
+      </p>
+    );
+  }
+  return <ServerFailed text={failedText} errorId={errorIdOf(failure)} onRetry={onRetry} />;
+}
