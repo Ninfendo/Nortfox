@@ -13,10 +13,11 @@
 // 3. The token pages' paths answer the page: /invitations/<token>,
 //    /password-reset/<token> and /oauth/authorize.
 // 4. A brand logo that the folder lacks, and any other name under
-//    /brand-logos/, get 404, never the page. The made-up logo that run.sh
-//    put in the test's logo folder is served as it is, with UTF-8 as its
-//    charset, no-cache, with the logo path's own CSP, which keeps
-//    frame-ancestors 'none'.
+//    /brand-logos/, get 404, never the page, and not with a logo's SVG
+//    type, which goes only with a file that is there. The made-up logo
+//    that run.sh put in the test's logo folder is served as it is, with
+//    UTF-8 as its charset, no-cache, with the logo path's own CSP, which
+//    keeps frame-ancestors 'none'.
 // 5. A POST form in UTF-8 to an OIDC sign-in's callback, as Apple sends it,
 //    gets the server's answer, not Caddy's 405 or the page: a 303 to the GET
 //    callback at the install's origin, with only the code and the state.
@@ -79,13 +80,14 @@ function expectHeaders(answer: Response, path: string, csp: string): void {
   }
 }
 
-/** Checks that the answer is a 404 with no-cache and not the web app's page. */
+/** Checks that the answer is a 404 with no-cache, not the web app's page, and not labelled as a logo: the SVG type goes only with a file that is there (#162). */
 async function expectMissing(path: string): Promise<void> {
   const answer = await fetch(`${ORIGIN}${path}`);
   const body = await answer.text();
   check(answer.status === 404, `${path} answers ${String(answer.status)}, not 404.`);
   check(answer.headers.get("cache-control") === "no-cache", `${path} carries Cache-Control ${String(answer.headers.get("cache-control"))}, not no-cache.`);
   check(mediaTypeOf(answer) !== "text/html" && !body.includes("<title>NortFox</title>"), `${path} answers the web app's page in place of 404.`);
+  check(mediaTypeOf(answer) !== "image/svg+xml", `${path} answers 404 as ${String(answer.headers.get("content-type"))}, a logo's type.`);
 }
 
 async function thePage(): Promise<string> {
@@ -127,7 +129,7 @@ async function theLogos(): Promise<void> {
   await expectMissing("/brand-logos/microsoft.svg");
   await expectMissing("/brand-logos/other.svg");
   await expectMissing("/brand-logos/");
-  passed("a missing logo and any other name under /brand-logos/ get 404, never the page.");
+  passed("a missing logo and any other name under /brand-logos/ get 404, never the page and never as SVG.");
   const answer = await fetch(`${ORIGIN}/brand-logos/google.svg`);
   const body = await answer.text();
   check(answer.status === 200 && body === readFileSync(join(LOGOS, "google.svg"), "utf8"), `/brand-logos/google.svg answers ${String(answer.status)}, not the made-up logo.`);

@@ -285,6 +285,10 @@ secrets:
 
 with `"clientSecretFile": "/run/secrets/google-client-secret"` in the file's Google entry. Keep these files as you keep the other secrets.
 
+## The browsers
+
+The web app supports Chrome and Edge 111 and later, Safari 16.4 and later, and Firefox 128 and later. It is the list that Tailwind 4, which draws the app's styles, states, so the styles and the code have the same floor. The build writes the app for these browsers, and a guard keeps its code to the built-ins that each of them has. In an older browser the app may not load. Tell the people who use your install.
+
 ## Caddy
 
 Caddy serves one site, the host name in `NORTFOX_SITE_ADDRESS`, over HTTPS (`caddy/Caddyfile`). It passes exactly these paths to the server, on its port 4100 in the stack, as the request names them: in these letters, with any query, and with no dot segment (`.` or `..`, also escaped as `%2e`):
@@ -335,7 +339,7 @@ chmod 0755 brand-logos
 chmod 0644 brand-logos/*.svg
 ```
 
-`getLoginMethods` gives the brands whose file passed. Caddy serves the four names under `/brand-logos/`, `no-cache`, with UTF-8 as their charset, which wins over the encoding that a file's XML declaration names, with a CSP of their own that loads nothing and runs nothing, and 404 for any other path:
+`getLoginMethods` gives the brands whose file passed. Caddy serves the four names under `/brand-logos/`, `no-cache`, with UTF-8 as their charset, which wins over the encoding that a file's XML declaration names, with a CSP of their own that loads nothing and runs nothing. A missing file and any other path get a plain 404, with no SVG type:
 
 ```yaml
 services:
