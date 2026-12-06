@@ -8,10 +8,10 @@
 // and the root of each environment are only read. Every value is made up,
 // and the personnummer is one of the fixture guard's list.
 
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { X509Certificate } from "node:crypto";
 import { createServer as createTcpServer, type AddressInfo, type Socket } from "node:net";
-import { connect, getCACertificates, setDefaultCACertificates, type ConnectionOptions, type PeerCertificate } from "node:tls";
+import { connect, getCACertificates, setDefaultCACertificates, type ConnectionOptions, type PeerCertificate, type TLSSocket } from "node:tls";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { testCertificates } from "../../../../test/bankid-certificates.ts";
 import { standIn, type StandIn } from "../../../../test/bankid-stand-in.ts";
@@ -50,24 +50,19 @@ async function waitFor(done: () => boolean, ms: number): Promise<void> {
   }
 }
 
-/** A server on 127.0.0.1 that speaks no TLS: it drops each connection at once or at the client's first bytes, with a reset or a plain close. */
-async function dropping(when: "at-once" | "at-hello", how: "reset" | "close"): Promise<{ readonly endpoint: { readonly baseUrl: string }; close(): Promise<void> }> {
+/** A server for a test, at its base URL, and what stops it. */
+interface TestServer {
+  readonly endpoint: { readonly baseUrl: string };
+  close(): Promise<void>;
+}
+
+/** A server on 127.0.0.1 that speaks no TLS, and does `act` with each connection. */
+async function plainServer(act: (socket: Socket) => void): Promise<TestServer> {
   const sockets = new Set<Socket>();
   const server = createTcpServer((socket) => {
     sockets.add(socket);
     socket.on("error", () => undefined);
-    const drop = (): void => {
-      if (how === "reset") {
-        socket.resetAndDestroy();
-      } else {
-        socket.end();
-      }
-    };
-    if (when === "at-once") {
-      drop();
-    } else {
-      socket.once("data", drop);
-    }
+    act(socket);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;
@@ -85,13 +80,86 @@ async function dropping(when: "at-once" | "at-hello", how: "reset" | "close"): P
   };
 }
 
-/** What a raw TLS connection to the stand-in gives: "connected", or the error's code. */
-function connectCode(stand: StandIn, options: ConnectionOptions): Promise<string> {
-  const url = new URL(stand.endpoint.baseUrl);
+/** A server on 127.0.0.1 that speaks no TLS: it drops each connection at once or at the client's first bytes, with a reset or a plain close. */
+function dropping(when: "at-once" | "at-hello", how: "reset" | "close"): Promise<TestServer> {
+  return plainServer((socket) => {
+    const drop = (): void => {
+      if (how === "reset") {
+        socket.resetAndDestroy();
+      } else {
+        socket.end();
+      }
+    };
+    if (when === "at-once") {
+      drop();
+    } else {
+      socket.once("data", drop);
+    }
+  });
+}
+
+/** A server on 127.0.0.1 that answers the client's first bytes, its ClientHello, with `bytes`, and keeps the connection open. */
+function answeringHello(bytes: Buffer): Promise<TestServer> {
+  return plainServer((socket) => {
+    socket.once("data", () => {
+      socket.write(bytes);
+    });
+  });
+}
+
+/**
+ * OpenSSL's own TLS server on 127.0.0.1, at a free port, that speaks TLS 1.2
+ * alone: openssl s_server with the stand-in's server certificate, which asks
+ * for a client certificate of the client root. It verifies that certificate
+ * in the handshake, and refuses any other with its alert, as a server built
+ * on OpenSSL does. Node's own server verifies after the handshake and closes
+ * with no alert, so the stand-in cannot show this.
+ */
+async function tls12Server(): Promise<TestServer> {
+  const certificates = testCertificates();
+  const { certFile, keyFile } = certificates.server();
+  const args = ["s_server", "-accept", "127.0.0.1:0", "-tls1_2", "-cert", certFile, "-key", keyFile, "-Verify", "1", "-verify_return_error", "-CAfile", certificates.clientRoot().certFile, "-www"];
+  const child = spawn(process.env["NORTFOX_TEST_OPENSSL"] ?? "openssl", args, { stdio: ["pipe", "pipe", "pipe"] });
+  const ended = new Promise<void>((resolve) => {
+    child.once("close", () => {
+      resolve();
+    });
+  });
+  // Its output is read to its end, so a full pipe never stops it.
+  let output = "";
+  child.stderr.on("data", (chunk: Buffer) => {
+    output += chunk.toString("utf8");
+  });
+  const port = await new Promise<string>((resolve, reject) => {
+    child.stdout.on("data", (chunk: Buffer) => {
+      output += chunk.toString("utf8");
+      const accept = /^ACCEPT .*:(\d+)\r?$/m.exec(output);
+      if (accept?.[1] !== undefined) {
+        resolve(accept[1]);
+      }
+    });
+    child.once("error", reject);
+    child.once("close", (code) => {
+      reject(new Error(`openssl s_server ended with ${String(code)} before it listened: ${output}`));
+    });
+  });
+  return {
+    endpoint: { baseUrl: `https://127.0.0.1:${port}/rp/v6.0/` },
+    close: async () => {
+      child.kill();
+      await ended;
+    },
+  };
+}
+
+/** What a raw TLS connection to a server gives: by default "connected", or the error's code. */
+function connectCode(server: { readonly endpoint: { readonly baseUrl: string } }, options: ConnectionOptions, give: (socket: TLSSocket) => string = () => "connected"): Promise<string> {
+  const url = new URL(server.endpoint.baseUrl);
   return new Promise((resolve) => {
     const socket = connect({ host: url.hostname, port: Number(url.port), ...options }, () => {
+      const given = give(socket);
       socket.destroy();
-      resolve("connected");
+      resolve(given);
     });
     socket.on("error", (error: NodeJS.ErrnoException) => {
       resolve(error.code ?? error.message);
@@ -123,7 +191,7 @@ describe("the relying party provider", { timeout: 60_000 }, () => {
       test: { baseUrl: "https://appapi2.test.bankid.com/rp/v6.0/", root: TEST_ROOT },
     });
     expect(ENVIRONMENTS.production.root.pem).not.toBe(ENVIRONMENTS.test.root.pem);
-    // Each environment's provider is made from the environment alone. It calls nothing until asked.
+    // Each environment's provider is made, and calls nothing until asked. relying-party-environment.test.ts pins the base URL and the root that each one uses.
     const { client } = stand;
     for (const environment of ["production", "test"] as const) {
       const made = relyingPartyProvider(environment, client.pfx, client.passphrase);
@@ -350,6 +418,43 @@ describe("the relying party provider", { timeout: 60_000 }, () => {
     }
     expect(stand.requests.length).toBe(after);
     expect(after).toBe(before + 1);
+  });
+
+  it("under TLS 1.2, a client certificate that the server refuses with its alert in the handshake gives kind tls at a start, a collect and a cancel", async () => {
+    const server = await tls12Server();
+    try {
+      // The server speaks TLS 1.2 alone, and takes the client of the client root: the refusals below are the certificates'.
+      const { credentials } = stand;
+      const trusted = { secureContext: credentials.secureContext, checkServerIdentity: credentials.checkServerIdentity };
+      expect(await connectCode(server, trusted, (socket) => String(socket.getProtocol()))).toBe("TLSv1.2");
+      for (const refused of [testCertificates().expiredClient(), testCertificates().otherClient()]) {
+        for (const call of ["start", "collect", "cancel"] as const) {
+          const rp = relyingParty(server.endpoint, bankIdCredentials(refused.pfx, refused.passphrase, stand.serverRoot));
+          const error = await errorOf(call === "start" ? rp.start(START) : rp[call]("made-up-order"));
+          expect(error, `${call} with ${refused.file}`).toMatchObject({ source: "transport", code: "tls", status: undefined });
+        }
+      }
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("a TLS alert, or bytes that are not TLS, in answer to the ClientHello give kind tls, not connection", async () => {
+    const answers: readonly (readonly [string, Buffer])[] = [
+      // A record of TLS 1.2: a fatal alert, handshake_failure.
+      ["an alert", Buffer.from([0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x28])],
+      ["an answer of plain HTTP", Buffer.from("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")],
+    ];
+    for (const [what, bytes] of answers) {
+      const server = await answeringHello(bytes);
+      try {
+        const rp = relyingParty(server.endpoint, stand.credentials);
+        expect(await errorOf(rp.start(START)), what).toMatchObject({ source: "transport", code: "tls", status: undefined });
+        expect(await errorOf(rp.collect("made-up-order")), what).toMatchObject({ source: "transport", code: "tls", status: undefined });
+      } finally {
+        await server.close();
+      }
+    }
   });
 
   it("a time-out, a closed connection, a TLS failure and an unreadable answer give their fixed kinds", async () => {

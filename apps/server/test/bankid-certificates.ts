@@ -49,9 +49,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RUN_FOLDER } from "./run-folder.ts";
 
-/** A key and its certificate, in PEM, and the file of the certificate. */
+/** A key and its certificate, in PEM, and the file of each. */
 export interface KeyPair {
   readonly key: string;
+  readonly keyFile: string;
   readonly cert: string;
   readonly certFile: string;
 }
@@ -258,7 +259,7 @@ export function makeCertificates(openssl: string): Certificates {
     once(name, () => {
       request(name, commonName);
       issue(name, issuer.name, kind);
-      return { key: text(`${name}.key`), cert: text(`${name}.pem`), certFile: file(`${name}.pem`) };
+      return { key: text(`${name}.key`), keyFile: file(`${name}.key`), cert: text(`${name}.pem`), certFile: file(`${name}.pem`) };
     });
 
   /** The PKCS#12 file of a key and its certificate, with `chain` as its CA certificates. */
@@ -297,7 +298,7 @@ export function makeCertificates(openssl: string): Certificates {
         run(["req", "-new", "-key", `${clientRoot().name}.key`, "-out", "forged.csr", "-config", "openssl.cnf"].concat(subject("Stand-in client root")));
         issue("forged", "forger", "forged");
         writeFileSync(file("forged-chain.pem"), served.cert + text("forged.pem") + server.cert);
-        return { key: served.key, cert: text("forged-chain.pem"), certFile: file("forged-chain.pem") };
+        return { key: served.key, keyFile: served.keyFile, cert: text("forged-chain.pem"), certFile: file("forged-chain.pem") };
       }),
     serverOfWrongPurpose: () => leaf("server-of-wrong-purpose", "127.0.0.1", serverRoot(), "wrong_purpose"),
     serverUnderNoCa: () =>
@@ -307,7 +308,12 @@ export function makeCertificates(openssl: string): Certificates {
         request("server-under-no-ca", "127.0.0.1");
         issue("server-under-no-ca", "no-ca", "server");
         writeFileSync(file("server-under-no-ca-chain.pem"), text("server-under-no-ca.pem") + text("no-ca.pem"));
-        return { key: text("server-under-no-ca.key"), cert: text("server-under-no-ca-chain.pem"), certFile: file("server-under-no-ca-chain.pem") };
+        return {
+          key: text("server-under-no-ca.key"),
+          keyFile: file("server-under-no-ca.key"),
+          cert: text("server-under-no-ca-chain.pem"),
+          certFile: file("server-under-no-ca-chain.pem"),
+        };
       }),
     serverRootTwin: () =>
       once("server-root-twin", () => {

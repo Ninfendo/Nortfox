@@ -81,8 +81,10 @@ describe("the stand-in's certificates", MAKING, () => {
 
   it("the run's folder is removed, with every folder of certificates in it, when the run ends", () => {
     const before = process.env[RUN_FOLDER];
+    // The run's folder that this case makes lies outside the one that the run removes, so the case removes it whatever happens, also when openssl fails.
+    let removeRunFolder: (() => void) | undefined;
     try {
-      const removeRunFolder = setUpRunFolder();
+      removeRunFolder = setUpRunFolder();
       const runFolder = process.env[RUN_FOLDER];
       expect(runFolder).toBeDefined();
       expect(runFolder).not.toBe(before);
@@ -93,6 +95,7 @@ describe("the stand-in's certificates", MAKING, () => {
       expect(existsSync(root.certFile)).toBe(false);
       expect(existsSync(String(runFolder))).toBe(false);
     } finally {
+      removeRunFolder?.();
       if (before === undefined) {
         Reflect.deleteProperty(process.env, RUN_FOLDER);
       } else {
@@ -133,6 +136,7 @@ describe("the stand-in's certificates", MAKING, () => {
     expect(server.checkIP("127.0.0.1")).toBe("127.0.0.1");
     expect(server.checkHost("localhost")).toBe("localhost");
     expect(readFileSync(certificates.server().certFile, "utf8")).toBe(certificates.server().cert);
+    expect(readFileSync(certificates.server().keyFile, "utf8")).toBe(certificates.server().key);
 
     const byClientRoot = new X509Certificate(certificates.serverByClientRoot().cert);
     expect(byClientRoot.verify(clientRoot.publicKey)).toBe(true);

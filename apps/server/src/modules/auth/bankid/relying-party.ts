@@ -47,11 +47,15 @@
 // a 200 that is not in BankID's form. A TLS failure is an error code of
 // Node's TLS, of OpenSSL, or of a certificate's verification (TLS_CODE), or
 // the pin's refusal. A client certificate that BankID refuses comes under
-// TLS 1.3 as an alert after the handshake, so Node gives an ERR_SSL_ alert
-// code or, by timing, a reset: a reset before any answer, on a connection
-// whose handshake finished for this request, counts as tls too. Any other
-// reset is a connection failure: one before the handshake ended, one after
-// the answer started, and one on a kept connection.
+// TLS 1.2 as an alert within the handshake. Node gives an alert that comes
+// while the request still writes as EPROTO, not as an ERR_SSL_ code, so
+// EPROTO counts as tls; so do an alert and bytes that are not TLS in answer
+// to the ClientHello. Under TLS 1.3 the alert comes after the handshake, so
+// Node gives an ERR_SSL_ alert code or, by timing, a reset: a reset before
+// any answer, on a connection whose handshake finished for this request,
+// counts as tls too. Any other reset is a connection failure: one before the
+// handshake ended, one after the answer started, and one on a kept
+// connection.
 
 import { X509Certificate } from "node:crypto";
 import { Agent, request } from "node:https";
@@ -151,11 +155,12 @@ class TimedOut extends Error {
 
 /**
  * The error codes of a TLS failure: Node's own (ERR_TLS_), OpenSSL's
- * (ERR_SSL_), and every code that Node gives a certificate's failed
- * verification, of which UNSPECIFIED stands for one that Node has no name for.
+ * (ERR_SSL_), EPROTO, which Node gives for OpenSSL's failure on the write
+ * path, and every code that Node gives a certificate's failed verification,
+ * of which UNSPECIFIED stands for one that Node has no name for.
  */
 const TLS_CODE =
-  /^(?:ERR_TLS_|ERR_SSL_|CERT_|CRL_|UNABLE_TO_|DEPTH_ZERO_|SELF_SIGNED_|ERROR_IN_|(?:INVALID_CA|INVALID_PURPOSE|PATH_LENGTH_EXCEEDED|HOSTNAME_MISMATCH|OUT_OF_MEM|UNSPECIFIED)$)/;
+  /^(?:ERR_TLS_|ERR_SSL_|CERT_|CRL_|UNABLE_TO_|DEPTH_ZERO_|SELF_SIGNED_|ERROR_IN_|(?:EPROTO|INVALID_CA|INVALID_PURPOSE|PATH_LENGTH_EXCEEDED|HOSTNAME_MISMATCH|OUT_OF_MEM|UNSPECIFIED)$)/;
 
 /** The fixed kind of a failure before an answer. */
 function transportKind(error: unknown, answered: boolean, handshaken: boolean): "tls" | "timeout" | "connection" {

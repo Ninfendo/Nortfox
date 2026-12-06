@@ -2,9 +2,9 @@
 
 // The door to a BankID provider (plan 2.16 and 2.21): every call of the
 // provider goes through guardedBankId, which throws a provider's error on as
-// a plain one that names only the call, the error's kind and its status, so
-// a personnummer or a token in the provider's message never reaches the
-// report. And the data of BankID's animated QR code: bankid, the
+// a plain one that names only the call, the error's source, its kind and its
+// status, so a personnummer or a token in the provider's message never
+// reaches the report. And the data of BankID's animated QR code: bankid, the
 // qrStartToken, the whole seconds since the start, and the HMAC-SHA256 of
 // those seconds under the QR start secret. The values are made up.
 
