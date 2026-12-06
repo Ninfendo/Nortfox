@@ -351,7 +351,9 @@ const RANDOM_PARAMETERS = ["nonce", "code_challenge"];
  * each at most once: values made at random, which may hold a token's
  * pattern by chance (#172), so each is read by its form (RANDOM_VALUE).
  * The rest of the address, its other parameters decoded, holds no token,
- * also none glued to other characters.
+ * also none glued to other characters. The address is in the URL parser's
+ * own form, as the server writes it, so the parsed address that the scan
+ * reads holds all of the answer's text.
  */
 export function isOidcLocationAnswer(body: string): boolean {
   const parsed = parsedBody(body);
@@ -363,6 +365,10 @@ export function isOidcLocationAnswer(body: string): boolean {
     return false;
   }
   const url = new URL(location);
+  // The parser drops a path segment before a dot segment, and a token in it with it: an address that parsing changes is refused.
+  if (url.href !== location) {
+    return false;
+  }
   const consent = url.pathname === "/oauth/authorize";
   const name = consent ? "request" : "state";
   const carried = url.searchParams.getAll(name);

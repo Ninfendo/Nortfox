@@ -216,6 +216,12 @@ describe("the scan of an OIDC start's address", () => {
     return JSON.stringify({ location: url.href });
   }
 
+  /** The start's answer with its address written as it stands, `address` and then the start's query: an address that the URL parser changes, such as one with a dot segment. */
+  function startedAs(address: string): string {
+    const { search } = new URL((JSON.parse(started()) as { readonly location: string }).location);
+    return JSON.stringify({ location: `${address}${search}` });
+  }
+
   it("holds a made-up value that ANY_TOKEN matches inside", () => {
     expect(BY_CHANCE).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(tokensIn(BY_CHANCE)).toEqual([BY_CHANCE.slice(11)]);
@@ -250,6 +256,13 @@ describe("the scan of an OIDC start's address", () => {
       started({ nonce: `${BY_CHANCE}${token}` }),
       started({ code_challenge: token }),
       started({ code_challenge: `x${token}` }),
+      // A path segment that a dot segment after it takes out of the parsed address: the answer's text still holds the token.
+      startedAs(`https://idp.example.org/${token}/../authorize`),
+      startedAs(`https://idp.example.org/${token}/%2e%2e/authorize`),
+      startedAs(`https://idp.example.org/${token}/%2E%2E/authorize`),
+      startedAs(`https://idp.example.org/authorize/./${token}/..`),
+      JSON.stringify({ location: `https://nortfox.example/${token}/../oauth/authorize?request=${newToken("oauthRequest")}` }),
+      JSON.stringify({ location: `https://nortfox.example/${token}/%2e%2e/oauth/authorize?request=${newToken("oauthRequest")}` }),
     ];
     for (const leak of leaks) {
       expect(isOidcLocationAnswer(leak), leak).toBe(false);
