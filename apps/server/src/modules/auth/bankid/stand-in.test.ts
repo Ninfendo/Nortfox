@@ -207,4 +207,50 @@ describe("the stand-in", { timeout: 60_000 }, () => {
     // The next request is answered as usual again.
     expect((await send("auth", { endUserIp: "192.0.2.10" })).status).toBe(200);
   });
+
+  it("sends the status and the start of a body, and then stalls or closes the connection, as a test asks", async () => {
+    /** The status, the body's first bytes, and what comes after them within 300 ms: the body's end, an error, or nothing. */
+    const partly = (): Promise<{ readonly status: number; readonly start: string; readonly after: "end" | "error" | "nothing" }> =>
+      new Promise((resolve, reject) => {
+        const text = JSON.stringify({ orderRef: "x" });
+        const outgoing = request(
+          new URL("collect", stand.endpoint.baseUrl),
+          {
+            method: "POST",
+            agent: false,
+            ca: [stand.serverRoot],
+            pfx: stand.client.pfx,
+            passphrase: stand.client.passphrase,
+            headers: { "content-type": "application/json", "content-length": Buffer.byteLength(text) },
+          },
+          (incoming) => {
+            incoming.once("data", (chunk: Buffer) => {
+              const settle = (after: "end" | "error" | "nothing"): void => {
+                clearTimeout(timer);
+                resolve({ status: incoming.statusCode ?? 0, start: chunk.toString("utf8"), after });
+                outgoing.destroy();
+              };
+              const timer = setTimeout(() => {
+                settle("nothing");
+              }, 300);
+              incoming.on("end", () => {
+                settle("end");
+              });
+              incoming.on("error", () => {
+                settle("error");
+              });
+            });
+          },
+        );
+        outgoing.on("error", reject);
+        outgoing.end(text);
+      });
+    const sent = stand.stallNext();
+    expect(await partly()).toEqual({ status: 200, start: '{"orderRef":"', after: "nothing" });
+    await sent;
+    stand.breakNext();
+    expect(await partly()).toEqual({ status: 200, start: '{"orderRef":"', after: "error" });
+    // The next request is answered as usual again.
+    expect((await send("auth", { endUserIp: "192.0.2.10" })).status).toBe(200);
+  });
 });

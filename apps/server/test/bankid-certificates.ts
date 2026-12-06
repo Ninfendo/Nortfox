@@ -3,9 +3,12 @@
 // The certificates of the BankID stand-in (plan F11 and 2.5), made at test
 // time by the openssl command, since Node cannot issue a certificate. No key
 // and no certificate is in the repository. Each file is made on its first
-// use, once per process, in a new temporary folder that the process removes
-// when it ends. Every key is EC P-256. The passphrase of the PKCS#12 files
-// is made up and random, one per process.
+// use, once per process, in a new temporary folder. Under Vitest that folder
+// lies in the run's folder (run-folder.ts), which Vitest's main process
+// removes when the run ends: Vitest ends its workers with a signal, so no
+// handler of a worker's exit runs. A plain Node process removes its own
+// folder when it ends. Every key is EC P-256. The passphrase of the PKCS#12
+// files is made up and random, one per process.
 //
 // - The server root, and the stand-in's server certificate for 127.0.0.1
 //   and localhost that it issued.
@@ -15,6 +18,19 @@
 // - A server certificate for 127.0.0.1 that the client root issued: a
 //   server that shows it passes the chain's check through the CA inside the
 //   PKCS#12, and only the provider's pin of the root refuses it (S2).
+// - That certificate again, with a forged intermediate and the server root.
+//   The intermediate has the client root's subject and key, and names the
+//   server root as its issuer, but a key of its own signed it. So the
+//   chain's names reach the server root, but no signature of the server
+//   root's is in it. Node links a chain by names and key ids alone, so only
+//   a pin that checks each link's signature refuses it.
+// - A certificate for 127.0.0.1 of the server root for client
+//   authentication alone: Node refuses it as a server's with
+//   INVALID_PURPOSE.
+// - For the pin's own checks of a link: a certificate for 127.0.0.1 under an
+//   intermediate of the server root that is no CA, though its key usage
+//   lets it sign certificates; and a root with the server root's key under
+//   another subject, whose key signs as the server root's does.
 // - Another root, and a client certificate in PKCS#12 that it issued: the
 //   stand-in refuses it.
 // - An expired client certificate of the client root, in PKCS#12, made with
@@ -31,6 +47,7 @@ import { randomBytes, randomInt } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { RUN_FOLDER } from "./run-folder.ts";
 
 /** A key and its certificate, in PEM, and the file of the certificate. */
 export interface KeyPair {
@@ -66,6 +83,14 @@ export interface Certificates {
   client(): Pkcs12;
   /** A server certificate for 127.0.0.1 that the client root issued. */
   serverByClientRoot(): KeyPair;
+  /** That certificate's key, and the certificate with a forged intermediate and the server root, as a server sends its chain. */
+  serverWithForgedChain(): KeyPair;
+  /** A certificate for 127.0.0.1 of the server root for client authentication alone. */
+  serverOfWrongPurpose(): KeyPair;
+  /** A certificate for 127.0.0.1 and its issuer, which the server root issued as no CA though its key usage lets it sign certificates: the chain, leaf first. */
+  serverUnderNoCa(): KeyPair;
+  /** A root with the server root's key and another subject: its key signs as the server root's does, but its name issued nothing. */
+  serverRootTwin(): Root;
   otherRoot(): Root;
   /** A client certificate that the other root issued, in PKCS#12. */
   otherClient(): Pkcs12;
@@ -101,6 +126,26 @@ extendedKeyUsage = clientAuth
 subjectKeyIdentifier = hash
 authorityKeyIdentifier = keyid
 
+[forged]
+basicConstraints = critical, CA:TRUE
+keyUsage = critical, keyCertSign, cRLSign
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = none
+
+[wrong_purpose]
+basicConstraints = critical, CA:FALSE
+keyUsage = critical, digitalSignature
+extendedKeyUsage = clientAuth
+subjectAltName = IP:127.0.0.1, DNS:localhost
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid
+
+[no_ca]
+basicConstraints = critical, CA:FALSE
+keyUsage = critical, keyCertSign, digitalSignature
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid
+
 [ca]
 default_ca = expired
 
@@ -128,10 +173,10 @@ export function makeCertificates(openssl: string): Certificates {
   const passphrase = randomBytes(24).toString("base64url");
   const made = new Map<string, unknown>();
 
-  /** The folder, made at the first file, and removed when the process ends. */
+  /** The folder, made at the first file in the run's folder, or else in the system's, and removed when a plain process ends. */
   const here = (): string => {
     if (folder === undefined) {
-      const created = mkdtempSync(join(tmpdir(), "nortfox-bankid-"));
+      const created = mkdtempSync(join(process.env[RUN_FOLDER] ?? tmpdir(), "nortfox-bankid-"));
       folder = created;
       writeFileSync(join(created, "openssl.cnf"), CONFIG);
       process.once("exit", () => {
@@ -183,31 +228,36 @@ export function makeCertificates(openssl: string): Certificates {
     run(["req", "-new", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-noenc", "-keyout", `${name}.key`, "-out", `${name}.csr`, "-config", "openssl.cnf"].concat(subject(commonName)));
   };
 
+  /** Issues the certificate `name` of the signing request `name.csr` by `issuer`, with the extensions of `kind`. */
+  const issue = (name: string, issuer: string, kind: "server" | "client" | "wrong_purpose" | "forged" | "no_ca"): void => {
+    run([
+      "x509",
+      "-req",
+      "-in",
+      `${name}.csr`,
+      "-CA",
+      `${issuer}.pem`,
+      "-CAkey",
+      `${issuer}.key`,
+      "-set_serial",
+      String(randomInt(1, 2 ** 47)),
+      "-days",
+      "30",
+      "-sha256",
+      "-extfile",
+      "openssl.cnf",
+      "-extensions",
+      kind,
+      "-out",
+      `${name}.pem`,
+    ]);
+  };
+
   /** A certificate of `issuer`, with the extensions of `kind`. */
-  const leaf = (name: string, commonName: string, issuer: Root & { readonly name: string }, kind: "server" | "client"): KeyPair =>
+  const leaf = (name: string, commonName: string, issuer: Root & { readonly name: string }, kind: "server" | "client" | "wrong_purpose"): KeyPair =>
     once(name, () => {
       request(name, commonName);
-      run([
-        "x509",
-        "-req",
-        "-in",
-        `${name}.csr`,
-        "-CA",
-        `${issuer.name}.pem`,
-        "-CAkey",
-        `${issuer.name}.key`,
-        "-set_serial",
-        String(randomInt(1, 2 ** 47)),
-        "-days",
-        "30",
-        "-sha256",
-        "-extfile",
-        "openssl.cnf",
-        "-extensions",
-        kind,
-        "-out",
-        `${name}.pem`,
-      ]);
+      issue(name, issuer.name, kind);
       return { key: text(`${name}.key`), cert: text(`${name}.pem`), certFile: file(`${name}.pem`) };
     });
 
@@ -237,6 +287,33 @@ export function makeCertificates(openssl: string): Certificates {
       return pkcs12("client", "client", "client-root");
     },
     serverByClientRoot: () => leaf("server-by-client-root", "127.0.0.1", clientRoot(), "server"),
+    serverWithForgedChain: () =>
+      once("forged-chain", () => {
+        const served = leaf("server-by-client-root", "127.0.0.1", clientRoot(), "server");
+        const server = serverRoot();
+        // The forger: a root with the server root's subject and a key of its own.
+        root("forger", "Stand-in server root");
+        // The intermediate: the client root's subject and key, issued by the forger, with no authority key id that would tell the forger from the server root.
+        run(["req", "-new", "-key", `${clientRoot().name}.key`, "-out", "forged.csr", "-config", "openssl.cnf"].concat(subject("Stand-in client root")));
+        issue("forged", "forger", "forged");
+        writeFileSync(file("forged-chain.pem"), served.cert + text("forged.pem") + server.cert);
+        return { key: served.key, cert: text("forged-chain.pem"), certFile: file("forged-chain.pem") };
+      }),
+    serverOfWrongPurpose: () => leaf("server-of-wrong-purpose", "127.0.0.1", serverRoot(), "wrong_purpose"),
+    serverUnderNoCa: () =>
+      once("server-under-no-ca", () => {
+        request("no-ca", "Stand-in intermediate that is no CA");
+        issue("no-ca", serverRoot().name, "no_ca");
+        request("server-under-no-ca", "127.0.0.1");
+        issue("server-under-no-ca", "no-ca", "server");
+        writeFileSync(file("server-under-no-ca-chain.pem"), text("server-under-no-ca.pem") + text("no-ca.pem"));
+        return { key: text("server-under-no-ca.key"), cert: text("server-under-no-ca-chain.pem"), certFile: file("server-under-no-ca-chain.pem") };
+      }),
+    serverRootTwin: () =>
+      once("server-root-twin", () => {
+        run(["req", "-x509", "-new", "-key", `${serverRoot().name}.key`, "-out", "server-root-twin.pem", "-days", "30"].concat(subject("Stand-in server root twin"), ["-config", "openssl.cnf", "-extensions", "root"]));
+        return { cert: text("server-root-twin.pem"), certFile: file("server-root-twin.pem") };
+      }),
     otherRoot: () => root("other-root", "Stand-in other root"),
     otherClient: () => {
       leaf("other-client", "Stand-in client of another root", otherRoot(), "client");

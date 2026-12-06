@@ -15,10 +15,12 @@
 // invalidParameters. A cancel fails a pending order with userCancel.
 //
 // A test drives it as it drives the fake provider: complete, fail and hint
-// an order by its reference, and answerNext, hangNext and closeNext for the
-// next request, whatever it is. It records each request: the connection, the
-// HTTP version, the method, the path, the content type, the client
-// certificate's subject and the parsed body, with userVisibleData decoded.
+// an order by its reference, and answerNext, hangNext, closeNext, stallNext
+// and breakNext for the next request, whatever it is. It can show another
+// server certificate than its own (StandInOptions). It records each
+// request: the connection, the HTTP version, the method, the path, the
+// content type, the client certificate's subject and the parsed body, with
+// userVisibleData decoded.
 // It is test support only. No file that the build ships imports it, and no
 // setting of an install points at it. Every value it gives is made up.
 
@@ -66,14 +68,20 @@ export interface StandInOrder {
 }
 
 export interface StandInOptions {
-  /** Serves the server certificate for 127.0.0.1 that the client root issued, in place of its own (S2). */
-  readonly serverIssuedByClientRoot?: boolean;
+  /**
+   * The server certificate it shows: its own, of the server root (the
+   * default); the one for 127.0.0.1 that the client root issued (S2); that
+   * one with a forged intermediate and the server root, a chain whose names
+   * reach the server root though no signature of the server root's is in it;
+   * or one of the server root for client authentication alone.
+   */
+  readonly serverCertificate?: "own" | "issued-by-client-root" | "forged-chain" | "wrong-purpose";
 }
 
 export interface StandIn {
   /** Where the stand-in answers: its base URL, as an environment of the provider has one. */
   readonly endpoint: { readonly baseUrl: string };
-  /** The PEM of the server root: the root that a provider of the stand-in trusts, and that issued its server certificate unless serverIssuedByClientRoot. */
+  /** The PEM of the server root: the root that a provider of the stand-in trusts, and that issued its own server certificate. */
   readonly serverRoot: string;
   /** The client's PKCS#12, which the stand-in takes, and its passphrase. */
   readonly client: Pkcs12;
@@ -95,6 +103,10 @@ export interface StandIn {
   hangNext(): void;
   /** The next request's connection is closed with no answer. */
   closeNext(): void;
+  /** The next request gets the status 200 and the start of a body, and then nothing until the stand-in closes. The promise settles once those are sent. */
+  stallNext(): Promise<void>;
+  /** The next request gets the status 200 and the start of a body, and then its connection is closed. */
+  breakNext(): void;
   /** Stops the server and closes every connection. */
   close(): Promise<void>;
 }
@@ -112,7 +124,12 @@ const REQUIREMENT_FIELDS: ReadonlySet<string> = new Set(["cardReader", "certific
 const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
 /** What the next request gets, when a test has said. */
-type Next = { readonly kind: "answer"; readonly status: number; readonly body: unknown } | { readonly kind: "hang" } | { readonly kind: "close" };
+type Next =
+  | { readonly kind: "answer"; readonly status: number; readonly body: unknown }
+  | { readonly kind: "hang" }
+  | { readonly kind: "close" }
+  | { readonly kind: "stall"; readonly sent: () => void }
+  | { readonly kind: "break" };
 
 /** A refusal in BankID's error form. */
 class Refusal extends Error {
@@ -200,7 +217,12 @@ function answer(response: ServerResponse, status: number, body: unknown): void {
 /** Starts a stand-in on 127.0.0.1 at a free port. */
 export async function standIn(options: StandInOptions = {}): Promise<StandIn> {
   const certificates = testCertificates();
-  const served = options.serverIssuedByClientRoot === true ? certificates.serverByClientRoot() : certificates.server();
+  const served = {
+    own: () => certificates.server(),
+    "issued-by-client-root": () => certificates.serverByClientRoot(),
+    "forged-chain": () => certificates.serverWithForgedChain(),
+    "wrong-purpose": () => certificates.serverOfWrongPurpose(),
+  }[options.serverCertificate ?? "own"]();
   const requests: StandInRequest[] = [];
   const orders = new Map<string, StandInOrder>();
   const connections = new WeakMap<object, number>();
@@ -273,6 +295,20 @@ export async function standIn(options: StandInOptions = {}): Promise<StandIn> {
     }
     if (told?.kind === "close") {
       socket.destroy();
+      return;
+    }
+    if (told?.kind === "stall" || told?.kind === "break") {
+      response.writeHead(200, { "content-type": "application/json" });
+      if (told.kind === "stall") {
+        hanging.push(response);
+      }
+      response.write('{"orderRef":"', () => {
+        if (told.kind === "stall") {
+          told.sent();
+        } else {
+          socket.destroy();
+        }
+      });
       return;
     }
     if (told?.kind === "answer") {
@@ -369,6 +405,14 @@ export async function standIn(options: StandInOptions = {}): Promise<StandIn> {
     },
     closeNext() {
       next = { kind: "close" };
+    },
+    stallNext() {
+      return new Promise<void>((resolve) => {
+        next = { kind: "stall", sent: resolve };
+      });
+    },
+    breakNext() {
+      next = { kind: "break" };
     },
     async close() {
       for (const response of hanging.splice(0)) {

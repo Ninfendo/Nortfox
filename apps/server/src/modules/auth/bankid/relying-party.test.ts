@@ -10,6 +10,7 @@
 
 import { execFile } from "node:child_process";
 import { X509Certificate } from "node:crypto";
+import { createServer as createTcpServer, type AddressInfo, type Socket } from "node:net";
 import { connect, getCACertificates, setDefaultCACertificates, type ConnectionOptions, type PeerCertificate } from "node:tls";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { testCertificates } from "../../../../test/bankid-certificates.ts";
@@ -34,6 +35,54 @@ async function errorOf(promise: Promise<unknown>): Promise<RelyingPartyError> {
   );
   expect(error).toBeInstanceOf(RelyingPartyError);
   return error as RelyingPartyError;
+}
+
+/** The PEM blocks of a chain, in its order. */
+function pemsOf(chain: string): string[] {
+  return chain.match(/-----BEGIN CERTIFICATE-----[^-]+-----END CERTIFICATE-----/g) ?? [];
+}
+
+/** Waits by the real clock until `done`, or `ms` have passed. setImmediate is never faked, so it runs under fake timers too. */
+async function waitFor(done: () => boolean, ms: number): Promise<void> {
+  const end = performance.now() + ms;
+  while (!done() && performance.now() < end) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
+/** A server on 127.0.0.1 that speaks no TLS: it drops each connection at once or at the client's first bytes, with a reset or a plain close. */
+async function dropping(when: "at-once" | "at-hello", how: "reset" | "close"): Promise<{ readonly endpoint: { readonly baseUrl: string }; close(): Promise<void> }> {
+  const sockets = new Set<Socket>();
+  const server = createTcpServer((socket) => {
+    sockets.add(socket);
+    socket.on("error", () => undefined);
+    const drop = (): void => {
+      if (how === "reset") {
+        socket.resetAndDestroy();
+      } else {
+        socket.end();
+      }
+    };
+    if (when === "at-once") {
+      drop();
+    } else {
+      socket.once("data", drop);
+    }
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  return {
+    endpoint: { baseUrl: `https://127.0.0.1:${String(port)}/rp/v6.0/` },
+    close: () =>
+      new Promise<void>((resolve) => {
+        for (const socket of sockets) {
+          socket.destroy();
+        }
+        server.close(() => {
+          resolve();
+        });
+      }),
+  };
 }
 
 /** What a raw TLS connection to the stand-in gives: "connected", or the error's code. */
@@ -153,7 +202,7 @@ describe("the relying party provider", { timeout: 60_000 }, () => {
   });
 
   it("refuses with tls a stand-in server certificate issued by the client root that the client's PKCS#12 carries", async () => {
-    const byClientRoot = await standIn({ serverIssuedByClientRoot: true });
+    const byClientRoot = await standIn({ serverCertificate: "issued-by-client-root" });
     try {
       const { client } = byClientRoot;
       const credentials = bankIdCredentials(client.pfx, client.passphrase, byClientRoot.serverRoot);
@@ -172,11 +221,27 @@ describe("the relying party provider", { timeout: 60_000 }, () => {
     }
   });
 
-  it("checks the host name first, and then that the chain ends at the given root", () => {
-    const root = testCertificates().serverRoot().cert;
-    const { checkServerIdentity } = bankIdCredentials(stand.client.pfx, stand.client.passphrase, root);
-    const pinned = (fingerprint256: string, issuer?: "self" | PeerCertificate): PeerCertificate => {
-      const certificate = { subject: { CN: "Made-up root" }, subjectaltname: "IP Address:127.0.0.1", fingerprint256 } as unknown as PeerCertificate & { issuerCertificate?: PeerCertificate };
+  it("refuses with tls a certificate of the client root that comes with a forged intermediate and the server root", async () => {
+    const forged = await standIn({ serverCertificate: "forged-chain" });
+    try {
+      const credentials = bankIdCredentials(forged.client.pfx, forged.client.passphrase, forged.serverRoot);
+      const check = vi.fn(credentials.checkServerIdentity);
+      const error = await errorOf(relyingParty(forged.endpoint, { ...credentials, checkServerIdentity: check }).start(START));
+      expect(error).toMatchObject({ source: "transport", code: "tls", status: undefined });
+      // The chain passed through the CA inside the PKCS#12, its names reach the server root, and the pin refused the forged link.
+      expect(check).toHaveBeenCalledTimes(1);
+      expect(forged.requests).toEqual([]);
+    } finally {
+      await forged.close();
+    }
+  });
+
+  it("checks the host name first, and then each link's signature up to the given root", () => {
+    const certificates = testCertificates();
+    const { checkServerIdentity } = bankIdCredentials(stand.client.pfx, stand.client.passphrase, certificates.serverRoot().cert);
+    /** A certificate as Node gives a peer's, linked to the issuer that Node found for it. */
+    const peer = (pem: string, issuer?: PeerCertificate | "self"): PeerCertificate => {
+      const certificate: PeerCertificate & { issuerCertificate?: PeerCertificate } = new X509Certificate(pem).toLegacyObject();
       if (issuer === "self") {
         certificate.issuerCertificate = certificate;
       } else if (issuer !== undefined) {
@@ -184,15 +249,33 @@ describe("the relying party provider", { timeout: 60_000 }, () => {
       }
       return certificate;
     };
-    const serverRootSha = new X509Certificate(root).fingerprint256;
-    // A chain that ends at the given root, and one that ends at another.
-    expect(checkServerIdentity("127.0.0.1", pinned("AA:BB", pinned(serverRootSha, "self")))).toBeUndefined();
-    expect(checkServerIdentity("127.0.0.1", pinned("AA:BB", pinned("CC:DD", "self")))).toBeInstanceOf(Error);
-    // A certificate with no issuer given counts as the top of its chain.
-    expect(checkServerIdentity("127.0.0.1", pinned(serverRootSha))).toBeUndefined();
-    expect(checkServerIdentity("127.0.0.1", pinned("AA:BB"))).toBeInstanceOf(Error);
+    const refused = (certificate: PeerCertificate, why: string): void => {
+      expect(checkServerIdentity("127.0.0.1", certificate), why).toMatchObject({ name: "RootNotPinned" });
+    };
+    const serverRoot = peer(certificates.serverRoot().cert, "self");
+    const server = certificates.server().cert;
+    expect(checkServerIdentity("127.0.0.1", peer(server, serverRoot))).toBeUndefined();
     // Another host name fails before the pin is read.
-    expect(checkServerIdentity("192.0.2.1", pinned(serverRootSha, "self"))).toMatchObject({ code: "ERR_TLS_CERT_ALTNAME_INVALID" });
+    expect(checkServerIdentity("192.0.2.1", peer(server, serverRoot))).toMatchObject({ code: "ERR_TLS_CERT_ALTNAME_INVALID" });
+    refused(peer(server), "a chain that ends before the given root");
+    refused(peer(certificates.serverByClientRoot().cert, peer(certificates.clientRoot().cert, "self")), "a chain that ends at another root");
+    refused(peer(server, peer(certificates.serverRootTwin().cert, serverRoot)), "links to a CA whose key signed them but whose name issued nothing");
+    const [underNoCa, noCa] = pemsOf(certificates.serverUnderNoCa().cert);
+    refused(peer(String(underNoCa), peer(String(noCa), serverRoot)), "a link to an issuer that is no CA");
+    const [leaf, intermediate] = pemsOf(certificates.serverWithForgedChain().cert);
+    refused(peer(String(leaf), peer(String(intermediate), serverRoot)), "a link whose signature fails");
+  });
+
+  it("refuses with tls a server certificate that verification refuses with a code of its own, such as one for client authentication alone", async () => {
+    const wrong = await standIn({ serverCertificate: "wrong-purpose" });
+    try {
+      expect(await connectCode(wrong, { secureContext: wrong.credentials.secureContext, rejectUnauthorized: true })).toBe("INVALID_PURPOSE");
+      const error = await errorOf(relyingParty(wrong.endpoint, wrong.credentials).start(START));
+      expect(error).toMatchObject({ source: "transport", code: "tls", status: undefined });
+      expect(wrong.requests).toEqual([]);
+    } finally {
+      await wrong.close();
+    }
   });
 
   describe("trusts the given root alone, never the default store", () => {
@@ -295,6 +378,59 @@ describe("the relying party provider", { timeout: 60_000 }, () => {
     expect(await errorOf(rp.collect(orderRef))).toMatchObject({ source: "transport", code: "unreadable-answer", status: 200 });
     // The provider goes on after each.
     await expect(rp.collect(orderRef)).resolves.toEqual({ status: "pending", hintCode: "outstandingTransaction" });
+  });
+
+  it("a connection that drops before its TLS handshake ends is a connection failure, not tls", async () => {
+    for (const when of ["at-once", "at-hello"] as const) {
+      for (const how of ["reset", "close"] as const) {
+        const server = await dropping(when, how);
+        try {
+          const rp = relyingParty(server.endpoint, stand.credentials);
+          expect(await errorOf(rp.start(START)), `${when} ${how}`).toMatchObject({ source: "transport", code: "connection", status: undefined });
+          expect(await errorOf(rp.collect("made-up-order")), `${when} ${how}`).toMatchObject({ source: "transport", code: "connection", status: undefined });
+        } finally {
+          await server.close();
+        }
+      }
+    }
+  });
+
+  it("a connection that breaks after the answer started is a connection failure, on a connection made for the call and on a kept one", async () => {
+    stand.breakNext();
+    expect(await errorOf(provider().start(START))).toMatchObject({ source: "transport", code: "connection", status: undefined });
+    const rp = provider();
+    await rp.start(START);
+    stand.breakNext();
+    expect(await errorOf(rp.start(START))).toMatchObject({ source: "transport", code: "connection", status: undefined });
+  });
+
+  it("a body that stalls after the status times out at the same 10 seconds, counted from the request's start", async () => {
+    const rp = provider();
+    const sent = stand.stallNext();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let outcome: unknown = "pending";
+      void rp
+        .start(START)
+        .then(
+          () => "answered",
+          (error: unknown) => error,
+        )
+        .then((value) => {
+          outcome = value;
+        });
+      // The status and the body's start reach the provider meanwhile.
+      await sent;
+      await waitFor(() => false, 200);
+      vi.advanceTimersByTime(REQUEST_TIMEOUT_MS - 1);
+      await waitFor(() => false, 50);
+      expect(outcome).toBe("pending");
+      vi.advanceTimersByTime(1);
+      await waitFor(() => outcome !== "pending", 5000);
+      expect(outcome).toMatchObject({ source: "transport", code: "timeout", status: undefined });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("each request's time-out is 10 seconds, from its start to the answer's end", async () => {

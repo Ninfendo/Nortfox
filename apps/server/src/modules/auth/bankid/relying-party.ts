@@ -12,7 +12,11 @@
 // store are never read. Node also trusts every CA certificate inside the
 // PKCS#12, and a file from BankID Keygen carries its issuing chain. So the
 // handshake pins the root too: after Node has verified the chain and the
-// host name, the chain must end at the root that was given, by its SHA-256.
+// host name, the chain must reach the root that was given, by its SHA-256.
+// The chain that Node gives the check is not the one it verified: Node links
+// the certificates that the server sent by their names and key ids alone,
+// and checks no signature. So the pin checks each link itself: the issuer
+// is a CA, it issued the certificate by name, and its key signed it.
 // Certificate verification is never turned off.
 //
 // The wire. Each call sends Content-Type application/json with no charset,
@@ -40,17 +44,20 @@
 // unsupportedMediaType), and unknown-code for any other status. BankID's
 // details is never read. A failure before an answer is one of four fixed
 // kinds of the transport: tls, timeout, connection, or unreadable-answer for
-// a 200 that is not in BankID's form. A client certificate that BankID
-// refuses comes under TLS 1.3 as an alert after the handshake, so Node gives
-// an ERR_SSL_ alert code or, by timing, a reset: a reset before any answer,
-// on a connection made for this request, counts as tls too. A reset on a
-// kept connection is a connection failure.
+// a 200 that is not in BankID's form. A TLS failure is an error code of
+// Node's TLS, of OpenSSL, or of a certificate's verification (TLS_CODE), or
+// the pin's refusal. A client certificate that BankID refuses comes under
+// TLS 1.3 as an alert after the handshake, so Node gives an ERR_SSL_ alert
+// code or, by timing, a reset: a reset before any answer, on a connection
+// whose handshake finished for this request, counts as tls too. Any other
+// reset is a connection failure: one before the handshake ended, one after
+// the answer started, and one on a kept connection.
 
 import { X509Certificate } from "node:crypto";
 import { Agent, request } from "node:https";
 import type { IncomingMessage } from "node:http";
 import { isIP } from "node:net";
-import { checkServerIdentity, createSecureContext, type DetailedPeerCertificate, type PeerCertificate, type SecureContext } from "node:tls";
+import { checkServerIdentity, createSecureContext, type DetailedPeerCertificate, type PeerCertificate, type SecureContext, type TLSSocket } from "node:tls";
 import { RelyingPartyError, type BankIdCollected, type BankIdProvider, type BankIdStart, type BankIdStarted } from "./provider.ts";
 import { PRODUCTION_ROOT, TEST_ROOT, type PinnedRoot } from "./roots.ts";
 
@@ -98,19 +105,29 @@ class RootNotPinned extends Error {
   }
 }
 
-/** The top of a certificate's chain as Node gives it: the certificate whose issuer is itself, or the last one with no issuer given. */
-function topOf(certificate: PeerCertificate): PeerCertificate {
+/**
+ * Whether a certificate's chain, as Node gives it, reaches the root whose
+ * SHA-256 is `pin`, each link issued by a CA whose key signed it. A chain
+ * that ends before the root, at another root, or at a link that fails, does
+ * not.
+ */
+function reachesPin(certificate: PeerCertificate, pin: string): boolean {
   const seen = new Set<PeerCertificate>();
-  let top = certificate;
-  while (!seen.has(top)) {
-    seen.add(top);
-    const issuer = (top as Partial<DetailedPeerCertificate>).issuerCertificate;
-    if (issuer === undefined) {
-      break;
+  let link = certificate;
+  while (link.fingerprint256 !== pin) {
+    seen.add(link);
+    const issuer = (link as Partial<DetailedPeerCertificate>).issuerCertificate;
+    if (issuer === undefined || seen.has(issuer)) {
+      return false;
     }
-    top = issuer;
+    const issued = new X509Certificate(link.raw);
+    const parent = new X509Certificate(issuer.raw);
+    if (!parent.ca || !issued.checkIssued(parent) || !issued.verify(parent.publicKey)) {
+      return false;
+    }
+    link = issuer;
   }
-  return top;
+  return true;
 }
 
 /** The credentials of an install's PKCS#12 and its passphrase, trusting `root` alone, a PEM. */
@@ -119,8 +136,8 @@ export function bankIdCredentials(pfx: Buffer, passphrase: string, root: string)
   const pin = new X509Certificate(root).fingerprint256;
   return {
     secureContext,
-    // Node calls it only once the chain has verified against the context's own store.
-    checkServerIdentity: (hostname, certificate) => checkServerIdentity(hostname, certificate) ?? (topOf(certificate).fingerprint256 === pin ? undefined : new RootNotPinned()),
+    // Node calls it only once the chain has verified against the context's own store, which holds the PKCS#12's CA certificates too.
+    checkServerIdentity: (hostname, certificate) => checkServerIdentity(hostname, certificate) ?? (reachesPin(certificate, pin) ? undefined : new RootNotPinned()),
   };
 }
 
@@ -132,11 +149,16 @@ class TimedOut extends Error {
   }
 }
 
-/** The error codes of a TLS failure, as Node and OpenSSL give them. */
-const TLS_CODE = /^(?:ERR_TLS_|ERR_SSL_|CERT_|UNABLE_TO_|DEPTH_ZERO_|SELF_SIGNED_)/;
+/**
+ * The error codes of a TLS failure: Node's own (ERR_TLS_), OpenSSL's
+ * (ERR_SSL_), and every code that Node gives a certificate's failed
+ * verification, of which UNSPECIFIED stands for one that Node has no name for.
+ */
+const TLS_CODE =
+  /^(?:ERR_TLS_|ERR_SSL_|CERT_|CRL_|UNABLE_TO_|DEPTH_ZERO_|SELF_SIGNED_|ERROR_IN_|(?:INVALID_CA|INVALID_PURPOSE|PATH_LENGTH_EXCEEDED|HOSTNAME_MISMATCH|OUT_OF_MEM|UNSPECIFIED)$)/;
 
 /** The fixed kind of a failure before an answer. */
-function transportKind(error: unknown, answered: boolean, reused: boolean): "tls" | "timeout" | "connection" {
+function transportKind(error: unknown, answered: boolean, handshaken: boolean): "tls" | "timeout" | "connection" {
   if (error instanceof TimedOut) {
     return "timeout";
   }
@@ -144,8 +166,8 @@ function transportKind(error: unknown, answered: boolean, reused: boolean): "tls
   if (error instanceof RootNotPinned || (typeof code === "string" && TLS_CODE.test(code))) {
     return "tls";
   }
-  // Under TLS 1.3 a client certificate that BankID refuses can come as a reset after the handshake.
-  return code === "ECONNRESET" && !answered && !reused ? "tls" : "connection";
+  // Under TLS 1.3 a client certificate that BankID refuses can come as a reset after this request's handshake.
+  return code === "ECONNRESET" && !answered && handshaken ? "tls" : "connection";
 }
 
 /** The code of BankID's Errors page that each status stands for, when the body gives no readable errorCode. */
@@ -283,8 +305,17 @@ function exchange(agent: Agent, url: URL, body: unknown, timeoutMs: number): Pro
         incoming.on("error", fail);
       },
     );
+    // Whether a handshake finished for this request. A kept connection finished its own before, so it is authorized already, and no listener waits on it.
+    let handshaken = false;
+    outgoing.once("socket", (socket: TLSSocket) => {
+      if (!socket.authorized) {
+        socket.once("secureConnect", () => {
+          handshaken = true;
+        });
+      }
+    });
     function fail(error: unknown): void {
-      const kind = transportKind(error, answered, outgoing.reusedSocket);
+      const kind = transportKind(error, answered, handshaken);
       settle(() => {
         reject(new RelyingPartyError(kind, undefined, "transport"));
       });
