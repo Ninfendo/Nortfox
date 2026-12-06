@@ -501,7 +501,7 @@ describe("the scan of a BankID order's answers", () => {
   });
 
   it("fails on an address that BankID saw on a device, as a whole address in any letter case, in an answer, a report and a row, and passes one inside another address", () => {
-    const addresses = { deviceAddresses: ["198.51.100.9", "2001:0db8:0000:0000:0000:0000:0000:0009", "::ffff:198.51.100.7"] };
+    const addresses = { deviceAddresses: ["198.51.100.9", "2001:0db8:0000:0000:0000:0000:0000:0009", "::ffff:198.51.100.7", "2001:db8:0:2::9"] };
     expect(() => {
       expectNoSecretsInAnswers(
         [JSON.stringify({ ipAddress: "198.51.100.90" }), JSON.stringify({ ipAddress: "198.51.100.7" }), JSON.stringify({ ipAddress: "2001:0db8:0000:0000:0000:0000:0000:00091" })],
@@ -518,12 +518,20 @@ describe("the scan of a BankID order's answers", () => {
       expectNoSecretsInAnswers([], [new Error("The device 198.51.100.9 differs.")], addresses);
     }).toThrow("A password or a code reached a report.");
     // A sentence's last period and a port end an address, as nothing that cannot make it part of a longer address does.
+    // So does a label's colon before it: only an IPv6 group's colon, or two colons or more before an IPv4 address, go on to a longer address.
     for (const text of [
       "BankID saw the device at 198.51.100.9.",
       "BankID saw the device at 198.51.100.9:443",
       "BankID saw the device at 198.51.100.9: no match",
       "BankID saw the device at 2001:0db8:0000:0000:0000:0000:0000:0009.",
       "BankID saw the device at [2001:0db8:0000:0000:0000:0000:0000:0009]:443",
+      "device:198.51.100.9",
+      "ipAddress:198.51.100.9",
+      "BankID saw the device at ip:198.51.100.9",
+      "deviceIp:198.51.100.9 differs",
+      "face:198.51.100.9",
+      "device:2001:db8:0:2::9",
+      "BankID saw the device at 2001:db8:0:2::9: no match",
     ]) {
       expect(() => {
         expectNoSecretsInAnswers([], [new Error(text)], addresses);
@@ -537,6 +545,13 @@ describe("the scan of a BankID order's answers", () => {
     expect(() => {
       expectNoSecretsInAnswers([], [new Error("Not 198.51.100.9.5, nor 4.198.51.100.9, nor 2001:0db8:0000:0000:0000:0000:0000:0009.1.")], addresses);
     }).not.toThrow();
+    // So does the start of an IPv6 address before an IPv4 one, and an IPv6 group before or after an IPv6 one.
+    for (const text of ["Not ::ffff:198.51.100.9.", "Not 64:ff9b::198.51.100.9.", "Not 0:0:0:0:0:ffff:198.51.100.9.", "Not 1:2001:db8:0:2::9.", "Not 2001:db8:0:2::9:1."]) {
+      expect(() => {
+        expectNoSecretsInAnswers([JSON.stringify({ detail: text })], [new Error(text)], addresses);
+      }, text).not.toThrow();
+      expect(holdsSecret(JSON.stringify({ message: text }), addresses), text).toBe(false);
+    }
     expect(holdsSecret(JSON.stringify({ details: { ipAddress: "198.51.100.9" } }), addresses)).toBe(true);
     expect(holdsSecret(JSON.stringify({ kept: `\\x${Buffer.from("198.51.100.9").toString("hex")}` }), addresses)).toBe(true);
     expect(holdsSecret(JSON.stringify({ details: { ipAddress: "198.51.100.90" } }), addresses)).toBe(false);

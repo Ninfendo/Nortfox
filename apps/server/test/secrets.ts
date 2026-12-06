@@ -424,22 +424,44 @@ export function isRecoveryCodeAnswer(body: string): boolean {
 }
 
 /**
+ * What, in a lower-case text, makes an address part of a longer address,
+ * each read at a place in the text by its lastIndex. Before an IPv4 address:
+ * a digit, a letter, a dot after a digit, or the start of an IPv6 address
+ * with two colons or more, such as ::ffff: or 64:ff9b::. Before an IPv6
+ * address: a digit, a letter, a dot after a digit, a whole group of one to
+ * four hex digits with its colon, or a double colon. After an IPv4 address:
+ * a digit, a letter, or a dot before a digit. After an IPv6 address: the
+ * same, or a colon before a hex digit.
+ */
+const LONGER_ADDRESS = {
+  beforeIpv4: /(?<=[0-9a-z]|[0-9]\.|(?:^|[^0-9a-z])(?:[0-9a-f]{0,4}:){2,})/y,
+  beforeIpv6: /(?<=[0-9a-z]|[0-9]\.|(?:^|[^0-9a-z])[0-9a-f]{1,4}:|::)/y,
+  afterIpv4: /(?=[0-9a-z]|\.[0-9])/y,
+  afterIpv6: /(?=[0-9a-z]|\.[0-9]|:[0-9a-f])/y,
+};
+
+/** Whether `pattern`, one of LONGER_ADDRESS's, holds at `place` in `text`. */
+function holdsAt(pattern: RegExp, text: string, place: number): boolean {
+  pattern.lastIndex = place;
+  return pattern.test(text);
+}
+
+/**
  * Whether a text holds one of the addresses that BankID saw on a device, as a
  * whole address, in any letter case: nothing beside it makes it part of a
- * longer address. Before it, that is a digit, a letter or a colon, or a dot
- * after a digit. After it, a digit, a letter, or a dot before a digit, and
- * after an IPv6 address a colon too. So a sentence's last period ends an
- * address, and so does a port after an IPv4 address.
+ * longer address (LONGER_ADDRESS). So a sentence's last period ends an
+ * address, and so do a port after an IPv4 address and a label's colon before
+ * an address, as in "device:198.51.100.9".
  */
 function holdsDeviceAddress(text: string, secrets: SecretsInClear): boolean {
   const folded = text.toLowerCase();
   return (secrets.deviceAddresses ?? []).some((address) => {
     const sought = address.toLowerCase();
-    const longerAfter = sought.includes(":") ? /^(?:[0-9a-z:]|\.[0-9])/ : /^(?:[0-9a-z]|\.[0-9])/;
+    const ipv6 = sought.includes(":");
+    const longerBefore = ipv6 ? LONGER_ADDRESS.beforeIpv6 : LONGER_ADDRESS.beforeIpv4;
+    const longerAfter = ipv6 ? LONGER_ADDRESS.afterIpv6 : LONGER_ADDRESS.afterIpv4;
     for (let found = folded.indexOf(sought); found !== -1; found = folded.indexOf(sought, found + 1)) {
-      const before = folded.slice(Math.max(0, found - 2), found);
-      const after = folded.slice(found + sought.length, found + sought.length + 2);
-      if (!/(?:[0-9a-z:]|[0-9]\.)$/.test(before) && !longerAfter.test(after)) {
+      if (!holdsAt(longerBefore, folded, found) && !holdsAt(longerAfter, folded, found + sought.length)) {
         return true;
       }
     }
