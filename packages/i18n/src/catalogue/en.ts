@@ -212,6 +212,12 @@ export const en = {
   "field.permissions-with-full": "{field} cannot come with full: true. Give one of the two.",
   "field.recovery-change-missing": "{field} is missing: give mobile, email, or emailCode with the code that was sent to the new address.",
   "field.recovery-change-several": "{field} cannot come with another of mobile, email and emailCode. Give one of them in each call.",
+  "field.return-path-this-device-only": "{field} is only for an order for this device, kind this-device.",
+  "field.path-control-character": "{field} holds a line break or another control character, which a path never holds.",
+  "field.return-url-too-long": {
+    one: "{field} makes the return URL longer than {count} character, which BankID takes at most: the install's origin, the path and the nonce must fit within it.",
+    other: "{field} makes the return URL longer than {count} characters, which BankID takes at most: the install's origin, the path and the nonce must fit within them.",
+  },
   "field.cursor": "{field} is not a cursor that this server made for this list. Start the list again without it.",
   "field.idempotency-key-missing": "{field} is missing. A write takes an idempotency key.",
   "field.idempotency-key-form": "{field} must be 1 to 255 characters of visible ASCII without \" and \\.",

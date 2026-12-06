@@ -32,7 +32,7 @@ import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appPool, appPoolHolding, bearer, postMcp, untilAtGate, type AppPool, type ProblemBody } from "../../../test/api.ts";
 import { freshDatabase, inTransaction, type TestDatabase } from "../../../test/database.ts";
-import { bankIdSignIn, collectLogin, confirmLogin, freeNumber, startVerification, startedLogin, turnOnBankId, verifiedOrder, type FakeBankId } from "../../../test/bankid.ts";
+import { bankIdSignIn, collectLogin, confirmLogin, freeNumber, startVerification, startedLogin, turnOnBankId, verifiedOrder, type FakeBankId, type StartedLogin } from "../../../test/bankid.ts";
 import { PERSONAL_IDENTITY_NUMBERS } from "../../../test/identities.ts";
 import { TestIdentityProvider } from "../../../test/identity-provider.ts";
 import { backAt, callbackOidc, expectRefusedTo, linkAccount, linkCodeOf, linkFields, linkOidcWith, startLink, startOidc } from "../../../test/oidc.ts";
@@ -189,7 +189,7 @@ describe("deleting an identity", () => {
     let account: string;
     let oidcBack: { readonly search: string; readonly login: string | undefined };
     /** A BankID login order that the person's personnummer signs after the deletion, started before it. */
-    let bankIdOrder: { readonly orderId: string; readonly autoStartToken: string; readonly login: string };
+    let bankIdOrder: StartedLogin;
 
     beforeAll(async () => {
       administrator = await aPerson();
