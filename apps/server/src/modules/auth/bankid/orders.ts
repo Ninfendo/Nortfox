@@ -1,17 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// What the BankID sign-in and the BankID verification share (plan 2.16):
-// how long an order works, the refusal of an install with no provider, and
-// the order's QR start secret, which access.bankid_orders keeps only sealed,
-// under the install key, for its order alone. The browser gets NortFox's own
-// order id (nfb_), the auto-start token and the QR data of the moment, never
-// the secret: each collect computes fresh QR data from the secret, the
-// qrStartToken and the seconds since the provider answered the start.
+// What the BankID sign-in and the BankID verification share (plan 2.16;
+// slice 2f, plan 2.11, 2.12 and F16 to F21): how long an order works, the
+// refusal of an install with no provider, the order's QR start secret, and
+// for an order for this device its nonce, its return URL and its start
+// address. access.bankid_orders keeps the QR start secret and the start
+// address only sealed, under the install key, for their order alone, and the
+// nonce only as its hash. The browser gets NortFox's own order id (nfb_) and
+// the order's kind, and by the kind either the QR data of the moment or the
+// auto-start token, never the secret: each collect of an order for another
+// device computes fresh QR data from the secret, the qrStartToken and the
+// seconds since the provider answered the start. The nonce goes to BankID
+// only inside the return URL, which the BankID app opens when the person is
+// done, and comes back in a collect's body.
 
-import type { BankIdOrder } from "@nortfox/contract";
-import type { RuleRefusal } from "../../../api/operation.ts";
+import { BANKID_RETURN_URL_MAX, fieldIssue, type BankIdKind, type BankIdOrder, type FieldIssue } from "@nortfox/contract";
+import type { Later, RuleRefusal } from "../../../api/operation.ts";
 import type { InstallKey } from "../../../auth/install-key.ts";
 import { open, seal } from "../../../auth/secret-box.ts";
+import { newToken, tokenHash } from "../../../auth/tokens.ts";
+import { checkDeviceAddress, normalisedAddress } from "./address.ts";
 import { qrData, type BankIdStarted } from "./provider.ts";
 import { message } from "@nortfox/i18n";
 
@@ -75,7 +83,111 @@ export function freshQrData(installKey: InstallKey, order: QrSource, at: Date): 
   return qrData(order.qr_start_token, secret.toString("utf8"), (at.getTime() - order.started_at.getTime()) / 1000);
 }
 
-/** The answer of a start: NortFox's order id, the auto-start token, and the QR data at the start. */
-export function orderAnswer(orderId: string, started: BankIdStarted): BankIdOrder {
-  return { orderId, autoStartToken: started.autoStartToken, qrData: qrData(started.qrStartToken, started.qrStartSecret, 0) };
+/**
+ * The answer of a start, by the order's kind: NortFox's order id and the
+ * kind, and the QR data at the start for an order for another device, or the
+ * auto-start token for one for this device. So no answer of an order for
+ * another device holds the auto-start token, and no app link for it can be
+ * passed on.
+ */
+export function orderAnswer(orderId: string, kind: BankIdKind, started: BankIdStarted): BankIdOrder {
+  return kind === "other-device"
+    ? { orderId, kind, qrData: qrData(started.qrStartToken, started.qrStartSecret, 0) }
+    : { orderId, kind, autoStartToken: started.autoStartToken };
+}
+
+/**
+ * The return URL of an order for this device, which the BankID app opens
+ * when the person is done: the install's origin, the path, and the nonce in
+ * the fragment. The path is the one the start gave, read as a URL reads it,
+ * so a character that a URL writes encoded goes so, and it stays a path of
+ * the install's origin. A URL over BankID's 512 characters gives the field
+ * problem at /returnPath, and nothing is started.
+ */
+export function returnUrlOf(publicOrigin: string, returnPath: string, nonce: string): { readonly returnUrl: string } | { readonly problems: FieldIssue[] } {
+  const returnUrl = `${new URL(returnPath, publicOrigin).href}#nonce=${nonce}`;
+  return returnUrl.length > BANKID_RETURN_URL_MAX
+    ? { problems: [fieldIssue("return-url-too-long", "/returnPath", { maximum: BANKID_RETURN_URL_MAX })] }
+    : { returnUrl };
+}
+
+/** Whether `nonce`, which a collect brought, is the order's: an order for another device has none, so every nonce is wrong for it. */
+export function nonceMatches(nonceHash: Buffer | null, nonce: string): boolean {
+  return nonceHash?.equals(tokenHash(nonce)) ?? false;
+}
+
+/** The start address of an order for this device, in the form the device address check reads (address.ts), sealed under the install key for that order alone. */
+export function sealStartAddress(installKey: InstallKey, orderRef: string, startAddress: string): Buffer {
+  return seal(installKey, "provider-secret v1", Buffer.from(normalisedAddress(startAddress), "utf8"), startAddressContext(orderRef));
+}
+
+/** The start address of an order for this device, opened in memory for the device address check. One that does not open is the server's fault, as a QR start secret's is. */
+export function openStartAddress(installKey: InstallKey, orderRef: string, sealed: Buffer): string {
+  const address = open(installKey, "provider-secret v1", sealed, startAddressContext(orderRef));
+  if (address === undefined) {
+    throw new Error(
+      `A BankID order's start address does not open with the install secret of key id ${String(installKey.keyId)}. Its sealed form names key id ${String(sealed[1])}.`,
+    );
+  }
+  return address.toString("utf8");
+}
+
+/** The return path of an order for this device when its start gives none: the login page for a sign-in, the person's own page for a verification. */
+export const DEFAULT_RETURN_PATHS = { login: "/login", verification: "/me" } as const;
+
+/** What the start of an order for this device adds: the nonce, which only the return URL carries to BankID, and the return URL. */
+export interface ThisDeviceStart {
+  readonly nonce: string;
+  readonly returnUrl: string;
+}
+
+/**
+ * A new nonce and the return URL of an order for this device, from the
+ * start's return path: undefined for an order for another device, or the
+ * field problem of a return URL over BankID's 512 characters.
+ */
+export function thisDeviceStart(
+  publicOrigin: string,
+  kind: BankIdKind,
+  returnPath: string,
+): ThisDeviceStart | { readonly problems: FieldIssue[] } | undefined {
+  if (kind !== "this-device") {
+    return undefined;
+  }
+  const nonce = newToken("bankidNonce");
+  const url = returnUrlOf(publicOrigin, returnPath, nonce);
+  return "problems" in url ? url : { nonce, returnUrl: url.returnUrl };
+}
+
+/** What a report says of a device address check that was skipped: its reason, and never an address. */
+export function addressCheckSkipped(reason: "private" | "family"): string {
+  return `A BankID order for this device skipped its device address check: ${reason}.`;
+}
+
+/**
+ * An order as the device address check reads it: its kind, its reference,
+ * and its sealed start address, which an order for this device always has
+ * and one for another device never (the table's bankid_orders_this_device_form).
+ */
+export type AddressSource =
+  | { readonly kind: "other-device"; readonly order_ref: string; readonly start_address: null }
+  | { readonly kind: "this-device"; readonly order_ref: string; readonly start_address: Buffer };
+
+/**
+ * Whether the device that signed an order may complete it (address.ts): an
+ * order for another device always; one for this device unless BankID saw
+ * the device at another address than its public start address of the same
+ * family. The start address is opened in memory, and BankID's address is
+ * compared once and kept nowhere. A skipped check is reported after the
+ * answer, with its reason and no address.
+ */
+export function devicePasses(installKey: InstallKey, order: AddressSource, deviceIpAddress: string, later: Later): boolean {
+  if (order.kind === "other-device") {
+    return true;
+  }
+  const check = checkDeviceAddress(openStartAddress(installKey, order.order_ref, order.start_address), deviceIpAddress);
+  if (check.outcome === "skip") {
+    later(() => Promise.reject(new Error(addressCheckSkipped(check.reason))));
+  }
+  return check.outcome !== "differ";
 }

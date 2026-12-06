@@ -335,9 +335,10 @@ describe("the limit in the app", () => {
 
     function bankIdCall(app: ServerApp, step: "start" | "collect" | "confirm", bindings: unknown): Promise<Response> {
       const path = step === "start" ? "/v1/auth/bankid" : `/v1/auth/bankid/${ORDER}/${step}`;
-      const body = step === "start" ? {} : step === "confirm" ? { password: "ett-lösenord" } : undefined;
-      const headers = { origin: TEST_PUBLIC_ORIGIN, ...(body === undefined ? {} : { "content-type": "application/json" }) };
-      return Promise.resolve(app.hono.request(path, { method: "POST", headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }, bindings));
+      // Each as the web app sends it: a start names its kind, and a collect sends {} (slice 2f).
+      const body = step === "start" ? { kind: "other-device" } : step === "confirm" ? { password: "ett-lösenord" } : {};
+      const headers = { origin: TEST_PUBLIC_ORIGIN, "content-type": "application/json" };
+      return Promise.resolve(app.hono.request(path, { method: "POST", headers, body: JSON.stringify(body) }, bindings));
     }
 
     it.each(["start", "collect", "confirm"] as const)("counts each %s of a BankID sign-in in the bucket of its address", async (step) => {

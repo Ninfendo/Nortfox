@@ -30,7 +30,13 @@
 //   fails on a BankID auto-start token or QR start token in any report, and
 //   in any answer but the start's that gives them and, for the QR start
 //   token, a pending collect's QR data: so no stored answer that a repeat
-//   shows, and no problem, holds one.
+//   shows, and no problem, holds one. An address that BankID saw on a
+//   device fails in any answer, any report and any row: the server compares
+//   it once, in memory, and keeps it nowhere (slice 2f). It counts as a
+//   whole address, in any letter case, and in a row as the hexadecimal of
+//   its text too. A test writes each in lower case, in a form that no
+//   request of the test has, so the sign-in entries, which hold the
+//   request's address, stay in the scan.
 // - expectNoSecretsInMails reads every mail that the fake mail sink kept. A
 //   mail carries one secret, a link's token or a code on a line of its own,
 //   and holds no other: no password, recovery code or TOTP secret, no token
@@ -224,15 +230,15 @@ function isChallengeAnswer(body: string): boolean {
 /**
  * Whether a body is the answer of startBankIdLogin or of
  * startBankIdVerification, which gives a BankID order's id: the order id, the
- * auto-start token and the QR data, and nothing else, with no other token.
+ * kind, and the QR data of an order for another device or the auto-start
+ * token of one for this device, and nothing else, with no other token.
  */
 function isBankIdOrderAnswer(body: string): boolean {
   const parsed = parsedBody(body);
-  if (typeof parsed !== "object" || parsed === null || Object.keys(parsed).sort().join() !== "autoStartToken,orderId,qrData") {
-    return false;
-  }
-  const { orderId, autoStartToken, qrData } = parsed as Readonly<Record<string, unknown>>;
-  return /^nfb_[A-Za-z0-9_-]{43}$/.test(String(orderId)) && tokensIn(`${String(autoStartToken)} ${String(qrData)}`).length === 0;
+  const fields = typeof parsed === "object" && parsed !== null ? Object.keys(parsed).sort().join() : "";
+  const { orderId, kind, autoStartToken, qrData } = (parsed ?? {}) as Readonly<Record<string, unknown>>;
+  const byKind = (kind === "other-device" && fields === "kind,orderId,qrData") || (kind === "this-device" && fields === "autoStartToken,kind,orderId");
+  return byKind && /^nfb_[A-Za-z0-9_-]{43}$/.test(String(orderId)) && tokensIn(`${String(autoStartToken)} ${String(qrData)}`).length === 0;
 }
 
 /**
@@ -289,13 +295,28 @@ export function isRecoveryCodeAnswer(body: string): boolean {
   );
 }
 
-/** Whether a text, such as a report's message and stack, holds a password, a BankID QR start secret or an OIDC nonce anywhere, in any letter case, or a code as six digits with no digit beside them. */
+/** Whether a text holds one of the addresses that BankID saw on a device, as a whole address, in any letter case: no digit, letter, dot or colon beside it. */
+function holdsDeviceAddress(text: string, secrets: SecretsInClear): boolean {
+  const folded = text.toLowerCase();
+  return (secrets.deviceAddresses ?? []).some((address) => {
+    const at = (from: number): number => folded.indexOf(address.toLowerCase(), from);
+    for (let found = at(0); found !== -1; found = at(found + 1)) {
+      const around = `${folded.charAt(found - 1)}${folded.charAt(found + address.length)}`;
+      if (!/[0-9a-z.:]/.test(around)) {
+        return true;
+      }
+    }
+    return false;
+  });
+}
+
+/** Whether a text, such as a report's message and stack, holds a password, a BankID QR start secret or an OIDC nonce anywhere, in any letter case, a code as six digits with no digit beside them, or a device's address that BankID saw. */
 function textHoldsSecret(text: string, secrets: SecretsInClear): boolean {
   const folded = text.toLowerCase();
   const passwords = [...(secrets.passwords ?? []), ...(secrets.qrStartSecrets ?? []), ...(secrets.nonces ?? [])].filter((password) => password !== "");
   const codes = (secrets.codes ?? []).filter((code) => code !== "");
   const holdsCode = (code: string): boolean => (/^[0-9]+$/.test(code) ? new RegExp(`(?<![0-9])${code}(?![0-9])`).test(text) : text.includes(code));
-  return passwords.some((password) => folded.includes(password.toLowerCase())) || codes.some(holdsCode);
+  return passwords.some((password) => folded.includes(password.toLowerCase())) || codes.some(holdsCode) || holdsDeviceAddress(text, secrets);
 }
 
 /** Each TOTP secret as a text may hold it: in base32, as an otpauth URI does, and in hexadecimal. */
@@ -343,7 +364,12 @@ function withoutOtpauthUris(value: unknown): unknown {
  * it fails.
  */
 export function expectNoSecretsInAnswers(bodies: readonly string[], reports: readonly unknown[], secrets: SecretsInClear): void {
-  const sought: SecretsInClear = { passwords: secrets.passwords ?? [], qrStartSecrets: secrets.qrStartSecrets ?? [], codes: (secrets.codes ?? []).filter((code) => code !== "") };
+  const sought: SecretsInClear = {
+    passwords: secrets.passwords ?? [],
+    qrStartSecrets: secrets.qrStartSecrets ?? [],
+    codes: (secrets.codes ?? []).filter((code) => code !== ""),
+    deviceAddresses: secrets.deviceAddresses ?? [],
+  };
   const inAnswers = bodies.filter((body) => !isRecoveryCodeAnswer(body) && holdsSecret(body, sought));
   expect(inAnswers.length, "A password or a code reached an answer.").toBe(0);
   const nonces = (secrets.nonces ?? []).filter((nonce) => nonce !== "");
@@ -427,6 +453,8 @@ export interface SecretsInClear {
   readonly autoStartTokens?: readonly string[];
   /** The QR start tokens that a BankID provider gave: only the QR data of a start's answer and of a pending collect's hold one, and the order's own row, to make that data. */
   readonly qrStartTokens?: readonly string[];
+  /** The addresses that BankID saw on a device: no row, answer or report holds one. */
+  readonly deviceAddresses?: readonly string[];
 }
 
 /** Whether a body is a pending collect's answer of a BankID order: its status, its hint code and its fresh QR data, and nothing else. */
@@ -504,7 +532,13 @@ export function holdsSecret(row: string, secrets: SecretsInClear, ids?: Transact
   ];
   const codes = secrets.codes ?? [];
   const coded = codes.length === 0 || ids === undefined ? row : withoutTransactionIds(row, ids);
-  return anywhere.some((secret) => folded.includes(secret.toLowerCase())) || codes.some((code) => coded.includes(JSON.stringify(code)));
+  const addressesInHex = (secrets.deviceAddresses ?? []).map((address) => Buffer.from(address, "utf8").toString("hex"));
+  return (
+    anywhere.some((secret) => folded.includes(secret.toLowerCase())) ||
+    codes.some((code) => coded.includes(JSON.stringify(code))) ||
+    holdsDeviceAddress(row, secrets) ||
+    addressesInHex.some((hex) => folded.includes(hex))
+  );
 }
 
 /**

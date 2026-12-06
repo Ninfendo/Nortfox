@@ -183,10 +183,10 @@ export const OPERATION_ARGUMENTS: Readonly<Record<string, ArgumentsOf>> = {
   resetPassword: async (fixture) => ({ token: await fixture.resetToken(), newPassword: "ett-nytt-lösenord-från-länken" }),
   listMyActivity: none,
   deleteMe: (_fixture, actor) => Promise.resolve({ confirmation: true, verification: { password: actorOf(actor).password }, idempotencyKey: "delete-my-identity" }),
-  startBankIdLogin: none,
+  startBankIdLogin: () => Promise.resolve({ kind: "other-device" }),
   collectBankIdLogin: async (fixture) => ({ orderId: await fixture.bankIdLogin() }),
   confirmBankIdLogin: async (fixture) => ({ ...(await fixture.bankIdFirstLogin()) }),
-  startBankIdVerification: () => Promise.resolve({ operation: "updateMe", change: { name: "Alva Bankid" }, idempotencyKey: "start-my-verification" }),
+  startBankIdVerification: () => Promise.resolve({ operation: "updateMe", change: { name: "Alva Bankid" }, kind: "other-device", idempotencyKey: "start-my-verification" }),
   collectBankIdVerification: async (fixture, actor) => ({
     orderId: await fixture.bankIdVerificationOf(actorOf(actor), "updateMe", { name: "Alva Bankid" }),
     idempotencyKey: "collect-my-verification",

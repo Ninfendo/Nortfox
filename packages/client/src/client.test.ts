@@ -469,14 +469,16 @@ describe("createClient", () => {
     ]);
   });
 
-  it("sends each operation of BankID as its operation takes it: the sign-in's with no key, the verification's with one", async () => {
+  it("sends each operation of BankID as its operation takes it: the sign-in's with no key, the verification's with one, each start with its kind and each collect with a body", async () => {
     const orderId = `nfb_${"B".repeat(43)}`;
-    const order = { orderId, autoStartToken: "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d", qrData: "bankid.made-up.0.00" };
+    const nonce = `nfn_${"N".repeat(43)}`;
+    const order = { orderId, kind: "other-device", qrData: "bankid.made-up.0.00" } as const;
+    const thisDevice = { orderId, kind: "this-device", autoStartToken: "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d" } as const;
     const answers: Response[] = [
       Response.json(order),
       Response.json({ status: "password-step" }),
       new Response(null, { status: 204 }),
-      Response.json(order, { status: 201 }),
+      Response.json(thisDevice, { status: 201 }),
       Response.json({ status: "complete" }),
     ];
     const calls: [string, RequestInit][] = [];
@@ -488,21 +490,30 @@ describe("createClient", () => {
       },
     });
     const requestId = `nfq_${"Q".repeat(43)}`;
-    await expect(client.startBankIdLogin({ authorizationRequestId: requestId })).resolves.toEqual(order);
+    await expect(client.startBankIdLogin({ authorizationRequestId: requestId, kind: "other-device" })).resolves.toEqual(order);
     await expect(client.collectBankIdLogin({ orderId })).resolves.toEqual({ status: "password-step" });
     await expect(client.confirmBankIdLogin({ orderId, password: "mitt-lösenord-här" })).resolves.toBeUndefined();
-    await expect(client.startBankIdVerification({ operation: "deleteMe", change: { confirmation: true } }, { idempotencyKey: "bankid-1" })).resolves.toEqual(order);
-    await expect(client.collectBankIdVerification({ orderId }, { idempotencyKey: "bankid-2" })).resolves.toEqual({ status: "complete" });
+    await expect(
+      client.startBankIdVerification({ operation: "deleteMe", change: { confirmation: true }, kind: "this-device", returnPath: "/me?flik=bankid" }, { idempotencyKey: "bankid-1" }),
+    ).resolves.toEqual(thisDevice);
+    await expect(client.collectBankIdVerification({ orderId, nonce }, { idempotencyKey: "bankid-2" })).resolves.toEqual({ status: "complete" });
     const json = { accept: "application/json", "content-type": "application/json" };
     expect(calls).toEqual([
-      ["https://nortfox.example/v1/auth/bankid", { method: "POST", headers: json, body: `{"authorizationRequestId":"${requestId}"}` }],
-      [`https://nortfox.example/v1/auth/bankid/${orderId}/collect`, { method: "POST", headers: { accept: "application/json" } }],
+      ["https://nortfox.example/v1/auth/bankid", { method: "POST", headers: json, body: `{"authorizationRequestId":"${requestId}","kind":"other-device"}` }],
+      [`https://nortfox.example/v1/auth/bankid/${orderId}/collect`, { method: "POST", headers: json, body: "{}" }],
       [`https://nortfox.example/v1/auth/bankid/${orderId}/confirm`, { method: "POST", headers: json, body: '{"password":"mitt-lösenord-här"}' }],
       [
         "https://nortfox.example/v1/me/verifications/bankid",
-        { method: "POST", headers: { ...json, "idempotency-key": "bankid-1" }, body: '{"operation":"deleteMe","change":{"confirmation":true}}' },
+        {
+          method: "POST",
+          headers: { ...json, "idempotency-key": "bankid-1" },
+          body: '{"operation":"deleteMe","change":{"confirmation":true},"kind":"this-device","returnPath":"/me?flik=bankid"}',
+        },
       ],
-      [`https://nortfox.example/v1/me/verifications/bankid/${orderId}/collect`, { method: "POST", headers: { accept: "application/json", "idempotency-key": "bankid-2" } }],
+      [
+        `https://nortfox.example/v1/me/verifications/bankid/${orderId}/collect`,
+        { method: "POST", headers: { ...json, "idempotency-key": "bankid-2" }, body: `{"nonce":"${nonce}"}` },
+      ],
     ]);
   });
 

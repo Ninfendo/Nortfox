@@ -164,18 +164,19 @@ describe("the BankID sign-in", () => {
     return found.rows[0] as Readonly<Record<string, unknown>> | undefined;
   }
 
-  /** What a sign-in writes: sessions, Kontoaktivitet, the behandlingshistorik, the counters, the orders and the identities' BankID. */
-  async function signInRows(): Promise<string> {
+  /** What a sign-in writes: sessions, Kontoaktivitet, the behandlingshistorik, the counters, the orders, unless `orders` is false, and the identities' BankID. */
+  async function signInRows(orders = true): Promise<string> {
     const found = await superuser.query<{ rows: string }>(
       `SELECT pg_catalog.jsonb_build_array(
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.sessions AS t),
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.account_events AS t),
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.events AS t),
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.subject, t.kind) FROM access.attempt_counters AS t),
-         (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.bankid_orders AS t),
+         (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.bankid_orders AS t WHERE $1),
          (SELECT pg_catalog.jsonb_agg(t ORDER BY t.id) FROM access.idempotency_keys AS t),
          (SELECT pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(t.id, t.bankid_enabled_at) ORDER BY t.id) FROM access.identities AS t)
        )::text AS rows`,
+      [orders],
     );
     return found.rows[0]?.rows ?? "";
   }
@@ -205,8 +206,10 @@ describe("the BankID sign-in", () => {
     const person = await bankIdPerson();
     const started = await startLogin(server, {}, { ipAddress: "192.0.2.7" });
     expect(started.status).toBe(200);
-    const answer = await jsonOf<{ orderId: string; autoStartToken: string; qrData: string }>(started.clone());
-    expect(Object.keys(answer).sort()).toEqual(["autoStartToken", "orderId", "qrData"]);
+    const answer = await jsonOf<{ orderId: string; kind: string; qrData: string }>(started.clone());
+    // An order for another device, as startLogin names unless a test names another kind: no auto-start token (slice 2f).
+    expect(Object.keys(answer).sort()).toEqual(["kind", "orderId", "qrData"]);
+    expect(answer.kind).toBe("other-device");
     expect(answer.orderId).toMatch(/^nfb_[A-Za-z0-9_-]{43}$/);
     const order = fake.orderOf(answer);
     expect(order.start).toEqual({ endUserIp: "192.0.2.7", kind: "other-device" });
@@ -280,18 +283,19 @@ describe("the BankID sign-in", () => {
     expect(fake.collects).toBe(collects);
   });
 
-  it("refuses a personnummer that no identity has with bankid-unknown-person, and writes it nowhere", async () => {
+  it("refuses a personnummer that no identity has with bankid-unknown-person, fails the order, and writes the number nowhere", async () => {
     const number = await freeNumber(owner);
     const order = await startedLogin(server);
-    const before = await signInRows();
+    const before = await signInRows(false);
     fake.complete(order, number);
     const answer = await collectLogin(server, order.orderId, order.login);
     expect(await problemIn(answer)).toEqual(UNKNOWN_PERSON);
     expect(setCookiesOf(answer)).toEqual({});
-    // The order stays pending, with no personnummer and no identity, and nothing else changed: no session, event, entry or count.
-    expect(await orderRow(order.orderId)).toMatchObject({ status: "pending", identity_id: null, personal_identity_number: null, used: false });
+    // The order fails, with no personnummer and no identity (slice 2f; on main before it, it stayed pending), and nothing else changed: no session, event, entry or count.
+    expect(await orderRow(order.orderId)).toMatchObject({ status: "failed", identity_id: null, personal_identity_number: null, used: false });
     await server.app.afterAnswer.idle();
-    expect(await signInRows()).toBe(before);
+    expect(await signInRows(false)).toBe(before);
+    expect(await jsonOf(await collectLogin(server, order.orderId, order.login))).toEqual({ status: "failed" });
   });
 
   it("gives a deleted identity's personnummer no session: the number is no identity's any more", async () => {
@@ -631,10 +635,10 @@ describe("the BankID sign-in", () => {
     const reports = server.reports.length;
     const before = await signInRows();
     // Through app.request, as here, a request has no socket and so no address. A server on Node always has one.
-    const login = await postAsBrowser(server, "/v1/auth/bankid", {});
+    const login = await postAsBrowser(server, "/v1/auth/bankid", { kind: "other-device" });
     expect(login.status).toBe(500);
     expect(setCookiesOf(login)).toEqual({});
-    const verification = await writeAs(server, session, "POST", "/v1/me/verifications/bankid", { operation: "updateMe", change: { name: "Alva Ny" } });
+    const verification = await writeAs(server, session, "POST", "/v1/me/verifications/bankid", { operation: "updateMe", change: { name: "Alva Ny" }, kind: "other-device" });
     expect(verification.status).toBe(500);
     expect(fake.starts.length).toBe(starts);
     const noAddress = "A BankID order starts only with the address of the person's request, and this request has none.";

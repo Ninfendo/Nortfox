@@ -1,35 +1,57 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The BankID sign-in (issue 12, The login identity 2 and 5; plan 2.16 and
-// 2.20), through the install's BankID provider. With no provider set up,
-// each of the three operations refuses with 422 bankid-not-configured, and
-// writes nothing.
+// 2.20; slice 2f, issue sections 2 and 3), through the install's BankID
+// provider. With no provider set up, each of the three operations refuses
+// with 422 bankid-not-configured, and writes nothing.
 //
-// - startBankIdLogin asks the provider to start an order, with the address
-//   of the person's request (a request with none is refused before the
-//   provider, with 500 and a report), and keeps it in access.bankid_orders for 10
-//   minutes, bound to the browser's login cookie: the one the browser holds,
-//   or a new one, which the answer sets for 10 minutes either way. The order
-//   keeps the authorization request whose id, nfq_, the sign-in passed, while
-//   that request lives and is bound to the same cookie (the owner's choice B
-//   of 2026-12-01). The answer gives NortFox's own order id, nfb_, the
-//   auto-start token and the QR data at the start.
+// - startBankIdLogin asks the provider to start an order of the kind that the
+//   body names, with the address of the person's request (a request with
+//   none is refused before the provider, with 500 and a report), and keeps
+//   it in access.bankid_orders for 10 minutes, bound to the browser's login
+//   cookie: the one the browser holds, or a new one, which the answer sets
+//   for 10 minutes either way. The order keeps the authorization request
+//   whose id, nfq_, the sign-in passed, while that request lives and is
+//   bound to the same cookie (the owner's choice B of 2026-12-01). An order
+//   for another device answers NortFox's own order id, nfb_, and the QR data
+//   at the start, and never the auto-start token. An order for this device
+//   answers the order id and the auto-start token; it gets a new nonce
+//   (nfn_), which goes to BankID only inside the return URL, the install's
+//   origin, the body's return path or /login, and #nonce=, and which the
+//   order keeps only as its hash; and it keeps the start address, sealed. A
+//   return URL over BankID's 512 characters gets 400 at /returnPath, and
+//   nothing is started.
 // - collectBankIdLogin reads the order by its id and the login cookie: one
 //   that is unknown, used, past its end or another browser's gets 422
-//   sign-in-failed. A pending order asks the provider, with no transaction
-//   open. Pending gives fresh QR data and the hint code; failed fails the
-//   order, and gives the hint code in this answer alone, since BankID gives
-//   it once and the order keeps none; complete gives, in one transaction, the
-//   active identity that holds the personnummer that signed
-//   (access.complete_bankid_login). A personnummer that no active identity
-//   holds gets 422 bankid-unknown-person, and is kept nowhere: the order stays
-//   pending. When the identity's BankID is on, the order is used, and the
-//   session opens with the method bankid and no second step, with its cookie
-//   and a sign-in in Kontoaktivitet. Otherwise the order waits at the
-//   password step, unused, and the answer says so; a collect of it again
-//   says so again, and asks the provider nothing. Of two collects at once,
-//   one gets the session, and the other finds the order used; or, at the
-//   first login, both answer the password step.
+//   sign-in-failed, and fails nothing. A nonce in the body that is not the
+//   order's, any nonce for an order for another device among them, fails the
+//   order, with the same 422. A pending order asks the provider, with no
+//   transaction open. Pending gives the hint code, and for another device
+//   fresh QR data; failed fails the order, and gives the hint code in this
+//   answer alone, since BankID gives it once and the order keeps none.
+//   Complete: an order for this device first checks the device's address
+//   (bankid/address.ts): BankID saw it at another address than the order's
+//   public start address of the same family, and the order fails, with 422
+//   sign-in-failed; a private start address, or one of the other family, is
+//   not compared, and the skip is reported without the addresses. Then, in
+//   one transaction, the order names the active identity that holds the
+//   personnummer that signed (access.complete_bankid_login). An order for
+//   another device whose number no active identity holds fails, keeping the
+//   number nowhere, and gets 422 bankid-unknown-person. An order for this
+//   device is held, signed, with the identity and the number, or with the
+//   unknown mark and neither, until its nonce comes: a collect without it
+//   answers pending, with no hint code and nothing about the person, and
+//   asks the provider nothing more, since BankID answers a completed order
+//   once. With its nonce, in the same collect or a later one, the order goes
+//   on (access.use_signed_bankid_login), once: one with the unknown mark
+//   fails, with 422 bankid-unknown-person. Going on, when the identity's
+//   BankID is on, the order is used, and the session opens with the method
+//   bankid and no second step, with its cookie and a sign-in in
+//   Kontoaktivitet. Otherwise the order waits at the password step, unused,
+//   and the answer says so; a collect of it again says so again, and asks the
+//   provider nothing. Of two collects at once, one gets the session, and the
+//   other finds the order used; or, at the first login, both answer the
+//   password step.
 // - confirmBankIdLogin is the first BankID login's password step (the
 //   owner's choice C): for an order that waits at it, in the browser that
 //   started it, before its end. The password counts as a password by the
@@ -57,18 +79,32 @@
 // (signInApplication, account-events.ts).
 
 import { collectBankIdLogin, confirmBankIdLogin, startBankIdLogin, type BankIdLoginStatus, type BankIdOrder } from "@nortfox/contract";
-import { handleNone, ok, refused, tooManyAttempts, type Answer, type NoneCall, type RuleRefusal } from "../../api/operation.ts";
+import { handleNone, invalidInput, ok, refused, tooManyAttempts, type Answer, type NoneCall, type RuleRefusal } from "../../api/operation.ts";
 import { newToken, tokenHash, tokenKind } from "../../auth/tokens.ts";
-import { commit, rollBack, type Ending, type Queryable } from "../../db/database.ts";
+import { commit, rollBack, type Ending, type LookupQueryable, type Queryable } from "../../db/database.ts";
 import type { SignInApplication } from "../audit/entries.ts";
 import { addAccountEvent, asPerson, servedRequest, signInApplication, signInDetails } from "./account-events.ts";
-import { BANKID_NOT_CONFIGURED, BANKID_ORDER_MS, freshQrData, orderAnswer, sealQrSecret, startAddress, type QrSource } from "./bankid/orders.ts";
+import {
+  BANKID_NOT_CONFIGURED,
+  BANKID_ORDER_MS,
+  DEFAULT_RETURN_PATHS,
+  devicePasses,
+  freshQrData,
+  nonceMatches,
+  orderAnswer,
+  sealQrSecret,
+  sealStartAddress,
+  startAddress,
+  thisDeviceStart,
+  type AddressSource,
+  type QrSource,
+} from "./bankid/orders.ts";
 import type { BankIdProvider } from "./bankid/provider.ts";
 import { checkAttempt, countPasswordAttempt, failedAttempt, rightAttempt, type Login, type PasswordAttempt } from "./login.ts";
 import { openSession } from "./sign-in.ts";
 import { message } from "@nortfox/i18n";
 
-/** The one answer of a collect of an order that does not work here: unknown, used, past its end, or another browser's. */
+/** The one answer of a collect of an order that does not work here: unknown, used, past its end, or another browser's; and of a wrong nonce and another device address, which fail it. */
 const ORDER_FAILED: RuleRefusal = {
   code: "sign-in-failed",
   detail: message("problem.sign-in-failed.bankid-order"),
@@ -88,21 +124,24 @@ const UNKNOWN_PERSON: RuleRefusal = {
 
 /**
  * A live login order, as access.bankid_login_order gives it. A complete
- * login order is used as its session opens, so a live one is pending, failed,
- * or waiting at the password step.
+ * login order is used as its session opens, so a live one is pending,
+ * signed, failed, or waiting at the password step.
  */
-interface LoginOrder extends QrSource {
-  readonly order_id: string;
-  readonly status: "pending" | "failed" | "password-step";
-  readonly identity_id: string | null;
-  readonly personal_identity_number: string | null;
-  readonly oauth_request_id: string | null;
-}
+type LoginOrder = QrSource &
+  AddressSource & {
+    readonly order_id: string;
+    readonly status: "pending" | "signed" | "failed" | "password-step";
+    readonly identity_id: string | null;
+    readonly personal_identity_number: string | null;
+    readonly oauth_request_id: string | null;
+    readonly nonce_hash: Buffer | null;
+  };
 
 /** The live login order `orderId` that the login cookie `login` binds, or undefined. */
 async function loginOrder(tx: Queryable, orderId: string, login: string, at: Date): Promise<LoginOrder | undefined> {
   const found = await tx.query<LoginOrder>(
-    `SELECT order_id, status, order_ref, qr_start_token, qr_start_secret, started_at, identity_id, personal_identity_number, oauth_request_id
+    `SELECT order_id, status, order_ref, qr_start_token, qr_start_secret, started_at, identity_id, personal_identity_number, oauth_request_id,
+       kind, nonce_hash, start_address
      FROM access.bankid_login_order($1, $2, $3)`,
     [tokenHash(orderId), tokenHash(login), at],
   );
@@ -128,16 +167,23 @@ export const startBankIdLoginHandler = handleNone(startBankIdLogin, async (call,
   // The browser's login cookie binds the order, or a new one when it holds none.
   const binding = request.login !== undefined && tokenKind(request.login) === "login" ? request.login : newToken("login");
   const endUserIp = startAddress(request.ipAddress);
-  const started = await provider.start({ endUserIp, kind: "other-device" });
+  const thisDevice = thisDeviceStart(services.publicOrigin, body.kind, body.returnPath ?? DEFAULT_RETURN_PATHS.login);
+  if (thisDevice !== undefined && "problems" in thisDevice) {
+    return invalidInput(thisDevice.problems);
+  }
+  const started = await provider.start({ endUserIp, kind: body.kind, ...(thisDevice === undefined ? {} : { returnUrl: thisDevice.returnUrl }) });
   const at = call.now();
   const orderId = newToken("bankidOrder");
   await database.write({ channel }, async (tx) => {
     const served = await servedRequest(tx, { ...request, login: binding }, body.authorizationRequestId, at);
-    // An order for another device, as every order is until part 2b of slice 2f: no nonce and no start address.
-    await tx.query("SELECT access.open_bankid_login($1, $2, $3, 'other-device', NULL, NULL, $4, $5, $6, $7, $8)", [
+    // An order for this device keeps its nonce's hash and its start address, sealed; one for another device neither.
+    await tx.query("SELECT access.open_bankid_login($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)", [
       tokenHash(orderId),
       tokenHash(binding),
       served.id,
+      body.kind,
+      thisDevice === undefined ? null : tokenHash(thisDevice.nonce),
+      thisDevice === undefined ? null : sealStartAddress(services.installKey, started.orderRef, endUserIp),
       started.orderRef,
       started.qrStartToken,
       sealQrSecret(services.installKey, started),
@@ -146,50 +192,105 @@ export const startBankIdLoginHandler = handleNone(startBankIdLogin, async (call,
     ]);
     return commit(undefined);
   });
-  return ok(orderAnswer(orderId, started), [{ kind: "set-login", token: binding }]);
+  return ok(orderAnswer(orderId, body.kind, started), [{ kind: "set-login", token: binding }]);
 });
 
-/** What the transaction of a complete order gave: the session, the password step, or why it gave neither. */
-type Completed = { readonly session: string } | "password-step" | "unknown" | "used";
+/** What a login order's move gave: the session, the password step, held until its nonce, a personnummer that no active identity holds, or nothing, since a call at the same time moved it first. */
+type Completed = { readonly session: string } | "password-step" | "held" | "unknown" | "used";
+
+/** A row of access.complete_bankid_login or access.use_signed_bankid_login: the identity, whether its BankID is on, and the order's new status. */
+interface Moved {
+  readonly identity_id: string | null;
+  readonly bankid_enabled: boolean;
+  readonly status: "complete" | "password-step" | "signed" | "failed";
+}
+
+/** Uses a signed login order with its login cookie and its nonce, in `tx`: the order's new status, or undefined for an order that is signed no more. */
+async function useSigned(tx: Queryable, order: LoginOrder, login: string, nonce: string, at: Date): Promise<Moved | undefined> {
+  const used = await tx.query<Moved>("SELECT identity_id, bankid_enabled, status FROM access.use_signed_bankid_login($1, $2, $3, $4)", [
+    order.order_id,
+    tokenHash(login),
+    tokenHash(nonce),
+    at,
+  ]);
+  return used.rows[0];
+}
+
+/**
+ * The end of a login order's move, in its transaction: a failed order, which
+ * names no one, keeps it so; the password step commits; a complete order
+ * opens its identity's session, as that person.
+ */
+async function finish(call: NoneCall, tx: LookupQueryable, order: LoginOrder, moved: Moved, at: Date): Promise<Ending<Completed>> {
+  if (moved.identity_id === null) {
+    // The order failed, keeping no number and no identity: no active identity holds its personnummer.
+    return commit("unknown");
+  }
+  if (moved.status === "password-step") {
+    return commit("password-step");
+  }
+  // The identity is held, active, since the order named it.
+  await tx.actAs(moved.identity_id, "user");
+  const session = await openSession(tx, moved.identity_id, "bankid", null, null, at);
+  if (session === undefined) {
+    return rollBack("used");
+  }
+  const application = await signInApplication(tx, call.request, order.oauth_request_id, at);
+  await addAccountEvent(tx, moved.identity_id, { kind: "sign-in", details: signInDetails("bankid", undefined, call.request, "succeeded", application) });
+  return commit({ session });
+}
 
 /**
  * A complete order of the provider's, for `personalIdentityNumber`, in one
  * transaction: the order names the active identity that holds the number,
- * and either opens its session, as that person, or waits at the password
- * step.
+ * and opens its session, waits at the password step, or fails; or, for this
+ * device, is held until its nonce, which goes on at once when this collect
+ * brings it. When a collect at the same time moved the order first, a nonce
+ * still uses it once it is held.
  */
-function completeLogin(call: NoneCall, order: LoginOrder, personalIdentityNumber: string, at: Date): Promise<Completed> {
-  const { request } = call;
+function completeLogin(call: NoneCall, order: LoginOrder, personalIdentityNumber: string, login: string, nonce: string | undefined, at: Date): Promise<Completed> {
   return call.database.lookup(call.channel, async (tx): Promise<Ending<Completed>> => {
-    const done = await tx.query<{ identity_id: string | null; bankid_enabled: boolean }>("SELECT identity_id, bankid_enabled FROM access.complete_bankid_login($1, $2, $3)", [
-      order.order_id,
-      personalIdentityNumber,
-      at,
-    ]);
-    const [row] = done.rows;
-    if (row === undefined) {
-      return rollBack("used");
+    const done = await tx.query<Moved>("SELECT identity_id, bankid_enabled, status FROM access.complete_bankid_login($1, $2, $3)", [order.order_id, personalIdentityNumber, at]);
+    const completed = done.rows[0];
+    if (completed !== undefined && (completed.status !== "signed" || nonce === undefined)) {
+      return completed.status === "signed" ? commit("held") : finish(call, tx, order, completed, at);
     }
-    if (row.identity_id === null) {
-      // The function failed the order, keeping nothing; the rollback leaves it pending, as it was, until part 2b of slice 2f.
-      return rollBack("unknown");
-    }
-    if (!row.bankid_enabled) {
-      return commit("password-step");
-    }
-    // The identity is held, active, since the order named it.
-    await tx.actAs(row.identity_id, "user");
-    const session = await openSession(tx, row.identity_id, "bankid", null, null, at);
-    if (session === undefined) {
-      return rollBack("used");
-    }
-    const application = await signInApplication(tx, request, order.oauth_request_id, at);
-    await addAccountEvent(tx, row.identity_id, { kind: "sign-in", details: signInDetails("bankid", undefined, request, "succeeded", application) });
-    return commit({ session });
+    const used = nonce === undefined ? undefined : await useSigned(tx, order, login, nonce, at);
+    return used === undefined ? rollBack("used") : finish(call, tx, order, used, at);
   });
 }
 
-export const collectBankIdLoginHandler = handleNone(collectBankIdLogin, async (call, { params }): Promise<Answer<BankIdLoginStatus>> => {
+/** A held login order with its nonce, in one transaction. */
+function useSignedLogin(call: NoneCall, order: LoginOrder, login: string, nonce: string, at: Date): Promise<Completed> {
+  return call.database.lookup(call.channel, async (tx): Promise<Ending<Completed>> => {
+    const used = await useSigned(tx, order, login, nonce, at);
+    return used === undefined ? rollBack("used") : finish(call, tx, order, used, at);
+  });
+}
+
+/** Fails a pending or signed login order, in a transaction of its own: it keeps no number and no identity after. */
+async function failOrder(call: NoneCall, order: LoginOrder, at: Date): Promise<void> {
+  await call.database.write({ channel: call.channel }, async (tx) => {
+    await tx.query("SELECT access.fail_bankid_order($1, $2)", [order.order_id, at]);
+    return commit(undefined);
+  });
+}
+
+/** The answer of an order that asks the provider nothing: none, or a pending one, works no more here; a held one answers pending, with nothing about the person. */
+function settledAnswer(order: LoginOrder | undefined): Answer<BankIdLoginStatus> {
+  switch (order?.status) {
+    case undefined:
+    case "pending":
+      return refused(ORDER_FAILED);
+    case "signed":
+      return ok({ status: "pending" });
+    case "failed":
+    case "password-step":
+      return ok({ status: order.status });
+  }
+}
+
+export const collectBankIdLoginHandler = handleNone(collectBankIdLogin, async (call, { params, body }): Promise<Answer<BankIdLoginStatus>> => {
   const provider = providerOf(call);
   if (isRefusal(provider)) {
     return provider;
@@ -205,35 +306,46 @@ export const collectBankIdLoginHandler = handleNone(collectBankIdLogin, async (c
   if (order === undefined) {
     return refused(ORDER_FAILED);
   }
+  const { nonce } = body;
+  if (nonce !== undefined && !nonceMatches(order.nonce_hash, nonce)) {
+    await failOrder(call, order, at);
+    return refused(ORDER_FAILED);
+  }
+  const answerOf = async (completed: Completed): Promise<Answer<BankIdLoginStatus>> => {
+    switch (completed) {
+      case "used":
+        // A collect at the same time moved the order on first: as it is now, or none.
+        return settledAnswer(await current());
+      case "unknown":
+        return refused(UNKNOWN_PERSON);
+      case "held":
+        return ok({ status: "pending" });
+      case "password-step":
+        return ok({ status: "password-step" });
+      default:
+        return ok({ status: "complete" }, [{ kind: "set-session", token: completed.session }]);
+    }
+  };
+  if (order.status === "signed" && nonce !== undefined) {
+    return answerOf(await useSignedLogin(call, order, login, nonce, at));
+  }
   if (order.status !== "pending") {
-    // A failed order, and one at the password step, ask the provider nothing more.
-    return ok({ status: order.status });
+    // A held order without its nonce, a failed order, and one at the password step ask the provider nothing more.
+    return settledAnswer(order);
   }
   const collected = await provider.collect(order.order_ref);
   switch (collected.status) {
     case "pending":
-      return ok({ status: "pending", hintCode: collected.hintCode, qrData: freshQrData(services.installKey, order, at) });
+      return ok({ status: "pending", hintCode: collected.hintCode, ...(order.kind === "other-device" ? { qrData: freshQrData(services.installKey, order, at) } : {}) });
     case "failed":
-      await database.write({ channel }, async (tx) => {
-        await tx.query("SELECT access.fail_bankid_order($1, $2)", [order.order_id, at]);
-        return commit(undefined);
-      });
+      await failOrder(call, order, at);
       return ok({ status: "failed", hintCode: collected.hintCode });
-    case "complete": {
-      const completed = await completeLogin(call, order, collected.personalIdentityNumber, at);
-      if (completed === "used") {
-        // A collect at the same time moved the order on first: to the password step, which this answers too, or to its session, which used it.
-        const now = await current();
-        return now === undefined || now.status === "pending" ? refused(ORDER_FAILED) : ok({ status: now.status });
+    case "complete":
+      if (!devicePasses(services.installKey, order, collected.deviceIpAddress, call.later)) {
+        await failOrder(call, order, at);
+        return refused(ORDER_FAILED);
       }
-      if (completed === "unknown") {
-        return refused(UNKNOWN_PERSON);
-      }
-      if (completed === "password-step") {
-        return ok({ status: "password-step" });
-      }
-      return ok({ status: "complete" }, [{ kind: "set-session", token: completed.session }]);
-    }
+      return answerOf(await completeLogin(call, order, collected.personalIdentityNumber, login, nonce, at));
   }
 });
 

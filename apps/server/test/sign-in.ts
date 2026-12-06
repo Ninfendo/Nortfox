@@ -131,7 +131,8 @@ export function expectNoTokensFromSignInApps(): void {
  * mail. It fails on an auto-start token or a QR start token of a fake
  * BankID provider of the test file in an answer that does not need it
  * (expectNoBankIdTokensInAnswers), and in any mail, as on a QR start secret
- * and a PKCE verifier.
+ * and a PKCE verifier; and on an address that such a provider said BankID saw
+ * on a device, in any answer and any report.
  */
 export function expectNoSecretsFromSignInApps(): void {
   const providers = keptProviderSecrets();
@@ -143,6 +144,7 @@ export function expectNoSecretsFromSignInApps(): void {
     totpSecrets: [...madeTotpSecrets, ...givenTotpSecrets()],
     qrStartSecrets: qrStartSecretsOfSignInApps(),
     nonces: providers.nonces,
+    deviceAddresses: made.flatMap((server) => server.bankId.deviceAddresses),
   };
   for (const server of made) {
     expectNoSecretsInAnswers(server.bodies, server.reports, secrets);
@@ -200,7 +202,8 @@ function givenTotpSecrets(): Buffer[] {
  * made, and every one that an answer gave in its otpauth URI; every secret
  * of a test identity provider of the test file, and every OIDC nonce outside
  * its request's own row; every auto-start token of a fake BankID provider of
- * the test file, and every QR start token outside its order's own row.
+ * the test file, and every QR start token outside its order's own row; and
+ * every address that such a provider said BankID saw on a device.
  */
 export async function expectNoSecretsAtRestFromSignInApps(db: TestDatabase, secrets: SecretsInClear = {}): Promise<void> {
   const sent = secretsOfSignInApps();
@@ -215,6 +218,7 @@ export async function expectNoSecretsAtRestFromSignInApps(db: TestDatabase, secr
     qrStartSecrets: [...(secrets.qrStartSecrets ?? []), ...qrStartSecretsOfSignInApps()],
     autoStartTokens: [...(secrets.autoStartTokens ?? []), ...bankIdTokens.autoStartTokens],
     qrStartTokens: [...(secrets.qrStartTokens ?? []), ...bankIdTokens.qrStartTokens],
+    deviceAddresses: [...(secrets.deviceAddresses ?? []), ...made.flatMap((server) => server.bankId.deviceAddresses)],
   });
 }
 
