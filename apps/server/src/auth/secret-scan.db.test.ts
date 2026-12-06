@@ -135,7 +135,7 @@ describe("the scan of the database after sign-ins", () => {
   it("fails on a BankID auto-start token anywhere, and on a QR start token outside its order's own row, though the test names neither", async () => {
     const server = signInApp(pool.database);
     const answer = await jsonOf<{ autoStartToken: string }>(await startLogin(server));
-    const { started } = server.bankId.orderOf(answer.autoStartToken);
+    const { started } = server.bankId.orderOf(answer);
     const person = await addSignInIdentity(owner);
     // The order's own row keeps its QR start token, to make each collect's QR data: no hit.
     await expectNoSecretsAtRestFromSignInApps(db);

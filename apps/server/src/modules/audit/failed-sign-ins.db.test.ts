@@ -299,7 +299,7 @@ describe("the behandlingshistorik of a failed sign-in", () => {
   it("so is a wrong password at the first BankID login's password step, with the method bankid", async () => {
     const { person, alfa, beta } = await memberOfTwo({ personalIdentityNumber: "19900101-2385" });
     const order = await startedLogin(server, {}, { ipAddress: ADDRESS });
-    server.bankId.complete(order.autoStartToken, "19900101-2385");
+    server.bankId.complete(order, "19900101-2385");
     expect(await jsonOf(await collectLogin(server, order.orderId, order.login))).toEqual({ status: "password-step" });
     expect((await confirmLogin(server, order.orderId, "fel-lösenord-vid-steget", order.login, { ipAddress: ADDRESS })).status).toBe(422);
     const entries = await entriesOf(person);

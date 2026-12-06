@@ -41,7 +41,7 @@ import { someEmail } from "../../test/identities.ts";
 import { authorizeOverHttp, expectNoTokensButIssuedFromSignInApps, mcpLogin, registerOverHttp, someVerifier } from "../../test/oauth.ts";
 import { makeRecoveryCode, resetTokenFor } from "../../test/profile.ts";
 import { apiCompany } from "../../test/users.ts";
-import { collectLogin, freeNumber, startedLogin, turnOnBankId } from "../../test/bankid.ts";
+import { collectLogin, freeNumber, someStartAddress, startedLogin, turnOnBankId } from "../../test/bankid.ts";
 import { TestIdentityProvider } from "../../test/identity-provider.ts";
 import { expectSignedIn, oidcLoginOf } from "../../test/oidc.ts";
 import { expectNoSecretsInAnswers, expectNoTokens } from "../../test/secrets.ts";
@@ -245,14 +245,14 @@ describe("the session operations on /mcp", () => {
     bankIdLogin: async () => {
       const { number } = await bankIdPerson(true);
       const order = await startedLogin(server);
-      server.bankId.complete(order.autoStartToken, number);
+      server.bankId.complete(order, number);
       logins.set(order.orderId, order.login);
       return order.orderId;
     },
     bankIdFirstLogin: async () => {
       const { person, number } = await bankIdPerson(false);
       const order = await startedLogin(server);
-      server.bankId.complete(order.autoStartToken, number);
+      server.bankId.complete(order, number);
       expect(await jsonOf(await collectLogin(server, order.orderId, order.login))).toEqual({ status: "password-step" });
       logins.set(order.orderId, order.login);
       confirmedPasswords.push(person.password);
@@ -332,9 +332,13 @@ describe("the session operations on /mcp", () => {
         await expectBrowserOnly(token, operation, args, cookie);
       }
       expect(await signInRows(superuser)).toBe(before);
-      // The same arguments succeed by REST.
+      // The same arguments succeed by REST, from an address of the request's own, as a server on Node always has: a BankID start sends it to BankID.
       const { path, init } = restRequestOf(operation, args);
-      const response = await server.send(path, { ...init, headers: { ...(init.headers as Record<string, string>), ...cookie, origin: TEST_ORIGIN } });
+      const response = await server.send(
+        path,
+        { ...init, headers: { ...(init.headers as Record<string, string>), ...cookie, origin: TEST_ORIGIN } },
+        { incoming: { socket: { remoteAddress: someStartAddress() } } },
+      );
       expect(response.status, await response.clone().text()).toBe(successStatus(operation));
       // A refused OIDC sign-in answers 303 too, to a page with its code in error: so a 303 counts only at a success's address.
       if (successStatus(operation) === 303) {

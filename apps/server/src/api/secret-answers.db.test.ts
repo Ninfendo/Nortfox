@@ -199,7 +199,7 @@ describe("a write whose answer holds a secret", () => {
       201,
     );
     expect(first.orderId).toMatch(/^nfb_[A-Za-z0-9_-]{43}$/);
-    const { started } = server.bankId.orderOf(first.autoStartToken);
+    const { started } = server.bankId.orderOf(first);
     expect(first.qrData).toContain(started.qrStartToken);
     expect(await keptPersonAnswers("start-once")).toEqual([{}]);
     const orders = server.bankId.orders.size;

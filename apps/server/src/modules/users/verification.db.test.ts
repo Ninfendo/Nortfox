@@ -720,7 +720,7 @@ describe("a change of login data", () => {
         // The orders that the change refuses, each started and collected first: the person's own rows hold them.
         const pending = await started(session, each.operation, each.change);
         const failing = await started(session, each.operation, each.change);
-        server.bankId.fail(failing.autoStartToken, "userCancel");
+        server.bankId.fail(failing, "userCancel");
         expect(await jsonOf(await collectVerification(server, session, failing.orderId))).toEqual({ status: "failed", hintCode: "userCancel" });
         const otherOperation = each.operation === "deleteMe" ? { operation: "updateMe", change: { name: "Alva Bankid" } } : { operation: "deleteMe", change: { confirmation: true } };
         const forOtherOperation = await verifiedOrder(server, server.bankId, session, number, otherOperation.operation, otherOperation.change);
@@ -770,14 +770,14 @@ describe("a change of login data", () => {
 
     it("starts the order for the identity's personnummer, from the request's address, and collects pending, failed and complete", async () => {
       const { person, number, session } = await bankIdSigned();
-      const order = await started(session, "updateMe", { name: "Alva Väntar" });
+      const order = await jsonOf<BankIdOrderAnswer>(await startVerification(server, session, "updateMe", { name: "Alva Väntar" }, undefined, "198.51.100.23"), 201);
       expect(order.orderId).toMatch(/^nfb_[A-Za-z0-9_-]{43}$/);
-      expect(server.bankId.orderOf(order.autoStartToken).start).toEqual({ endUserIp: undefined, personalIdentityNumber: number });
+      expect(server.bankId.orderOf(order).start).toEqual({ endUserIp: "198.51.100.23", kind: "other-device", personalIdentityNumber: number });
       server.clock.advance(2 * SECOND);
       const pending = await jsonOf<{ status: string; hintCode: string; qrData: string }>(await collectVerification(server, session, order.orderId));
       expect(pending).toMatchObject({ status: "pending", hintCode: "outstandingTransaction" });
       expect(pending.qrData).toMatch(/^bankid\.[0-9a-f-]{36}\.2\.[0-9a-f]{64}$/);
-      server.bankId.complete(order.autoStartToken, number);
+      server.bankId.complete(order, number);
       expect(await jsonOf(await collectVerification(server, session, order.orderId))).toEqual({ status: "complete" });
       // A complete order stays complete, and asks the provider nothing more.
       const collects = server.bankId.collects;
@@ -793,7 +793,7 @@ describe("a change of login data", () => {
     it("collects a failed order as failed again, and asks the provider nothing more", async () => {
       const { session } = await bankIdSigned();
       const order = await started(session, "updateMe", { name: "Alva Avbruten" });
-      server.bankId.fail(order.autoStartToken, "expiredTransaction");
+      server.bankId.fail(order, "expiredTransaction");
       expect(await jsonOf(await collectVerification(server, session, order.orderId))).toEqual({ status: "failed", hintCode: "expiredTransaction" });
       const collects = server.bankId.collects;
       expect(await jsonOf(await collectVerification(server, session, order.orderId))).toEqual({ status: "failed" });
@@ -803,7 +803,7 @@ describe("a change of login data", () => {
     it("answers a collect whose order a collect at the same time completed first complete too, and completes it once", async () => {
       const { number, session } = await bankIdSigned();
       const order = await started(session, "updateMe", { name: "Alva Samtidig" });
-      server.bankId.complete(order.autoStartToken, number);
+      server.bankId.complete(order, number);
       // The first collect asks the provider, and then waits before it completes the order, so the second completes it first.
       const collecting = appPoolHolding(db, 2, /complete_bankid_verification/);
       const collector = signInApp(collecting.database, { clock: server.clock, options: { bankId: server.bankId } });
@@ -821,7 +821,7 @@ describe("a change of login data", () => {
     it("refuses a collect whose identity a deletion deleted meanwhile, and a start, with nothing kept", async () => {
       const first = await bankIdSigned();
       const order = await started(first.session, "updateMe", { name: "Alva Borta" });
-      server.bankId.complete(order.autoStartToken, first.number);
+      server.bankId.complete(order, first.number);
       const collecting = appPoolHolding(db, 2, /complete_bankid_verification/);
       const collector = signInApp(collecting.database, { clock: server.clock, options: { bankId: server.bankId } });
       const late = collectVerification(collector, first.session, order.orderId);
@@ -855,7 +855,7 @@ describe("a change of login data", () => {
     it("collects complete only when the provider's personnummer is the person's own: another one fails the order", async () => {
       const { person, session } = await bankIdSigned();
       const order = await started(session, "updateMe", { name: "Alva Fel" });
-      server.bankId.complete(order.autoStartToken, await freeNumber(owner));
+      server.bankId.complete(order, await freeNumber(owner));
       expect(await jsonOf(await collectVerification(server, session, order.orderId))).toEqual({ status: "failed" });
       expect(await jsonOf(await profile.updateMe(server, session, { name: "Alva Fel", verification: { bankIdOrderId: order.orderId } }), 422)).toEqual(FAILED);
       expect((await superuser.query<{ name: string }>("SELECT name FROM access.identities WHERE id = $1", [person.id])).rows).toEqual([{ name: "Alva Berg" }]);
@@ -880,9 +880,9 @@ describe("a change of login data", () => {
     it("the order for deleteMe passes the provider its userVisibleData text, and one for updateMe none", async () => {
       const { session } = await bankIdSigned();
       const deletion = await started(session, "deleteMe", { confirmation: true });
-      expect(server.bankId.orderOf(deletion.autoStartToken).start.userVisibleData).toBe(DELETION_TEXT);
+      expect(server.bankId.orderOf(deletion).start.userVisibleData).toBe(DELETION_TEXT);
       const name = await started(session, "updateMe", { name: "Alva Text" });
-      expect(server.bankId.orderOf(name.autoStartToken).start).not.toHaveProperty("userVisibleData");
+      expect(server.bankId.orderOf(name).start).not.toHaveProperty("userVisibleData");
     });
 
     it.each([

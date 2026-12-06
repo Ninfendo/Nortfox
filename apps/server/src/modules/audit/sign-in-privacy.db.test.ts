@@ -475,7 +475,7 @@ describe("no operation answers another person's personnummer or sign-in address"
         numbered.push({ identity: other.id });
         await turnOnBankId(owner, other.id);
         const order = await startedLogin(server);
-        server.bankId.complete(order.autoStartToken, number);
+        server.bankId.complete(order, number);
         logins.set(order.orderId, order.login);
         return order.orderId;
       },
@@ -484,7 +484,7 @@ describe("no operation answers another person's personnummer or sign-in address"
         const other = await addSignInIdentity(owner, { personalIdentityNumber: number });
         numbered.push({ identity: other.id });
         const order = await startedLogin(server);
-        server.bankId.complete(order.autoStartToken, number);
+        server.bankId.complete(order, number);
         expect(await jsonOf(await collectLogin(server, order.orderId, order.login))).toEqual({ status: "password-step" });
         logins.set(order.orderId, order.login);
         return { orderId: order.orderId, password: other.password };

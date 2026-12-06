@@ -1,33 +1,49 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// The fake BankID provider of the tests (plan 2.16), and the steps of a
-// BankID sign-in and verification as the web app sends them. The fake keeps
-// its orders in memory, and never reaches a BankID service: an order stays
-// pending until the test calls complete, with the personnummer that signs,
-// or fail, with a hint code. It keeps what each start asked, the text for the
-// BankID app among it, and every QR start secret it gave, for the scans. It
-// is test support only: no file under apps/server/src imports it, and no
-// setting of an install selects it (config.test.ts), since a shipped fake
-// would let anyone sign in as anyone. Every value is made up, and a
-// personnummer comes only from the fixture guard's list.
+// The fake BankID provider of the tests (plan 2.16; slice 2f, plan F9), and
+// the steps of a BankID sign-in and verification as the web app sends them.
+// The fake keeps its orders in memory, by their order reference, and never
+// reaches a BankID service: an order stays pending until the test calls
+// complete, with the personnummer that signs and the address that BankID saw
+// on the device, or fail, with a hint code. A test names an order by its
+// reference, by a start's answer (the qrStartToken in its qrData, else its
+// autoStartToken), or not at all, for the last start. The fake keeps what
+// each start asked, the kind, the return URL and the text for the BankID app
+// among it, and every QR start secret it gave, for the scans. It is test
+// support only: no file that the build ships imports it, and no setting of an
+// install selects it (config.test.ts), since a shipped fake would let anyone
+// sign in as anyone. Every value is made up, and a personnummer comes only
+// from the fixture guard's list.
+//
+// A start through these helpers that names no address gets a made-up one, a
+// new one of 192.0.2.0/24 at each start, through the socket's binding: a
+// start with no address is refused before the provider (slice 2f), and one
+// address for every start would empty its bucket of the address limit, which
+// never refills on the tests' frozen clock.
 
 import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
-import type { BankIdCollected, BankIdProvider, BankIdStart, BankIdStarted } from "../src/modules/auth/bankid/provider.ts";
+import { RelyingPartyError, type BankIdCollected, type BankIdProvider, type BankIdStart, type BankIdStarted } from "../src/modules/auth/bankid/provider.ts";
 import { PERSONAL_IDENTITY_NUMBERS } from "./identities.ts";
 import { jsonOf, postAsBrowser, sendAsBrowser, setCookiesOf, writeAs, type Browser, type SignInApp, type TestIdentity } from "./sign-in.ts";
 
 /** The test personnummer and the test coordination number of the fixture guard's list, which an identity of a BankID test takes. */
 export const BANKID_NUMBERS: readonly string[] = [...PERSONAL_IDENTITY_NUMBERS, "20260161-2381"];
 
-/** The name the fake gives each completed order, which NortFox keeps nowhere. */
-export const SIGNER_NAME = "Alva Berg";
+/** The address that BankID saw on the device, as the fake gives it when a test names none: made up, and no helper's start address. */
+export const FAKE_DEVICE_ADDRESS = "198.51.100.254";
+
+/** An order as a test names it: by its order reference, by a start's answer, or, with none, the last start. */
+export type FakeOrderKey = string | { readonly qrData?: string; readonly autoStartToken?: string } | undefined;
 
 /** An order of the fake: what its start asked, what it gave, and where it stands. */
 export interface FakeOrder {
   readonly start: BankIdStart;
   readonly started: BankIdStarted;
-  state: { readonly status: "pending" } | { readonly status: "failed"; readonly hintCode: string } | { readonly status: "complete"; readonly personalIdentityNumber: string };
+  state:
+    | { readonly status: "pending" }
+    | { readonly status: "failed"; readonly hintCode: string }
+    | { readonly status: "complete"; readonly personalIdentityNumber: string; readonly deviceIpAddress: string };
   /** The hint code a pending order answers with. */
   hintCode: string;
   cancelled: boolean;
@@ -68,36 +84,48 @@ export class FakeBankId implements BankIdProvider {
     }
   }
 
+  /** The answer of `work`, or its throw as a rejection, as a provider over the network gives one. */
+  #answer<T>(work: () => T): Promise<T> {
+    try {
+      this.#throwIfFailing();
+      return Promise.resolve(work());
+    } catch (error) {
+      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+    }
+  }
+
   start(order: BankIdStart): Promise<BankIdStarted> {
-    this.#throwIfFailing();
-    const started: BankIdStarted = { orderRef: randomUUID(), autoStartToken: randomUUID(), qrStartToken: randomUUID(), qrStartSecret: randomUUID() };
-    this.orders.set(started.orderRef, { start: { ...order }, started, state: { status: "pending" }, hintCode: "outstandingTransaction", cancelled: false });
-    return Promise.resolve(started);
+    return this.#answer(() => {
+      const started: BankIdStarted = { orderRef: randomUUID(), autoStartToken: randomUUID(), qrStartToken: randomUUID(), qrStartSecret: randomUUID() };
+      this.orders.set(started.orderRef, { start: { ...order }, started, state: { status: "pending" }, hintCode: "outstandingTransaction", cancelled: false });
+      return started;
+    });
   }
 
   collect(orderRef: string): Promise<BankIdCollected> {
-    this.#throwIfFailing();
-    this.collects += 1;
-    const order = this.#order(orderRef);
-    const { state } = order;
-    switch (state.status) {
-      case "pending":
-        return Promise.resolve({ status: "pending", hintCode: order.hintCode });
-      case "failed":
-        return Promise.resolve({ status: "failed", hintCode: state.hintCode });
-      case "complete":
-        return Promise.resolve({ status: "complete", personalIdentityNumber: state.personalIdentityNumber, name: SIGNER_NAME });
-    }
+    return this.#answer((): BankIdCollected => {
+      this.collects += 1;
+      const order = this.#order(orderRef);
+      const { state } = order;
+      switch (state.status) {
+        case "pending":
+          return { status: "pending", hintCode: order.hintCode };
+        case "failed":
+          return { status: "failed", hintCode: state.hintCode };
+        case "complete":
+          return { status: "complete", personalIdentityNumber: state.personalIdentityNumber, deviceIpAddress: state.deviceIpAddress };
+      }
+    });
   }
 
   cancel(orderRef: string): Promise<void> {
-    this.#throwIfFailing();
-    const order = this.#order(orderRef);
-    order.cancelled = true;
-    if (order.state.status === "pending") {
-      order.state = { status: "failed", hintCode: "userCancel" };
-    }
-    return Promise.resolve();
+    return this.#answer(() => {
+      const order = this.#order(orderRef);
+      order.cancelled = true;
+      if (order.state.status === "pending") {
+        order.state = { status: "failed", hintCode: "userCancel" };
+      }
+    });
   }
 
   #order(orderRef: string): FakeOrder {
@@ -108,34 +136,64 @@ export class FakeBankId implements BankIdProvider {
     return order;
   }
 
-  /** The order whose start gave `autoStartToken`, as the answer of a start shows it. */
-  orderOf(autoStartToken: string): FakeOrder {
-    const order = [...this.orders.values()].find((each) => each.started.autoStartToken === autoStartToken);
-    if (order === undefined) {
-      throw new Error("The fake BankID provider gave no order with that autoStartToken.");
+  /**
+   * The order that `order` names: the one of that order reference; the one
+   * whose start gave the qrStartToken in an answer's qrData, or else the
+   * answer's autoStartToken; or, with none named, the last start.
+   */
+  orderOf(order?: FakeOrderKey): FakeOrder {
+    const all = [...this.orders.values()];
+    let found: FakeOrder | undefined;
+    if (typeof order === "string") {
+      found = this.orders.get(order);
+    } else if (order === undefined) {
+      found = all.at(-1);
+    } else if (order.qrData !== undefined) {
+      // QR data is bankid, the qrStartToken, the seconds and the code, joined by dots.
+      const qrStartToken = order.qrData.split(".")[1];
+      found = all.find((each) => each.started.qrStartToken === qrStartToken);
+    } else {
+      found = all.find((each) => each.started.autoStartToken === order.autoStartToken);
     }
-    return order;
+    if (found === undefined) {
+      throw new Error("The fake BankID provider has no order of that reference or answer.");
+    }
+    return found;
   }
 
-  /** The person with `personalIdentityNumber` signs the order in the BankID app. */
-  complete(autoStartToken: string, personalIdentityNumber: string): void {
-    this.orderOf(autoStartToken).state = { status: "complete", personalIdentityNumber };
+  /** The person with `personalIdentityNumber` signs the order in the BankID app, on a device that BankID saw at `deviceIpAddress`. */
+  complete(order: FakeOrderKey, personalIdentityNumber: string, deviceIpAddress = FAKE_DEVICE_ADDRESS): void {
+    this.orderOf(order).state = { status: "complete", personalIdentityNumber, deviceIpAddress };
   }
 
   /** The order fails, with `hintCode`, such as userCancel or expiredTransaction. */
-  fail(autoStartToken: string, hintCode = "userCancel"): void {
-    this.orderOf(autoStartToken).state = { status: "failed", hintCode };
+  fail(order: FakeOrderKey, hintCode = "userCancel"): void {
+    this.orderOf(order).state = { status: "failed", hintCode };
   }
 
   /** The hint code that a pending order answers with, such as userSign once the person opened the app. */
-  hint(autoStartToken: string, hintCode: string): void {
-    this.orderOf(autoStartToken).hintCode = hintCode;
+  hint(order: FakeOrderKey, hintCode: string): void {
+    this.orderOf(order).hintCode = hintCode;
   }
 
   /** Makes the provider's next call throw `error`, as a BankID service that fails does. */
   failNext(error: Error): void {
     this.#failNext = error;
   }
+
+  /** Makes the provider's next call fail as BankID's error `code` with `status`, as the relying party provider throws it. */
+  errNext(code: string, status: number): void {
+    this.#failNext = new RelyingPartyError(code, status);
+  }
+}
+
+/** The last of the made-up start addresses. */
+let startAddresses = 0;
+
+/** A made-up address of 192.0.2.0/24 for a start that names none: a new one at each call, from 192.0.2.1 to 192.0.2.254, and round again. */
+export function someStartAddress(): string {
+  startAddresses = (startAddresses % 254) + 1;
+  return `192.0.2.${String(startAddresses)}`;
 }
 
 /** The answer of a start: NortFox's order id and the data for the BankID app. */
@@ -159,9 +217,9 @@ export function loginCookieOf(response: Response): string {
   return login;
 }
 
-/** startBankIdLogin, as the web app sends it, with the browser's cookies. */
+/** startBankIdLogin, as the web app sends it, with the browser's cookies, from the browser's address or a made-up one. */
 export function startLogin(server: SignInApp, body: Readonly<Record<string, unknown>> = {}, browser: Browser = {}): Promise<Response> {
-  return postAsBrowser(server, "/v1/auth/bankid", body, browser);
+  return postAsBrowser(server, "/v1/auth/bankid", body, { ...browser, ipAddress: browser.ipAddress ?? someStartAddress() });
 }
 
 /** collectBankIdLogin, as the web app polls it, with the browser's login cookie. */
@@ -200,7 +258,7 @@ export async function bankIdSignIn(server: SignInApp, fake: FakeBankId, person: 
     throw new Error("A BankID sign-in needs a person with a personnummer.");
   }
   const order = await startedLogin(server, {}, browser);
-  fake.complete(order.autoStartToken, person.personalIdentityNumber);
+  fake.complete(order, person.personalIdentityNumber);
   const collected = await collectLogin(server, order.orderId, order.login, browser);
   const text = await collected.clone().text();
   if (collected.status === 200 && (JSON.parse(text) as { status?: unknown }).status === "password-step") {
@@ -254,9 +312,16 @@ export async function giveNumber(owner: Client, person: string): Promise<string>
   return given;
 }
 
-/** startBankIdVerification, as the web app sends it with the browser's session: the operation and the change it is for. */
-export function startVerification(server: SignInApp, session: string, operation: string, change: Readonly<Record<string, unknown>>, key?: string): Promise<Response> {
-  return writeAs(server, session, "POST", "/v1/me/verifications/bankid", { operation, change }, key === undefined ? {} : { key });
+/** startBankIdVerification, as the web app sends it with the browser's session: the operation and the change it is for, from `ipAddress` or a made-up address. */
+export function startVerification(
+  server: SignInApp,
+  session: string,
+  operation: string,
+  change: Readonly<Record<string, unknown>>,
+  key?: string,
+  ipAddress: string = someStartAddress(),
+): Promise<Response> {
+  return writeAs(server, session, "POST", "/v1/me/verifications/bankid", { operation, change }, { ipAddress, ...(key === undefined ? {} : { key }) });
 }
 
 /** collectBankIdVerification, as the web app polls it with the browser's session. */
@@ -279,6 +344,6 @@ export async function verifiedOrder(
   change: Readonly<Record<string, unknown>>,
 ): Promise<{ readonly orderId: string; readonly collected: Readonly<Record<string, unknown>> }> {
   const started = await jsonOf<BankIdOrderAnswer>(await startVerification(server, session, operation, change), 201);
-  fake.complete(started.autoStartToken, number);
+  fake.complete(started, number);
   return { orderId: started.orderId, collected: await jsonOf(await collectVerification(server, session, started.orderId)) };
 }
