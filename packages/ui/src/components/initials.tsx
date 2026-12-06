@@ -18,13 +18,20 @@ export function initialsOf(name: string): string {
     .toLocaleUpperCase("sv");
 }
 
-const segmenter = new Intl.Segmenter("sv", { granularity: "grapheme" });
-
-/** The first letter of a word, as a reader sees it: one grapheme, whatever its code points. */
+/**
+ * The first letter of a word, as a reader sees it: one grapheme, whatever
+ * its code points. A browser of the build's target may lack Intl.Segmenter,
+ * such as Firefox before 125 (#169), so the module makes none as it loads.
+ * There the letter is the first code point with the combining marks after
+ * it, which is the grapheme of every letter that a name in Swedish or
+ * English holds.
+ */
 function firstLetter(word: string): string {
-  return [...segmenter.segment(word)]
+  if (!("Segmenter" in Intl)) {
+    return word.replace(/^(\P{M}\p{M}*).*$/su, "$1");
+  }
+  return Array.from(new Intl.Segmenter("sv", { granularity: "grapheme" }).segment(word), ({ segment }) => segment)
     .slice(0, 1)
-    .map(({ segment }) => segment)
     .join("");
 }
 

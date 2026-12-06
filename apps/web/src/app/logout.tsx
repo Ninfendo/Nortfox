@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // "Logga ut från NortFox" (issue #13, open point 8): logout with a key, then
-// the page drops the cache and shows the login page (plan 2.8). The old
-// cookie is refused on the next call (slice 2c). "Försök igen" sends the
-// same key. A 401 means the session had ended already, so the page shows
-// the login page too. Until slice 2d's part 4 brings the user menu, the
-// pages after the sign-in show this button.
+// the page drops the cache, the browser's other tabs hear of it (D41), and
+// the login page shows (plan 2.8). The old cookie is refused on the next
+// call (slice 2c). "Försök igen" sends the same key. A 401 means the session
+// had ended already, so the page shows the login page too. The company
+// picker's page shows this button in every state (login.md, section 5).
+// Until slice 2d's part 4b brings the user menu, the frame's top bar shows
+// it too.
 
 import { Button } from "@nortfox/ui";
 import { useState } from "react";
@@ -18,7 +20,7 @@ import { useSession } from "./session.tsx";
 export function LogoutButton() {
   const { t } = texts;
   const client = useClient();
-  const { ended } = useSession();
+  const { loggedOut } = useSession();
   const [write] = useState(() => keyedWrite((options) => client.logout(options)));
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<Failure | undefined>(undefined);
@@ -27,7 +29,7 @@ export function LogoutButton() {
     setFailure(undefined);
     try {
       await write.run();
-      ended();
+      loggedOut();
     } catch (error) {
       setBusy(false);
       setFailure(failureOf(error));

@@ -73,8 +73,12 @@ describe("SignInButton", () => {
       for (const dark of [false, true]) {
         root.classList.toggle("dark", dark);
         // Let the buttons' transitions reach the mode's colours: the layout starts them, then each finishes.
+        // In a busy browser a transition may start after the first wait, or a later one take its place, which
+        // cancels the first: the check waits until none runs.
         own.getBoundingClientRect();
-        await Promise.all(document.getAnimations().map((animation) => animation.finished));
+        brand.getBoundingClientRect();
+        await Promise.all(document.getAnimations().map((animation) => animation.finished.catch(() => undefined)));
+        await expect.poll(() => document.getAnimations().length).toBe(0);
         expect(coloursOf(brand), `${props.brand}, dark ${String(dark)}`).toEqual(coloursOf(own));
       }
       // In dark mode NortFox's own button is not the brands' white.

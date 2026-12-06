@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { sv, translator } from "@nortfox/i18n";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { addedElements } from "../../test/added-elements.ts";
@@ -126,5 +126,46 @@ describe("Initials", () => {
   it("have the default size by default", async () => {
     const screen = await render(<Initials name="Elin Kilvant" />);
     expect(screen.container.querySelector("[data-slot=avatar]")?.getAttribute("data-size")).toBe("default");
+  });
+
+  // Firefox has Intl.Segmenter only from 125, and the build's target goes
+  // back to Firefox 114 (#169). The company picker and the switcher show
+  // initials on the first pages after the sign-in, so the module loads, and
+  // the initials are the same, in a browser that lacks it.
+  describe("in a browser with no Intl.Segmenter", () => {
+    let putBack: (() => void) | undefined;
+    afterEach(() => {
+      putBack?.();
+      putBack = undefined;
+    });
+    const takeAway = () => {
+      const held = Object.getOwnPropertyDescriptor(Intl, "Segmenter");
+      if (held === undefined || !Reflect.deleteProperty(Intl, "Segmenter") || "Segmenter" in Intl) {
+        throw new Error("The test cannot take Intl.Segmenter away.");
+      }
+      putBack = () => {
+        Object.defineProperty(Intl, "Segmenter", held);
+      };
+    };
+
+    it.each([
+      ["Elin Sten Kilvant", "EK"],
+      ["åsa öberg", "ÅÖ"],
+      ["Åsa Berg", "ÅB"],
+      ["éva öberg", "ÉÖ"],
+      ["  Zorbex  ", "Z"],
+      ["", ""],
+    ])("of %j are %j", (name, initials) => {
+      takeAway();
+      expect(initialsOf(name)).toBe(initials.normalize("NFC"));
+    });
+
+    it("loads the module", async () => {
+      takeAway();
+      // The query makes Vite load the module anew, here with no Intl.Segmenter (test/fresh-module.d.ts).
+      const fresh: unknown = await import("./initials.tsx?fresh");
+      expect(fresh).toHaveProperty("initialsOf");
+      expect((fresh as { readonly initialsOf: (name: string) => string }).initialsOf("Elin Sten Kilvant")).toBe("EK");
+    });
   });
 });

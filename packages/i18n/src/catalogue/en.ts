@@ -59,6 +59,30 @@ export const en = {
   "start.title": "Start page",
   "session.logout": "Sign out of NortFox",
 
+  "companies.search": "Search name or organisation number",
+  "companies.recent": "Recent",
+  "companies.all": "All companies",
+  "companies.count": "Showing {shown} of {total} companies.",
+  "companies.count-search-more": "Showing {shown} of {total} companies. Search to find more.",
+  "companies.loading-more": "Loading more companies.",
+  "companies.none": "Your NortFox ID does not have access to any company yet.",
+  "companies.no-match": "No company matches “{text}”.",
+  "companies.system-administrator": "System administrator",
+  "companies.row-menu": "More options for {company}",
+  "companies.leave": "Disconnect the user",
+  "companies.left": "You are disconnected from {company}.",
+  "companies.not-available": "You no longer have access to the company.",
+  "companies.switch": "Switch company",
+  "companies.list-failed": "The server did not answer as expected. The companies could not be shown.",
+  "companies.choose-failed": "The server did not answer as expected. The company was not chosen.",
+  "companies.leave-failed": "The server did not answer as expected. You are not disconnected.",
+
+  "frame.open-menu": "Open the menu",
+  "menu.settings": "Settings",
+  "frame.me-failed": "The server did not answer as expected. The menu could not be shown.",
+  "not-allowed.page": "You cannot open {page}.",
+  "not-allowed.needs": "It needs the permission {permission}. A system administrator of the company can grant it to you.",
+
   // The display forms.
   "form.date-range": "{from} to {to}",
 

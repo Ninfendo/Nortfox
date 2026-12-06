@@ -1,0 +1,235 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The company switcher at the top of the sidebar (issue #13; plan 2.5;
+// docs/design/app-shell.md, Company switcher): the current company's
+// initials, name and organisation number. It opens a popover, 300 px wide
+// and never wider than the screen less 32 px (D54), with focus in its
+// search. Without a search it shows "Senaste" and up to 12 rows of "Alla
+// företag", with the count line when there are more; with one, the matches,
+// up to 12. The current company has a check. Up and Down move, Enter
+// switches, Esc closes and gives focus back to the switcher, and "Alla
+// företag" at its foot opens the picker's page. The switch itself, its
+// cache and its route, is switch.browser.test.tsx's.
+
+import type { Company, Session } from "@nortfox/client";
+import { sv, translator } from "@nortfox/i18n";
+import { initialsOf } from "@nortfox/ui";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { MemoryRouter, useLocation } from "react-router";
+import { COMPANY, COMPANY_B, SESSION, SESSION_IN_COMPANY, choiceOf, companiesPage, fakeClient, madeUpCompanies, refusal } from "../../test/fake-client.ts";
+import { renderSession } from "../../test/session-probe.tsx";
+import { useSession } from "../app/session.tsx";
+import { CompanySwitcher } from "./switcher.tsx";
+
+const { t } = translator("sv", sv);
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+type ListInput = { readonly query?: string; readonly limit?: number; readonly cursor?: string } | undefined;
+
+let here = "";
+
+/** The switcher of the session's company, and where the app is. */
+function Shown({ onChosen }: { readonly onChosen: (session: Session) => void }) {
+  const { state } = useSession();
+  const location = useLocation();
+  here = location.pathname;
+  return state.status === "signed-in" && state.session.company !== undefined ? <CompanySwitcher company={state.session.company} onChosen={onChosen} /> : null;
+}
+
+/** The switcher of a person with the given companies, in a session that works in COMPANY. */
+async function renderSwitcher(companies: readonly Company[], recent: readonly Company[] = [], onChosen: (session: Session) => void = () => undefined) {
+  const listCompanies = vi.fn((input: ListInput) => {
+    const query = input?.query;
+    const found = query === undefined ? companies : companies.filter((company) => company.name.includes(query));
+    return Promise.resolve(companiesPage(found.slice(0, input?.limit ?? 100), found.length));
+  });
+  const selectCompany = vi.fn<(input: { readonly companyId: string }, options: { readonly idempotencyKey: string }) => Promise<Session>>((input) =>
+    Promise.resolve<Session>({ ...SESSION, company: companies.find((company) => company.id === input.companyId) ?? COMPANY }),
+  );
+  const client = fakeClient({
+    getSession: () => Promise.resolve(SESSION_IN_COMPANY),
+    listCompanies,
+    listRecentCompanies: () => Promise.resolve({ companies: recent.map((company) => choiceOf(company)) }),
+    selectCompany,
+  });
+  here = "/";
+  await renderSession(
+    client,
+    <MemoryRouter initialEntries={["/"]}>
+      <Shown onChosen={onChosen} />
+    </MemoryRouter>,
+  );
+  return { listCompanies, selectCompany };
+}
+
+const switcher = () => page.getByRole("button", { name: new RegExp(`^${COMPANY.name}`) });
+const search = () => page.getByRole("combobox", { name: t("companies.search") });
+const option = (name: string) => page.getByRole("option", { name: new RegExp(`^${name}`) });
+
+async function open() {
+  await switcher().click();
+  await expect.element(search()).toHaveFocus();
+}
+
+afterEach(async () => {
+  await page.viewport(1280, 800);
+});
+
+describe("the company switcher", () => {
+  it("shows the current company's initials, name and organisation number, and opens with focus in its search", async () => {
+    await renderSwitcher([COMPANY, COMPANY_B]);
+    await expect.element(switcher()).toHaveTextContent(`${initialsOf(COMPANY.name)}${COMPANY.name}${COMPANY.organizationNumber}`);
+    await open();
+    await expect.element(page.getByRole("dialog", { name: t("companies.switch") })).toBeVisible();
+  });
+
+  it("lists Senaste and 12 rows of Alla företag, with the count line, and a check on the current company", async () => {
+    const companies = [COMPANY, ...madeUpCompanies(13)];
+    const { listCompanies } = await renderSwitcher(companies, [COMPANY_B]);
+    await open();
+    await expect.element(page.getByRole("group", { name: t("companies.recent") }).getByRole("option")).toHaveAccessibleName(new RegExp(`^${COMPANY_B.name}`));
+    const all = page.getByRole("group", { name: t("companies.all") }).getByRole("option");
+    await expect.poll(() => all.elements().length).toBe(12);
+    expect(listCompanies).toHaveBeenCalledWith({ limit: 12 }, expect.anything());
+    await expect.element(page.getByText(t("companies.count-search-more", { shown: 12, total: 14 }))).toBeVisible();
+    await expect.element(option(COMPANY.name)).toHaveAttribute("aria-checked", "true");
+    await expect.element(option(COMPANY_B.name)).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("shows the matches of a search in place of the lists, up to 12, with the count line", async () => {
+    const companies = [COMPANY, ...madeUpCompanies(40)];
+    const { listCompanies } = await renderSwitcher(companies, [COMPANY_B]);
+    await open();
+    await search().fill("Nummer");
+    await expect.poll(() => listCompanies.mock.calls.at(-1)?.[0]).toEqual({ query: "Nummer", limit: 12 });
+    await expect.element(page.getByText(t("companies.count", { shown: 12, total: 40 }))).toBeVisible();
+    expect(page.getByRole("group", { name: t("companies.recent") }).elements()).toEqual([]);
+    expect(page.getByRole("option").elements()).toHaveLength(12);
+  });
+
+  it("says that no company matches a search with no hits", async () => {
+    await renderSwitcher([COMPANY, COMPANY_B]);
+    await open();
+    await search().fill("Zeta");
+    await expect.element(page.getByText(t("companies.no-match", { text: "Zeta" }))).toBeVisible();
+  });
+
+  it("moves with Up and Down, and switches with Enter: selectCompany with a key, once", async () => {
+    const onChosen = vi.fn();
+    const { selectCompany } = await renderSwitcher([COMPANY, COMPANY_B], [], onChosen);
+    await open();
+    await expect.element(option(COMPANY_B.name)).toBeVisible();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(search()).toHaveAttribute("aria-activedescendant", option(COMPANY.name).element().id);
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+    await expect.element(search()).toHaveAttribute("aria-activedescendant", option(COMPANY_B.name).element().id);
+    await userEvent.keyboard("{ArrowUp}");
+    await expect.element(search()).toHaveAttribute("aria-activedescendant", option(COMPANY.name).element().id);
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    await expect.poll(() => onChosen.mock.calls.length).toBe(1);
+    expect(onChosen.mock.calls[0]?.[0]).toEqual({ ...SESSION, company: COMPANY_B });
+    expect(selectCompany).toHaveBeenCalledTimes(1);
+    expect(selectCompany.mock.calls[0]?.[0]).toEqual({ companyId: COMPANY_B.id });
+    expect(selectCompany.mock.calls[0]?.[1]).toMatchObject({ idempotencyKey: expect.stringMatching(UUID) as string });
+    await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
+  });
+
+  it("switches nothing with Enter before a row is chosen", async () => {
+    const { selectCompany } = await renderSwitcher([COMPANY, COMPANY_B]);
+    await open();
+    await expect.element(option(COMPANY_B.name)).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(selectCompany).not.toHaveBeenCalled();
+    await expect.element(page.getByRole("dialog")).toBeVisible();
+  });
+
+  it("switches with a click on a row", async () => {
+    const onChosen = vi.fn();
+    await renderSwitcher([COMPANY, COMPANY_B], [], onChosen);
+    await open();
+    await option(COMPANY_B.name).click();
+    await expect.poll(() => onChosen.mock.calls.length).toBe(1);
+  });
+
+  it("closes with Esc, and focus goes back to the switcher", async () => {
+    await renderSwitcher([COMPANY, COMPANY_B]);
+    await open();
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
+    await expect.element(switcher()).toHaveFocus();
+  });
+
+  it("opens the picker's page from Alla företag at its foot", async () => {
+    await renderSwitcher([COMPANY, COMPANY_B]);
+    await open();
+    await page.getByRole("dialog").getByRole("link", { name: t("companies.all") }).click();
+    await expect.poll(() => here).toBe("/companies");
+  });
+
+  it("is 300 px wide, and no wider than the screen less 32 px at 320 px (D54)", async () => {
+    await renderSwitcher([COMPANY, COMPANY_B]);
+    await open();
+    expect(page.getByRole("dialog").element().getBoundingClientRect().width).toBe(300);
+    await userEvent.keyboard("{Escape}");
+    await page.viewport(320, 640);
+    await open();
+    const box = page.getByRole("dialog").element().getBoundingClientRect();
+    expect(box.width).toBeLessThanOrEqual(320 - 32);
+    expect(box.left).toBeGreaterThanOrEqual(0);
+    expect(box.right).toBeLessThanOrEqual(320);
+  });
+
+  it("shows the server-failed look when the lists cannot be read, and Försök igen reads them again", async () => {
+    let fail = true;
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION_IN_COMPANY),
+      listCompanies: () => (fail ? Promise.reject(refusal(500, "internal-error", t("problem.internal-error"))) : Promise.resolve(companiesPage([COMPANY, COMPANY_B]))),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+    });
+    await renderSession(
+      client,
+      <MemoryRouter initialEntries={["/"]}>
+        <Shown onChosen={() => undefined} />
+      </MemoryRouter>,
+    );
+    await open();
+    await expect.element(page.getByRole("dialog").getByText(t("companies.list-failed"))).toBeVisible();
+    fail = false;
+    await page.getByRole("dialog").getByRole("button", { name: t("outside.retry") }).click();
+    await expect.element(option(COMPANY_B.name)).toBeVisible();
+  });
+
+  it("shows a refused switch in the popover, and Försök igen sends the same key", async () => {
+    const keys: string[] = [];
+    const onChosen = vi.fn();
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION_IN_COMPANY),
+      listCompanies: () => Promise.resolve(companiesPage([COMPANY, COMPANY_B])),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+      selectCompany: (_input, { idempotencyKey }) => {
+        keys.push(idempotencyKey);
+        if (keys.length === 1) {
+          return Promise.reject(refusal(422, "company-not-available", t("problem.company-not-available", { field: "companyId" }), { pointer: "/companyId" }));
+        }
+        return keys.length === 2 ? Promise.reject(refusal(500, "internal-error", t("problem.internal-error"))) : Promise.resolve({ ...SESSION, company: COMPANY_B });
+      },
+    });
+    await renderSession(
+      client,
+      <MemoryRouter initialEntries={["/"]}>
+        <Shown onChosen={onChosen} />
+      </MemoryRouter>,
+    );
+    await open();
+    await option(COMPANY_B.name).click();
+    await expect.element(page.getByRole("dialog").getByText(t("companies.not-available"))).toBeVisible();
+    await option(COMPANY_B.name).click();
+    await expect.element(page.getByRole("dialog").getByText(t("companies.choose-failed"))).toBeVisible();
+    await page.getByRole("dialog").getByRole("button", { name: t("outside.retry") }).click();
+    await expect.poll(() => onChosen.mock.calls.length).toBe(1);
+    expect(new Set(keys).size).toBe(1);
+  });
+});

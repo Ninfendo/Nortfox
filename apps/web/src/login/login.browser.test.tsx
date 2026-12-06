@@ -293,6 +293,9 @@ describe("the refusals", () => {
       getLoginMethods: () => Promise.resolve(NO_METHODS),
       loginWithPassword,
       verifyTotp,
+      // The company picker's lists, which the page shows after the sign-in.
+      listCompanies: () => Promise.resolve({ items: [], total: 0 }),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
     });
     const app = await renderApp(client, "/login");
     await fillPassword();

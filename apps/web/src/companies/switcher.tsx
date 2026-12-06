@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The company switcher at the top of the sidebar, "Byt företag" (issue #13;
+// plan 2.5; docs/design/app-shell.md, Company switcher). Its button shows
+// the current company's initials on the menu's primary colour, its name and
+// its organisation number. It opens a popover, 300 px wide and never wider
+// than the screen less 32 px (D54), with focus in its search, which works
+// as the picker's does. Without a search: "Senaste" and up to 12 rows of
+// "Alla företag", with the count line when there are more; with one, the
+// matches, up to 12. The current company has a check. Up and Down move,
+// Enter switches, Esc closes and gives focus back to the button, and "Alla
+// företag" at its foot opens the picker's page. A switch calls
+// selectCompany with a key; the frame takes the session it answers.
+
+import type { Company, CompanyChoice, Session } from "@nortfox/client";
+import { initialsOf, Popover, PopoverContent, PopoverTrigger } from "@nortfox/ui";
+import { CheckIcon, ChevronsUpDown } from "lucide-react";
+import { useCallback, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { Link } from "react-router";
+import { errorIdOf, failureOf } from "../api/call.ts";
+import { ServerFailed } from "../app/failure.tsx";
+import { texts } from "../texts.ts";
+import { refusalTextOf, useChoose } from "./choose.ts";
+import { CompanyName } from "./company-name.tsx";
+import { POPOVER_ROWS, useCompanyPages, useRecentCompanies, useSearch } from "./lists.ts";
+import { RowFailure } from "./row-failure.tsx";
+
+export interface CompanySwitcherProps {
+  /** The company the session works in. */
+  readonly company: Company;
+  /** The session that selectCompany answered, for the frame to take. */
+  readonly onChosen: (session: Session) => void;
+}
+
+export function CompanySwitcher({ company, onChosen }: CompanySwitcherProps) {
+  const [open, setOpen] = useState(false);
+  const search = useRef<HTMLInputElement>(null);
+  const chosen = useCallback(
+    (session: Session) => {
+      setOpen(false);
+      onChosen(session);
+    },
+    [onChosen],
+  );
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        render={
+          <button
+            type="button"
+            className="flex w-full min-w-0 items-center gap-2 rounded-md p-2 text-left outline-none hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+          />
+        }
+      >
+        <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-md bg-sidebar-primary text-xs font-medium text-sidebar-primary-foreground">
+          {initialsOf(company.name)}
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate text-sm font-medium">{company.name}</span>
+          <span className="truncate text-xs text-sidebar-secondary">{company.organizationNumber}</span>
+        </span>
+        <ChevronsUpDown aria-hidden className="size-4 shrink-0" />
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        initialFocus={search}
+        aria-label={texts.t("companies.switch")}
+        className="w-[300px] max-w-[calc(100vw-2rem)] gap-2 p-2"
+      >
+        <Lists company={company} onChosen={chosen} search={search} />
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function Lists({ company, onChosen, search }: { readonly company: Company; readonly onChosen: (session: Session) => void; readonly search: RefObject<HTMLInputElement | null> }) {
+  const { t } = texts;
+  const id = useId();
+  const { typed, setTyped, query } = useSearch();
+  const searching = query !== "";
+  const recent = useRecentCompanies(!searching);
+  const pages = useCompanyPages(query, POPOVER_ROWS);
+  const { choice, choose } = useChoose(onChosen);
+  const [active, setActive] = useState(-1);
+  const recentChoices: readonly CompanyChoice[] = searching ? [] : (recent.data ?? []);
+  const first = pages.data?.pages[0];
+  const allChoices = first?.items ?? [];
+  const options = [...recentChoices, ...allChoices];
+  const optionId = (index: number) => `${id}-option-${String(index)}`;
+  const onKey = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "ArrowDown" && options.length > 0) {
+      event.preventDefault();
+      setActive((index) => Math.min(index + 1, options.length - 1));
+    } else if (event.key === "ArrowUp" && options.length > 0) {
+      event.preventDefault();
+      setActive((index) => Math.max(index - 1, 0));
+    } else if (event.key === "Enter") {
+      const picked = options[active];
+      if (picked !== undefined) {
+        event.preventDefault();
+        choose(picked.company.id);
+      }
+    }
+  };
+  const rows = (choices: readonly CompanyChoice[], offset: number) =>
+    choices.map((one, place) => {
+        const index = offset + place;
+        const current = one.company.id === company.id;
+        return (
+          <div
+            key={`${String(offset)}:${one.company.id}`}
+            id={optionId(index)}
+            role="option"
+            aria-selected={index === active}
+            aria-checked={current}
+            onClick={() => {
+              choose(one.company.id);
+            }}
+            onPointerMove={() => {
+              setActive(index);
+            }}
+            className="flex cursor-default items-center gap-2 rounded-md p-2 aria-selected:bg-accent aria-selected:text-accent-foreground"
+          >
+            <CompanyName choice={one} />
+            {current && <CheckIcon aria-hidden className="size-4 shrink-0" />}
+          </div>
+        );
+      });
+  const group = (name: string, title: string, choices: readonly CompanyChoice[], offset: number) => (
+    <div role="group" aria-labelledby={`${id}-${name}`} className="flex flex-col">
+      <div id={`${id}-${name}`} role="presentation" className="px-2 py-1 text-xs font-medium text-muted-foreground">
+        {title}
+      </div>
+      {rows(choices, offset)}
+    </div>
+  );
+  const total = first?.total;
+  const listFailed = recent.isError || pages.isError;
+  return (
+    <>
+      <input
+        ref={search}
+        type="text"
+        role="combobox"
+        aria-expanded
+        aria-controls={`${id}-list`}
+        aria-autocomplete="list"
+        aria-activedescendant={active >= 0 && active < options.length ? optionId(active) : undefined}
+        aria-label={t("companies.search")}
+        placeholder={t("companies.search")}
+        value={typed}
+        onChange={(event) => {
+          setTyped(event.target.value);
+          setActive(-1);
+        }}
+        onKeyDown={onKey}
+        className="h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      />
+      {listFailed ? (
+        <ServerFailed
+          text={t("companies.list-failed")}
+          errorId={errorIdOf(failureOf(recent.error ?? pages.error))}
+          onRetry={() => {
+            void recent.refetch();
+            void pages.refetch();
+          }}
+        />
+      ) : (
+        <div id={`${id}-list`} role="listbox" aria-label={t("companies.switch")} className="flex max-h-[60svh] flex-col gap-1 overflow-y-auto">
+          {recentChoices.length > 0 && group("recent", t("companies.recent"), recentChoices, 0)}
+          {searching ? rows(allChoices, 0) : allChoices.length > 0 && group("all", t("companies.all"), allChoices, recentChoices.length)}
+        </div>
+      )}
+      {searching && total === 0 && <p className="px-2 text-sm">{t("companies.no-match", { text: query })}</p>}
+      {total !== undefined && total > allChoices.length && (
+        <p className="px-2 text-xs text-muted-foreground">
+          {searching ? t("companies.count", { shown: allChoices.length, total }) : t("companies.count-search-more", { shown: allChoices.length, total })}
+        </p>
+      )}
+      {choice?.failure !== undefined && (
+        <RowFailure
+          failure={choice.failure}
+          failedText={t("companies.choose-failed")}
+          refusalText={refusalTextOf}
+          onRetry={() => {
+            choose(choice.companyId);
+          }}
+        />
+      )}
+      <Link to="/companies" className="rounded-md p-2 text-sm font-medium hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
+        {t("companies.all")}
+      </Link>
+    </>
+  );
+}

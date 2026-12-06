@@ -33,6 +33,7 @@ import {
   caddyfileProblems,
   composeProblems,
   composeTestProblems,
+  MAIL_SINK_IMAGE,
   deployProblems,
   dockerignoreProblems,
   pgbackrestProblems,
@@ -1003,7 +1004,7 @@ describe.each([
     const line = text.split("\n").findIndex((found) => found.trimStart().startsWith(`${key}:`)) + 1;
     expect(problemsOf(text, compose)).toEqual([
       `${path}:${String(line)} sets ${where}. On top of deploy/compose.yaml the test sets only its project name, ` +
-        "its secrets' files, the off-site volume and, in the compose test, its logo folder, so it runs the install's own settings.",
+        "its secrets' files, the off-site volume and, in the compose test, its logo folder and its mail sink, so it runs the install's own settings.",
     ]);
   });
 
@@ -1016,6 +1017,35 @@ describe.each([
       `${path}: services.caddy.volumes may be set only by the compose test, to ${logos} at /srv/brand-logos, read-only, alone: ` +
         "the made-up logo that run.sh writes, as an install's compose.override.yaml mounts its logo folder.",
     ]);
+  });
+
+  it("fails a mail sink but the compose test's own, as the guard pins it", () => {
+    const port = "${NORTFOX_TEST_MAIL_PORT:?run.sh sets NORTFOX_TEST_MAIL_PORT}";
+    const sink = `  mailpit:\n    image: ${MAIL_SINK_IMAGE}\n    ports:\n      - 127.0.0.1:${port}:8025\n`;
+    const problem =
+      `${path}: services.mailpit may be set only by the compose test, as the image ${MAIL_SINK_IMAGE} alone, with its web port 8025 on ` +
+      `127.0.0.1:${port} alone: the mail sink that the browser suite reads (plan D40).`;
+    if (overlay.includes("  mailpit:\n")) {
+      expect(overlay).toContain(sink);
+      expect(problemsOf(changed(overlay, MAIL_SINK_IMAGE, "axllent/mailpit:latest"), compose)).toEqual([problem]);
+      expect(problemsOf(changed(overlay, `127.0.0.1:${port}:8025`, `${port}:8025`), compose)).toEqual([problem]);
+      expect(problemsOf(changed(overlay, `      - 127.0.0.1:${port}:8025\n`, `      - 127.0.0.1:${port}:8025\n      - 127.0.0.1:1025:1025\n`), compose)).toEqual([problem]);
+      expect(problemsOf(changed(overlay, sink, `  mailpit:\n    image: ${MAIL_SINK_IMAGE}\n`), compose)).toEqual([problem]);
+    } else {
+      expect(problemsOf(changed(overlay, "\nsecrets:\n", `${sink}\nsecrets:\n`), compose)).toEqual([problem]);
+    }
+  });
+
+  it("fails another key on the mail sink", () => {
+    const environment = "    environment:\n      MP_SMTP_AUTH_ACCEPT_ANY: 1\n";
+    const text = overlay.includes("  mailpit:\n")
+      ? changed(overlay, "  mailpit:\n", `  mailpit:\n${environment}`)
+      : changed(overlay, "\nsecrets:\n", `  mailpit:\n${environment}\nsecrets:\n`);
+    const line = text.split("\n").findIndex((found) => found.trimStart().startsWith("environment:")) + 1;
+    expect(problemsOf(text, compose)).toContain(
+      `${path}:${String(line)} sets services.mailpit.environment. On top of deploy/compose.yaml the test sets only its project name, ` +
+        "its secrets' files, the off-site volume and, in the compose test, its logo folder and its mail sink, so it runs the install's own settings.",
+    );
   });
 
   it("fails another volume on the postgres service", () => {
