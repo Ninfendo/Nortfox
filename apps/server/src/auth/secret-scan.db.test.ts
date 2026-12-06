@@ -24,7 +24,8 @@ import { freshDatabase, type TestDatabase } from "../../test/database.ts";
 import { TestIdentityProvider } from "../../test/identity-provider.ts";
 import { addCompanyWithOwner } from "../../test/ledger.ts";
 import { startLogin } from "../../test/bankid.ts";
-import { someVerifier } from "../../test/oauth.ts";
+import { anonymously, later, tokenHash } from "../../test/identities.ts";
+import { approve, openRequest, registerClient, someVerifier } from "../../test/oauth.ts";
 import { backAt, callbackOidc, expectRefusedTo, startOidc } from "../../test/oidc.ts";
 import { expectNoSecretsAtRest } from "../../test/secrets.ts";
 import {
@@ -200,6 +201,43 @@ describe("the scan of the database after sign-ins", () => {
       expectNoSecretsFromSignInApps();
     } finally {
       await idp.close();
+    }
+  });
+
+  // A nonce or a PKCE challenge is 43 characters of base64url made at
+  // random, which holds nf, a letter, an underscore and 28 characters more
+  // by chance about once in 50,000 (#172). The scan reads such a column by
+  // its form, and every other column for a token's pattern.
+  it("takes an OIDC request's nonce and an MCP request's and code's PKCE challenge that hold a token's pattern by chance for no token, but finds the pattern in another column", async () => {
+    // A made-up value of 43 characters of base64url, with nfs_ in its middle.
+    const byChance = "Gq7XbLw2PzRnfs_Vt8kHy3MaJc6EoQ1uWd9iBx-Zr4F";
+    const at = new Date("2090-03-15T10:00:00.000Z");
+    const app = await db.connect("app");
+    try {
+      // The verifier, sealed as the server seals it: version 1, a key id, and 71 bytes more.
+      const sealed = Buffer.concat([Buffer.from([1, 1]), randomBytes(71)]);
+      await anonymously(app, "SELECT access.open_oidc_login($1, $2, $3, 'test-idp', $4, NULL, NULL, $5, $6)", [tokenHash(), byChance, sealed, tokenHash(), at, later(at, 10)]);
+      const made = await addCompanyWithOwner(app);
+      const client = await registerClient(app);
+      const request = await openRequest(app, client.id, { challenge: byChance, at });
+      const approval = await approve(app, { company: made.row.company_id, membership: made.membership, who: { actor: made.owner, kind: "user" } }, request);
+      expect(approval.codeId).not.toBeNull();
+      const admin = await db.admin();
+      const held = await admin.query<{ held: string }>(
+        `SELECT 'nonce' AS held FROM access.oidc_requests WHERE nonce = $1
+         UNION ALL SELECT 'request' FROM access.oauth_requests WHERE code_challenge = $1
+         UNION ALL SELECT 'code' FROM access.oauth_codes WHERE code_challenge = $1`,
+        [byChance],
+      );
+      await admin.end();
+      expect(held.rows.map((row) => row.held)).toEqual(["nonce", "request", "code"]);
+      await expectNoSecretsAtRest(db);
+      await owner.query("UPDATE access.identities SET name = $2 WHERE id = $1", [made.owner, byChance]);
+      await expect(expectNoSecretsAtRest(db)).rejects.toThrow("The database holds a token or a secret in clear.");
+      await owner.query("UPDATE access.identities SET name = 'Dagny Lund' WHERE id = $1", [made.owner]);
+      await expectNoSecretsAtRest(db);
+    } finally {
+      await app.end();
     }
   });
 
