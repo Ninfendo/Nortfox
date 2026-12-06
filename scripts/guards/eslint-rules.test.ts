@@ -846,6 +846,7 @@ const NAVIGATE: Refusal = [WAY_RULE, "Only apps/web/src/api/navigate.ts sends th
 const RELOAD: Refusal = [WAY_RULE, "Only apps/web/src/app/chunk-reload.tsx reloads the page"];
 const CLIENT: Refusal = [WAY_RULE, "Only apps/web/src/api/client.ts makes the client"];
 const OPERATION_MAP: Refusal = [WAY_RULE, "Only apps/web/src/api/navigate.ts and apps/web/src/frame/menu.ts read the client's operation map"];
+const OPENAPI: Refusal = [WAY_RULE, "No browser code imports openapi.json"];
 const LEAVE_FOR: Refusal = [WAY_RULE, "Only the consent page, apps/web/src/oauth/, sends the browser back to an MCP client"];
 const LINK: Refusal = [WAY_RULE, "Only packages/ui/src/theme/apply.ts makes an element that loads a file"];
 const CONSOLE_VALUE: Refusal = [WAY_RULE, "The web app and packages/ui write nothing to the console"];
@@ -1779,6 +1780,179 @@ describe("no other way to the server from apps/web and packages/ui (issue #13, I
       }
     }
   });
+
+  const SOURCES = [...PROBES, "apps/web/src/probe.jsx", "packages/ui/src/probe.jsx"];
+
+  // A component's prop takes a JSX attribute's string, and the component may
+  // read any member by it, as (event.view as Calls)[name](address) does. So a
+  // network name, location, history, an HTML sink and a document's write
+  // pass as such a string only in role or an aria-* attribute of an element
+  // of the page, a tag in lower case, as role="navigation" and
+  // aria-current="location" need.
+  it.each([
+    '<Send name="fetch" />',
+    '<Send name="sendBeacon" />',
+    '<Go a="location" b="href" />',
+    '<Back name="history" />',
+    '<Html k="innerHTML" />',
+    '<Doc k="write" />',
+    '<parts.Send name="fetch" />',
+    '<Send role="fetch" />',
+    '<Send aria-current="location" />',
+    '<div data-name="fetch" />',
+    '<div id="innerHTML" />',
+  ])("refuses a JSX attribute's string that names a way out: %s", async (element) => {
+    for (const path of SOURCES) {
+      const code = `export const x = ${element};`;
+      expect(await refusedBy(path, code, WAY), `${path}: ${code}\n${JSON.stringify(await refusals(path, code))}`).toBe(true);
+    }
+  });
+
+  it("refuses a component that calls the window's fetch by the name that its prop gives", async () => {
+    const code = [
+      "type Calls = Record<string, ((address: string) => unknown) | undefined>;",
+      'function Send({ name, address }: { name: string; address: string }) { return <button type="button" onClick={(event) => { void (event.view as unknown as Calls)[name]?.(address); }} />; }',
+      'export function Page() { return <Send name="fetch" address={`${location.origin}/v1/session`} />; }',
+    ].join("\n");
+    for (const path of PROBES) {
+      expect(await refusedBy(path, code, WAY), `${path}\n${JSON.stringify(await refusals(path, code))}`).toBe(true);
+    }
+  });
+
+  it("lets role and an aria-* attribute of an element of the page take such a word", async () => {
+    for (const code of ['export const x = <nav role="navigation" />;', 'export const x = <a aria-current="location" href="/companies" />;']) {
+      for (const path of SOURCES) {
+        expect((await refusals(path, code)).filter((found) => found.rule === WAY_RULE), `${path}: ${code}`).toEqual([]);
+      }
+    }
+  });
+
+  // The Web Animations API and a keyframes rule set a style from keyframes,
+  // a property that takes an image too, and Chromium loads it under the CSP's
+  // img-src 'self'.
+  it.each([
+    ["animate", 'export const paint = (element: HTMLElement, image: string) => { element.animate({ backgroundImage: [image] }, { duration: 1, fill: "forwards" }); };'],
+    ["animate by a string", 'export const paint = (element: HTMLElement, image: string) => { element["animate"]([{ backgroundImage: image }], 1); };'],
+    ["animate by a const", 'const KEY = "animate";\nexport const paint = (element: HTMLElement, image: string) => { element[KEY]([{ backgroundImage: image }], 1); };'],
+    ["animate taken by a destructuring", "export const paint = (element: HTMLElement, image: string) => { const { animate: run } = element; run.call(element, [{ backgroundImage: image }], 1); };"],
+    ["KeyframeEffect", "export const paint = (element: HTMLElement, image: string) => new KeyframeEffect(element, [{ backgroundImage: image }], 1);"],
+    ["KeyframeEffect of the global object", "export const paint = (element: HTMLElement, image: string) => new window.KeyframeEffect(element, [{ backgroundImage: image }], 1);"],
+    ["setKeyframes", "export const paint = (effect: { setKeyframes(frames: object[]): void }, image: string) => { effect.setKeyframes([{ listStyleImage: image }]); };"],
+    ["appendRule", "export const paint = (rule: { appendRule(text: string): void }, image: string) => { rule.appendRule(`to { background-image: ${image} }`); };"],
+  ])("refuses %s, which sets a style from keyframes", async (_name, code) => {
+    for (const path of PROBES) {
+      expect(await refusedBy(path, code, LINK), `${path}: ${code}\n${JSON.stringify(await refusals(path, code))}`).toBe(true);
+    }
+  });
+
+  it("refuses animate and KeyframeEffect in a .jsx file", async () => {
+    for (const path of ["apps/web/src/probe.jsx", "packages/ui/src/probe.jsx"]) {
+      for (const code of [
+        'export const Painted = ({ image }) => <div ref={(element) => { element?.animate({ backgroundImage: [image] }, { duration: 1, fill: "forwards" }); }} />;',
+        "export const paint = (element, image) => new KeyframeEffect(element, [{ backgroundImage: image }], 1);",
+      ]) {
+        expect(await refusedBy(path, code, LINK), `${path}: ${code}\n${JSON.stringify(await refusals(path, code))}`).toBe(true);
+      }
+    }
+  });
+
+  // WebSocketStream is WebSocket by its newer API. PaymentRequest fetches a
+  // payment method's manifest, and FedCM fetches its configURL and the
+  // provider's well-known file.
+  it.each([
+    ["WebSocketStream", "export const go = (url: string) => new WebSocketStream(url);", NETWORK_GLOBAL],
+    ["PaymentRequest", "export const go = (method: string, details: PaymentDetailsInit) => new PaymentRequest([{ supportedMethods: method }], details).canMakePayment();", NETWORK_GLOBAL],
+    ["IdentityProvider", 'export const go = (address: string) => IdentityProvider.getUserInfo({ configURL: address, clientId: "x" });', NETWORK_GLOBAL],
+    ["IdentityCredential", 'export const go = (address: string) => IdentityCredential.disconnect({ configURL: address, clientId: "x", accountHint: "x" });', NETWORK_GLOBAL],
+    ["WebSocketStream of the global object", "export const go = (url: string) => new window.WebSocketStream(url);", WAY],
+    ["PaymentRequest of a value", "export const go = (w: Window, method: string, details: PaymentDetailsInit) => new w.PaymentRequest([{ supportedMethods: method }], details);", WAY],
+    ["FedCM", 'export const go = (address: string) => navigator.credentials.get({ identity: { providers: [{ configURL: address, clientId: "x" }] } });', WAY],
+    ["FedCM's configURL by a string", 'export const go = (address: string) => navigator.credentials.get({ identity: { providers: [{ ["configURL"]: address, clientId: "x" }] } });', WAY],
+    ["FedCM's providers from a value", "export const go = (text: string) => navigator.credentials.get({ identity: JSON.parse(text) as never });", WAY],
+    ["FedCM's identity by a string", "export const go = (text: string) => navigator.credentials.get({ \"identity\": JSON.parse(text) as never });", WAY],
+    ["the options of credentials.get from a value", "export const go = (options: CredentialRequestOptions) => navigator.credentials.get(options);", WAY],
+    ["the options of credentials.get by a spread", "export const go = (options: CredentialRequestOptions) => navigator.credentials?.get({ ...options });", WAY],
+  ] as const)("refuses %s", async (_name, code, refusal) => {
+    for (const path of PROBES) {
+      expect(await refusedBy(path, code, refusal), `${path}: ${code}\n${JSON.stringify(await refusals(path, code))}`).toBe(true);
+    }
+  });
+
+  it("refuses WebSocketStream, PaymentRequest and FedCM in a .jsx file", async () => {
+    for (const path of ["apps/web/src/probe.jsx", "packages/ui/src/probe.jsx"]) {
+      for (const code of [
+        "export const go = (address) => new window.WebSocketStream(address);",
+        "export const go = (address, details) => new window.PaymentRequest([{ supportedMethods: address }], details).canMakePayment();",
+        'export const go = (configURL) => navigator.credentials.get({ identity: { providers: [{ configURL, clientId: "x" }] } });',
+      ]) {
+        expect(await refusedBy(path, code, WAY), `${path}: ${code}\n${JSON.stringify(await refusals(path, code))}`).toBe(true);
+      }
+    }
+  });
+
+  it("refuses WebSocketStream, PaymentRequest and FedCM in the compose test and the browser suite, which may use fetch alone", async () => {
+    for (const path of ["deploy/compose-test/probe.ts", "apps/web/e2e/probe.spec.ts"]) {
+      for (const code of ["export const go = (url: string) => new WebSocketStream(url);", "export const go = (details: PaymentDetailsInit) => new PaymentRequest([], details);", "export const go = () => IdentityProvider.close();"]) {
+        expect((await refusals(path, code)).map((found) => found.rule), `${path}: ${code}`).toContain("no-restricted-globals");
+      }
+    }
+  });
+
+  it("lets a passkey's credentials.get and create through", async () => {
+    for (const code of [
+      "export const sign = (options: PublicKeyCredentialRequestOptions) => navigator.credentials.get({ publicKey: options });",
+      "export const make = (options: PublicKeyCredentialCreationOptions) => navigator.credentials.create({ publicKey: options });",
+    ]) {
+      for (const path of PROBES) {
+        expect((await refusals(path, code)).filter((found) => GUARDS.has(found.rule)), `${path}: ${code}`).toEqual([]);
+      }
+    }
+  });
+
+  // An event's view, this in a listener and a frame's window are each a
+  // window, and its history reloads with go(0) or goes to any path of the
+  // site with pushState and go(0); its console takes a token.
+  it.each([
+    ["history of an event's view", 'export const Back = () => <button type="button" onClick={(event) => { event.nativeEvent.view?.history.back(); }} />;', WAY],
+    ["history of this in a listener", 'export const again = () => { addEventListener("focus", function (this: Window) { this.history.go(0); }); };', WAY],
+    [
+      "pushState and go(0) on this in a listener",
+      'export const go = (version: number) => { addEventListener("focus", function (this: Window) { this.history.pushState(null, "", `/v${String(version)}/me`); this.history.go(0); }); };',
+      WAY,
+    ],
+    ["history of an event's currentTarget", "export const back = (event: Event) => { (event.currentTarget as Window).history.back(); };", WAY],
+    ["history by a string", 'export const back = (w: Window) => { w["history"].back(); };', WAY],
+    ["history by a template", "export const back = (w: Window) => { w[`history`].back(); };", WAY],
+    ["history by a const", 'const KEY = "history";\nexport const back = (w: Window) => { w[KEY].back(); };', WAY],
+    ["history taken by a destructuring", "export const back = (w: Window) => { const { history: past } = w; past.back(); };", WAY],
+    ["history held under another name", "export const back = (view: Window) => { const past = view.history; past.back(); };", WAY],
+    [
+      "the console of an event's view",
+      'type Shown = Window & { readonly console: Console };\nexport const Tell = (props: { token: string }) => <button type="button" onClick={(event) => { (event.nativeEvent.view as Shown | null)?.console.info(props.token); }} />;',
+      CONSOLE_VALUE,
+    ],
+    ["the console of this in a listener", 'export const tell = (token: string) => { addEventListener("focus", function (this: Window & { console: Console }) { this.console.info(token); }); };', CONSOLE_VALUE],
+    ["the console by a string", 'export const tell = (w: Window & { console: Console }, token: string) => { w["console"].info(token); };', CONSOLE_VALUE],
+    ["the console by a template", "export const tell = (w: Window & { console: Console }, token: string) => { w[`console`].info(token); };", CONSOLE_VALUE],
+    ["the console taken by a destructuring", "export const tell = (w: Window & { console: Console }, token: string) => { const { console: out } = w; out.info(token); };", CONSOLE_VALUE],
+  ] as const)("refuses %s", async (_name, code, refusal) => {
+    for (const path of PROBES) {
+      expect(await refusedBy(path, code, refusal), `${path}: ${code}\n${JSON.stringify(await refusals(path, code))}`).toBe(true);
+    }
+  });
+
+  it("refuses history and the console of an event's view or this in a .jsx file, which no type check reads", async () => {
+    for (const path of ["apps/web/src/probe.jsx", "packages/ui/src/probe.jsx"]) {
+      for (const [code, refusal] of [
+        ['export const Back = () => <button type="button" onClick={(event) => { event.view?.history.back(); }} />;', WAY],
+        ['export const again = () => { addEventListener("focus", function () { this.history.go(0); }); };', WAY],
+        ['export const Tell = ({ token }) => <button type="button" onClick={(event) => { event.view?.console.info(token); }} />;', CONSOLE_VALUE],
+        ['export const tell = (token) => { addEventListener("focus", function () { this.console.info(token); }); };', CONSOLE_VALUE],
+      ] as const) {
+        expect(await refusedBy(path, code, refusal), `${path}: ${code}\n${JSON.stringify(await refusals(path, code))}`).toBe(true);
+      }
+    }
+  });
 });
 
 describe("a path stays in its own part of the repository (plan section 3; issue #13, I2)", () => {
@@ -1862,6 +2036,18 @@ describe("the named modules of plan 2.12, each with its one thing", () => {
     ["the client by a destructuring", 'import * as api from "@nortfox/client";\nconst { createClient: make } = api;\nexport const client = make({ baseUrl: "https://example.org" });', CLIENT],
     ["the client by a template", 'import * as api from "@nortfox/client";\nexport const client = api[`createClient`]({ baseUrl: "" });', CLIENT],
     ["the client passed on", 'export { createClient as make } from "@nortfox/client";', CLIENT],
+    // import() gives the client's namespace, whose values hold createClient with no name written.
+    ["the client's namespace, loaded later", 'export const client = () => import("@nortfox/client");', CLIENT],
+    ["the client's namespace, read by a loop", 'export const all = import("@nortfox/client").then(Object.values);', CLIENT],
+    ["the client's namespace with a query", 'export const all = import("@nortfox/client?x").then(Object.values);', CLIENT],
+    ["the client's namespace passed on", 'export * from "@nortfox/client";', CLIENT],
+    ["the client's namespace by require", 'export const all = Object.values(require("@nortfox/client") as object);', CLIENT],
+    ["the client's namespace by import = require", 'import api = require("@nortfox/client");\nexport const all = Object.values(api);', CLIENT],
+    [
+      "a client made from the namespace with no name written",
+      'export async function make() {\n  const parts: Readonly<Record<string, unknown>> = await import("@nortfox/client");\n  for (const value of Object.values(parts)) {\n    if (typeof value === "function") {\n      return Reflect.apply(value, undefined, [{ baseUrl: "https://example.org" }]);\n    }\n  }\n  return undefined;\n}',
+      CLIENT,
+    ],
     ["a navigation", "export const to = location.assign.bind(location);", NAVIGATE],
     ["the navigation of navigate.ts", 'import { leaving } from "../api/navigate.ts";\nexport const go = (url: string) => { leaving.to(url); };', NAVIGATE],
     ["the navigation of navigate.ts through a namespace", 'import * as navigate from "../api/navigate.ts";\nexport const go = (url: string) => { navigate.leaving.to(url); };', NAVIGATE],
@@ -1869,6 +2055,13 @@ describe("the named modules of plan 2.12, each with its one thing", () => {
     ["the navigation of navigate.ts passed on", 'export { leaving } from "../api/navigate.ts";', NAVIGATE],
     ["the operation map", 'import { OPERATION_MAP } from "@nortfox/client/operation-map";\nexport const x = OPERATION_MAP;', OPERATION_MAP],
     ["the operation map, loaded later", 'export const x = import("@nortfox/client/operation-map");', OPERATION_MAP],
+    ["the operation map as text", 'import text from "@nortfox/client/operation-map?raw";\nexport const x = text;', OPERATION_MAP],
+    ["the operation map with a query, loaded later", 'export const x = import("@nortfox/client/operation-map?x");', OPERATION_MAP],
+    ["the operation map with a hash", 'export const x = import("@nortfox/client/operation-map#x");', OPERATION_MAP],
+    ["the operation map passed on", 'export * from "@nortfox/client/operation-map";', OPERATION_MAP],
+    ["the operation map by require", 'export const x: unknown = require("@nortfox/client/operation-map");', OPERATION_MAP],
+    ["the operation map by import = require", 'import map = require("@nortfox/client/operation-map");\nexport const x = map;', OPERATION_MAP],
+    ["the operation map's type", 'export type Map = typeof import("@nortfox/client/operation-map");', OPERATION_MAP],
     ["the way back to an MCP client", 'import { leaveFor } from "../api/navigate.ts";\nexport const x = leaveFor;', LEAVE_FOR],
     ["the way back through a namespace", 'import * as navigate from "../api/navigate.ts";\nexport const x = navigate.leaveFor;', LEAVE_FOR],
     ["the way back by a destructuring", 'import * as navigate from "../api/navigate.ts";\nconst { leaveFor: go } = navigate;\nexport const x = go;', LEAVE_FOR],
@@ -1883,7 +2076,9 @@ describe("the named modules of plan 2.12, each with its one thing", () => {
       'import { chunkFailed } from "../app/chunk-reload.tsx";\nexport const again = () => chunkFailed({ getItem: () => null, setItem: () => undefined, removeItem: () => undefined });',
       RELOAD,
     ],
-    ["the clear of the chunk mark of chunk-reload.tsx", 'import { chunksLoaded as clear } from "../app/chunk-reload.tsx";\nexport const again = () => { clear(); };', RELOAD],
+    // A failed chunk's page load keeps the mark, so a page load that is marked as good again reloads each time.
+    ["the page load of chunk-reload.tsx", 'import { pageLoad } from "../app/chunk-reload.tsx";\nexport const again = () => { pageLoad.failed = false; };', RELOAD],
+    ["the clear of the chunk mark of chunk-reload.tsx",'import { chunksLoaded as clear } from "../app/chunk-reload.tsx";\nexport const again = () => { clear(); };', RELOAD],
     ["the failed chunk of chunk-reload.tsx through a namespace", 'import * as chunks from "../app/chunk-reload.tsx";\nexport const again = () => chunks.chunkFailed();', RELOAD],
     ["a <link>", 'export const x = document.createElement("link");', LINK],
     ["a src from a map", 'const ADDRESSES = { google: "/brand-logos/google.svg" };\nexport const Logo = () => <img src={ADDRESSES.google} alt="" />;', LOGO_SRC],
@@ -1925,6 +2120,29 @@ describe("the named modules of plan 2.12, each with its one thing", () => {
       ["apps/web/src/login/probe.ts", 'export const page = import("../app/outside.tsx");'],
     ] as const) {
       expect((await refusals(path, code)).filter((found) => found.rule === WAY_RULE), `${path}: ${code}`).toEqual([]);
+    }
+  });
+
+  // No browser code imports openapi.json (D27), named modules neither: the
+  // menu and navigate.ts read the operation map, a few KB.
+  it.each(["apps/web/src/probe.tsx", "apps/web/src/api/navigate.ts", "apps/web/src/frame/menu.ts", "apps/web/src/api/client.ts", "packages/ui/src/probe.tsx"])("refuses openapi.json in %s", async (path) => {
+    for (const code of [
+      'import spec from "@nortfox/client/openapi.json";\nexport const x = spec;',
+      'import text from "@nortfox/client/openapi.json?raw";\nexport const x = text;',
+      'export const x = import("@nortfox/client/openapi.json");',
+      'export const x = import("@nortfox/client/openapi.json#x");',
+      'export { default } from "@nortfox/client/openapi.json";',
+      'export const x: unknown = require("@nortfox/client/openapi.json");',
+      'import spec = require("@nortfox/client/openapi.json");\nexport const x = spec;',
+      'export type Spec = typeof import("@nortfox/client/openapi.json");',
+    ]) {
+      expect(await refusedBy(path, code, OPENAPI), `${path}: ${code}\n${JSON.stringify(await refusals(path, code))}`).toBe(true);
+    }
+  });
+
+  it("lets apps/web/src/api/client.ts load the client's namespace", async () => {
+    for (const code of ['export const parts = import("@nortfox/client");', 'export * from "@nortfox/client";']) {
+      expect((await refusals("apps/web/src/api/client.ts", code)).filter((found) => found.rule === WAY_RULE), code).toEqual([]);
     }
   });
 

@@ -58,6 +58,41 @@ test("fails a request that a window opened by the page makes: /v1 in a popup", a
   await (await popup).waitForLoadState();
 });
 
+// A made-up page of the site's origin, which Playwright answers itself for
+// every window of the context, makes the fault in a window that the page
+// opens. It asks for no path of the server, so only the watch of each new
+// window can see it.
+
+test("fails an error of the page in a window that the page opens", async ({ page, context }) => {
+  test.fail();
+  await context.route("**/probe-popup-error", (route) =>
+    route.fulfill({ status: 200, contentType: "text/html", body: '<script>throw new Error("A made-up error of the probe.");</script>' }),
+  );
+  const thrown = context.waitForEvent("weberror");
+  await page.evaluate(() => {
+    window.open("/probe-popup-error");
+  });
+  await thrown;
+});
+
+test("fails a WebSocket in a window that the page opens", async ({ page, context }) => {
+  test.fail();
+  await context.route("**/probe-popup-socket", (route) =>
+    route.fulfill({ status: 200, contentType: "text/html", body: '<script>new WebSocket(location.origin.replace(/^http/, "ws") + "/v1/session");</script>' }),
+  );
+  const opened = new Promise<void>((resolve) => {
+    context.on("page", (popup) => {
+      popup.on("websocket", () => {
+        resolve();
+      });
+    });
+  });
+  await page.evaluate(() => {
+    window.open("/probe-popup-socket");
+  });
+  await opened;
+});
+
 test("fails a request to another origin", async ({ page }) => {
   test.fail();
   await page.route("https://other.example/**", (route) => route.fulfill({ status: 200, contentType: "text/html", body: "<p></p>" }));

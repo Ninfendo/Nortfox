@@ -235,7 +235,8 @@ describe("who may import whom, also by a path inside a package, import() or requ
   });
 
   it.each([
-    ["apps/web/src/probe.ts", 'export const x = import("@nortfox/client");'],
+    // Only client.ts may load the client's namespace by import(), since it holds createClient (eslint-rules.test.ts).
+    ["apps/web/src/api/client.ts", 'export const x = import("@nortfox/client");'],
     ["apps/web/src/probe.ts", 'import { x } from "@nortfox/engine/sub";\nexport const y = x;'],
     ["apps/web/src/probe.ts", 'export const x = import("./page.tsx");'],
     ["apps/server/src/probe.ts", 'export const x = await import("@nortfox/engine");'],

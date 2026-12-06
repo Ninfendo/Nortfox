@@ -361,6 +361,42 @@ describe("offline", () => {
     expect(loginWithPassword).not.toHaveBeenCalled();
   });
 
+  it("gives Försök igen of the server-failed look the reason too, in each step, and it sends nothing while offline", async () => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    const loginWithPassword = vi
+      .fn()
+      .mockRejectedValueOnce(refusal(500, "internal-error", t("problem.internal-error"), { errorId: ERROR_ID }))
+      .mockResolvedValue({ outcome: "totp-required", challenge: CHALLENGE });
+    const verifyTotp = vi.fn(() => Promise.reject(refusal(500, "internal-error", t("problem.internal-error"))));
+    await renderApp(loginClient({ loginWithPassword, verifyTotp }).client, "/login");
+    const retry = () => page.getByRole("button", { name: t("outside.retry") });
+    await fillPassword();
+    await submit().click();
+    await expect.element(retry()).toBeVisible();
+    await expect.element(retry()).not.toHaveAttribute("aria-disabled");
+    online.mockReturnValue(false);
+    window.dispatchEvent(new Event("offline"));
+    await expect.element(page.getByText(t("outside.offline"))).toBeVisible();
+    await expect.element(retry()).toHaveAttribute("aria-disabled", "true");
+    await expect.element(retry()).toHaveAccessibleDescription(t("outside.needs-connection"));
+    await retry().click({ force: true });
+    expect(loginWithPassword).toHaveBeenCalledTimes(1);
+    await expect.element(page.getByRole("alert").getByText(t("outside.server-failed"))).toBeVisible();
+    // Online again, Försök igen sends; the code step's server-failed look has the reason too.
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event("online"));
+    await expect.element(retry()).not.toHaveAttribute("aria-disabled");
+    await retry().click();
+    await page.getByLabelText(t("login.code")).fill("123456");
+    await submit().click();
+    await expect.element(retry()).toBeVisible();
+    online.mockReturnValue(false);
+    window.dispatchEvent(new Event("offline"));
+    await expect.element(retry()).toHaveAttribute("aria-disabled", "true");
+    await retry().click({ force: true });
+    expect(verifyTotp).toHaveBeenCalledTimes(1);
+  });
+
   it("shows the bar when a call fails because the browser went offline", async () => {
     const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
     await renderApp(

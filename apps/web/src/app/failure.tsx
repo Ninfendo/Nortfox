@@ -4,7 +4,9 @@
 // tint and the server-off icon, what did not happen, "Försök igen", and
 // "Kopiera fel-ID" only when the answer gave an error id. While the view tries
 // again, "Försök igen" is busy: it keeps its label, gains a spinner and
-// aria-busy, and takes no click (plan 2.9). "Försök igen" is the view's
+// aria-busy, and takes no click (plan 2.9). When the view cannot try again,
+// such as a form while the browser is offline, it is aria-disabled with the
+// reason, "Kräver anslutning" (docs/design/screens/login.md, section 1). "Försök igen" is the view's
 // primary where the look stands alone. In a form, which has its
 // own primary, such as the login page's "Logga in", it is an outline button
 // (one primary per view, rules.md section 7).
@@ -22,13 +24,15 @@ export interface ServerFailedProps {
   readonly onRetry: () => void;
   /** Whether the view is trying again, so "Försök igen" is busy. */
   readonly busy?: boolean | undefined;
+  /** Why "Försök igen" cannot send now, such as "Kräver anslutning" while offline: it is aria-disabled with the reason. */
+  readonly disabledReason?: string | undefined;
   /** Whether the view has a primary of its own, so "Försök igen" is not one. */
   readonly inForm?: boolean | undefined;
   /** The look's element, which takes focus when it shows. */
   readonly ref?: Ref<HTMLDivElement> | undefined;
 }
 
-export function ServerFailed({ text, errorId, onRetry, busy = false, inForm = false, ref }: ServerFailedProps) {
+export function ServerFailed({ text, errorId, onRetry, busy = false, disabledReason, inForm = false, ref }: ServerFailedProps) {
   const { t } = texts;
   return (
     <div ref={ref} role="alert" tabIndex={-1} className="flex flex-col gap-3 rounded-lg bg-[var(--destructive-tint)] p-4 text-[var(--destructive-ink)]">
@@ -37,7 +41,7 @@ export function ServerFailed({ text, errorId, onRetry, busy = false, inForm = fa
         <span>{text}</span>
       </p>
       <div className="flex flex-wrap gap-2">
-        <Button type="button" variant={inForm ? "outline" : "default"} busy={busy} onClick={onRetry}>
+        <Button type="button" variant={inForm ? "outline" : "default"} busy={busy} disabledReason={disabledReason} onClick={onRetry}>
           {t("outside.retry")}
         </Button>
         {errorId !== undefined && (

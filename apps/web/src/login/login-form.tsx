@@ -189,7 +189,9 @@ export function LoginForm({ refusal, online, onSignedIn, onOffline }: LoginFormP
 
   return (
     <form noValidate className="flex flex-col gap-4" onSubmit={submit}>
-      {message?.look === "server" && <ServerFailed ref={messageRef} text={message.text} errorId={message.errorId} inForm onRetry={() => void send()} />}
+      {message?.look === "server" && (
+        <ServerFailed ref={messageRef} text={message.text} errorId={message.errorId} inForm disabledReason={reason} onRetry={() => void send()} />
+      )}
       {message !== undefined && message.look !== "server" && (
         <div
           ref={messageRef}

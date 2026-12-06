@@ -6,9 +6,12 @@
 // marks that in sessionStorage, which holds nothing else and no company's
 // data. A second failure shows the server-failed look, and the next good
 // load of a code-split file clears the mark (plan 2.1, D46): loadChunk,
-// and lazyPage for a page. The session settles before any such file loads,
-// so it clears nothing. It is the one module that reloads the page
-// (eslint.config.js).
+// and lazyPage for a page. A good load in the page load in which a chunk
+// failed clears nothing: when only a style sheet fails, Vite still gives
+// the file's script once ChunkGuard has kept the error from throwing, and
+// so does another file that loads well before the reload. The session
+// settles before any such file loads, so it clears nothing. It is the one
+// module that reloads the page (eslint.config.js).
 
 import { lazy, useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { texts } from "../texts.ts";
@@ -26,11 +29,19 @@ export const reloading: { reload: () => void } = {
 };
 
 /**
+ * This page load: whether a chunk failed in it. Then the page reloads, or
+ * shows the look, and no good load clears the mark before the reload. A
+ * reload starts a new page load; a test that stands for one sets it back.
+ */
+export const pageLoad = { failed: false };
+
+/**
  * A chunk failed to load: the page reloads, unless it did so for a failed
  * chunk already. A browser that keeps no mark gets the look at once, so the
  * page never reloads without end.
  */
 export function chunkFailed(storage: MarkStorage = sessionStorage): "reloaded" | "failed" {
+  pageLoad.failed = true;
   try {
     if (storage.getItem(CHUNK_FLAG) !== null) {
       return "failed";
@@ -43,8 +54,8 @@ export function chunkFailed(storage: MarkStorage = sessionStorage): "reloaded" |
   return "reloaded";
 }
 
-/** The page loaded well: the next failed chunk may reload again. */
-export function chunksLoaded(storage: MarkStorage = sessionStorage): void {
+/** Clears the mark, so the next failed chunk may reload again. */
+function clearMark(storage: MarkStorage): void {
   try {
     storage.removeItem(CHUNK_FLAG);
   } catch {
@@ -52,11 +63,19 @@ export function chunksLoaded(storage: MarkStorage = sessionStorage): void {
   }
 }
 
+/** The page loaded well: the next failed chunk may reload again, unless a chunk failed in this page load. */
+export function chunksLoaded(storage: MarkStorage = sessionStorage): void {
+  if (!pageLoad.failed) {
+    clearMark(storage);
+  }
+}
+
 /**
  * A code-split file, loaded: a good load clears the mark, so a later
- * failure may reload again. When the file fails, Vite tells the page with
- * vite:preloadError, which ChunkGuard hears and keeps from throwing, and the
- * import gives nothing. The page then reloads, or shows the server-failed
+ * failure may reload again (chunksLoaded). When the file fails, Vite tells
+ * the page with vite:preloadError, which ChunkGuard hears and keeps from
+ * throwing, and the import gives nothing, or the file's script when only a
+ * style sheet failed. The page then reloads, or shows the server-failed
  * look, and what waits for the file waits on.
  */
 export async function loadChunk<T>(load: () => Promise<T>): Promise<T> {
@@ -96,7 +115,7 @@ export function ChunkGuard({ children }: { readonly children: ReactNode }) {
       <ServerFailed
         text={texts.t("app.page-failed")}
         onRetry={() => {
-          chunksLoaded();
+          clearMark(sessionStorage);
           reloading.reload();
         }}
       />

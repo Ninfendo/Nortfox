@@ -166,6 +166,9 @@ const pathsStayInTheirPart = {
 const callServerMessage = "Call the server through @nortfox/client. Only packages/client may use fetch.";
 // caches: the Cache API's add and addAll send a request for each address they take.
 // webkitRTCPeerConnection: Chromium's alias of RTCPeerConnection.
+// WebSocketStream: WebSocket by its newer API.
+// PaymentRequest: it fetches a payment method's manifest from the address it takes.
+// IdentityProvider and IdentityCredential: FedCM's, which fetch a provider's configURL.
 const networkGlobals = [
   "fetch",
   "XMLHttpRequest",
@@ -175,6 +178,10 @@ const networkGlobals = [
   "WebTransport",
   "RTCPeerConnection",
   "webkitRTCPeerConnection",
+  "WebSocketStream",
+  "PaymentRequest",
+  "IdentityProvider",
+  "IdentityCredential",
   "Worker",
   "SharedWorker",
   "caches",
@@ -1799,8 +1806,28 @@ const wayMessage =
 /** A worklet loads a module from an address, as a worker does. */
 const worklets = ["Worklet", "addModule", "audioWorklet", "paintWorklet", "layoutWorklet", "animationWorklet"];
 
-/** The names that call the server or leave the page, read as a member of any object. */
-const WAY_MEMBERS = `/^(${[...networkGlobals, ...worklets, "sendBeacon", "serviceWorker", "location", "navigation"].join("|")})$/`;
+/** The names that call the server or leave the page, read as a member of any object: history too, which reloads with go(0) and goes to any path of the site with pushState and go(0). */
+const WAY_MEMBERS = `/^(${[...networkGlobals, ...worklets, "sendBeacon", "serviceWorker", "location", "navigation", "history"].join("|")})$/`;
+
+/**
+ * Where a string that names a way out may stand: in role or an aria-*
+ * attribute of an element of the page, a tag in lower case, as
+ * role="navigation" and aria-current="location" need, and in a type. A
+ * component's prop is no such place: the component may read any member by
+ * it, as (event.view as Calls)[name](address) does.
+ */
+const NAMES_NO_WAY = ':not(JSXOpeningElement[name.name=/^[a-z]/] > JSXAttribute[name.name=/^(role|aria-[a-z]+)$/] > .value, TSLiteralType > .literal)';
+
+/**
+ * A call of a credentials container's get, as navigator.credentials.get:
+ * FedCM's identity in its options fetches the provider's configURL and
+ * well-known file.
+ */
+const CREDENTIALS_GET =
+  'CallExpression:matches([callee.property.name="get"], [callee.property.value="get"]):matches([callee.object.property.name="credentials"], [callee.object.property.value="credentials"])';
+
+/** The Web Animations API and a keyframes rule, which set a style, a property that takes an image too, from keyframes. */
+const ANIMATES = "/^(animate|setKeyframes|appendRule|KeyframeEffect)$/";
 
 /** What may follow location's dot: a read of the address, and assign and reload, which the navigate and reload groups refuse but to their named modules. */
 const LOCATION_MEMBERS = ["href", "origin", "protocol", "host", "hostname", "port", "pathname", "search", "hash", "assign", "reload"];
@@ -1889,6 +1916,20 @@ const ADDRESS_MODULE = "/^(\\x2F|[A-Za-z][A-Za-z0-9+.-]*:)/";
 /** Every statement and expression that loads a module by a name. */
 const LOADS_A_MODULE = ":matches(ImportDeclaration, ExportNamedDeclaration, ExportAllDeclaration, ImportExpression)";
 
+/** Each way to load a module whose name matches `pattern`: an import, a re-export, import(), require(), import = require() and a type's import(). */
+const loadsModule = (pattern) => [
+  `:matches(ImportDeclaration, ExportNamedDeclaration, ExportAllDeclaration, ImportExpression, TSImportType)[source.value=${pattern}]`,
+  `CallExpression[callee.name="require"][arguments.0.value=${pattern}]`,
+  `TSExternalModuleReference[expression.value=${pattern}]`,
+];
+
+/** Each way to take a whole module's namespace by its name, whose values hold each export with no name written: import(), export *, require() and import = require(). */
+const takesNamespace = (pattern) => [
+  `:matches(ImportExpression, ExportAllDeclaration)[source.value=${pattern}]`,
+  `CallExpression[callee.name="require"][arguments.0.value=${pattern}]`,
+  `TSExternalModuleReference[expression.value=${pattern}]`,
+];
+
 /**
  * A test, a test's support or the browser suite: a file name with .test or
  * .spec before a dot, a query, a slash or its end, as Vite and the type check
@@ -1904,9 +1945,6 @@ const DOCUMENT_WRITES = "/^(write|writeln|execCommand|contentDocument|createHTML
 /** React Router's data routers, whose loaders and actions send the browser to any address that a redirect gives. The app uses its declarative routers (D19). */
 const DATA_ROUTERS =
   "/^(createBrowserRouter|createHashRouter|createMemoryRouter|createStaticRouter|createStaticHandler|createRoutesStub|createRequestHandler|UNSAFE_createRouter|RouterProvider|StaticRouterProvider|HydratedRouter|ServerRouter|unstable_RSCHydratedRouter|unstable_RSCStaticRouter|unstable_createCallServer)$/";
-
-/** The global object by its own names, whose history a member gives. */
-const GLOBAL_OBJECT = "/^(window|globalThis|self|global)$/";
 
 /**
  * React Router's internals and React's: a name that starts with UNSAFE_ or
@@ -1938,13 +1976,20 @@ const NAMESPACE_EXPORT = "ExportAllDeclaration[exported.type]";
  *   a function's signature, a namespace and declare global, so no
  *   declaration hides a global, and the network names and the other
  *   windows as globals here too, where a type-only import hides none
- *   (isAmbient); a network name (the Cache API's caches and
- *   webkitRTCPeerConnection, Chromium's alias of RTCPeerConnection, among
- *   them), a service worker, the address or the Navigation API read as a member of
- *   any object, with or without ?., as
- *   in window.location or frame.contentWindow?.fetch, or held in a string
- *   or a template, as in w[NAME] with const NAME = "fetch" and
- *   Reflect.get(w, "fetch"), or taken by a destructuring; the global object
+ *   (isAmbient); a network name (the Cache API's caches,
+ *   webkitRTCPeerConnection, Chromium's alias of RTCPeerConnection,
+ *   WebSocketStream, PaymentRequest and FedCM's IdentityProvider and
+ *   IdentityCredential among them), a service worker, the address, the
+ *   Navigation API or history read as a member of any object, with or
+ *   without ?., as in window.location, frame.contentWindow?.fetch or an
+ *   event's view?.history, or held in a string or a template, as in w[NAME]
+ *   with const NAME = "fetch" and Reflect.get(w, "fetch"), or taken by a
+ *   destructuring; such a string, an HTML sink's and a document's write
+ *   pass only in role or an aria-* attribute of an element of the page and
+ *   in a type (NAMES_NO_WAY), not as a component's prop, which the
+ *   component may use as a key; FedCM's configURL by any spelling, and
+ *   credentials.get with an identity, a spread, a computed key or options
+ *   that lint cannot read (CREDENTIALS_GET); the global object
  *   by another name that a member gives, such as globalThis.window or
  *   document.defaultView; the address itself anywhere but before a dot,
  *   so const here = location, location = and Reflect.set(location, ...) are
@@ -1962,7 +2007,7 @@ const NAMESPACE_EXPORT = "ExportAllDeclaration[exported.type]";
  *   that takes it under another name, but a component's own prop, or under
  *   its own name and then calls it or passes it on. indexedDB.open is no
  *   such open; history, which reloads with go(0) and may leave the app, as a
- *   global and as a member of the global object, and History; React
+ *   global too, and History; React
  *   Router's document navigations, its data routers by any spelling, whose
  *   loaders send the browser to any address that a redirect gives (the app
  *   uses its declarative routers, D19), and an import of its redirect or
@@ -2012,19 +2057,30 @@ const NAMESPACE_EXPORT = "ExportAllDeclaration[exported.type]";
  *   export * or a require() of navigate.ts, whose namespace holds leaving
  *   and gives it with no name written (the module of wayToServerRule).
  * - reload: location.reload, and chunk-reload.tsx's own reloading,
- *   chunkFailed and chunksLoaded, which only
+ *   chunkFailed, chunksLoaded and pageLoad, which only
  *   apps/web/src/app/chunk-reload.tsx uses (D46): chunkFailed reloads, and
- *   with a storage that keeps no mark, or after chunksLoaded, it reloads
- *   each time; and an import(), an export * or a require() of
- *   chunk-reload.tsx.
- * - client: createClient, which only apps/web/src/api/client.ts calls.
+ *   with a storage that keeps no mark, after chunksLoaded, or with pageLoad
+ *   set back, it reloads each time; and an import(), an export * or a
+ *   require() of chunk-reload.tsx.
+ * - client: createClient, which only apps/web/src/api/client.ts calls, and
+ *   an import(), an export * or a require() of @nortfox/client, with or
+ *   without a query, whose namespace holds createClient with no name
+ *   written (takesNamespace). A static import of a named export, such as
+ *   ApiError, passes.
  * - operationMap: the client's operation map, which only navigate.ts and
- *   apps/web/src/frame/menu.ts read (D27).
+ *   apps/web/src/frame/menu.ts read (D27), with or without a query, in each
+ *   way to load a module (loadsModule).
+ * - openapi: @nortfox/client/openapi.json, with or without a query, in each
+ *   way to load a module: no browser code imports it (D27). No module drops
+ *   it.
  * - leaveFor: the way back to an MCP client, which only the consent page,
  *   apps/web/src/oauth/, takes, and navigate.ts declares.
  * - console: the console anywhere but before a dot, so no token reaches it
- *   under another name or by a destructuring; no-console refuses the rest.
- *   No module drops it. The tests may spy on it.
+ *   under another name or by a destructuring, and the console read as a
+ *   member of any object, such as an event's view or this in a listener,
+ *   held in a string or a template, or taken by a destructuring;
+ *   no-console refuses the rest. No module drops it. The tests may spy on
+ *   it.
  * - tests: an import of a test, a test's support or the browser suite,
  *   which the browser guard does not read and where fetch may be, with or
  *   without its extension, in any case (TEST_MODULE). No module drops it.
@@ -2055,7 +2111,10 @@ const NAMESPACE_EXPORT = "ExportAllDeclaration[exported.type]";
  *   among them, or that is not written); an attribute's node, whose value
  *   sets the attribute, a style set through CSSOM, as theme/apply.ts sets
  *   the tokens, a style's typed map, and a style sheet's text (SETS_THROUGH,
- *   by any key that lint reads). JSX gives an element its style.
+ *   by any key that lint reads); and the Web Animations API and a keyframes
+ *   rule by any spelling (ANIMATES): animate, setKeyframes, KeyframeEffect
+ *   and appendRule set a style from keyframes, a property that takes an
+ *   image too. JSX gives an element its style.
  * - logoSrc: a JSX src that is not written as it stands, in any case, which
  *   only packages/ui/src/brands/logo.tsx gives, from its fixed map (D51).
  *
@@ -2076,7 +2135,7 @@ const WAY_TO_SERVER = {
     // The network names and the other windows as globals here too, so a declaration or a type-only import hides none (isAmbient).
     ...[...networkGlobals, ...otherWindows].map((name) => ({ global: name, beforeADot: false })),
     memberNamed(WAY_MEMBERS),
-    `Literal[value=${WAY_MEMBERS}]:not(JSXAttribute > .value, TSLiteralType > .literal)`,
+    `Literal[value=${WAY_MEMBERS}]${NAMES_NO_WAY}`,
     `TemplateElement[value.cooked=${WAY_MEMBERS}]`,
     `ObjectPattern > Property:matches([key.name=${WAY_MEMBERS}], [key.value=${WAY_MEMBERS}])`,
     memberNamed(WINDOW_MEMBERS),
@@ -2095,7 +2154,6 @@ const WAY_TO_SERVER = {
     "ExportNamedDeclaration[source.value=/^react-router/] > ExportSpecifier[local.name=/^(Router|redirect|replace)$/]",
     { global: "history", beforeADot: false },
     { global: "History", beforeADot: false },
-    `MemberExpression[object.name=${GLOBAL_OBJECT}]:matches([property.name="history"], [property.value="history"])`,
     `${ROUTER_LINK} > JSXAttribute[name.name="to"]:not([value.type="Literal"][value.value=${APP_PATH}], [value.expression.type="TemplateLiteral"][value.expression.quasis.0.value.cooked=${APP_PATH_START}])`,
     `${ROUTER_LINK} > :matches(JSXAttribute[name.name="target"], JSXSpreadAttribute)`,
     `ImportDeclaration[source.value=/^react-router/] > ImportSpecifier[imported.name=${ROUTER_LINKS}]:not([local.name=${ROUTER_LINKS}])`,
@@ -2105,11 +2163,11 @@ const WAY_TO_SERVER = {
     ...["importScripts", "Image", "Audio", "FontFace", "CSSStyleSheet", "DOMParser", "Worklet", "Notification"].map((name) => ({ global: name, beforeADot: false })),
     memberNamed("/^(Image|Audio|FontFace|CSSStyleSheet|Notification|showNotification)$/"),
     memberNamed(HTML_SINKS),
-    `:matches(Literal[value=${HTML_SINKS}]:not(JSXAttribute > .value, TSLiteralType > .literal), TemplateElement[value.cooked=${HTML_SINKS}])`,
+    `:matches(Literal[value=${HTML_SINKS}]${NAMES_NO_WAY}, TemplateElement[value.cooked=${HTML_SINKS}])`,
     `Property:matches([key.name=${HTML_SINKS}], [key.value=${HTML_SINKS}])`,
     { global: "document", beforeADot: true },
     memberNamed(DOCUMENT_WRITES),
-    `:matches(Literal[value=${DOCUMENT_WRITES}]:not(JSXAttribute > .value, TSLiteralType > .literal), TemplateElement[value.cooked=${DOCUMENT_WRITES}])`,
+    `:matches(Literal[value=${DOCUMENT_WRITES}]${NAMES_NO_WAY}, TemplateElement[value.cooked=${DOCUMENT_WRITES}])`,
     `Property:matches([key.name=${DOCUMENT_WRITES}], [key.value=${DOCUMENT_WRITES}])`,
     `:matches(Literal[value=${CSS_LOADS}], TemplateElement[value.cooked=${CSS_LOADS}])`,
     { style: true },
@@ -2125,15 +2183,24 @@ const WAY_TO_SERVER = {
     NAMESPACE_EXPORT,
     'JSXOpeningElement[name.name="Form"]',
     { serverAddress: true },
+    // FedCM: its configURL by any spelling, and an identity, a spread, a computed key or options that lint cannot read in credentials.get.
+    ...nameAnywhere('"configURL"'),
+    `${CREDENTIALS_GET}:not([arguments.0.type="ObjectExpression"])`,
+    `${CREDENTIALS_GET} > ObjectExpression > :matches(Property[computed=true], Property[key.name="identity"], Property[key.value="identity"], SpreadElement)`,
   ],
   navigate: [`${memberNamed('"assign"')}[object.name="location"]`, ...nameAnywhere('"leaving"'), { module: "apps/web/src/api/navigate.ts" }],
-  reload: [`${memberNamed('"reload"')}[object.name="location"]`, ...nameAnywhere("/^(reloading|chunkFailed|chunksLoaded)$/"), { module: "apps/web/src/app/chunk-reload.tsx" }],
-  client: nameAnywhere('"createClient"'),
-  operationMap: ["ImportDeclaration, ExportNamedDeclaration, ExportAllDeclaration, ImportExpression"].map(
-    (nodes) => `:matches(${nodes})[source.value=/^@nortfox\\x2Fclient\\x2Foperation-map$/]`,
-  ),
+  reload: [`${memberNamed('"reload"')}[object.name="location"]`, ...nameAnywhere("/^(reloading|chunkFailed|chunksLoaded|pageLoad)$/"), { module: "apps/web/src/app/chunk-reload.tsx" }],
+  client: [...nameAnywhere('"createClient"'), ...takesNamespace("/^@nortfox\\x2Fclient([?#]|$)/")],
+  operationMap: loadsModule("/^@nortfox\\x2Fclient\\x2Foperation-map([?#]|$)/"),
+  openapi: loadsModule("/^@nortfox\\x2Fclient\\x2Fopenapi\\.json([?#]|$)/"),
   leaveFor: nameAnywhere('"leaveFor"'),
-  console: [{ global: "console", beforeADot: true }],
+  console: [
+    { global: "console", beforeADot: true },
+    memberNamed('"console"'),
+    'Literal[value="console"]:not(TSLiteralType > .literal)',
+    'TemplateElement[value.cooked="console"]',
+    'ObjectPattern > Property:matches([key.name="console"], [key.value="console"])',
+  ],
   tests: [`${LOADS_A_MODULE}[source.value=${TEST_MODULE}]`],
   ownSource: [
     { ownSource: true },
@@ -2158,6 +2225,7 @@ const WAY_TO_SERVER = {
     // An attribute's node sets the attribute through its value, and a style's text and map set its properties.
     { memberKey: SETS_THROUGH.source, use: "any" },
     'AssignmentExpression > MemberExpression.left[object.property.name="style"]',
+    ...nameAnywhere(ANIMATES),
   ],
   logoSrc: ['JSXAttribute[name.name=/^src$/i][value.type="JSXExpressionContainer"]'],
 };
@@ -2169,6 +2237,8 @@ const WAY_MESSAGES = {
   reload: "Only apps/web/src/app/chunk-reload.tsx reloads the page (plan 2.12, D46).",
   client: "Only apps/web/src/api/client.ts makes the client: take it from ClientContext (plan 2.12).",
   operationMap: "Only apps/web/src/api/navigate.ts and apps/web/src/frame/menu.ts read the client's operation map (plan 2.12, D27).",
+  openapi:
+    "No browser code imports openapi.json, the named modules neither: apps/web/src/api/navigate.ts and apps/web/src/frame/menu.ts read the client's operation map, a few KB (plan 2.12, D27).",
   leaveFor: "Only the consent page, apps/web/src/oauth/, sends the browser back to an MCP client (plan 2.12).",
   console: "The web app and packages/ui write nothing to the console, so no token from an address reaches it (plan 2.12): not under another name either.",
   tests:
