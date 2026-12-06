@@ -8,9 +8,14 @@
 // the browser's own URL parser reads it, and throws on any other: a path of
 // the server, also through a dot segment, an encoded dot, a backslash or a
 // tab, another site's address, a relative path, and a value that is not a
-// string, such as navigate(0)'s number, which reloads. A link's to is a path
-// of the app as it stands, or what appPath gives. No error names the path,
-// which may hold a token.
+// string, such as navigate(0)'s number, which reloads. React Router changes
+// a path before the browser reads it: it collapses two slashes or
+// backslashes, and resolves only a written dot segment, so its written ..
+// takes away an encoded dot, or a segment with a backslash or a tab, which
+// the URL parser has read as a dot or two segments. So a path here is also
+// in its plain form, which React Router hands to the browser as it is. A
+// link's to is a path of the app as it stands, in that form too, or what
+// appPath gives. No error names the path, which may hold a token.
 
 import { useCallback } from "react";
 import { Navigate, useNavigate } from "react-router";
@@ -18,14 +23,26 @@ import { Navigate, useNavigate } from "react-router";
 /** A path of the server, as Caddy passes it on (deploy/caddy/Caddyfile). scripts/guards/eslint-rules.test.ts holds it to the deploy guard's SERVER_PATHS. */
 export const SERVER_PATH = /^\/(v1|mcp|openapi\.json|\.well-known|3)(\/|$)/u;
 
+/** A pathname in its plain form: a slash, and segments between single slashes, with no backslash or control character. */
+const PLAIN_PATHNAME = /^\/$|^(?:\/[^/\\\p{Cc}]+)+\/?$/u;
+
+/** A dot segment, written or encoded, which the browser's URL parser resolves. */
+const DOT_SEGMENT = /\/(?:\.|%2e){1,2}(?:\/|$)/iu;
+
+/** Whether the path's pathname, up to a query or a hash, is in its plain form with no dot segment, so React Router hands the path to the browser as it is. */
+function isPlain(path: string): boolean {
+  const pathname = path.replace(/[?#].*$/su, "");
+  return PLAIN_PATHNAME.test(pathname) && !DOT_SEGMENT.test(pathname);
+}
+
 /**
- * The path, when it is a path of the app: one slash and then no slash or
- * backslash, and the browser reads it as a path of this site that is not
- * the server's. Throws on any other.
+ * The path, when it is a path of the app: in its plain form (isPlain), and
+ * the browser reads it as a path of this site that is not the server's.
+ * Throws on any other.
  */
 export function appPath(path: string): string {
   const given: unknown = path;
-  const url = typeof given === "string" && /^\/(?![/\\])/u.test(given) ? URL.parse(given, location.origin) : null;
+  const url = typeof given === "string" && isPlain(given) ? URL.parse(given, location.origin) : null;
   if (url?.origin !== location.origin || SERVER_PATH.test(url.pathname)) {
     throw new Error("The app moves only to a path of its own.");
   }

@@ -1332,7 +1332,7 @@ function reachesServer(text, relativeToo) {
  *   (the keys of a component's props), an export's name (the keys of a
  *   namespace), and a regular expression's pattern (its source).
  * - { linkTo, message }: a <Link> or <NavLink> whose to is neither a path of
- *   the app as it stands (APP_PATH) nor a call of appPath, imported under
+ *   the app as it stands (isAppPath) nor a call of appPath, imported under
  *   its own name from that module by a relative path, which checks the
  *   path at run time.
  * - { style: true, message }: a JSX style that may set a property that
@@ -1778,7 +1778,7 @@ const wayToServerRule = {
         };
         on(`${ROUTER_LINK} > JSXAttribute[name.name="to"]`, (node) => {
           const { value } = node;
-          const asItStands = value?.type === "Literal" && typeof value.value === "string" && APP_PATH.test(value.value);
+          const asItStands = value?.type === "Literal" && typeof value.value === "string" && isAppPath(value.value);
           if (!asItStands && !(value?.type === "JSXExpressionContainer" && checked(value.expression))) {
             context.report({ node, message: option.message });
           }
@@ -2021,8 +2021,20 @@ const ROUTER_LINKS = "/^(Link|NavLink)$/";
 /** A JSX element of a router link, by its own name or through a namespace. */
 const ROUTER_LINK = `JSXOpeningElement:matches([name.name=${ROUTER_LINKS}], [name.property.name=${ROUTER_LINKS}])`;
 
-/** A path of the app as it stands: one slash, then no slash or backslash, either of which makes it another site's address. */
-const APP_PATH = /^\/([^/\\]|$)/u;
+/**
+ * A path of the app as it stands, in the plain form that go.tsx's appPath
+ * takes: its pathname, up to a query or a hash, a slash and segments between
+ * single slashes, with no backslash or control character, and no dot
+ * segment, written or encoded. Two slashes or a backslash make it another
+ * site's address, and React Router collapses slashes and resolves only a
+ * written dot segment before the browser reads the path, so the two would
+ * read any other form apart, and the serverAddress option reads only the
+ * browser's reading.
+ */
+function isAppPath(text) {
+  const pathname = text.replace(/[?#].*$/su, "");
+  return /^\/$|^(?:\/[^/\\\p{Cc}]+)+\/?$/u.test(pathname) && !/\/(?:\.|%2e){1,2}(?:\/|$)/iu.test(pathname);
+}
 
 /** SMIL's animations, which write a value, an address too, into an attribute. */
 const ANIMATIONS = "/^(set|animate|animateMotion|animateTransform|animateColor)$/";
@@ -2181,7 +2193,7 @@ const NAMESPACE_EXPORT = "ExportAllDeclaration[exported.type]";
  *   contexts and the history factories, whose push leaves for any site and
  *   whose go(0) reloads; React Router's Router and a navigator given to a
  *   router; a <Link> or <NavLink> whose to is neither a path of the app as
- *   it stands (APP_PATH) nor what go.tsx's appPath gives (the linkTo of
+ *   it stands (isAppPath) nor what go.tsx's appPath gives (the linkTo of
  *   wayToServerRule), since a value in a template may hold a dot segment,
  *   as ../v1/me, or that has a target or a spread, and either link under
  *   another name or as a value; an import, a re-export or an

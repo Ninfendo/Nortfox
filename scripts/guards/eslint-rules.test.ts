@@ -2181,6 +2181,11 @@ describe("no other way to the server from apps/web and packages/ui (issue #13, I
     ["a Link to what a local appPath gives", 'import { Link } from "react-router";\nconst appPath = (path: string) => path;\nexport const show = (path: string) => <Link to={appPath(path)} />;', WAY],
     ["a Link to what another module's appPath gives", 'import { Link } from "react-router";\nimport { appPath } from "./elsewhere.ts";\nexport const show = (path: string) => <Link to={appPath(path)} />;', WAY],
     ["a NavLink to what appPath under another name gives", 'import { NavLink } from "react-router";\nimport { appPath as checked } from "./app/go.tsx";\nexport const show = (path: string) => <NavLink to={checked(path)} />;', WAY],
+    // React Router collapses two slashes or backslashes and resolves only a written dot segment before the browser reads the path.
+    ["a Link to a written path with two slashes that React Router collapses", 'import { Link } from "react-router";\nexport const x = <Link to="/a//../v1/me" />;', WAY],
+    ["a NavLink to a written path with an encoded dot segment", 'import { NavLink } from "react-router";\nexport const x = <NavLink to="/v1/%2e%2e/.." />;', WAY],
+    ["a Link to a written path with a backslash", 'import { Link } from "react-router";\nexport const x = <Link to="/v1/x\\../.." />;', WAY],
+    ["a Link to a written path with a dot segment", 'import { Link } from "react-router";\nexport const x = <Link to="/companies/./x" />;', WAY],
   ] as const)("refuses %s", async (_name, code, refusal) => {
     for (const path of PROBES) {
       expect(await refusedBy(path, code, refusal), `${path}: ${code}\n${JSON.stringify(await refusals(path, code))}`).toBe(true);
@@ -2198,8 +2203,9 @@ describe("no other way to the server from apps/web and packages/ui (issue #13, I
     }
   });
 
-  it("lets a Link take what go.tsx's appPath gives", async () => {
+  it("lets a Link take a path of the app as it stands, or what go.tsx's appPath gives", async () => {
     for (const [path, code] of [
+      ["apps/web/src/probe.tsx", 'import { Link } from "react-router";\nexport const x = <><Link to="/" /><Link to="/companies/" /><Link to="/companies/a.b/..." /><Link to="/companies?next=/../v1//x#/../top" /></>;'],
       ["apps/web/src/probe.tsx", 'import { Link } from "react-router";\nimport { appPath } from "./app/go.tsx";\nexport const show = (id: string) => <Link to={appPath(`/companies/${id}`)} />;'],
       ["apps/web/src/login/probe.tsx", 'import { NavLink } from "react-router";\nimport { appPath } from "../app/go.tsx";\nexport const show = (path: string) => <NavLink to={appPath(path)} />;'],
     ] as const) {
