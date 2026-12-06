@@ -27,6 +27,8 @@ export const TOKEN_LETTERS = {
   bankidOrder: "b",
   // The state of a request to an OIDC provider, which the browser carries there and back.
   oidcState: "f",
+  // The nonce of a BankID order for this device, which the BankID app brings back in the return URL's fragment (slice 2f).
+  bankidNonce: "n",
 } as const;
 
 export type TokenKind = keyof typeof TOKEN_LETTERS;
