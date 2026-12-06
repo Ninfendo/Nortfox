@@ -14,7 +14,11 @@
 //   reference, its qrStartToken, the time the provider answered the start and
 //   the QR start secret, sealed. It moves from pending once: to failed, to
 //   complete, or, for a login whose identity has not turned BankID on, to the
-//   first BankID login's password step. It works once.
+//   first BankID login's password step. It works once. Since slice 2f's
+//   part 2a every order has its kind, and a verification order is bound to
+//   the session that started it, by the hash of the session's token: the
+//   orders here are for another device, and the cases of the two kinds are
+//   in bankid-orders-table.db.test.ts.
 // - access.oidc_requests: a request to an OIDC provider, to sign in or to
 //   link an account. Its state is a NortFox token (nff_), kept only as its
 //   hash; the code verifier is sealed. A login request is bound to the login
@@ -76,6 +80,9 @@ const someVerifier = (): Buffer => sealedOf(73);
 
 /** A sealed nfq_ id: 47 characters (77 bytes). */
 const someSealedRequest = (): Buffer => sealedOf(77);
+
+/** The hash of the token of the session that starts each verification order here, which alone finds and uses it. */
+const SESSION = tokenHash();
 
 /** A nonce as the server makes one: 32 random bytes in base64url, 43 characters. */
 const someNonce = (): string => randomBytes(32).toString("base64url");
@@ -208,6 +215,10 @@ describe("the tables of BankID and OIDC", () => {
         column("status", "text"),
         column("personal_identity_number", "text", true),
         column("used_at", TIME, true),
+        column("kind", "text"),
+        column("nonce_hash", "bytea", true),
+        column("start_address", "bytea", true),
+        column("unknown_person", "boolean"),
       ]);
       expect(await columnsOf("access.oidc_requests")).toEqual([
         column("id", UUID),
@@ -383,7 +394,7 @@ describe("the tables of BankID and OIDC", () => {
     function openLogin(client: Client, order: NewLogin = {}): Promise<string | null | undefined> {
       const at = order.at ?? T0;
       return first(
-        anonymously<{ id: string | null }>(client, "SELECT access.open_bankid_login($1, $2, $3, $4, $5, $6, $7, $8) AS id", [
+        anonymously<{ id: string | null }>(client, "SELECT access.open_bankid_login($1, $2, $3, 'other-device', NULL, NULL, $4, $5, $6, $7, $8) AS id", [
           order.hash ?? tokenHash(),
           order.binding ?? tokenHash(),
           order.request ?? null,
@@ -408,8 +419,9 @@ describe("the tables of BankID and OIDC", () => {
     function openVerification(client: Client, person: string, order: NewVerification = {}): Promise<string | null | undefined> {
       const at = order.at ?? T0;
       return first(
-        asThePerson<{ id: string | null }>(client, person, "SELECT access.open_bankid_verification($1, $2, $3, $4, $5, $6, $7, $8) AS id", [
+        asThePerson<{ id: string | null }>(client, person, "SELECT access.open_bankid_verification($1, $2, 'other-device', NULL, NULL, $3, $4, $5, $6, $7, $8, $9) AS id", [
           order.hash ?? tokenHash(),
+          SESSION,
           order.operation ?? "deleteMe",
           order.change ?? changeHashOf({ confirmation: true }),
           randomUUID(),
@@ -433,6 +445,10 @@ describe("the tables of BankID and OIDC", () => {
       readonly identity_status: string | null;
       readonly personal_identity_number: string | null;
       readonly oauth_request_id: string | null;
+      readonly kind: string;
+      readonly nonce_hash: Buffer | null;
+      readonly start_address: Buffer | null;
+      readonly unknown_person: boolean;
     }
 
     function loginOrder(hash: Buffer, binding: Buffer, at = T0): Promise<LoginOrderRow[]> {
@@ -480,6 +496,10 @@ describe("the tables of BankID and OIDC", () => {
         identity_status: null,
         personal_identity_number: null,
         oauth_request_id: request.id,
+        kind: "other-device",
+        nonce_hash: null,
+        start_address: null,
+        unknown_person: false,
       };
       expect(await loginOrder(hash, binding, later(T0, 1))).toEqual([row]);
       // None by a wrong hash, by another browser's cookie, or from its end on.
@@ -540,6 +560,7 @@ describe("the tables of BankID and OIDC", () => {
           token_hash: tokenHash(),
           purpose: "login",
           binding_hash: tokenHash(),
+          kind: "other-device",
           order_ref: randomUUID(),
           qr_start_token: randomUUID(),
           qr_start_secret: someQrSecret(),
@@ -550,7 +571,7 @@ describe("the tables of BankID and OIDC", () => {
         const names = Object.keys(row);
         return owner.query(`INSERT INTO access.bankid_orders (${names.join(", ")}) VALUES (${names.map((_, place) => `$${String(place + 1)}`).join(", ")})`, Object.values(row));
       };
-      const verification = { purpose: "verification", binding_hash: null, identity_id: person, operation: "deleteMe", change_hash: changeHashOf({}) };
+      const verification = { purpose: "verification", binding_hash: SESSION, identity_id: person, operation: "deleteMe", change_hash: changeHashOf({}) };
       await expectError(insert({ binding_hash: null }), CHECK_VIOLATION, /bankid_orders_login_form/);
       await expectError(insert({ operation: "deleteMe" }), CHECK_VIOLATION, /bankid_orders_login_form/);
       await expectError(insert({ change_hash: changeHashOf({}) }), CHECK_VIOLATION, /bankid_orders_login_form/);
@@ -558,7 +579,7 @@ describe("the tables of BankID and OIDC", () => {
       await expectError(insert({ ...verification, identity_id: null }), CHECK_VIOLATION, /bankid_orders_verification_form/);
       await expectError(insert({ ...verification, operation: null }), CHECK_VIOLATION, /bankid_orders_verification_form/);
       await expectError(insert({ ...verification, change_hash: null }), CHECK_VIOLATION, /bankid_orders_verification_form/);
-      await expectError(insert({ ...verification, binding_hash: tokenHash() }), CHECK_VIOLATION, /bankid_orders_verification_form/);
+      await expectError(insert({ ...verification, binding_hash: null }), CHECK_VIOLATION, /bankid_orders_verification_form/);
       await expectError(insert({ ...verification, oauth_request_id: randomUUID() }), CHECK_VIOLATION, /bankid_orders_verification_form/);
       await expectError(insert({ purpose: "signing" }), CHECK_VIOLATION, /bankid_orders_purpose_known/);
       await insert(verification);
@@ -574,7 +595,16 @@ describe("the tables of BankID and OIDC", () => {
       await expectError(change("status = 'complete'"), CHECK_VIOLATION, /bankid_orders_number_when_complete/);
       await expectError(change("status = 'password-step', personal_identity_number = $2", [PERSONAL_IDENTITY_NUMBERS[1]]), CHECK_VIOLATION, /bankid_orders_verification_form/);
       await expectError(change("used_at = $2", [T0]), CHECK_VIOLATION, /bankid_orders_used_when_complete/);
-      await expectError(change("status = 'lost'"), CHECK_VIOLATION, /bankid_orders_status_known/);
+      // Since slice 2f's part 2a the rules refuse a move to an unknown status first; with the triggers off, the check still does.
+      await expectRefusal(change("status = 'lost'"), "immutable_field", { field: "status", operation: "update" });
+      const superuser = await db.admin();
+      try {
+        await superuser.query("BEGIN");
+        await superuser.query("SET LOCAL session_replication_role = replica");
+        await expectError(superuser.query("UPDATE access.bankid_orders SET status = 'lost' WHERE id = $1", [id]), CHECK_VIOLATION, /bankid_orders_status_known/);
+      } finally {
+        await superuser.query("ROLLBACK");
+      }
       await expectError(change("status = 'complete', personal_identity_number = '19900101-238'"), CHECK_VIOLATION, /bankid_orders_personal_identity_number_form/);
       await change("status = 'failed'");
       expect(await orderRow(id)).toMatchObject({ status: "failed", personal_identity_number: null, used_at: null });
@@ -632,14 +662,15 @@ describe("the tables of BankID and OIDC", () => {
       expect(await orderRow(ended)).toMatchObject({ status: "pending", identity_id: null });
     });
 
-    it("writes nowhere a personnummer that no active identity has: the order stays pending and names no one", async () => {
+    // Since slice 2f's part 2a the order fails: the server rolls that back, and so keeps it pending, until part 2b.
+    it("writes nowhere a personnummer that no active identity has: the order fails and names no one", async () => {
       const id = await openLogin(app);
       const free = await owner.query<{ held: boolean }>("SELECT EXISTS (SELECT FROM access.identities WHERE personal_identity_number = $1) AS held", [PERSONAL_IDENTITY_NUMBERS[2]]);
       if (free.rows[0]?.held === true) {
         await owner.query(DELETE_IDENTITY.replace("WHERE id = $1", "WHERE personal_identity_number = $1"), [PERSONAL_IDENTITY_NUMBERS[2]]);
       }
       expect(await complete(app, String(id), PERSONAL_IDENTITY_NUMBERS[2])).toEqual([{ identity_id: null, bankid_enabled: false }]);
-      expect(await orderRow(id)).toEqual({ status: "pending", identity_id: null, personal_identity_number: null, used_at: null });
+      expect(await orderRow(id)).toEqual({ status: "failed", identity_id: null, personal_identity_number: null, used_at: null });
     });
 
     it("completes a login order once from two parallel collects", async () => {
@@ -653,7 +684,7 @@ describe("the tables of BankID and OIDC", () => {
       const { person } = await numbered(PERSONAL_IDENTITY_NUMBERS[0], true);
       const id = String(await openLogin(app));
       expect(await afterDeletion(person, (client) => complete(client, id, PERSONAL_IDENTITY_NUMBERS[0]))).toEqual([{ identity_id: null, bankid_enabled: false }]);
-      expect(await orderRow(id)).toMatchObject({ status: "pending", identity_id: null });
+      expect(await orderRow(id)).toMatchObject({ status: "failed", identity_id: null, personal_identity_number: null });
     });
 
     describe("the first BankID login's password step", () => {
@@ -744,7 +775,7 @@ describe("the tables of BankID and OIDC", () => {
       }
 
       function verificationOf(person: string, hash: Buffer, at = later(T0, 1)): Promise<VerificationRow[]> {
-        return asThePerson<VerificationRow>(app, person, "SELECT * FROM access.bankid_verification_order($1, $2)", [hash, at]);
+        return asThePerson<VerificationRow>(app, person, "SELECT * FROM access.bankid_verification_order($1, $2, $3)", [hash, SESSION, at]);
       }
 
       function completeVerification(client: Client, person: string, order: string, number: string, at = later(T0, 1)): Promise<string | null | undefined> {
@@ -755,7 +786,7 @@ describe("the tables of BankID and OIDC", () => {
 
       function useVerification(client: Client, person: string, hash: Buffer, operation: string, change: Buffer, at = later(T0, 2)): Promise<boolean | undefined> {
         return first(
-          asThePerson<{ used: boolean }>(client, person, "SELECT access.use_bankid_verification($1, $2, $3, $4) AS used", [hash, operation, change, at]),
+          asThePerson<{ used: boolean }>(client, person, "SELECT access.use_bankid_verification($1, $2, $3, $4, $5) AS used", [hash, SESSION, operation, change, at]),
         ).then((row) => row?.used);
       }
 
@@ -774,17 +805,18 @@ describe("the tables of BankID and OIDC", () => {
           expect.objectContaining({ order_id: id, status: "pending", operation: "updateMe", change_hash: change, started_at: T0, expires_at: later(T0, 10) }),
         ]);
         const kept = await owner.query("SELECT purpose, identity_id, binding_hash, personal_identity_number FROM access.bankid_orders WHERE id = $1", [id]);
-        expect(kept.rows).toEqual([{ purpose: "verification", identity_id: person, binding_hash: null, personal_identity_number: null }]);
+        expect(kept.rows).toEqual([{ purpose: "verification", identity_id: person, binding_hash: SESSION, personal_identity_number: null }]);
         expect(await verificationOf(person, tokenHash())).toEqual([]);
         expect(await verificationOf(await addIdentity(owner), hash)).toEqual([]);
-        expect(await anonymously(app, "SELECT * FROM access.bankid_verification_order($1, $2)", [hash, later(T0, 1)])).toEqual([]);
+        expect(await anonymously(app, "SELECT * FROM access.bankid_verification_order($1, $2, $3)", [hash, SESSION, later(T0, 1)])).toEqual([]);
         expect(await verificationOf(person, hash, later(T0, 10))).toEqual([]);
         // None for an identity without a personnummer, for no person, or for the internal system user.
         expect(await openVerification(app, await addIdentity(owner))).toBeNull();
         expect(
           await first(
-            anonymously<{ id: string | null }>(app, "SELECT access.open_bankid_verification($1, 'deleteMe', $2, 'x', 'y', $3, $4, $5) AS id", [
+            anonymously<{ id: string | null }>(app, "SELECT access.open_bankid_verification($1, $2, 'other-device', NULL, NULL, 'deleteMe', $3, 'x', 'y', $4, $5, $6) AS id", [
               tokenHash(),
+              SESSION,
               changeHashOf({}),
               someQrSecret(),
               T0,
@@ -795,8 +827,9 @@ describe("the tables of BankID and OIDC", () => {
         expect(
           await inTransaction(app, { actor: person, kind: "system", channel: "rest" }, async () =>
             (
-              await app.query<{ id: string | null }>("SELECT access.open_bankid_verification($1, 'deleteMe', $2, 'x', 'y', $3, $4, $5) AS id", [
+              await app.query<{ id: string | null }>("SELECT access.open_bankid_verification($1, $2, 'other-device', NULL, NULL, 'deleteMe', $3, 'x', 'y', $4, $5, $6) AS id", [
                 tokenHash(),
+                SESSION,
                 changeHashOf({}),
                 someQrSecret(),
                 T0,

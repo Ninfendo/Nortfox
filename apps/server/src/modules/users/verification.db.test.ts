@@ -1041,17 +1041,23 @@ describe("a change of login data", () => {
       return createHash("sha256").update(canonicalJson(change)).digest();
     }
 
-    /** Uses the person's order for `operation` and `change` as a parallel call of theirs would, in a transaction of its own. */
-    async function useOrder(person: string, orderId: string, operation: string, change: Readonly<Record<string, unknown>>): Promise<void> {
+    /** Uses the person's order for `operation` and `change` as a parallel call of theirs in the same session would, in a transaction of its own. */
+    async function useOrder(person: string, session: string, orderId: string, operation: string, change: Readonly<Record<string, unknown>>): Promise<void> {
       const used = await inTransaction(app, { actor: person, kind: "user", channel: "rest" }, () =>
-        app.query<{ used: boolean }>("SELECT access.use_bankid_verification($1, $2, $3, $4) AS used", [tokenHash(orderId), operation, changeHash(change), server.clock.now()]),
+        app.query<{ used: boolean }>("SELECT access.use_bankid_verification($1, $2, $3, $4, $5) AS used", [
+          tokenHash(orderId),
+          tokenHash(session),
+          operation,
+          changeHash(change),
+          server.clock.now(),
+        ]),
       );
       expect(used.rows).toEqual([{ used: true }]);
     }
 
     /** Uses the person's order for deleteMe as a parallel call of theirs would, in a transaction of its own. */
-    function useDeletionOrder(person: string, orderId: string): Promise<void> {
-      return useOrder(person, orderId, "deleteMe", { confirmation: true });
+    function useDeletionOrder(person: string, session: string, orderId: string): Promise<void> {
+      return useOrder(person, session, orderId, "deleteMe", { confirmation: true });
     }
 
     it("updateMe by BankID: an order used by a parallel call between the check and the run refuses the run, and changes nothing", async () => {
@@ -1061,7 +1067,7 @@ describe("a change of login data", () => {
       const racing = signInApp(holding.database, { clock: server.clock, options: { bankId: server.bankId } });
       const late = profile.updateMe(racing, session, { name: "Alva Hann Inte", verification: { bankIdOrderId: order.orderId } });
       await holding.gate.reached;
-      await useOrder(person.id, order.orderId, "updateMe", { name: "Alva Hann Inte" });
+      await useOrder(person.id, session, order.orderId, "updateMe", { name: "Alva Hann Inte" });
       holding.gate.open();
       expect(await jsonOf(await late, 422)).toEqual(FAILED);
       expect((await superuser.query<{ name: string }>("SELECT name FROM access.identities WHERE id = $1", [person.id])).rows).toEqual([{ name: "Alva Berg" }]);
@@ -1076,7 +1082,7 @@ describe("a change of login data", () => {
       const racing = signInApp(holding.database, { clock: server.clock, options: { bankId: server.bankId, oidc: idp.providers() } });
       const late = unlinkOidcWith(racing, session, "test-idp", { verification: { bankIdOrderId: order.orderId } });
       await holding.gate.reached;
-      await useOrder(person.id, order.orderId, "unlinkOidc", { provider: "test-idp" });
+      await useOrder(person.id, session, order.orderId, "unlinkOidc", { provider: "test-idp" });
       holding.gate.open();
       expect(await jsonOf(await late, 422)).toEqual(FAILED);
       expect((await superuser.query("SELECT 1 FROM access.oidc_links WHERE identity_id = $1", [person.id])).rowCount).toBe(1);
@@ -1102,7 +1108,7 @@ describe("a change of login data", () => {
       const racing = signInApp(holding.database, { clock: server.clock, options: { bankId: server.bankId } });
       const late = profile.deleteMe(racing, session, { confirmation: true, verification: { bankIdOrderId: order.orderId } });
       await holding.gate.reached;
-      await useDeletionOrder(person.id, order.orderId);
+      await useDeletionOrder(person.id, session, order.orderId);
       holding.gate.open();
       expect(await jsonOf(await late, 422)).toEqual(FAILED);
       const live = await superuser.query<{ status: string }>("SELECT status FROM access.memberships WHERE live_user_id = $1", [person.id]);
@@ -1119,7 +1125,7 @@ describe("a change of login data", () => {
       const racing = signInApp(holding.database, { clock: server.clock, options: { bankId: server.bankId } });
       const late = profile.deleteMe(racing, session, { confirmation: true, verification: { bankIdOrderId: order.orderId } });
       await holding.gate.reached;
-      await useDeletionOrder(person.id, order.orderId);
+      await useDeletionOrder(person.id, session, order.orderId);
       holding.gate.open();
       expect(await jsonOf(await late, 422)).toEqual(FAILED);
       expect((await superuser.query<{ status: string }>("SELECT status FROM access.identities WHERE id = $1", [person.id])).rows).toEqual([{ status: "active" }]);

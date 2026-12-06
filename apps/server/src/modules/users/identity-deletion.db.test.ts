@@ -369,7 +369,7 @@ describe("deleting an identity", () => {
         // BankID on, a login that completed for the person, a verification, an OIDC link with its label, and a request to link one.
         const number = (await owner.query<{ number: string }>("SELECT personal_identity_number AS number FROM access.identities WHERE id = $1", [person])).rows[0]?.number;
         await owner.query("UPDATE access.identities SET bankid_enabled_at = $2 WHERE id = $1", [person, T0]);
-        const [login] = await anonymously<{ id: string }>(app, "SELECT access.open_bankid_login($1, $2, NULL, $3, $4, $5, $6, $7) AS id", [
+        const [login] = await anonymously<{ id: string }>(app, "SELECT access.open_bankid_login($1, $2, NULL, 'other-device', NULL, NULL, $3, $4, $5, $6, $7) AS id", [
           tokenHash(),
           tokenHash(),
           randomUUID(),
@@ -380,7 +380,7 @@ describe("deleting an identity", () => {
         ]);
         await anonymously(app, "SELECT * FROM access.complete_bankid_login($1, $2, $3)", [login?.id, number, later(T0, 1)]);
         await asPerson(app, person, () =>
-          app.query("SELECT access.open_bankid_verification($1, 'unlinkOidc', $2, $3, $4, $5, $6, $7)", [tokenHash(), someHmac(), randomUUID(), randomUUID(), sealedOf(66), T0, later(T0, 10)]),
+          app.query("SELECT access.open_bankid_verification($1, $2, 'other-device', NULL, NULL, 'unlinkOidc', $3, $4, $5, $6, $7, $8)", [tokenHash(), tokenHash(), someHmac(), randomUUID(), randomUUID(), sealedOf(66), T0, later(T0, 10)]),
         );
         await owner.query("INSERT INTO access.oidc_links (identity_id, provider, subject, account_label, linked_at) VALUES ($1, 'google', $2, $3, $4)", [
           person,
@@ -394,7 +394,7 @@ describe("deleting an identity", () => {
         );
       }
       // Rows that name no identity stay: a BankID login order still pending, and a request to sign in with OIDC.
-      await anonymously(app, "SELECT access.open_bankid_login($1, $2, NULL, $3, $4, $5, $6, $7)", [tokenHash(), tokenHash(), randomUUID(), randomUUID(), sealedOf(66), T0, later(T0, 10)]);
+      await anonymously(app, "SELECT access.open_bankid_login($1, $2, NULL, 'other-device', NULL, NULL, $3, $4, $5, $6, $7)", [tokenHash(), tokenHash(), randomUUID(), randomUUID(), sealedOf(66), T0, later(T0, 10)]);
       await anonymously(app, "SELECT access.open_oidc_login($1, $2, $3, 'google', $4, NULL, NULL, $5, $6)", [tokenHash(), someNonce(), sealedOf(73), tokenHash(), T0, later(T0, 10)]);
       // Alva leaves Alfa and is removed from Beta; the server revokes her token and consent when she goes, which this test leaves as they are.
       await leave(alfa, inAlfa, alva);
@@ -603,7 +603,7 @@ describe("deleting an identity", () => {
       await owner.query("UPDATE access.identities SET bankid_enabled_at = $2 WHERE id = $1", [person, T0]);
       const client = await registerClient(app, { at: T0 });
       const request = await openRequest(app, client.id, { at: T0 });
-      const [order] = await anonymously<{ id: string }>(app, "SELECT access.open_bankid_login($1, $2, $3, $4, $5, $6, $7, $8) AS id", [
+      const [order] = await anonymously<{ id: string }>(app, "SELECT access.open_bankid_login($1, $2, $3, 'other-device', NULL, NULL, $4, $5, $6, $7, $8) AS id", [
         tokenHash(),
         request.binding,
         request.id,

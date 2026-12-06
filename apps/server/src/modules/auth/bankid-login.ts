@@ -133,7 +133,8 @@ export const startBankIdLoginHandler = handleNone(startBankIdLogin, async (call,
   const orderId = newToken("bankidOrder");
   await database.write({ channel }, async (tx) => {
     const served = await servedRequest(tx, { ...request, login: binding }, body.authorizationRequestId, at);
-    await tx.query("SELECT access.open_bankid_login($1, $2, $3, $4, $5, $6, $7, $8)", [
+    // An order for another device, as every order is until part 2b of slice 2f: no nonce and no start address.
+    await tx.query("SELECT access.open_bankid_login($1, $2, $3, 'other-device', NULL, NULL, $4, $5, $6, $7, $8)", [
       tokenHash(orderId),
       tokenHash(binding),
       served.id,
@@ -170,6 +171,7 @@ function completeLogin(call: NoneCall, order: LoginOrder, personalIdentityNumber
       return rollBack("used");
     }
     if (row.identity_id === null) {
+      // The function failed the order, keeping nothing; the rollback leaves it pending, as it was, until part 2b of slice 2f.
       return rollBack("unknown");
     }
     if (!row.bankid_enabled) {

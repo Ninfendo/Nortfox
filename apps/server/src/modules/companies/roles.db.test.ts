@@ -251,6 +251,8 @@ const CALLABLE_FUNCTIONS: Readonly<Record<string, readonly string[]>> = {
     "access.use_oidc_login",
     "access.use_recovery_code",
     "access.use_reset_token",
+    "access.use_signed_bankid_login",
+    "access.use_signed_bankid_verification",
     "access.use_totp_step",
     "access.verification_password",
     "ledger.applicable_locks",

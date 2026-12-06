@@ -375,7 +375,7 @@ export const INSTALL_TABLES: ReadonlyMap<string, InstallTable> = new Map<string,
     "access.bankid_orders",
     {
       class: "secret",
-      why: "It holds the hashes of the BankID orders, the provider's sealed QR start secret, and the personnummer an order completed with. Only the lookup functions read it.",
+      why: "It holds the hashes of the BankID orders and of their nonces, the provider's sealed QR start secret, the sealed address an order for this device started from, and the personnummer an order completed or was signed with. Only the lookup functions read it.",
     },
   ],
   [

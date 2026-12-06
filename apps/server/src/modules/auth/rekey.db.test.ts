@@ -7,7 +7,8 @@
 // new key and the old keys' files (NORTFOX_OLD_SECRET_KEY_FILES), so every
 // value sealed under an old key still opens. The command then moves every
 // sealed secret to the current key: the TOTP secrets, the pending TOTP
-// secrets of enrolTotp, the BankID orders' QR start secrets, and the OIDC
+// secrets of enrolTotp, the BankID orders' QR start secrets and the start
+// addresses of the orders for this device (slice 2f, part 2a), and the OIDC
 // requests' code verifiers and sealed authorization request ids. Every code
 // still checks after it, with the new key alone. A recovery code and an
 // e-mail code are kept only as an HMAC, which the command cannot make again
@@ -60,6 +61,7 @@ import { totpCode } from "../../auth/totp.ts";
 import { connectionConfig } from "../../db/connect.ts";
 import { databaseOver, type Database } from "../../db/database.ts";
 import { rekey, rekeyReport, type RekeyOutcome } from "../../rekey.ts";
+import { startAddressContext } from "./bankid/orders.ts";
 import { qrData } from "./bankid/provider.ts";
 import { formSubject } from "./identifier.ts";
 import { sealForRequest } from "./oidc-login.ts";
@@ -83,11 +85,12 @@ interface SealedRow {
   readonly sealed: Buffer;
 }
 
-/** Every sealed value of the four kinds, read past row level security, in a fixed order. */
+/** Every sealed value of the five kinds, read past row level security, in a fixed order. */
 async function sealedRows(superuser: Client): Promise<SealedRow[]> {
   const found = await superuser.query<SealedRow>(
     `SELECT 'totp-secret' AS kind, t.id AS row_id, t.identity_id, NULL AS order_ref, NULL::bytea AS state_hash, t.secret AS sealed FROM access.totp_secrets AS t
      UNION ALL SELECT 'bankid-qr-start-secret', o.id, o.identity_id, o.order_ref, NULL, o.qr_start_secret FROM access.bankid_orders AS o
+     UNION ALL SELECT 'bankid-start-address', o.id, o.identity_id, o.order_ref, NULL, o.start_address FROM access.bankid_orders AS o WHERE o.start_address IS NOT NULL
      UNION ALL SELECT 'oidc-code-verifier', o.id, o.identity_id, NULL, o.state_hash, o.code_verifier FROM access.oidc_requests AS o
      UNION ALL SELECT 'oidc-authorization-request', o.id, o.identity_id, NULL, o.state_hash, o.oauth_request_token FROM access.oidc_requests AS o WHERE o.oauth_request_token IS NOT NULL
      ORDER BY kind, row_id`,
@@ -103,6 +106,8 @@ function opened(key: InstallKey, row: SealedRow): string | undefined {
         return open(key, "totp-secret v1", row.sealed, [row.identity_id ?? "", row.row_id]);
       case "bankid-qr-start-secret":
         return open(key, "provider-secret v1", row.sealed, ["bankid-qr", row.order_ref ?? ""]);
+      case "bankid-start-address":
+        return open(key, "provider-secret v1", row.sealed, ["bankid-start-address", row.order_ref ?? ""]);
       case "oidc-code-verifier":
         return open(key, "provider-secret v1", row.sealed, ["oidc-request", row.state_hash?.toString("hex") ?? "", "verifier"]);
       default:
@@ -213,8 +218,20 @@ describe("the rekey command", () => {
       clock.advance(MINUTE);
       const boSession = (await signIn(before, bo)).session;
       const pending = await enrolNewTotp(before, boSession, bo.password);
-      // A pending BankID login order.
+      // A pending BankID login order, and an order for this device with its start address, sealed as the server seals it.
       const order = await startedLogin(before);
+      const thisDeviceRef = randomUUID();
+      await app.query("SELECT access.open_bankid_login($1, $2, NULL, 'this-device', $3, $4, $5, $6, $7, $8, $9)", [
+        tokenHash(newToken("bankidOrder")),
+        tokenHash(newToken("login")),
+        randomBytes(32),
+        seal(TEST_INSTALL_KEY, "provider-secret v1", Buffer.from("203.0.113.7", "utf8"), startAddressContext(thisDeviceRef)),
+        thisDeviceRef,
+        randomUUID(),
+        seal(TEST_INSTALL_KEY, "provider-secret v1", Buffer.from(randomUUID(), "utf8"), ["bankid-qr", thisDeviceRef]),
+        clock.now(),
+        new Date(clock.now().getTime() + 10 * MINUTE),
+      ]);
       // An OIDC sign-in of a linked account that waits at the provider's answer, and a link that waits for its provider.
       const cecilia = await addSignInIdentity(owner);
       clock.advance(MINUTE);
@@ -239,7 +256,12 @@ describe("the rekey command", () => {
       ]);
 
       const rows = await sealedRows(superuser);
-      expect(new Set(rows.map((row) => row.kind))).toEqual(new Set(["totp-secret", "bankid-qr-start-secret", "oidc-code-verifier", "oidc-authorization-request"]));
+      expect(new Set(rows.map((row) => row.kind))).toEqual(
+        new Set(["totp-secret", "bankid-qr-start-secret", "bankid-start-address", "oidc-code-verifier", "oidc-authorization-request"]),
+      );
+      expect(rows.filter((row) => row.kind === "bankid-start-address").map((row) => Buffer.from(opened(TEST_INSTALL_KEY, row) ?? "", "hex").toString("utf8"))).toEqual([
+        "203.0.113.7",
+      ]);
       expect(rows.filter((row) => row.kind === "totp-secret")).toHaveLength(4);
       expect(new Set(rows.map((row) => row.sealed[1]))).toEqual(new Set([9]));
       const values = rows.map((row) => opened(TEST_INSTALL_KEY, row));
@@ -268,7 +290,7 @@ describe("the rekey command", () => {
       clock.advance(MINUTE);
       expect((await signIn(after, anna)).session).toEqual(expect.any(String));
       expect((await profile.confirmTotp(after, boSession, totpCode(pending, clock.now()))).status).toBe(204);
-      const startedAt = (await superuser.query<{ started_at: Date }>("SELECT started_at FROM access.bankid_orders")).rows[0]?.started_at ?? new Date(0);
+      const startedAt = (await superuser.query<{ started_at: Date }>("SELECT started_at FROM access.bankid_orders WHERE kind = 'other-device'")).rows[0]?.started_at ?? new Date(0);
       const fakeOrder = before.bankId.orderOf(order);
       expect(await jsonOf(await collectLogin(after, order.orderId, order.login))).toEqual({
         status: "pending",
@@ -741,9 +763,15 @@ describe("the rekey command", () => {
         ["a TOTP secret", "INSERT INTO access.totp_secrets (id, identity_id, secret, state, created_at) VALUES ($1, $2, $3, 'pending', $4)", [randomUUID(), person, sealedUnder10(50), at]],
         [
           "a BankID order's QR start secret",
-          `INSERT INTO access.bankid_orders (token_hash, purpose, identity_id, operation, change_hash, order_ref, qr_start_token, qr_start_secret, started_at, expires_at)
-           VALUES ($1, 'verification', $2, 'deleteMe', $1, 'order-ref', 'qr-token', $3, $4, $5)`,
+          `INSERT INTO access.bankid_orders (token_hash, purpose, identity_id, operation, change_hash, binding_hash, kind, order_ref, qr_start_token, qr_start_secret, started_at, expires_at)
+           VALUES ($1, 'verification', $2, 'deleteMe', $1, $1, 'other-device', 'order-ref', 'qr-token', $3, $4, $5)`,
           [randomBytes(32), person, sealedUnder10(70), at, ends],
+        ],
+        [
+          "the start address of a BankID order for this device",
+          `INSERT INTO access.bankid_orders (token_hash, purpose, binding_hash, kind, nonce_hash, start_address, order_ref, qr_start_token, qr_start_secret, started_at, expires_at)
+           VALUES ($1, 'login', $1, 'this-device', $1, $2, 'order-ref', 'qr-token', $3, $4, $5)`,
+          [randomBytes(32), sealedUnder10(41), seal(third, "provider-secret v1", randomBytes(36), []), at, ends],
         ],
         [
           "an OIDC request's code verifier",
@@ -819,16 +847,26 @@ describe("the rekey command", () => {
       expect(await stored()).toEqual(resealed);
       expect(open(current, "totp-secret v1", resealed, [person, row])).toEqual(secret);
 
-      // The other three kinds keep the same rule: a value that is no longer the row's stays as it is, and the row's own value moves.
+      // The other four kinds keep the same rule: a value that is no longer the row's stays as it is, and the row's own value moves.
       const { clock } = install;
       const qrSecret = Buffer.from(randomUUID(), "utf8");
       const qrContext = ["bankid-qr", "order-ref"];
       const qrSealed = seal(NEW_ALONE, "provider-secret v1", qrSecret, qrContext);
       const order = (
         await owner.query<{ id: string }>(
-          `INSERT INTO access.bankid_orders (token_hash, purpose, binding_hash, order_ref, qr_start_token, qr_start_secret, started_at, expires_at)
-           VALUES ($1, 'login', $1, 'order-ref', 'qr-token', $2, $3, $3::timestamptz + interval '10 minutes') RETURNING id`,
+          `INSERT INTO access.bankid_orders (token_hash, purpose, binding_hash, kind, order_ref, qr_start_token, qr_start_secret, started_at, expires_at)
+           VALUES ($1, 'login', $1, 'other-device', 'order-ref', 'qr-token', $2, $3, $3::timestamptz + interval '10 minutes') RETURNING id`,
           [randomBytes(32), qrSealed, clock.now()],
+        )
+      ).rows[0]?.id;
+      const address = Buffer.from("2001:db8::7", "utf8");
+      const addressContext = startAddressContext("address-ref");
+      const addressSealed = seal(NEW_ALONE, "provider-secret v1", address, addressContext);
+      const thisDevice = (
+        await owner.query<{ id: string }>(
+          `INSERT INTO access.bankid_orders (token_hash, purpose, binding_hash, kind, nonce_hash, start_address, order_ref, qr_start_token, qr_start_secret, started_at, expires_at)
+           VALUES ($1, 'login', $1, 'this-device', $1, $2, 'address-ref', 'qr-token', $3, $4, $4::timestamptz + interval '10 minutes') RETURNING id`,
+          [randomBytes(32), addressSealed, seal(current, "provider-secret v1", qrSecret, ["bankid-qr", "address-ref"]), clock.now()],
         )
       ).rows[0]?.id;
       const stateHash = randomBytes(32);
@@ -843,8 +881,8 @@ describe("the rekey command", () => {
           [stateHash, randomBytes(32).toString("base64url"), verifierSealed, randomUUID(), requestSealed, clock.now()],
         )
       ).rows[0]?.id;
-      if (order === undefined || request === undefined) {
-        throw new Error("The order or the request was not made.");
+      if (order === undefined || thisDevice === undefined || request === undefined) {
+        throw new Error("The orders or the request were not made.");
       }
       const column = async (sql: string, id: string): Promise<Buffer | undefined> => (await superuser.query<{ value: Buffer }>(sql, [id])).rows[0]?.value;
       const others: [string, string, Buffer, Buffer, Buffer, () => Promise<Buffer | undefined>][] = [
@@ -855,6 +893,14 @@ describe("the rekey command", () => {
           seal(NEW_ALONE, "provider-secret v1", qrSecret, qrContext),
           seal(current, "provider-secret v1", qrSecret, qrContext),
           () => column("SELECT qr_start_secret AS value FROM access.bankid_orders WHERE id = $1", order),
+        ],
+        [
+          "bankid-start-address",
+          thisDevice,
+          addressSealed,
+          seal(NEW_ALONE, "provider-secret v1", address, addressContext),
+          seal(current, "provider-secret v1", address, addressContext),
+          () => column("SELECT start_address AS value FROM access.bankid_orders WHERE id = $1", thisDevice),
         ],
         [
           "oidc-code-verifier",
@@ -888,8 +934,8 @@ describe("the rekey command", () => {
       const secret = Buffer.from(randomUUID(), "utf8");
       const sealed = seal(NEW_ALONE, "provider-secret v1", secret, ["bankid-qr", "order-ref"]);
       const found = await owner.query<{ id: string }>(
-        `INSERT INTO access.bankid_orders (token_hash, purpose, binding_hash, order_ref, qr_start_token, qr_start_secret, started_at, expires_at)
-         VALUES ($1, 'login', $1, 'order-ref', 'qr-token', $2, $3, $3::timestamptz + interval '10 minutes') RETURNING id`,
+        `INSERT INTO access.bankid_orders (token_hash, purpose, binding_hash, kind, order_ref, qr_start_token, qr_start_secret, started_at, expires_at)
+         VALUES ($1, 'login', $1, 'other-device', 'order-ref', 'qr-token', $2, $3, $3::timestamptz + interval '10 minutes') RETURNING id`,
         [randomBytes(32), sealed, clock.now()],
       );
       const order = found.rows[0]?.id ?? "";

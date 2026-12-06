@@ -43,8 +43,9 @@
 // 2026-12-01) is no password: an order that startBankIdVerification started
 // for exactly the change, with the SHA-256 of the change's canonical JSON,
 // the body that the key's fingerprint keeps without its verification
-// (changeHashOf). Only a session from a BankID login may give one, and only
-// for a change that BankID may approve (BANKID_VERIFIABLE, the one list);
+// (changeHashOf). Only a session from a BankID login may give one, only the
+// session that started the order, and only for a change that BankID may
+// approve (BANKID_VERIFIABLE, the one list);
 // otherwise 422 bankid-login-required or password-verification-required,
 // with nothing counted. The check reads the order in the counting
 // transaction, and counts it as a code: a refused order counts one failure in
@@ -433,9 +434,11 @@ export const BANKID_FAILED: RuleRefusal = {
   pointer: "/verification",
 };
 
-/** A BankID order that a check found complete for the change: its hash, the operation and the change's hash. */
+/** A BankID order that a check found complete for the change: its hash, the session it is bound to, the operation and the change's hash. */
 export interface BankIdChecked {
   readonly orderHash: Buffer;
+  /** The hash of the token of the call's session, which alone finds and uses an order that it started. */
+  readonly bindingHash: Buffer;
   readonly operation: VerifiedChange;
   readonly changeHash: Buffer;
 }
@@ -450,9 +453,13 @@ interface VerificationOrderRow {
   readonly change_hash: Buffer;
 }
 
-/** The person's live verification order of `orderHash`, or undefined: another person's, used or past its end gives none. */
-async function verificationOrderOf(tx: Queryable, orderHash: Buffer, at: Date): Promise<VerificationOrderRow | undefined> {
-  const found = await tx.query<VerificationOrderRow>("SELECT status, operation, change_hash FROM access.bankid_verification_order($1, $2)", [orderHash, at]);
+/** The person's live verification order of `order`, in the order's session, or undefined: another person's or session's, used or past its end gives none. */
+async function verificationOrderOf(tx: Queryable, order: BankIdChecked, at: Date): Promise<VerificationOrderRow | undefined> {
+  const found = await tx.query<VerificationOrderRow>("SELECT status, operation, change_hash FROM access.bankid_verification_order($1, $2, $3)", [
+    order.orderHash,
+    order.bindingHash,
+    at,
+  ]);
   return found.rows[0];
 }
 
@@ -467,7 +474,7 @@ function countsFor(row: VerificationOrderRow | undefined, order: BankIdChecked):
  * place of the password. It gives verification-failed, or undefined to go on.
  */
 export async function orderStillCounts(tx: Queryable, order: BankIdChecked, at: Date): Promise<Answer<never> | undefined> {
-  return countsFor(await verificationOrderOf(tx, order.orderHash, at), order) ? undefined : refused(BANKID_FAILED);
+  return countsFor(await verificationOrderOf(tx, order, at), order) ? undefined : refused(BANKID_FAILED);
 }
 
 /**
@@ -487,10 +494,15 @@ export async function checkVerification(call: CheckCall, operation: VerifiedChan
   if (bankIdRefused(operation, body) !== undefined) {
     return refused(passwordVerificationRequired("/verification"));
   }
-  const order: BankIdChecked = { orderHash: tokenHash(verification.bankIdOrderId), operation, changeHash: changeHashOf(body) };
+  const order: BankIdChecked = {
+    orderHash: tokenHash(verification.bankIdOrderId),
+    bindingHash: sessionOf(operation, call.context.credential).tokenHash,
+    operation,
+    changeHash: changeHashOf(body),
+  };
   const checked = await verified(
     call,
-    (tx, at) => verificationOrderOf(tx, order.orderHash, at),
+    (tx, at) => verificationOrderOf(tx, order, at),
     (row) => Promise.resolve(countsFor(row, order) ? order : undefined),
     BANKID_FAILED,
     "code",
@@ -514,7 +526,13 @@ export async function useVerification(tx: Queryable, verified: Verified | undefi
     return undefined;
   }
   const { order } = verified;
-  const used = await tx.query<{ used: boolean }>("SELECT access.use_bankid_verification($1, $2, $3, $4) AS used", [order.orderHash, order.operation, order.changeHash, at]);
+  const used = await tx.query<{ used: boolean }>("SELECT access.use_bankid_verification($1, $2, $3, $4, $5) AS used", [
+    order.orderHash,
+    order.bindingHash,
+    order.operation,
+    order.changeHash,
+    at,
+  ]);
   // A SELECT of one function call gives one row.
   return (used.rows as [{ readonly used: boolean }])[0].used ? undefined : refused(BANKID_FAILED);
 }

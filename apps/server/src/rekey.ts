@@ -18,9 +18,10 @@
 //    under the current key, for the same use and row, and writes it in a
 //    transaction of its own, only while the row still holds the old value.
 //    These are the TOTP secrets, active and pending, the BankID orders' QR
-//    start secrets, and the OIDC requests' code verifiers and sealed
-//    authorization request ids. A value that no key given opens stays as it
-//    is, and the command says so;
+//    start secrets and the start addresses of the orders for this device,
+//    and the OIDC requests' code verifiers and sealed authorization request
+//    ids. A value that no key given opens stays as it is, and the command
+//    says so;
 // 3. counts, for each old key id, the rows that still need its key: the
 //    sealed values not moved, and the recovery codes and e-mail changes,
 //    which keep their code only as an HMAC under their row's key id. The
@@ -44,16 +45,16 @@
 import { checkInstallKey, type InstallKey, type SealPurpose } from "./auth/install-key.ts";
 import { open, seal } from "./auth/secret-box.ts";
 import { commit, type Database } from "./db/database.ts";
-import { qrContext } from "./modules/auth/bankid/orders.ts";
+import { qrContext, startAddressContext } from "./modules/auth/bankid/orders.ts";
 import { requestContext } from "./modules/auth/oidc-login.ts";
 
 /** The kinds of sealed value that the command moves, as access.sealed_values_to_move names them. */
-export type SealedKind = "totp-secret" | "bankid-qr-start-secret" | "oidc-code-verifier" | "oidc-authorization-request";
+export type SealedKind = "totp-secret" | "bankid-qr-start-secret" | "bankid-start-address" | "oidc-code-verifier" | "oidc-authorization-request";
 
 /** A sealed value, as access.sealed_values_to_move gives it, with what it is sealed for: a TOTP secret's identity, an order's reference, a request's state hash. */
 type SealedValue = { readonly row_id: string; readonly sealed: Buffer } & (
   | { readonly kind: "totp-secret"; readonly identity_id: string }
-  | { readonly kind: "bankid-qr-start-secret"; readonly order_ref: string }
+  | { readonly kind: "bankid-qr-start-secret" | "bankid-start-address"; readonly order_ref: string }
   | { readonly kind: "oidc-code-verifier" | "oidc-authorization-request"; readonly state_hash: Buffer }
 );
 
@@ -65,6 +66,8 @@ function sealedFor(value: SealedValue): { readonly purpose: SealPurpose; readonl
       return { purpose: "totp-secret v1", context: [value.identity_id, value.row_id] };
     case "bankid-qr-start-secret":
       return { purpose: "provider-secret v1", context: qrContext(value.order_ref) };
+    case "bankid-start-address":
+      return { purpose: "provider-secret v1", context: startAddressContext(value.order_ref) };
     case "oidc-code-verifier":
       return { purpose: "provider-secret v1", context: requestContext(value.state_hash, "verifier") };
     case "oidc-authorization-request":
