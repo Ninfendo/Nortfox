@@ -70,6 +70,21 @@ describe("Koppla bort användaren", () => {
     await expect.element(page.getByRole("button", { name: t("session.logout") })).toBeVisible();
   });
 
+  it("shows a refusal for a company in both lists under the row that the person used alone", async () => {
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION),
+      listCompanies: () => Promise.resolve({ items: [choiceOf(COMPANY), choiceOf(COMPANY_B, "owner")], total: 2 }),
+      listRecentCompanies: () => Promise.resolve({ companies: [choiceOf(COMPANY_B, "owner")] }),
+      leaveCompany: () => Promise.reject(refusal(422, "last-system-administrator", t("problem.last-system-administrator"))),
+    });
+    await renderApp(client, "/companies");
+    const recent = page.getByRole("region", { name: t("companies.recent") });
+    await recent.getByRole("button", { name: t("companies.row-menu", { company: COMPANY_B.name }) }).click();
+    await page.getByRole("menuitem", { name: t("companies.leave") }).click();
+    await expect.element(recent.getByRole("alert")).toHaveTextContent(t("problem.last-system-administrator"));
+    expect(page.getByRole("alert").elements()).toHaveLength(1);
+  });
+
   it("shows the last system administrator's refusal in the you-may-not look under the row, and keeps the row (I21, D31)", async () => {
     const detail = t("problem.last-system-administrator");
     const client = fakeClient({
@@ -155,7 +170,8 @@ describe("Koppla bort användaren", () => {
 
   it.each([
     ["a 403", () => refusal(403, "permission-missing", "Made-up detail of permission-missing."), "not-allowed"],
-    ["a refusal that the page has no words for", () => refusal(429, "too-many-requests", "Made-up detail of too-many-requests."), null],
+    ["a 429 in the warning look", () => refusal(429, "too-many-requests", "Made-up detail of too-many-requests."), "warning"],
+    ["a refusal that the page has no words for", () => refusal(422, "made-up-rule", "Made-up detail of made-up-rule."), "refusal"],
   ])("shows %s under the row with the server's text, and keeps the row", async (_case, answer, look) => {
     const refused = answer();
     const client = fakeClient({

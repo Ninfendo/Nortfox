@@ -3,14 +3,17 @@
 // Choosing a company (plan 2.5): selectCompany with a key, whose answer is
 // the session in the new company. The session takes it as it is, so the
 // cache of the old company goes, with no second getSession (session.tsx).
-// One choice at a time. A choice that failed keeps its key, so "Försök
-// igen", or the same row again, sends the same key and gets the first
-// answer (D18).
+// One choice at a time. While it runs, the session reads nothing: its
+// answer would be older than the choice, and news that comes meanwhile is
+// read once the choice has ended (D41). A choice that failed keeps its key,
+// so "Försök igen", or the same row again, sends the same key and gets the
+// first answer (D18).
 
 import type { Session } from "@nortfox/client";
 import { useCallback, useRef, useState } from "react";
 import { failureOf, keyedWrite, type Failure, type KeyedWrite } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
+import { useSession } from "../app/session.tsx";
 import { texts } from "../texts.ts";
 
 /** The page's own words for a refusal of a row's action, by its code: "Du har inte längre tillgång till företaget." for company-not-available (login.md, section 5); undefined for the server's text. */
@@ -27,6 +30,7 @@ export interface Choice {
 /** Chooses a company; `onChosen` gets the session that selectCompany answered. */
 export function useChoose(onChosen: (session: Session) => void): { readonly choice: Choice | undefined; readonly choose: (companyId: string) => void } {
   const client = useClient();
+  const { choosing } = useSession();
   const [choice, setChoice] = useState<Choice | undefined>(undefined);
   const busy = useRef(false);
   const writes = useRef(new Map<string, KeyedWrite<Session>>());
@@ -39,20 +43,23 @@ export function useChoose(onChosen: (session: Session) => void): { readonly choi
       const write = writes.current.get(companyId) ?? keyedWrite((options) => client.selectCompany({ companyId }, options));
       writes.current.set(companyId, write);
       setChoice({ companyId });
+      const done = choosing();
       write.run().then(
         (session) => {
           busy.current = false;
           writes.current.delete(companyId);
           setChoice(undefined);
           onChosen(session);
+          done();
         },
         (error: unknown) => {
           busy.current = false;
           setChoice({ companyId, failure: failureOf(error) });
+          done();
         },
       );
     },
-    [client, onChosen],
+    [client, onChosen, choosing],
   );
   return { choice, choose };
 }

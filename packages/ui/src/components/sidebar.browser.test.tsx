@@ -109,6 +109,18 @@ describe("Sidebar", () => {
     expect(wrapper?.style.getPropertyValue("--sidebar-width-icon")).toBe("3.5rem");
   });
 
+  it("lets a group's hidden label take no pointer when the sidebar is collapsed to its icons", async () => {
+    await render(
+      <SidebarProvider narrowQuery={NEVER_NARROW}>
+        <Frame />
+      </SidebarProvider>,
+    );
+    const label = page.getByText(GROUP).element();
+    expect(getComputedStyle(label).pointerEvents).toBe("auto");
+    await page.getByRole("button", { name: MENU }).click();
+    await expect.poll(() => getComputedStyle(label).pointerEvents).toBe("none");
+  });
+
   it("marks the current entry, and renders an entry as the link it is given", async () => {
     await render(
       <SidebarProvider narrowQuery={NEVER_NARROW}>

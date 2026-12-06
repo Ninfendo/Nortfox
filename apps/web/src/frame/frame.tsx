@@ -8,10 +8,15 @@
 // focus starts on the company switcher, and choosing an item closes it
 // (D54). The permissions are getMe's, read once the company is chosen: an
 // entry the session lacks is hidden, and its address shows the you-may-not
-// look (D44). A switch takes the session that selectCompany answers; the
-// route stays, but one that names a record of the old company lands on
-// Startsida (D54). The router keys the frame by the person and the company,
-// so a switch leaves nothing of the old company in it.
+// look (D44). The current entry is the one whose address matches, as the
+// routes match it: with a trailing slash or in another letter case too. A
+// switch takes the session that selectCompany answers; the route stays, but
+// one that names a record of the old company lands on Startsida (D54), in
+// one move with the new session, so that route never renders in the new
+// company. The router keys the frame by the person and the company, so a
+// switch leaves nothing of the old company in it. When the sidebar is
+// collapsed to its icons, each entry's label shows as a tooltip
+// (app-shell.md). A failed logout shows under the top bar.
 
 import type { Company, Session } from "@nortfox/client";
 import type { TextKey } from "@nortfox/i18n";
@@ -27,16 +32,21 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarProvider,
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
   useSidebar,
 } from "@nortfox/ui";
 import { useQuery } from "@tanstack/react-query";
 import { Dot, House } from "lucide-react";
-import { useCallback, useId, type ReactNode } from "react";
-import { Link, Route, Routes, useLocation } from "react-router";
+import { startTransition, useCallback, useId, type ReactNode } from "react";
+import { Link, matchPath, Route, Routes, useLocation } from "react-router";
 import { call, errorIdOf, failureOf } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
 import { ServerFailed } from "../app/failure.tsx";
 import { appPath, GoTo, useGo } from "../app/go.tsx";
+import { LogoutFailure, useLogout } from "../app/logout.tsx";
 import { NotAllowed } from "../app/not-allowed.tsx";
 import { useSession } from "../app/session.tsx";
 import { CompanySwitcher } from "../companies/switcher.tsx";
@@ -69,16 +79,22 @@ export default function Frame({ session, menu = MENU, pages = PAGES, place }: Fr
   const go = useGo();
   const { chose } = useSession();
   const { pathname } = useLocation();
+  const logout = useLogout();
   const me = useQuery({ queryKey: ["me"], queryFn: ({ signal }) => call((options) => client.getMe(options), { signal }) });
   const permissions = me.data?.permissions ?? [];
   const entries = entriesOf(menu);
-  const current = entries.find((entry) => entry.path === pathname);
+  const current = entries.find((entry) => matchPath({ path: entry.path, end: true }, pathname) !== null);
+  // The move and the new session are one update: the router moves in a
+  // transition, so the session alone would first render the old address in
+  // the new company.
   const onChosen = useCallback(
     (chosen: Session) => {
-      if (current?.namesRecord === true) {
-        go("/");
-      }
-      chose(chosen);
+      startTransition(() => {
+        if (current?.namesRecord === true) {
+          go("/");
+        }
+        chose(chosen);
+      });
     },
     [current, go, chose],
   );
@@ -95,12 +111,15 @@ export default function Frame({ session, menu = MENU, pages = PAGES, place }: Fr
           <CompanySwitcher company={session.company} onChosen={onChosen} />
         </SidebarHeader>
         <SidebarContent>
-          <MenuNav items={shownItems(menu, permissions)} current={current} />
+          <TooltipProvider>
+            <MenuNav items={shownItems(menu, permissions)} current={current} />
+          </TooltipProvider>
         </SidebarContent>
       </Sidebar>
       <SidebarInset className="h-svh min-w-0">
-        <TopBar title={current === undefined ? "" : textOf(current.label)} place={place} />
+        <TopBar title={current === undefined ? "" : textOf(current.label)} place={place} logout={logout} />
         <main id="content" tabIndex={-1} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-6 outline-none max-md:p-4">
+          <LogoutFailure logout={logout} />
           {me.isError && (
             <ServerFailed
               text={t("frame.me-failed")}
@@ -180,26 +199,35 @@ function EntryIcon({ id }: { readonly id: string }) {
   return id === "start" ? <House aria-hidden /> : <Dot aria-hidden />;
 }
 
+/** An entry of the menu: its link, and its label as a tooltip while the sidebar is collapsed to its icons. */
 function Entry({ entry, current }: { readonly entry: MenuEntry; readonly current: boolean }) {
-  const { setOpenNarrow } = useSidebar();
+  const { setOpenNarrow, state, narrow } = useSidebar();
+  const label = textOf(entry.label);
   return (
     <SidebarMenuItem>
-      <SidebarMenuButton
-        isActive={current}
-        className="data-active:bg-nav-active-bg data-active:text-nav-active-fg"
-        render={
-          <Link
-            to={appPath(entry.path)}
-            aria-current={current ? "page" : undefined}
-            onClick={() => {
-              setOpenNarrow(false);
-            }}
-          />
-        }
-      >
-        <EntryIcon id={entry.id} />
-        <span>{textOf(entry.label)}</span>
-      </SidebarMenuButton>
+      <Tooltip disabled={state === "expanded" || narrow}>
+        <SidebarMenuButton
+          isActive={current}
+          className="data-active:bg-nav-active-bg data-active:text-nav-active-fg"
+          render={
+            <TooltipTrigger
+              render={
+                <Link
+                  to={appPath(entry.path)}
+                  aria-current={current ? "page" : undefined}
+                  onClick={() => {
+                    setOpenNarrow(false);
+                  }}
+                />
+              }
+            />
+          }
+        >
+          <EntryIcon id={entry.id} />
+          <span>{label}</span>
+        </SidebarMenuButton>
+        <TooltipContent side="right">{label}</TooltipContent>
+      </Tooltip>
     </SidebarMenuItem>
   );
 }

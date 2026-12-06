@@ -10,7 +10,12 @@
 // number and "Systemadministratör" where the person has an admin level
 // (D7). Up and Down move between the rows, Enter chooses: selectCompany with
 // a key, whose answer the session takes as it is, and the page lands on
-// Startsida. Who is signed in and the logout show in every state.
+// Startsida, with no second render of the picker. A failure of a row shows
+// under the row that the person used alone. The search takes at most the
+// 200 characters that listCompanies takes, and a failure of the lists
+// keeps it: a refusal shows the server's text, on the field when its
+// pointer is the query. Who is signed in and the logout show in every
+// state.
 
 import type { Company, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
@@ -33,7 +38,7 @@ import {
   refusal,
 } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
-import { SEARCH_PAUSE_MS, searchWait } from "./lists.ts";
+import { SEARCH_MAX_LENGTH, SEARCH_PAUSE_MS, searchWait } from "./lists.ts";
 
 const { t } = translator("sv", sv);
 
@@ -54,14 +59,15 @@ function pickerClient(companies: readonly Company[], recent: readonly Company[] 
     Promise.resolve<Session>({ ...SESSION, company: companies.find((company) => company.id === input.companyId) ?? COMPANY }),
   );
   const getSession = vi.fn(() => Promise.resolve(session));
+  const listRecentCompanies = vi.fn(() => Promise.resolve({ companies: recent.map((company) => choiceOf(company)) }));
   const client = fakeClient({
     getSession,
     listCompanies,
-    listRecentCompanies: () => Promise.resolve({ companies: recent.map((company) => choiceOf(company)) }),
+    listRecentCompanies,
     selectCompany,
     getMe: () => Promise.resolve(meIn(SESSION_IN_COMPANY, [])),
   });
-  return { client, listCompanies, selectCompany, getSession };
+  return { client, listCompanies, listRecentCompanies, selectCompany, getSession };
 }
 
 const search = () => page.getByRole("searchbox", { name: t("companies.search") });
@@ -155,6 +161,14 @@ describe("the company picker's page", () => {
     await renderApp(client, "/companies");
     await expect.element(page.getByRole("status").getByText(t("companies.count", { shown: 40, total: 50 }))).toBeVisible();
     expect(page.getByRole("region", { name: t("companies.all") }).getByRole("listitem").elements()).toHaveLength(40);
+    // The heading row carries the count (login.md, section 5): beside the heading, above the rows.
+    const heading = page.getByRole("heading", { name: t("companies.all") }).element();
+    const count = page.getByRole("status").filter({ hasText: t("companies.count", { shown: 40, total: 50 }) }).element();
+    expect(heading.parentElement?.contains(count)).toBe(true);
+    const [headingBox, countBox, firstRow] = [heading.getBoundingClientRect(), count.getBoundingClientRect(), rowOf("Testbolaget Nummer 1 AB").element().getBoundingClientRect()];
+    expect(countBox.top).toBeLessThan(headingBox.bottom);
+    expect(countBox.bottom).toBeGreaterThan(headingBox.top);
+    expect(countBox.bottom).toBeLessThanOrEqual(firstRow.top);
     rowOf("Testbolaget Nummer 40 AB").element().scrollIntoView();
     await expect.poll(() => listCompanies.mock.calls.length).toBe(2);
     expect(listCompanies.mock.calls[1]?.[0]).toEqual({ limit: 40, cursor: "page-2" });
@@ -227,6 +241,8 @@ describe("the company picker's page", () => {
     await expect.element(page.getByRole("alert").getByText(t("companies.list-failed"))).toBeVisible();
     await expect.element(page.getByText(`${SESSION.user.name}, ${SESSION.user.email}`)).toBeVisible();
     await expect.element(page.getByRole("button", { name: t("session.logout") })).toBeVisible();
+    // The failure stands in place of the lists: the search stays.
+    await expect.element(search()).toBeVisible();
     fail = false;
     lists.resolve(companiesPage([COMPANY]));
     await page.getByRole("button", { name: t("outside.retry") }).click();
@@ -345,5 +361,83 @@ describe("the company picker's page", () => {
     await expect.poll(() => app.location()).toBe("/");
     expect(keys).toHaveLength(2);
     expect(keys[1]).toBe(keys[0]);
+  });
+
+  it("mounts the picker no second time after a choice: one listCompanies and one listRecentCompanies", async () => {
+    const { client, listCompanies, listRecentCompanies } = pickerClient([COMPANY, COMPANY_B], [COMPANY_B]);
+    const app = await renderApp(client, "/companies");
+    await expect.element(page.getByRole("region", { name: t("companies.all") }).getByRole("button", { name: new RegExp(`^${COMPANY.name}`) })).toBeVisible();
+    await expect.poll(() => document.hasFocus()).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(listCompanies).toHaveBeenCalledTimes(1);
+    expect(listRecentCompanies).toHaveBeenCalledTimes(1);
+    await page.getByRole("region", { name: t("companies.all") }).getByRole("button", { name: new RegExp(`^${COMPANY.name}`) }).click();
+    await expect.poll(() => app.location()).toBe("/");
+    await expect.element(page.getByRole("heading", { level: 1, name: t("start.title") })).toBeVisible();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(listCompanies).toHaveBeenCalledTimes(1);
+    expect(listRecentCompanies).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a failed choice of a company in both lists under the row that the person used alone", async () => {
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION),
+      listCompanies: () => Promise.resolve(companiesPage([COMPANY, COMPANY_B])),
+      listRecentCompanies: () => Promise.resolve({ companies: [choiceOf(COMPANY_B)] }),
+      selectCompany: () => Promise.reject(refusal(422, "company-not-available", t("problem.company-not-available", { field: "companyId" }), { pointer: "/companyId" })),
+    });
+    await renderApp(client, "/companies");
+    const recent = page.getByRole("region", { name: t("companies.recent") });
+    await recent.getByRole("button", { name: new RegExp(`^${COMPANY_B.name}`) }).click();
+    await expect.element(recent.getByRole("alert")).toHaveTextContent(t("companies.not-available"));
+    expect(page.getByRole("alert").elements()).toHaveLength(1);
+    expect(document.querySelectorAll("[aria-busy=true]")).toHaveLength(0);
+  });
+
+  it("takes at most the 200 characters that listCompanies takes in its search", async () => {
+    const { client } = pickerClient([COMPANY]);
+    await renderApp(client, "/companies");
+    await expect.element(search()).toBeVisible();
+    expect(SEARCH_MAX_LENGTH).toBe(200);
+    expect((search().element() as HTMLInputElement).maxLength).toBe(SEARCH_MAX_LENGTH);
+  });
+
+  it("shows a refusal of the search on the search field, with the server's text and no Försök igen", async () => {
+    const detail = "Made-up detail of the query's limit.";
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION),
+      listCompanies: (input) =>
+        input?.query === undefined
+          ? Promise.resolve(companiesPage([COMPANY]))
+          : Promise.reject(refusal(400, "invalid-request", "Made-up detail of invalid-request.", { errors: [{ code: "too-long", detail, pointer: "/query" }] })),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+    });
+    await renderApp(client, "/companies");
+    await expect.element(rowOf(COMPANY.name)).toBeVisible();
+    await search().fill("Lambda");
+    await expect.element(search()).toHaveAttribute("aria-invalid", "true");
+    const described = document.getElementById(search().element().getAttribute("aria-describedby") ?? "");
+    expect(described?.textContent).toBe(detail);
+    expect(page.getByText(t("companies.list-failed")).elements()).toEqual([]);
+    expect(page.getByRole("button", { name: t("outside.retry") }).elements()).toEqual([]);
+    await search().fill("");
+    await expect.element(rowOf(COMPANY.name)).toBeVisible();
+    await expect.element(search()).toHaveAttribute("aria-invalid", "false");
+  });
+
+  it.each([
+    ["a busy server", "warning", refusal(503, "service-unavailable", "Made-up detail of service-unavailable.")],
+    ["a problem of another parameter", "refusal", refusal(400, "invalid-request", "Made-up detail of invalid-request.", { errors: [{ code: "bad", detail: "Made-up detail of the cursor.", pointer: "/cursor" }] })],
+  ])("shows a refusal of the lists for %s with the server's text in place of the lists, and keeps the search", async (_name, look, refused) => {
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION),
+      listCompanies: () => Promise.reject(refused),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+    });
+    await renderApp(client, "/companies");
+    await expect.element(page.getByRole("alert")).toHaveTextContent(refused.problem?.detail ?? "");
+    await expect.element(page.getByRole("alert")).toHaveAttribute("data-look", look);
+    await expect.element(search()).toHaveAttribute("aria-invalid", "false");
+    expect(page.getByText(t("companies.list-failed")).elements()).toEqual([]);
   });
 });

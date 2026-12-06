@@ -7,11 +7,12 @@
 // "Öppna menyn" under 768 px, where it opens the sheet, and "Meny" from
 // 768 px, where it collapses the sidebar to its icons (D54). Until slice
 // 2d's part 4b brings the user menu, "Logga ut från NortFox" stands here,
-// so a person can log out from every page of the frame.
+// so a person can log out from every page of the frame. Its failure shows
+// under the top bar, which has no room for it (frame.tsx).
 
 import { SidebarTrigger, useSidebar } from "@nortfox/ui";
 import type { ReactNode } from "react";
-import { LogoutButton } from "../app/logout.tsx";
+import { LogoutAction, type Logout } from "../app/logout.tsx";
 import { texts } from "../texts.ts";
 
 export interface TopBarProps {
@@ -19,9 +20,11 @@ export interface TopBarProps {
   readonly title: string;
   /** What the place at the right end holds: nothing in 2d; a test puts buttons there. */
   readonly place?: ReactNode;
+  /** The logout of the button that stands where the user menu will go. */
+  readonly logout: Logout;
 }
 
-export function TopBar({ title, place }: TopBarProps) {
+export function TopBar({ title, place, logout }: TopBarProps) {
   const { t } = texts;
   const { narrow } = useSidebar();
   return (
@@ -30,7 +33,7 @@ export function TopBar({ title, place }: TopBarProps) {
       <span aria-hidden className="h-5 w-px shrink-0 bg-border" />
       <h1 className="min-w-0 flex-1 truncate text-base font-semibold">{title}</h1>
       <div className="shrink-0">
-        <LogoutButton />
+        <LogoutAction logout={logout} />
       </div>
       <div data-slot="place" className="flex shrink-0 items-center gap-1">
         {place}

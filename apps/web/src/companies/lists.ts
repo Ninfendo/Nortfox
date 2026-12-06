@@ -18,6 +18,9 @@ import { useClient } from "../api/client.ts";
 /** How long the search waits after the last key before it asks the server. */
 export const SEARCH_PAUSE_MS = 200;
 
+/** The longest search that listCompanies takes: its query is at most 200 characters (the contract's companies.ts). */
+export const SEARCH_MAX_LENGTH = 200;
+
 /** The rows of one page of "Alla företag" on the picker's page, as login.md's count line shows them. */
 export const PAGE_ROWS = 40;
 

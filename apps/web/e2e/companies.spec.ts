@@ -28,7 +28,14 @@ test("fourteen companies, searched by name and by organisation number with and w
   }
   const search = page.getByRole("searchbox", { name: t("companies.search") });
   for (const query of ["Testbolaget Beta", beta.organizationNumber, beta.organizationNumber.replace("-", "")]) {
+    // The page asks once the person has paused, and shows the last answer until then: the checks wait for this
+    // query's own answer, so they never pass on the last query's list.
+    const answered = page.waitForResponse((answer) => {
+      const url = new URL(answer.url());
+      return url.pathname === "/v1/companies" && url.searchParams.get("query") === query;
+    });
     await search.fill(query);
+    expect((await answered).status()).toBe(200);
     await expect(all.getByRole("listitem")).toHaveCount(1);
     await expect(all.getByRole("button", rowOf(beta.name))).toBeVisible();
   }

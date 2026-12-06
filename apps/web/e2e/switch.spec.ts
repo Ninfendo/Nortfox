@@ -2,9 +2,9 @@
 
 // A switch of company through Caddy (issue #13, I20; plan 2.5 and 2.17):
 // from Testbolaget Alfa AB to Testbolaget Beta AB in the switcher. No page
-// loads, the route stays, and nothing of Alfa is left in the page, in its
-// storage or in the Cache API, which the suite reads through Chromium's
-// DevTools protocol. The fixture fails the test on a request that the app
+// loads, the route stays, and nothing of Alfa is left in the page or in its
+// storage. The page has no IndexedDB database and no cache of the Cache
+// API, which the suite reads through Chromium's DevTools protocol. The fixture fails the test on a request that the app
 // must not make and on a violation of the CSP.
 
 import { sv, translator } from "@nortfox/i18n";
@@ -38,6 +38,9 @@ test("switches from A to B with no page load, keeps the route, and leaves nothin
   const text = await page.locator("body").innerText();
   expect(text).not.toContain(alfa.name);
   const kept = await keptBy(page);
-  expect(kept).not.toContain(alfa.id);
-  expect(kept).not.toContain(alfa.name);
+  expect(kept.text).not.toContain(alfa.id);
+  expect(kept.text).not.toContain(alfa.name);
+  // The browser names a database or a cache, and tells nothing of what it holds: nothing of the app goes there.
+  expect(kept.databases).toEqual([]);
+  expect(kept.caches).toEqual([]);
 });

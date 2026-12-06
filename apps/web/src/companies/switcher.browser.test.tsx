@@ -8,8 +8,10 @@
 // företag", with the count line when there are more; with one, the matches,
 // up to 12. The current company has a check. Up and Down move, Enter
 // switches, Esc closes and gives focus back to the switcher, and "Alla
-// företag" at its foot opens the picker's page. The switch itself, its
-// cache and its route, is switch.browser.test.tsx's.
+// företag" at its foot opens the picker's page. The search takes at most
+// the 200 characters that listCompanies takes, and a refusal whose pointer
+// is the query shows on it. The switch itself, its cache and its route, is
+// switch.browser.test.tsx's.
 
 import type { Company, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
@@ -20,6 +22,7 @@ import { MemoryRouter, useLocation } from "react-router";
 import { COMPANY, COMPANY_B, SESSION, SESSION_IN_COMPANY, choiceOf, companiesPage, fakeClient, madeUpCompanies, refusal } from "../../test/fake-client.ts";
 import { renderSession } from "../../test/session-probe.tsx";
 import { useSession } from "../app/session.tsx";
+import { SEARCH_MAX_LENGTH } from "./lists.ts";
 import { CompanySwitcher } from "./switcher.tsx";
 
 const { t } = translator("sv", sv);
@@ -200,6 +203,33 @@ describe("the company switcher", () => {
     fail = false;
     await page.getByRole("dialog").getByRole("button", { name: t("outside.retry") }).click();
     await expect.element(option(COMPANY_B.name)).toBeVisible();
+  });
+
+  it("takes at most 200 characters in its search, and shows a refusal of the query on the search field", async () => {
+    const detail = "Made-up detail of the query's limit.";
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION_IN_COMPANY),
+      listCompanies: (input) =>
+        input?.query === undefined
+          ? Promise.resolve(companiesPage([COMPANY, COMPANY_B]))
+          : Promise.reject(refusal(400, "invalid-request", "Made-up detail of invalid-request.", { errors: [{ code: "too-long", detail, pointer: "/query" }] })),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+    });
+    await renderSession(
+      client,
+      <MemoryRouter initialEntries={["/"]}>
+        <Shown onChosen={() => undefined} />
+      </MemoryRouter>,
+    );
+    await open();
+    expect((search().element() as HTMLInputElement).maxLength).toBe(SEARCH_MAX_LENGTH);
+    await expect.element(search()).toHaveAttribute("aria-invalid", "false");
+    await search().fill("Lambda");
+    await expect.element(search()).toHaveAttribute("aria-invalid", "true");
+    const described = document.getElementById(search().element().getAttribute("aria-describedby") ?? "");
+    expect(described?.textContent).toBe(detail);
+    expect(page.getByRole("dialog").getByText(t("companies.list-failed")).elements()).toEqual([]);
+    expect(page.getByRole("dialog").getByRole("button", { name: t("outside.retry") }).elements()).toEqual([]);
   });
 
   it("shows a refused switch in the popover, and Försök igen sends the same key", async () => {

@@ -8,16 +8,19 @@
 // row. The rows are one Tab stop: Up and Down move between them, Enter
 // chooses, and each row's menu follows its row in the Tab order. "Senaste"
 // hides while a search runs. "Alla företag" loads more as the page scrolls,
-// and the count line shows while the total is more than the rows shown
-// (D30). Choosing a row lands on Startsida. A person with no company sees
-// the empty state.
+// and its heading row carries the count line while the total is more than
+// the rows shown (D30). Choosing a row lands on Startsida, in one move with
+// the new session, so the picker does not render again in the new company.
+// What went wrong with a row's action shows under the row the person used
+// alone, though the company may stand in both lists. A failure of the lists
+// stands in their place, and the search stays. A person with no company
+// sees the empty state.
 
 import type { CompanyChoice, CompanySummary, Session } from "@nortfox/client";
-import { Input } from "@nortfox/ui";
+import { FieldError, Input } from "@nortfox/ui";
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { errorIdOf, failureOf } from "../api/call.ts";
-import { ServerFailed } from "../app/failure.tsx";
+import { startTransition, useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { failureOf } from "../api/call.ts";
 import { useGo } from "../app/go.tsx";
 import { LogoutButton } from "../app/logout.tsx";
 import { OutsidePage } from "../app/outside.tsx";
@@ -26,7 +29,8 @@ import { texts } from "../texts.ts";
 import { refusalTextOf, useChoose } from "./choose.ts";
 import { CompanyName } from "./company-name.tsx";
 import { RowMenu, useLeave } from "./leave.tsx";
-import { PAGE_ROWS, useCompanyPages, useRecentCompanies, useSearch } from "./lists.ts";
+import { ListFailure, queryProblemOf } from "./list-failure.tsx";
+import { PAGE_ROWS, SEARCH_MAX_LENGTH, useCompanyPages, useRecentCompanies, useSearch } from "./lists.ts";
 import { RowFailure } from "./row-failure.tsx";
 
 /** A row of one of the two lists. */
@@ -60,10 +64,15 @@ function Picker({ session }: { readonly session: Session }) {
   const pages = useCompanyPages(query, PAGE_ROWS);
   const [left, setLeft] = useState<readonly string[]>([]);
   const [leftName, setLeftName] = useState<string | undefined>(undefined);
+  // The move to Startsida and the new session are one update: the router
+  // moves in a transition, so the session alone would first render this
+  // page again in the new company.
   const onChosen = useCallback(
     (chosen: Session) => {
-      go("/");
-      chose(chosen);
+      startTransition(() => {
+        go("/");
+        chose(chosen);
+      });
     },
     [go, chose],
   );
@@ -81,6 +90,9 @@ function Picker({ session }: { readonly session: Session }) {
     [session.company?.id, loggedOut, cache],
   );
   const { departure, leave } = useLeave(onLeft);
+  // The row the person used last: a company can stand in both lists, and its failure shows under that row alone.
+  const [acted, setActed] = useState<string | undefined>(undefined);
+  const searchId = useId();
 
   const kept = (choices: readonly CompanyChoice[]) => choices.filter(({ company }) => !left.includes(company.id));
   const recentRows: readonly Row[] = searching ? [] : kept(recent.data ?? []).map((one) => ({ key: `recent:${one.company.id}`, choice: one }));
@@ -126,20 +138,9 @@ function Picker({ session }: { readonly session: Session }) {
       {leftName !== undefined && t("companies.left", { company: leftName })}
     </p>
   );
-  if (recent.isError || pages.isError) {
-    const failure = failureOf(recent.error ?? pages.error);
-    return (
-      <ServerFailed
-        text={t("companies.list-failed")}
-        errorId={errorIdOf(failure)}
-        onRetry={() => {
-          void recent.refetch();
-          void pages.refetch();
-        }}
-      />
-    );
-  }
-  if (!searching && total === 0) {
+  const listFailure = recent.isError || pages.isError ? failureOf(recent.error ?? pages.error) : undefined;
+  const queryProblem = queryProblemOf(listFailure);
+  if (listFailure === undefined && !searching && total === 0) {
     return (
       <>
         {confirmation}
@@ -172,7 +173,8 @@ function Picker({ session }: { readonly session: Session }) {
       {shown.map((row, place) => {
         const index = offset + place;
         const { company } = row.choice;
-        const failure = choice?.companyId === company.id ? choice.failure : departure?.companyId === company.id ? departure.failure : undefined;
+        const used = row.key === acted;
+        const failure = !used ? undefined : choice?.companyId === company.id ? choice.failure : departure?.companyId === company.id ? departure.failure : undefined;
         const retry = () => {
           if (choice?.companyId === company.id) {
             choose(company.id);
@@ -194,9 +196,10 @@ function Picker({ session }: { readonly session: Session }) {
                 }}
                 onKeyDown={onRowKey(index)}
                 onClick={() => {
+                  setActed(row.key);
                   choose(company.id);
                 }}
-                aria-busy={choice?.companyId === company.id && choice.failure === undefined ? true : undefined}
+                aria-busy={used && choice?.companyId === company.id && choice.failure === undefined ? true : undefined}
                 className="flex min-w-0 flex-1 items-center gap-3 rounded-md p-2 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <CompanyName choice={row.choice} />
@@ -205,6 +208,7 @@ function Picker({ session }: { readonly session: Session }) {
                 company={company}
                 tabIndex={index === current ? 0 : -1}
                 onLeave={() => {
+                  setActed(row.key);
                   leave(company);
                 }}
               />
@@ -224,45 +228,72 @@ function Picker({ session }: { readonly session: Session }) {
   );
 
   const shownCount = allRows.length;
+  const lists =
+    listFailure === undefined ? (
+      <>
+        {recentRows.length > 0 && <Section title={t("companies.recent")}>{list(recentRows, 0)}</Section>}
+        {pages.data !== undefined && (
+          <Section
+            title={t("companies.all")}
+            heading={
+              <p role="status" className="text-sm text-muted-foreground">
+                {total !== undefined && total > shownCount && <span>{t("companies.count", { shown: shownCount, total })}</span>}
+                {isFetchingNextPage && <span> {t("companies.loading-more")}</span>}
+              </p>
+            }
+          >
+            {searching && total === 0 ? <p>{t("companies.no-match", { text: query })}</p> : list(allRows, recentRows.length)}
+            <div ref={more} />
+          </Section>
+        )}
+      </>
+    ) : (
+      <ListFailure
+        failure={listFailure}
+        onRetry={() => {
+          void recent.refetch();
+          void pages.refetch();
+        }}
+      />
+    );
   return (
     <div className="flex flex-col gap-4">
-      <Input
-        ref={searchRef}
-        type="search"
-        autoFocus
-        value={typed}
-        onChange={(event) => {
-          setTyped(event.target.value);
-        }}
-        onKeyDown={onSearchKey}
-        aria-label={t("companies.search")}
-        placeholder={t("companies.search")}
-        className="h-10"
-      />
+      <div className="flex flex-col gap-1">
+        <Input
+          ref={searchRef}
+          type="search"
+          autoFocus
+          value={typed}
+          maxLength={SEARCH_MAX_LENGTH}
+          onChange={(event) => {
+            setTyped(event.target.value);
+          }}
+          onKeyDown={onSearchKey}
+          aria-label={t("companies.search")}
+          aria-invalid={queryProblem !== undefined}
+          aria-describedby={queryProblem === undefined ? undefined : `${searchId}-error`}
+          placeholder={t("companies.search")}
+          className="h-10"
+        />
+        <FieldError id={`${searchId}-error`}>{queryProblem}</FieldError>
+      </div>
       {confirmation}
-      {recentRows.length > 0 && <Section title={t("companies.recent")}>{list(recentRows, 0)}</Section>}
-      {pages.data !== undefined && (
-        <Section title={t("companies.all")}>
-          {searching && total === 0 ? <p>{t("companies.no-match", { text: query })}</p> : list(allRows, recentRows.length)}
-          <p role="status" className="text-sm text-muted-foreground">
-            {total !== undefined && total > shownCount && <span>{t("companies.count", { shown: shownCount, total })}</span>}
-            {isFetchingNextPage && <span> {t("companies.loading-more")}</span>}
-          </p>
-          <div ref={more} />
-        </Section>
-      )}
+      {lists}
     </div>
   );
 }
 
-/** A list with its heading, a region named by it. */
-function Section({ title, children }: { readonly title: string; readonly children: ReactNode }) {
+/** A list with its heading, a region named by it. The heading row may carry more, such as the count line. */
+function Section({ title, heading, children }: { readonly title: string; readonly heading?: ReactNode; readonly children: ReactNode }) {
   const id = useId();
   return (
     <section aria-labelledby={id} className="flex flex-col gap-2">
-      <h2 id={id} className="text-sm font-medium text-muted-foreground">
-        {title}
-      </h2>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h2 id={id} className="text-sm font-medium text-muted-foreground">
+          {title}
+        </h2>
+        {heading}
+      </div>
       {children}
     </section>
   );

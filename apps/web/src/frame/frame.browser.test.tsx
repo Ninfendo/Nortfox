@@ -7,7 +7,11 @@
 // on its own. Under 768 px the sidebar is a sheet over the page, whose
 // toggle is "Öppna menyn": focus goes to the company switcher, Esc gives it
 // back to the toggle, and choosing an item closes the sheet. From 768 px
-// the toggle "Meny" collapses the sidebar to its icons. At 360 px the sheet
+// the toggle "Meny" collapses the sidebar to its icons: each entry's label
+// shows as a tooltip, and the company switcher stays inside the sidebar.
+// The current entry is found as the routes match an address, with a
+// trailing slash or in another letter case too. A failed logout shows its
+// look in full, under the top bar. At 360 px the sheet
 // is min(288px, 85%) wide. An entry whose operation's permission the
 // session lacks is hidden, and its address shows the you-may-not look with
 // the permission's label and that a system administrator of the company can
@@ -76,8 +80,31 @@ describe("the frame", () => {
     const current = menu().getByRole("link", { name: t("companies.title") });
     await expect.element(current).toHaveAttribute("aria-current", "page");
     await expect.element(current).toHaveAttribute("data-active");
-    expect(menu().getByRole("link", { name: t("start.title") }).element().getAttribute("aria-current")).toBeNull();
+    const other = menu().getByRole("link", { name: t("start.title") });
+    expect(other.element().getAttribute("aria-current")).toBeNull();
     await expect.element(page.getByRole("heading", { level: 1, name: t("companies.title") })).toBeVisible();
+    // The look has put its tokens on the page. Colours that no other token has show which entry takes the menu
+    // accent's active pair.
+    const root = document.documentElement.style;
+    const kept = ["--nav-active-bg", "--nav-active-fg"].map((name) => [name, root.getPropertyValue(name)] as const);
+    root.setProperty("--nav-active-bg", "rgb(1, 2, 3)");
+    root.setProperty("--nav-active-fg", "rgb(4, 5, 6)");
+    try {
+      await expect.poll(() => getComputedStyle(current.element()).backgroundColor).toBe("rgb(1, 2, 3)");
+      await expect.poll(() => getComputedStyle(current.element()).color).toBe("rgb(4, 5, 6)");
+      expect(getComputedStyle(other.element()).backgroundColor).not.toBe("rgb(1, 2, 3)");
+      expect(getComputedStyle(other.element()).color).not.toBe("rgb(4, 5, 6)");
+    } finally {
+      for (const [name, value] of kept) {
+        root.setProperty(name, value);
+      }
+    }
+  });
+
+  it.each(["/test/own/", "/TEST/OWN"])("marks the current entry and shows its title at %s, as the routes match it", async (path) => {
+    await renderFrame(path, []);
+    await expect.element(page.getByRole("heading", { level: 1, name: t("companies.title") })).toBeVisible();
+    await expect.element(menu().getByRole("link", { name: t("companies.title") })).toHaveAttribute("aria-current", "page");
   });
 
   it("collapses the sidebar to its icons with Meny from 768 px (D54)", async () => {
@@ -90,6 +117,66 @@ describe("the frame", () => {
     await expect.poll(() => document.querySelector("[data-slot=sidebar]")?.getAttribute("data-collapsible")).toBe("icon");
     await expect.poll(() => document.querySelector("[data-slot=sidebar-container]")?.getBoundingClientRect().width).toBe(56);
     expect(page.getByRole("dialog").elements()).toEqual([]);
+  });
+
+  it.each([768, 1280])("keeps the company switcher inside the collapsed sidebar at %i px, so Meny takes its whole box", async (width) => {
+    await page.viewport(width, 800);
+    await renderFrame("/", []);
+    const menuToggle = toggle(t("frame.menu"));
+    await menuToggle.click();
+    await expect.poll(() => document.querySelector("[data-slot=sidebar-container]")?.getBoundingClientRect().width).toBe(56);
+    const sidebar = document.querySelector("[data-slot=sidebar-container]")?.getBoundingClientRect();
+    // The switcher keeps its name for a screen reader, and paints nothing outside the sidebar.
+    const button = switcher().element();
+    expect(button.getBoundingClientRect().right).toBeLessThanOrEqual(sidebar?.right ?? 0);
+    expect(button.scrollWidth).toBeLessThanOrEqual(button.clientWidth);
+    const box = menuToggle.element().getBoundingClientRect();
+    for (const x of [box.left + 1, box.left + box.width / 2, box.right - 1]) {
+      expect(menuToggle.element().contains(document.elementFromPoint(x, box.top + box.height / 2))).toBe(true);
+    }
+  });
+
+  it("shows each entry's label as a tooltip when the sidebar is collapsed to its icons, and none beside the labels", async () => {
+    await renderFrame("/", []);
+    const start = menu().getByRole("link", { name: t("start.title") });
+    await start.hover();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(document.querySelector("[data-slot=tooltip-content]")).toBeNull();
+    await toggle(t("frame.menu")).click();
+    await expect.poll(() => document.querySelector("[data-slot=sidebar-container]")?.getBoundingClientRect().width).toBe(56);
+    await start.hover();
+    await expect.poll(() => document.querySelector("[data-slot=tooltip-content]")?.textContent).toBe(t("start.title"));
+  });
+
+  it.each([360, 1280])("shows a failed logout in full under the top bar at %i px, and Försök igen sends it again", async (width) => {
+    await page.viewport(width, 740);
+    let fail = true;
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION_IN_COMPANY),
+      getMe: () => Promise.resolve(meIn(SESSION_IN_COMPANY, [])),
+      getLoginMethods: () => Promise.resolve({ bankId: false, oidcProviders: [], logos: [] }),
+      logout: () => (fail ? Promise.reject(refusal(500, "internal-error", t("problem.internal-error"), { errorId: "0c0ffee0-0000-4000-8000-0000000000e1" })) : Promise.resolve()),
+    });
+    await renderApp(client, "/", { menu: TEST_MENU });
+    const bar = page.getByRole("banner");
+    await bar.getByRole("button", { name: t("session.logout") }).click();
+    const text = page.getByText(t("session.logout-failed"));
+    await expect.element(text).toBeVisible();
+    const header = bar.element();
+    const look = page.getByRole("alert").filter({ hasText: t("session.logout-failed") }).element();
+    expect(header.contains(look)).toBe(false);
+    for (const box of [text.element().getBoundingClientRect(), look.getBoundingClientRect()]) {
+      expect(box.top).toBeGreaterThanOrEqual(header.getBoundingClientRect().bottom);
+      expect(box.bottom).toBeLessThanOrEqual(740);
+      expect(box.left).toBeGreaterThanOrEqual(0);
+      expect(box.right).toBeLessThanOrEqual(width);
+    }
+    expect(header.getBoundingClientRect().height).toBe(52);
+    expect(header.scrollWidth).toBeLessThanOrEqual(header.clientWidth);
+    await expect.element(page.getByRole("heading", { level: 1, name: t("start.title") })).toBeVisible();
+    fail = false;
+    await page.getByRole("button", { name: t("outside.retry") }).click();
+    await expect.element(page.getByRole("button", { name: t("login.submit") })).toBeVisible();
   });
 
   it("is a sheet under 768 px: Öppna menyn, focus on the company switcher, Esc back to the toggle (I36, D54)", async () => {

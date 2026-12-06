@@ -241,13 +241,18 @@ export function SidebarGroup({ className, ...props }: ComponentProps<"div">) {
   return <div data-slot="sidebar-group" data-sidebar="group" {...props} className={cn("cn-sidebar-group relative flex w-full min-w-0 flex-col", className)} />;
 }
 
+/**
+ * A group's label. When the sidebar is collapsed to its icons, the style
+ * hides it and moves it up over the entry above it, so it then takes no
+ * pointer: that entry keeps its hover and its clicks.
+ */
 export function SidebarGroupLabel({ className, ...props }: ComponentProps<"div">) {
   return (
     <div
       data-slot="sidebar-group-label"
       data-sidebar="group-label"
       {...props}
-      className={cn("cn-sidebar-group-label flex shrink-0 items-center outline-hidden [&>svg]:shrink-0", className)}
+      className={cn("cn-sidebar-group-label flex shrink-0 items-center outline-hidden group-data-[collapsible=icon]:pointer-events-none [&>svg]:shrink-0", className)}
     />
   );
 }

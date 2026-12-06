@@ -9,20 +9,23 @@
 // "Alla företag", with the count line when there are more; with one, the
 // matches, up to 12. The current company has a check. Up and Down move,
 // Enter switches, Esc closes and gives focus back to the button, and "Alla
-// företag" at its foot opens the picker's page. A switch calls
-// selectCompany with a key; the frame takes the session it answers.
+// företag" at its foot opens the picker's page. A failure of the lists
+// stands in their place, and the search stays. A switch calls
+// selectCompany with a key; the frame takes the session it answers. When
+// the sidebar is collapsed to its icons, the button shows the initials
+// alone, and keeps the name and the number for a screen reader.
 
 import type { Company, CompanyChoice, Session } from "@nortfox/client";
-import { initialsOf, Popover, PopoverContent, PopoverTrigger } from "@nortfox/ui";
+import { FieldError, initialsOf, Popover, PopoverContent, PopoverTrigger } from "@nortfox/ui";
 import { CheckIcon, ChevronsUpDown } from "lucide-react";
 import { useCallback, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { Link } from "react-router";
-import { errorIdOf, failureOf } from "../api/call.ts";
-import { ServerFailed } from "../app/failure.tsx";
+import { failureOf } from "../api/call.ts";
 import { texts } from "../texts.ts";
 import { refusalTextOf, useChoose } from "./choose.ts";
 import { CompanyName } from "./company-name.tsx";
-import { POPOVER_ROWS, useCompanyPages, useRecentCompanies, useSearch } from "./lists.ts";
+import { ListFailure, queryProblemOf } from "./list-failure.tsx";
+import { POPOVER_ROWS, SEARCH_MAX_LENGTH, useCompanyPages, useRecentCompanies, useSearch } from "./lists.ts";
 import { RowFailure } from "./row-failure.tsx";
 
 export interface CompanySwitcherProps {
@@ -48,18 +51,18 @@ export function CompanySwitcher({ company, onChosen }: CompanySwitcherProps) {
         render={
           <button
             type="button"
-            className="flex w-full min-w-0 items-center gap-2 rounded-md p-2 text-left outline-none hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+            className="flex w-full min-w-0 items-center gap-2 overflow-hidden rounded-md p-2 text-left outline-none group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0.5 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
           />
         }
       >
         <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-md bg-sidebar-primary text-xs font-medium text-sidebar-primary-foreground">
           {initialsOf(company.name)}
         </span>
-        <span className="flex min-w-0 flex-1 flex-col">
+        <span className="flex min-w-0 flex-1 flex-col group-data-[collapsible=icon]:sr-only">
           <span className="truncate text-sm font-medium">{company.name}</span>
           <span className="truncate text-xs text-sidebar-secondary">{company.organizationNumber}</span>
         </span>
-        <ChevronsUpDown aria-hidden className="size-4 shrink-0" />
+        <ChevronsUpDown aria-hidden className="size-4 shrink-0 group-data-[collapsible=icon]:hidden" />
       </PopoverTrigger>
       <PopoverContent
         align="start"
@@ -135,7 +138,8 @@ function Lists({ company, onChosen, search }: { readonly company: Company; reado
     </div>
   );
   const total = first?.total;
-  const listFailed = recent.isError || pages.isError;
+  const listFailure = recent.isError || pages.isError ? failureOf(recent.error ?? pages.error) : undefined;
+  const queryProblem = queryProblemOf(listFailure);
   return (
     <>
       <input
@@ -147,19 +151,24 @@ function Lists({ company, onChosen, search }: { readonly company: Company; reado
         aria-autocomplete="list"
         aria-activedescendant={active >= 0 && active < options.length ? optionId(active) : undefined}
         aria-label={t("companies.search")}
+        aria-invalid={queryProblem !== undefined}
+        aria-describedby={queryProblem === undefined ? undefined : `${id}-error`}
         placeholder={t("companies.search")}
         value={typed}
+        maxLength={SEARCH_MAX_LENGTH}
         onChange={(event) => {
           setTyped(event.target.value);
           setActive(-1);
         }}
         onKeyDown={onKey}
-        className="h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring aria-invalid:border-destructive"
       />
-      {listFailed ? (
-        <ServerFailed
-          text={t("companies.list-failed")}
-          errorId={errorIdOf(failureOf(recent.error ?? pages.error))}
+      <FieldError id={`${id}-error`} className="px-2">
+        {queryProblem}
+      </FieldError>
+      {listFailure !== undefined ? (
+        <ListFailure
+          failure={listFailure}
           onRetry={() => {
             void recent.refetch();
             void pages.refetch();
