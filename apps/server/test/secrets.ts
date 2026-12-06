@@ -16,7 +16,9 @@
 //   sign-in sends the browser back to, each in that answer only, where the
 //   address's nonce and PKCE challenge are read by their form, since a value
 //   made at random may hold a token's pattern by chance (ANY_TOKEN); a
-//   session's token never is, since it comes only in a cookie. It also fails
+//   session's token never is, since it comes only in a cookie. A list's
+//   cursor is read by its form anywhere: the sort key it holds, and not its
+//   signature, which is such a value (withCursorsRead). It also fails
 //   on any PKCE verifier that the test file kept (below), in any answer.
 //   Beside it, expectNoSecretsInAnswers fails on any password, recovery code
 //   or code of six digits that the test sent, was shown or was mailed, in an
@@ -89,9 +91,57 @@ import type { TestDatabase } from "./database.ts";
  * an underscore and 28 characters more about once in 50,000 (#172). The
  * scans read such a value by its form (RANDOM_VALUE) where they know it is
  * one: the nonce and the PKCE challenge of an OIDC start's address
- * (isOidcLocationAnswer), and the columns that hold them (tokensAtRest).
+ * (isOidcLocationAnswer), and the columns that hold them (tokensAtRest); and
+ * a list's cursor, whose signature is such a value, anywhere (tokensIn).
  */
 export const ANY_TOKEN = /nf[a-z]_[A-Za-z0-9_-]{28,43}/g;
+
+/**
+ * A list's cursor in a text, as signCursor writes it (src/api/cursor.ts):
+ * base64url of its payload, a point, and its signature, 43 characters of
+ * base64url, with no character of base64url before or after it. So a
+ * character glued before the cursor is in its payload. The pattern starts
+ * only where a run of base64url starts, so a long run takes time in step
+ * with its length, not with its square.
+ */
+const CURSOR = /(?<![A-Za-z0-9_-])([A-Za-z0-9_-]+)\.[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g;
+
+/**
+ * The sort key in a cursor's payload, when the payload is exactly what
+ * signCursor makes of one: base64url of {"v":1,"after":[...]}, with strings
+ * only. Any other text, also one that decodes to the same JSON, gives
+ * undefined.
+ */
+function cursorSortKey(payload: string): readonly string[] | undefined {
+  const parsed = parsedBody(Buffer.from(payload, "base64url").toString("utf8"));
+  if (!isObject(parsed) || Object.keys(parsed).join() !== "v,after") {
+    return undefined;
+  }
+  const { v, after } = parsed;
+  if (v !== 1 || !Array.isArray(after) || !after.every((part) => typeof part === "string")) {
+    return undefined;
+  }
+  return Buffer.from(JSON.stringify({ v, after }), "utf8").toString("base64url") === payload ? after : undefined;
+}
+
+/**
+ * A text with each list's cursor in it read by its form: the sort key that
+ * its payload holds, each part on a line of its own, in the cursor's place.
+ * The payload is exactly the base64url of the sort key (cursorSortKey), so
+ * it holds nothing more. The signature is not read: it is an HMAC over ids
+ * that each run makes at random, so it may hold a token's pattern by chance
+ * (#172), and it is shorter than a token of NortFox's, 47 characters, so it
+ * holds none whole. A compatible client's secret, 32 characters, would fit,
+ * but no list gives one. A token glued to a cursor, before or after it, or
+ * in its sort key, is still found: glued, the text is no cursor, and is read
+ * whole.
+ */
+function withCursorsRead(text: string): string {
+  return text.replace(CURSOR, (cursor, payload: string) => {
+    const after = cursorSortKey(payload);
+    return after === undefined ? cursor : ["", ...after, ""].join("\n");
+  });
+}
 
 /**
  * A value made at random, as an OIDC request's nonce (32 random bytes) and a
@@ -200,9 +250,9 @@ function jsonOf(value: unknown): string | undefined {
   return JSON.stringify(value);
 }
 
-/** The tokens in a value, in the order they come. */
+/** The tokens in a value, in the order they come, where a list's cursor is read by its form (withCursorsRead). */
 export function tokensIn(value: unknown): string[] {
-  return [...textOf(value).matchAll(ANY_TOKEN)].map((match) => match[0]);
+  return [...withCursorsRead(textOf(value)).matchAll(ANY_TOKEN)].map((match) => match[0]);
 }
 
 /**

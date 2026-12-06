@@ -14,9 +14,11 @@
 
 import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import { CURSOR_KEY } from "../../test/api.ts";
 import { challengeOf, expectNoTokensButIssued, someVerifier } from "../../test/oauth.ts";
 import { MAIL_ORIGIN } from "../../test/mail.ts";
 import {
+  ANY_TOKEN,
   expectNoBankIdTokensInAnswers,
   expectNoSecretsInAnswers,
   expectNoSecretsInMails,
@@ -30,6 +32,7 @@ import {
   tokensAtRest,
   tokensIn,
 } from "../../test/secrets.ts";
+import { signCursor } from "../api/cursor.ts";
 import type { MailMessage } from "../mail/mailer.ts";
 import { emailCodeMail, invitationLink, invitationMail, resetLink, resetMail } from "../mail/texts.ts";
 import { base32Encode, newTotpSecret, otpauthUri } from "./totp.ts";
@@ -309,6 +312,103 @@ describe("the scan of a database row for tokens", () => {
     expect(tokensAtRest("access.oidc_requests", row({ nonce: `${BY_CHANCE}x` }))).toEqual([`${BY_CHANCE.slice(11)}x`]);
     expect(tokensAtRest("access.oauth_codes", row({ code_challenge: `x${token}` }))).toEqual([token]);
     expect(tokensAtRest("ledger.companies", row({ name: `x${token}` }))).toEqual([token]);
+  });
+});
+
+// A list's cursor (src/api/cursor.ts) ends in its signature: 43 characters
+// of base64url, an HMAC over ids that each run makes at random. So it holds
+// nf, a letter, an underscore and 28 characters more by chance as often as
+// a nonce does (#172). The scans read a cursor by its form: the sort key in
+// its payload, but not its signature. The form is exactly what signCursor
+// makes, so a token glued to a cursor, or in its sort key, is still found.
+describe("the scan of a list's cursor", () => {
+  const scope = { operationId: "listCompanies", companyId: "", personId: "5e2b7c41-8d3a-4f6e-9a1b-2c4d6e8f0a13" };
+  const after = ["Testbolaget AB", "0d1a5c3e-1234-4567-8901-000000014852"];
+  /** The cursor that signCursor makes of `after` with the tests' key: its signature holds nfq_ and 31 characters more. */
+  const BY_CHANCE = "eyJ2IjoxLCJhZnRlciI6WyJUZXN0Ym9sYWdldCBBQiIsIjBkMWE1YzNlLTEyMzQtNDU2Ny04OTAxLTAwMDAwMDAxNDg1MiJdfQ.Gjz2nfq_wE5ep1OoDcMzUJIqdOYEo6P51JsJPUURvBM";
+  const [payload = "", signature = ""] = BY_CHANCE.split(".");
+  /** A cursor of the same list whose signature holds no token's pattern. */
+  const plain = signCursor(CURSOR_KEY, scope, ["Testbolaget AB", "0d1a5c3e-1234-4567-8901-000000000000"]);
+  const [plainPayload = "", plainSignature = ""] = plain.split(".");
+  const base64url = (text: string): string => Buffer.from(text, "utf8").toString("base64url");
+
+  it("holds a made-up cursor whose signature ANY_TOKEN matches inside, and another whose signature it does not", () => {
+    expect(signCursor(CURSOR_KEY, scope, after)).toBe(BY_CHANCE);
+    expect(signature).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(BY_CHANCE.match(ANY_TOKEN)).toEqual([signature.slice(4)]);
+    expect(plain.match(ANY_TOKEN)).toBeNull();
+  });
+
+  it("lets the cursor through in a page, in a problem that gives it back, in a tool result, in a report and in an address", () => {
+    const page = { items: [], total: 3, nextCursor: BY_CHANCE };
+    const problem = { status: 400, code: "invalid-request", errors: [{ code: "cursor-invalid", pointer: "/cursor", data: { value: BY_CHANCE } }] };
+    const result = { content: [{ type: "text", text: JSON.stringify(page) }], structuredContent: page };
+    const address = `https://nortfox.example/v1/companies?limit=1&cursor=${encodeURIComponent(BY_CHANCE)}`;
+    for (const value of [JSON.stringify(page), JSON.stringify(problem), result, address, BY_CHANCE]) {
+      expect(tokensIn(value), JSON.stringify(value)).toEqual([]);
+    }
+    expect(() => {
+      expectNoTokensButChallenges([JSON.stringify(page), JSON.stringify(problem)], [new Error(`No page at ${address}.`)]);
+    }).not.toThrow();
+    expect(() => {
+      expectNoTokens([result]);
+    }).not.toThrow();
+  });
+
+  it("still finds a token glued before or after a cursor, before its point, in the place of its signature, in its sort key, and beside it", () => {
+    const token = newToken("session");
+    const leaks = [
+      `${token}${plain}`,
+      `${plain}${token}`,
+      `${plainPayload}${token}.${plainSignature}`,
+      `${plainPayload}.${token}`,
+      signCursor(CURSOR_KEY, scope, [token, "0d1a5c3e-1234-4567-8901-000000000000"]),
+      signCursor(CURSOR_KEY, scope, [`Testbolaget AB${token}`]),
+      `${plain} ${token}`,
+    ];
+    for (const leak of leaks) {
+      const page = JSON.stringify({ items: [], total: 3, nextCursor: leak });
+      expect(tokensIn(page), leak).toEqual([token]);
+      expect(() => {
+        expectNoTokensButChallenges([page], []);
+      }, leak).toThrow("A token reached an answer, a tool result or a report.");
+      expect(() => {
+        expectNoTokens([{ content: [{ type: "text", text: page }], structuredContent: JSON.parse(page) as unknown }]);
+      }, leak).toThrow("A token reached an answer, a tool result or a report.");
+      expect(() => {
+        expectNoTokensButChallenges([], [new Error(`No page at /v1/companies?cursor=${leak}.`)]);
+      }, leak).toThrow("A token reached an answer, a tool result or a report.");
+    }
+  });
+
+  it("reads a long run of base64url at once, with no point in it or with one", () => {
+    for (const text of ["a".repeat(100_000), `${"a".repeat(50_000)}.${"b".repeat(50_000)}`]) {
+      const started = performance.now();
+      expect(tokensIn(text)).toEqual([]);
+      // About a millisecond; a pattern that starts inside the run takes seconds.
+      expect(performance.now() - started).toBeLessThan(1_000);
+    }
+  });
+
+  it("reads a cursor by its form only when it is exactly what signCursor makes, with a signature of 43 characters", () => {
+    const shapes = [
+      `${base64url('{"v":2,"after":["Testbolaget AB"]}')}.${signature}`,
+      `${base64url('{"v":1,"after":["Testbolaget AB"],"more":1}')}.${signature}`,
+      `${base64url('{"v":1,"after":[1]}')}.${signature}`,
+      `${base64url('{"v":1,"after":"Testbolaget AB"}')}.${signature}`,
+      `${base64url('{"after":["Testbolaget AB"],"v":1}')}.${signature}`,
+      `${base64url('{"v":1, "after":["Testbolaget AB"]}')}.${signature}`,
+      `${payload}A.${signature}`,
+      `x${BY_CHANCE}`,
+      `${BY_CHANCE}x`,
+      `${payload}.${signature.slice(1)}`,
+    ];
+    for (const shape of shapes) {
+      expect(tokensIn(shape), shape).not.toEqual([]);
+      expect(() => {
+        expectNoTokensButChallenges([JSON.stringify({ items: [], total: 3, nextCursor: shape })], []);
+      }, shape).toThrow("A token reached an answer, a tool result or a report.");
+    }
   });
 });
 

@@ -4,17 +4,19 @@
 // gone, and gets 404 (D24). The page then reloads once, to get the new
 // build, and marks that in sessionStorage with the time; a failure in the
 // page load that the reload started, one that started less than a minute
-// after the reload, shows the server-failed look, however long after its
-// start the failure comes (#171); a good load of a code-split file clears
-// the mark once the page has run a minute since the reload (plan 2.1, D46),
-// so a frame's file that loads well before a page's file that keeps failing
-// clears nothing, and the session, which comes before any such file, clears
-// nothing either. A mark from a minute or more before a page load started
-// does not count for it, so a later upgrade in the same tab reloads once
-// again. Where the browser blocks sessionStorage, the page cannot mark a
-// reload, so it shows the look at once. The page never reloads in the test:
-// `reloading.reload` is replaced, and each test stands for a page load of its
-// own, so `pageLoad` starts again (newPageLoad).
+// after the reload, shows the server-failed look, also more than a minute
+// after its start (#171), until ten minutes after the reload, when a failure
+// comes from a later upgrade and reloads once again; a good load of a
+// code-split file clears the mark once the page has run a minute since the
+// reload (plan 2.1, D46), so a frame's file that loads well before a page's
+// file that keeps failing clears nothing, and the session, which comes
+// before any such file, clears nothing either. A mark from a minute or more
+// before a page load started does not count for it, so a later upgrade in
+// the same tab reloads once again. Where the browser blocks sessionStorage,
+// the page cannot mark a reload, so it shows the look at once. The page
+// never reloads in the test: `reloading.reload` is replaced, and each test
+// stands for a page load of its own, so `pageLoad` starts again
+// (newPageLoad); the first test reads the start that the module gave.
 
 import { sv, translator } from "@nortfox/i18n";
 import { Suspense, type ComponentType, type ReactNode } from "react";
@@ -23,7 +25,12 @@ import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { SESSION_IN_COMPANY, deferred, fakeClient } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
-import { CHUNK_FLAG, ChunkGuard, MARK_HOLDS_FOR, chunkFailed, chunksLoaded, lazyPage, loadChunk, marking, pageLoad, reloading } from "./chunk-reload.tsx";
+import { CHUNK_FLAG, ChunkGuard, LATER_UPGRADE_AFTER, MARK_HOLDS_FOR, chunkFailed, chunksLoaded, lazyPage, loadChunk, marking, pageLoad, reloading } from "./chunk-reload.tsx";
+
+// The start of this page load as the module gave it, and as the page's
+// clocks give it now, before any test sets it (newPageLoad).
+const moduleStart = pageLoad.startedAt;
+const clocksStart = Date.now() - performance.now();
 
 const { t } = translator("sv", sv);
 
@@ -40,6 +47,9 @@ function markedAgo(ago: number): void {
 
 /** Three hours, longer than any mark holds. */
 const HOURS = 3 * 60 * 60 * 1000;
+
+/** Five minutes: longer than a mark holds at a page load's start, and shorter than a later upgrade comes after the reload. */
+const MINUTES = 5 * 60 * 1000;
 
 /** The error of a browser that blocks sessionStorage. */
 function blocked(): never {
@@ -81,6 +91,13 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   sessionStorage.clear();
+});
+
+describe("the page load", () => {
+  it("starts when the browser started it, by the page's own clock, and not when the module ran", () => {
+    // A few milliseconds for Date.now(), which counts whole milliseconds.
+    expect(Math.abs(moduleStart - clocksStart)).toBeLessThan(5);
+  });
 });
 
 describe("ChunkGuard", () => {
@@ -147,7 +164,7 @@ describe("ChunkGuard", () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
-  it("shows the look when a chunk fails hours into the page load that the reload started, and the page is shown again with no new page load (#171)", async () => {
+  it("shows the look when a chunk fails minutes into the page load that the reload started, and the page is shown again with no new page load (#171)", async () => {
     markedAgo(0);
     const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
     await render(
@@ -156,7 +173,7 @@ describe("ChunkGuard", () => {
       </ChunkGuard>,
     );
     const startedAt = pageLoad.startedAt;
-    const now = vi.spyOn(Date, "now").mockReturnValue(startedAt + HOURS);
+    const now = vi.spyOn(Date, "now").mockReturnValue(startedAt + MINUTES);
     // The browser shows the page, as at its first show: not from its back-forward cache.
     window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: false }));
     expect(pageLoad.startedAt).toBe(startedAt);
@@ -166,7 +183,31 @@ describe("ChunkGuard", () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
-  it("starts a new page load when the browser shows the page again from its back-forward cache, so a failure hours after the reload reloads once again", async () => {
+  it("reloads once again when a chunk fails hours into the page load that the reload started, at a later upgrade, and shows the look at the next failure", async () => {
+    markedAgo(0);
+    const now = vi.spyOn(Date, "now");
+    // The reload starts a new page load at once.
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(newPageLoad);
+    await render(
+      <ChunkGuard>
+        <p>{t("start.title")}</p>
+      </ChunkGuard>,
+    );
+    const upgradedAt = pageLoad.startedAt + HOURS;
+    now.mockReturnValue(upgradedAt);
+    failChunk();
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(sessionStorage.getItem(CHUNK_FLAG)).toBe(String(upgradedAt));
+    expect(page.getByRole("alert").elements()).toEqual([]);
+    // The page load that this reload started fails again, minutes into it.
+    now.mockReturnValue(upgradedAt + MINUTES);
+    failChunk();
+    now.mockRestore();
+    await expect.element(page.getByRole("alert").getByText(t("app.page-failed"))).toBeVisible();
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts a new page load when the browser shows the page again from its back-forward cache, so a failure minutes after the reload reloads once again", async () => {
     markedAgo(0);
     const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
     await render(
@@ -174,7 +215,7 @@ describe("ChunkGuard", () => {
         <p>{t("start.title")}</p>
       </ChunkGuard>,
     );
-    const restoredAt = pageLoad.startedAt + HOURS;
+    const restoredAt = pageLoad.startedAt + MINUTES;
     const now = vi.spyOn(Date, "now").mockReturnValue(restoredAt);
     pageLoad.failed = true;
     window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
@@ -459,12 +500,14 @@ describe("chunkFailed and chunksLoaded", () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
-  it("show the look at a failure in the page load that the reload started, however long after its start the failure comes (#171)", () => {
+  it("show the look at a failure in the page load that the reload started, less than ten minutes after the reload, though more than a minute after the page load's start (#171)", () => {
+    expect(MARK_HOLDS_FOR).toBeLessThan(MINUTES);
+    expect(MINUTES).toBeLessThan(LATER_UPGRADE_AFTER);
     const now = vi.spyOn(Date, "now");
     const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
     // How long after the reload the page load started, and how long after its start the file failed.
     for (const started of [0, 1, 5_000, MARK_HOLDS_FOR - 1]) {
-      for (const failed of [0, MARK_HOLDS_FOR - started, MARK_HOLDS_FOR, 61_000, HOURS]) {
+      for (const failed of [0, MARK_HOLDS_FOR - started, MARK_HOLDS_FOR, 61_000, MINUTES, LATER_UPGRADE_AFTER - started - 1]) {
         sessionStorage.setItem(CHUNK_FLAG, "10000000");
         now.mockReturnValue(10_000_000 + started);
         newPageLoad();
@@ -474,6 +517,28 @@ describe("chunkFailed and chunksLoaded", () => {
       }
     }
     expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("reload once again at a failure ten minutes or more after the reload, also in the page load that the reload started: a later upgrade; and show the look at the next failure, in the page load that this reload started", () => {
+    const now = vi.spyOn(Date, "now");
+    // The reload starts a new page load at once.
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(newPageLoad);
+    // How long after the reload the page load started, and how long after the reload the file failed.
+    for (const started of [0, 1, 5_000, MARK_HOLDS_FOR - 1]) {
+      for (const failed of [LATER_UPGRADE_AFTER, LATER_UPGRADE_AFTER + 1, HOURS]) {
+        const where = `${String(started)} ${String(failed)}`;
+        sessionStorage.setItem(CHUNK_FLAG, "10000000");
+        now.mockReturnValue(10_000_000 + started);
+        newPageLoad();
+        reload.mockClear();
+        now.mockReturnValue(10_000_000 + failed);
+        expect(chunkFailed(), where).toBe("reloaded");
+        expect(sessionStorage.getItem(CHUNK_FLAG), where).toBe(String(10_000_000 + failed));
+        now.mockReturnValue(10_000_000 + failed + LATER_UPGRADE_AFTER - 1);
+        expect(chunkFailed(), where).toBe("failed");
+        expect(reload, where).toHaveBeenCalledTimes(1);
+      }
+    }
   });
 
   it("reload once when the same file fails five times, each 61 s after the one before, the first in a page load with no mark, and then show the look (#171)", () => {
