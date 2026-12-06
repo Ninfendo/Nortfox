@@ -14,8 +14,12 @@ import { Dialog, SheetContent, SheetTitle } from "./dialog.tsx";
 const SIDEBAR_WIDTH = "16rem";
 const SIDEBAR_WIDTH_ICON = "3.5rem";
 
-/** Under this width the sidebar is a sheet over the content (plan 2.15). The frame may give another. */
-export const NARROW_SCREEN = "(max-width: 1023.98px)";
+/**
+ * Under 768 px the sidebar is a sheet over the page (docs/design/app-shell.md,
+ * The frame at phone width; plan 2.15, D54), as Tailwind's md starts the
+ * sidebar beside the content at 768 px. The frame may give another.
+ */
+export const NARROW_SCREEN = "(max-width: 767.98px)";
 
 interface SidebarState {
   readonly state: "expanded" | "collapsed";
@@ -126,6 +130,10 @@ export type SidebarProps = ComponentProps<"div"> & {
   readonly label: string;
 };
 
+/**
+ * The sidebar. On a narrow screen it is a sheet, min(288px, 85%) wide
+ * (app-shell.md), which a style's own width for a sheet does not change.
+ */
 export function Sidebar({ side = "left", collapsible = "icon", label, className, children, ...props }: SidebarProps) {
   const { narrow, state, openNarrow, setOpenNarrow } = useSidebar();
   if (collapsible === "none") {
@@ -145,7 +153,7 @@ export function Sidebar({ side = "left", collapsible = "icon", label, className,
           {...props}
           side={side}
           showCloseButton={false}
-          className={cn("w-(--sidebar-width) bg-sidebar p-0 text-sidebar-foreground", className)}
+          className={cn("w-[min(288px,85%)]! bg-sidebar p-0 text-sidebar-foreground", className)}
         >
           <SheetTitle className="sr-only">{label}</SheetTitle>
           <div className="flex h-full w-full flex-col">{children}</div>
@@ -183,7 +191,7 @@ export function Sidebar({ side = "left", collapsible = "icon", label, className,
   );
 }
 
-/** The button that opens and closes the sidebar. Its name, "Meny" on NortFox's screens, comes from the caller. */
+/** The button that opens and closes the sidebar. Its name, "Meny" on a wide screen and "Öppna menyn" on a narrow one on NortFox's screens, comes from the caller. */
 export function SidebarTrigger({ className, onClick, label, ...props }: Omit<ButtonProps, "aria-label" | "children"> & { readonly label: string }) {
   const { toggleSidebar, open, openNarrow, narrow } = useSidebar();
   return (

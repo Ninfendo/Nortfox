@@ -102,4 +102,6 @@ test("lets an invited auditor sign in, pick the company and see the frame (I25)"
   await page.getByRole("region", { name: t("companies.all") }).getByRole("button", rowOf(beta.name)).click();
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole("heading", { level: 1, name: t("start.title") })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: t("frame.menu") }).getByRole("link", { name: t("start.title") })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("button", { name: new RegExp(`^${beta.name}`) })).toBeVisible();
 });

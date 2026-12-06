@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The app's frame (issue #13, I23, I24 and the frame's half of I36; plan
+// 2.6 and 2.15; docs/design/app-shell.md; D54): the sidebar with the
+// company switcher on top and the menu, the top bar with the toggle, the
+// page's title and the place for slice 3r, and a content area that scrolls
+// on its own. Under 768 px the sidebar is a sheet over the page, whose
+// toggle is "Öppna menyn": focus goes to the company switcher, Esc gives it
+// back to the toggle, and choosing an item closes the sheet. From 768 px
+// the toggle "Meny" collapses the sidebar to its icons. At 360 px the sheet
+// is min(288px, 85%) wide. An entry whose operation's permission the
+// session lacks is hidden, and its address shows the you-may-not look with
+// the permission's label and that a system administrator of the company can
+// grant it, naming no person. A group shows when one of its entries does.
+
+import type { Me, Session } from "@nortfox/client";
+import { sv, translator } from "@nortfox/i18n";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { COMPANY, SESSION_IN_COMPANY, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
+import { renderApp } from "../../test/render-app.tsx";
+import type { MenuItem } from "./menu.ts";
+
+const { t } = translator("sv", sv);
+
+/** A test entry that needs listUsers's permission, users:read, and a group called Inställningar with an entry that needs only a sign-in. */
+const TEST_MENU: readonly MenuItem[] = [
+  { id: "start", path: "/", label: "start.title", operation: null },
+  { id: "users", path: "/test/users", label: "permission.users:read", operation: "listUsers" },
+  { id: "settings", label: "menu.settings", entries: [{ id: "own", path: "/test/own", label: "companies.title", operation: null }] },
+];
+
+/** Shows the app at `path`, in COMPANY, with the given permissions and the test menu. */
+async function renderFrame(path: string, permissions: readonly string[], session: Session = SESSION_IN_COMPANY) {
+  const client = fakeClient({ getSession: () => Promise.resolve(session), getMe: () => Promise.resolve(meIn(session, permissions)) });
+  return renderApp(client, path, { menu: TEST_MENU });
+}
+
+const toggle = (name: string) => page.getByRole("button", { name, exact: true });
+const switcher = () => page.getByRole("button", { name: new RegExp(`^${COMPANY.name}`) });
+const menu = () => page.getByRole("navigation", { name: t("frame.menu") });
+
+beforeEach(async () => {
+  await page.viewport(1280, 800);
+});
+
+afterEach(async () => {
+  await page.viewport(1280, 800);
+});
+
+describe("the frame", () => {
+  it("has its regions: the sidebar with the company switcher on top, the top bar, and the content that scrolls on its own", async () => {
+    await renderFrame("/", []);
+    await expect.element(page.getByRole("heading", { level: 1, name: t("start.title") })).toBeVisible();
+    await expect.element(switcher()).toBeVisible();
+    await expect.element(menu().getByRole("link", { name: t("start.title") })).toBeVisible();
+    const sidebar = document.querySelector("[data-slot=sidebar-container]");
+    const bar = document.querySelector("header");
+    const main = document.querySelector("main");
+    expect(sidebar?.contains(switcher().element())).toBe(true);
+    expect(bar?.getBoundingClientRect().height).toBe(52);
+    expect(bar?.contains(toggle(t("frame.menu")).element())).toBe(true);
+    expect(main?.id).toBe("content");
+    expect(main?.tabIndex).toBe(-1);
+    expect(getComputedStyle(main as Element).overflowY).toBe("auto");
+    expect(sidebar?.getBoundingClientRect().width).toBe(256);
+  });
+
+  it("keeps the logout in the top bar until the user menu comes", async () => {
+    await renderFrame("/", []);
+    await expect.element(page.getByRole("banner").getByRole("button", { name: t("session.logout") })).toBeVisible();
+  });
+
+  it("marks the current entry with aria-current and the menu accent's active colours (I24)", async () => {
+    await renderFrame("/test/own", []);
+    const current = menu().getByRole("link", { name: t("companies.title") });
+    await expect.element(current).toHaveAttribute("aria-current", "page");
+    await expect.element(current).toHaveAttribute("data-active");
+    expect(menu().getByRole("link", { name: t("start.title") }).element().getAttribute("aria-current")).toBeNull();
+    await expect.element(page.getByRole("heading", { level: 1, name: t("companies.title") })).toBeVisible();
+  });
+
+  it("collapses the sidebar to its icons with Meny from 768 px (D54)", async () => {
+    await page.viewport(768, 800);
+    await renderFrame("/", []);
+    const menuToggle = toggle(t("frame.menu"));
+    await expect.element(menuToggle).toHaveAttribute("aria-expanded", "true");
+    await menuToggle.click();
+    await expect.element(menuToggle).toHaveAttribute("aria-expanded", "false");
+    await expect.poll(() => document.querySelector("[data-slot=sidebar]")?.getAttribute("data-collapsible")).toBe("icon");
+    await expect.poll(() => document.querySelector("[data-slot=sidebar-container]")?.getBoundingClientRect().width).toBe(56);
+    expect(page.getByRole("dialog").elements()).toEqual([]);
+  });
+
+  it("is a sheet under 768 px: Öppna menyn, focus on the company switcher, Esc back to the toggle (I36, D54)", async () => {
+    await page.viewport(767, 800);
+    await renderFrame("/", []);
+    const open = toggle(t("frame.open-menu"));
+    await expect.element(open).toHaveAttribute("aria-expanded", "false");
+    expect(document.querySelector("[data-slot=sidebar-container]")).toBeNull();
+    await open.click();
+    const sheet = page.getByRole("dialog", { name: t("frame.menu") });
+    await expect.element(sheet).toBeVisible();
+    // The modal sheet hides the page behind it from the accessibility tree, the toggle too.
+    expect(document.querySelector("[data-slot=sidebar-trigger]")?.getAttribute("aria-expanded")).toBe("true");
+    await expect.element(sheet.getByRole("button", { name: new RegExp(`^${COMPANY.name}`) })).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
+    await expect.element(open).toHaveFocus();
+  });
+
+  it("closes the sheet when an item is chosen", async () => {
+    await page.viewport(360, 740);
+    const app = await renderFrame("/", []);
+    await toggle(t("frame.open-menu")).click();
+    await page.getByRole("dialog").getByRole("link", { name: t("companies.title") }).click();
+    await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
+    expect(app.location()).toBe("/test/own");
+  });
+
+  it("makes the sheet min(288px, 85%) wide: 288 px at 360 px, 85 % at 320 px (I36)", async () => {
+    for (const [width, wanted] of [
+      [360, 288],
+      [320, 272],
+    ] as const) {
+      await page.viewport(width, 740);
+      const app = await renderFrame("/", []);
+      await toggle(t("frame.open-menu")).click();
+      await expect.poll(() => page.getByRole("dialog").element().getBoundingClientRect().width).toBe(wanted);
+      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+      await app.shown.unmount();
+    }
+  });
+
+  it("hides an entry whose permission the session lacks, and shows it to one that has it (I23)", async () => {
+    const without = await renderFrame("/", []);
+    await expect.element(menu().getByRole("link", { name: t("start.title") })).toBeVisible();
+    expect(menu().getByRole("link", { name: t("permission.users:read") }).elements()).toEqual([]);
+    await without.shown.unmount();
+    await renderFrame("/", ["users:read"]);
+    await expect.element(menu().getByRole("link", { name: t("permission.users:read") })).toBeVisible();
+  });
+
+  it("shows the you-may-not look at the address of an entry whose permission the session lacks, with no person named (I23, D44)", async () => {
+    const app = await renderFrame("/test/users", ["vouchers.view"]);
+    const look = page.getByRole("main");
+    await expect.element(look.getByText(t("not-allowed.page", { page: t("permission.users:read") }))).toBeVisible();
+    await expect.element(look.getByText(t("not-allowed.needs", { permission: t("permission.users:read") }))).toBeVisible();
+    expect(look.element().querySelector("[data-look=not-allowed]")).not.toBeNull();
+    expect(look.getByRole("button").elements()).toEqual([]);
+    const text = look.element().textContent;
+    expect(text).not.toContain(SESSION_IN_COMPANY.user.name);
+    expect(text).not.toContain(SESSION_IN_COMPANY.user.email);
+    expect(text).not.toMatch(/@/);
+    expect(app.location()).toBe("/test/users");
+  });
+
+  it("shows the page of an entry whose permission the session has", async () => {
+    await renderFrame("/test/users", ["users:read"]);
+    await expect.element(page.getByRole("heading", { level: 1, name: t("permission.users:read") })).toBeVisible();
+    expect(document.querySelector("[data-look=not-allowed]")).toBeNull();
+  });
+
+  it("shows a group when one of its entries shows, whatever permission has the group's name (plan 2.6)", async () => {
+    // Bokföring's permission "Inställningar" is vouchers.settings, which this member lacks.
+    expect(t("permission.vouchers.settings")).toBe(t("menu.settings"));
+    await renderFrame("/", ["vouchers.view"]);
+    const group = menu().getByRole("group", { name: t("menu.settings") });
+    await expect.element(group).toBeVisible();
+    await expect.element(group.getByRole("link", { name: t("companies.title") })).toBeVisible();
+  });
+
+  it("hides a group none of whose entries shows", async () => {
+    const hidden: readonly MenuItem[] = [
+      { id: "start", path: "/", label: "start.title", operation: null },
+      { id: "settings", label: "menu.settings", entries: [{ id: "users", path: "/test/users", label: "permission.users:read", operation: "listUsers" }] },
+    ];
+    const client = fakeClient({ getSession: () => Promise.resolve(SESSION_IN_COMPANY), getMe: () => Promise.resolve(meIn(SESSION_IN_COMPANY, [])) });
+    await renderApp(client, "/", { menu: hidden });
+    await expect.element(menu().getByRole("link", { name: t("start.title") })).toBeVisible();
+    expect(menu().getByRole("group").elements()).toEqual([]);
+  });
+
+  it("sends an address that the menu lacks to Startsida", async () => {
+    const app = await renderFrame("/no-such-page", []);
+    await expect.element(page.getByRole("heading", { level: 1, name: t("start.title") })).toBeVisible();
+    expect(app.location()).toBe("/");
+  });
+
+  it("shows nothing of an entry that needs a permission while the permissions load", async () => {
+    const me = deferred<Me>();
+    const client = fakeClient({ getSession: () => Promise.resolve(SESSION_IN_COMPANY), getMe: () => me.promise });
+    await renderApp(client, "/test/users", { menu: TEST_MENU });
+    await expect.element(page.getByRole("heading", { level: 1, name: t("permission.users:read") })).toBeVisible();
+    expect(document.querySelector("[data-look=not-allowed]")).toBeNull();
+    me.resolve(meIn(SESSION_IN_COMPANY, []));
+    await expect.poll(() => document.querySelector("[data-look=not-allowed]")).not.toBeNull();
+  });
+
+  it("shows the server-failed look when the permissions cannot be read, and Försök igen reads them again", async () => {
+    let fail = true;
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION_IN_COMPANY),
+      getMe: () => (fail ? Promise.reject(refusal(500, "internal-error", t("problem.internal-error"))) : Promise.resolve(meIn(SESSION_IN_COMPANY, ["users:read"]))),
+    });
+    await renderApp(client, "/", { menu: TEST_MENU });
+    await expect.element(page.getByRole("alert").getByText(t("frame.me-failed"))).toBeVisible();
+    fail = false;
+    await page.getByRole("button", { name: t("outside.retry") }).click();
+    await expect.element(menu().getByRole("link", { name: t("permission.users:read") })).toBeVisible();
+  });
+});

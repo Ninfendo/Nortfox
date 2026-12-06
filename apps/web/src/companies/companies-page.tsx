@@ -35,7 +35,7 @@ interface Row {
   readonly choice: CompanyChoice;
 }
 
-export function CompaniesPage({ session }: { readonly session: Session }) {
+export default function CompaniesPage({ session }: { readonly session: Session }) {
   const { user } = session;
   return (
     <OutsidePage wide>

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import {
+  NARROW_SCREEN,
   Sidebar,
   SidebarContent,
   SidebarFooter,
@@ -189,6 +190,34 @@ describe("Sidebar", () => {
     await expect.poll(() => screen.container.querySelector("[data-slot=sidebar-container]")).toBeNull();
     await page.viewport(1280, 800);
     await expect.poll(() => screen.container.querySelector("[data-slot=sidebar-container]")).not.toBeNull();
+  });
+
+  it("is a sheet under 768 px by default, and beside the content from 768 px (app-shell.md, D54)", async () => {
+    expect(NARROW_SCREEN).toBe("(max-width: 767.98px)");
+    await page.viewport(767, 800);
+    const screen = await render(
+      <SidebarProvider>
+        <Frame />
+      </SidebarProvider>,
+    );
+    expect(screen.container.querySelector("[data-slot=sidebar-container]")).toBeNull();
+    await page.viewport(768, 800);
+    await expect.poll(() => screen.container.querySelector("[data-slot=sidebar-container]")).not.toBeNull();
+  });
+
+  it.each([
+    [360, 288],
+    [320, 272],
+    [700, 288],
+  ])("makes the sheet min(288px, 85 percent) wide, whatever width the style gives a sheet: at %i px it is %i px", async (width, wanted) => {
+    await page.viewport(width, 800);
+    await render(
+      <SidebarProvider>
+        <Frame />
+      </SidebarProvider>,
+    );
+    await page.getByRole("button", { name: MENU }).click();
+    await expect.poll(() => page.getByRole("dialog", { name: MAIN }).element().getBoundingClientRect().width).toBe(wanted);
   });
 
   it("needs its provider", async () => {

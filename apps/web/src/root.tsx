@@ -13,16 +13,17 @@ import { ClientContext, client as pageClient } from "./api/client.ts";
 import { ChunkGuard } from "./app/chunk-reload.tsx";
 import { showAppearance } from "./app/look.ts";
 import { AppRoutes } from "./app/router.tsx";
+import type { FrameProps } from "./frame/frame.tsx";
 import { SessionProvider } from "./app/session.tsx";
 
-export function Root({ client = pageClient }: { readonly client?: Operations }) {
+export function Root({ client = pageClient, frame = {} }: { readonly client?: Operations; readonly frame?: FrameProps }) {
   useEffect(() => showAppearance(DEFAULT_APPEARANCE).stop, []);
   return (
     <UiProvider>
       <ClientContext value={client}>
         <ChunkGuard>
           <SessionProvider>
-            <AppRoutes />
+            <AppRoutes frame={frame} />
           </SessionProvider>
         </ChunkGuard>
       </ClientContext>

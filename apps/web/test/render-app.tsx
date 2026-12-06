@@ -6,6 +6,7 @@
 
 import type { Operations } from "@nortfox/client";
 import { MemoryRouter, useLocation } from "react-router";
+import type { FrameProps } from "../src/frame/frame.tsx";
 import { render } from "vitest-browser-react";
 import { Root } from "../src/root.tsx";
 
@@ -17,12 +18,12 @@ function Where() {
   return null;
 }
 
-/** Shows the app at `path` with the client; location() gives the app's address now. */
-export async function renderApp(client: Operations, path = "/") {
+/** Shows the app at `path` with the client, and the frame's menu, pages and place a test gives; location() gives the app's address now. */
+export async function renderApp(client: Operations, path = "/", frame: FrameProps = {}) {
   here = path;
   const shown = await render(
     <MemoryRouter initialEntries={[path]}>
-      <Root client={client} />
+      <Root client={client} frame={frame} />
       <Where />
     </MemoryRouter>,
   );
