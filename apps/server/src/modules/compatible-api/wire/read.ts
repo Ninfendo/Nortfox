@@ -2,24 +2,19 @@
 
 // The compatible reader of a request's body (issue #14, The body 1; plan
 // 2.10; decision 5). A plain JSON parser turns every number into a float,
-// which would change an amount or a rate, so this reader keeps each number
-// as its own text, a JsonNumber, for a field's reader to read exactly
-// (wire/decimal.ts). Strings, booleans and null stay as they are. JSON.parse
-// makes a key __proto__ a plain key of its object, and the readers that
-// follow read objects with Object.hasOwn and never spread them.
-//
-// The body is parsed twice. A reviver that keeps each number's text is
-// called once for each value, and costs about fifty plain parses: about
-// half a second of the one Node process for 1 MiB of numbers, on Node 24.19.
-// So a plain parse comes first, and refuses text that is not JSON. The
-// checks of the wrapper and of the fields' names read no number, so they
-// run on its value (body/read.ts). Only a body that passes them is parsed
-// again with the reviver (exactValue). The reviver recurses on the stack, so
-// a value nested too deep in a field that the body may set fails there, and
-// gets 2002115, as text that it cannot read. The bound is Node's stack: a
-// value nested more than about 1,700 levels deep fails on Node 24.19 on
-// Windows, and one more than about 2,000 to 2,300 levels deep on Node 24.22
-// on Linux. wire/read.test.ts pins a wide band.
+// which would change an amount or a rate. So the body's text is read once,
+// by the JSON reader of NortFox's own (wire/parse.ts), as the owner chose
+// on 2026-12-05 (#150): each number as its own text, a JsonNumber, for a
+// field's reader to read exactly (wire/decimal.ts), and strings, booleans
+// and null as they are. It takes and refuses what JSON.parse does. A key
+// __proto__ is a plain key of its object, and the readers that follow read
+// objects with Object.hasOwn and never spread them. The reader reads
+// without recursion, as JSON.parse does, so a value nested deep is read
+// whole, and its field answers it as it answers one that is not nested.
+// The reader costs a small multiple of a plain parse, where the reviver of
+// JSON.parse that it replaces cost fifty or more, so every body is read in
+// one pass, and the checks of the wrapper, the fields' names and their
+// values read that one value (body/read.ts).
 //
 // The body is read as bytes up to /v1's limit, 1 MiB, and decoded as UTF-8.
 // A body past the limit gets 413 Content Too Large with no body, by the HTTP
@@ -37,28 +32,7 @@ import { BODY_LIMIT } from "../../../api/v1.ts";
 import { CATALOGUE } from "../errors/catalogue.ts";
 import { fails, passes, type Step } from "../step.ts";
 import { NO_BODY } from "./json.ts";
-
-/** A JSON number of a body, as its own text. */
-export class JsonNumber {
-  readonly text: string;
-
-  constructor(text: string) {
-    this.text = text;
-  }
-}
-
-/** The context that JSON.parse gives a reviver on Node 24 (ES2026), which TypeScript's es2024 lib does not declare: a primitive's source text. */
-interface ReviverContext {
-  readonly source?: string;
-}
-
-/** Node's JSON.parse with a reviver that gets each primitive's source text. */
-const parseWithSource = JSON.parse as (text: string, reviver: (key: string, value: unknown, context: ReviverContext) => unknown) => unknown;
-
-/** The reviver: each number as its own text. */
-function numbersAsText(_key: string, value: unknown, context: ReviverContext): unknown {
-  return typeof value === "number" ? new JsonNumber(String(context.source)) : value;
-}
+import { parseJson } from "./parse.ts";
 
 /** UTF-8, refusing bytes that are not; a byte order mark before the text is dropped. */
 const UTF8 = new TextDecoder("utf-8", { fatal: true });
@@ -89,18 +63,15 @@ async function bodyBytes(request: Request): Promise<Uint8Array | undefined> {
   return Buffer.concat(chunks);
 }
 
-/** A body that is JSON: its text, and its value by a plain parse, in which each number is a float. */
-export interface JsonBody {
-  readonly text: string;
-  /** The value for the checks that read no number; undefined for an empty body. */
-  readonly plain: unknown;
-}
-
 /** A body past the limit: 413 Content Too Large, with no body. */
 const TOO_LARGE: Step<never> = { ok: false, answer: { status: 413, body: NO_BODY } };
 
-/** The body as JSON by a plain parse, with its text, or 413 for a body past the limit, or 2002115. */
-export async function readJsonBody(request: Request): Promise<Step<JsonBody>> {
+/**
+ * The body's JSON value, with each number as its own text, or undefined for
+ * an empty body; or 413 for a body past the limit, or 2002115 for one that
+ * cannot be read.
+ */
+export async function readJsonBody(request: Request): Promise<Step<unknown>> {
   let text: string;
   try {
     const bytes = await bodyBytes(request);
@@ -112,19 +83,10 @@ export async function readJsonBody(request: Request): Promise<Step<JsonBody>> {
     return fails(CATALOGUE.notJson);
   }
   if (BLANK.test(text)) {
-    return passes({ text, plain: undefined });
+    return passes(undefined);
   }
   try {
-    return passes({ text, plain: JSON.parse(text) as unknown });
-  } catch {
-    return fails(CATALOGUE.notJson);
-  }
-}
-
-/** The value of a body that passed its checks, with each number as its own text, or 2002115 for one nested too deep for the reviver. */
-export function exactValue(body: JsonBody): Step<unknown> {
-  try {
-    return passes(parseWithSource(body.text, numbersAsText));
+    return passes(parseJson(text));
   } catch {
     return fails(CATALOGUE.notJson);
   }

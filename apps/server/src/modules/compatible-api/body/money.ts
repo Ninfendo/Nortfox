@@ -16,7 +16,7 @@
 import { CATALOGUE } from "../errors/catalogue.ts";
 import { fails, passes, type Step } from "../step.ts";
 import { ExactDecimal } from "../wire/decimal.ts";
-import { JsonNumber } from "../wire/read.ts";
+import { JsonNumber } from "../wire/parse.ts";
 import type { FieldValue } from "./fields.ts";
 
 /** The text that clears a number or a date. */

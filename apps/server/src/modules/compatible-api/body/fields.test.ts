@@ -10,7 +10,7 @@
 
 import { describe, expect, it } from "vitest";
 import { ExactDecimal } from "../wire/decimal.ts";
-import { JsonNumber } from "../wire/read.ts";
+import { JsonNumber } from "../wire/parse.ts";
 import { readFields, type BodyRules } from "./fields.ts";
 
 const RULES: BodyRules = {

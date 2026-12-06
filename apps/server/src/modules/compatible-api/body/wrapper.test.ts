@@ -7,11 +7,13 @@
 // changing, naming the first in the order of the endpoint's read answer.
 // Field names are case-sensitive.
 
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import { compatibleTestApp } from "../../../../test/compatible.ts";
 import { bearer, testResolver, tokenPrincipalOf } from "../../../../test/api.ts";
 import { BODY_LIMIT } from "../../../api/v1.ts";
-import { JsonNumber } from "../wire/read.ts";
+import { JsonNumber } from "../wire/parse.ts";
 import type { BodyRules } from "./fields.ts";
 import { wrappedFields } from "./wrapper.ts";
 
@@ -30,6 +32,48 @@ function refusal(code: number, message: string): unknown {
 }
 
 const NO_DATA = refusal(2001392, "Ingen eller felaktig typ av data.");
+
+/** How many plain parses of the same text a body's read may cost at most. */
+const SPEED_BOUND = 10;
+
+/**
+ * The measure, which runs in a Node process of its own: for each case, a
+ * body of 515,000 numbers 1 in its wrapper and field, read by readBody with
+ * the rules given, from a request to its answer. The best of five reads and
+ * of five plain parses of the same text, taken in turn, after two of each
+ * to warm up. It prints each case's answer code and both times as JSON.
+ */
+const MEASURE = `
+const { readBody } = await import(process.argv[1]);
+const rules = JSON.parse(process.argv[2]);
+const cases = JSON.parse(process.argv[3]);
+const numbers = "[" + Array.from({ length: 515000 }, () => "1").join(",") + "]";
+const measured = [];
+for (const [wrapper, field] of cases) {
+  const body = "{" + JSON.stringify(wrapper) + ":" + (field === null ? numbers : "{" + JSON.stringify(field) + ":" + numbers + "}") + "}";
+  let plain = Infinity;
+  let read = Infinity;
+  let answer;
+  for (let run = 0; run < 7; run += 1) {
+    let started = performance.now();
+    JSON.parse(body);
+    const plainTime = performance.now() - started;
+    started = performance.now();
+    answer = await readBody(new Request("https://nortfox.example/3/testthings", { method: "POST", body }), rules);
+    const readTime = performance.now() - started;
+    if (run >= 2) { plain = Math.min(plain, plainTime); read = Math.min(read, readTime); }
+  }
+  measured.push({ code: answer.ok ? 0 : answer.answer.body.ErrorInformation.code, plain, read });
+}
+console.log(JSON.stringify(measured));
+`;
+
+/** What the measure prints for each case. */
+interface Measured {
+  readonly code: number;
+  readonly plain: number;
+  readonly read: number;
+}
 
 describe("the body's wrapper", () => {
   it.each([
@@ -99,34 +143,62 @@ describe("the body's checks through a test-only write", () => {
       '400 {"ErrorInformation":{"error":1,"message":"F\\u00e4ltet Number \\u00e4r endast l\\u00e4sbart.","code":2000321}}',
     );
     expect(await post('{"TestThing":')).toBe('400 {"ErrorInformation":{"error":1,"message":"Error deserializing JSON: JSON_ERROR_SYNTAX","code":2002115}}');
-    // A body nested 100,000 deep: the plain parse takes it, so the wrapper's and the names' checks refuse one with no wrapper, an unknown field or a read-only one; the reader that keeps each number's text recurses, and cannot read one that passes them.
+    // A body nested 100,000 deep is read whole, as JSON.parse reads it, so each check answers it as it answers a flat one: one with no wrapper,
+    // an unknown field, a read-only one, and a number field that holds no number, with a number deep inside or none.
     const deep = `${"[".repeat(100_000)}${"]".repeat(100_000)}`;
     expect(await post(deep)).toBe('400 {"ErrorInformation":{"error":1,"message":"Ingen eller felaktig typ av data.","code":2001392}}');
     expect(await post(`{"TestThing":{"Colour":${deep}}}`)).toBe('400 {"ErrorInformation":{"error":1,"message":"Felaktigt f\\u00e4ltnamn (Colour)","code":2001399}}');
     expect(await post(`{"TestThing":{"Number":${deep}}}`)).toBe('400 {"ErrorInformation":{"error":1,"message":"F\\u00e4ltet Number \\u00e4r endast l\\u00e4sbart.","code":2000321}}');
-    expect(await post(`{"TestThing":{"Name":${deep}}}`)).toBe('400 {"ErrorInformation":{"error":1,"message":"Error deserializing JSON: JSON_ERROR_SYNTAX","code":2002115}}');
+    const notAFloat = '400 {"ErrorInformation":{"error":1,"message":"F\\u00e4ltet \\u00e4r av typen float. (Amount)","code":2000996}}';
+    expect(await post(`{"TestThing":{"Amount":${deep}}}`)).toBe(notAFloat);
+    expect(await post(`{"TestThing":{"Amount":${"[".repeat(100_000)}1${"]".repeat(100_000)}}}`)).toBe(notAFloat);
+    expect(await post('{"TestThing":{"Amount":[1]}}')).toBe(notAFloat);
   });
 
-  // The reader that keeps each number's text costs about fifty plain parses:
-  // half a second for a body of 1 MiB of numbers. These checks read no
-  // number, so they run on a plain parse first, and such a body is refused
-  // within a fixed time.
-  it.each([
-    ["another wrapper", "Other", 2001392],
-    ["an unknown field", "TestThing", 2001399],
-    ["a read-only field", "TestThing", 2000321],
-  ])("refuses a body of almost 1 MiB of numbers with %s within a fixed time", async (_case, wrapper, code) => {
+  // Each case of a body of almost 1 MiB of numbers: in another wrapper, in
+  // an unknown field, in a read-only field, and in a number field, which
+  // passes the checks of the wrapper and the names.
+  const LARGE = [
+    ["another wrapper", "Other", undefined, 2001392],
+    ["an unknown field", "TestThing", "Colour", 2001399],
+    ["a read-only field", "TestThing", "Number", 2000321],
+    ["a number field", "TestThing", "Amount", 2000996],
+  ] as const;
+
+  /** A body of 515,000 numbers 1 in an array, in `wrapper` and in `field` inside it, or in the wrapper itself. */
+  function large(wrapper: string, field: string | undefined): string {
     const numbers = `[${Array.from({ length: 515_000 }, () => "1").join(",")}]`;
-    const inner = code === 2001392 ? numbers : `{"${code === 2001399 ? "Colour" : "Number"}":${numbers}}`;
-    const body = `{"${wrapper}":${inner}}`;
+    return `{"${wrapper}":${field === undefined ? numbers : `{"${field}":${numbers}}`}}`;
+  }
+
+  it.each(LARGE)("answers a body of almost 1 MiB of numbers in %s", async (_case, wrapper, field, code) => {
+    const body = large(wrapper, field);
     expect(body.length).toBeGreaterThan(BODY_LIMIT - 20_000);
     expect(body.length).toBeLessThanOrEqual(BODY_LIMIT);
     const app = compatibleTestApp({ resolve: testResolver({ writer: await tokenPrincipalOf("3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f", { scopes: ["bookkeeping"] }) }) });
-    const started = performance.now();
     const answer = await app.hono.request("/3/testthings", { method: "POST", headers: { ...bearer("writer"), "content-type": "application/json" }, body });
-    const text = await answer.text();
-    expect(performance.now() - started).toBeLessThan(250);
     expect(answer.status).toBe(400);
-    expect(text).toContain(`"code":${String(code)}`);
+    expect(await answer.text()).toContain(`"code":${String(code)}`);
   });
+
+  // Every body is read once, by the JSON reader of NortFox's own, and the
+  // checks read that one value, so each case costs a small multiple of a
+  // plain JSON.parse, the one that passes the checks too. Before #150 that
+  // one was parsed again with a reviver, at fifty plain parses or more. The
+  // coverage run slows the reader about thirty times, and a plain parse not
+  // at all (wire/parse.test.ts), so the measure runs in a Node process of
+  // its own, with no coverage and no NODE_OPTIONS, as the server runs. On
+  // Node 24.19 on Windows each case takes 3.4 to 4.3 plain parses, also
+  // beside fourteen busy processes; before #150 the number field took 74
+  // to 88, and the three others 1.3 to 1.5.
+  it("reads each body of almost 1 MiB of numbers in a small multiple of a plain JSON.parse of the same text", async () => {
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== "NODE_V8_COVERAGE" && name !== "NODE_OPTIONS"));
+    const cases = LARGE.map(([, wrapper, field]) => [wrapper, field ?? null]);
+    const { stdout } = await promisify(execFile)(process.execPath, ["--conditions=@nortfox/source", "--input-type=module", "--eval", MEASURE, new URL("./read.ts", import.meta.url).href, JSON.stringify(CREATE), JSON.stringify(cases)], { env });
+    const measured = JSON.parse(stdout) as readonly Measured[];
+    expect(measured.map(({ code }) => code)).toEqual(LARGE.map(([, , , code]) => code));
+    for (const [index, { plain, read }] of measured.entries()) {
+      expect(read / plain, `${String(LARGE[index]?.[0])}: plain ${plain.toFixed(1)} ms, the body's read ${read.toFixed(1)} ms`).toBeLessThan(SPEED_BOUND);
+    }
+  }, 60_000);
 });
