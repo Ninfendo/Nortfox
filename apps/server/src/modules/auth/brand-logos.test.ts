@@ -236,6 +236,77 @@ describe("logoProblem", () => {
     expect(logoProblem(text)).toBe(reason);
   });
 
+  // U+FEFF and U+1680 are characters of an XML name, so XML reads each as
+  // the start of a prefix, but JavaScript's \s takes them for white space.
+  // The check reads white space as XML does: space, tab, line feed and
+  // carriage return.
+  it.each(
+    (
+      [
+        ["U+FEFF", "\uFEFF"],
+        ["U+1680", "\u1680"],
+      ] as const
+    ).flatMap(([code, start]) => [
+      [`a <script> whose prefix starts with ${code}`, `<svg ${SVG}><${start}s:script xmlns:${start}s="http://www.w3.org/2000/svg">document.title = "x";</${start}s:script></svg>`],
+      [
+        `a <set> whose prefix starts with ${code}`,
+        `<svg ${SVG}><filter id="f"><feImage href="#r"><${start}s:set xmlns:${start}s="http://www.w3.org/2000/svg" attributeName="href" to="https://example.org/x.png"/></feImage></filter><rect id="r" filter="url(#f)"/></svg>`,
+      ],
+      [`a <style> whose prefix starts with ${code}`, `<svg ${SVG}><${start}s:style xmlns:${start}s="http://www.w3.org/2000/svg">@imp<!---->ort "https://example.org/x.css";</${start}s:style></svg>`],
+      [
+        `an <iframe> whose prefix starts with ${code}`,
+        `<svg ${SVG}><foreignObject><${start}h:iframe xmlns:${start}h="http://www.w3.org/1999/xhtml" srcdoc="x"/></foreignObject></svg>`,
+      ],
+    ]),
+  )("refuses %s, with the reason", (_what, text) => {
+    expect(logoProblem(text)).toBe("it holds an element with a prefixed name");
+  });
+
+  // The URL parser drops a space at either end of an address, and a tab or
+  // a line end anywhere, and CSS reads only space, tab, line end and form
+  // feed as white space in url(. Neither drops a no-break space, U+FEFF or
+  // U+1680, as String's trim and \s do, so #r after one of them names a
+  // path beside the file.
+  it.each([
+    ["a no-break space before #id in an href", `<svg ${SVG}><filter id="f"><feImage href="\u00A0#r"/></filter><rect id="r" filter="url(#f)"/></svg>`],
+    ["U+FEFF before #id in a quoted url()", `<svg ${SVG}><style>.a { fill: url("\uFEFF#r"); }</style><rect id="r" class="a"/></svg>`],
+    ["U+1680 before #id in a url() with no quotes", `<svg ${SVG}><rect id="r" fill="url(\u1680#r)"/></svg>`],
+  ])("refuses %s, which names a path beside the file", (_what, text) => {
+    expect(logoProblem(text)).toBe("it refers to something outside the file");
+  });
+
+  it("takes #id after a space, a tab or a line end, which the URL parser and CSS drop", () => {
+    expect(logoProblem(`<svg ${SVG}><filter id="f"><feImage href=" #r\t "/></filter><rect id="r" filter="url(\n#f )" fill="url(' #r ')"/></svg>`)).toBeUndefined();
+  });
+
+  it("refuses a comment or a CDATA section that does not end, which no XML reader takes", () => {
+    const reason = "it holds a comment or a CDATA section that does not end";
+    expect(logoProblem(`<svg ${SVG}><rect/><!-- a comment</svg>`)).toBe(reason);
+    expect(logoProblem(`<svg ${SVG}><rect/><!--></svg>`)).toBe(reason);
+    expect(logoProblem(`<svg ${SVG}><desc><![CDATA[ a section</desc></svg>`)).toBe(reason);
+    expect(logoProblem(`<svg ${SVG}><!-- one --><rect/><!--two--><desc><![CDATA[<!--]]></desc></svg>`)).toBeUndefined();
+  });
+
+  // The server checks each file at start, before it listens, so the check
+  // takes time in step with a file's size: 64 KB of one character or one
+  // shape, which a pattern could read again from each place, is checked
+  // within a second. Each was slower than that before.
+  it.each([
+    ["%", `<svg ${SVG}><text>`, "%", "</text></svg>"],
+    ["#", `<svg ${SVG}><text>`, "#", "</text></svg>"],
+    [",", `<svg ${SVG}><path d="`, ",", '"/></svg>'],
+    ["&", `<svg ${SVG}><text>`, "&", "</text></svg>"],
+    ["comments that do not end", `<svg ${SVG}><desc>`, "<!--", "</desc></svg>"],
+    ["url( with no end", `<svg ${SVG}><desc>`, "url(", "</desc></svg>"],
+    ["<style with no >", `<svg ${SVG} `, "<style", ""],
+  ])("checks 64 KB of %s within a second", (_what, head, run, tail) => {
+    const text = `${head}${run.repeat(Math.floor((LOGO_MAX_BYTES - head.length - tail.length) / run.length))}${tail}`;
+    expect(text.length).toBeGreaterThan(LOGO_MAX_BYTES - 16);
+    const start = performance.now();
+    logoProblem(text);
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+
   it("takes UTF-8 in the declaration in any case and either quote, and tabs and line ends of each kind", () => {
     expect(logoProblem(`<?xml version='1.0' encoding='utf-8' standalone='no'?>\r\n${PLAIN}`)).toBeUndefined();
     expect(logoProblem(`<?xml version="1.0" encoding = "Utf-8"?>\n\t${PLAIN}`)).toBeUndefined();

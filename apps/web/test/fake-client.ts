@@ -32,7 +32,7 @@ export const SIGNED_OUT = (): ApiError => refusal(401, "authentication-required"
 export const COMPANY: Company = { id: "4b1d7e2a-9c3f-4e8a-8b5d-6f0a1c2e3d4f", name: "Testbolaget Lambda AB", organizationNumber: "556000-0167", databaseNumber: 1 };
 
 export const SESSION: Session = {
-  user: { id: "6a2c4e8f-1b3d-4f5a-9c7e-0d2b4f6a8c1e", name: "Elin Sten Kilvant", email: "elin@example.com", language: "sv" },
+  user: { id: "6a2c4e8f-1b3d-4f5a-9c7e-0d2b4f6a8c1e", number: 7, name: "Elin Sten Kilvant", email: "elin@example.com", language: "sv" },
   method: "password-email",
 };
 

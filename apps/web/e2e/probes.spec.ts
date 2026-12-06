@@ -74,6 +74,20 @@ test("fails a style that the CSP refuses", async ({ page }) => {
   await page.waitForFunction(() => (window.nortfoxCspViolations ?? []).length > 0);
 });
 
+test("fails a console message about the CSP, with no violation that the page records", async ({ page }) => {
+  test.fail();
+  // A made-up page of the site's origin, which Playwright answers itself, sets frame-ancestors in a <meta>.
+  // The browser ignores it and says so on the console: only the console rule sees that, since no policy is
+  // broken and the init script records nothing.
+  await page.route("**/probe-console", (route) =>
+    route.fulfill({ status: 200, contentType: "text/html", body: `<meta http-equiv="Content-Security-Policy" content="frame-ancestors 'none'"><main></main>` }),
+  );
+  const told = page.waitForEvent("console", (message) => /content security policy/i.test(message.text()));
+  await page.goto("/probe-console");
+  await told;
+  expect(await page.evaluate(() => window.nortfoxCspViolations ?? [])).toEqual([]);
+});
+
 test("fails an error of the page", async ({ page }) => {
   test.fail();
   const failed = page.waitForEvent("pageerror");

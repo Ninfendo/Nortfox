@@ -65,7 +65,8 @@ describe("the password", () => {
     await submit().click();
     const message = page.getByRole("alert").getByText("Made-up detail of sign-in-failed.");
     await expect.element(message).toBeVisible();
-    await expect.poll(() => document.activeElement?.textContent).toContain("Made-up detail of sign-in-failed.");
+    // Focus is on the message itself: with nothing focused, the body holds the text too.
+    await expect.element(page.getByRole("alert")).toHaveFocus();
     expect(loginWithPassword).toHaveBeenCalledWith({ identifier: "elin@example.com", password: "made-up password of the test" }, expect.objectContaining({ signal: expect.any(AbortSignal) as AbortSignal }));
   });
 
@@ -288,7 +289,7 @@ describe("a refused OIDC sign-in", () => {
     ] as const) {
       const app = await renderApp(loginClient().client, `/login?error=${code}`);
       await expect.element(page.getByRole("alert").getByText(text)).toBeVisible();
-      await expect.poll(() => document.activeElement?.textContent).toContain(text);
+      await expect.element(page.getByRole("alert")).toHaveFocus();
       await app.shown.unmount();
     }
   });

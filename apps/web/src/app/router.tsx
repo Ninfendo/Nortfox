@@ -4,8 +4,11 @@
 // signed in with no company, the company picker's page; with a company,
 // Startsida. The company is not in the address: the session holds it, as in
 // the established system. An address that the session's routes lack goes to
-// the session's start. While the session is read, nothing shows.
+// the session's start. While the session is read, nothing shows. When it
+// cannot be read, the server-failed look shows, and its "Försök igen" is busy
+// while the session is read again: one read at a time (plan 2.9).
 
+import { useState } from "react";
 import { Navigate, Route, Routes } from "react-router";
 import { errorIdOf } from "../api/call.ts";
 import { CompaniesPage } from "../companies/companies-page.tsx";
@@ -18,13 +21,21 @@ import { useSession } from "./session.tsx";
 
 export function AppRoutes() {
   const { state, read } = useSession();
+  const [retrying, setRetrying] = useState(false);
+  // A busy button takes no click, so the session is read once at a time.
+  const retry = () => {
+    setRetrying(true);
+    void read().finally(() => {
+      setRetrying(false);
+    });
+  };
   switch (state.status) {
     case "loading":
       return null;
     case "failed":
       return (
         <OutsidePage>
-          <ServerFailed text={texts.t("app.session-failed")} errorId={errorIdOf(state.failure)} onRetry={() => void read()} />
+          <ServerFailed text={texts.t("app.session-failed")} errorId={errorIdOf(state.failure)} busy={retrying} onRetry={retry} />
         </OutsidePage>
       );
     case "signed-out":

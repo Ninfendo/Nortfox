@@ -1595,6 +1595,190 @@ describe("no other way to the server from apps/web and packages/ui (issue #13, I
       expect(await eslint.isPathIgnored(probe), probe).toBe(true);
     }
   });
+
+  // A document's open() with three arguments opens a window, as the global
+  // object's does, and any value may be a window or a document: this in a
+  // listener, an event's target, a node's root. So no member named open is
+  // called, by a name, a string, a template or a const, but indexedDB.open.
+  it.each([
+    ["open of this in a listener", 'export const go = (address: string) => { addEventListener("click", function (this: Window) { this.open(address); }); };'],
+    ["open of an event's currentTarget", "export const go = (event: Event, address: string) => { (event.currentTarget as Window).open(address); };"],
+    ["open of an event's target", "export const go = (event: Event, address: string) => { (event.target as Window).open(address); };"],
+    ["open of a message's source", "export const go = (event: MessageEvent, address: string) => { (event.source as Window).open(address); };"],
+    ["open of a node's root with three arguments", 'export const go = (node: Node, address: string) => { (node.getRootNode() as Document).open(address, "_blank", ""); };'],
+    ["open of a node's root after instanceof", 'export const go = (node: Node, address: string) => { const root = node.getRootNode(); if (root instanceof Document) { root.open(address, "_blank", ""); } };'],
+    ["open of the document element's parent", 'export const go = (address: string) => { (document.documentElement.parentNode as Document).open(address, "_blank", ""); };'],
+    ["open of Document's prototype, called on a node's root", 'export const go = (node: Node, address: string) => { Document.prototype.open.call(node.getRootNode(), address, "_blank", ""); };'],
+    ["open of Document's prototype, applied", 'export const go = (node: Node, address: string) => { Reflect.apply(Document.prototype.open, node.getRootNode(), [address, "_blank", ""]); };'],
+    ["open of an event's view under another name", "export const go = (event: UIEvent, address: string) => { const view = event.view; view?.open(address); };"],
+    ["open of a node's document under another name", 'export const go = (node: Node, address: string) => { const owner = node.ownerDocument; owner?.open(address, "_blank", ""); };'],
+    ["open by a string", 'export const go = (w: Window, address: string) => { w["open"](address); };'],
+    ["open by a template", "export const go = (w: Window, address: string) => { w[`open`](address); };"],
+    ["open by a const", 'const OPEN = "open";\nexport const go = (w: Window, address: string) => { w[OPEN](address); };'],
+    ["open by Reflect.get", 'export const go = (w: Window, address: string) => { (Reflect.get(w, "open") as (url: string) => void)(address); };'],
+    ["open taken by a destructuring", "export const go = (w: Window, address: string) => { const { open } = w; open(address); };"],
+    ["open taken by a destructuring under another name", "export const go = (w: Window, address: string) => { const { open: away } = w; away(address); };"],
+    ["open taken by a destructuring, then called on its object", "export const go = (w: Window, address: string) => { const { open } = w; open.call(w, address); };"],
+    ["open taken by a destructuring, then held under another name", "export const go = (w: Window, address: string) => { const { open } = w; const away = open; away(address); };"],
+    ["open taken by a destructuring, then put in an array", "export const go = (w: Window, address: string) => { const { open } = w; [open].forEach((away) => { away(address); }); };"],
+    ["open taken by a destructuring, then applied", "export const go = (w: Window, address: string) => { const { open } = w; Reflect.apply(open, w, [address]); };"],
+    ["open as a value", "export const go = (w: Window) => { const away = w.open; return away; };"],
+  ])("refuses %s", async (_name, code) => {
+    for (const path of PROBES) {
+      expect(await refusedBy(path, code, WAY), `${path}: ${code}\n${JSON.stringify(await refusals(path, code))}`).toBe(true);
+    }
+  });
+
+  it("lets indexedDB.open, a read of a dialog's open and a component's open prop through", async () => {
+    for (const code of [
+      'export const store = () => indexedDB.open("nortfox");',
+      "export const shown = (dialog: { open: boolean }) => dialog.open;",
+      "export const label = (dialog: { open: boolean }) => (dialog.open ? 1 : 0);",
+      "export function Panel({ open: shown }: { open: boolean }) { return <div hidden={!shown} />; }",
+      "export const useShown = (sidebar: { open: boolean; narrow: boolean }) => { const { open, narrow } = sidebar; return open && !narrow; };",
+    ]) {
+      for (const path of PROBES) {
+        expect((await refusals(path, code)).filter((found) => GUARDS.has(found.rule)), `${path}: ${code}`).toEqual([]);
+      }
+    }
+  });
+
+  // A member that loads, set by a key that is written in another way: a
+  // template, a const, or a key that lint cannot read in Object.assign.
+  it.each([
+    ["src by a template", "export const set = (image: HTMLImageElement, address: string) => { image[`src`] = address; };"],
+    ["href by a template", "export const go = (anchor: HTMLAnchorElement, address: string) => { anchor[`href`] = address; anchor.click(); };"],
+    ["action by a template", "export const go = (form: HTMLFormElement, address: string) => { form[`action`] = address; form.submit(); };"],
+    ["src by a template through an index signature", "export const set = (image: HTMLImageElement, address: string) => { (image as unknown as Record<string, string>)[`src`] = address; };"],
+    ["src by a template in a destructuring's pattern", "export const set = (image: HTMLImageElement, address: string) => { ({ x: image[`src`] } = { x: address }); };"],
+    ["src by a template in a ref", "export const Shown = (props: { address: string }) => <img alt='' ref={(image) => { if (image) { image[`src`] = props.address; } }} />;"],
+    ["src by a const", 'export const set = (image: HTMLImageElement, address: string) => { const key = "src"; image[key] = address; };'],
+    ["src by a const of the module", 'const KEY = "src";\nexport const set = (image: HTMLImageElement, address: string) => { image[KEY] = address; };'],
+    ["src by a const that holds a template", "const KEY = `src`;\nexport const set = (image: HTMLImageElement, address: string) => { image[KEY] = address; };"],
+    ["src by a template key of Object.assign", "export const set = (image: HTMLImageElement, address: string) => { Object.assign(image, { [`src`]: address }); };"],
+    ["src by a const key of Object.assign", 'export const set = (image: HTMLImageElement, address: string) => { const key = "src"; Object.assign(image, { [key]: address }); };'],
+    ["a key that lint cannot read in Object.assign", "export const set = (image: HTMLImageElement, key: string, address: string) => { Object.assign(image, { [key]: address }); };"],
+    ["an object that lint cannot read in Object.assign", "export const set = (image: HTMLImageElement, parts: Record<string, string>) => { Object.assign(image, parts); };"],
+    ["action by a template key of Object.defineProperties", "export const go = (form: HTMLFormElement, address: string) => { Object.defineProperties(form, { [`action`]: { value: address } }); };"],
+  ])("refuses %s", async (_name, code) => {
+    for (const path of PROBES) {
+      expect(await refusedBy(path, code, LINK), `${path}: ${code}\n${JSON.stringify(await refusals(path, code))}`).toBe(true);
+    }
+  });
+
+  it("lets a key that loads nothing through, and Object.assign onto a new object", async () => {
+    for (const code of [
+      'export const set = (image: HTMLImageElement, text: string) => { const key = "alt"; image[key] = text; };',
+      "export const set = (rows: string[], index: number, row: string) => { rows[index] = row; };",
+      "export const merged = (first: Record<string, string>, second: Record<string, string>) => Object.assign({}, first, second);",
+    ]) {
+      for (const path of PROBES) {
+        expect((await refusals(path, code)).filter((found) => found.rule === WAY_RULE), `${path}: ${code}`).toEqual([]);
+      }
+    }
+  });
+
+  // CSS loads an image through a style's value, a custom property that a
+  // class reads, and SVG's presentation attributes, so none takes a value
+  // that lint cannot read as written.
+  it.each<readonly [string, string]>([
+    ["a style's image from a value", "export const Shown = (props: { address: string }) => <div style={{ backgroundImage: props.address }} />;"],
+    ["a style's mask from a value", "export const show = (address: string) => <div style={{ maskImage: address }} />;"],
+    ["a style's cursor from a value", "export const show = (address: string) => <div style={{ cursor: address }} />;"],
+    ["a custom property from a value, in brackets", 'export const show = (address: string) => <div style={{ ["--x"]: address }} className="bg-(image:--x)" />;'],
+    ["a custom property from a value", 'export const show = (address: string) => <div style={{ "--x": address }} className="bg-(image:--x)" />;'],
+    ["a style's key that lint cannot read", "export const show = (key: string, address: string) => <div style={{ [key]: address }} />;"],
+    ["a style that lint cannot read", "export const show = (style: Record<string, string>) => <div style={style} />;"],
+    ["a style in a spread", "export const show = (address: string) => <div {...{ style: { backgroundImage: address } }} />;"],
+    ...["cursor", "mask", "filter", "fill", "stroke", "clipPath", "markerStart", "markerMid", "markerEnd"].map(
+      (name) => [`SVG's ${name} from a value`, `export const show = (address: string) => <svg><rect ${name}={address} /></svg>;`] as const,
+    ),
+  ])("refuses %s", async (_name, code) => {
+    for (const path of PROBES) {
+      expect(await refusedBy(path, code, WAY), `${path}: ${code}\n${JSON.stringify(await refusals(path, code))}`).toBe(true);
+    }
+  });
+
+  it.each<readonly [string, string]>([
+    ...["cursor", "fill", "stroke", "mask", "filter", "clip-path", "marker-start", "marker-mid", "marker-end"].map(
+      (name) => [`setAttribute of ${name}`, `export const set = (element: Element, address: string) => { element.setAttribute("${name}", address); };`] as const,
+    ),
+    ["Object.assign on a style", "export const set = (element: HTMLElement, address: string) => { Object.assign(element.style, { backgroundImage: address }); };"],
+    ["Reflect.set on a style", 'export const set = (element: HTMLElement, address: string) => { Reflect.set(element.style, "backgroundImage", address); };'],
+    ["a style under another name", "export const set = (element: HTMLElement, address: string) => { const style = element.style; style.backgroundImage = address; };"],
+    ["a style's mask under another name", "export const set = (element: HTMLElement, address: string) => { const style = element.style; style.maskImage = address; };"],
+    ["an element's typed style map", 'export const set = (element: HTMLElement, address: string) => { element.attributeStyleMap.set("background-image", CSSStyleValue.parse("background-image", address)); };'],
+    ["a rule's typed style map", 'export const set = (rule: CSSStyleRule, address: string) => { rule.styleMap.set("background-image", CSSStyleValue.parse("background-image", address)); };'],
+  ])("refuses %s", async (_name, code) => {
+    for (const path of PROBES) {
+      expect(await refusedBy(path, code, LINK), `${path}: ${code}\n${JSON.stringify(await refusals(path, code))}`).toBe(true);
+    }
+  });
+
+  it("lets a style written as it stands, a component's own style, a size from a value and a written fill through", async () => {
+    for (const code of [
+      'export const x = <div style={{ backgroundImage: "none", cursor: "pointer" }} />;',
+      'const WIDTH = "16rem";\nexport const x = <div style={{ "--sidebar-width": WIDTH }} />;',
+      'import type { CSSProperties } from "react";\nconst WIDTH = "16rem";\nexport function Frame({ style }: { style?: CSSProperties }) { const widths = { "--sidebar-width": WIDTH, ...style } as CSSProperties; return <div style={widths} />; }',
+      "export const show = (size: number) => <div style={{ width: size, height: size }} />;",
+      'export const x = <svg><rect fill="currentColor" stroke="none" /></svg>;',
+      "export const x = <svg><rect fill={`currentColor`} /></svg>;",
+      'const PAINT = "none";\nexport const x = <svg><rect fill={PAINT} stroke={PAINT} /></svg>;',
+      'export const set = (element: Element) => { element.setAttribute("aria-hidden", "true"); };',
+      "export const read = (element: HTMLElement) => element.style.width;",
+    ]) {
+      for (const path of PROBES) {
+        expect((await refusals(path, code)).filter((found) => found.rule === WAY_RULE), `${path}: ${code}`).toEqual([]);
+      }
+    }
+  });
+
+  // A browser reads an address as the URL parser does: it drops a leading
+  // space or control character and every tab and line end, reads a
+  // backslash as a slash, resolves a dot segment, and resolves a relative
+  // path from the page's own. So each of these asks for a path of the server.
+  it.each([
+    ["a leading space", '<img src=" /v1/me" alt="" />'],
+    ["backslashes", String.raw`<img src="\v1\me" alt="" />`],
+    ["backslashes in a link", String.raw`<a href="\v1\session" />`],
+    ["a leading space in a link", '<a href=" /v1/session" />'],
+    ["a dot segment", '<img src="/x/../v1/me" alt="" />'],
+    ["a dot segment of its own", '<img src="/./v1/me" alt="" />'],
+    ["a relative path", '<img src="v1/me" alt="" />'],
+    ["a relative path from this folder", '<img src="./v1/me" alt="" />'],
+    ["a relative path from the folder above", '<img src="../v1/me" alt="" />'],
+    ["a relative path in a srcSet", '<img srcSet="favicon.svg 1x, v1/me 2x" alt="" />'],
+    ["a relative path of the compatible API", '<object data="3/companyinformation" />'],
+    ["a relative path in an SVG image", '<svg><image href="v1/me" /></svg>'],
+  ])("refuses a path of the server written with %s", async (_name, element) => {
+    for (const path of PROBES) {
+      const code = `export const x = ${element};`;
+      expect(await refusedBy(path, code, WAY), `${path}: ${code}\n${JSON.stringify(await refusals(path, code))}`).toBe(true);
+    }
+  });
+
+  it("refuses a string that a browser reads as a path of the server: a tab, a leading space, backslashes, a dot segment, https: with no host", async () => {
+    for (const code of [String.raw`export const path = "\t/v1/me";`, 'export const path = " /v1/me";', String.raw`export const path = "\\v1\\me";`, 'export const path = "/a/../3/x";', 'export const path = "https:/v1/me";', "export const path = `\\\\mcp`;"]) {
+      for (const path of PROBES) {
+        expect(await refusedBy(path, code, WAY), `${path}: ${code}`).toBe(true);
+      }
+    }
+  });
+
+  it("lets a relative path that is no path of the server, and a word that is none outside an address, through", async () => {
+    for (const code of [
+      'export const x = <img src="favicon.svg" alt="" />;',
+      'export const x = <a href="v1x" />;',
+      'export const x = <a href="#v1" />;',
+      'export const x = <input value="v1" readOnly />;',
+      'export const level = "3";',
+      'export const x = <h3 aria-level={3} data-version="v1" />;',
+    ]) {
+      for (const path of PROBES) {
+        expect((await refusals(path, code)).filter((found) => found.rule === WAY_RULE), `${path}: ${code}`).toEqual([]);
+      }
+    }
+  });
 });
 
 describe("a path stays in its own part of the repository (plan section 3; issue #13, I2)", () => {
@@ -1706,6 +1890,41 @@ describe("the named modules of plan 2.12, each with its one thing", () => {
   ] as const)("refuses %s in any other file", async (_name, code, refusal) => {
     for (const path of ["apps/web/src/probe.tsx", "apps/web/src/login/login-page.tsx", "packages/ui/src/probe.tsx"]) {
       expect(await refusedBy(path, code, refusal), `${path}: ${code}`).toBe(true);
+    }
+  });
+
+  // import() gives a module's namespace, whose values a loop reads with no
+  // name written, and so do import = require() and a module that passes all
+  // of it on.
+  it.each([
+    ["apps/web/src/login/probe.ts", "../api/navigate.ts", NAVIGATE],
+    ["apps/web/src/probe.tsx", "./api/navigate.ts", NAVIGATE],
+    ["apps/web/src/api/probe.ts", "./navigate.ts", NAVIGATE],
+    ["apps/web/src/oauth/consent.tsx", "../api/navigate.ts", NAVIGATE],
+    ["apps/web/src/app/chunk-reload.tsx", "../api/navigate.ts", NAVIGATE],
+    ["apps/web/src/login/probe.ts", "../api/Navigate.ts", NAVIGATE],
+    ["apps/web/src/login/probe.ts", "../api/navigate.ts?x", NAVIGATE],
+    ["apps/web/src/login/probe.ts", "../app/chunk-reload.tsx", RELOAD],
+    ["apps/web/src/app/probe.ts", "./chunk-reload.tsx", RELOAD],
+    ["apps/web/src/api/navigate.ts", "../app/chunk-reload.tsx", RELOAD],
+  ] as const)("refuses in %s a module's whole namespace from %s", async (path, from, refusal) => {
+    for (const code of [
+      `export async function go(address: string) {\n  const found = await import("${from}");\n  for (const value of Object.values(found)) {\n    if (typeof value === "object") {\n      (value as { to(x: string): void; reload(): void }).to(address);\n    }\n  }\n}`,
+      `export const all = import("${from}").then(Object.values);`,
+      `export * from "${from}";`,
+      `import found = require("${from}");\nexport const all = Object.values(found);`,
+    ]) {
+      expect(await refusedBy(path, code, refusal), `${path}: ${code}\n${JSON.stringify(await refusals(path, code))}`).toBe(true);
+    }
+  });
+
+  it("lets a file import a named function of navigate.ts, and a module load another by import()", async () => {
+    for (const [path, code] of [
+      ["apps/web/src/login/probe.ts", 'import { goToServer } from "../api/navigate.ts";\nexport const go = goToServer;'],
+      ["apps/web/src/oauth/consent.tsx", 'import { leaveFor } from "../api/navigate.ts";\nexport const go = (url: string) => { leaveFor(url); };'],
+      ["apps/web/src/login/probe.ts", 'export const page = import("../app/outside.tsx");'],
+    ] as const) {
+      expect((await refusals(path, code)).filter((found) => found.rule === WAY_RULE), `${path}: ${code}`).toEqual([]);
     }
   });
 

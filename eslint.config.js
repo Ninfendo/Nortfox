@@ -1096,12 +1096,171 @@ const PROPS_HELPERS = "/^(useRender|mergeProps)$/";
 /** The tags of the elements that load a file, leave the page or post a form through an attribute (LOADING_ATTRIBUTE). */
 const LOADING_TAG = /^(a|area|audio|base|body|button|embed|form|frame|iframe|image|img|input|link|meta|object|portal|script|source|table|td|th|track|use|video|feImage)$/;
 
-/** The attributes that make an element load a file, leave the page or post a form, in any case, as a spread's keys may name them. */
-const LOADING_ATTRIBUTE = /^(src|srcset|imagesrcset|href|xlinkhref|xlink:href|data|poster|action|formaction|ping|background|srcdoc|httpequiv|http-equiv|codebase|archive|manifest|dangerouslysetinnerhtml)$/i;
+/** SVG's presentation attributes that take a url(), which loads a file: a paint, a mask, a filter, a clip, a marker and a cursor. */
+const PRESENTATION = /^(fill|stroke|mask|filter|clipPath|clip-path|markerStart|marker-start|markerMid|marker-mid|markerEnd|marker-end|cursor)$/i;
+
+/**
+ * The attributes that make an element load a file, leave the page or post a
+ * form, in any case, as a spread's keys may name them, and SVG's
+ * presentation attributes (PRESENTATION).
+ */
+const LOADING_ATTRIBUTE = new RegExp(
+  `${/^(src|srcset|imagesrcset|href|xlinkhref|xlink:href|data|poster|action|formaction|ping|background|srcdoc|httpequiv|http-equiv|codebase|archive|manifest|dangerouslysetinnerhtml)$/.source}|${PRESENTATION.source}`,
+  "i",
+);
+
+/** The attributes whose value is a list of addresses, each with its size: srcset and imagesrcset. */
+const ADDRESS_LIST = /^(image)?srcset$/i;
+
+/**
+ * The CSS properties that take an image or a url(), as CSSOM, a style
+ * object and a style map name them, in camel case or with hyphens, with or
+ * without a vendor's prefix: a background, a mask, a border's image, a
+ * list's image, a cursor, content, a shape, a filter, a clip, a marker, a
+ * paint, a path and a reflection.
+ */
+const STYLE_LOADS =
+  /^(-?(webkit|moz|ms|o)-?)?(background(-?image)?|mask(-?(image|border(-?source)?|box-?image(-?source)?))?|border-?image(-?source)?|list-?style(-?image)?|cursor|content|shape-?outside|(backdrop-?)?filter|clip-?path|marker(-?(start|mid|end))?|fill|stroke|offset-?path|box-?reflect)$/i;
+
+/** The TypeScript wrappers of a value, which change only its type: as, satisfies, ! and <T>. */
+const TYPE_WRAPPERS = new Set(["TSAsExpression", "TSSatisfiesExpression", "TSNonNullExpression", "TSTypeAssertion"]);
+
+/**
+ * The text of a key as lint can read it: a string, a number, a template
+ * with no values, or a const that holds one of those, through a type's
+ * wrapper (constValue); ANY_KEY for any other, such as a parameter. So
+ * image[`src`] and image[KEY], with const KEY = "src", read the key src.
+ */
+function keyText(node, constOf, seen = new Set()) {
+  if (node.type === "Literal") {
+    return String(node.value);
+  }
+  if (node.type === "TemplateLiteral") {
+    return node.expressions.length === 0 ? (node.quasis[0]?.value.cooked ?? ANY_KEY) : ANY_KEY;
+  }
+  if (TYPE_WRAPPERS.has(node.type)) {
+    return keyText(node.expression, constOf, seen);
+  }
+  if (node.type === "Identifier" && !seen.has(node)) {
+    seen.add(node);
+    const value = constOf(node);
+    return value === undefined ? ANY_KEY : keyText(value, constOf, seen);
+  }
+  return ANY_KEY;
+}
+
+/** The key that a member reads, or that a property of an object literal or a pattern names, as lint can read it (keyText). */
+function writtenKey(node, constOf) {
+  const key = node.type === "MemberExpression" ? node.property : node.key;
+  if (node.computed) {
+    return keyText(key, constOf);
+  }
+  if (key.type === "Literal") {
+    return String(key.value);
+  }
+  return key.type === "PrivateIdentifier" ? `#${key.name}` : key.name;
+}
+
+/** A node with the TypeScript wrappers and the optional chain around it, up to the outermost: what its parent reads. */
+function unwrapped(node) {
+  let top = node;
+  while (TYPE_WRAPPERS.has(top.parent.type) || top.parent.type === "ChainExpression") {
+    top = top.parent;
+  }
+  return top;
+}
+
+/**
+ * Whether the function that a member gives is called or passed on: the
+ * member, through a conditional's branch, a logical, a sequence's last
+ * value and a type's wrapper, is called, stands before a dot (call, apply,
+ * bind), is an argument, or is the value of a name, an assignment, a
+ * default, a property, an item, a spread or an export. A read as a test, a
+ * JSX attribute's value, a result or an operand is no such use.
+ */
+function passesOn(node) {
+  let top = unwrapped(node);
+  for (;;) {
+    const { parent } = top;
+    const branch = parent.type === "ConditionalExpression" && parent.test !== top;
+    const last = parent.type === "SequenceExpression" && parent.expressions.at(-1) === top;
+    if (!(branch || last || parent.type === "LogicalExpression")) {
+      break;
+    }
+    top = unwrapped(parent);
+  }
+  const { parent } = top;
+  switch (parent.type) {
+    case "CallExpression":
+    case "NewExpression":
+    case "ArrayExpression":
+    case "SpreadElement":
+    case "ExportDefaultDeclaration":
+    case "YieldExpression":
+      return true;
+    case "MemberExpression":
+      return parent.object === top;
+    case "VariableDeclarator":
+      return parent.init === top;
+    case "AssignmentExpression":
+    case "AssignmentPattern":
+      return parent.right === top;
+    case "Property":
+      return parent.value === top && parent.parent.type === "ObjectExpression";
+    case "TaggedTemplateExpression":
+      return parent.tag === top;
+    default:
+      return false;
+  }
+}
+
+/** Whether an object pattern is the props of a component: the first parameter of a function with a component's name, maybe with a default. */
+function isComponentPattern(pattern) {
+  const held = pattern.parent.type === "AssignmentPattern" && pattern.parent.left === pattern ? pattern.parent : pattern;
+  const fn = held.parent;
+  return FUNCTION_VALUE.has(fn.type) || fn.type === "FunctionDeclaration" ? fn.params[0] === held && isComponentName(functionName(fn)) : false;
+}
+
+/** The name of a JSX attribute as it is written: its own, or its namespace and its own, as in xlink:href. */
+const attributeName = (name) => (name.type === "JSXNamespacedName" ? `${name.namespace.name}:${name.name.name}` : name.name);
+
+/**
+ * A path of the server, as the URL parser gives an address its path: /v1,
+ * /mcp, /openapi.json, /.well-known and the compatible API's /3, as Caddy
+ * passes them on. eslint-rules.test.ts holds it to SERVER_PATHS of
+ * scripts/guards/deploy.ts, which pins the Caddyfile.
+ */
+const SERVER_PATHNAME = /^\/(v1|mcp|openapi\.json|\.well-known|3)(\/|$)/u;
+
+/** Pages of the site at each depth, over HTTPS as an install serves it and over HTTP as the dev server does, from which a relative path is resolved. */
+const PAGES = ["https", "http"].flatMap((scheme) => ["page", "a/page", "a/b/page", "a/b/c/page", "a/b/c/d/page"].map((path) => new URL(`${scheme}://nortfox.example/${path}`)));
+
+/**
+ * Whether a browser reads `text` as an address of a path of the server on
+ * the page's own origin, from a page at any depth (PAGES). The URL parser
+ * drops a leading or trailing space or control character and every tab and
+ * line end, reads a backslash as a slash, takes https:/v1 on an HTTPS page
+ * as a path, and resolves dot segments, %2e among them. A relative path,
+ * such as v1/me, is read so only in an attribute that loads
+ * (`relativeToo`): elsewhere a word such as "3" is no address.
+ */
+function reachesServer(text, relativeToo) {
+  let start = 0;
+  while (start < text.length && text.charCodeAt(start) <= 0x20) {
+    start += 1;
+  }
+  if (!relativeToo && !/^(https?:|[/\\])/iu.test(text.slice(start).replaceAll(/[\t\n\r]/gu, ""))) {
+    return false;
+  }
+  return PAGES.some((page) => {
+    const url = URL.parse(text, page);
+    return url !== null && url.origin === page.origin && SERVER_PATHNAME.test(url.pathname);
+  });
+}
 
 /**
  * A list of refusals under a rule of its own, so a block that sets it
- * leaves the four guards' options alone. Each is one of four:
+ * leaves the four guards' options alone. Each is one of nine:
  *
  * - { selector, message }: a selector, as no-restricted-syntax takes it.
  * - { global, message, beforeADot, members }: the global of that name, not
@@ -1114,7 +1273,8 @@ const LOADING_ATTRIBUTE = /^(src|srcset|imagesrcset|href|xlinkhref|xlink:href|da
  *   the dot, so location.valueOf() is refused.
  * - { spread: true, message }: a spread attribute that gives an object,
  *   through a const's name, a conditional or another spread (valuesOf),
- *   with a key of LOADING_ATTRIBUTE, or a key that is not written; and a
+ *   with a key of LOADING_ATTRIBUTE, a key that is not written, or a style
+ *   that may load, as the style option reads one; and a
  *   spread that gives anything lint cannot read, such as a call's result or
  *   a parameter, on any element, components among them, which may pass it
  *   on to the DOM. A component's own props, spread whole onto a component or
@@ -1134,6 +1294,31 @@ const LOADING_ATTRIBUTE = /^(src|srcset|imagesrcset|href|xlinkhref|xlink:href|da
  *   folder (sourceFolderOf), or names a kind of file that is not in
  *   SOURCE_KINDS, without ?url or ?raw, in each way to load a module: an
  *   import, a re-export, import(), require(), and a type's import().
+ * - { memberKey, use, message }: a member whose key, as lint reads it, a
+ *   template or a const too (writtenKey), matches the pattern in any case:
+ *   with use "any", wherever it stands; with use "write", where it is
+ *   written to (isWrittenTo), and a key of Object.assign or defineProperties
+ *   onto an object that is there, or a key or an object that lint cannot
+ *   read there.
+ * - { calledMember, except, message }: a member of that name, by any key
+ *   that lint reads, that is called or passed on (passesOn), but on the
+ *   global that except names, called as it stands; a call of that name;
+ *   Reflect's or Object's way to the member by its key; and a destructuring
+ *   that takes it under another name, but a component's own prop, or under
+ *   its own name and then calls it or passes it on.
+ * - { module, message }: an import(), an export *, a require() or an
+ *   import = require() of that module, from the repository's root, by a
+ *   relative path in any case, with or without a query: its namespace
+ *   gives each export with no name written.
+ * - { style: true, message }: a JSX style that may set a property that
+ *   takes an image (STYLE_LOADS), a custom property or a key that is not
+ *   written, from a value that is not written as it stands (isFixed), or
+ *   that lint cannot read, but a component's own style (isComponentStyle);
+ *   and SVG's presentation attributes (PRESENTATION) from such a value. A
+ *   function is written as it stands: it holds no address.
+ * - { serverAddress: true, message }: a string or a template that a browser
+ *   reads as an address of a path of the server (reachesServer), and in an
+ *   attribute that loads, each address of a srcset, relative too.
  */
 const wayToServerRule = {
   meta: {
@@ -1171,6 +1356,30 @@ const wayToServerRule = {
             required: ["ownSource", "message"],
             additionalProperties: false,
           },
+          {
+            type: "object",
+            properties: { memberKey: { type: "string" }, use: { enum: ["any", "write"] }, message: { type: "string" } },
+            required: ["memberKey", "use", "message"],
+            additionalProperties: false,
+          },
+          {
+            type: "object",
+            properties: { calledMember: { type: "string" }, except: { type: "string" }, message: { type: "string" } },
+            required: ["calledMember", "except", "message"],
+            additionalProperties: false,
+          },
+          {
+            type: "object",
+            properties: { module: { type: "string" }, message: { type: "string" } },
+            required: ["module", "message"],
+            additionalProperties: false,
+          },
+          ...["style", "serverAddress"].map((kind) => ({
+            type: "object",
+            properties: { [kind]: { const: true }, message: { type: "string" } },
+            required: [kind, "message"],
+            additionalProperties: false,
+          })),
         ],
       },
     },
@@ -1207,9 +1416,86 @@ const wayToServerRule = {
             return givesLoading(property.argument, done, propsPass);
           }
           const key = propertyKey(property);
-          return key === ANY_KEY || LOADING_ATTRIBUTE.test(key);
+          return key === ANY_KEY || LOADING_ATTRIBUTE.test(key) || (/^style$/i.test(key) && styleLoads(property.value, new Set()));
         });
       });
+    const keyOf = (node) => writtenKey(node, constOf);
+    // A literal and the global undefined give nothing.
+    const givesNothing = (node) => node.type === "Literal" || (node.type === "Identifier" && node.name === "undefined" && (variableOf(sourceCode, node)?.defs.length ?? 0) === 0);
+    // A value that lint cannot read on: no const, no object literal, no branch to follow (valueFields).
+    const unread = (node, path) => !givesNothing(node) && valueFields(node, path, keys, constOf).length === 0;
+    // Whether a value is written as it stands: each part of it a literal, a template, a const of one of those, or a function.
+    const isFixed = (value) =>
+      [...valuesOf(value, keys, constOf, (node) => FUNCTION_VALUE.has(node.type))].every(
+        ([found, path]) => FUNCTION_VALUE.has(found.type) || found.type === "TemplateLiteral" || !unread(found, path),
+      );
+    // A component's own style: the style of its props' pattern, or props.style, which come from where the component
+    // is used as JSX, whose style the guard reads.
+    const isComponentStyle = (node, path) => {
+      if (node.type !== "Identifier") {
+        return false;
+      }
+      if (path.length === 1 && path[0] === "style") {
+        return isComponentProps(sourceCode, node, []);
+      }
+      const variable = variableOf(sourceCode, node);
+      const def = variable?.defs[0];
+      const held = def?.name.parent.type === "AssignmentPattern" ? def.name.parent : def?.name;
+      const property = held?.parent;
+      return (
+        path.length === 0 &&
+        def?.type === "Parameter" &&
+        def.node.parent.type !== "ExportDefaultDeclaration" &&
+        property.type === "Property" &&
+        property.value === held &&
+        propertyKey(property) === "style" &&
+        isComponentPattern(property.parent) &&
+        variable.references.every(({ identifier }) => !isWrittenTo(unwrapped(identifier)))
+      );
+    };
+    // Whether a style object that `value` gives sets a property that takes an image, a custom property or a key that
+    // is not written, from a value that is not written as it stands, or whether `value` gives a style that lint
+    // cannot read, but a component's own.
+    function styleLoads(value, done) {
+      return [...valuesOf(value, keys, constOf, isAttributes)].some(([found, path]) => {
+        if (!isAttributes(found, path)) {
+          return unread(found, path) && !isComponentStyle(found, path);
+        }
+        if (done.has(found)) {
+          return false;
+        }
+        done.add(found);
+        return found.properties.some((property) => {
+          if (property.type === "SpreadElement") {
+            return styleLoads(property.argument, done);
+          }
+          const key = keyOf(property);
+          return (key === ANY_KEY || key.startsWith("--") || STYLE_LOADS.test(key)) && !isFixed(property.value);
+        });
+      });
+    }
+    // Whether the objects that `value` gives hold a key that `named` takes, or one that is not written, or whether
+    // `value` gives one that lint cannot read.
+    const givesKey = (value, named, done) =>
+      [...valuesOf(value, keys, constOf, isAttributes)].some(([found, path]) => {
+        if (!isAttributes(found, path)) {
+          return unread(found, path);
+        }
+        if (done.has(found)) {
+          return false;
+        }
+        done.add(found);
+        return found.properties.some((property) => {
+          if (property.type === "SpreadElement") {
+            return givesKey(property.argument, named, done);
+          }
+          const key = keyOf(property);
+          return key === ANY_KEY || named(key);
+        });
+      });
+    // The method of a global object that a call calls, such as assign of Object.assign, or undefined.
+    const methodOf = (call, object) =>
+      call.callee.type === "MemberExpression" && call.callee.object.type === "Identifier" && call.callee.object.name === object ? keyOf(call.callee) : undefined;
     for (const option of context.options) {
       if ("selector" in option) {
         on(option.selector, (node) => {
@@ -1260,6 +1546,108 @@ const wayToServerRule = {
         });
         on("TSExternalModuleReference", (node) => {
           check(node.expression);
+        });
+      } else if ("memberKey" in option) {
+        const pattern = new RegExp(option.memberKey, "i");
+        const named = (key) => typeof key === "string" && pattern.test(key);
+        on("MemberExpression", (node) => {
+          if (named(keyOf(node)) && (option.use === "any" || isWrittenTo(unwrapped(node)))) {
+            context.report({ node, message: option.message });
+          }
+        });
+        if (option.use === "write") {
+          // Object.assign and defineProperties set each key that their objects give, onto an object that is there.
+          on("CallExpression", (node) => {
+            const method = methodOf(node, "Object");
+            const [target, ...given] = node.arguments;
+            if ((method === "assign" || method === "defineProperties") && target !== undefined && target.type !== "ObjectExpression") {
+              if ((method === "assign" ? given : given.slice(0, 1)).some((value) => givesKey(value, named, new Set()))) {
+                context.report({ node, message: option.message });
+              }
+            }
+          });
+        }
+      } else if ("calledMember" in option) {
+        const name = option.calledMember;
+        on("MemberExpression", (node) => {
+          const except = node.object.type === "Identifier" && node.object.name === option.except && unwrapped(node).parent.callee === unwrapped(node);
+          if (keyOf(node) === name && !except && passesOn(node)) {
+            context.report({ node, message: option.message });
+          }
+        });
+        // A call of a name taken by a destructuring, and Reflect's and Object's ways to read a member by its key.
+        on("CallExpression, NewExpression", (node) => {
+          const callee = node.callee.type === "Identifier" ? node.callee.name : undefined;
+          const byKey = [methodOf(node, "Reflect"), methodOf(node, "Object")].some((method) => method !== undefined) && node.arguments.some((argument) => keyText(argument, constOf) === name);
+          if (callee === name || byKey) {
+            context.report({ node, message: option.message });
+          }
+        });
+        // A destructuring that takes the member under another name, but a component's own prop. Under its own name,
+        // the name is the member still, so it is only read: not called or passed on (passesOn), as open.call(w, url),
+        // const away = open or [open] would.
+        on("ObjectPattern > Property", (node) => {
+          const value = node.value.type === "AssignmentPattern" ? node.value.left : node.value;
+          if (keyOf(node) !== name || isComponentPattern(node.parent)) {
+            return;
+          }
+          if (!(value.type === "Identifier" && value.name === name)) {
+            context.report({ node, message: option.message });
+            return;
+          }
+          for (const { identifier } of variableOf(sourceCode, value)?.references ?? []) {
+            if (identifier !== value && passesOn(identifier)) {
+              context.report({ node: identifier, message: option.message });
+            }
+          }
+        });
+      } else if ("module" in option) {
+        const target = resolve(ROOT, option.module).toLowerCase();
+        const check = (source) => {
+          if (source?.type === "Literal" && typeof source.value === "string" && source.value.startsWith(".")) {
+            const [file = ""] = /^[^?#]*/u.exec(source.value) ?? [];
+            if (resolve(dirname(context.filename), file).toLowerCase() === target) {
+              context.report({ node: source, message: option.message });
+            }
+          }
+        };
+        on("ImportExpression, ExportAllDeclaration", (node) => {
+          check(node.source);
+        });
+        on('CallExpression[callee.name="require"]', (node) => {
+          check(node.arguments[0]);
+        });
+        on("TSExternalModuleReference", (node) => {
+          check(node.expression);
+        });
+      } else if ("style" in option) {
+        on("JSXAttribute", (node) => {
+          const name = attributeName(node.name);
+          if (node.value?.type !== "JSXExpressionContainer") {
+            return;
+          }
+          const { expression } = node.value;
+          if (/^style$/i.test(name) ? styleLoads(expression, new Set()) : PRESENTATION.test(name) && !isFixed(expression)) {
+            context.report({ node, message: option.message });
+          }
+        });
+      } else if ("serverAddress" in option) {
+        on("Literal", (node) => {
+          if (typeof node.value !== "string") {
+            return;
+          }
+          const attribute = node.parent.type === "JSXAttribute" && node.parent.value === node ? attributeName(node.parent.name) : "";
+          const loads = LOADING_ATTRIBUTE.test(attribute);
+          // Each address of a srcset, before its size.
+          const addresses = loads && ADDRESS_LIST.test(attribute) ? [node.value, ...node.value.split(",").map((candidate) => candidate.trim().split(/\s+/u)[0] ?? "")] : [node.value];
+          if (addresses.some((address) => reachesServer(address, loads))) {
+            context.report({ node, message: option.message });
+          }
+        });
+        on("TemplateLiteral", (node) => {
+          if (reachesServer(node.quasis[0]?.value.cooked ?? "", false)) {
+            context.report({ node, message: option.message });
+          }
         });
       } else {
         on("JSXSpreadAttribute", (node) => {
@@ -1408,13 +1796,6 @@ const elementsOnlyInApply = {
 const wayMessage =
   "The web app and packages/ui reach the server only through the generated client's fetch, and leave the page only through apps/web/src/api/navigate.ts (plan 2.12).";
 
-/**
- * A path of the server: /v1, /mcp, /openapi.json, /.well-known and the
- * compatible API's /3, as Caddy passes them on. eslint-rules.test.ts holds
- * it to SERVER_PATHS of scripts/guards/deploy.ts, which pins the Caddyfile.
- */
-const SERVER_PATH = String.raw`/^\x2F(v1|mcp|openapi[.]json|[.]well-known|3)([\x2F?#]|$)/`;
-
 /** A worklet loads a module from an address, as a worker does. */
 const worklets = ["Worklet", "addModule", "audioWorklet", "paintWorklet", "layoutWorklet", "animationWorklet"];
 
@@ -1468,9 +1849,6 @@ const nameAnywhere = (name) => [`Identifier[name=${name}]`, `Literal[value=${nam
 /** The global object by the other names that a member gives it: globalThis.window, window.self, document.defaultView, a frame's contentWindow. */
 const WINDOW_MEMBERS = "/^(window|self|frames|globalThis|opener|defaultView|contentWindow)$/";
 
-/** What open() is called on when it opens a window or a document: the global object, or a window or a document that a member gives. */
-const OPENS = ":matches([object.name=/^(window|globalThis|self|document|frames|top|parent|opener)$/], [object.property.name=/^(window|self|frames|top|parent|opener|defaultView|contentWindow|view|document|ownerDocument)$/])";
-
 /** The CSS that loads a file: url( and the other functions that load, and @import, in any case. */
 const CSS_LOADS = "/(url|image-set|-webkit-image-set|image|cross-fade|element|src)\\(|@import/i";
 
@@ -1483,13 +1861,21 @@ const REFUSED_ATTRIBUTES = "/^(action|formAction|ping|xlinkHref|background|codeB
 /**
  * The members that make an element load a file when they are set: an
  * address, each part of a link's address (a link sets its href from them),
- * and baseVal, which sets an SVG element's href.
+ * baseVal, which sets an SVG element's href, an element's style, and a
+ * style's property that takes an image (STYLE_LOADS), on any object, since a
+ * style may stand under any name.
  */
-const LOADING_MEMBERS =
-  "/^(src|srcset|href|data|poster|action|formAction|ping|background|codeBase|archive|imageSrcset|protocol|username|password|host|hostname|port|pathname|search|hash|baseVal)$/i";
+const LOADING_MEMBERS = new RegExp(
+  `${/^(src|srcset|href|data|poster|action|formAction|ping|background|codeBase|archive|imageSrcset|protocol|username|password|host|hostname|port|pathname|search|hash|baseVal|style)$/.source}|${STYLE_LOADS.source}`,
+  "i",
+);
 
-/** The attributes that setAttribute makes load a file, with or without the xlink prefix, and a style, which may. */
-const LOADING_ATTRIBUTE_NAMES = "/^(xlink:)?(src|srcset|imagesrcset|href|data|poster|action|formaction|ping|background|codebase|archive|srcdoc|http-equiv|style)$/i";
+/** The members that set an attribute or a style through another object: an attribute's node, a style's text and its typed map, a sheet's rules. */
+const SETS_THROUGH = /^(setAttributeNode|setAttributeNodeNS|setNamedItem|setNamedItemNS|getAttributeNode|getAttributeNodeNS|getNamedItem|getNamedItemNS|attributes|cssText|insertRule|adoptedStyleSheets|replaceSync|setProperty|attributeStyleMap|styleMap)$/;
+
+/** The attributes that setAttribute makes load a file, with or without the xlink prefix, a style, which may, and SVG's presentation attributes, which take a url(). */
+const LOADING_ATTRIBUTE_NAMES =
+  "/^(xlink:)?(src|srcset|imagesrcset|href|data|poster|action|formaction|ping|background|codebase|archive|srcdoc|http-equiv|style|fill|stroke|mask|filter|clip-path|marker-start|marker-mid|marker-end|cursor)$/i";
 
 /** A string, as a call's argument or a type may hold a tag's name, as a test's getByRole("link") does. A JSX variant such as variant="link" is no tag either. */
 const notATag = ':not(:matches(CallExpression, NewExpression) > .arguments, TSLiteralType > .literal, JSXAttribute[name.name="variant"] > .value)';
@@ -1544,8 +1930,9 @@ const NAMESPACE_EXPORT = "ExportAllDeclaration[exported.type]";
  * local rule's, no-way-to-server, beside the four guards, so each named
  * module of plan 2.12 drops only its one group in a block of its own, and
  * every other rule of its package holds. Each group is a list of refusals
- * (wayToServerRule): selectors, as no-restricted-syntax takes them, globals
- * and the spread attributes.
+ * (wayToServerRule): selectors, as no-restricted-syntax takes them, globals,
+ * the spread attributes, and checks that read a key, a style, an address or
+ * a module's path as a browser does.
  *
  * - always: a declaration that the build drops (AMBIENT): a declare line,
  *   a function's signature, a namespace and declare global, so no
@@ -1565,8 +1952,16 @@ const NAMESPACE_EXPORT = "ExportAllDeclaration[exported.type]";
  *   address (LOCATION_MEMBERS), so location.valueOf() and location.replace
  *   are refused; Location; a member of location written to in any way: an
  *   assignment, ++, a destructuring's pattern, a for-in or for-of; open, by
- *   its own name or as a value, and .open() of a window or a document by any
- *   path; history, which reloads with go(0) and may leave the app, as a
+ *   its own name or as a value, and a member named open, by any key that
+ *   lint reads (a template or a const too), that is called, stands before a
+ *   dot, is passed on or is held under another name (passesOn): a document's
+ *   open() with three arguments opens a window, as the global object's
+ *   does, and any value may be a window or a document, such as this in a
+ *   listener, an event's target or a node's root; a call of a name open,
+ *   Reflect's or Object's way to the member by its key, and a destructuring
+ *   that takes it under another name, but a component's own prop, or under
+ *   its own name and then calls it or passes it on. indexedDB.open is no
+ *   such open; history, which reloads with go(0) and may leave the app, as a
  *   global and as a member of the global object, and History; React
  *   Router's document navigations, its data routers by any spelling, whose
  *   loaders send the browser to any address that a redirect gives (the app
@@ -1590,7 +1985,13 @@ const NAMESPACE_EXPORT = "ExportAllDeclaration[exported.type]";
  *   document anywhere but before a dot; write and writeln of any
  *   document, execCommand, a frame's contentDocument and
  *   createHTMLDocument, as members, strings or keys; srcDoc; url(
- *   and the other CSS that loads, in any string or template; a JSX href,
+ *   and the other CSS that loads, in any string or template; a JSX style
+ *   whose property that takes an image (STYLE_LOADS), custom property or key
+ *   that is not written takes a value that is not written as it stands, a
+ *   literal, a template or a const of one, or a style that lint cannot read
+ *   but a component's own, which comes from where the component is used as
+ *   JSX (the style of wayToServerRule); SVG's presentation attributes that
+ *   take a url() (PRESENTATION) from such a value; a JSX href,
  *   srcSet, imageSrcSet, data or poster that is not written as it stands,
  *   in any case; a form's action and formAction, a ping, an httpEquiv, an
  *   xlink:href and the old attributes that load, and React Router's <Form>,
@@ -1600,15 +2001,22 @@ const NAMESPACE_EXPORT = "ExportAllDeclaration[exported.type]";
  *   props that Base UI's useRender and mergeProps take, read the same way,
  *   and a component used as anything but JSX (the spread of
  *   wayToServerRule); useRender and mergeProps under another name or as a
- *   value; a namespace passed on by export * as; and a string that starts with a
- *   path of the server.
+ *   value; a namespace passed on by export * as; and a string that a
+ *   browser reads as an address of a path of the server (reachesServer):
+ *   one that starts with the path, or with a space, a control character, a
+ *   tab, a line end, a backslash or https: before it, or with a dot segment
+ *   in it, and in an attribute that loads, a relative path such as v1/me
+ *   too, from a page at any depth.
  * - navigate: location.assign, and navigate.ts's own way out, leaving,
- *   which only apps/web/src/api/navigate.ts uses.
+ *   which only apps/web/src/api/navigate.ts uses, and an import(), an
+ *   export * or a require() of navigate.ts, whose namespace holds leaving
+ *   and gives it with no name written (the module of wayToServerRule).
  * - reload: location.reload, and chunk-reload.tsx's own reloading,
  *   chunkFailed and chunksLoaded, which only
  *   apps/web/src/app/chunk-reload.tsx uses (D46): chunkFailed reloads, and
  *   with a storage that keeps no mark, or after chunksLoaded, it reloads
- *   each time.
+ *   each time; and an import(), an export * or a require() of
+ *   chunk-reload.tsx.
  * - client: createClient, which only apps/web/src/api/client.ts calls.
  * - operationMap: the client's operation map, which only navigate.ts and
  *   apps/web/src/frame/menu.ts read (D27).
@@ -1635,14 +2043,19 @@ const NAMESPACE_EXPORT = "ExportAllDeclaration[exported.type]";
  *   cloneElement and React DOM's resource hints by any spelling, React's
  *   JSX runtime, a JSX <link>, <style> or <script>, a tag's name as a value,
  *   an element's src, href or another member that loads (LOADING_MEMBERS:
- *   each part of a link's address too, and an SVG element's href.baseVal),
- *   written to in any way (an assignment, ++, a destructuring's pattern, a
- *   for-in or for-of), or set by Object.assign, Object.defineProperty or
- *   defineProperties, Reflect.set or defineProperty, or setAttribute (with
- *   a name that loads or that is not written), an attribute's node, whose
- *   value sets the attribute, a style set through CSSOM, as theme/apply.ts
- *   sets the tokens, and a style sheet's text. JSX gives an element its
- *   style.
+ *   each part of a link's address too, an SVG element's href.baseVal, an
+ *   element's style, and a style's property that takes an image, on any
+ *   object, since a style may stand under any name), by any key that lint
+ *   reads, a template or a const too, written to in any way (an assignment,
+ *   ++, a destructuring's pattern, a for-in or for-of), or set by
+ *   Object.assign or defineProperties onto an object that is there, with
+ *   such a key, a key that is not written or an object that lint cannot
+ *   read, by Object.defineProperty, Reflect.set or defineProperty, or by
+ *   setAttribute (with a name that loads, SVG's presentation attributes
+ *   among them, or that is not written); an attribute's node, whose value
+ *   sets the attribute, a style set through CSSOM, as theme/apply.ts sets
+ *   the tokens, a style's typed map, and a style sheet's text (SETS_THROUGH,
+ *   by any key that lint reads). JSX gives an element its style.
  * - logoSrc: a JSX src that is not written as it stands, in any case, which
  *   only packages/ui/src/brands/logo.tsx gives, from its fixed map (D51).
  *
@@ -1671,7 +2084,7 @@ const WAY_TO_SERVER = {
     { global: "Location", beforeADot: false },
     `MemberExpression[object.name="location"]:matches(${WRITTEN_TO})`,
     { global: "open", beforeADot: false },
-    `${memberNamed('"open"')}${OPENS}`,
+    { calledMember: "open", except: "indexedDB" },
     'JSXAttribute[name.name="reloadDocument"]',
     ...nameAnywhere('"redirectDocument"'),
     ...nameAnywhere(DATA_ROUTERS),
@@ -1699,6 +2112,7 @@ const WAY_TO_SERVER = {
     `:matches(Literal[value=${DOCUMENT_WRITES}]:not(JSXAttribute > .value, TSLiteralType > .literal), TemplateElement[value.cooked=${DOCUMENT_WRITES}])`,
     `Property:matches([key.name=${DOCUMENT_WRITES}], [key.value=${DOCUMENT_WRITES}])`,
     `:matches(Literal[value=${CSS_LOADS}], TemplateElement[value.cooked=${CSS_LOADS}])`,
+    { style: true },
     `JSXAttribute[name.name=${WRITTEN_ATTRIBUTES}][value.type="JSXExpressionContainer"]`,
     `JSXAttribute[name.name=${REFUSED_ATTRIBUTES}]`,
     'JSXAttribute[name.namespace.name="xlink"]',
@@ -1710,11 +2124,10 @@ const WAY_TO_SERVER = {
     `MemberExpression[property.name=${PROPS_HELPERS}]:not(CallExpression > .callee)`,
     NAMESPACE_EXPORT,
     'JSXOpeningElement[name.name="Form"]',
-    `Literal[value=${SERVER_PATH}]`,
-    `TemplateLiteral > TemplateElement:first-child[value.cooked=${SERVER_PATH}]`,
+    { serverAddress: true },
   ],
-  navigate: [`${memberNamed('"assign"')}[object.name="location"]`, ...nameAnywhere('"leaving"')],
-  reload: [`${memberNamed('"reload"')}[object.name="location"]`, ...nameAnywhere("/^(reloading|chunkFailed|chunksLoaded)$/")],
+  navigate: [`${memberNamed('"assign"')}[object.name="location"]`, ...nameAnywhere('"leaving"'), { module: "apps/web/src/api/navigate.ts" }],
+  reload: [`${memberNamed('"reload"')}[object.name="location"]`, ...nameAnywhere("/^(reloading|chunkFailed|chunksLoaded)$/"), { module: "apps/web/src/app/chunk-reload.tsx" }],
   client: nameAnywhere('"createClient"'),
   operationMap: ["ImportDeclaration, ExportNamedDeclaration, ExportAllDeclaration, ImportExpression"].map(
     (nodes) => `:matches(${nodes})[source.value=/^@nortfox\\x2Fclient\\x2Foperation-map$/]`,
@@ -1738,14 +2151,13 @@ const WAY_TO_SERVER = {
     "JSXOpeningElement[name.name=/^(link|style|script)$/]",
     `Literal[value=${loadingTags}]${notATag}`,
     `TemplateLiteral[expressions.length=0]${notATag} > TemplateElement[value.cooked=${loadingTags}]`,
-    `${memberNamed(LOADING_MEMBERS)}:matches(${WRITTEN_TO})`,
-    `CallExpression[callee.object.name="Object"][callee.property.name=/^(assign|defineProperties)$/] > ObjectExpression.arguments > Property:matches([key.name=${LOADING_MEMBERS}], [key.value=${LOADING_MEMBERS}])`,
-    `CallExpression:matches([callee.object.name="Reflect"][callee.property.name=/^(set|defineProperty)$/], [callee.object.name="Object"][callee.property.name="defineProperty"]):matches([arguments.1.type!="Literal"], [arguments.1.value=${LOADING_MEMBERS}])`,
+    { memberKey: LOADING_MEMBERS.source, use: "write" },
+    `CallExpression:matches([callee.object.name="Reflect"][callee.property.name=/^(set|defineProperty)$/], [callee.object.name="Object"][callee.property.name="defineProperty"]):matches([arguments.1.type!="Literal"], [arguments.1.value=/${LOADING_MEMBERS.source}/i])`,
     `CallExpression[callee.property.name="setAttribute"]:matches([arguments.0.type!="Literal"], [arguments.0.value=${LOADING_ATTRIBUTE_NAMES}])`,
     `CallExpression[callee.property.name="setAttributeNS"]:matches([arguments.1.type!="Literal"], [arguments.1.value=${LOADING_ATTRIBUTE_NAMES}])`,
-    // An attribute's node sets the attribute through its value.
-    memberNamed("/^(setAttributeNode|setAttributeNodeNS|setNamedItem|setNamedItemNS|getAttributeNode|getAttributeNodeNS|getNamedItem|getNamedItemNS|attributes|cssText|insertRule|adoptedStyleSheets|replaceSync|setProperty)$/"),
-    'AssignmentExpression > MemberExpression.left:matches([property.name="style"], [object.property.name="style"])',
+    // An attribute's node sets the attribute through its value, and a style's text and map set its properties.
+    { memberKey: SETS_THROUGH.source, use: "any" },
+    'AssignmentExpression > MemberExpression.left[object.property.name="style"]',
   ],
   logoSrc: ['JSXAttribute[name.name=/^src$/i][value.type="JSXExpressionContainer"]'],
 };
