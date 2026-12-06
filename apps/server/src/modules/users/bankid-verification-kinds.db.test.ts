@@ -268,7 +268,7 @@ describe("the two kinds of BankID order for a verification", () => {
       ["IPv4", "203.0.113.64", "198.51.100.9"],
       ["IPv4-mapped", "203.0.113.64", "::ffff:198.51.100.9"],
       ["IPv6, by its /64", "2001:db8:0:1::5", "2001:db8:0:2::9"],
-    ])("another device address than the public start address of its family fails an order for this device, %s, and a later collect with the right nonce answers failed and asks BankID nothing", async (_case, start, device) => {
+    ])("another device address than the public start address of its family fails an order for this device, %s, at the collect that finds it complete with or without the nonce, and a later collect with the right nonce answers failed and asks BankID nothing", async (_case, start, device) => {
       const { number, session } = await twoSessions();
       const order = await started(standServer, session, "this-device", start);
       const nonce = await standNonce(order.orderId);
@@ -279,6 +279,15 @@ describe("the two kinds of BankID order for a verification", () => {
       const collects = await standCollects(order.orderId);
       expect(await jsonOf(await collectVerification(standServer, session, order.orderId, undefined, { nonce }))).toEqual({ status: "failed" });
       expect(await standCollects(order.orderId)).toBe(collects);
+      // Without the nonce the same refusal comes, at the collect that finds the order complete at BankID, as the web app polls before the app comes back.
+      const second = await started(standServer, session, "this-device", start);
+      const secondNonce = await standNonce(second.orderId);
+      await standComplete(second.orderId, number, device);
+      expect(await jsonOf(await collectVerification(standServer, session, second.orderId), 422)).toEqual(ORDER_UNKNOWN);
+      expect(await orderRow(second.orderId)).toMatchObject({ status: "failed", personal_identity_number: null });
+      const secondCollects = await standCollects(second.orderId);
+      expect(await jsonOf(await collectVerification(standServer, session, second.orderId, undefined, { nonce: secondNonce }))).toEqual({ status: "failed" });
+      expect(await standCollects(second.orderId)).toBe(secondCollects);
       await standServer.app.afterAnswer.idle();
       expect(standServer.reports.slice(reports)).toEqual([]);
     });

@@ -261,6 +261,26 @@ describe("the scan of a BankID order's answers", () => {
     expect(() => {
       expectNoSecretsInAnswers([], [new Error("The device 198.51.100.9 differs.")], addresses);
     }).toThrow("A password or a code reached a report.");
+    // A sentence's last period and a port end an address, as nothing that cannot make it part of a longer address does.
+    for (const text of [
+      "BankID saw the device at 198.51.100.9.",
+      "BankID saw the device at 198.51.100.9:443",
+      "BankID saw the device at 198.51.100.9: no match",
+      "BankID saw the device at 2001:0db8:0000:0000:0000:0000:0000:0009.",
+      "BankID saw the device at [2001:0db8:0000:0000:0000:0000:0000:0009]:443",
+    ]) {
+      expect(() => {
+        expectNoSecretsInAnswers([], [new Error(text)], addresses);
+      }, text).toThrow("A password or a code reached a report.");
+      expect(() => {
+        expectNoSecretsInAnswers([JSON.stringify({ detail: text })], [], addresses);
+      }, text).toThrow("A password or a code reached an answer.");
+      expect(holdsSecret(JSON.stringify({ message: text }), addresses), text).toBe(true);
+    }
+    // A dot with a digit after it, or before it, makes it part of a longer address.
+    expect(() => {
+      expectNoSecretsInAnswers([], [new Error("Not 198.51.100.9.5, nor 4.198.51.100.9, nor 2001:0db8:0000:0000:0000:0000:0000:0009.1.")], addresses);
+    }).not.toThrow();
     expect(holdsSecret(JSON.stringify({ details: { ipAddress: "198.51.100.9" } }), addresses)).toBe(true);
     expect(holdsSecret(JSON.stringify({ kept: `\\x${Buffer.from("198.51.100.9").toString("hex")}` }), addresses)).toBe(true);
     expect(holdsSecret(JSON.stringify({ details: { ipAddress: "198.51.100.90" } }), addresses)).toBe(false);

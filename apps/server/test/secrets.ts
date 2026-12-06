@@ -295,14 +295,23 @@ export function isRecoveryCodeAnswer(body: string): boolean {
   );
 }
 
-/** Whether a text holds one of the addresses that BankID saw on a device, as a whole address, in any letter case: no digit, letter, dot or colon beside it. */
+/**
+ * Whether a text holds one of the addresses that BankID saw on a device, as a
+ * whole address, in any letter case: nothing beside it makes it part of a
+ * longer address. Before it, that is a digit, a letter or a colon, or a dot
+ * after a digit. After it, a digit, a letter, or a dot before a digit, and
+ * after an IPv6 address a colon too. So a sentence's last period ends an
+ * address, and so does a port after an IPv4 address.
+ */
 function holdsDeviceAddress(text: string, secrets: SecretsInClear): boolean {
   const folded = text.toLowerCase();
   return (secrets.deviceAddresses ?? []).some((address) => {
-    const at = (from: number): number => folded.indexOf(address.toLowerCase(), from);
-    for (let found = at(0); found !== -1; found = at(found + 1)) {
-      const around = `${folded.charAt(found - 1)}${folded.charAt(found + address.length)}`;
-      if (!/[0-9a-z.:]/.test(around)) {
+    const sought = address.toLowerCase();
+    const longerAfter = sought.includes(":") ? /^(?:[0-9a-z:]|\.[0-9])/ : /^(?:[0-9a-z]|\.[0-9])/;
+    for (let found = folded.indexOf(sought); found !== -1; found = folded.indexOf(sought, found + 1)) {
+      const before = folded.slice(Math.max(0, found - 2), found);
+      const after = folded.slice(found + sought.length, found + sought.length + 2);
+      if (!/(?:[0-9a-z:]|[0-9]\.)$/.test(before) && !longerAfter.test(after)) {
         return true;
       }
     }
