@@ -12,7 +12,8 @@
 // switcher, and "Alla företag" at its foot opens the picker's page. The
 // search takes at most the 200 characters that listCompanies takes, and a
 // refusal whose pointer is the query shows on it. A failure of Senaste
-// hides no search's matches. The switch itself, its cache, its route and
+// hides no search's matches. While a failure stands in place of the lists,
+// the keys reach no row and no count line shows. The switch itself, its cache, its route and
 // the focus after it, is switch.browser.test.tsx's.
 
 import type { Company, Session } from "@nortfox/client";
@@ -21,7 +22,7 @@ import { initialsOf } from "@nortfox/ui";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { MemoryRouter, useLocation } from "react-router";
-import { COMPANY, COMPANY_B, SESSION, SESSION_IN_COMPANY, choiceOf, companiesPage, fakeClient, madeUpCompanies, refusal } from "../../test/fake-client.ts";
+import { COMPANY, COMPANY_B, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, choiceOf, companiesPage, fakeClient, madeUpCompanies, refusal } from "../../test/fake-client.ts";
 import { renderSession } from "../../test/session-probe.tsx";
 import { useSession } from "../app/session.tsx";
 import { SEARCH_MAX_LENGTH } from "./lists.ts";
@@ -271,6 +272,57 @@ describe("the company switcher", () => {
     await expect.element(option(COMPANY_B.name)).toBeVisible();
     expect(page.getByRole("dialog").getByRole("alert").elements()).toEqual([]);
     expect(page.getByRole("option").elements()).toHaveLength(1);
+  });
+
+  it("moves to no row and switches to none while a failure of the lists stands in their place", async () => {
+    const detail = "Made-up detail of service-unavailable.";
+    const onChosen = vi.fn();
+    const selectCompany = vi.fn(() => Promise.resolve<Session>(SESSION_IN_B));
+    // Senaste holds a company, but the list of all companies failed, so no row shows.
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION_IN_COMPANY),
+      listCompanies: () => Promise.reject(refusal(503, "service-unavailable", detail)),
+      listRecentCompanies: () => Promise.resolve({ companies: [choiceOf(COMPANY_B)] }),
+      selectCompany,
+    });
+    await renderSession(
+      client,
+      <MemoryRouter initialEntries={["/"]}>
+        <Shown onChosen={onChosen} />
+      </MemoryRouter>,
+    );
+    await open();
+    await expect.element(page.getByRole("dialog").getByRole("alert")).toHaveTextContent(detail);
+    expect(page.getByRole("option").elements()).toEqual([]);
+    await userEvent.keyboard("{ArrowDown}");
+    expect(search().element().getAttribute("aria-activedescendant")).toBeNull();
+    await userEvent.keyboard("{Enter}");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(selectCompany).not.toHaveBeenCalled();
+    expect(onChosen).not.toHaveBeenCalled();
+    // No list shows, so the search names none.
+    expect(search().element().getAttribute("aria-expanded")).toBe("false");
+    expect(search().element().getAttribute("aria-controls")).toBeNull();
+  });
+
+  it("shows no count line while a failure of the lists stands in their place", async () => {
+    const detail = "Made-up detail of service-unavailable.";
+    // Alla företag holds more companies than the popover shows, but Senaste failed, so no row shows.
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION_IN_COMPANY),
+      listCompanies: (input) => Promise.resolve(companiesPage([COMPANY, ...madeUpCompanies(14)].slice(0, input?.limit ?? 100), 15)),
+      listRecentCompanies: () => Promise.reject(refusal(503, "service-unavailable", detail)),
+    });
+    await renderSession(
+      client,
+      <MemoryRouter initialEntries={["/"]}>
+        <Shown onChosen={() => undefined} />
+      </MemoryRouter>,
+    );
+    await open();
+    await expect.element(page.getByRole("dialog").getByRole("alert")).toHaveTextContent(detail);
+    expect(page.getByRole("option").elements()).toEqual([]);
+    expect(document.body.textContent).not.toContain(t("companies.count-search-more", { shown: 12, total: 15 }));
   });
 
   it("takes at most 200 characters in its search, and shows a refusal of the query on the search field", async () => {

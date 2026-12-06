@@ -5,9 +5,11 @@
 // cache of the old company goes, with no second getSession (session.tsx).
 // One choice at a time. While it runs, the session reads nothing: its
 // answer would be older than the choice, and news that comes meanwhile is
-// read once the choice has ended (D41). A choice that failed keeps its key,
-// so "Försök igen", or the same row again, sends the same key and gets the
-// first answer (D18).
+// read once the choice has ended (D41). An answer that comes after the
+// tab's own logout, or after the session ended, is dropped: the page stays
+// on the login page, and no tab hears of it. A choice that failed keeps
+// its key, so "Försök igen", or the same row again, sends the same key and
+// gets the first answer (D18).
 
 import type { Session } from "@nortfox/client";
 import { useCallback, useRef, useState } from "react";
@@ -43,19 +45,21 @@ export function useChoose(onChosen: (session: Session) => void): { readonly choi
       const write = writes.current.get(companyId) ?? keyedWrite((options) => client.selectCompany({ companyId }, options));
       writes.current.set(companyId, write);
       setChoice({ companyId });
-      const done = choosing();
+      const started = choosing();
       write.run().then(
         (session) => {
           busy.current = false;
           writes.current.delete(companyId);
           setChoice(undefined);
-          onChosen(session);
-          done();
+          if (started.current()) {
+            onChosen(session);
+          }
+          started.done();
         },
         (error: unknown) => {
           busy.current = false;
           setChoice({ companyId, failure: failureOf(error) });
-          done();
+          started.done();
         },
       );
     },

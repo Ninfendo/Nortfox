@@ -2,7 +2,8 @@
 
 // The top bar's place for slice 3r (issue #13, N1; plan 2.7, D28;
 // docs/design/app-shell.md): at the right end, for the messages and the
-// bell. In 2d it is empty and takes no width. Two 32 px icon buttons there,
+// bell. In 2d it is empty and takes no width, not even the bar's gap before
+// it, at 360 px and at 1280 px. Two 32 px icon buttons there,
 // beside the toggle, the title and the logout that stands in for the user
 // menu until it comes, give no horizontal page scroll at 360 px or at
 // 1280 px.
@@ -40,7 +41,8 @@ afterEach(async () => {
 });
 
 describe("the top bar's place for 3r", () => {
-  it("is at the right end of the top bar, empty, and takes no width (N1)", async () => {
+  it.each([360, 1280])("is at the right end of the top bar, empty, and takes no width, not even a gap, at %i px (N1)", async (width) => {
+    await page.viewport(width, 740);
     await renderApp(client(), "/");
     await expect.element(page.getByRole("heading", { level: 1, name: t("start.title") })).toBeVisible();
     const found = place();
@@ -48,6 +50,14 @@ describe("the top bar's place for 3r", () => {
     expect(found?.getBoundingClientRect().width).toBe(0);
     expect(found?.parentElement?.tagName).toBe("HEADER");
     expect(found?.parentElement?.lastElementChild).toBe(found);
+    // The last control before the place ends where the bar's content ends: the bar's right edge less its padding.
+    const bar = document.querySelector("header");
+    if (bar === null) {
+      throw new Error("The frame has no top bar.");
+    }
+    const end = bar.getBoundingClientRect().right - Number.parseFloat(getComputedStyle(bar).paddingRight);
+    const logout = page.getByRole("banner").getByRole("button", { name: t("session.logout") }).element();
+    expect(logout.getBoundingClientRect().right).toBe(end);
   });
 
   it.each([360, 1280])("fits two icon buttons with no horizontal page scroll at %i px (N1)", async (width) => {

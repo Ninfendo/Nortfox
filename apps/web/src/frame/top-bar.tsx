@@ -3,7 +3,8 @@
 // The frame's top bar (docs/design/app-shell.md, Top bar; plan 2.6 and
 // 2.7): 52 px, with the sidebar's toggle, a hairline, the page's title in
 // one line, and at its right end the place for slice 3r's messages and
-// bell, which takes no width and holds nothing in 2d (D28). The toggle is
+// bell, which holds nothing in 2d (D28). Empty, it is hidden, so it takes
+// no width, not even the bar's gap before it. The toggle is
 // "Öppna menyn" under 768 px, where it opens the sheet, and "Meny" from
 // 768 px, where it collapses the sidebar to its icons (D54). Until slice
 // 2d's part 4b brings the user menu, "Logga ut från NortFox" stands here,
@@ -37,7 +38,7 @@ export function TopBar({ title, place, logout, toggleRef }: TopBarProps) {
       <div className="shrink-0">
         <LogoutAction logout={logout} />
       </div>
-      <div data-slot="place" className="flex shrink-0 items-center gap-1">
+      <div data-slot="place" className="flex shrink-0 items-center gap-1 empty:hidden">
         {place}
       </div>
     </header>

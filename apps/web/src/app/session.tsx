@@ -13,7 +13,8 @@
 // shows the session's company, the picker or the login page. The tab hears
 // them from its start, while its first read runs and while the failed look
 // shows too. No news is lost, and no answer older than the tab's own change
-// of the session is taken.
+// of the session is taken: neither a read's nor a choice's that answers
+// after the tab's own logout or the end of its session.
 
 import type { Session } from "@nortfox/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -39,14 +40,25 @@ export interface SessionApi {
   /** A company was chosen: the page takes the session that selectCompany answered, and the other tabs hear of it. */
   readonly chose: (session: Session) => void;
   /**
-   * A choice of company has started, and the function this gives ends it,
-   * after chose() or a failure: a read's answer that comes meanwhile is
-   * dropped, and the session is read again once the choice has ended, as
+   * A choice of company has started: a read's answer that comes meanwhile
+   * is dropped, and the session is read again once the choice has ended, as
    * it is after news that comes meanwhile.
    */
-  readonly choosing: () => () => void;
+  readonly choosing: () => Choosing;
   /** The person logged out, or left the company the session worked in: the session has ended, and the other tabs hear of it. */
   readonly loggedOut: () => void;
+}
+
+/** A choice of company that the tab has started. */
+export interface Choosing {
+  /**
+   * Whether the session may take the choice's answer: no logout of the
+   * tab's own and no end of the session came after the choice started. An
+   * answer after them is older than they are, and is dropped.
+   */
+  readonly current: () => boolean;
+  /** Ends the choice, after chose() or a failure, or once its answer is dropped. */
+  readonly done: () => void;
 }
 
 const SessionContext = createContext<SessionApi | undefined>(undefined);
@@ -89,6 +101,9 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
   // after a choice started is dropped too, and the session is read once
   // more after the choice has ended, since the choice may have failed.
   const starts = useRef(0);
+  // Each logout of the tab's own and each end of the session. A choice's
+  // answer that comes after one is dropped: the session it gives has ended.
+  const ends = useRef(0);
   // The reads that run, the choices that run, and the read that news or a
   // return asked for meanwhile.
   const reading = useRef(0);
@@ -149,6 +164,7 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
   }, [reads]);
   const ended = useCallback(() => {
     sets.current += 1;
+    ends.current += 1;
     setState({ status: "signed-out" });
   }, []);
   useEffect(() => {
@@ -188,16 +204,21 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
     setState({ status: "signed-in", session });
     tabs.current?.tell("company");
   }, []);
-  const choosing = useCallback(() => {
+  const choosing = useCallback((): Choosing => {
     starts.current += 1;
     choices.current += 1;
-    return () => {
-      choices.current -= 1;
-      reads.readAgain();
+    const at = ends.current;
+    return {
+      current: () => ends.current === at,
+      done: () => {
+        choices.current -= 1;
+        reads.readAgain();
+      },
     };
   }, [reads]);
   const loggedOut = useCallback(() => {
     sets.current += 1;
+    ends.current += 1;
     setState({ status: "signed-out" });
     tabs.current?.tell("signed-out");
   }, []);

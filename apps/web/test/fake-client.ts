@@ -38,6 +38,13 @@ export const SESSION: Session = {
 
 export const SESSION_IN_COMPANY: Session = { ...SESSION, company: COMPANY };
 
+/** Another made-up person, in the same company: a change of person with no change of company. */
+export const ANOTHER_IN_COMPANY: Session = {
+  user: { id: "3f5b7d9a-2c4e-4a6b-8d0f-1e3a5c7b9d2f", number: 8, name: "Måns Ek Fjällsta", email: "mans@example.com", language: "sv" },
+  method: "password-email",
+  company: COMPANY,
+};
+
 /** A second company of the same person, for a switch. */
 export const COMPANY_B: Company = { id: "8d3f5a7c-2e4b-4c6d-9e8f-1a3b5c7d9e0f", name: "Testbolaget My AB", organizationNumber: "599999-0129", databaseNumber: 2 };
 

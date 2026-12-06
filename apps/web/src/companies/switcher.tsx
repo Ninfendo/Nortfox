@@ -12,10 +12,11 @@
 // closes and gives focus back to the button, and "Alla företag" at its
 // foot opens the picker's page. A failure of the lists stands in their
 // place, and the search stays; a failure of "Senaste" counts only while it
-// shows, so not during a search. A switch calls
-// selectCompany with a key; the frame takes the session it answers. When
-// the sidebar is collapsed to its icons, the button shows the initials
-// alone, and keeps the name and the number for a screen reader.
+// shows, so not during a search. While the failure shows, no row and no
+// count line show, and the keys reach no row. A switch calls selectCompany
+// with a key; the frame takes the session it answers. When the sidebar is
+// collapsed to its icons, the button shows the initials alone, and keeps
+// the name and the number for a screen reader.
 
 import type { Company, CompanyChoice, Session } from "@nortfox/client";
 import { FieldError, initialsOf, Popover, PopoverContent, PopoverTrigger } from "@nortfox/ui";
@@ -89,8 +90,12 @@ function Lists({ company, onChosen, search }: { readonly company: Company; reado
   const pages = useCompanyPages(query, POPOVER_ROWS);
   const { choice, choose } = useChoose(onChosen);
   const [active, setActive] = useState(-1);
-  const recentChoices: readonly CompanyChoice[] = searching ? [] : (recent.data ?? []);
-  const first = pages.data?.pages[0];
+  const listFailure = listFailureOf(recent, pages, searching);
+  const queryProblem = queryProblemOf(listFailure);
+  // While a failure stands in place of the lists, no row shows: the keys reach none, and no count line shows.
+  const shown = listFailure === undefined;
+  const recentChoices: readonly CompanyChoice[] = searching || !shown ? [] : (recent.data ?? []);
+  const first = shown ? pages.data?.pages[0] : undefined;
   const allChoices = first?.items ?? [];
   const options = [...recentChoices, ...allChoices];
   const optionId = (index: number) => `${id}-option-${String(index)}`;
@@ -147,16 +152,14 @@ function Lists({ company, onChosen, search }: { readonly company: Company; reado
     </div>
   );
   const total = first?.total;
-  const listFailure = listFailureOf(recent, pages, searching);
-  const queryProblem = queryProblemOf(listFailure);
   return (
     <>
       <input
         ref={search}
         type="text"
         role="combobox"
-        aria-expanded
-        aria-controls={`${id}-list`}
+        aria-expanded={shown}
+        aria-controls={shown ? `${id}-list` : undefined}
         aria-autocomplete="list"
         aria-activedescendant={active >= 0 && active < options.length ? optionId(active) : undefined}
         aria-label={t("companies.search")}

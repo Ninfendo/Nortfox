@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { sv, translator } from "@nortfox/i18n";
-import { Component, type ReactNode } from "react";
+import { Component, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import {
   NARROW_SCREEN,
@@ -59,6 +59,30 @@ function Frame({ collapsible }: { readonly collapsible?: "offcanvas" | "icon" | 
       </SidebarInset>
     </>
   );
+}
+
+/** An entry that closes the sheet, as a link to a page does. */
+function CloseEntry() {
+  const { setOpenNarrow } = useSidebar();
+  return (
+    <SidebarMenuButton
+      onClick={() => {
+        setOpenNarrow(false);
+      }}
+    >
+      {ENTRY}
+    </SidebarMenuButton>
+  );
+}
+
+/** A field that shows with focus once the sheet has closed, as a page that opens with focus in its field does. */
+function FieldAfterSheet() {
+  const { openNarrow } = useSidebar();
+  const [opened, setOpened] = useState(false);
+  if (openNarrow && !opened) {
+    setOpened(true);
+  }
+  return opened && !openNarrow ? <input aria-label={CURRENT} autoFocus /> : null;
 }
 
 /** Shows the message of an error that its children throw while they render. */
@@ -239,6 +263,48 @@ describe("Sidebar", () => {
     await expect.element(trigger).toHaveAttribute("aria-expanded", "false");
     await trigger.click();
     await expect.element(page.getByRole("dialog", { name: MAIN })).toBeVisible();
+  });
+
+  it("gives focus back to the toggle that opened the sheet when Esc closes it, also when the click gave the toggle no focus", async () => {
+    await render(
+      <SidebarProvider narrowQuery={ALWAYS_NARROW}>
+        <Frame />
+      </SidebarProvider>,
+    );
+    const trigger = page.getByRole("button", { name: MENU });
+    await expect.element(trigger).toBeVisible();
+    // Safari, and Firefox on macOS, give a button no focus when it is clicked or tapped.
+    (trigger.element() as HTMLElement).click();
+    await expect.element(page.getByRole("dialog", { name: MAIN })).toBeVisible();
+    await expect.poll(() => document.activeElement?.closest("[role=dialog]") ?? null).not.toBeNull();
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
+    await expect.element(trigger).toHaveFocus();
+  });
+
+  it("leaves focus on a field of the page that took it as the sheet closed", async () => {
+    await render(
+      <SidebarProvider narrowQuery={ALWAYS_NARROW}>
+        <Sidebar label={MAIN}>
+          <SidebarContent>
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <CloseEntry />
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarContent>
+        </Sidebar>
+        <SidebarInset>
+          <SidebarTrigger label={MENU} />
+          <FieldAfterSheet />
+        </SidebarInset>
+      </SidebarProvider>,
+    );
+    await page.getByRole("button", { name: MENU }).click();
+    await page.getByRole("dialog", { name: MAIN }).getByRole("button", { name: ENTRY }).click();
+    await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await expect.element(page.getByRole("textbox", { name: CURRENT })).toHaveFocus();
   });
 
   it.each([

@@ -4,9 +4,11 @@
 // 2.6 and 2.15; docs/design/app-shell.md; D54): the sidebar with the
 // company switcher on top and the menu, the top bar with the toggle, the
 // page's title and the place for slice 3r, and a content area that scrolls
-// on its own. Under 768 px the sidebar is a sheet over the page, whose
-// toggle is "Öppna menyn": focus goes to the company switcher, Esc gives it
-// back to the toggle, and choosing an item closes the sheet. From 768 px
+// on its own. It puts focus nowhere when it first shows. Under 768 px the
+// sidebar is a sheet over the page, whose toggle is "Öppna menyn": focus
+// goes to the company switcher, and choosing an item closes the sheet. Esc,
+// the scrim or an item gives focus back to the toggle, also where a click
+// gave the toggle no focus, as in Safari and in Firefox on macOS. From 768 px
 // the toggle "Meny" collapses the sidebar to its icons: each entry's label
 // shows as a tooltip, and the company switcher stays inside the sidebar.
 // The current entry is found as the routes match an address, with a
@@ -218,6 +220,44 @@ describe("the frame", () => {
     await userEvent.keyboard("{Escape}");
     await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
     await expect.element(open).toHaveFocus();
+  });
+
+  it.each(["Esc", "the scrim", "an item"])(
+    "gives focus back to Öppna menyn when %s closes the sheet, also where a click gives the toggle no focus (I36, D54)",
+    async (how) => {
+      await page.viewport(360, 740);
+      await renderFrame("/", []);
+      const open = toggle(t("frame.open-menu"));
+      await expect.element(open).toBeVisible();
+      // Safari, and Firefox on macOS, give a button no focus when it is clicked or tapped.
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+      (open.element() as HTMLElement).click();
+      const sheet = page.getByRole("dialog", { name: t("frame.menu") });
+      await expect.element(sheet.getByRole("button", { name: new RegExp(`^${COMPANY.name}`) })).toHaveFocus();
+      if (how === "Esc") {
+        await userEvent.keyboard("{Escape}");
+      } else if (how === "the scrim") {
+        const scrim = document.querySelector("[data-slot=sheet-overlay]");
+        if (scrim === null) {
+          throw new Error("The sheet has no scrim.");
+        }
+        await page.elementLocator(scrim).click({ position: { x: 340, y: 400 } });
+      } else {
+        (sheet.getByRole("link", { name: t("companies.title") }).element() as HTMLElement).click();
+      }
+      await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
+      await expect.element(open).toHaveFocus();
+    },
+  );
+
+  it("puts focus nowhere when it first shows", async () => {
+    await renderFrame("/", []);
+    await expect.element(page.getByRole("heading", { level: 1, name: t("start.title") })).toBeVisible();
+    await expect.element(switcher()).toBeVisible();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(document.activeElement).toBe(document.body);
   });
 
   it("closes the sheet when an item is chosen", async () => {

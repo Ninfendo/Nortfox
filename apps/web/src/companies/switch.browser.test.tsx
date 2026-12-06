@@ -8,10 +8,12 @@
 // with no render of that route in B, also when another tab's news or a read
 // on the tab's return moves the tab to B. After the tab's own switch, focus
 // goes to the switcher of B, or to "Öppna menyn" when the switch came from
-// the sheet, which closes. A read of the session that began before the
-// switch and answers after it is dropped. The browser suite
-// checks the page, storage and the Cache API through Caddy
-// (e2e/switch.spec.ts).
+// the sheet, which closes; a move that another tab's news or a read on the
+// tab's return brings moves no focus. Another person in the same company
+// drops the cache and the frame too, so nothing of the first person stays.
+// A read of the session that began before the switch and answers after it
+// is dropped. The browser suite checks the page, storage and the Cache API
+// through Caddy (e2e/switch.spec.ts).
 
 import type { Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
@@ -19,7 +21,7 @@ import { useQuery } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { MemoryRouter, useLocation } from "react-router";
-import { COMPANY, COMPANY_B, SESSION_IN_B, SESSION_IN_COMPANY, choiceOf, companiesPage, deferred, fakeClient, meIn } from "../../test/fake-client.ts";
+import { ANOTHER_IN_COMPANY, COMPANY, COMPANY_B, SESSION_IN_B, SESSION_IN_COMPANY, choiceOf, companiesPage, deferred, fakeClient, meIn } from "../../test/fake-client.ts";
 import { renderSession, seenCaches } from "../../test/session-probe.tsx";
 import { AppRoutes } from "../app/router.tsx";
 import { useSession } from "../app/session.tsx";
@@ -180,6 +182,48 @@ describe("a switch of company", () => {
       await expect.poll(() => recordRenders.at(-1)).toBe(`/test/record in ${COMPANY_B.name}`);
     },
   );
+
+  it.each([
+    ["another tab's news", 1280],
+    ["the tab's return", 1280],
+    ["another tab's news", 360],
+  ] as const)("moves no focus when %s moves the tab to B, at %i px", async (how, width) => {
+    await page.viewport(width, 740);
+    const { moveTo } = await renderSwitch("/");
+    moveTo(SESSION_IN_B);
+    const other = new BroadcastChannel(TAB_CHANNEL);
+    if (how === "another tab's news") {
+      other.postMessage({ news: "company" });
+    } else {
+      window.dispatchEvent(new Event("focus"));
+    }
+    await expect.element(page.getByTestId("company-data")).toHaveTextContent(COMPANY_B.name);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // Only the tab's own switch puts focus on the new switcher, or on the toggle when the switcher is in the closed sheet.
+    const toggle = page.getByRole("button", { name: width === 360 ? t("frame.open-menu") : t("frame.menu"), exact: true }).element();
+    const switchers = page.getByRole("button", { name: new RegExp(`^${COMPANY_B.name}`) }).elements();
+    expect([toggle, ...switchers]).not.toContain(document.activeElement);
+    other.close();
+  });
+
+  it("drops the cache and the frame when another tab signs another person in to the same company, and keeps nothing of the first person", async () => {
+    const { moveTo } = await renderSwitch("/");
+    const before = seenCaches.at(-1);
+    expect(before?.getQueryData(["me"])).toEqual(meIn(SESSION_IN_COMPANY, []));
+    moveTo(ANOTHER_IN_COMPANY);
+    const other = new BroadcastChannel(TAB_CHANNEL);
+    other.postMessage({ news: "signed-in" });
+    await expect.poll(() => seenCaches.at(-1)).not.toBe(before);
+    expect(before?.getQueryCache().getAll()).toEqual([]);
+    // The frame is new: it reads the new person's permissions.
+    await expect.poll(() => seenCaches.at(-1)?.getQueryData(["me"])).toEqual(meIn(ANOTHER_IN_COMPANY, []));
+    const kept = JSON.stringify(seenCaches.at(-1)?.getQueryCache().getAll().map((query) => [query.queryKey, query.state.data]));
+    for (const trace of [SESSION_IN_COMPANY.user.id, SESSION_IN_COMPANY.user.name, SESSION_IN_COMPANY.user.email]) {
+      expect(kept).not.toContain(trace);
+      expect(document.body.textContent).not.toContain(trace);
+    }
+    other.close();
+  });
 
   it("keeps the route that names a record when the tab's session stays in its company", async () => {
     await renderSwitch("/test/record");

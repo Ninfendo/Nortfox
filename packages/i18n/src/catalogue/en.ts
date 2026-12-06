@@ -51,7 +51,8 @@ export const en = {
   "login.with-apple": "Sign in with Apple",
   "login.with-provider": "Sign in with {name}",
 
-  // After the sign-in, until the company picker and the frame.
+  // After the sign-in: the pages' failures, the company picker's heading,
+  // the start page, and the logout.
   "app.session-failed": "The server did not answer as expected. The page could not be shown.",
   "app.page-failed": "The page could not be loaded.",
   "session.logout-failed": "The server did not answer as expected. You are still signed in.",
@@ -59,6 +60,7 @@ export const en = {
   "start.title": "Start page",
   "session.logout": "Sign out of NortFox",
 
+  // The company picker and the switcher.
   "companies.search": "Search name or organisation number",
   "companies.recent": "Recent",
   "companies.all": "All companies",
@@ -77,6 +79,7 @@ export const en = {
   "companies.choose-failed": "The server did not answer as expected. The company was not chosen.",
   "companies.leave-failed": "The server did not answer as expected. You are not disconnected.",
 
+  // The frame.
   "frame.open-menu": "Open the menu",
   "menu.settings": "Settings",
   "frame.me-failed": "The server did not answer as expected. The menu could not be shown.",

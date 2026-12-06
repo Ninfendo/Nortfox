@@ -155,22 +155,9 @@ function Picker({ session, heading }: { readonly session: Session; readonly head
     };
   }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
 
-  // The confirmation of a leave stays in every state, the empty state after the last company too.
-  const confirmation = (
-    <p role="status" className="text-sm text-muted-foreground">
-      {leftName !== undefined && t("companies.left", { company: leftName })}
-    </p>
-  );
   const listFailure = listFailureOf(recent, pages, searching);
   const queryProblem = queryProblemOf(listFailure);
-  if (listFailure === undefined && !searching && total === 0) {
-    return (
-      <>
-        {confirmation}
-        <p>{t("companies.none")}</p>
-      </>
-    );
-  }
+  const empty = listFailure === undefined && !searching && total === 0;
 
   const onSearchKey = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "ArrowDown" && rows.length > 0) {
@@ -282,29 +269,36 @@ function Picker({ session, heading }: { readonly session: Session; readonly head
         }}
       />
     );
+  // The confirmation of a leave is one status in every state, the empty
+  // state after the last company too: a screen reader reads a status whose
+  // text changes, and may not read one that comes with its text in it.
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-col gap-1">
-        <Input
-          ref={searchRef}
-          type="search"
-          autoFocus
-          value={typed}
-          maxLength={SEARCH_MAX_LENGTH}
-          onChange={(event) => {
-            setTyped(event.target.value);
-          }}
-          onKeyDown={onSearchKey}
-          aria-label={t("companies.search")}
-          aria-invalid={queryProblem !== undefined}
-          aria-describedby={queryProblem === undefined ? undefined : `${searchId}-error`}
-          placeholder={t("companies.search")}
-          className="h-10"
-        />
-        <FieldError id={`${searchId}-error`}>{queryProblem}</FieldError>
-      </div>
-      {confirmation}
-      {lists}
+      {!empty && (
+        <div className="flex flex-col gap-1">
+          <Input
+            ref={searchRef}
+            type="search"
+            autoFocus
+            value={typed}
+            maxLength={SEARCH_MAX_LENGTH}
+            onChange={(event) => {
+              setTyped(event.target.value);
+            }}
+            onKeyDown={onSearchKey}
+            aria-label={t("companies.search")}
+            aria-invalid={queryProblem !== undefined}
+            aria-describedby={queryProblem === undefined ? undefined : `${searchId}-error`}
+            placeholder={t("companies.search")}
+            className="h-10"
+          />
+          <FieldError id={`${searchId}-error`}>{queryProblem}</FieldError>
+        </div>
+      )}
+      <p role="status" className="text-sm text-muted-foreground">
+        {leftName !== undefined && t("companies.left", { company: leftName })}
+      </p>
+      {empty ? <p>{t("companies.none")}</p> : lists}
     </div>
   );
 }

@@ -3,14 +3,16 @@
 // "Koppla bort användaren" (issue #13, I21's screen half; plan 2.5 and D31;
 // login.md, section 5): the row's menu "Fler val för {företag}" holds it.
 // It calls leaveCompany at once, with a key and no confirmation, and the
-// row leaves both lists with "Du är bortkopplad från {företag}.". The last
+// row leaves both lists with "Du är bortkopplad från {företag}.", in a status
+// that is there before the leave, also when the empty state follows. The last
 // system administrator's refusal shows the you-may-not look under the row
 // with the server's text, and the row stays. A row shows the failure of
 // the last action the person took there, a choice or a leave. After a leave
 // with the keys, focus goes to the row now in its place, or the one before
 // it, or to the search field, or to the page's heading after the last
 // company; focus that the person moved meanwhile stays. Leaving the
-// company the session is in ends the session, and the login page shows.
+// company the session is in ends the session, the login page shows, and
+// the other tabs hear of it.
 // The server's side is slice 2c's, and the browser suite's
 // (e2e/companies.spec.ts).
 
@@ -20,6 +22,7 @@ import { describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { COMPANY, COMPANY_B, NO_METHODS, SESSION, SESSION_IN_COMPANY, SIGNED_OUT, choiceOf, companiesPage, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
+import { TAB_CHANNEL } from "../app/tabs.ts";
 
 const { t } = translator("sv", sv);
 
@@ -69,9 +72,14 @@ describe("Koppla bort användaren", () => {
       },
     });
     await renderApp(client, "/companies");
+    await expect.element(rowOf(COMPANY.name)).toBeVisible();
+    // A live region that comes with its text already in it may not be read: the confirmation's status is there before the leave.
+    const statuses = [...document.querySelectorAll("[role=status]")];
     await leave(COMPANY);
     await expect.element(page.getByText(t("companies.none"))).toBeVisible();
     await expect.element(page.getByRole("status").getByText(t("companies.left", { company: COMPANY.name }))).toBeVisible();
+    const confirmation = [...document.querySelectorAll("[role=status]")].find((status) => status.textContent === t("companies.left", { company: COMPANY.name }));
+    expect(statuses).toContain(confirmation);
     await expect.element(page.getByRole("button", { name: t("session.logout") })).toBeVisible();
   });
 
@@ -293,9 +301,17 @@ describe("Koppla bort användaren", () => {
       },
     });
     const app = await renderApp(client, "/companies");
+    // The leave ends the session on the server, so the other tabs hear of it.
+    const other = new BroadcastChannel(TAB_CHANNEL);
+    const heard: unknown[] = [];
+    other.addEventListener("message", (event: MessageEvent<unknown>) => {
+      heard.push(event.data);
+    });
     await leave(COMPANY);
     await expect.element(page.getByRole("button", { name: t("login.submit") })).toBeVisible();
     expect(app.location()).toBe("/login");
+    await expect.poll(() => heard).toEqual([{ news: "signed-out" }]);
+    other.close();
   });
 
   it("sends one leave at a time", async () => {
