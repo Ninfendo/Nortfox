@@ -71,7 +71,7 @@ export function LoginPage() {
           </p>
         </>
       )}
-      <LoginForm refusal={oidcRefusalText(params.get("error"))} online={online} onSignedIn={() => void read()} onOffline={recheck} />
+      <LoginForm refusal={oidcRefusalText(params.get("error"))} online={online} onSignedIn={read} onOffline={recheck} />
     </OutsidePage>
   );
 }

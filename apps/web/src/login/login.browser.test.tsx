@@ -13,7 +13,7 @@
 // catalogue. The server's details are made up, so a test tells the server's
 // text from one that the page would pick by the problem's code.
 
-import type { LoginMethods, Operations } from "@nortfox/client";
+import type { LoginMethods, Operations, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
@@ -266,6 +266,51 @@ describe("the refusals", () => {
     expect(loginWithPassword).toHaveBeenCalledTimes(1);
     answer.resolve({ outcome: "totp-required", challenge: CHALLENGE });
     await expect.element(page.getByLabelText(t("login.code"))).toBeVisible();
+  });
+
+  // The form shows until the page has read the session that the sign-in
+  // gave. A click meanwhile would send the used challenge again, or make a
+  // second session on a known device.
+  it.each([
+    ["the code", true],
+    ["a known device", false],
+  ])("keep the button busy after %s signs in, until the session is read, and send nothing more meanwhile", async (_step, withCode) => {
+    const session = deferred<Session>();
+    let signedIn = false;
+    const loginWithPassword = vi.fn((): ReturnType<Operations["loginWithPassword"]> => {
+      if (withCode) {
+        return Promise.resolve({ outcome: "totp-required", challenge: CHALLENGE });
+      }
+      signedIn = true;
+      return Promise.resolve({ outcome: "signed-in" });
+    });
+    const verifyTotp = vi.fn((): Promise<void> => {
+      signedIn = true;
+      return Promise.resolve();
+    });
+    const client = fakeClient({
+      getSession: () => (signedIn ? session.promise : Promise.reject(SIGNED_OUT())),
+      getLoginMethods: () => Promise.resolve(NO_METHODS),
+      loginWithPassword,
+      verifyTotp,
+    });
+    const app = await renderApp(client, "/login");
+    await fillPassword();
+    await submit().click();
+    if (withCode) {
+      await page.getByLabelText(t("login.code")).fill("123456");
+      await submit().click();
+      await expect.poll(() => verifyTotp.mock.calls.length).toBe(1);
+    }
+    await expect.element(submit()).toHaveAttribute("aria-busy", "true");
+    await submit().click({ force: true });
+    await userEvent.keyboard("{Enter}");
+    expect(loginWithPassword).toHaveBeenCalledTimes(1);
+    expect(verifyTotp).toHaveBeenCalledTimes(withCode ? 1 : 0);
+    session.resolve(SESSION);
+    await expect.element(page.getByRole("heading", { name: t("companies.title") })).toBeVisible();
+    expect(app.location()).toBe("/companies");
+    expect(page.getByRole("alert").elements()).toEqual([]);
   });
 
   it("give each failure its look, or none: the server failed and a timeout say what did not happen", () => {

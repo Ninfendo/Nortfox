@@ -2,22 +2,30 @@
 
 // After an upgrade, a tab that was open asks for code-split files that are
 // gone, and gets 404 (D24). The page then reloads once, to get the new
-// build, and marks that in sessionStorage; a second failure shows the
-// server-failed look; the next good load of a code-split file clears the
-// mark (plan 2.1, D46), not the session's, which comes before any such file.
-// The page never reloads in the test: `reloading.reload` is replaced, and
-// each test stands for a page load of its own, so `pageLoad` starts again.
+// build, and marks that in sessionStorage with the time; a second failure
+// shows the server-failed look; a good load of a code-split file clears the
+// mark once the page has run a minute since the reload (plan 2.1, D46), so
+// a frame's file that loads well before a page's file that keeps failing
+// clears nothing, and the session, which comes before any such file, clears
+// nothing either. The page never reloads in the test: `reloading.reload` is
+// replaced, and each test stands for a page load of its own, so `pageLoad`
+// starts again.
 
 import { sv, translator } from "@nortfox/i18n";
-import { Suspense, type ComponentType } from "react";
+import { Suspense, type ComponentType, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { SESSION_IN_COMPANY, deferred, fakeClient } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
-import { CHUNK_FLAG, ChunkGuard, chunkFailed, chunksLoaded, lazyPage, loadChunk, pageLoad, reloading } from "./chunk-reload.tsx";
+import { CHUNK_FLAG, ChunkGuard, MARK_HOLDS_FOR, chunkFailed, chunksLoaded, lazyPage, loadChunk, pageLoad, reloading } from "./chunk-reload.tsx";
 
 const { t } = translator("sv", sv);
+
+/** Marks a reload that came `ago` milliseconds before now. */
+function markedAgo(ago: number): void {
+  sessionStorage.setItem(CHUNK_FLAG, String(Date.now() - ago));
+}
 
 /** A failed load of a code-split file, as Vite tells it. */
 function failChunk(): Event {
@@ -44,16 +52,18 @@ describe("ChunkGuard", () => {
         <p>{t("start.title")}</p>
       </ChunkGuard>,
     );
+    const before = Date.now();
     const event = failChunk();
     expect(reload).toHaveBeenCalledTimes(1);
     expect(event.defaultPrevented).toBe(true);
-    expect(sessionStorage.getItem(CHUNK_FLAG)).toBe("1");
+    expect(Number(sessionStorage.getItem(CHUNK_FLAG))).toBeGreaterThanOrEqual(before);
+    expect(Number(sessionStorage.getItem(CHUNK_FLAG))).toBeLessThanOrEqual(Date.now());
     await expect.element(page.getByText(t("start.title"))).toBeVisible();
     expect(page.getByRole("alert").elements()).toEqual([]);
   });
 
   it("shows the server-failed look at a second failure, and reloads only when asked", async () => {
-    sessionStorage.setItem(CHUNK_FLAG, "1");
+    markedAgo(0);
     const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
     await render(
       <ChunkGuard>
@@ -98,8 +108,8 @@ describe("a page in a code-split file", () => {
     return nothing as { readonly default: ComponentType };
   };
 
-  it("clears the mark once its file has loaded", async () => {
-    sessionStorage.setItem(CHUNK_FLAG, "1");
+  it("clears the mark once its file has loaded, a minute after the reload", async () => {
+    markedAgo(MARK_HOLDS_FOR);
     const file = deferred<{ readonly default: ComponentType }>();
     const Page = lazyPage(() => file.promise);
     await render(
@@ -109,7 +119,7 @@ describe("a page in a code-split file", () => {
         </Suspense>
       </ChunkGuard>,
     );
-    expect(sessionStorage.getItem(CHUNK_FLAG)).toBe("1");
+    expect(sessionStorage.getItem(CHUNK_FLAG)).not.toBeNull();
     file.resolve({ default: Start });
     await expect.element(page.getByText(t("start.title"))).toBeVisible();
     expect(sessionStorage.getItem(CHUNK_FLAG)).toBeNull();
@@ -126,12 +136,12 @@ describe("a page in a code-split file", () => {
       </ChunkGuard>,
     );
     await expect.poll(() => reload.mock.calls.length).toBe(1);
-    expect(sessionStorage.getItem(CHUNK_FLAG)).toBe("1");
+    expect(sessionStorage.getItem(CHUNK_FLAG)).not.toBeNull();
     expect(page.getByRole("alert").elements()).toEqual([]);
   });
 
   it("keeps the mark when its file fails after a reload, and shows the server-failed look", async () => {
-    sessionStorage.setItem(CHUNK_FLAG, "1");
+    markedAgo(0);
     const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
     const Page = lazyPage(failedImport);
     await render(
@@ -143,7 +153,7 @@ describe("a page in a code-split file", () => {
     );
     await expect.element(page.getByRole("alert").getByText(t("app.page-failed"))).toBeVisible();
     expect(reload).not.toHaveBeenCalled();
-    expect(sessionStorage.getItem(CHUNK_FLAG)).toBe("1");
+    expect(sessionStorage.getItem(CHUNK_FLAG)).not.toBeNull();
   });
 
   /**
@@ -169,7 +179,7 @@ describe("a page in a code-split file", () => {
     );
     await expect.element(page.getByText(t("start.title"))).toBeVisible();
     expect(reload).toHaveBeenCalledTimes(1);
-    expect(sessionStorage.getItem(CHUNK_FLAG)).toBe("1");
+    expect(sessionStorage.getItem(CHUNK_FLAG)).not.toBeNull();
     await first.unmount();
     // The reload starts a new page load, in which the style sheet fails again.
     pageLoad.failed = false;
@@ -183,29 +193,65 @@ describe("a page in a code-split file", () => {
     );
     await expect.element(page.getByRole("alert").getByText(t("app.page-failed"))).toBeVisible();
     expect(reload).toHaveBeenCalledTimes(1);
-    expect(sessionStorage.getItem(CHUNK_FLAG)).toBe("1");
+    expect(sessionStorage.getItem(CHUNK_FLAG)).not.toBeNull();
   });
 
-  it("keeps the mark when another file loads well in the page load in which one failed", async () => {
+  it("keeps the mark when another file loads well in the page load in which one failed, though a minute has gone", async () => {
+    const now = vi.spyOn(Date, "now");
     const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
     expect(chunkFailed()).toBe("reloaded");
+    now.mockReturnValue(Date.now() + MARK_HOLDS_FOR);
     await expect(loadChunk(() => Promise.resolve({ words: 2 }))).resolves.toEqual({ words: 2 });
-    expect(sessionStorage.getItem(CHUNK_FLAG)).toBe("1");
+    expect(sessionStorage.getItem(CHUNK_FLAG)).not.toBeNull();
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
-  it("gives what any other code-split file holds, and clears the mark", async () => {
-    sessionStorage.setItem(CHUNK_FLAG, "1");
+  /** The frame of a page, in a file of its own. */
+  const Framed = ({ children }: { readonly children: ReactNode }) => <section>{children}</section>;
+
+  /** A page load with the layout of plan 2.1: the frame in a file that loads well, around a page in a file that keeps failing. */
+  const frameAndPage = () => {
+    const Frame = lazyPage(() => Promise.resolve({ default: Framed }));
+    const Page = lazyPage(failedImport);
+    return (
+      <ChunkGuard>
+        <Suspense>
+          <Frame>
+            <Suspense>
+              <Page />
+            </Suspense>
+          </Frame>
+        </Suspense>
+      </ChunkGuard>
+    );
+  };
+
+  it("shows the look when the page's file fails again after the reload, though the frame's file loads well first (D46)", async () => {
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    const first = await render(frameAndPage());
+    await expect.poll(() => reload.mock.calls.length).toBe(1);
+    expect(page.getByRole("alert").elements()).toEqual([]);
+    await first.unmount();
+    // The reload starts a new page load: the frame's file loads well, then the page's fails again.
+    pageLoad.failed = false;
+    await render(frameAndPage());
+    await expect.element(page.getByRole("alert").getByText(t("app.page-failed"))).toBeVisible();
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(sessionStorage.getItem(CHUNK_FLAG)).not.toBeNull();
+  });
+
+  it("gives what any other code-split file holds, and clears the mark a minute after the reload", async () => {
+    markedAgo(MARK_HOLDS_FOR);
     await expect(loadChunk(() => Promise.resolve({ words: 2 }))).resolves.toEqual({ words: 2 });
     expect(sessionStorage.getItem(CHUNK_FLAG)).toBeNull();
   });
 
   it("keeps the mark of a reload while the session settles, so a chunk that fails after it shows the look, with no second reload", async () => {
-    sessionStorage.setItem(CHUNK_FLAG, "1");
+    markedAgo(0);
     const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
     await renderApp(fakeClient({ getSession: () => Promise.resolve(SESSION_IN_COMPANY) }), "/");
     await expect.element(page.getByRole("heading", { name: t("start.title") })).toBeVisible();
-    expect(sessionStorage.getItem(CHUNK_FLAG)).toBe("1");
+    expect(sessionStorage.getItem(CHUNK_FLAG)).not.toBeNull();
     failChunk();
     await expect.element(page.getByRole("alert").getByText(t("app.page-failed"))).toBeVisible();
     expect(reload).not.toHaveBeenCalled();
@@ -213,19 +259,47 @@ describe("a page in a code-split file", () => {
 });
 
 describe("chunkFailed and chunksLoaded", () => {
-  it("clear the mark at a good load of the next page load, not of the one in which a chunk failed", () => {
-    vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+  it("keep the mark through a good load of another file in the next page load, so the second failure shows the look (D46)", () => {
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    for (let load = 0; load < 3; load += 1) {
+      // Each page load: another file loads well, then the same one fails.
+      pageLoad.failed = false;
+      chunksLoaded();
+      chunkFailed();
+    }
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(sessionStorage.getItem(CHUNK_FLAG)).not.toBeNull();
+  });
+
+  it("clear the mark at a good load a minute after the reload, not before and not in the page load in which a chunk failed", () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
     expect(chunkFailed()).toBe("reloaded");
-    expect(sessionStorage.getItem(CHUNK_FLAG)).toBe("1");
+    expect(sessionStorage.getItem(CHUNK_FLAG)).toBe("1000000");
+    now.mockReturnValue(1_000_000 + MARK_HOLDS_FOR);
     chunksLoaded();
-    expect(sessionStorage.getItem(CHUNK_FLAG)).toBe("1");
+    expect(sessionStorage.getItem(CHUNK_FLAG)).toBe("1000000");
     // The reload starts a new page load.
     pageLoad.failed = false;
+    now.mockReturnValue(1_000_000 + MARK_HOLDS_FOR - 1);
+    chunksLoaded();
+    expect(sessionStorage.getItem(CHUNK_FLAG)).toBe("1000000");
+    now.mockReturnValue(1_000_000 + MARK_HOLDS_FOR);
     chunksLoaded();
     expect(sessionStorage.getItem(CHUNK_FLAG)).toBeNull();
+    // A later upgrade reloads once again.
     expect(chunkFailed()).toBe("reloaded");
     pageLoad.failed = false;
     expect(chunkFailed()).toBe("failed");
+    expect(reload).toHaveBeenCalledTimes(2);
+  });
+
+  it("clear at a good load a mark from long ago, one that holds no time, and one with a time after now, which a clock set back gives", () => {
+    for (const mark of ["1", "not a time", String(Date.now() + MARK_HOLDS_FOR)]) {
+      sessionStorage.setItem(CHUNK_FLAG, mark);
+      chunksLoaded();
+      expect(sessionStorage.getItem(CHUNK_FLAG), mark).toBeNull();
+    }
   });
 
   it("show the look rather than reload, when the browser keeps no mark, so it never reloads without end", () => {

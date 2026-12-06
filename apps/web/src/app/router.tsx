@@ -4,18 +4,20 @@
 // signed in with no company, the company picker's page; with a company,
 // Startsida. The company is not in the address: the session holds it, as in
 // the established system. An address that the session's routes lack goes to
-// the session's start. While the session is read, nothing shows. When it
-// cannot be read, the server-failed look shows, and its "Försök igen" is busy
-// while the session is read again: one read at a time (plan 2.9).
+// the session's start, through go.tsx, which takes a path of the app only.
+// While the session is read, nothing shows. When it cannot be read, the
+// server-failed look shows, and its "Försök igen" is busy while the session
+// is read again: one read at a time (plan 2.9).
 
 import { useState } from "react";
-import { Navigate, Route, Routes } from "react-router";
+import { Route, Routes } from "react-router";
 import { errorIdOf } from "../api/call.ts";
 import { CompaniesPage } from "../companies/companies-page.tsx";
 import { LoginPage } from "../login/login-page.tsx";
 import { StartPage } from "../start/start-page.tsx";
 import { texts } from "../texts.ts";
 import { ServerFailed } from "./failure.tsx";
+import { GoTo } from "./go.tsx";
 import { OutsidePage } from "./outside.tsx";
 import { useSession } from "./session.tsx";
 
@@ -42,7 +44,7 @@ export function AppRoutes() {
       return (
         <Routes>
           <Route path="/login" element={<LoginPage />} />
-          <Route path="*" element={<Navigate to="/login" replace />} />
+          <Route path="*" element={<GoTo to="/login" replace />} />
         </Routes>
       );
     case "signed-in": {
@@ -52,7 +54,7 @@ export function AppRoutes() {
         <Routes>
           <Route path="/companies" element={<CompaniesPage session={session} />} />
           {session.company !== undefined && <Route path="/" element={<StartPage />} />}
-          <Route path="*" element={<Navigate to={start} replace />} />
+          <Route path="*" element={<GoTo to={start} replace />} />
         </Routes>
       );
     }

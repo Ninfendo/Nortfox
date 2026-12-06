@@ -9,7 +9,10 @@
 // the warning look, the server failed with what did not happen, "Försök
 // igen" and "Kopiera fel-ID". A refusal that came back to the page by its
 // code, such as an OIDC sign-in's, shows the same way when the page loads.
-// The consent and invitation pages of slice 2d's part 6 use this form too.
+// "Logga in" is busy from the call until the page has read the session that
+// the sign-in gave, so a second click sends no used challenge and makes no
+// second session. The consent and invitation pages of slice 2d's part 6 use
+// this form too.
 
 import { Button, Field, FieldError, FieldLabel, Input } from "@nortfox/ui";
 import { CircleAlert, Clock, Eye, EyeOff } from "lucide-react";
@@ -54,8 +57,8 @@ export interface LoginFormProps {
   /** The text of a refusal that came back to the page by its code, shown when the form shows. */
   readonly refusal?: string | undefined;
   readonly online: boolean;
-  /** The browser has its session. */
-  readonly onSignedIn: () => void;
+  /** The browser has its session: the page reads it, and the form stays busy until it has, so a click meanwhile sends nothing. */
+  readonly onSignedIn: () => Promise<void>;
   /** A call failed while the browser says it is offline. */
   readonly onOffline: () => void;
 }
@@ -114,7 +117,7 @@ export function LoginForm({ refusal, online, onSignedIn, onOffline }: LoginFormP
       } else {
         await call((options) => client.verifyTotp({ challenge: step.challenge, code: values.code }, options));
       }
-      onSignedIn();
+      await onSignedIn();
     } catch (error) {
       fail(failureOf(error));
     } finally {

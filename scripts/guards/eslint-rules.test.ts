@@ -5,15 +5,18 @@
 // what docs/plan.md, section 3 allows.
 
 import { ESLint } from "eslint";
-import { readdirSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import tseslint from "typescript-eslint";
 import { describe, expect, it } from "vitest";
 import { SERVER_PATHS } from "./deploy.ts";
 
+/** The repository's root. */
+const ROOT = fileURLToPath(new URL("../..", import.meta.url));
+
 const eslint = new ESLint({
-  cwd: fileURLToPath(new URL("../..", import.meta.url)),
+  cwd: ROOT,
   // The probes are not files in a TypeScript project, so the type-aware rules
   // are off here; the rules under test need no types.
   overrideConfig: [tseslint.configs.disableTypeChecked],
@@ -849,6 +852,7 @@ const OPERATION_MAP: Refusal = [WAY_RULE, "Only apps/web/src/api/navigate.ts and
 const OPENAPI: Refusal = [WAY_RULE, "No browser code imports openapi.json"];
 const LEAVE_FOR: Refusal = [WAY_RULE, "Only the consent page, apps/web/src/oauth/, sends the browser back to an MCP client"];
 const LINK: Refusal = [WAY_RULE, "Only packages/ui/src/theme/apply.ts makes an element that loads a file"];
+const GO: Refusal = [WAY_RULE, "Only apps/web/src/app/go.tsx moves the app to another of its pages"];
 const CONSOLE_VALUE: Refusal = [WAY_RULE, "The web app and packages/ui write nothing to the console"];
 const LOGO_SRC: Refusal = [WAY_RULE, "Only packages/ui/src/brands/logo.tsx gives an element a src"];
 const TESTS: Refusal = [WAY_RULE, "The source of apps/web and packages/ui imports no test"];
@@ -1246,6 +1250,21 @@ describe("no other way to the server from apps/web and packages/ui (issue #13, I
     }
   });
 
+  // apps/web/src/app/go.tsx throws on a path of the server at run time, so
+  // its pattern knows each path that Caddy passes on, and no path of the app.
+  it("holds the pattern of go.tsx to each path that Caddy passes to the server (scripts/guards/deploy.ts)", () => {
+    const file = "apps/web/src/app/go.tsx";
+    const found = /^export const SERVER_PATH = \/(.+)\/([a-z]*);$/m.exec(readFileSync(join(ROOT, file), "utf8"));
+    expect(found, `${file} has no line "export const SERVER_PATH = /.../;".`).not.toBeNull();
+    const pattern = new RegExp(String(found?.[1]), found?.[2]);
+    for (const serverPath of SERVER_PATHS) {
+      expect(pattern.test(serverPath.replace(/\*$/, "x")), serverPath).toBe(true);
+    }
+    for (const appPath of ["/", "/login", "/login/forgot", "/companies", "/settings/appearance", "/invitations/x", "/30", "/v10", "/v1x", "/mcpx", "/3x"]) {
+      expect(pattern.test(appPath), appPath).toBe(false);
+    }
+  });
+
   it("refuses an attribute that loads in another letter case in a .jsx file, which no type check reads", async () => {
     for (const path of ["apps/web/src/probe.jsx", "packages/ui/src/probe.jsx"]) {
       expect(await refusedBy(path, "export const show = (url) => <img Src={url} alt='' />;", LOGO_SRC), path).toBe(true);
@@ -1267,7 +1286,6 @@ describe("no other way to the server from apps/web and packages/ui (issue #13, I
       'export const x = <img src="/favicon.svg" alt="" />;',
       'import { Link } from "react-router";\nexport const x = <Link to="/companies" />;',
       'import { NavLink } from "react-router";\nexport const x = <NavLink to="/" />;',
-      'import { Link } from "react-router";\nexport const show = (id: string) => <Link to={`/companies/${id}`} />;',
       'import { Link } from "lucide-react";\nexport const x = <Link aria-hidden />;',
       "export const x = [location.href, location.hash, location.origin, location.host, location.hostname, location.port, location.protocol];",
       "export const x = location.pathname;",
@@ -1953,6 +1971,241 @@ describe("no other way to the server from apps/web and packages/ui (issue #13, I
       }
     }
   });
+
+  // A style sheet's addRule is insertRule's older name, and CSS.registerProperty
+  // gives a custom property its first value: each sets a style from a value,
+  // and Chromium loads the image of it under the CSP's img-src 'self'. A
+  // destructuring or Reflect.get takes a member that sets a style through
+  // another object, as a member does.
+  it.each([
+    ["addRule", 'export const paint = (sheet: CSSStyleSheet, image: string) => { sheet.addRule("body", `background-image: ${image}`); };'],
+    ["addRule of the page's first sheet", 'export const paint = (image: string) => { document.styleSheets[0]?.addRule("body", image); };'],
+    ["addRule by a string", 'export const paint = (sheet: CSSStyleSheet, image: string) => { sheet["addRule"]("body", image); };'],
+    ["addRule by a const", 'const KEY = "addRule";\nexport const paint = (sheet: CSSStyleSheet, image: string) => { sheet[KEY]("body", image); };'],
+    ["addRule taken by a destructuring", 'export const paint = (sheet: CSSStyleSheet, image: string) => { const { addRule: add } = sheet; add.call(sheet, "body", image); };'],
+    ["addRule through a type of its own", 'interface Sheet { addRule(selector: string, style: string): number }\nexport const paint = (image: string) => { (document.styleSheets[0] as unknown as Sheet | undefined)?.addRule("body", image); };'],
+    ["addRule through Reflect", 'type Add = (selector: string, style: string) => number;\nexport const paint = (sheet: CSSStyleSheet, image: string) => { (Reflect.get(sheet, "addRule") as Add).call(sheet, "body", image); };'],
+    ["insertRule taken by a destructuring", "export const paint = (sheet: CSSStyleSheet, css: string) => { const { insertRule: add } = sheet; add.call(sheet, css); };"],
+    ["setProperty taken by a destructuring", 'export const paint = (element: HTMLElement, image: string) => { const { setProperty: set } = element.style; set.call(element.style, "--x", image); };'],
+    ["registerProperty", 'export const paint = (image: string) => { CSS.registerProperty({ name: "--x", syntax: "<image>", inherits: false, initialValue: image }); };'],
+    ["registerProperty of the global object", 'export const paint = (image: string) => { window.CSS.registerProperty({ name: "--x", syntax: "<image>", inherits: false, initialValue: image }); };'],
+    ["registerProperty by a string", 'export const paint = (image: string) => { CSS["registerProperty"]({ name: "--x", syntax: "<image>", inherits: false, initialValue: image }); };'],
+    ["registerProperty by a const", 'const KEY = "registerProperty";\nexport const paint = (image: string) => { CSS[KEY]({ name: "--x", syntax: "<image>", inherits: false, initialValue: image }); };'],
+    ["registerProperty taken by a destructuring", 'export const paint = (image: string) => { const { registerProperty: put } = CSS; put({ name: "--x", syntax: "<image>", inherits: false, initialValue: image }); };'],
+    [
+      "registerProperty beside a style that reads the property",
+      'export const Painted = ({ image }: { image: string }) => { CSS.registerProperty({ name: "--x", syntax: "<image>", inherits: false, initialValue: image }); return <div style={{ backgroundImage: "var(--x)" }} />; };',
+    ],
+    [
+      "registerProperty beside a class that reads the property",
+      'export const Painted = ({ image }: { image: string }) => { CSS.registerProperty({ name: "--x", syntax: "<image>", inherits: true, initialValue: atob(image) }); return <div className="size-4 bg-(image:--x)" />; };',
+    ],
+  ])("refuses %s, which sets a style from a value", async (_name, code) => {
+    for (const path of PROBES) {
+      expect(await refusedBy(path, code, LINK), `${path}: ${code}\n${JSON.stringify(await refusals(path, code))}`).toBe(true);
+    }
+  });
+
+  it("refuses addRule and registerProperty in a .jsx file, which no type check reads", async () => {
+    for (const path of ["apps/web/src/probe.jsx", "packages/ui/src/probe.jsx"]) {
+      for (const code of [
+        'export const paint = (image) => { document.styleSheets[0]?.addRule("body", image); };',
+        'export const paint = (sheet, image) => { sheet["addRule"]("body", image); };',
+        'const KEY = "addRule";\nexport const paint = (sheet, image) => { sheet[KEY]("body", image); };',
+        'export const paint = (sheet, image) => { const { addRule: add } = sheet; add.call(sheet, "body", image); };',
+        'export const paint = (image) => { window.CSS.registerProperty({ name: "--x", syntax: "<image>", inherits: false, initialValue: image }); };',
+        'export const Painted = ({ image }) => { const { registerProperty: put } = window.CSS; put({ name: "--x", syntax: "<image>", inherits: false, initialValue: image }); return <div style={{ backgroundImage: "var(--x)" }} />; };',
+      ]) {
+        expect(await refusedBy(path, code, LINK), `${path}: ${code}\n${JSON.stringify(await refusals(path, code))}`).toBe(true);
+      }
+    }
+  });
+
+  // setAttribute gives an element any src by other shapes of a call too: by a
+  // key that lint reads, through call, apply, bind or Reflect.apply, held
+  // under another name, or taken by a destructuring. So does the setter of
+  // src, taken from its descriptor. Only a direct call with a name written
+  // as it stands, which loads nothing, passes.
+  it.each([
+    ["setAttribute by a string", 'export const set = (img: HTMLImageElement, address: string) => { img["setAttribute"]("src", address); };'],
+    ["setAttribute by a const", 'const KEY = "setAttribute";\nexport const set = (img: HTMLImageElement, address: string) => { img[KEY]("src", address); };'],
+    ["setAttribute by a template", "export const set = (img: HTMLImageElement, address: string) => { img[`setAttribute`](\"src\", address); };"],
+    ["setAttribute of Element's prototype by call", 'export const set = (img: HTMLImageElement, address: string) => { Element.prototype.setAttribute.call(img, "src", address); };'],
+    ["setAttribute by call", 'export const set = (img: HTMLImageElement, address: string) => { img.setAttribute.call(img, "src", address); };'],
+    ["setAttribute by apply", 'export const set = (img: HTMLImageElement, address: string) => { img.setAttribute.apply(img, ["src", address]); };'],
+    ["setAttribute through Reflect.apply", 'export const set = (img: HTMLImageElement, address: string) => { Reflect.apply(img.setAttribute, img, ["src", address]); };'],
+    ["setAttribute of Element's prototype through Reflect.apply", 'export const set = (img: HTMLImageElement, address: string) => { Reflect.apply(Element.prototype.setAttribute, img, ["src", address]); };'],
+    ["setAttribute bound", 'export const set = (img: HTMLImageElement, address: string) => { const put = img.setAttribute.bind(img); put("src", address); };'],
+    ["setAttribute held under another name", 'export const set = (img: HTMLImageElement, address: string) => { const put = img.setAttribute; put.call(img, "src", address); };'],
+    ["setAttribute taken by a destructuring", 'export const set = (img: HTMLImageElement, address: string) => { const { setAttribute: put } = img; put.call(img, "src", address); };'],
+    ["setAttribute taken by a destructuring under its own name", 'export const set = (img: HTMLImageElement, address: string) => { const { setAttribute } = img; setAttribute.call(img, "src", address); };'],
+    ["setAttribute through Reflect.get", 'type Put = (name: string, value: string) => void;\nexport const set = (img: HTMLImageElement, address: string) => { (Reflect.get(img, "setAttribute") as Put).call(img, "src", address); };'],
+    ["setAttribute with a spread", 'export const set = (img: HTMLImageElement, address: string) => { img.setAttribute(...(["src", address] as const)); };'],
+    ["setAttributeNS by call", 'export const set = (img: HTMLImageElement, address: string) => { Element.prototype.setAttributeNS.call(img, null, "src", address); };'],
+    ["setAttributeNS by a string", 'export const set = (img: HTMLImageElement, address: string) => { img["setAttributeNS"](null, "src", address); };'],
+    ["the setter of src from its descriptor", 'export const set = (img: HTMLImageElement, address: string) => { Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src")?.set?.call(img, address); };'],
+    ["the setter of src from all the descriptors", "export const set = (img: HTMLImageElement, address: string) => { Object.getOwnPropertyDescriptors(HTMLImageElement.prototype).src.set?.call(img, address); };"],
+    ["the setter of src from Reflect's descriptor", 'export const set = (img: HTMLImageElement, address: string) => { Reflect.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src")?.set?.call(img, address); };'],
+    [
+      "the setter of src by __lookupSetter__",
+      'type Old = { __lookupSetter__(key: string): ((value: string) => void) | undefined };\nexport const set = (img: HTMLImageElement, address: string) => { (img as unknown as Old).__lookupSetter__("src")?.call(img, address); };',
+    ],
+    ["setAttribute passed to a component", 'import { Put } from "./put.tsx";\nexport const Shown = ({ img }: { img: HTMLImageElement }) => <Put set={img.setAttribute} />;'],
+    ["setAttribute in a ref callback", 'export const Shown = ({ address }: { address: string }) => <img alt="" ref={(img) => { if (img !== null) { Element.prototype.setAttribute.call(img, "src", address); } }} />;'],
+  ])("refuses %s", async (_name, code) => {
+    for (const path of PROBES) {
+      expect(await refusedBy(path, code, LINK), `${path}: ${code}\n${JSON.stringify(await refusals(path, code))}`).toBe(true);
+    }
+  });
+
+  it("refuses setAttribute by other shapes of a call in a .jsx file, which no type check reads", async () => {
+    for (const path of ["apps/web/src/probe.jsx", "packages/ui/src/probe.jsx"]) {
+      for (const code of [
+        'export const set = (img, address) => { img["setAttribute"]("src", address); };',
+        'export const set = (img, address) => { Element.prototype.setAttribute.call(img, "src", address); };',
+        'export const set = (img, address) => { Reflect.apply(img.setAttribute, img, ["src", address]); };',
+        'export const set = (img, address) => { Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src")?.set?.call(img, address); };',
+      ]) {
+        expect(await refusedBy(path, code, LINK), `${path}: ${code}\n${JSON.stringify(await refusals(path, code))}`).toBe(true);
+      }
+    }
+  });
+
+  it("lets a direct setAttribute of a name that loads nothing through", async () => {
+    for (const code of [
+      'export const set = (element: Element) => { element.setAttribute("data-state", "open"); };',
+      'export const set = (element: Element) => { element?.setAttribute("aria-expanded", "true"); };',
+    ]) {
+      for (const path of PROBES) {
+        expect((await refusals(path, code)).filter((found) => found.rule === WAY_RULE), `${path}: ${code}`).toEqual([]);
+      }
+    }
+  });
+
+  // A network name, location, history or the console written whole as a key,
+  // a class's member, an enum's member, a function's or a class's name, the
+  // name that a function takes from where it is put, a JSX attribute's name,
+  // an export's name or a pattern comes back as a string: through Object.keys,
+  // a function's name and a pattern's source. Object.assign sets such a key.
+  it.each([
+    [
+      "fetch as an object's key, read back by Object.keys",
+      'type Calls = Record<string, ((address: string) => unknown) | undefined>;\nexport const go = (event: UIEvent, address: string) => { const [k] = Object.keys({ fetch: 0 }); void (event.view as unknown as Calls)[k ?? ""]?.(address); };',
+      WAY,
+    ],
+    ["fetch as an object's key", "export const o = { fetch: 0 };", WAY],
+    ["fetch as an object's method", "export const o = { fetch() { return 0; } };", WAY],
+    ["fetch as a class's field", "class N { fetch = 0 }\nexport const keys = Object.keys(new N());", WAY],
+    ["fetch as a class's method", "export class N { fetch() { return 0; } }", WAY],
+    ["fetch as a class's getter", "export class N { get fetch() { return 0; } }", WAY],
+    ["fetch as a function's name", "export const name = (function fetch() { return 0; }).name;", WAY],
+    ["fetch as the name of a declared function", "function fetch() { return 0; }\nexport const name = fetch.name;", WAY],
+    ["fetch as a class's name", "export const name = (class fetch {}).name;", WAY],
+    ["fetch as the name that an arrow function takes", "const fetch = () => 0;\nexport const name = fetch.name;", WAY],
+    ["fetch as the name that an arrow function takes in a type's wrapper", "const fetch = (() => 0) as () => number;\nexport const name = fetch.name;", WAY],
+    ["fetch as the name that an arrow function takes as a default", "export const name = ({ f: fetch = () => 0 }: { f?: () => number }) => fetch.name;", WAY],
+    ["fetch as the name that an arrow function takes by an assignment", "let fetch: () => number;\nfetch = () => 0;\nexport const name = fetch.name;", WAY],
+    ["fetch as a pattern's source", "export const name = /fetch/.source;", WAY],
+    ["fetch as a JSX attribute's name", 'import { Send } from "./send.tsx";\nexport const x = <Send fetch />;', WAY],
+    ["fetch as an export's name", "const f = 0;\nexport { f as fetch };", WAY],
+    ["history as an enum's member", "enum H { history }\nexport const back = (e: UIEvent) => { (e.view as unknown as Record<string, History | undefined>)[H[0]]?.go(0); };", WAY],
+    ["sendBeacon as an object's key", "export const o = { sendBeacon: 0 };", WAY],
+    ["location as an object's key, set by Object.assign", "export const go = (event: UIEvent, address: string) => { Object.assign(event.view as Window, { location: address }); };", WAY],
+    ["location as a shorthand key, set by Object.assign", "export const go = (view: Window, location: string) => { Object.assign(view, { location }); };", WAY],
+    ["location as a const object's key, set by Object.assign", 'const TO = { location: "/v2" };\nexport const go = (view: Window) => { Object.assign(view, TO); };', WAY],
+    [
+      "the console as an object's key, read back by Object.keys",
+      'type Out = Record<string, Console | undefined>;\nexport const tell = (event: UIEvent, token: string) => { const [k] = Object.keys({ console: 0 }); (event.view as unknown as Out)[k ?? ""]?.info(token); };',
+      CONSOLE_VALUE,
+    ],
+    ["the console as a class's field", "export class N { console = 0 }", CONSOLE_VALUE],
+    ["the console as a function's name", "export const name = (function console() { return 0; }).name;", CONSOLE_VALUE],
+    ["the console as a pattern's source", "export const name = /console/.source;", CONSOLE_VALUE],
+    ["the console as a JSX attribute's name", 'import { Tell } from "./tell.tsx";\nexport const x = <Tell console />;', CONSOLE_VALUE],
+  ] as const)("refuses %s", async (_name, code, refusal) => {
+    for (const path of PROBES) {
+      expect(await refusedBy(path, code, refusal), `${path}: ${code}\n${JSON.stringify(await refusals(path, code))}`).toBe(true);
+    }
+  });
+
+  it("refuses a network name, location or the console as a key, a name or a pattern in a .jsx file, which no type check reads", async () => {
+    for (const path of ["apps/web/src/probe.jsx", "packages/ui/src/probe.jsx"]) {
+      for (const [code, refusal] of [
+        ["export const go = (view, address) => { const [k] = Object.keys({ fetch: 0 }); view[k](address); };", WAY],
+        ["export const go = (view, address) => { Object.assign(view, { location: address }); };", WAY],
+        ["export const name = (function fetch() { return 0; }).name;", WAY],
+        ["export const name = /history/.source;", WAY],
+        ['import { Send } from "./send.jsx";\nexport const x = <Send fetch />;', WAY],
+        ["export const tell = (view, token) => { const [k] = Object.keys({ console: 0 }); view[k].info(token); };", CONSOLE_VALUE],
+      ] as const) {
+        expect(await refusedBy(path, code, refusal), `${path}: ${code}\n${JSON.stringify(await refusals(path, code))}`).toBe(true);
+      }
+    }
+  });
+
+  it("lets such a name stand in a type, and as a local that takes no function", async () => {
+    for (const code of [
+      "export type Calls = { fetch(address: string): void; location: string; console: Console };",
+      'import { useLocation } from "react-router";\nexport const usePath = () => { const location = useLocation(); return location.pathname; };',
+      "export const read = (view: Window, history = view.length) => history;",
+    ]) {
+      for (const path of PROBES) {
+        expect((await refusals(path, code)).filter((found) => GUARDS.has(found.rule)), `${path}: ${code}`).toEqual([]);
+      }
+    }
+  });
+
+  // React Router's navigate and <Navigate> push any path of the site, the
+  // server's too, and navigate(0) then reloads there; a form with no action
+  // posts there. So only apps/web/src/app/go.tsx moves the app between its
+  // pages, and it throws on a path that is not the app's. A link's to is a
+  // path of the app as it stands, or what go.tsx's appPath gives: a value
+  // in a template may hold a dot segment, as ../v1/me.
+  it.each([
+    ["navigate(0)", 'import { useNavigate } from "react-router";\nexport function useAgain() { const navigate = useNavigate(); return () => { void navigate(0); }; }', GO],
+    ["navigate to a value", 'import { useNavigate } from "react-router";\nexport function useTo() { const navigate = useNavigate(); return (part: string) => { void navigate(`/${part}/me`); void navigate(0); }; }', GO],
+    ["useNavigate under another name", 'import { useNavigate as use } from "react-router";\nexport const useAgain = () => use();', GO],
+    ["useNavigate through a namespace", 'import * as Router from "react-router";\nexport const useAgain = () => Router.useNavigate();', GO],
+    ["useNavigate passed on", 'export { useNavigate } from "react-router";', GO],
+    [
+      "a form posted at a path that navigate pushed",
+      'import { useRef } from "react";\nimport { useNavigate } from "react-router";\nexport function Post({ to }: { to: string }) { const navigate = useNavigate(); const form = useRef<HTMLFormElement>(null); return <form ref={form} method="post" onSubmit={() => { void navigate(to); form.current?.submit(); }} />; }',
+      GO,
+    ],
+    ["<Navigate> to a value", 'import { Navigate } from "react-router";\nexport const Go = ({ to }: { to: string }) => <Navigate to={to} />;', GO],
+    ["<Navigate> through a namespace", 'import * as Router from "react-router";\nexport const Go = ({ to }: { to: string }) => <Router.Navigate to={to} />;', GO],
+    ["<Navigate> to a path of the app", 'import { Navigate } from "react-router";\nexport const Go = () => <Navigate to="/login" replace />;', GO],
+    ["useLinkClickHandler", 'import { useLinkClickHandler } from "react-router";\nexport const useClick = (to: string) => useLinkClickHandler(to);', GO],
+    ["a Link to a template", 'import { Link } from "react-router";\nexport const show = (id: string) => <Link to={`/companies/${id}`} />;', WAY],
+    ["a Link to a template that a dot segment may leave", 'import { Link } from "react-router";\nexport const show = (part: string) => <Link to={`/a/${part}`} />;', WAY],
+    ["a Link to what a local appPath gives", 'import { Link } from "react-router";\nconst appPath = (path: string) => path;\nexport const show = (path: string) => <Link to={appPath(path)} />;', WAY],
+    ["a Link to what another module's appPath gives", 'import { Link } from "react-router";\nimport { appPath } from "./elsewhere.ts";\nexport const show = (path: string) => <Link to={appPath(path)} />;', WAY],
+    ["a NavLink to what appPath under another name gives", 'import { NavLink } from "react-router";\nimport { appPath as checked } from "./app/go.tsx";\nexport const show = (path: string) => <NavLink to={checked(path)} />;', WAY],
+  ] as const)("refuses %s", async (_name, code, refusal) => {
+    for (const path of PROBES) {
+      expect(await refusedBy(path, code, refusal), `${path}: ${code}\n${JSON.stringify(await refusals(path, code))}`).toBe(true);
+    }
+  });
+
+  it("refuses navigate and <Navigate> in a .jsx file, which no type check reads", async () => {
+    for (const path of ["apps/web/src/probe.jsx", "packages/ui/src/probe.jsx"]) {
+      for (const code of [
+        'import { useNavigate } from "react-router";\nexport function useAgain() { const navigate = useNavigate(); return () => { void navigate(0); }; }',
+        'import { Navigate } from "react-router";\nexport const Go = ({ to }) => <Navigate to={to} />;',
+      ]) {
+        expect(await refusedBy(path, code, GO), `${path}: ${code}\n${JSON.stringify(await refusals(path, code))}`).toBe(true);
+      }
+    }
+  });
+
+  it("lets a Link take what go.tsx's appPath gives", async () => {
+    for (const [path, code] of [
+      ["apps/web/src/probe.tsx", 'import { Link } from "react-router";\nimport { appPath } from "./app/go.tsx";\nexport const show = (id: string) => <Link to={appPath(`/companies/${id}`)} />;'],
+      ["apps/web/src/login/probe.tsx", 'import { NavLink } from "react-router";\nimport { appPath } from "../app/go.tsx";\nexport const show = (path: string) => <NavLink to={appPath(path)} />;'],
+    ] as const) {
+      expect((await refusals(path, code)).filter((found) => GUARDS.has(found.rule)), `${path}: ${code}`).toEqual([]);
+    }
+  });
 });
 
 describe("a path stays in its own part of the repository (plan section 3; issue #13, I2)", () => {
@@ -2025,6 +2278,10 @@ describe("the named modules of plan 2.12, each with its one thing", () => {
     ],
     ["packages/ui/src/theme/apply.ts", 'export const x = document.createElement("link");\nexport const set = (link: HTMLLinkElement, href: string) => { link.setAttribute("rel", "stylesheet"); link.href = href; };\nexport const token = (name: string, value: string) => { document.documentElement.style.setProperty(name, value); };'],
     ["packages/ui/src/brands/logo.tsx", 'const ADDRESSES = { google: "/brand-logos/google.svg" };\nexport const Logo = () => <img src={ADDRESSES.google} alt="" />;'],
+    [
+      "apps/web/src/app/go.tsx",
+      'import { Navigate, useNavigate } from "react-router";\nexport function useGo() { const navigate = useNavigate(); return (path: string) => { void navigate(path); }; }\nexport const GoTo = ({ to }: { to: string }) => <Navigate to={to} replace />;',
+    ],
   ])("lets %s do its one thing", async (path, code) => {
     expect(await refusals(path, code)).toEqual([]);
   });
@@ -2082,6 +2339,8 @@ describe("the named modules of plan 2.12, each with its one thing", () => {
     ["the failed chunk of chunk-reload.tsx through a namespace", 'import * as chunks from "../app/chunk-reload.tsx";\nexport const again = () => chunks.chunkFailed();', RELOAD],
     ["a <link>", 'export const x = document.createElement("link");', LINK],
     ["a src from a map", 'const ADDRESSES = { google: "/brand-logos/google.svg" };\nexport const Logo = () => <img src={ADDRESSES.google} alt="" />;', LOGO_SRC],
+    ["a move to another page of the app", 'import { useNavigate } from "react-router";\nexport function useGo() { const navigate = useNavigate(); return (path: string) => { void navigate(path); }; }', GO],
+    ["a <Navigate>", 'import { Navigate } from "react-router";\nexport const GoTo = ({ to }: { to: string }) => <Navigate to={to} replace />;', GO],
   ] as const)("refuses %s in any other file", async (_name, code, refusal) => {
     for (const path of ["apps/web/src/probe.tsx", "apps/web/src/login/login-page.tsx", "packages/ui/src/probe.tsx"]) {
       expect(await refusedBy(path, code, refusal), `${path}: ${code}`).toBe(true);
@@ -2147,13 +2406,17 @@ describe("the named modules of plan 2.12, each with its one thing", () => {
   });
 
   it("holds each named module to every other rule", async () => {
-    for (const path of ["apps/web/src/api/client.ts", "apps/web/src/api/navigate.ts", "apps/web/src/frame/menu.ts", "apps/web/src/oauth/consent.tsx", "apps/web/src/app/chunk-reload.tsx", "packages/ui/src/theme/apply.ts", "packages/ui/src/brands/logo.tsx"]) {
+    for (const path of ["apps/web/src/api/client.ts", "apps/web/src/api/navigate.ts", "apps/web/src/frame/menu.ts", "apps/web/src/oauth/consent.tsx", "apps/web/src/app/chunk-reload.tsx", "apps/web/src/app/go.tsx", "packages/ui/src/theme/apply.ts", "packages/ui/src/brands/logo.tsx"]) {
       expect(await refused(path, "export const x = document.location;"), path).toBe(true);
       expect(await refused(path, "export const go = (url: string) => { location.href = url; };"), path).toBe(true);
       expect(await refused(path, "const here = location;\nexport const go = (url: string) => { here.href = url; };"), path).toBe(true);
       expect(await refused(path, 'export const x = "/v1/me";'), path).toBe(true);
     }
     expect(await refusedBy("apps/web/src/api/navigate.ts", "location.reload();", RELOAD)).toBe(true);
+    expect(await refusedBy("apps/web/src/api/navigate.ts", 'import { useNavigate } from "react-router";\nexport const useGo = () => useNavigate();', GO)).toBe(true);
+    expect(await refusedBy("apps/web/src/app/go.tsx", "location.reload();", RELOAD)).toBe(true);
+    expect(await refusedBy("apps/web/src/app/go.tsx", 'location.assign("/x");', NAVIGATE)).toBe(true);
+    expect(await refusedBy("apps/web/src/app/go.tsx", "export const Logo = (address: string) => <img src={address} alt='' />;", LOGO_SRC)).toBe(true);
     expect(await refusedBy("apps/web/src/api/navigate.ts", 'import { reloading } from "../app/chunk-reload.tsx";\nexport const x = reloading;', RELOAD)).toBe(true);
     expect(await refusedBy("apps/web/src/app/chunk-reload.tsx", 'location.assign("/x");', NAVIGATE)).toBe(true);
     expect(await refusedBy("apps/web/src/app/chunk-reload.tsx", 'import { leaving } from "../api/navigate.ts";\nexport const x = leaving;', NAVIGATE)).toBe(true);

@@ -3,13 +3,17 @@
 // After an upgrade, a tab that was open asks for code-split files that the
 // new build no longer has, and gets 404 (D24). Vite tells it with the event
 // vite:preloadError. The page then reloads once, to get the new build, and
-// marks that in sessionStorage, which holds nothing else and no company's
-// data. A second failure shows the server-failed look, and the next good
-// load of a code-split file clears the mark (plan 2.1, D46): loadChunk,
-// and lazyPage for a page. A good load in the page load in which a chunk
-// failed clears nothing: when only a style sheet fails, Vite still gives
-// the file's script once ChunkGuard has kept the error from throwing, and
-// so does another file that loads well before the reload. The session
+// marks that in sessionStorage with the time, which holds nothing else and
+// no company's data. A second failure shows the server-failed look (D46).
+// A good load of a code-split file clears the mark (plan 2.1): loadChunk,
+// and lazyPage for a page. It clears it only once the page has run a minute
+// (MARK_HOLDS_FOR) since the reload, so the files that a page load loads
+// first clear nothing: when the frame's file loads well and then the page's
+// file fails again, the second failure shows the look, and the page never
+// reloads without end. Nor does a good load in the page load in which a
+// chunk failed clear anything: when only a style sheet fails, Vite still
+// gives the file's script once ChunkGuard has kept the error from throwing,
+// and so does another file that loads well before the reload. The session
 // settles before any such file loads, so it clears nothing. It is the one
 // module that reloads the page (eslint.config.js).
 
@@ -19,6 +23,13 @@ import { ServerFailed } from "./failure.tsx";
 
 /** The mark of a reload after a failed chunk. */
 export const CHUNK_FLAG = "nortfox:chunk-reload";
+
+/**
+ * How long a mark holds after the reload, in milliseconds: a good load
+ * clears it only after this time, when the page has loaded the files of its
+ * start, the frame and the page among them.
+ */
+export const MARK_HOLDS_FOR = 60_000;
 
 /** What the module reads and writes of sessionStorage. */
 export type MarkStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -36,9 +47,9 @@ export const reloading: { reload: () => void } = {
 export const pageLoad = { failed: false };
 
 /**
- * A chunk failed to load: the page reloads, unless it did so for a failed
- * chunk already. A browser that keeps no mark gets the look at once, so the
- * page never reloads without end.
+ * A chunk failed to load: the page reloads, and marks the time, unless it
+ * did so for a failed chunk already. A browser that keeps no mark gets the
+ * look at once, so the page never reloads without end.
  */
 export function chunkFailed(storage: MarkStorage = sessionStorage): "reloaded" | "failed" {
   pageLoad.failed = true;
@@ -46,7 +57,7 @@ export function chunkFailed(storage: MarkStorage = sessionStorage): "reloaded" |
     if (storage.getItem(CHUNK_FLAG) !== null) {
       return "failed";
     }
-    storage.setItem(CHUNK_FLAG, "1");
+    storage.setItem(CHUNK_FLAG, String(Date.now()));
   } catch {
     return "failed";
   }
@@ -63,9 +74,23 @@ function clearMark(storage: MarkStorage): void {
   }
 }
 
-/** The page loaded well: the next failed chunk may reload again, unless a chunk failed in this page load. */
+/**
+ * A file loaded well: the next failed chunk may reload again, once the page
+ * has run MARK_HOLDS_FOR since the reload, and unless a chunk failed in this
+ * page load. A mark that holds no time, or a time after now, which a clock
+ * set back gives, is cleared.
+ */
 export function chunksLoaded(storage: MarkStorage = sessionStorage): void {
-  if (!pageLoad.failed) {
+  if (pageLoad.failed) {
+    return;
+  }
+  let age = Infinity;
+  try {
+    age = Date.now() - Number(storage.getItem(CHUNK_FLAG));
+  } catch {
+    // A browser that keeps no mark has none to clear.
+  }
+  if (!(age >= 0 && age < MARK_HOLDS_FOR)) {
     clearMark(storage);
   }
 }
