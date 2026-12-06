@@ -38,9 +38,13 @@
 //   -not_before and -not_after only from OpenSSL 3.4, and CI's ubuntu-24.04
 //   runner has 3.0.
 //
-// NORTFOX_TEST_OPENSSL names the command when it is not on the path, as on
-// Windows, where Git for Windows has it. Without it the tests that need a
-// file fail, with a message that names that setting. They never skip.
+// The command must be OpenSSL 3.0 or later: the maker uses -noenc and
+// authorityKeyIdentifier = none, which came in 3.0. LibreSSL, the openssl
+// on the path of macOS, has neither. NORTFOX_TEST_OPENSSL names the command
+// when the right one is not first on the path: on Windows, where Git for
+// Windows has it, and on macOS, where Homebrew's openssl@3 is not on the
+// path. Without it, or with an older one, the tests that need a file fail,
+// with a message that names the version and that setting. They never skip.
 
 import { execFileSync } from "node:child_process";
 import { randomBytes, randomInt } from "node:crypto";
@@ -164,6 +168,9 @@ commonName = supplied
 organizationName = optional
 `;
 
+/** The openssl that the maker needs: -noenc and authorityKeyIdentifier = none came in OpenSSL 3.0, and LibreSSL has neither. */
+const NEEDED = "OpenSSL 3.0 or later";
+
 /** The organisation of every certificate: made up. */
 const ORGANISATION = "NortFox stand-in test";
 
@@ -196,11 +203,14 @@ export function makeCertificates(openssl: string): Certificates {
     } catch (error) {
       const failure = error as NodeJS.ErrnoException & { readonly stderr?: Buffer };
       if (failure.code === "ENOENT") {
-        throw new Error(`The BankID stand-in's certificates need the openssl command, and "${openssl}" was not found. Put openssl on the path, or name it in NORTFOX_TEST_OPENSSL.`, {
+        throw new Error(`The BankID stand-in's certificates need the openssl command, ${NEEDED}, and "${openssl}" was not found. Put one on the path, or name it in NORTFOX_TEST_OPENSSL.`, {
           cause: error,
         });
       }
-      throw new Error(`openssl ${args.slice(0, 2).join(" ")} failed: ${failure.stderr?.toString("utf8").trim() ?? failure.message}`, { cause: error });
+      throw new Error(
+        `openssl ${args.slice(0, 2).join(" ")} failed, with "${openssl}". The BankID stand-in's certificates need ${NEEDED}: put one on the path, or name it in NORTFOX_TEST_OPENSSL. Its error: ${failure.stderr?.toString("utf8").trim() ?? failure.message}`,
+        { cause: error },
+      );
     }
   };
 

@@ -5,8 +5,9 @@
 // temporary folder. Under Vitest the folder lies in the run's folder, which
 // the run's global setup removes when the run ends; a plain Node process
 // removes its own folder when it ends. No key and no
-// certificate is in the repository. Without the command the tests fail,
-// never skip, and the message names NORTFOX_TEST_OPENSSL. The file under
+// certificate is in the repository. Without the command, or when it fails,
+// as an openssl before 3.0 does, the tests fail, never skip, and the message
+// names OpenSSL 3.0 or later and NORTFOX_TEST_OPENSSL. The file under
 // test lives in apps/server/test, which no Vitest project runs, so its test
 // sits here.
 
@@ -104,17 +105,20 @@ describe("the stand-in's certificates", MAKING, () => {
     }
   });
 
-  it("fails, never skips, without openssl, and names NORTFOX_TEST_OPENSSL", () => {
+  it("fails, never skips, without openssl, and names the version it needs and NORTFOX_TEST_OPENSSL", () => {
     const missing = makeCertificates("nortfox-no-such-openssl-command");
-    expect(() => missing.serverRoot()).toThrow(/NORTFOX_TEST_OPENSSL/);
+    expect(() => missing.serverRoot()).toThrow(/OpenSSL 3\.0 or later.*NORTFOX_TEST_OPENSSL/s);
     // It fails again at the next ask: nothing half made counts as made.
-    expect(() => missing.client()).toThrow(/NORTFOX_TEST_OPENSSL/);
+    expect(() => missing.client()).toThrow(/OpenSSL 3\.0 or later.*NORTFOX_TEST_OPENSSL/s);
   });
 
-  it("names openssl's own error when the command fails", () => {
-    // A command that runs, and fails as openssl does on arguments it does not take.
+  it("names openssl's own error when the command fails, with the version it needs and NORTFOX_TEST_OPENSSL", () => {
+    // A command that runs, and fails as an openssl before 3.0, or LibreSSL, does on an option it does not take, such as -noenc.
     const failing = makeCertificates(process.execPath);
-    expect(() => failing.serverRoot()).toThrow(/openssl .* failed/);
+    expect(() => failing.serverRoot()).toThrow(/^openssl req -x509 failed/);
+    expect(() => failing.serverRoot()).toThrow(/OpenSSL 3\.0 or later.*NORTFOX_TEST_OPENSSL/s);
+    // Its own error comes last: here Node's, which takes "req" for the script to run.
+    expect(() => failing.serverRoot()).toThrow(/Its error: .*req/s);
   });
 
   it("issues the roots, the leaves and the PKCS#12 files of F11, with EC P-256 keys", () => {

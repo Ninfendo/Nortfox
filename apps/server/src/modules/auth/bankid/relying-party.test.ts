@@ -10,13 +10,14 @@
 
 import { execFile, spawn } from "node:child_process";
 import { X509Certificate } from "node:crypto";
+import { Agent, request } from "node:https";
 import { createServer as createTcpServer, type AddressInfo, type Socket } from "node:net";
 import { connect, getCACertificates, setDefaultCACertificates, type ConnectionOptions, type PeerCertificate, type TLSSocket } from "node:tls";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { testCertificates } from "../../../../test/bankid-certificates.ts";
 import { standIn, type StandIn } from "../../../../test/bankid-stand-in.ts";
 import { BankIdProviderError, RelyingPartyError, guardedBankId, type BankIdStart } from "./provider.ts";
-import { ENVIRONMENTS, MAX_ANSWER_BYTES, REQUEST_TIMEOUT_MS, bankIdCredentials, relyingParty, relyingPartyProvider } from "./relying-party.ts";
+import { ENVIRONMENTS, MAX_ANSWER_BYTES, REQUEST_TIMEOUT_MS, bankIdCredentials, relyingParty, relyingPartyProvider, type BankIdCredentials } from "./relying-party.ts";
 import { PRODUCTION_ROOT, TEST_ROOT } from "./roots.ts";
 
 const NUMBER = "19900101-2385";
@@ -109,16 +110,19 @@ function answeringHello(bytes: Buffer): Promise<TestServer> {
 
 /**
  * OpenSSL's own TLS server on 127.0.0.1, at a free port, that speaks TLS 1.2
- * alone: openssl s_server with the stand-in's server certificate, which asks
- * for a client certificate of the client root. It verifies that certificate
- * in the handshake, and refuses any other with its alert, as a server built
- * on OpenSSL does. Node's own server verifies after the handshake and closes
- * with no alert, so the stand-in cannot show this.
+ * alone or TLS 1.3 alone: openssl s_server with the stand-in's server
+ * certificate, which asks for a client certificate of the client root. It
+ * verifies that certificate in the handshake, and refuses any other with its
+ * alert, as a server built on OpenSSL does. Under TLS 1.2 the alert comes
+ * within the handshake; under TLS 1.3 it comes once the client's side of the
+ * handshake has ended. Node's own server verifies after the handshake and
+ * closes with no alert, so the stand-in cannot show this.
  */
-async function tls12Server(): Promise<TestServer> {
+async function opensslServer(version: "1.2" | "1.3"): Promise<TestServer> {
   const certificates = testCertificates();
   const { certFile, keyFile } = certificates.server();
-  const args = ["s_server", "-accept", "127.0.0.1:0", "-tls1_2", "-cert", certFile, "-key", keyFile, "-Verify", "1", "-verify_return_error", "-CAfile", certificates.clientRoot().certFile, "-www"];
+  const only = version === "1.2" ? "-tls1_2" : "-tls1_3";
+  const args = ["s_server", "-accept", "127.0.0.1:0", only, "-cert", certFile, "-key", keyFile, "-Verify", "1", "-verify_return_error", "-CAfile", certificates.clientRoot().certFile, "-www"];
   const child = spawn(process.env["NORTFOX_TEST_OPENSSL"] ?? "openssl", args, { stdio: ["pipe", "pipe", "pipe"] });
   const ended = new Promise<void>((resolve) => {
     child.once("close", () => {
@@ -150,6 +154,24 @@ async function tls12Server(): Promise<TestServer> {
       await ended;
     },
   };
+}
+
+/** What a plain POST over node:https to a server gives, as the provider sends one on a new connection: "answered", or the error's code. */
+function requestCode(server: { readonly endpoint: { readonly baseUrl: string } }, credentials: BankIdCredentials): Promise<string> {
+  const agent = new Agent({ secureContext: credentials.secureContext, checkServerIdentity: credentials.checkServerIdentity, rejectUnauthorized: true });
+  const given = new Promise<string>((resolve) => {
+    const outgoing = request(new URL("auth", server.endpoint.baseUrl), { method: "POST", agent, headers: { "content-type": "application/json", "content-length": 2 } }, (incoming) => {
+      incoming.resume();
+      resolve("answered");
+    });
+    outgoing.on("error", (error: NodeJS.ErrnoException) => {
+      resolve(error.code ?? error.message);
+    });
+    outgoing.end("{}");
+  });
+  return given.finally(() => {
+    agent.destroy();
+  });
 }
 
 /** What a raw TLS connection to a server gives: by default "connected", or the error's code. */
@@ -420,24 +442,33 @@ describe("the relying party provider", { timeout: 60_000 }, () => {
     expect(after).toBe(before + 1);
   });
 
-  it("under TLS 1.2, a client certificate that the server refuses with its alert in the handshake gives kind tls at a start, a collect and a cancel", async () => {
-    const server = await tls12Server();
-    try {
-      // The server speaks TLS 1.2 alone, and takes the client of the client root: the refusals below are the certificates'.
-      const { credentials } = stand;
-      const trusted = { secureContext: credentials.secureContext, checkServerIdentity: credentials.checkServerIdentity };
-      expect(await connectCode(server, trusted, (socket) => String(socket.getProtocol()))).toBe("TLSv1.2");
-      for (const refused of [testCertificates().expiredClient(), testCertificates().otherClient()]) {
-        for (const call of ["start", "collect", "cancel"] as const) {
-          const rp = relyingParty(server.endpoint, bankIdCredentials(refused.pfx, refused.passphrase, stand.serverRoot));
-          const error = await errorOf(call === "start" ? rp.start(START) : rp[call]("made-up-order"));
-          expect(error, `${call} with ${refused.file}`).toMatchObject({ source: "transport", code: "tls", status: undefined });
+  // Node gives the alert of a refused client certificate under TLS 1.2 on the request's write, as EPROTO, and under TLS 1.3, once the handshake has ended, as an ERR_SSL_ alert code.
+  for (const [version, when, given] of [
+    ["1.2", "in the handshake", /^EPROTO$/],
+    ["1.3", "after the handshake", /^ERR_SSL_.*ALERT/],
+  ] as const) {
+    it(`under TLS ${version}, a client certificate that the server refuses with its alert ${when} gives kind tls at a start, a collect and a cancel`, async () => {
+      const server = await opensslServer(version);
+      try {
+        // The server speaks this version alone, and takes the client of the client root: the refusals below are the certificates'.
+        const { credentials } = stand;
+        const trusted = { secureContext: credentials.secureContext, checkServerIdentity: credentials.checkServerIdentity };
+        expect(await connectCode(server, trusted, (socket) => String(socket.getProtocol()))).toBe(`TLSv${version}`);
+        for (const refused of [testCertificates().expiredClient(), testCertificates().otherClient()]) {
+          const refusedCredentials = bankIdCredentials(refused.pfx, refused.passphrase, stand.serverRoot);
+          // The code that Node gives such a request, which the provider must read as tls.
+          expect(await requestCode(server, refusedCredentials), `the code with ${refused.file}`).toMatch(given);
+          for (const call of ["start", "collect", "cancel"] as const) {
+            const rp = relyingParty(server.endpoint, refusedCredentials);
+            const error = await errorOf(call === "start" ? rp.start(START) : rp[call]("made-up-order"));
+            expect(error, `${call} with ${refused.file}`).toMatchObject({ source: "transport", code: "tls", status: undefined });
+          }
         }
+      } finally {
+        await server.close();
       }
-    } finally {
-      await server.close();
-    }
-  });
+    });
+  }
 
   it("a TLS alert, or bytes that are not TLS, in answer to the ClientHello give kind tls, not connection", async () => {
     const answers: readonly (readonly [string, Buffer])[] = [
