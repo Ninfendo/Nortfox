@@ -732,6 +732,76 @@ describe("packages/i18n imports nothing from the repository", () => {
   });
 });
 
+describe("packages/i18n reads no network name and no location as a member of any value (#163; plan 2.12)", () => {
+  const SOURCE = "packages/i18n/src/probe.ts";
+  const I18N_WAY = "packages/i18n reaches no server and leaves no page";
+
+  /** The messages of the i18n network check that `code` gets in a file at `path`, with their lines. */
+  async function wayLines(path: string, code: string): Promise<number[]> {
+    const [result] = await eslint.lintText(code, { filePath: path });
+    return (result?.messages ?? []).filter((message) => message.ruleId === "nortfox/no-way-to-server" && message.message.startsWith(I18N_WAY)).map((message) => message.line);
+  }
+
+  it("refuses the issue's text, line by line", async () => {
+    const code = [
+      "interface Away {",
+      "  location: { href: string; assign(url: string): void };",
+      "  fetch(url: string): Promise<unknown>;",
+      "}",
+      "",
+      "export function go(g: Away): void {",
+      '  g.location.assign("/v1/me");',
+      '  g.location.href = "/v1/me";',
+      '  void g.fetch("/v1/me");',
+      "}",
+    ].join("\n");
+    expect(new Set(await wayLines("packages/i18n/src/forms.ts", code))).toEqual(new Set([7, 8, 9]));
+  });
+
+  it.each([
+    ["fetch of a value", "export const go = (g: { fetch: (url: string) => void }, url: string) => { g.fetch(url); };"],
+    ["fetch of a value with ?.", "export const go = (g: { fetch?: (url: string) => void } | undefined, url: string) => { g?.fetch?.(url); };"],
+    ["fetch by a computed name", 'export const go = (g: Record<string, (url: string) => void>, url: string) => { g["fetch"]?.(url); };'],
+    ["fetch by a const's name", 'const NAME = "fetch";\nexport const go = (g: Record<string, (url: string) => void>, url: string) => { g[NAME]?.(url); };'],
+    ["fetch by a template's name", "export const go = (g: Record<string, (url: string) => void>, url: string) => { g[`fetch`]?.(url); };"],
+    ["fetch through Reflect", 'export const go = (g: object) => Reflect.get(g, "fetch") as unknown;'],
+    ["fetch by a destructuring", "export const go = (g: { fetch: unknown }) => { const { fetch: get } = g; return get; };"],
+    ["a WebSocket of a value", "export const go = (g: { WebSocket: new (url: string) => object }, url: string) => new g.WebSocket(url);"],
+    ["an XMLHttpRequest of a value", "export const go = (g: { XMLHttpRequest: new () => object }) => new g.XMLHttpRequest();"],
+    ["sendBeacon of a value", "export const go = (g: { sendBeacon: (url: string) => void }, url: string) => { g.sendBeacon(url); };"],
+    ["a service worker of a value", "export const go = (g: { serviceWorker: { register: (url: string) => void } }, url: string) => { g.serviceWorker.register(url); };"],
+    ["location of a value", "export const go = (g: { location: { href: string } }, url: string) => { g.location.href = url; };"],
+    ["location by a destructuring", "export const go = (g: { location: { assign: (url: string) => void } }, url: string) => { const { location } = g; location.assign(url); };"],
+    ["history of a value", "export const again = (g: { history: { go: (step: number) => void } }) => { g.history.go(0); };"],
+    ["the Navigation API of a value", "export const go = (g: { navigation: { navigate: (url: string) => void } }, url: string) => { g.navigation.navigate(url); };"],
+  ])("refuses %s", async (_name, code) => {
+    expect((await wayLines(SOURCE, code)).length, code).toBeGreaterThan(0);
+  });
+
+  it.each([
+    ["a word of a text", 'export const texts = { "permission.reports.processing-history": "Processing history", "away.where": "the location of the file" };'],
+    ["a name in a type", 'export type Kind = "location" | "history";'],
+    ["a method of another name", "export const go = (g: { format: (url: string) => string }, url: string) => g.format(url);"],
+  ])("lets %s through", async (_name, code) => {
+    expect(await wayLines(SOURCE, code)).toEqual([]);
+  });
+
+  it("keeps the check under a comment that would turn it off", async () => {
+    const code = "export const go = (g: { fetch: (url: string) => void }, url: string) => {\n  // eslint-disable-next-line nortfox/no-way-to-server\n  g.fetch(url);\n};";
+    expect(await wayLines(SOURCE, code)).toEqual([3]);
+  });
+
+  it("lets its tests, which run in Node, read them", async () => {
+    expect(await wayLines("packages/i18n/src/probe.test.ts", "export const go = (g: { fetch: (url: string) => void }, url: string) => { g.fetch(url); };")).toEqual([]);
+  });
+
+  it("lets its own source through", async () => {
+    const results = await eslint.lintFiles(["packages/i18n/src"]);
+    expect(results.length).toBeGreaterThan(5);
+    expect(results.flatMap((result) => result.messages.map((message) => `${result.filePath}:${String(message.line)} ${message.message}`))).toEqual([]);
+  });
+});
+
 describe("packages/ui: Lucide by name, no console, and one module that makes a <link> (plan 2.2, 2.12)", () => {
   const LUCIDE = "Import each Lucide icon by name from lucide-react";
   const CONSOLE = "Unexpected console statement";
@@ -964,6 +1034,13 @@ describe("no other way to the server from apps/web and packages/ui (issue #13, I
     ["a loader's redirect", 'import { redirect } from "react-router";\nexport const go = (address: string) => redirect(address);', WAY],
     ["a loader's replace under another name", 'import { replace as away } from "react-router";\nexport const go = (address: string) => away(address);', WAY],
     ["a loader's redirect passed on", 'export { redirect } from "react-router";', WAY],
+    // The same functions read from React Router's namespace (#161).
+    ["a loader's redirect through a namespace", 'import * as Router from "react-router";\nexport const away = Router.redirect("/login");', WAY],
+    ["a loader's replace through a namespace", 'import * as Router from "react-router";\nexport const gone = Router.replace("/login");', WAY],
+    ["a loader's redirect through a namespace with ?.", 'import * as Router from "react-router";\nexport const away = Router?.redirect("/login");', WAY],
+    ["React Router's namespace loaded later", 'export const away = () => import("react-router").then((Router) => Router.redirect("/login"));', WAY],
+    ["React Router's namespace by require", 'export const away = (require("react-router") as { replace: (to: string) => Response }).replace("/login");', WAY],
+    ["React Router's namespace passed on", 'export * from "react-router";', WAY],
     // history.go(0) reloads the page, and history.go(-1) may leave the app.
     ["history.go", "export const again = () => { history.go(0); };", WAY],
     ["history.go of the global object", "export const again = () => { window.history.go(0); };", WAY],
@@ -1206,6 +1283,30 @@ describe("no other way to the server from apps/web and packages/ui (issue #13, I
     }
   });
 
+  it("refuses redirect and replace through React Router's namespace in a .jsx file, which no type check reads (#161)", async () => {
+    for (const path of ["apps/web/src/probe.jsx", "packages/ui/src/probe.jsx"]) {
+      for (const code of [
+        'import * as Router from "react-router";\nexport const away = Router.redirect("/login");',
+        'import * as Router from "react-router";\nexport const gone = Router.replace("/login");',
+      ]) {
+        expect(await refusedBy(path, code, WAY), `${path}: ${code}\n${JSON.stringify(await refusals(path, code))}`).toBe(true);
+      }
+    }
+  });
+
+  it("lets replace and redirect of any other value through, a string's replace among them (#161)", async () => {
+    for (const path of [...PROBES, "apps/web/src/probe.jsx", "packages/ui/src/probe.jsx"]) {
+      for (const code of [
+        'export const tidy = (text: string) => text.replace("-", "").replaceAll(" ", "");',
+        'import * as Router from "react-router";\nexport const Shown = () => <Router.Routes />;\nexport const tidy = (text: string) => text.replace("-", "");',
+        "export const go = (steps: { redirect: (to: string) => void; replace: (to: string) => void }) => { steps.redirect(\"/login\"); steps.replace(\"/login\"); };",
+        'import * as Ui from "./steps.ts";\nexport const go = () => { Ui.redirect("/login"); Ui.replace("/login"); };',
+      ].map((code) => (path.endsWith(".jsx") ? code.replace("(text: string)", "(text)").replace(/\(steps: \{[^}]*\}\)/, "(steps)") : code))) {
+        expect((await refusals(path, code)).filter((found) => GUARDS.has(found.rule)), `${path}: ${code}`).toEqual([]);
+      }
+    }
+  });
+
   it.each([
     ["console.log", "console.log(1);", "no-console"],
     ["the console through the global object", "globalThis.console.log(1);", "no-restricted-properties"],
@@ -1292,7 +1393,8 @@ describe("no other way to the server from apps/web and packages/ui (issue #13, I
       "export const x = location?.search;",
       'export const path = "/login";',
       'export const x = import("./other.ts");',
-      'export const x = import("react-router");',
+      // A package by its name. React Router's namespace gives redirect with no name written, so import() of it is refused (#161).
+      'export const x = import("react");',
       'export const x = import("./words.json?raw");',
       'export const x = <div style={{ color: "red" }} />;',
       "export const open = (dialog: { open: boolean }) => dialog.open;",
@@ -2471,8 +2573,118 @@ describe("the browser suite, apps/web/e2e (plan 2.18)", () => {
     expect(await rulesHit(SPEC, code)).toContain(rule);
   });
 
+  it("holds the tests of its helpers, which run in Node, to the same rules (#160)", async () => {
+    const HELPER_TEST = "apps/web/e2e/support/probe.test.ts";
+    expect(await rulesHit(HELPER_TEST, 'import { createHmac } from "node:crypto";\nimport { expect, it } from "vitest";\nit("signs", () => { expect(createHmac("sha1", "k").digest("hex")).toHaveLength(40); });')).toEqual([]);
+    expect(await rulesHit(HELPER_TEST, "export const x = new XMLHttpRequest();")).toContain("no-restricted-globals");
+    expect(await rulesHit(HELPER_TEST, 'import { x } from "@nortfox/ui";\nexport const y = x;')).toContain("no-restricted-imports");
+    expect(await rulesHit(HELPER_TEST, 'import { x } from "../../src/api/call.ts";\nexport const y = x;')).toContain("no-restricted-imports");
+  });
+
   it("leaves apps/web/src every rule of its own", async () => {
     expect(await rulesHit("apps/web/src/probe.ts", 'void fetch("/v1/session");')).toContain("no-restricted-globals");
     expect(await rulesHit("apps/web/test/probe.ts", 'void fetch("/v1/session");')).toContain("no-restricted-globals");
+  });
+});
+
+describe("the browsers that the web app supports (#169)", () => {
+  const RULE = "nortfox/browser-target";
+  /** The sources that reach the browser's bundle: the web app's, packages/ui's and packages/i18n's, the engine's and the client's, which they import. */
+  const SOURCES = [
+    "apps/web/src/probe.tsx",
+    "apps/web/src/probe.jsx",
+    "packages/ui/src/probe.tsx",
+    "packages/ui/src/probe.jsx",
+    "packages/i18n/src/probe.ts",
+    "packages/engine/src/probe.ts",
+    "packages/client/src/probe.ts",
+  ];
+
+  /** The messages of the rule that `code` gets in a file at `path`, with the config's target or another. */
+  async function lateHits(path: string, code: string, linter: ESLint = eslint): Promise<string[]> {
+    const [result] = await linter.lintText(code, { filePath: path });
+    return (result?.messages ?? []).filter((message) => message.ruleId === RULE).map((message) => message.message);
+  }
+
+  /** The .jsx form of a probe: the same code without its types. */
+  const jsx = (path: string, code: string): string => (path.endsWith(".jsx") ? code.replaceAll(": string", "").replaceAll(": number[]", "").replaceAll(": Set<number>", "") : code);
+
+  it.each([
+    // URL.parse came in Chrome 126, Safari 18 and Firefox 126 (#146 replaced it).
+    ["URL.parse", "export const read = (text: string) => URL.parse(text);", "URL.parse"],
+    ["URL.parse of the global object", "export const read = (text: string) => window.URL.parse(text);", "URL.parse"],
+    ["URL.parse by a string's key", 'export const read = (text: string) => URL["parse"](text);', "URL.parse"],
+    ["URL.parse with ?.", "export const read = (text: string) => URL?.parse(text);", "URL.parse"],
+    ["URL.parse by a destructuring", "export const read = (text: string) => { const { parse } = URL; return parse(text); };", "URL.parse"],
+    ["URL.canParse", "export const ok = (text: string) => URL.canParse(text);", "URL.canParse"],
+    // Object.groupBy and Promise.withResolvers are ES2024, which the type check's lib takes, but Chrome has them from 117 and 119, Safari from 17.4.
+    ["Object.groupBy", "export const byEven = (all: number[]) => Object.groupBy(all, (n) => String(n % 2));", "Object.groupBy"],
+    ["Promise.withResolvers", "export const later = () => Promise.withResolvers();", "Promise.withResolvers"],
+    ["Promise.try", "export const later = () => Promise.try(() => 1);", "Promise.try"],
+    // A Set's union came in Chrome 122, Safari 17 and Firefox 127: a method, read by its name on any value.
+    ["a Set's union", "export const all = (a: Set<number>, b: Set<number>) => a.union(b);", ".union"],
+    ["a Set's union with ?.", "export const all = (a: Set<number>, b: Set<number>) => a?.union(b);", ".union"],
+    ["the Iterator global", "export const from = (all: number[]) => Iterator.from(all);", "Iterator"],
+    ["Temporal through the global object", "export const now = () => globalThis.Temporal.Now.instant();", "Temporal"],
+    ["Intl.DurationFormat", 'export const format = () => new Intl.DurationFormat("sv");', "Intl.DurationFormat"],
+  ])("refuses %s", async (_name, code, name) => {
+    for (const path of SOURCES) {
+      const found = await lateHits(path, jsx(path, code));
+      expect(found.some((message) => message.startsWith(`${name} is newer than the browsers that the web app supports`)), `${path}: ${JSON.stringify(found)}`).toBe(true);
+    }
+  });
+
+  it("says which browsers lack it, and from which version they have it", async () => {
+    expect(await lateHits("apps/web/src/probe.tsx", "export const read = (text: string) => URL.parse(text);")).toEqual([
+      "URL.parse is newer than the browsers that the web app supports, Chrome and Edge 111, Safari 16.4 and Firefox 128 and later (deploy/README.md, The browsers): " +
+        "Chrome has it from 126, Edge from 126 and Safari from 18. Write it with what each of them has.",
+    ]);
+    expect(await lateHits("apps/web/src/probe.tsx", "export const sure = (error: unknown) => Error.isError(error);")).toEqual([
+      "Error.isError is newer than the browsers that the web app supports, Chrome and Edge 111, Safari 16.4 and Firefox 128 and later (deploy/README.md, The browsers): " +
+        "Chrome has it from 134, Edge from 134, Safari has none yet and Firefox from 138. Write it with what each of them has.",
+    ]);
+  });
+
+  it.each([
+    // toSorted came in Chrome 110, Safari 16 and Firefox 115, and Intl.Segmenter in Firefox 125: inside the target.
+    ["toSorted", "export const sorted = (all: number[]) => all.toSorted((a, b) => a - b);"],
+    ["Intl.Segmenter", 'export const letters = (text: string) => [...new Intl.Segmenter("sv", { granularity: "grapheme" }).segment(text)].length;'],
+    ["the URL constructor", "export const read = (text: string) => new URL(text);"],
+    ["a string's replace and a Set's has", "export const tidy = (text: string, seen: Set<number>) => (seen.has(1) ? text.replace(\"-\", \"\") : text);"],
+    ["a parse of another value", "const URLs = { parse: (text: string) => text };\nexport const read = (text: string) => URLs.parse(text);"],
+    ["a local of a late global's name", "export const read = (text: string) => { const URL = { parse: (t: string) => t }; return URL.parse(text); };"],
+    ["a union read and not called", "export const has = (shape: { union?: unknown }) => shape.union !== undefined;"],
+  ])("lets %s through", async (_name, code) => {
+    for (const path of SOURCES) {
+      expect(await lateHits(path, jsx(path, code)), path).toEqual([]);
+    }
+  });
+
+  it("leaves the tests, which run in Chromium or in Node, alone", async () => {
+    for (const path of ["apps/web/src/probe.browser.test.tsx", "packages/ui/src/probe.browser.test.tsx", "packages/ui/src/probe.test.ts", "packages/i18n/src/probe.test.ts", "apps/web/test/probe.ts", "apps/server/src/probe.ts"]) {
+      expect(await lateHits(path, "export const read = (text: string) => URL.parse(text);"), path).toEqual([]);
+    }
+  });
+
+  it("reads the target: Vite's default before #169, Firefox 114, lacks toSorted and Intl.Segmenter", async () => {
+    const older = new ESLint({
+      cwd: ROOT,
+      overrideConfig: [tseslint.configs.disableTypeChecked, { files: ["**/*.tsx"], rules: { [RULE]: ["error", { chrome: 111, edge: 111, safari: 16.4, firefox: 114 }] } }],
+    });
+    expect(await lateHits("apps/web/src/probe.tsx", "export const sorted = (all: number[]) => all.toSorted((a, b) => a - b);", older)).toEqual([
+      ".toSorted is newer than the browsers that the web app supports, Chrome and Edge 111, Safari 16.4 and Firefox 114 and later (deploy/README.md, The browsers): " +
+        "Firefox has it from 115. Write it with what each of them has.",
+    ]);
+    expect(await lateHits("apps/web/src/probe.tsx", 'export const parts = () => new Intl.Segmenter("sv");', older)).toHaveLength(1);
+  });
+
+  it("is the target that the build takes and that deploy/README.md gives", () => {
+    const text = (file: string): string => readFileSync(join(ROOT, file), "utf8");
+    const found = /^const BROWSERS = \{ chrome: (\d+), edge: (\d+), safari: ([\d.]+), firefox: (\d+) \};$/m.exec(text("eslint.config.js"));
+    expect(found, 'eslint.config.js has no line "const BROWSERS = { chrome: ..., edge: ..., safari: ..., firefox: ... };".').not.toBeNull();
+    const [, chrome, edge, safari, firefox] = found ?? [];
+    expect([chrome, edge, safari, firefox]).toEqual(["111", "111", "16.4", "128"]);
+    expect(text("apps/web/vite.config.ts")).toContain(`target: ["chrome${String(chrome)}", "edge${String(edge)}", "safari${String(safari)}", "firefox${String(firefox)}"],`);
+    expect(text("deploy/README.md")).toContain(`The web app supports Chrome and Edge ${String(chrome)} and later, Safari ${String(safari)} and later, and Firefox ${String(firefox)} and later.`);
   });
 });

@@ -1267,7 +1267,7 @@ function reachesServer(text, relativeToo) {
 
 /**
  * A list of refusals under a rule of its own, so a block that sets it
- * leaves the four guards' options alone. Each is one of twelve:
+ * leaves the four guards' options alone. Each is one of thirteen:
  *
  * - { selector, message }: a selector, as no-restricted-syntax takes it.
  * - { global, message, beforeADot, members }: the global of that name, not
@@ -1335,6 +1335,10 @@ function reachesServer(text, relativeToo) {
  *   the app as it stands (isAppPath) nor a call of appPath, imported under
  *   its own name from that module by a relative path, which checks the
  *   path at run time.
+ * - { namespaceMember, from, message }: a member that the pattern matches,
+ *   read after a dot, with or without ?., from a namespace import of a
+ *   module that from matches, as Router.redirect. The same name on any other
+ *   value, such as a string's replace, passes.
  * - { style: true, message }: a JSX style that may set a property that
  *   takes an image (STYLE_LOADS), a custom property or a key that is not
  *   written, from a value that is not written as it stands (isFixed), or
@@ -1415,6 +1419,12 @@ const wayToServerRule = {
             type: "object",
             properties: { linkTo: { type: "string" }, message: { type: "string" } },
             required: ["linkTo", "message"],
+            additionalProperties: false,
+          },
+          {
+            type: "object",
+            properties: { namespaceMember: { type: "string" }, from: { type: "string" }, message: { type: "string" } },
+            required: ["namespaceMember", "from", "message"],
             additionalProperties: false,
           },
           ...["style", "serverAddress"].map((kind) => ({
@@ -1783,6 +1793,22 @@ const wayToServerRule = {
             context.report({ node, message: option.message });
           }
         });
+      } else if ("namespaceMember" in option) {
+        const from = new RegExp(option.from, "u");
+        const named = new RegExp(option.namespaceMember, "u");
+        // A member of the module's namespace import, read after a dot, with or without ?.: Router.redirect. A string's
+        // replace is no such member. The namespace by a computed member or as a value is the spread's (givesAComponent).
+        on("ImportNamespaceSpecifier", (node) => {
+          if (!from.test(String(node.parent.source.value))) {
+            return;
+          }
+          for (const { identifier } of sourceCode.getDeclaredVariables(node)[0]?.references ?? []) {
+            const { parent } = identifier;
+            if (parent.type === "MemberExpression" && parent.object === identifier && !parent.computed && named.test(parent.property.name)) {
+              context.report({ node: parent, message: option.message });
+            }
+          }
+        });
       } else if ("style" in option) {
         on("JSXAttribute", (node) => {
           const name = attributeName(node.name);
@@ -1857,8 +1883,191 @@ const wayToServerRule = {
   },
 };
 
+/**
+ * The browsers that the web app supports (deploy/README.md, The browsers;
+ * the owner's choice of 2026-12-06, #169): Chrome and Edge 111 and later,
+ * Safari 16.4 and later, and Firefox 128 and later. It is the list that
+ * Tailwind 4, which draws the styles, states, so the styles and the code
+ * have the same floor. apps/web/vite.config.ts builds for them
+ * (build.target), and scripts/guards/eslint-rules.test.ts holds the build
+ * and the README to this line.
+ */
+const BROWSERS = { chrome: 111, edge: 111, safari: 16.4, firefox: 128 };
+
+/** The browsers of BROWSERS, by their names. */
+const BROWSER_NAMES = { chrome: "Chrome", edge: "Edge", safari: "Safari", firefox: "Firefox" };
+
+/** A browser that has no version of a built-in yet. */
+const NONE = Infinity;
+
+/**
+ * The built-ins of JavaScript and of the URL API that browsers added late,
+ * each with the first version of Chrome, Edge, Safari and Firefox that has
+ * it with no flag and no prefix (NONE where a browser has none yet). The
+ * source is MDN's browser-compat-data 8.1.12, of 2026-12-03: its
+ * javascript.builtins, and api.URL and api.URLPattern. A name with no dot is
+ * a global; X.y is a member of the global X; .y is a method of a built-in's
+ * values, which lint reads by its name on any value, since it does not know
+ * a value's type: only those whose names no older built-in uses, so not an
+ * Iterator's map or filter, which an array has, and not a getter, which
+ * gives undefined where it is missing. The members of a late global, such
+ * as Temporal's, need the global first. The rule refuses each one that a
+ * browser of its target lacks (browserTargetRule). toSorted, Intl.Segmenter
+ * and the others that the target has are listed too: Vite's default target
+ * before #169, Firefox 114, lacked them.
+ */
+const LATE_BUILT_INS = [
+  // [name, Chrome, Edge, Safari, Firefox]
+  ["AsyncDisposableStack", 134, 134, 27.3, 141],
+  ["DisposableStack", 134, 134, 27.3, 141],
+  ["Float16Array", 135, 135, 18.2, 129],
+  ["Iterator", 122, 122, 18.4, 131],
+  ["SuppressedError", 134, 134, 27.3, 141],
+  ["Temporal", 144, 144, 27.3, 139],
+  ["URLPattern", 95, 95, 26, 142],
+  ["Array.fromAsync", 121, 121, 16.4, 115],
+  ["Atomics.pause", 133, 133, 18.4, 137],
+  ["Atomics.waitAsync", 90, 90, 16.4, 145],
+  ["Error.captureStackTrace", 3, 79, 17.2, 138],
+  ["Error.isError", 134, 134, NONE, 138],
+  ["Intl.DurationFormat", 129, 129, 16.4, 136],
+  ["Intl.Segmenter", 87, 87, 14.1, 125],
+  ["JSON.isRawJSON", 114, 114, 18.4, 135],
+  ["JSON.rawJSON", 114, 114, 18.4, 135],
+  ["Map.groupBy", 117, 117, 17.4, 119],
+  ["Math.f16round", 135, 135, 18.2, 129],
+  ["Math.sumPrecise", 147, 147, 26.2, 137],
+  ["Object.groupBy", 117, 117, 17.4, 119],
+  ["Promise.try", 128, 128, 18.2, 134],
+  ["Promise.withResolvers", 119, 119, 17.4, 121],
+  ["RegExp.escape", 136, 136, 18.2, 134],
+  ["Symbol.asyncDispose", 127, 127, 27.3, 141],
+  ["Symbol.dispose", 125, 125, 27.3, 141],
+  ["Uint8Array.fromBase64", 140, 140, 18.2, 133],
+  ["Uint8Array.fromHex", 140, 140, 18.2, 133],
+  ["URL.canParse", 120, 120, 17, 115],
+  ["URL.parse", 126, 126, 18, 126],
+  // A Set's methods of sets.
+  ...["union", "intersection", "difference", "symmetricDifference", "isSubsetOf", "isSupersetOf", "isDisjointFrom"].map((name) => [`.${name}`, 122, 122, 17, 127]),
+  // An array's copying methods, and a string's well-formed ones.
+  ...["toSorted", "toReversed", "toSpliced"].map((name) => [`.${name}`, 110, 110, 16, 115]),
+  ...["isWellFormed", "toWellFormed"].map((name) => [`.${name}`, 111, 111, 16.4, 119]),
+  // An ArrayBuffer's transfer, a DataView's half floats, a Map's and a WeakMap's getOrInsert, and a Uint8Array's base64 and hex.
+  ...["transfer", "transferToFixedLength"].map((name) => [`.${name}`, 114, 114, 17.4, 122]),
+  ...["getFloat16", "setFloat16"].map((name) => [`.${name}`, 135, 135, 18.2, 129]),
+  ...["getOrInsert", "getOrInsertComputed"].map((name) => [`.${name}`, 145, 145, 26.2, 144]),
+  ...["toBase64", "toHex", "setFromBase64", "setFromHex"].map((name) => [`.${name}`, 140, 140, 18.2, 133]),
+  // An Intl.Locale's information, and a Date's Temporal instant.
+  ...["getCalendars", "getCollations", "getHourCycles", "getNumberingSystems", "getTextInfo", "getTimeZones", "getWeekInfo"].map((name) => [`.${name}`, 130, 130, 17, 153]),
+  [".toTemporalInstant", 144, 144, 27.3, 139],
+];
+
+/** The global object by its names, before whose dot a global stands too: window.URL is URL. */
+const GLOBAL_OBJECTS = new Set(globalObjects);
+
+/**
+ * Code that runs in the browser calls only the built-ins that each browser
+ * of its target has (LATE_BUILT_INS; #169). Vite lowers the syntax to its
+ * target, but adds no built-in that a browser lacks. It refuses a late
+ * global used as a value, by its own name or after the global object's
+ * dot; a late member of a global by any key that lint reads, a template or
+ * a const too, with or without ?., after the global object too, and taken
+ * by a destructuring; and a call of a late method by its name on any value.
+ * A local of the same name is not the global. Like the other guards, it
+ * reads what is written: a name built at run time is not seen.
+ */
+const browserTargetRule = {
+  meta: {
+    type: "problem",
+    schema: [
+      {
+        type: "object",
+        properties: Object.fromEntries(Object.keys(BROWSERS).map((browser) => [browser, { type: "number" }])),
+        required: Object.keys(BROWSERS),
+        additionalProperties: false,
+      },
+    ],
+  },
+  create(context) {
+    const { sourceCode } = context;
+    const [target] = context.options;
+    const browsers = Object.keys(BROWSERS);
+    const supported = `${BROWSER_NAMES.chrome} and ${BROWSER_NAMES.edge} ${String(target.chrome)}, ${BROWSER_NAMES.safari} ${String(target.safari)} and ${BROWSER_NAMES.firefox} ${String(target.firefox)} and later`;
+    // Each late built-in that a browser of the target lacks, with what the rule says of it.
+    const late = new Map();
+    for (const [name, ...versions] of LATE_BUILT_INS) {
+      const lacking = browsers.flatMap((browser, index) => (versions[index] > target[browser] ? [[browser, versions[index]]] : []));
+      const told = lacking.map(([browser, version], index) =>
+        version === NONE ? `${BROWSER_NAMES[browser]} has none yet` : `${BROWSER_NAMES[browser]} ${index === 0 ? "has it " : ""}from ${String(version)}`,
+      );
+      if (lacking.length > 0) {
+        const list = told.length === 1 ? told[0] : `${told.slice(0, -1).join(", ")} and ${told.at(-1)}`;
+        late.set(name, `${name} is newer than the browsers that the web app supports, ${supported} (deploy/README.md, The browsers): ${list}. Write it with what each of them has.`);
+      }
+    }
+    const constOf = (name) => constValue(sourceCode, name);
+    const report = (node, name) => {
+      context.report({ node, message: late.get(name) });
+    };
+    // The members of a global that `node` stands for: its own late members, read after a dot or taken by a destructuring.
+    const members = (node, owner) => {
+      const { parent } = node;
+      if (parent.type === "MemberExpression" && parent.object === node) {
+        const key = writtenKey(parent, constOf);
+        if (typeof key === "string" && late.has(`${owner}.${key}`)) {
+          report(parent, `${owner}.${key}`);
+        }
+      } else if (parent.type === "VariableDeclarator" && parent.init === node && parent.id.type === "ObjectPattern") {
+        for (const property of parent.id.properties) {
+          const key = property.type === "Property" ? writtenKey(property, constOf) : undefined;
+          if (typeof key === "string" && late.has(`${owner}.${key}`)) {
+            report(property, `${owner}.${key}`);
+          }
+        }
+      }
+    };
+    // A global by its own name, or after the global object's dot.
+    const lateGlobal = (node, name) => {
+      if (late.has(name)) {
+        report(node, name);
+      } else {
+        members(node, name);
+      }
+    };
+    return {
+      "Program:exit"(program) {
+        const scope = sourceCode.getScope(program);
+        const references = [...[...scope.set.values()].filter((variable) => variable.defs.length === 0).flatMap((variable) => variable.references), ...scope.through];
+        for (const { identifier, isValueReference } of references) {
+          if (isValueReference === false) {
+            continue;
+          }
+          const { parent } = identifier;
+          if (GLOBAL_OBJECTS.has(identifier.name) && parent.type === "MemberExpression" && parent.object === identifier) {
+            const key = writtenKey(parent, constOf);
+            if (typeof key === "string") {
+              lateGlobal(parent, key);
+            }
+          } else {
+            lateGlobal(identifier, identifier.name);
+          }
+        }
+      },
+      MemberExpression(node) {
+        const key = writtenKey(node, constOf);
+        const top = unwrapped(node);
+        if (typeof key === "string" && late.has(`.${key}`) && top.parent.type === "CallExpression" && top.parent.callee === top) {
+          report(node, `.${key}`);
+        }
+      },
+    };
+  },
+};
+
 /** The repository's own rules, beside the four core rules of guards(). */
-const nortfox = { rules: { "screen-text": screenTextRule, "no-way-to-server": wayToServerRule, "no-path-to-another-part": pathsStayInTheirPart } };
+const nortfox = {
+  rules: { "screen-text": screenTextRule, "no-way-to-server": wayToServerRule, "no-path-to-another-part": pathsStayInTheirPart, "browser-target": browserTargetRule },
+};
 
 /** The four rules, each with every restriction from `parts`. */
 function guards(...parts) {
@@ -2135,6 +2344,17 @@ const AMBIENT = [":matches(VariableDeclaration, ClassDeclaration, TSEnumDeclarat
 const NAMESPACE_EXPORT = "ExportAllDeclaration[exported.type]";
 
 /**
+ * A network name, a service worker, the address, the Navigation API or
+ * history (WAY_NAMES) read as a member of any value, with or without ?.,
+ * held in a string or a template, as in w[NAME] and Reflect.get(w, "fetch"),
+ * or written whole where the code gives it back as a string, the key of a
+ * destructuring among them (namedAs). The always group's first refusals,
+ * and all that packages/i18n's source, which has no DOM, takes of the
+ * browser guard (plan 2.12).
+ */
+const NETWORK_MEMBERS = [memberNamed(WAY_MEMBERS), `Literal[value=${WAY_MEMBERS}]${NAMES_NO_WAY}`, `TemplateElement[value.cooked=${WAY_MEMBERS}]`, { namedAs: `^(${WAY_NAMES.join("|")})$` }];
+
+/**
  * The browser's other ways to the server, and away from the page, in the
  * source of apps/web and packages/ui (plan 2.12, issue #13 I2). They are a
  * local rule's, no-way-to-server, beside the four guards, so each named
@@ -2188,7 +2408,11 @@ const NAMESPACE_EXPORT = "ExportAllDeclaration[exported.type]";
  *   Router's document navigations, its data routers by any spelling, whose
  *   loaders send the browser to any address that a redirect gives (the app
  *   uses its declarative routers, D19), and an import of its redirect or
- *   replace; React Router's and React's names that start with UNSAFE_ or
+ *   replace, and either read from its namespace, so Router.redirect, with
+ *   an import(), an export * or a require() of React Router, whose
+ *   namespace gives them with no name written (the namespaceMember of
+ *   wayToServerRule; a string's replace passes); React Router's and
+ *   React's names that start with UNSAFE_ or
  *   unstable_ (UNSAFE_NAMES), by any spelling, among them the navigation
  *   contexts and the history factories, whose push leaves for any site and
  *   whose go(0) reloads; React Router's Router and a navigator given to a
@@ -2326,10 +2550,7 @@ const WAY_TO_SERVER = {
     ...AMBIENT,
     // The network names and the other windows as globals here too, so a declaration or a type-only import hides none (isAmbient).
     ...[...networkGlobals, ...otherWindows].map((name) => ({ global: name, beforeADot: false })),
-    memberNamed(WAY_MEMBERS),
-    `Literal[value=${WAY_MEMBERS}]${NAMES_NO_WAY}`,
-    `TemplateElement[value.cooked=${WAY_MEMBERS}]`,
-    { namedAs: `^(${WAY_NAMES.join("|")})$` },
+    ...NETWORK_MEMBERS,
     memberNamed(WINDOW_MEMBERS),
     { global: "location", beforeADot: true, members: LOCATION_MEMBERS },
     { global: "Location", beforeADot: false },
@@ -2344,6 +2565,9 @@ const WAY_TO_SERVER = {
     "ImportDeclaration[source.value=/^react-router/] > ImportSpecifier[imported.name=/^(Router|redirect|replace)$/]",
     'JSXAttribute[name.name="navigator"]',
     "ExportNamedDeclaration[source.value=/^react-router/] > ExportSpecifier[local.name=/^(Router|redirect|replace)$/]",
+    // Its redirect and replace from its namespace: a namespace import's member, and import(), export * and require(), whose namespace gives them with no name written.
+    { namespaceMember: "^(redirect|replace)$", from: "^react-router" },
+    ...takesNamespace("/^react-router/"),
     { global: "history", beforeADot: false },
     { global: "History", beforeADot: false },
     { linkTo: "apps/web/src/app/go.tsx" },
@@ -2477,6 +2701,20 @@ const suiteOutsideTheApp = {
   syntax: dynamicImportsOf(String.raw`^([.][.]/)+src(/|$)`, suiteMessage),
 };
 
+/**
+ * The browser guard in packages/i18n's source, which reaches the browser's
+ * bundle too: a network name or location read as a member of any value
+ * (NETWORK_MEMBERS), which no core rule sees (plan 2.12, #163). It has no
+ * DOM, and its type check stops the bare globals.
+ */
+const i18nWay = [
+  "error",
+  ...NETWORK_MEMBERS.map((refusal) => ({
+    ...(typeof refusal === "string" ? { selector: refusal } : refusal),
+    message: "packages/i18n reaches no server and leaves no page: its source runs in the browser too, so it reads no network name, service worker, location, Navigation API or history from any value (plan 2.12).",
+  })),
+];
+
 const webConsoleMessage = "The web app writes nothing to the console, so no token from an address reaches it (plan 2.12).";
 
 /** No console in the web app, also through the global object; the rule no-console sees the bare name. */
@@ -2560,7 +2798,12 @@ export default defineConfig(
   {
     files: ["packages/i18n/src/**"],
     ignores: ["**/*.test.ts"],
-    rules: guards(callsNoServer, onlyImports([], "packages/i18n imports nothing from the repository."), i18nRunsAnywhere),
+    // As in apps/web and packages/ui, no comment in the source turns a rule off, nor sets one.
+    linterOptions: { noInlineConfig: true },
+    rules: {
+      ...guards(callsNoServer, onlyImports([], "packages/i18n imports nothing from the repository."), i18nRunsAnywhere),
+      "nortfox/no-way-to-server": i18nWay,
+    },
   },
   {
     // The components of the screens (slice 2d, part 3a): each shows what the
@@ -2660,13 +2903,23 @@ export default defineConfig(
     // fetch, to send the old session cookie, and no other network global. It
     // reads the client's operation map, and the screens' texts from i18n,
     // and imports nothing else from the repository. The pages it drives keep
-    // every rule of apps/web/src.
+    // every rule of apps/web/src. The tests of its helpers, which Vitest runs
+    // in Node (support/*.test.ts), keep these rules too.
     files: ["apps/web/e2e/**"],
     rules: guards(
       callsWithFetchAlone,
       onlyImports(["@nortfox/client", "@nortfox/i18n"], "The browser suite may import the client and i18n, and nothing else from the repository."),
       suiteOutsideTheApp,
     ),
+  },
+  {
+    // What reaches the browser's bundle calls only the built-ins that the
+    // supported browsers have (BROWSERS, #169): the source of the web app
+    // and of the packages that it imports. Their tests run in Chromium or in
+    // Node. The bundle's dependencies keep to their own makers' targets.
+    files: ["apps/web/src/**", "packages/ui/src/**", "packages/i18n/src/**", "packages/engine/src/**", "packages/client/src/**"],
+    ignores: [...RUN_TESTS, "packages/{i18n,engine,client}/src/**/*.test.ts"],
+    rules: { "nortfox/browser-target": ["error", BROWSERS] },
   },
 
   {
