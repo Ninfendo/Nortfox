@@ -42,6 +42,11 @@ export function qrContext(orderRef: string): string[] {
   return ["bankid-qr", orderRef];
 }
 
+/** The row that the start address of an order for this device is sealed for, under the purpose provider-secret v1: the provider's order reference. */
+export function startAddressContext(orderRef: string): string[] {
+  return ["bankid-start-address", orderRef];
+}
+
 /** The QR start secret of an order, sealed under the install key for that order alone. */
 export function sealQrSecret(installKey: InstallKey, started: BankIdStarted): Buffer {
   return seal(installKey, "provider-secret v1", Buffer.from(started.qrStartSecret, "utf8"), qrContext(started.orderRef));

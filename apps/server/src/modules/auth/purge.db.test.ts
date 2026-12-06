@@ -325,8 +325,8 @@ describe("the purge of expired login rows", () => {
     /** Adds a BankID login order as the owner, and gives its id. */
     function loginOrder(start: Date, end: Date, values: { readonly request?: string | null; readonly used?: Date | null } = {}): Promise<string> {
       return insert(
-        `INSERT INTO access.bankid_orders (token_hash, purpose, binding_hash, oauth_request_id, order_ref, qr_start_token, qr_start_secret, started_at, expires_at)
-         VALUES ($1, 'login', $2, $3, $4, $5, $6, $7, $8)`,
+        `INSERT INTO access.bankid_orders (token_hash, purpose, binding_hash, oauth_request_id, kind, order_ref, qr_start_token, qr_start_secret, started_at, expires_at)
+         VALUES ($1, 'login', $2, $3, 'other-device', $4, $5, $6, $7, $8)`,
         [tokenHash(), tokenHash(), values.request ?? null, randomUUID(), randomUUID(), sealedOf(66), start, end],
       );
     }
@@ -345,8 +345,8 @@ describe("the purge of expired login rows", () => {
       const soonOrder = await loginOrder(T0, later(T0, 10));
       const longOrder = await loginOrder(T0, later(T0, 30));
       const verification = await insert(
-        `INSERT INTO access.bankid_orders (token_hash, purpose, identity_id, operation, change_hash, order_ref, qr_start_token, qr_start_secret, started_at, expires_at)
-         VALUES ($1, 'verification', $2, 'deleteMe', $3, $4, $5, $6, $7, $8)`,
+        `INSERT INTO access.bankid_orders (token_hash, purpose, identity_id, operation, change_hash, binding_hash, kind, order_ref, qr_start_token, qr_start_secret, started_at, expires_at)
+         VALUES ($1, 'verification', $2, 'deleteMe', $3, $3, 'other-device', $4, $5, $6, $7, $8)`,
         [tokenHash(), person, randomBytes(32), randomUUID(), randomUUID(), sealedOf(66), T0, later(T0, 10)],
       );
       await owner.query("UPDATE access.bankid_orders SET status = 'complete', personal_identity_number = $2, used_at = $3 WHERE id = $1", [
@@ -367,6 +367,41 @@ describe("the purge of expired login rows", () => {
       expect(await left("access.oidc_requests")).toEqual([]);
     });
 
+    // An order for this device keeps its start address sealed in its own row (slice 2f, part 2a), so the address goes with it.
+    it("deletes a BankID order of either kind at its end, an order for this device with its sealed start address", async () => {
+      const person = await addIdentity(owner);
+      const thisDevice = (purpose: "login" | "verification", address: Buffer): Promise<string> =>
+        insert(
+          `INSERT INTO access.bankid_orders (token_hash, purpose, identity_id, operation, change_hash, binding_hash, kind, nonce_hash, start_address, order_ref, qr_start_token, qr_start_secret, started_at, expires_at)
+           VALUES ($1, $2, $3, $4, $5, $6, 'this-device', $7, $8, $9, $10, $11, $12, $13)`,
+          [
+            tokenHash(),
+            purpose,
+            purpose === "verification" ? person : null,
+            purpose === "verification" ? "deleteMe" : null,
+            purpose === "verification" ? randomBytes(32) : null,
+            tokenHash(),
+            tokenHash(),
+            address,
+            randomUUID(),
+            randomUUID(),
+            sealedOf(66),
+            T0,
+            later(T0, 10),
+          ],
+        );
+      const addresses = [sealedOf(41), sealedOf(69)];
+      const orders = [await loginOrder(T0, later(T0, 10)), await thisDevice("login", addresses[0] ?? sealedOf(41)), await thisDevice("verification", addresses[1] ?? sealedOf(69))];
+      const held = async (): Promise<number> =>
+        (await owner.query<{ count: number }>("SELECT count(*)::int AS count FROM access.bankid_orders WHERE start_address = ANY ($1)", [addresses])).rows[0]?.count ?? -1;
+      await purge(later(T0, 9));
+      expect(await left("access.bankid_orders")).toEqual([...orders].sort());
+      expect(await held()).toBe(2);
+      await purge(later(T0, 10));
+      expect(await left("access.bankid_orders")).toEqual([]);
+      expect(await held()).toBe(0);
+    });
+
     it("erases the OIDC links, the link requests and the BankID orders that a deleted identity still holds, and leaves an active identity's", async () => {
       const [gone, active] = [await addIdentity(owner), await addIdentity(owner)];
       await owner.query("UPDATE access.identities SET status = 'deleted', email = NULL, personal_identity_number = NULL, mobile = NULL WHERE id = $1", [gone]);
@@ -379,8 +414,8 @@ describe("the purge of expired login rows", () => {
         ]);
         await oidcRequest(T0, later(T0, 10), { person, session: randomUUID() });
         await insert(
-          `INSERT INTO access.bankid_orders (token_hash, purpose, identity_id, operation, change_hash, order_ref, qr_start_token, qr_start_secret, started_at, expires_at)
-           VALUES ($1, 'verification', $2, 'deleteMe', $3, $4, $5, $6, $7, $8)`,
+          `INSERT INTO access.bankid_orders (token_hash, purpose, identity_id, operation, change_hash, binding_hash, kind, order_ref, qr_start_token, qr_start_secret, started_at, expires_at)
+           VALUES ($1, 'verification', $2, 'deleteMe', $3, $3, 'other-device', $4, $5, $6, $7, $8)`,
           [tokenHash(), person, randomBytes(32), randomUUID(), randomUUID(), sealedOf(66), T0, later(T0, 10)],
         );
       }

@@ -20,19 +20,21 @@
 //   An identity without a personnummer gets bankid-login-required too, and
 //   no provider is asked. The call's transaction keeps the order with the
 //   operation and the SHA-256 of the change's canonical JSON (changeHashOf),
-//   so it approves exactly that change; a deletion of the identity at the same
-//   time gets 401. The answer gives the order's id once: the write's key
-//   keeps the answer without it, and a repeat gets 409 answer-shown-once.
+//   so it approves exactly that change, bound to the session that started it
+//   by the hash of the session's token, so no other session finds, collects
+//   or uses it; a deletion of the identity at the same time gets 401. The
+//   answer gives the order's id once: the write's key keeps the answer
+//   without it, and a repeat gets 409 answer-shown-once.
 // - collectBankIdVerification reads the person's live order: one that is
-//   unknown, used, past its 10 minutes or another person's gets 422
-//   verification-failed at /orderId. A pending order asks the provider:
-//   pending gives fresh QR data and the hint code; failed fails the order,
-//   and gives the hint code in this answer alone, since BankID gives it once
-//   and the order keeps none; complete completes it only when the
-//   personnummer that signed is the person's own, and fails it otherwise,
-//   with no hint code. A failed or complete order asks the provider nothing
-//   more, and a collect of a failed one answers failed alone. Of two
-//   collects at once, both answer what the order became.
+//   unknown, used, past its 10 minutes, another person's or another
+//   session's gets 422 verification-failed at /orderId. A pending order
+//   asks the provider: pending gives fresh QR data and the hint code;
+//   failed fails the order, and gives the hint code in this answer alone,
+//   since BankID gives it once and the order keeps none; complete completes
+//   it only when the personnummer that signed is the person's own, and
+//   fails it otherwise, with no hint code. A failed or complete order asks
+//   the provider nothing more, and a collect of a failed one answers failed
+//   alone. Of two collects at once, both answer what the order became.
 
 import {
   VERIFIED_CHANGE_BODIES,
@@ -45,6 +47,7 @@ import {
   type VerifiedChange,
 } from "@nortfox/contract";
 import type { BankIdStarted, BankIdCollected } from "../auth/bankid/provider.ts";
+import { sessionOf, type Credential } from "../../api/context.ts";
 import { credentialEnded, handlePerson, invalidInput, ok, refused, type Answer, type RuleRefusal } from "../../api/operation.ts";
 import { newToken, tokenHash } from "../../auth/tokens.ts";
 import { commit, type Queryable } from "../../db/database.ts";
@@ -54,6 +57,11 @@ import { fromBankIdLogin } from "../auth/sign-in.ts";
 import { readMe } from "./identity.ts";
 import { BANKID_LOGIN_REQUIRED, BANKID_VERIFIABLE, bankIdRefused, changeHashOf, passwordVerificationRequired } from "./verification.ts";
 import { message } from "@nortfox/i18n";
+
+/** The binding of a verification order: the hash of the token of the session that starts it, which alone finds, collects and uses it. */
+function sessionBinding(operationId: string, credential: Credential): Buffer {
+  return sessionOf(operationId, credential).tokenHash;
+}
 
 /** What the start's check gave: the provider's order, and the change's hash. */
 interface Started {
@@ -76,12 +84,14 @@ function parsedChange(operation: VerifiedChange, change: unknown): { readonly ok
 
 export const startBankIdVerificationHandler = handlePerson<typeof startBankIdVerification, Started>(
   startBankIdVerification,
-  async ({ tx, now, services, checked }, { body }) => {
+  async ({ tx, now, services, checked, context }, { body }) => {
     const at = now();
     const orderId = newToken("bankidOrder");
     const { started, changeHash } = checked;
-    const made = await tx.query<{ id: string | null }>("SELECT access.open_bankid_verification($1, $2, $3, $4, $5, $6, $7, $8) AS id", [
+    // An order for another device, as every order is until part 2b of slice 2f: no nonce and no start address.
+    const made = await tx.query<{ id: string | null }>("SELECT access.open_bankid_verification($1, $2, 'other-device', NULL, NULL, $3, $4, $5, $6, $7, $8, $9) AS id", [
       tokenHash(orderId),
+      sessionBinding(startBankIdVerification.operationId, context.credential),
       body.operation,
       changeHash,
       started.orderRef,
@@ -145,11 +155,11 @@ interface VerificationOrder extends QrSource {
   readonly status: "pending" | "failed" | "complete";
 }
 
-/** The person's live verification order by its id, or undefined. */
-async function verificationOrder(tx: Queryable, orderId: string, at: Date): Promise<VerificationOrder | undefined> {
+/** The person's live verification order by its id, bound to the session whose token's hash is `binding`, or undefined. */
+async function verificationOrder(tx: Queryable, orderId: string, binding: Buffer, at: Date): Promise<VerificationOrder | undefined> {
   const found = await tx.query<VerificationOrder>(
-    "SELECT order_id, status, order_ref, qr_start_token, qr_start_secret, started_at FROM access.bankid_verification_order($1, $2)",
-    [tokenHash(orderId), at],
+    "SELECT order_id, status, order_ref, qr_start_token, qr_start_secret, started_at FROM access.bankid_verification_order($1, $2, $3)",
+    [tokenHash(orderId), binding, at],
   );
   return found.rows[0];
 }
@@ -159,7 +169,7 @@ type Collected = { readonly settled: "failed" | "complete" } | { readonly order:
 
 export const collectBankIdVerificationHandler = handlePerson<typeof collectBankIdVerification, Collected>(
   collectBankIdVerification,
-  async ({ tx, now, services, checked }, { params }): Promise<Answer<BankIdVerificationStatus>> => {
+  async ({ tx, now, services, checked, context }, { params }): Promise<Answer<BankIdVerificationStatus>> => {
     if ("settled" in checked) {
       return ok({ status: checked.settled });
     }
@@ -183,7 +193,7 @@ export const collectBankIdVerificationHandler = handlePerson<typeof collectBankI
           return ok({ status });
         }
         // A collect at the same time completed or failed it, or the identity is active no more: the order as it is now, or none.
-        const current = await verificationOrder(tx, params.orderId, at);
+        const current = await verificationOrder(tx, params.orderId, sessionBinding(collectBankIdVerification.operationId, context.credential), at);
         return current === undefined ? refused(ORDER_UNKNOWN) : ok({ status: current.status });
       }
     }
@@ -195,7 +205,10 @@ export const collectBankIdVerificationHandler = handlePerson<typeof collectBankI
         return refused(BANKID_NOT_CONFIGURED);
       }
       const at = call.now();
-      const order = await call.database.person("read", asPerson(call.context.personId, call.context.channel), async (tx) => commit(await verificationOrder(tx, params.orderId, at)));
+      const binding = sessionBinding(collectBankIdVerification.operationId, call.context.credential);
+      const order = await call.database.person("read", asPerson(call.context.personId, call.context.channel), async (tx) =>
+        commit(await verificationOrder(tx, params.orderId, binding, at)),
+      );
       if (order === undefined) {
         return refused(ORDER_UNKNOWN);
       }
