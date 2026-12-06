@@ -43,13 +43,14 @@
 // 2026-12-01) is no password: an order that startBankIdVerification started
 // for exactly the change, with the SHA-256 of the change's canonical JSON,
 // the body that the key's fingerprint keeps without its verification
-// (changeHashOf). Only a session from a BankID login may give one, only the
-// session that started the order, and only for a change that BankID may
-// approve (BANKID_VERIFIABLE, the one list);
+// (changeHashOf). Only a session from a BankID login may give one, and only
+// for a change that BankID may approve (BANKID_VERIFIABLE, the one list);
 // otherwise 422 bankid-login-required or password-verification-required,
 // with nothing counted. The check reads the order in the counting
-// transaction, and counts it as a code: a refused order counts one failure in
-// the verification counter, never in the identity's cap of the password step.
+// transaction, in the session that started it, and counts it as a code: a
+// refused order, also one that another session started, counts one failure
+// in the verification counter (422 verification-failed at /verification),
+// never in the identity's cap of the password step.
 // The change itself uses the order once, in its own transaction, once that
 // transaction holds the identity (useVerification), and gives no password to
 // read again: the session alone.

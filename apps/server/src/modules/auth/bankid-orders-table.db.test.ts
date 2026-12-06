@@ -770,6 +770,31 @@ describe("the two kinds of BankID order", () => {
       expect(await orderRow(order.id)).toBeUndefined();
     });
 
+    it("fails a signed login order, and uses no signed verification order, of an identity deleted while another transaction held the orders", async () => {
+      // The deletion skips an order whose row another transaction holds (erase_identity_rows, SKIP LOCKED),
+      // such as the rekey command's move of a sealed value. So the order outlives its identity until the purge.
+      const number = BANKID_NUMBERS[1] ?? "";
+      const person = await numbered(number, true);
+      const login = await openLogin({ kind: "this-device" });
+      await completeLogin(login.id, number);
+      const verification = await openVerification(person, { kind: "this-device" });
+      expect(await completeVerification(person, verification.id, number)).toBe("signed");
+      await superuser.query("BEGIN");
+      try {
+        await superuser.query("SELECT 1 FROM access.bankid_orders WHERE id = ANY ($1::uuid[]) FOR UPDATE", [[login.id, verification.id]]);
+        await owner.query(DELETE_IDENTITY, [person]);
+      } finally {
+        await superuser.query("ROLLBACK");
+      }
+      for (const order of [login, verification]) {
+        expect(await orderRow(order.id)).toMatchObject({ status: "signed", identity_id: person, personal_identity_number: number });
+      }
+      expect(await useSignedLogin(login)).toEqual([{ identity_id: null, bankid_enabled: false, status: "failed" }]);
+      expect(await orderRow(login.id)).toMatchObject({ status: "failed", identity_id: null, personal_identity_number: null, used_at: null });
+      expect(await useSignedVerification(person, verification)).toBe(false);
+      expect(await orderRow(verification.id)).toMatchObject({ status: "signed", identity_id: person, personal_identity_number: number, used_at: null });
+    });
+
     it("completes a signed verification order of the person with its session and its nonce's hash alone, once", async () => {
       const number = BANKID_NUMBERS[1] ?? "";
       const person = await numbered(number);
