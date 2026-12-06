@@ -26,7 +26,10 @@
 // levels, and adds no limit of its own. The body's limit bounds the text
 // (wire/read.ts). The reviver of JSON.parse that kept each number's text
 // before #150 cost fifty plain parses or more for 1 MiB of numbers; this
-// reader costs about four (wire/parse.test.ts).
+// reader costs about four (wire/parse.test.ts). It makes each array when
+// the array closes, at its own size, as JSON.parse does, so its arrays
+// hold the memory that JSON.parse's hold; its objects hold somewhat more,
+// as any object that JavaScript makes does (wire/parse.test.ts).
 //
 // It reads each key from its own text. Node's JSON.parse may not (Node
 // 24.19, V8 13.6): once it has made an object whose key holds a backslash,
@@ -109,8 +112,12 @@ function put(fields: Record<string, unknown>, key: string, value: unknown): void
   }
 }
 
-/** An array or an object that the reader is inside: its items, or its fields and the key whose value comes next. */
-type Open = { readonly items: unknown[]; readonly fields: undefined; key: string } | { readonly items: undefined; readonly fields: Record<string, unknown>; key: string };
+/**
+ * An array or an object that the reader is inside: for an array, where its
+ * items start on the reader's list of items; for an object, its fields and
+ * the key whose value comes next.
+ */
+type Open = { readonly start: number; readonly fields: undefined; key: string } | { readonly start: -1; readonly fields: Record<string, unknown>; key: string };
 
 /** One read of one text. */
 class Reader {
@@ -128,6 +135,18 @@ class Reader {
     // The arrays and objects that the reader is inside, the innermost in `open`.
     const around: Open[] = [];
     let open: Open | undefined;
+    // The items read so far of the arrays that the reader is inside, the
+    // first `used` of `items`, each array's after those of the arrays
+    // around it. An array is made when it closes, as a slice of this list,
+    // so it has its own size, as JSON.parse makes it. An array that grew by
+    // push would keep the room it grew into, 17 slots for its first item,
+    // and a body of many small arrays would hold about three times the
+    // memory of JSON.parse's value (wire/parse.test.ts). The list never
+    // shrinks: a closed array's items are written over, so the list does
+    // not give its room back and take it again for each array. What it
+    // still holds past `used` is in the value too, and goes with the read.
+    const items: unknown[] = [];
+    let used = 0;
     for (;;) {
       // A value starts here: an array or an object opens, or a scalar is read whole.
       let value: unknown;
@@ -142,7 +161,7 @@ class Reader {
           if (open !== undefined) {
             around.push(open);
           }
-          open = first === OPEN_ARRAY ? { items: [], fields: undefined, key: "" } : { items: undefined, fields: {}, key: this.key() };
+          open = first === OPEN_ARRAY ? { start: used, fields: undefined, key: "" } : { start: -1, fields: {}, key: this.key() };
           continue;
         }
       } else {
@@ -159,8 +178,9 @@ class Reader {
           return value;
         }
         const after = this.next();
-        if (open.items !== undefined) {
-          open.items.push(value);
+        if (open.fields === undefined) {
+          items[used] = value;
+          used += 1;
           if (after === COMMA) {
             this.at += 1;
             break;
@@ -168,7 +188,8 @@ class Reader {
           if (after !== CLOSE_ARRAY) {
             throw this.fail();
           }
-          value = open.items;
+          value = items.slice(open.start, used);
+          used = open.start;
         } else {
           put(open.fields, open.key, value);
           if (after === COMMA) {

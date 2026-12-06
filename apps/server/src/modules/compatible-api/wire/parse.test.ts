@@ -426,3 +426,98 @@ describe("parseJson's speed", () => {
     expect(measured.revived / measured.plain, report).toBeGreaterThan(SPEED_BOUND);
   }, 60_000);
 });
+
+/**
+ * How many times the memory of JSON.parse's value the reader's value may
+ * hold at most, for a body of arrays and for a body of objects.
+ */
+const MEMORY_BOUND = { arrays: 1.2, objects: 2 } as const;
+
+/**
+ * The memory measure, which runs in a Node process of its own with
+ * --expose-gc. Its cases are texts of at most 1 MiB, of arrays or of
+ * objects. It reads a sixteenth of each case with each parser to warm up,
+ * and then the whole case with each, and weighs the heap that the value
+ * holds after a full collection. Where the text holds numbers, JSON.parse
+ * gets a reviver that makes each number the reader's JsonNumber, so that
+ * both make the same value. It prints the cases as JSON.
+ */
+const MEMORY_MEASURE = `
+const { JsonNumber, parseJson } = await import(process.argv[1]);
+const limit = Number(process.argv[2]);
+const revived = (text) => JSON.parse(text, (_key, value, context) => (typeof value === "number" ? new JsonNumber(context.source) : value));
+const cases = (size) => {
+  const items = (item) => "[" + Array.from({ length: Math.floor((size - 2) / (item.length + 1)) }, () => item).join(",") + "]";
+  const nested = (open, inner, close) => { const depth = Math.floor((size - inner.length) / (open.length + close.length)); return open.repeat(depth) + inner + close.repeat(depth); };
+  return [
+    ["arrays", "arrays nested as deep as 1 MiB holds", nested("[", "", "]"), JSON.parse],
+    ["arrays", "1 MiB of [null] in an array", items("[null]"), JSON.parse],
+    ["arrays", '1 MiB of ["a",true,false] in an array', items('["a",true,false]'), JSON.parse],
+    ["arrays", "1 MiB of [1] in an array", items("[1]"), revived],
+    ["arrays", "1 MiB of numbers in an array", items("1"), revived],
+    ["objects", "objects nested as deep as 1 MiB holds", nested('{"a":', "null", "}"), JSON.parse],
+    ["objects", '1 MiB of {"a":null} in an array', items('{"a":null}'), JSON.parse],
+    ["objects", '1 MiB of {"a":null,"b":null,"c":null,"d":null,"e":null} in an array', items('{"a":null,"b":null,"c":null,"d":null,"e":null}'), JSON.parse],
+  ];
+};
+const held = (parse, text) => {
+  globalThis.gc();
+  const before = process.memoryUsage().heapUsed;
+  const value = parse(text);
+  globalThis.gc();
+  const after = process.memoryUsage().heapUsed;
+  return value === undefined ? 0 : after - before;
+};
+for (const [, , text, parse] of cases(limit / 16)) {
+  parse(text);
+  parseJson(text);
+}
+const measured = cases(limit).map(([kind, name, text, parse]) => ({ kind, name, bytes: text.length, plain: held(parse, text), reader: held(parseJson, text) }));
+console.log(JSON.stringify(measured));
+`;
+
+/** What the memory measure prints for each case. */
+interface MemoryMeasured {
+  readonly kind: keyof typeof MEMORY_BOUND;
+  readonly name: string;
+  readonly bytes: number;
+  readonly plain: number;
+  readonly reader: number;
+}
+
+describe("parseJson's memory", () => {
+  // JSON.parse makes each array its own size. An array that grows by push
+  // keeps the room it grew into, 17 slots for its first item. So the reader
+  // makes each array when it closes, as a slice (wire/parse.ts). With push,
+  // a body of nested or many small arrays held about three times the memory
+  // of JSON.parse's value: 96 MB for the arrays nested as deep as 1 MiB
+  // holds, where JSON.parse's value holds 29 MB. With the slice, each case
+  // of arrays holds what JSON.parse's value holds, on Node 24.19 on Windows.
+  //
+  // An object is another matter. JSON.parse makes it its own size too, but
+  // V8 gives an object that JavaScript makes room for four keys, and more
+  // keys a store that grows in steps, and JavaScript cannot make it
+  // smaller. So the reader's objects hold more than JSON.parse's: 1.4 to
+  // 1.75 times in these cases, the most for objects of one key. That is
+  // about 24 bytes for each object, which takes five bytes of text at
+  // least, so at most about 5 MB for a body of 1 MiB, where the arrays that
+  // kept their room held 67 MB more. The bound for objects, two, keeps
+  // that, and fails if objects ever hold much more.
+  //
+  // The measure runs in a Node process of its own, as the speed's measure
+  // does, with --expose-gc, so that it can collect the garbage before it
+  // weighs a value.
+  it("holds the memory of JSON.parse's value for arrays, and less than twice it for objects, nested deep or many in an array", async () => {
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== "NODE_V8_COVERAGE" && name !== "NODE_OPTIONS"));
+    const { stdout } = await promisify(execFile)(process.execPath, ["--expose-gc", "--input-type=module", "--eval", MEMORY_MEASURE, new URL("./parse.ts", import.meta.url).href, String(BODY_LIMIT)], { env });
+    const measured = JSON.parse(stdout) as MemoryMeasured[];
+    expect(measured.map(({ kind }) => kind)).toEqual(["arrays", "arrays", "arrays", "arrays", "arrays", "objects", "objects", "objects"]);
+    for (const { kind, name, bytes, plain, reader } of measured) {
+      const report = `${name}: JSON.parse's value ${(plain / 1e6).toFixed(1)} MB, the reader's ${(reader / 1e6).toFixed(1)} MB`;
+      expect(bytes, report).toBeLessThanOrEqual(BODY_LIMIT);
+      expect(bytes, report).toBeGreaterThan(BODY_LIMIT - 100);
+      expect(plain, report).toBeGreaterThan(1e6);
+      expect(reader / plain, report).toBeLessThan(MEMORY_BOUND[kind]);
+    }
+  }, 60_000);
+});
