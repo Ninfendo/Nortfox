@@ -19,13 +19,15 @@
 // new one of 192.0.2.0/24 at each start, through the socket's binding: a
 // start with no address is refused before the provider (slice 2f), and one
 // address for every start would empty its bucket of the address limit, which
-// never refills on the tests' frozen clock.
+// never refills on the tests' frozen clock. A start names its kind, an order
+// for another device unless the test names one, since both starts need it;
+// and a collect sends a body, {} or the nonce, as the web app does (slice 2f).
 
 import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { RelyingPartyError, type BankIdCollected, type BankIdProvider, type BankIdStart, type BankIdStarted } from "../src/modules/auth/bankid/provider.ts";
 import { PERSONAL_IDENTITY_NUMBERS } from "./identities.ts";
-import { jsonOf, postAsBrowser, sendAsBrowser, setCookiesOf, writeAs, type Browser, type SignInApp, type TestIdentity } from "./sign-in.ts";
+import { jsonOf, postAsBrowser, setCookiesOf, writeAs, type Browser, type SignInApp, type TestIdentity } from "./sign-in.ts";
 
 /** The test personnummer and the test coordination number of the fixture guard's list, which an identity of a BankID test takes. */
 export const BANKID_NUMBERS: readonly string[] = [...PERSONAL_IDENTITY_NUMBERS, "20260161-2381"];
@@ -34,7 +36,7 @@ export const BANKID_NUMBERS: readonly string[] = [...PERSONAL_IDENTITY_NUMBERS, 
 export const FAKE_DEVICE_ADDRESS = "198.51.100.254";
 
 /** An order as a test names it: by its order reference, by a start's answer, or, with none, the last start. */
-export type FakeOrderKey = string | { readonly qrData?: string; readonly autoStartToken?: string } | undefined;
+export type FakeOrderKey = string | { readonly qrData?: string | undefined; readonly autoStartToken?: string | undefined } | undefined;
 
 /** An order of the fake: what its start asked, what it gave, and where it stands. */
 export interface FakeOrder {
@@ -74,6 +76,11 @@ export class FakeBankId implements BankIdProvider {
   /** Every QR start token the fake gave, for the scans: only the QR data of a start's or a pending collect's answer holds one, and the order's own row. */
   get qrStartTokens(): string[] {
     return [...this.orders.values()].map((order) => order.started.qrStartToken);
+  }
+
+  /** Every address that the fake said BankID saw on a device, for the scans: the server compares it once, in memory, and no row, answer or report holds it. */
+  get deviceAddresses(): string[] {
+    return [...this.orders.values()].flatMap((order) => (order.state.status === "complete" ? [order.state.deviceIpAddress] : []));
   }
 
   #throwIfFailing(): void {
@@ -196,16 +203,26 @@ export function someStartAddress(): string {
   return `192.0.2.${String(startAddresses)}`;
 }
 
-/** The answer of a start: NortFox's order id and the data for the BankID app. */
-export interface BankIdOrderAnswer {
-  readonly orderId: string;
-  readonly autoStartToken: string;
-  readonly qrData: string;
-}
+/** The answer of a start, by the order's kind: NortFox's order id, and the QR data for the BankID app on another device, or the auto-start token for the app on this device. */
+export type BankIdOrderAnswer =
+  | { readonly orderId: string; readonly kind: "other-device"; readonly qrData: string; readonly autoStartToken?: undefined }
+  | { readonly orderId: string; readonly kind: "this-device"; readonly autoStartToken: string; readonly qrData?: undefined };
 
 /** A started login order: the answer, and the login cookie that binds it to the browser. */
-export interface StartedLogin extends BankIdOrderAnswer {
-  readonly login: string;
+export type StartedLogin = BankIdOrderAnswer & { readonly login: string };
+
+/** The nonce in the fragment of a return URL that a start sent BankID, #nonce=<nonce>, or a throw when it holds none. */
+export function nonceIn(returnUrl: unknown): string {
+  const nonce = typeof returnUrl === "string" && URL.canParse(returnUrl) ? /^#nonce=(nfn_[A-Za-z0-9_-]{43})$/.exec(new URL(returnUrl).hash)?.[1] : undefined;
+  if (nonce === undefined) {
+    throw new Error("The start sent BankID no return URL with a nonce.");
+  }
+  return nonce;
+}
+
+/** The nonce of an order of the fake for this device, from the return URL its start sent. */
+export function nonceOf(fake: FakeBankId, order?: FakeOrderKey): string {
+  return nonceIn(fake.orderOf(order).start.returnUrl);
 }
 
 /** The login cookie that an answer sets, or a throw when it sets none. */
@@ -217,14 +234,20 @@ export function loginCookieOf(response: Response): string {
   return login;
 }
 
-/** startBankIdLogin, as the web app sends it, with the browser's cookies, from the browser's address or a made-up one. */
+/** startBankIdLogin, as the web app sends it, with the browser's cookies, from the browser's address or a made-up one: an order for another device unless the body names a kind. */
 export function startLogin(server: SignInApp, body: Readonly<Record<string, unknown>> = {}, browser: Browser = {}): Promise<Response> {
-  return postAsBrowser(server, "/v1/auth/bankid", body, { ...browser, ipAddress: browser.ipAddress ?? someStartAddress() });
+  return postAsBrowser(server, "/v1/auth/bankid", { kind: "other-device", ...body }, { ...browser, ipAddress: browser.ipAddress ?? someStartAddress() });
 }
 
-/** collectBankIdLogin, as the web app polls it, with the browser's login cookie. */
-export function collectLogin(server: SignInApp, orderId: string, login: string | undefined, browser: Omit<Browser, "cookies"> = {}): Promise<Response> {
-  return sendAsBrowser(server, "POST", `/v1/auth/bankid/${orderId}/collect`, { ...browser, cookies: login === undefined ? {} : { login } });
+/** collectBankIdLogin, as the web app polls it, with the browser's login cookie, and the body {}, or the nonce once the test gives one. */
+export function collectLogin(
+  server: SignInApp,
+  orderId: string,
+  login: string | undefined,
+  browser: Omit<Browser, "cookies"> = {},
+  body: Readonly<Record<string, unknown>> = {},
+): Promise<Response> {
+  return postAsBrowser(server, `/v1/auth/bankid/${orderId}/collect`, body, { ...browser, cookies: login === undefined ? {} : { login } });
 }
 
 /** confirmBankIdLogin, the first BankID login's password step, with the browser's login cookie. */
@@ -312,7 +335,12 @@ export async function giveNumber(owner: Client, person: string): Promise<string>
   return given;
 }
 
-/** startBankIdVerification, as the web app sends it with the browser's session: the operation and the change it is for, from `ipAddress` or a made-up address. */
+/**
+ * startBankIdVerification, as the web app sends it with the browser's
+ * session: the operation and the change it is for, from `ipAddress` or a
+ * made-up address, and an order for another device unless `fields` names a
+ * kind.
+ */
 export function startVerification(
   server: SignInApp,
   session: string,
@@ -320,13 +348,21 @@ export function startVerification(
   change: Readonly<Record<string, unknown>>,
   key?: string,
   ipAddress: string = someStartAddress(),
+  fields: Readonly<Record<string, unknown>> = {},
 ): Promise<Response> {
-  return writeAs(server, session, "POST", "/v1/me/verifications/bankid", { operation, change }, { ipAddress, ...(key === undefined ? {} : { key }) });
+  return writeAs(
+    server,
+    session,
+    "POST",
+    "/v1/me/verifications/bankid",
+    { operation, change, kind: "other-device", ...fields },
+    { ipAddress, ...(key === undefined ? {} : { key }) },
+  );
 }
 
-/** collectBankIdVerification, as the web app polls it with the browser's session. */
-export function collectVerification(server: SignInApp, session: string, orderId: string, key?: string): Promise<Response> {
-  return writeAs(server, session, "POST", `/v1/me/verifications/bankid/${orderId}/collect`, undefined, key === undefined ? {} : { key });
+/** collectBankIdVerification, as the web app polls it with the browser's session, with the body {}, or the nonce once the test gives one. */
+export function collectVerification(server: SignInApp, session: string, orderId: string, key?: string, body: Readonly<Record<string, unknown>> = {}): Promise<Response> {
+  return writeAs(server, session, "POST", `/v1/me/verifications/bankid/${orderId}/collect`, body, key === undefined ? {} : { key });
 }
 
 /**

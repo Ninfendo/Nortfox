@@ -75,7 +75,7 @@ const SCHEMAS: Readonly<Record<string, readonly string[]>> = {
   AccountEvent: ["kind", "at", "details"],
   // Slice 2c, part 7: BankID. ChangeVerification is a union of two objects, so it has no fields of its own.
   ChangeVerification: [],
-  BankIdOrder: ["orderId", "autoStartToken", "qrData"],
+  BankIdOrder: ["orderId", "kind", "autoStartToken", "qrData"],
   BankIdLoginStatus: ["status", "hintCode", "qrData"],
   BankIdVerificationStatus: ["status", "hintCode", "qrData"],
   // Slice 2c, part 7: OIDC.
@@ -155,6 +155,7 @@ const VALUES: Readonly<Record<string, readonly (string | number)[]>> = {
   // Slice 2c, part 7.
   "Session.method": ["password-email", "password-personnummer", "bankid", "oidc"],
   "BankIdLoginStatus.status": ["pending", "failed", "password-step", "complete"],
+  "BankIdOrder.kind": ["other-device", "this-device"],
   "BankIdVerificationStatus.status": ["pending", "failed", "complete"],
   "OidcLink.kind": ["google", "microsoft", "apple", "oidc"],
   // Slice 2d, part 2.
@@ -316,6 +317,7 @@ const TERMS: readonly (readonly [string, readonly string[]])[] = [
     [
       "BankIdOrder",
       "BankIdOrder.orderId",
+      "BankIdOrder.kind",
       "BankIdOrder.autoStartToken",
       "BankIdOrder.qrData",
       "BankIdLoginStatus",

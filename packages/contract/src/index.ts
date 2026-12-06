@@ -144,6 +144,8 @@ export {
   AccountActivity,
   AccountEvent,
   AccountEventDetails,
+  BANKID_KINDS,
+  BANKID_RETURN_URL_MAX,
   BankIdOrder,
   BankIdVerificationStatus,
   ChangeVerification,
@@ -179,7 +181,7 @@ export {
   updateMe,
   updateTwoStep,
 } from "./operations/me.ts";
-export type { AccountEventKind, OidcKind, VerifiedChange } from "./operations/me.ts";
+export type { AccountEventKind, BankIdKind, OidcKind, VerifiedChange } from "./operations/me.ts";
 export {
   PermissionCatalogue,
   PermissionEntry,

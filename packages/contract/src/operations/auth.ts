@@ -15,7 +15,19 @@ import { secret } from "../fields.ts";
 import { NoBody, Redirect, defineOperation } from "../operation.ts";
 import { newPassword } from "../password.ts";
 import { noNul, singleLine, wellFormed } from "../text.ts";
-import { BankIdOrder, OIDC_KINDS, SIX_DIGITS, TotpEnrolment, User, mobileNumber, newPersonalAddress, oidcProvider } from "./me.ts";
+import {
+  BANKID_START_FIELDS,
+  BankIdCollectBody,
+  BankIdOrder,
+  OIDC_KINDS,
+  SIX_DIGITS,
+  TotpEnrolment,
+  User,
+  bankIdStartCheck,
+  mobileNumber,
+  newPersonalAddress,
+  oidcProvider,
+} from "./me.ts";
 
 /** A token's form: nf, its kind's letter, an underscore and 43 characters of base64url. */
 export function token(letter: string, description: string): z.ZodString {
@@ -274,9 +286,10 @@ export const startBankIdLogin = defineOperation({
   summary: "Start a BankID sign-in",
   description:
     "Starts a BankID order for a sign-in, bound to the browser's login cookie, which the answer sets for 10 minutes. " +
-    "The person signs in the BankID app: on the same device with autoStartToken, or on another with the QR code. collectBankIdLogin follows, about once a second. " +
+    "The person signs in the BankID app, as kind says: on another device with the QR code, from qrData; or on this device with autoStartToken, " +
+    "and the app then opens the return URL, returnPath on the install's origin, or /login, with the order's nonce in its fragment. collectBankIdLogin follows, about once a second. " +
     "With no BankID provider set up for the install, it gets 422 bankid-not-configured.",
-  body: z.strictObject({ authorizationRequestId: AUTHORIZATION_REQUEST_ID }),
+  body: z.strictObject({ authorizationRequestId: AUTHORIZATION_REQUEST_ID, ...BANKID_START_FIELDS }).check(bankIdStartCheck),
   output: BankIdOrder,
   permission: "none",
   session: "flow",
@@ -294,9 +307,10 @@ export const BankIdLoginStatus = z
     hintCode: z.string().optional().meta({
       description:
         "BankID's hint code, which tells the screen what to show: such as outstandingTransaction or userSign while the order waits, " +
-        "or userCancel or expiredTransaction in the answer of the collect that found the order failed at BankID. A later collect of a failed order gives none.",
+        "or userCancel or expiredTransaction in the answer of the collect that found the order failed at BankID. A later collect of a failed order gives none. " +
+        "Neither does an order for this device that BankID has completed while its nonce has not come.",
     }),
-    qrData: secret(z.string().meta({ description: "While the order is pending: the data of BankID's animated QR code now." })).optional(),
+    qrData: secret(z.string().meta({ description: "While an order for another device is pending: the data of BankID's animated QR code now." })).optional(),
   })
   .meta({ id: "BankIdLoginStatus", description: "Where a BankID sign-in stands." });
 
@@ -310,13 +324,17 @@ export const collectBankIdLogin = defineOperation({
   tags: ["auth"],
   summary: "Collect a BankID sign-in",
   description:
-    "Gives where a BankID sign-in stands, in the browser that started it: pending, with fresh QR data and BankID's hint code; " +
+    "Gives where a BankID sign-in stands, in the browser that started it: pending, with BankID's hint code and, for other-device, fresh QR data; " +
     "failed, with BankID's hint code in the answer of the collect that found the failure, and alone in a later collect of the failed order, since BankID gives the hint code once; " +
     "or complete, with the session cookie, for the active identity that holds the personnummer that signed, with no second step. " +
     "At the identity's first BankID login it gives the password step, and confirmBankIdLogin follows. " +
-    "A personnummer that no identity has gets 422 bankid-unknown-person. An order that is unknown, used, past its 10 minutes or another browser's gets 422 sign-in-failed. " +
+    "An order for this device completes only with its nonce in the body: until it comes, an order that BankID has completed answers pending, with nothing about the person. " +
+    "A personnummer that no identity has fails the order with 422 bankid-unknown-person, and is kept nowhere. " +
+    "A nonce that is not the order's, and a device that BankID saw at another address than the order's public start address of the same family, fail the order with 422 sign-in-failed. " +
+    "An order that is unknown, used, past its 10 minutes or another browser's gets 422 sign-in-failed. " +
     "With no BankID provider set up for the install, it gets 422 bankid-not-configured.",
   params: ORDER_PATH,
+  body: BankIdCollectBody,
   output: BankIdLoginStatus,
   permission: "none",
   session: "flow",

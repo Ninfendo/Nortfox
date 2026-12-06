@@ -427,12 +427,14 @@ describe("the scan of a list's cursor", () => {
 
 describe("the scan of a BankID order's answers", () => {
   const orderId = newToken("bankidOrder");
-  const started = JSON.stringify({ orderId, autoStartToken: "a-made-up-auto-start-token", qrData: "bankid.a-made-up-token.0.00" });
+  // The start's answer by its order's kind (slice 2f): the QR data for another device, the auto-start token for this one.
+  const started = JSON.stringify({ orderId, kind: "other-device", qrData: "bankid.a-made-up-token.0.00" });
+  const startedHere = JSON.stringify({ orderId: newToken("bankidOrder"), kind: "this-device", autoStartToken: "a-made-up-auto-start-token" });
   const qrStartSecret = "a-made-up-qr-start-secret";
 
   it("lets an order's id through only in the answer of the start that gives it", () => {
     expect(() => {
-      expectNoTokensButChallenges([started, JSON.stringify({ status: "pending", hintCode: "outstandingTransaction", qrData: "bankid.a-made-up-token.1.00" })], []);
+      expectNoTokensButChallenges([started, startedHere, JSON.stringify({ status: "pending", hintCode: "outstandingTransaction", qrData: "bankid.a-made-up-token.1.00" })], []);
     }).not.toThrow();
   });
 
@@ -440,9 +442,16 @@ describe("the scan of a BankID order's answers", () => {
     const leaks: [string[], unknown[]][] = [
       [[started, JSON.stringify({ status: "complete", orderId })], []],
       [[started, JSON.stringify({ code: "verification-failed", detail: `No ${orderId}.` })], []],
-      [[JSON.stringify({ orderId, autoStartToken: "a", qrData: "b", extra: true })], []],
-      [[JSON.stringify({ orderId, autoStartToken: newToken("login"), qrData: "b" })], []],
-      [[JSON.stringify({ orderId: newToken("challenge"), autoStartToken: "a", qrData: "b" })], []],
+      [[JSON.stringify({ orderId, kind: "other-device", qrData: "b", extra: true })], []],
+      [[JSON.stringify({ orderId, kind: "this-device", autoStartToken: newToken("login") })], []],
+      [[JSON.stringify({ orderId, kind: "other-device", qrData: newToken("login") })], []],
+      [[JSON.stringify({ orderId: newToken("challenge"), kind: "other-device", qrData: "b" })], []],
+      // An answer whose fields are not its kind's: both data, the other kind's, or no kind.
+      [[JSON.stringify({ orderId, kind: "other-device", autoStartToken: "a", qrData: "b" })], []],
+      [[JSON.stringify({ orderId, kind: "other-device", autoStartToken: "a" })], []],
+      [[JSON.stringify({ orderId, kind: "this-device", qrData: "b" })], []],
+      [[JSON.stringify({ orderId, autoStartToken: "a", qrData: "b" })], []],
+      [[JSON.stringify({ orderId, kind: "any-device", qrData: "b" })], []],
       [[started], [new Error(`It failed for ${orderId}.`)]],
     ];
     for (const [bodies, reports] of leaks) {
@@ -472,7 +481,7 @@ describe("the scan of a BankID order's answers", () => {
     const tokens = { autoStartTokens: ["a-made-up-auto-start-token"], qrStartTokens: ["a-made-up-token"] };
     const pending = JSON.stringify({ status: "pending", hintCode: "userSign", qrData: "bankid.a-made-up-token.2.00" });
     expect(() => {
-      expectNoBankIdTokensInAnswers([started, pending, JSON.stringify({ status: "complete" })], [new Error("A fault.")], tokens);
+      expectNoBankIdTokensInAnswers([started, startedHere, pending, JSON.stringify({ status: "complete" })], [new Error("A fault.")], tokens);
     }).not.toThrow();
     const leaks: [string[], unknown[]][] = [
       // A repeat's 409, whose answer is the stored one.
@@ -489,6 +498,49 @@ describe("the scan of a BankID order's answers", () => {
     expect(() => {
       expectNoBankIdTokensInAnswers([], [new Error("The start a-made-up-auto-start-token failed.")], tokens);
     }).toThrow("A BankID auto-start token or QR start token reached a report.");
+  });
+
+  it("fails on an address that BankID saw on a device, as a whole address in any letter case, in an answer, a report and a row, and passes one inside another address", () => {
+    const addresses = { deviceAddresses: ["198.51.100.9", "2001:0db8:0000:0000:0000:0000:0000:0009", "::ffff:198.51.100.7"] };
+    expect(() => {
+      expectNoSecretsInAnswers(
+        [JSON.stringify({ ipAddress: "198.51.100.90" }), JSON.stringify({ ipAddress: "198.51.100.7" }), JSON.stringify({ ipAddress: "2001:0db8:0000:0000:0000:0000:0000:00091" })],
+        [new Error("From 198.51.100.91 and 10.198.51.100.9.")],
+        addresses,
+      );
+    }).not.toThrow();
+    for (const body of [JSON.stringify({ device: "198.51.100.9" }), JSON.stringify({ device: "2001:0DB8:0000:0000:0000:0000:0000:0009" }), "seen at ::ffff:198.51.100.7, then"]) {
+      expect(() => {
+        expectNoSecretsInAnswers([body], [], addresses);
+      }, body).toThrow("A password or a code reached an answer.");
+    }
+    expect(() => {
+      expectNoSecretsInAnswers([], [new Error("The device 198.51.100.9 differs.")], addresses);
+    }).toThrow("A password or a code reached a report.");
+    // A sentence's last period and a port end an address, as nothing that cannot make it part of a longer address does.
+    for (const text of [
+      "BankID saw the device at 198.51.100.9.",
+      "BankID saw the device at 198.51.100.9:443",
+      "BankID saw the device at 198.51.100.9: no match",
+      "BankID saw the device at 2001:0db8:0000:0000:0000:0000:0000:0009.",
+      "BankID saw the device at [2001:0db8:0000:0000:0000:0000:0000:0009]:443",
+    ]) {
+      expect(() => {
+        expectNoSecretsInAnswers([], [new Error(text)], addresses);
+      }, text).toThrow("A password or a code reached a report.");
+      expect(() => {
+        expectNoSecretsInAnswers([JSON.stringify({ detail: text })], [], addresses);
+      }, text).toThrow("A password or a code reached an answer.");
+      expect(holdsSecret(JSON.stringify({ message: text }), addresses), text).toBe(true);
+    }
+    // A dot with a digit after it, or before it, makes it part of a longer address.
+    expect(() => {
+      expectNoSecretsInAnswers([], [new Error("Not 198.51.100.9.5, nor 4.198.51.100.9, nor 2001:0db8:0000:0000:0000:0000:0000:0009.1.")], addresses);
+    }).not.toThrow();
+    expect(holdsSecret(JSON.stringify({ details: { ipAddress: "198.51.100.9" } }), addresses)).toBe(true);
+    expect(holdsSecret(JSON.stringify({ kept: `\\x${Buffer.from("198.51.100.9").toString("hex")}` }), addresses)).toBe(true);
+    expect(holdsSecret(JSON.stringify({ details: { ipAddress: "198.51.100.90" } }), addresses)).toBe(false);
+    expect(holdsSecret(JSON.stringify({ details: { ipAddress: "198.51.100.7" } }), addresses)).toBe(false);
   });
 });
 
