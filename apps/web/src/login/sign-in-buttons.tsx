@@ -40,7 +40,8 @@ function signInsOf(methods: LoginMethods, { t }: Translator): SignIn[] {
     },
   }));
   const bankId: SignIn[] = methods.bankId ? [{ key: "bankid", brand: "bankid", label: t("login.with-bankid"), start: () => undefined }] : [];
-  return [...bankId, ...providers.toSorted((a, b) => a.order - b.order)];
+  // A copy, sorted in place: Array.prototype.toSorted came only in Firefox 115, and the build's target takes Firefox 114.
+  return [...bankId, ...[...providers].sort((a, b) => a.order - b.order)];
 }
 
 export interface SignInButtonsProps {

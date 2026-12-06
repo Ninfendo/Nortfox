@@ -2240,11 +2240,11 @@ const NAMESPACE_EXPORT = "ExportAllDeclaration[exported.type]";
  *   reloads there, and a form with no action posts there. go.tsx throws on
  *   a path that is not the app's.
  * - reload: location.reload, and chunk-reload.tsx's own reloading,
- *   chunkFailed, chunksLoaded and pageLoad, which only
+ *   chunkFailed, chunksLoaded, pageLoad and marking, which only
  *   apps/web/src/app/chunk-reload.tsx uses (D46): chunkFailed reloads, and
- *   with a storage that keeps no mark, after chunksLoaded, or with pageLoad
- *   set back, it reloads each time; and an import(), an export * or a
- *   require() of chunk-reload.tsx.
+ *   with a storage that keeps no mark, given or put in marking, after
+ *   chunksLoaded, or with pageLoad set back, it reloads each time; and an
+ *   import(), an export * or a require() of chunk-reload.tsx.
  * - client: createClient, which only apps/web/src/api/client.ts calls, and
  *   an import(), an export * or a require() of @nortfox/client, with or
  *   without a query, whose namespace holds createClient with no name
@@ -2382,7 +2382,7 @@ const WAY_TO_SERVER = {
   ],
   navigate: [`${memberNamed('"assign"')}[object.name="location"]`, ...nameAnywhere('"leaving"'), { module: "apps/web/src/api/navigate.ts" }],
   go: [...nameAnywhere(ROUTER_MOVES), `JSXIdentifier[name=${ROUTER_MOVES}]`],
-  reload: [`${memberNamed('"reload"')}[object.name="location"]`, ...nameAnywhere("/^(reloading|chunkFailed|chunksLoaded|pageLoad)$/"), { module: "apps/web/src/app/chunk-reload.tsx" }],
+  reload: [`${memberNamed('"reload"')}[object.name="location"]`, ...nameAnywhere("/^(reloading|chunkFailed|chunksLoaded|pageLoad|marking)$/"), { module: "apps/web/src/app/chunk-reload.tsx" }],
   client: [...nameAnywhere('"createClient"'), ...takesNamespace("/^@nortfox\\x2Fclient([?#]|$)/")],
   operationMap: loadsModule("/^@nortfox\\x2Fclient\\x2Foperation-map([?#]|$)/"),
   openapi: loadsModule("/^@nortfox\\x2Fclient\\x2Fopenapi\\.json([?#]|$)/"),

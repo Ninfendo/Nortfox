@@ -16,10 +16,11 @@
 import type { LoginMethods } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
 import { en } from "@nortfox/i18n/en";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { SIGNED_OUT, fakeClient } from "../../test/fake-client.ts";
+import { lacking } from "../../test/older-browser.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { leaving } from "../api/navigate.ts";
 import { SignInButtons } from "./sign-in-buttons.tsx";
@@ -51,6 +52,18 @@ describe("the sign-in buttons", () => {
   it("come in the order Google, Microsoft, Apple, then the install's own, whatever the providers file's order", async () => {
     await render(<SignInButtons methods={METHODS} online />);
     expect(buttons().map((button) => button.textContent)).toEqual([
+      t("login.with-google"),
+      t("login.with-microsoft"),
+      t("login.with-apple"),
+      t("login.with-provider", { name: OWN.name }),
+    ]);
+  });
+
+  it("come in that order in a browser with no Array.prototype.toSorted too, as Firefox 114, which the build's target takes", async () => {
+    onTestFinished(lacking(Array.prototype, "toSorted"));
+    await render(<SignInButtons methods={{ ...METHODS, bankId: true }} online />);
+    expect(buttons().map((button) => button.textContent)).toEqual([
+      t("login.with-bankid"),
       t("login.with-google"),
       t("login.with-microsoft"),
       t("login.with-apple"),

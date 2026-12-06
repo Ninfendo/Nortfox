@@ -5,13 +5,16 @@
 // reload, a form with no action or a link would then send the browser
 // there. So appPath, useGo and GoTo take only a path of the app, in a form
 // that React Router hands to the browser as it is, as the browser's own URL
-// parser reads it, and throw on any other.
+// parser reads it, and throw on any other. Each case runs in a browser with
+// URL.parse and in one with none, which the build's target takes too
+// (test/older-browser.ts).
 
 import { Component, type ReactNode } from "react";
 import { MemoryRouter, Route, Routes, createPath, resolvePath, useLocation, useNavigationType } from "react-router";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import { lacking } from "../../test/older-browser.ts";
 import { GoTo, SERVER_PATH, appPath, useGo } from "./go.tsx";
 
 /** A path of each kind that Caddy passes to the server (scripts/guards/deploy.ts), with a query or a hash too. */
@@ -69,6 +72,12 @@ function* builtPaths(): Generator<string> {
   }
 }
 
+/** The browsers of the build's target: one with URL.parse, and one with none, as Chrome and Firefox before 126 and Safari before 18. */
+const BROWSERS: readonly { readonly browser: string; readonly setUp: () => (() => void) | undefined }[] = [
+  { browser: "a browser with URL.parse", setUp: () => undefined },
+  { browser: "a browser with no URL.parse", setUp: () => lacking(URL, "parse") },
+];
+
 let here = "";
 let how = "";
 
@@ -80,147 +89,172 @@ function Where() {
   return null;
 }
 
-/** Shows an alert in place of its children when they throw as they render. */
-class Caught extends Component<{ readonly children: ReactNode }, { readonly failed: boolean }> {
-  override state = { failed: false };
+/** Shows an alert with the error's message in place of its children when they throw as they render. */
+class Caught extends Component<{ readonly children: ReactNode }, { readonly failed: string | null }> {
+  override state: { readonly failed: string | null } = { failed: null };
 
-  static getDerivedStateFromError() {
-    return { failed: true };
+  static getDerivedStateFromError(error: unknown) {
+    return { failed: error instanceof Error ? error.message : String(error) };
   }
 
   override render() {
-    return this.state.failed ? <div role="alert" /> : this.props.children;
+    return this.state.failed === null ? this.props.children : <div role="alert">{this.state.failed}</div>;
   }
 }
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
-describe("appPath", () => {
-  it("gives a path of the app as it is", () => {
-    for (const path of ["/", "/login", "/login/forgot", "/companies?q=1#top", "/invitations/abc", "/30", "/v10", "/mcpx", "/companies/", "/companies/a.b", "/companies/...", "/companies/a%2Fb", "/companies/a b", "/companies?next=/../v1//x", "/companies#/../v1"]) {
-      expect(appPath(path)).toBe(path);
-    }
-  });
+describe.each(BROWSERS)("in $browser", ({ setUp }) => {
+  beforeEach(setUp);
 
-  it("throws on each path of the server, with a query or a hash too", () => {
-    for (const path of SERVER_PATHS) {
-      expect(() => appPath(path), path).toThrow("The app moves only to a path of its own.");
-    }
-  });
-
-  it("throws on a path that the browser reads as a path of the server: through a dot segment, an encoded dot, a backslash or a tab", () => {
-    for (const path of ["/a/../v1/me", "/companies/../../v1/session", "/a/%2e%2e/v1/me", "/a/.%2E/mcp", "/a\\..\\v1", "/\tv1/me", "/v\t1/me", "/a/./../3/x"]) {
-      expect(() => appPath(path), JSON.stringify(path)).toThrow();
-    }
-  });
-
-  it("throws on a path that React Router makes into a path of the server before the browser reads it", () => {
-    for (const path of READ_APART) {
-      expect(() => appPath(path), JSON.stringify(path)).toThrow("The app moves only to a path of its own.");
-    }
-  });
-
-  it("gives only a path that React Router hands to the browser as it is, and that is not the server's", () => {
-    let given = 0;
-    for (const path of builtPaths()) {
-      let checked: string;
-      try {
-        checked = appPath(path);
-      } catch {
-        continue;
+  describe("appPath", () => {
+    it("gives a path of the app as it is", () => {
+      for (const path of ["/", "/login", "/login/forgot", "/companies?q=1#top", "/invitations/abc", "/30", "/v10", "/mcpx", "/companies/", "/companies/a.b", "/companies/...", "/companies/a%2Fb", "/companies/a b", "/companies?next=/../v1//x", "/companies#/../v1"]) {
+        expect(appPath(path)).toBe(path);
       }
-      given += 1;
-      // What React Router's navigate, <Navigate> and <Link> hand to the browser for a path from the root.
-      const sent = createPath(resolvePath(checked));
-      expect(URL.parse(sent, location.origin)?.pathname, JSON.stringify(path)).not.toMatch(SERVER_PATH);
-      expect(sent, JSON.stringify(path)).toBe(path);
-    }
-    // The paths of SEGMENTS that are the app's, such as /x and /x/v1.
-    expect(given).toBeGreaterThan(100);
+    });
+
+    it("throws on each path of the server, with a query or a hash too", () => {
+      for (const path of SERVER_PATHS) {
+        expect(() => appPath(path), path).toThrow("The app moves only to a path of its own.");
+      }
+    });
+
+    it("throws on a path that the browser reads as a path of the server: through a dot segment, an encoded dot, a backslash or a tab", () => {
+      for (const path of ["/a/../v1/me", "/companies/../../v1/session", "/a/%2e%2e/v1/me", "/a/.%2E/mcp", "/a\\..\\v1", "/\tv1/me", "/v\t1/me", "/a/./../3/x"]) {
+        expect(() => appPath(path), JSON.stringify(path)).toThrow("The app moves only to a path of its own.");
+      }
+    });
+
+    it("throws on a path that React Router makes into a path of the server before the browser reads it", () => {
+      for (const path of READ_APART) {
+        expect(() => appPath(path), JSON.stringify(path)).toThrow("The app moves only to a path of its own.");
+      }
+    });
+
+    it("gives only a path that React Router hands to the browser as it is, and that is not the server's", () => {
+      let given = 0;
+      for (const path of builtPaths()) {
+        let checked: string;
+        try {
+          checked = appPath(path);
+        } catch {
+          continue;
+        }
+        given += 1;
+        // What React Router's navigate, <Navigate> and <Link> hand to the browser for a path from the root.
+        const sent = createPath(resolvePath(checked));
+        expect(new URL(sent, location.origin).pathname, JSON.stringify(path)).not.toMatch(SERVER_PATH);
+        expect(sent, JSON.stringify(path)).toBe(path);
+      }
+      // The paths of SEGMENTS that are the app's, such as /x and /x/v1.
+      expect(given).toBeGreaterThan(100);
+    });
+
+    it("throws on another site's address, a relative path, and anything that is not a path", () => {
+      for (const path of ["//example.org/x", "/\\example.org/x", "https://example.org/x", `${location.origin}/companies`, "javascript:void(0)", "v1/me", "../v1/me", "companies", "", " /companies", "?x=1", "#top"]) {
+        expect(() => appPath(path), JSON.stringify(path)).toThrow("The app moves only to a path of its own.");
+      }
+      for (const value of [0, -1, null, undefined, { pathname: "/v1/me" }]) {
+        expect(() => appPath(value as unknown as string), JSON.stringify(value)).toThrow("The app moves only to a path of its own.");
+      }
+    });
+
+    it("throws on another site's address that the URL parser reads once it has dropped a tab or a line end after the first slash", () => {
+      for (const path of ["/\t/example.org/x", "/\n/example.org/x", "/\r\n/example.org/x", "/\t\\example.org/x", "/\t/example.org/companies?q=1"]) {
+        expect(new URL(path, location.origin).host, JSON.stringify(path)).toBe("example.org");
+        expect(() => appPath(path), JSON.stringify(path)).toThrow("The app moves only to a path of its own.");
+      }
+    });
+
+    it("throws when the URL parser reads a path of the plain form as another site's address: it checks where the parser goes, not the path's form alone", () => {
+      // No browser reads such a path so. A parser that reads every address as another site's stands for one that would.
+      vi.stubGlobal(
+        "URL",
+        class extends URL {
+          constructor() {
+            super("https://example.org/companies");
+          }
+        },
+      );
+      expect(() => appPath("/companies")).toThrow("The app moves only to a path of its own.");
+    });
   });
 
-  it("throws on another site's address, a relative path, and anything that is not a path", () => {
-    for (const path of ["//example.org/x", "/\\example.org/x", "https://example.org/x", `${location.origin}/companies`, "javascript:void(0)", "v1/me", "../v1/me", "companies", "", " /companies", "?x=1", "#top"]) {
-      expect(() => appPath(path), JSON.stringify(path)).toThrow();
-    }
-    for (const value of [0, -1, null, undefined, { pathname: "/v1/me" }]) {
-      expect(() => appPath(value as unknown as string), JSON.stringify(value)).toThrow();
-    }
-  });
-});
-
-describe("useGo", () => {
-  it("moves the app to a path of the app, as a push or a replace, and throws on any other, also navigate(0)'s number", async () => {
-    let go: ReturnType<typeof useGo> = () => undefined;
-    function Probe() {
-      go = useGo();
-      return null;
-    }
-    await render(
-      <MemoryRouter initialEntries={["/login"]}>
-        <Probe />
-        <Where />
-      </MemoryRouter>,
-    );
-    go("/companies?q=1");
-    await expect.poll(() => here).toBe("/companies?q=1");
-    expect(how).toBe("PUSH");
-    go("/", { replace: true });
-    await expect.poll(() => how).toBe("REPLACE");
-    expect(here).toBe("/");
-    for (const path of ["/v1/me", "/a/../v1/me", "/a/%2e%2e/mcp", "//example.org/x", "v1/me", ...READ_APART]) {
-      expect(() => {
-        go(path);
-      }, JSON.stringify(path)).toThrow();
-    }
-    for (const value of [0, -1]) {
-      expect(() => {
-        go(value as unknown as string);
-      }, String(value)).toThrow();
-    }
-    expect(here).toBe("/");
-  });
-});
-
-describe("GoTo", () => {
-  it("moves the app to a path of the app as it renders, as a push, or as a replace when asked", async () => {
-    const shown = await render(
-      <MemoryRouter initialEntries={["/a"]}>
-        <Routes>
-          <Route path="/a" element={<GoTo to="/companies" />} />
-          <Route path="*" element={<Where />} />
-        </Routes>
-      </MemoryRouter>,
-    );
-    await expect.poll(() => here).toBe("/companies");
-    expect(how).toBe("PUSH");
-    await shown.unmount();
-    await render(
-      <MemoryRouter initialEntries={["/a"]}>
-        <Routes>
-          <Route path="/a" element={<GoTo to="/login" replace />} />
-          <Route path="*" element={<Where />} />
-        </Routes>
-      </MemoryRouter>,
-    );
-    await expect.poll(() => here).toBe("/login");
-    expect(how).toBe("REPLACE");
+  describe("useGo", () => {
+    it("moves the app to a path of the app, as a push or a replace, and throws on any other, also navigate(0)'s number", async () => {
+      let go: ReturnType<typeof useGo> = () => undefined;
+      function Probe() {
+        go = useGo();
+        return null;
+      }
+      await render(
+        <MemoryRouter initialEntries={["/login"]}>
+          <Probe />
+          <Where />
+        </MemoryRouter>,
+      );
+      go("/companies?q=1");
+      await expect.poll(() => here).toBe("/companies?q=1");
+      expect(how).toBe("PUSH");
+      go("/", { replace: true });
+      await expect.poll(() => how).toBe("REPLACE");
+      expect(here).toBe("/");
+      for (const path of ["/v1/me", "/a/../v1/me", "/a/%2e%2e/mcp", "//example.org/x", "/\t/example.org/x", "v1/me", ...READ_APART]) {
+        expect(() => {
+          go(path);
+        }, JSON.stringify(path)).toThrow("The app moves only to a path of its own.");
+      }
+      for (const value of [0, -1]) {
+        expect(() => {
+          go(value as unknown as string);
+        }, String(value)).toThrow("The app moves only to a path of its own.");
+      }
+      expect(here).toBe("/");
+    });
   });
 
-  it.each(["/a/../v1/me", "/a//../v1/me", "/v1/%2e%2e/.."])("throws on a path of the server, %j, as it renders, and the app stays where it is", async (to) => {
-    // React tells the console of an error that a boundary caught.
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
-    await render(
-      <MemoryRouter initialEntries={["/a"]}>
-        <Caught>
-          <GoTo to={to} replace />
-        </Caught>
-        <Where />
-      </MemoryRouter>,
-    );
-    await expect.element(page.getByRole("alert")).toBeInTheDocument();
-    expect(here).toBe("/a");
+  describe("GoTo", () => {
+    it("moves the app to a path of the app as it renders, as a push, or as a replace when asked", async () => {
+      const shown = await render(
+        <MemoryRouter initialEntries={["/a"]}>
+          <Routes>
+            <Route path="/a" element={<GoTo to="/companies" />} />
+            <Route path="*" element={<Where />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+      await expect.poll(() => here).toBe("/companies");
+      expect(how).toBe("PUSH");
+      await shown.unmount();
+      await render(
+        <MemoryRouter initialEntries={["/a"]}>
+          <Routes>
+            <Route path="/a" element={<GoTo to="/login" replace />} />
+            <Route path="*" element={<Where />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+      await expect.poll(() => here).toBe("/login");
+      expect(how).toBe("REPLACE");
+    });
+
+    it.each(["/a/../v1/me", "/a//../v1/me", "/v1/%2e%2e/..", "/\t/example.org/x"])("throws on a path of the server or another site, %j, as it renders, and the app stays where it is", async (to) => {
+      // React tells the console of an error that a boundary caught.
+      vi.spyOn(console, "error").mockImplementation(() => undefined);
+      await render(
+        <MemoryRouter initialEntries={["/a"]}>
+          <Caught>
+            <GoTo to={to} replace />
+          </Caught>
+          <Where />
+        </MemoryRouter>,
+      );
+      await expect.element(page.getByRole("alert")).toHaveTextContent("The app moves only to a path of its own.");
+      expect(here).toBe("/a");
+    });
   });
 });

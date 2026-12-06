@@ -2341,6 +2341,13 @@ describe("the named modules of plan 2.12, each with its one thing", () => {
     ],
     // A failed chunk's page load keeps the mark, so a page load that is marked as good again reloads each time.
     ["the page load of chunk-reload.tsx", 'import { pageLoad } from "../app/chunk-reload.tsx";\nexport const again = () => { pageLoad.failed = false; };', RELOAD],
+    // The mark's storage: one that keeps no mark makes each failed chunk reload.
+    [
+      "the storage of the chunk mark of chunk-reload.tsx",
+      'import { marking } from "../app/chunk-reload.tsx";\nexport const again = () => { marking.storage = () => ({ getItem: () => null, setItem: () => undefined, removeItem: () => undefined }); };',
+      RELOAD,
+    ],
+    ["the storage of the chunk mark through a namespace", 'import * as chunks from "../app/chunk-reload.tsx";\nexport const storage = chunks.marking;', RELOAD],
     ["the clear of the chunk mark of chunk-reload.tsx",'import { chunksLoaded as clear } from "../app/chunk-reload.tsx";\nexport const again = () => { clear(); };', RELOAD],
     ["the failed chunk of chunk-reload.tsx through a namespace", 'import * as chunks from "../app/chunk-reload.tsx";\nexport const again = () => chunks.chunkFailed();', RELOAD],
     ["a <link>", 'export const x = document.createElement("link");', LINK],

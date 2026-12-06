@@ -13,6 +13,7 @@
 //   takes. Only the consent page uses it (apps/web/src/oauth/).
 
 import { OPERATION_MAP, type OperationId } from "@nortfox/client/operation-map";
+import { parseUrl } from "../url.ts";
 
 /** Where the browser goes: the page's own location. A test replaces `to`, so its page stays. */
 export const leaving: { to: (address: string) => void } = {
@@ -56,7 +57,7 @@ const LOOPBACK = new Set(["127.0.0.1", "[::1]", "localhost"]);
 
 /** The address, when the browser may leave for it: https, or http to this machine. Throws on any other. */
 export function leaveAddress(address: string): string {
-  const url = URL.parse(address);
+  const url = parseUrl(address);
   if (url !== null && (url.protocol === "https:" || (url.protocol === "http:" && LOOPBACK.has(url.hostname)))) {
     return address;
   }

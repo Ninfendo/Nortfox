@@ -4,18 +4,23 @@
 // new build no longer has, and gets 404 (D24). Vite tells it with the event
 // vite:preloadError. The page then reloads once, to get the new build, and
 // marks that in sessionStorage with the time, which holds nothing else and
-// no company's data. A second failure shows the server-failed look (D46).
-// A good load of a code-split file clears the mark (plan 2.1): loadChunk,
-// and lazyPage for a page. It clears it only once the page has run a minute
-// (MARK_HOLDS_FOR) since the reload, so the files that a page load loads
-// first clear nothing: when the frame's file loads well and then the page's
-// file fails again, the second failure shows the look, and the page never
-// reloads without end. Nor does a good load in the page load in which a
-// chunk failed clear anything: when only a style sheet fails, Vite still
-// gives the file's script once ChunkGuard has kept the error from throwing,
-// and so does another file that loads well before the reload. The session
-// settles before any such file loads, so it clears nothing. It is the one
-// module that reloads the page (eslint.config.js).
+// no company's data. A second failure within a minute of the reload
+// (MARK_HOLDS_FOR) shows the server-failed look (D46). A mark from longer
+// ago counts for nothing, so at a later upgrade in the same tab a failure
+// reloads once again, though no good load cleared the mark. A good load of
+// a code-split file clears the mark (plan 2.1): loadChunk, and lazyPage for
+// a page. It clears it only once the page has run a minute since the
+// reload, so the files that a page load loads first clear nothing: when the
+// frame's file loads well and then the page's file fails again, the second
+// failure shows the look, and the page never reloads without end. Nor does
+// a good load in the page load in which a chunk failed clear anything: when
+// only a style sheet fails, Vite still gives the file's script once
+// ChunkGuard has kept the error from throwing, and so does another file
+// that loads well before the reload. The session settles before any such
+// file loads, so it clears nothing. Where the browser blocks sessionStorage,
+// the page cannot mark a reload, so a failed chunk shows the look at once,
+// and a good load does nothing. It is the one module that reloads the page
+// (eslint.config.js).
 
 import { lazy, useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { texts } from "../texts.ts";
@@ -25,9 +30,10 @@ import { ServerFailed } from "./failure.tsx";
 export const CHUNK_FLAG = "nortfox:chunk-reload";
 
 /**
- * How long a mark holds after the reload, in milliseconds: a good load
- * clears it only after this time, when the page has loaded the files of its
- * start, the frame and the page among them.
+ * How long a mark holds after the reload, in milliseconds: a failed chunk in
+ * this time shows the look, and a good load clears the mark only after it,
+ * when the page has loaded the files of its start, the frame and the page
+ * among them. A mark from longer ago counts for nothing.
  */
 export const MARK_HOLDS_FOR = 60_000;
 
@@ -47,14 +53,45 @@ export const reloading: { reload: () => void } = {
 export const pageLoad = { failed: false };
 
 /**
- * A chunk failed to load: the page reloads, and marks the time, unless it
- * did so for a failed chunk already. A browser that keeps no mark gets the
- * look at once, so the page never reloads without end.
+ * Where the module keeps the mark: the page's sessionStorage. Where the
+ * browser blocks it, as it may where the site may keep no data, its getter
+ * throws. A test replaces `storage` to stand for that.
  */
-export function chunkFailed(storage: MarkStorage = sessionStorage): "reloaded" | "failed" {
+export const marking: { storage: () => MarkStorage } = {
+  storage: () => sessionStorage,
+};
+
+/** The storage of the mark, or null where the browser blocks it. */
+function sessionMarks(): MarkStorage | null {
+  try {
+    return marking.storage();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether the storage holds a mark that holds: the time of a reload less
+ * than MARK_HOLDS_FOR ago. A mark from longer ago holds not, nor one that
+ * holds no time, nor one with a time after now, which a clock set back
+ * gives. Throws where the storage throws.
+ */
+function markHolds(storage: MarkStorage): boolean {
+  const mark = storage.getItem(CHUNK_FLAG);
+  const age = mark !== null && /^\d+$/u.test(mark) ? Date.now() - Number(mark) : Infinity;
+  return age >= 0 && age < MARK_HOLDS_FOR;
+}
+
+/**
+ * A chunk failed to load: the page reloads, and marks the time, unless a
+ * mark holds (markHolds): then it shows the look. A browser that keeps no
+ * mark, or blocks sessionStorage, gets the look at once, so the page never
+ * reloads without end.
+ */
+export function chunkFailed(storage: MarkStorage | null = sessionMarks()): "reloaded" | "failed" {
   pageLoad.failed = true;
   try {
-    if (storage.getItem(CHUNK_FLAG) !== null) {
+    if (storage === null || markHolds(storage)) {
       return "failed";
     }
     storage.setItem(CHUNK_FLAG, String(Date.now()));
@@ -66,42 +103,43 @@ export function chunkFailed(storage: MarkStorage = sessionStorage): "reloaded" |
 }
 
 /** Clears the mark, so the next failed chunk may reload again. */
-function clearMark(storage: MarkStorage): void {
+function clearMark(storage: MarkStorage | null): void {
   try {
-    storage.removeItem(CHUNK_FLAG);
+    storage?.removeItem(CHUNK_FLAG);
   } catch {
     // A browser that keeps no mark has none to clear.
   }
 }
 
 /**
- * A file loaded well: the next failed chunk may reload again, once the page
- * has run MARK_HOLDS_FOR since the reload, and unless a chunk failed in this
- * page load. A mark that holds no time, or a time after now, which a clock
- * set back gives, is cleared.
+ * A file loaded well: the mark is cleared once it holds no more
+ * (markHolds), when the page has run MARK_HOLDS_FOR since the reload, and
+ * unless a chunk failed in this page load. Such a mark counts for nothing
+ * already, so sessionStorage keeps none for long. Where the browser blocks
+ * sessionStorage, there is no mark, and it does nothing.
  */
-export function chunksLoaded(storage: MarkStorage = sessionStorage): void {
+export function chunksLoaded(storage: MarkStorage | null = sessionMarks()): void {
   if (pageLoad.failed) {
     return;
   }
-  let age = Infinity;
+  let holds = false;
   try {
-    age = Date.now() - Number(storage.getItem(CHUNK_FLAG));
+    holds = storage !== null && markHolds(storage);
   } catch {
     // A browser that keeps no mark has none to clear.
   }
-  if (!(age >= 0 && age < MARK_HOLDS_FOR)) {
+  if (!holds) {
     clearMark(storage);
   }
 }
 
 /**
- * A code-split file, loaded: a good load clears the mark, so a later
- * failure may reload again (chunksLoaded). When the file fails, Vite tells
- * the page with vite:preloadError, which ChunkGuard hears and keeps from
- * throwing, and the import gives nothing, or the file's script when only a
- * style sheet failed. The page then reloads, or shows the server-failed
- * look, and what waits for the file waits on.
+ * A code-split file, loaded: a good load clears a mark that holds no more
+ * (chunksLoaded). When the file fails, Vite tells the page with
+ * vite:preloadError, which ChunkGuard hears and keeps from throwing, and the
+ * import gives nothing, or the file's script when only a style sheet
+ * failed. The page then reloads, or shows the server-failed look, and what
+ * waits for the file waits on.
  */
 export async function loadChunk<T>(load: () => Promise<T>): Promise<T> {
   const loaded: T | undefined = await load();
@@ -140,7 +178,7 @@ export function ChunkGuard({ children }: { readonly children: ReactNode }) {
       <ServerFailed
         text={texts.t("app.page-failed")}
         onRetry={() => {
-          clearMark(sessionStorage);
+          clearMark(sessionMarks());
           reloading.reload();
         }}
       />

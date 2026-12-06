@@ -3,10 +3,13 @@
 // The one module that sends the browser away (plan 2.12): to an operation of
 // the server that answers 303, such as an OIDC sign-in's start, with its path
 // from the client's operation map, or back to an MCP client at its own
-// address, which must be https or http to this machine. The page never
-// navigates in the test: `leaving.to` is replaced.
+// address, which must be https or http to this machine, in a browser with
+// URL.parse and in one with none, which the build's target takes too
+// (test/older-browser.ts). The page never navigates in the test:
+// `leaving.to` is replaced.
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { lacking } from "../../test/older-browser.ts";
 import { goToServer, leaveAddress, leaveFor, leaving, serverAddress } from "./navigate.ts";
 
 afterEach(() => {
@@ -43,7 +46,12 @@ describe("serverAddress and goToServer", () => {
   });
 });
 
-describe("leaveAddress and leaveFor", () => {
+describe.each([
+  { browser: "a browser with URL.parse", setUp: () => undefined },
+  { browser: "a browser with no URL.parse, as Chrome and Firefox before 126 and Safari before 18", setUp: () => lacking(URL, "parse") },
+])("leaveAddress and leaveFor in $browser", ({ setUp }) => {
+  beforeEach(setUp);
+
   it("refuse every address that is not https, or http to this machine (2c's rule for a client's redirect)", () => {
     const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
     for (const address of [
@@ -60,7 +68,7 @@ describe("leaveAddress and leaveFor", () => {
       expect(() => leaveAddress(address), address).toThrow("The browser leaves only for an https address, or for http to this machine.");
       expect(() => {
         leaveFor(address);
-      }, address).toThrow();
+      }, address).toThrow("The browser leaves only for an https address, or for http to this machine.");
     }
     expect(to).not.toHaveBeenCalled();
   });

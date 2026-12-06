@@ -5,20 +5,23 @@
 // (eslint.config.js). React Router pushes any path of the site, a path of
 // the server too, and a reload, a form with no action or a link would then
 // send the browser there. So each way here takes only a path of the app, as
-// the browser's own URL parser reads it, and throws on any other: a path of
-// the server, also through a dot segment, an encoded dot, a backslash or a
-// tab, another site's address, a relative path, and a value that is not a
-// string, such as navigate(0)'s number, which reloads. React Router changes
-// a path before the browser reads it: it collapses two slashes or
-// backslashes, and resolves only a written dot segment, so its written ..
-// takes away an encoded dot, or a segment with a backslash or a tab, which
-// the URL parser has read as a dot or two segments. So a path here is also
-// in its plain form, which React Router hands to the browser as it is. A
-// link's to is a path of the app as it stands, in that form too, or what
-// appPath gives. No error names the path, which may hold a token.
+// the browser's own URL parser reads it (parseUrl, which every browser of the
+// build's target has), and throws on any other: a path of the server, also
+// through a dot segment, an encoded dot, a backslash or a tab, another
+// site's address, a relative path, and a value that is not a string, such
+// as navigate(0)'s number, which reloads. React Router changes a path
+// before the browser reads it: it collapses two slashes or backslashes, and
+// resolves only a written dot segment, so its written .. takes away an
+// encoded dot, or a segment with a backslash or a tab, which the URL parser
+// has read as a dot or two segments. So a path here is also in its plain
+// form, which React Router hands to the browser as it is, and the parser
+// must still read it as a path of this site. A link's to is a path of the
+// app as it stands, in that form too, or what appPath gives. No error names
+// the path, which may hold a token.
 
 import { useCallback } from "react";
 import { Navigate, useNavigate } from "react-router";
+import { parseUrl } from "../url.ts";
 
 /** A path of the server, as Caddy passes it on (deploy/caddy/Caddyfile). scripts/guards/eslint-rules.test.ts holds it to the deploy guard's SERVER_PATHS. */
 export const SERVER_PATH = /^\/(v1|mcp|openapi\.json|\.well-known|3)(\/|$)/u;
@@ -42,7 +45,7 @@ function isPlain(path: string): boolean {
  */
 export function appPath(path: string): string {
   const given: unknown = path;
-  const url = typeof given === "string" && isPlain(given) ? URL.parse(given, location.origin) : null;
+  const url = typeof given === "string" && isPlain(given) ? parseUrl(given, location.origin) : null;
   if (url?.origin !== location.origin || SERVER_PATH.test(url.pathname)) {
     throw new Error("The app moves only to a path of its own.");
   }
