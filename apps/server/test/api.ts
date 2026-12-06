@@ -255,9 +255,9 @@ export function testHandlers(controls: BookingControls = bookingControls(), vers
   return [...serverHandlers(version), testBookVoucherHandler(controls), testListAccountsHandler];
 }
 
-/** The services of a handler that a test calls directly: the passwords at the tests' small cost, the test install key, no mail, no BankID provider, no OIDC provider, the test's public origin, and shadcn's theme values. */
+/** The services of a handler that a test calls directly: the passwords at the tests' small cost, the test install key, no mail, no BankID provider, no OIDC provider, no brand logo, the test's public origin, and shadcn's theme values. */
 export function testServices(): Services {
-  return { passwords: testPasswords(), installKey: TEST_INSTALL_KEY, mail: undefined, bankId: undefined, oidc: new OidcProviders([]), publicOrigin: TEST_PUBLIC_ORIGIN, appearance: SHADCN_THEMES };
+  return { passwords: testPasswords(), installKey: TEST_INSTALL_KEY, mail: undefined, bankId: undefined, oidc: new OidcProviders([]), brandLogos: [], publicOrigin: TEST_PUBLIC_ORIGIN, appearance: SHADCN_THEMES };
 }
 
 /** The clock of the runner in a test that calls it directly. */

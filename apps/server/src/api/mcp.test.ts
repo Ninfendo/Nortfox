@@ -2387,8 +2387,15 @@ const APPEARANCE_TOOLS = [
             additionalProperties: false,
           },
         },
+        logos: {
+          type: "array",
+          description:
+            "The brands whose logo file the install serves at /brand-logos/<brand>.svg, each checked by the server at start, in the order bankid, google, microsoft, apple. " +
+            "The login page shows a brand's logo only when its brand is here; without it the brand's button is NortFox's own, with the brand's title.",
+          items: { type: "string", enum: ["bankid", "google", "microsoft", "apple"] },
+        },
       },
-      required: ["bankId", "oidcProviders"],
+      required: ["bankId", "oidcProviders", "logos"],
       additionalProperties: false,
     },
     annotations: { readOnlyHint: true },

@@ -85,7 +85,7 @@ const SCHEMAS: Readonly<Record<string, readonly string[]>> = {
   AppearanceValues: ["style", "base", "accent", "chart", "mode", "radius", "menu", "menuAccent", "body", "heading", "density", "rowTint", "numberFormat"],
   MyAppearance: ["source", "values"],
   AppearanceCatalogue: ["style", "base", "accent", "chart", "mode", "radius", "menu", "menuAccent", "body", "heading", "density", "rowTint", "numberFormat", "locks"],
-  LoginMethods: ["bankId", "oidcProviders"],
+  LoginMethods: ["bankId", "oidcProviders", "logos"],
   // Slice 2e, part 3: the clients of the compatible API.
   Client: ["clientId", "name", "redirectUri", "scopes", "pkceRequired", "serviceAccountsAllowed", "createdAt"],
   NewClient: ["clientId", "name", "redirectUri", "scopes", "pkceRequired", "serviceAccountsAllowed", "createdAt", "clientSecret"],
@@ -373,7 +373,7 @@ const TERMS: readonly (readonly [string, readonly string[]])[] = [
   ],
   ["Utseende, Mitt utseende / appearance", ["MyAppearance", "MyAppearance.source", "MyAppearance.values", "AppearanceValues", "AppearanceCatalogue", "AppearanceCatalogue.locks"]],
   ["Talformat / number format", ["AppearanceValues.numberFormat"]],
-  ["(no screen word) / sign-in methods", ["LoginMethods", "LoginMethods.bankId", "LoginMethods.oidcProviders"]],
+  ["(no screen word) / sign-in methods", ["LoginMethods", "LoginMethods.bankId", "LoginMethods.oidcProviders", "LoginMethods.logos"]],
   [
     "(no screen word) / consent",
     [

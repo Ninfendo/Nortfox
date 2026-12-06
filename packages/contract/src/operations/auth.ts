@@ -363,6 +363,16 @@ export const OIDC_LOGIN_REFUSALS = ["oidc-not-configured", "sign-in-failed", "oi
 
 export type OidcLoginRefusal = (typeof OIDC_LOGIN_REFUSALS)[number];
 
+/**
+ * The brands whose logo file an install may add, in the order the login
+ * page shows their buttons (plan D51, logo policy A). The repository holds
+ * no brand's logo: the install adds each file that its brand lets it use,
+ * and serves it at /brand-logos/<brand>.svg.
+ */
+export const BRAND_LOGOS = ["bankid", "google", "microsoft", "apple"] as const;
+
+export type BrandLogo = (typeof BRAND_LOGOS)[number];
+
 export const LoginMethods = z
   .strictObject({
     bankId: z.boolean().meta({ description: "Whether the install has a BankID provider, so the login page offers BankID." }),
@@ -377,6 +387,11 @@ export const LoginMethods = z
         }),
       )
       .meta({ description: "The install's OIDC providers, in the order of its providers file." }),
+    logos: z.array(z.enum(BRAND_LOGOS)).meta({
+      description:
+        "The brands whose logo file the install serves at /brand-logos/<brand>.svg, each checked by the server at start, in the order bankid, google, microsoft, apple. " +
+        "The login page shows a brand's logo only when its brand is here; without it the brand's button is NortFox's own, with the brand's title.",
+    }),
   })
   .meta({ id: "LoginMethods", description: "The sign-in methods the install has beside the password, which every install has." });
 
@@ -391,7 +406,7 @@ export const getLoginMethods = defineOperation({
   summary: "List the sign-in methods",
   description:
     "Gives the sign-in methods the install has beside the password, which every install has: whether it has a BankID provider, and each OIDC provider of its providers file, in the file's order, " +
-    "with its id, its name and its kind. It gives nothing secret: no issuer, client id, client secret, key or tenant. Anyone may call it, also before sign-in.",
+    "with its id, its name and its kind; and the brands whose logo file the install serves. It gives nothing secret: no issuer, client id, client secret, key or tenant. Anyone may call it, also before sign-in.",
   output: LoginMethods,
   permission: "public",
   tool: "Gives the sign-in methods the install offers beside the password: whether it has BankID, and its OIDC providers, each with its id, name and kind.",

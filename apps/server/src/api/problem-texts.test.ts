@@ -84,6 +84,24 @@ describe("the texts of a refused OIDC sign-in", () => {
       }
     }
   });
+
+  // The address carries the code alone, so the page cannot know which provider refused (issue #132).
+  it("name no brand and no provider, in either language", () => {
+    for (const catalogue of Object.values(CATALOGUES)) {
+      for (const code of OIDC_LOGIN_REFUSALS) {
+        const text = catalogue[`oidc-login-refusal.${code}`];
+        expect(text, code).not.toMatch(/google|microsoft|apple|bankid|leverantör|provider|oidc/iu);
+      }
+    }
+  });
+
+  it("are the texts that docs/design/screens/login.md gives in Swedish (issue #132)", () => {
+    expect(OIDC_LOGIN_REFUSALS.map((code) => sv[`oidc-login-refusal.${code}`])).toEqual([
+      "Den här inloggningen finns inte på den här installationen. Logga in på annat sätt.",
+      "Inloggningen misslyckades. Försök igen eller logga in på annat sätt.",
+      "Kontot är inte kopplat till något NortFox ID. Logga in på annat sätt och koppla kontot under Hantera NortFox ID.",
+    ]);
+  });
 });
 
 /** A made-up value for each fact that a field text may use. */

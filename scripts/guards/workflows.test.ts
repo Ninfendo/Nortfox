@@ -523,7 +523,17 @@ describe("the CI workflow", () => {
     ]);
   });
 
-  it("runs the compose test in a job of its own, with Node and the install alone and no more permissions", () => {
+  it("checks the web app's build after the build, and that the client's generated files are up to date (plan 2.14, D27)", () => {
+    expect(step(ci, "The web app's build").map((line) => line.trim())).toEqual(["- name: The web app's build", "run: node scripts/guards/web-dist-cli.ts"]);
+    const lines = ci.split(/\r?\n/);
+    const build = linesUnder(lines, lines.indexOf("  build:"))
+      .map((line) => line.trim())
+      .filter((line) => !line.startsWith("#"));
+    expect(build.indexOf("- name: The web app's build")).toBe(build.indexOf("run: pnpm build") + 1);
+    expect(build).toContain("git diff --exit-code -- packages/client/openapi.json packages/client/src/generated.ts packages/client/src/operation-map.ts");
+  });
+
+  it("runs the compose test in a job of its own, with Node, the install and Chromium's headless shell alone and no more permissions", () => {
     const lines = ci.split(/\r?\n/);
     const compose = linesUnder(lines, lines.indexOf("  compose:"))
       .map((line) => line.trim())
@@ -532,7 +542,7 @@ describe("the CI workflow", () => {
       "compose:",
       "name: compose",
       "runs-on: ubuntu-24.04",
-      "timeout-minutes: 25",
+      "timeout-minutes: 35",
       "permissions:",
       "contents: read # check out the code",
       "steps:",
@@ -546,7 +556,9 @@ describe("the CI workflow", () => {
       "cache: pnpm",
       "- name: Install",
       "run: pnpm install --frozen-lockfile",
-      "- name: MCP discovery, login and a tool call through Caddy",
+      "- name: Chromium's headless shell",
+      "run: pnpm exec playwright install --with-deps --only-shell chromium",
+      "- name: The stack through Caddy, and the browser suite against it",
       "run: bash deploy/compose-test/run.sh",
     ]);
   });

@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Every call of the web app goes through call() (plan 2.1, D18): a signal
+// that gives up after 30 seconds, a 401 that signs the page out, and a
+// failure of one of the kinds that rules.md section 5 tells apart. A write
+// that takes a key keeps it, so "Försök igen" sends the same key.
+
+import { ApiError, type Problem } from "@nortfox/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { CALL_TIMEOUT_MS, CallFailed, call, errorIdOf, failureOf, keyedWrite, onSignedOut, type Failure } from "./call.ts";
+
+/** A problem of the server's answer, made up. */
+function problem(status: number, code: string, extra: Partial<Problem> = {}): Problem {
+  return { type: "about:blank", title: "Made up", status, detail: `The made-up ${code}.`, code, ...extra };
+}
+
+/** What `run` failed with, as call() gives it. */
+async function failedWith(run: () => Promise<unknown>): Promise<Failure> {
+  try {
+    await run();
+  } catch (error) {
+    if (error instanceof CallFailed) {
+      return error.failure;
+    }
+    throw error;
+  }
+  throw new Error("expected the call to fail");
+}
+
+/** A send that answers only when its signal aborts, with the signal's reason. */
+function hanging(seen: AbortSignal[] = []) {
+  return ({ signal }: { readonly signal: AbortSignal }) => {
+    seen.push(signal);
+    return new Promise<never>((_resolve, reject) => {
+      signal.addEventListener("abort", () => {
+        reject(signal.reason as Error);
+      });
+    });
+  };
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe("call", () => {
+  it("gives the answer, and passes the send a signal", async () => {
+    const seen: AbortSignal[] = [];
+    const send = ({ signal }: { readonly signal: AbortSignal }) => {
+      seen.push(signal);
+      return Promise.resolve(42);
+    };
+    await expect(call(send)).resolves.toBe(42);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.aborted).toBe(false);
+  });
+
+  it("gives up after 30 seconds, and not before, as the timeout kind (D18)", async () => {
+    vi.useFakeTimers();
+    const seen: AbortSignal[] = [];
+    const failed = failedWith(() => call(hanging(seen)));
+    vi.advanceTimersByTime(CALL_TIMEOUT_MS - 1);
+    expect(seen[0]?.aborted).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(CALL_TIMEOUT_MS).toBe(30_000);
+    await expect(failed).resolves.toEqual({ kind: "timeout" });
+  });
+
+  it("lets the caller give up, which is no failure", async () => {
+    const caller = new AbortController();
+    const given = call(hanging(), { signal: caller.signal });
+    caller.abort();
+    await expect(given).rejects.toMatchObject({ name: "AbortError" });
+    await expect(given).rejects.not.toBeInstanceOf(CallFailed);
+  });
+
+  it("signs the page out on a 401, and tells each listener until it stops listening (D32)", async () => {
+    const heard = vi.fn();
+    const stop = onSignedOut(heard);
+    const answer = () => Promise.reject(new ApiError(401, "GET /v1/me answered 401 authentication-required.", problem(401, "authentication-required")));
+    await expect(failedWith(() => call(answer))).resolves.toEqual({ kind: "signed-out" });
+    expect(heard).toHaveBeenCalledTimes(1);
+    stop();
+    await failedWith(() => call(answer));
+    expect(heard).toHaveBeenCalledTimes(1);
+  });
+
+  it("tells a 403 as the you-may-not kind, with its problem", async () => {
+    const refused = problem(403, "permission-missing");
+    await expect(failedWith(() => call(() => Promise.reject(new ApiError(403, "answered 403.", refused))))).resolves.toEqual({ kind: "not-allowed", problem: refused });
+  });
+
+  it("tells a refusal with problem details by its status and problem, 429 and 503 among them", async () => {
+    for (const [status, code] of [
+      [400, "invalid-request"],
+      [422, "sign-in-failed"],
+      [429, "too-many-attempts"],
+      [503, "server-busy"],
+    ] as const) {
+      const refused = problem(status, code);
+      await expect(failedWith(() => call(() => Promise.reject(new ApiError(status, "answered.", refused))))).resolves.toEqual({ kind: "refused", status, problem: refused });
+    }
+  });
+
+  it("tells a 500 as the server-failed kind, with its error id when the answer gave one (S2)", async () => {
+    const errorId = "0b6f3c2e-4d1a-4f8e-9c3b-2a1d0e9f8c7b";
+    await expect(failedWith(() => call(() => Promise.reject(new ApiError(500, "answered 500.", problem(500, "internal-error", { errorId })))))).resolves.toEqual({
+      kind: "server-failed",
+      errorId,
+    });
+    await expect(failedWith(() => call(() => Promise.reject(new ApiError(500, "answered 500.", problem(500, "internal-error")))))).resolves.toEqual({ kind: "server-failed" });
+  });
+
+  it("tells an answer without problem details, such as a proxy's 502, as the server-failed kind", async () => {
+    await expect(failedWith(() => call(() => Promise.reject(new ApiError(502, "answered 502."))))).resolves.toEqual({ kind: "server-failed" });
+  });
+
+  it("tells a network failure as the offline kind while the browser is offline, and as the server-failed kind while it is online", async () => {
+    const lost = () => Promise.reject(new TypeError("Failed to fetch"));
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    await expect(failedWith(() => call(lost))).resolves.toEqual({ kind: "offline" });
+    online.mockReturnValue(true);
+    await expect(failedWith(() => call(lost))).resolves.toEqual({ kind: "server-failed" });
+  });
+
+  it("lets any other error through", async () => {
+    const odd = new RangeError("a bug");
+    await expect(call(() => Promise.reject(odd))).rejects.toBe(odd);
+  });
+});
+
+describe("failureOf", () => {
+  it("gives a failed call's failure, and the server-failed kind for anything else", () => {
+    expect(failureOf(new CallFailed({ kind: "timeout" }))).toEqual({ kind: "timeout" });
+    expect(failureOf(new RangeError("a bug"))).toEqual({ kind: "server-failed" });
+  });
+});
+
+describe("errorIdOf", () => {
+  it("gives a server failure's error id, and nothing for any other failure", () => {
+    expect(errorIdOf({ kind: "server-failed", errorId: "0b6f3c2e-4d1a-4f8e-9c3b-2a1d0e9f8c7b" })).toBe("0b6f3c2e-4d1a-4f8e-9c3b-2a1d0e9f8c7b");
+    expect(errorIdOf({ kind: "server-failed" })).toBeUndefined();
+    expect(errorIdOf({ kind: "timeout" })).toBeUndefined();
+  });
+});
+
+describe("keyedWrite", () => {
+  it("sends one key, a uuid, with every try, so a retry keeps its key", async () => {
+    const keys: string[] = [];
+    const send = vi.fn(({ idempotencyKey }: { readonly idempotencyKey: string }) => {
+      keys.push(idempotencyKey);
+      return keys.length === 1 ? Promise.reject(new ApiError(500, "answered 500.", problem(500, "internal-error"))) : Promise.resolve("done");
+    });
+    const write = keyedWrite(send);
+    await expect(failedWith(() => write.run())).resolves.toEqual({ kind: "server-failed" });
+    await expect(write.run()).resolves.toBe("done");
+    expect(keys).toEqual([write.key, write.key]);
+    expect(write.key).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(keyedWrite(send).key).not.toBe(write.key);
+  });
+
+  it("passes a signal that gives up after 30 seconds", async () => {
+    const seen: AbortSignal[] = [];
+    vi.useFakeTimers();
+    const failed = failedWith(() => keyedWrite(hanging(seen)).run());
+    vi.advanceTimersByTime(CALL_TIMEOUT_MS);
+    await expect(failed).resolves.toEqual({ kind: "timeout" });
+    expect(seen[0]?.aborted).toBe(true);
+  });
+});

@@ -8,5 +8,11 @@ coverage/
 !.env.example
 .DS_Store
 
-# The secrets of an install (deploy/README.md).
+# What a run of the browser suite writes (apps/web/e2e).
+test-results/
+playwright-report/
+
+# The secrets of an install, and its brand logo files, which never enter the
+# repository (deploy/README.md: The secrets, and Brand logos).
 deploy/secrets/
+deploy/brand-logos/

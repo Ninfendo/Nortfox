@@ -47,5 +47,6 @@ export function serverAppOptions(config: ServerConfig, database: Database): AppO
     ...(config.smtp === undefined ? {} : { mail: { mailer: smtpMailer(config.smtp), publicOrigin: config.publicOrigin } }),
     ...(config.bankId === undefined ? {} : { bankId: config.bankId }),
     oidc: new OidcProviders(config.oidc),
+    brandLogos: config.brandLogos,
   };
 }

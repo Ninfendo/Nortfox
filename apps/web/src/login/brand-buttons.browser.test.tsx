@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The brand buttons on the login page (issue #13, L2's screen half; plan
+// 2.4, D51, logo policy A). A provider whose kind is google, microsoft or
+// apple gets its brand's button when getLoginMethods says that the install
+// serves the brand's logo file, and NortFox's own button with the brand's
+// title when it does not; a provider of the install's own gets NortFox's own
+// button with its name; BankID shows only with a provider, by the same rule.
+// The buttons come in the order BankID, Google, Microsoft, Apple, then the
+// others, all of one size. On the login page they come before the password
+// form, each in view without scrolling at 1280 by 800 and at 360 by 640, as
+// Apple asks (login.md). Each goes to its start
+// through goToServer. No image's address holds an id or a name from the
+// answer. The repository holds no logo: no image is loaded as a brand's.
+
+import type { LoginMethods } from "@nortfox/client";
+import { sv, translator } from "@nortfox/i18n";
+import { en } from "@nortfox/i18n/en";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { page } from "vitest/browser";
+import { render } from "vitest-browser-react";
+import { SIGNED_OUT, fakeClient } from "../../test/fake-client.ts";
+import { lacking } from "../../test/older-browser.ts";
+import { renderApp } from "../../test/render-app.tsx";
+import { leaving } from "../api/navigate.ts";
+import { SignInButtons } from "./sign-in-buttons.tsx";
+
+const swedish = translator("sv", sv);
+const english = translator("en", en);
+const { t } = swedish;
+
+/** A provider of the install's own whose id and name an answer gives; neither may reach an address. */
+const OWN = { id: "made-up-id", name: "Made Up Name", kind: "oidc" } as const;
+
+const METHODS: LoginMethods = {
+  bankId: false,
+  oidcProviders: [OWN, { id: "apple", name: "Apple", kind: "apple" }, { id: "microsoft", name: "Microsoft", kind: "microsoft" }, { id: "google", name: "Google", kind: "google" }],
+  logos: ["google", "apple"],
+};
+
+const buttons = () => [...document.querySelectorAll<HTMLElement>("[data-sign-in]")];
+
+beforeEach(async () => {
+  await page.viewport(1280, 800);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("the sign-in buttons", () => {
+  it("come in the order Google, Microsoft, Apple, then the install's own, whatever the providers file's order", async () => {
+    await render(<SignInButtons methods={METHODS} online />);
+    expect(buttons().map((button) => button.textContent)).toEqual([
+      t("login.with-google"),
+      t("login.with-microsoft"),
+      t("login.with-apple"),
+      t("login.with-provider", { name: OWN.name }),
+    ]);
+  });
+
+  it("come in that order in a browser with no Array.prototype.toSorted too, as Firefox 114, which the build's target takes", async () => {
+    onTestFinished(lacking(Array.prototype, "toSorted"));
+    await render(<SignInButtons methods={{ ...METHODS, bankId: true }} online />);
+    expect(buttons().map((button) => button.textContent)).toEqual([
+      t("login.with-bankid"),
+      t("login.with-google"),
+      t("login.with-microsoft"),
+      t("login.with-apple"),
+      t("login.with-provider", { name: OWN.name }),
+    ]);
+  });
+
+  it("show Google's and Apple's logos from their fixed addresses, and give Microsoft, whose file the install lacks, NortFox's own button", async () => {
+    await render(<SignInButtons methods={METHODS} online />);
+    const images = (name: string) => [...page.getByRole("button", { name }).element().querySelectorAll("img")].map((image) => image.getAttribute("src"));
+    expect(images(t("login.with-google"))).toEqual(["/brand-logos/google.svg"]);
+    expect(images(t("login.with-apple"))).toEqual(["/brand-logos/apple.svg"]);
+    expect(images(t("login.with-microsoft"))).toEqual([]);
+    expect(images(t("login.with-provider", { name: OWN.name }))).toEqual([]);
+    const branded = (name: string) => page.getByRole("button", { name }).element().getAttribute("data-sign-in");
+    expect(branded(t("login.with-microsoft"))).toBe("microsoft");
+  });
+
+  it("give no image an address with an id or a name from the answer", async () => {
+    const hostile: LoginMethods = { bankId: true, oidcProviders: [{ id: "x", name: "../../v1/me", kind: "oidc" }, ...METHODS.oidcProviders], logos: ["bankid", "google", "microsoft", "apple"] };
+    await render(<SignInButtons methods={hostile} online />);
+    const sources = [...document.querySelectorAll("img")].map((image) => image.getAttribute("src"));
+    expect(sources).toEqual(["/brand-logos/bankid.svg", "/brand-logos/google.svg", "/brand-logos/microsoft.svg", "/brand-logos/apple.svg"]);
+    for (const source of sources) {
+      expect(source).not.toContain(OWN.id);
+      expect(source).not.toContain("v1");
+    }
+  });
+
+  it("give the brands' colours in light and dark mode, as login.md gives them", async () => {
+    await render(<SignInButtons methods={METHODS} online />);
+    const google = page.getByRole("button", { name: t("login.with-google") }).element();
+    const apple = page.getByRole("button", { name: t("login.with-apple") }).element();
+    expect(getComputedStyle(google).backgroundColor).toBe("rgb(255, 255, 255)");
+    expect(getComputedStyle(google).color).toBe("rgb(31, 31, 31)");
+    expect(getComputedStyle(apple).borderTopColor).toBe("rgb(0, 0, 0)");
+    document.documentElement.classList.add("dark");
+    try {
+      // The buttons' transition takes a moment to reach the dark mode's colours.
+      await expect.poll(() => getComputedStyle(apple).borderTopColor).toBe("rgba(0, 0, 0, 0)");
+      expect(getComputedStyle(google).backgroundColor).toBe("rgb(255, 255, 255)");
+      expect(getComputedStyle(apple).backgroundColor).toBe("rgb(255, 255, 255)");
+    } finally {
+      document.documentElement.classList.remove("dark");
+    }
+  });
+
+  it("give each title in Swedish and in English", async () => {
+    const shown = await render(<SignInButtons methods={{ ...METHODS, bankId: true }} online />);
+    const titles = () => buttons().map((button) => button.textContent);
+    expect(titles()).toEqual([t("login.with-bankid"), t("login.with-google"), t("login.with-microsoft"), t("login.with-apple"), t("login.with-provider", { name: OWN.name })]);
+    await shown.unmount();
+    await render(<SignInButtons methods={{ ...METHODS, bankId: true }} online texts={english} />);
+    expect(titles()).toEqual([
+      english.t("login.with-bankid"),
+      english.t("login.with-google"),
+      english.t("login.with-microsoft"),
+      english.t("login.with-apple"),
+      english.t("login.with-provider", { name: OWN.name }),
+    ]);
+    expect(english.t("login.with-google")).not.toBe(t("login.with-google"));
+  });
+
+  it("are all of one size", async () => {
+    await render(<SignInButtons methods={{ ...METHODS, bankId: true }} online />);
+    const boxes = buttons().map((button) => button.getBoundingClientRect());
+    expect(boxes).toHaveLength(5);
+    for (const box of boxes) {
+      expect(box.height).toBe(40);
+      expect(box.width).toBe(boxes[0]?.width);
+    }
+  });
+
+  it.each([
+    [1280, 800],
+    [360, 640],
+  ])("come before the password form on the login page, each in view without scrolling at %i by %i", async (width, height) => {
+    await page.viewport(width, height);
+    const client = fakeClient({ getSession: () => Promise.reject(SIGNED_OUT()), getLoginMethods: () => Promise.resolve({ ...METHODS, bankId: true }) });
+    await renderApp(client, "/login");
+    await expect.element(page.getByRole("button", { name: t("login.with-bankid") })).toBeVisible();
+    const form = page.getByRole("button", { name: t("login.submit") }).element().closest("form");
+    expect(form).not.toBeNull();
+    expect(buttons()).toHaveLength(5);
+    for (const button of buttons()) {
+      expect(button.compareDocumentPosition(form as Node) & Node.DOCUMENT_POSITION_FOLLOWING, button.textContent).toBeTruthy();
+      expect(button.getBoundingClientRect().bottom, button.textContent).toBeLessThanOrEqual(window.innerHeight);
+    }
+    expect(document.scrollingElement?.scrollTop).toBe(0);
+  });
+
+  it("go to each provider's start through goToServer, with its id", async () => {
+    const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
+    await render(<SignInButtons methods={METHODS} online />);
+    for (const [name, id] of [
+      [t("login.with-google"), "google"],
+      [t("login.with-microsoft"), "microsoft"],
+      [t("login.with-apple"), "apple"],
+      [t("login.with-provider", { name: OWN.name }), OWN.id],
+    ] as const) {
+      await page.getByRole("button", { name }).click();
+      expect(to).toHaveBeenLastCalledWith(`/v1/auth/oidc/${id}/start`);
+    }
+    expect(to).toHaveBeenCalledTimes(4);
+  });
+
+  it("show no button for a kind that the answer does not give", async () => {
+    await render(<SignInButtons methods={{ bankId: false, oidcProviders: [{ id: "google", name: "Google", kind: "google" }], logos: ["google", "apple"] }} online />);
+    expect(buttons().map((button) => button.textContent)).toEqual([t("login.with-google")]);
+  });
+
+  it("show BankID's logo when the install serves its file, and NortFox's own BankID button when it does not; BankID starts nothing until slice 2f", async () => {
+    const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
+    const shown = await render(<SignInButtons methods={{ bankId: true, oidcProviders: [], logos: ["bankid"] }} online />);
+    const bankId = () => page.getByRole("button", { name: t("login.with-bankid") });
+    expect([...bankId().element().querySelectorAll("img")].map((image) => image.getAttribute("src"))).toEqual(["/brand-logos/bankid.svg"]);
+    await bankId().click();
+    expect(to).not.toHaveBeenCalled();
+    await shown.unmount();
+    await render(<SignInButtons methods={{ bankId: true, oidcProviders: [], logos: [] }} online />);
+    expect(bankId().element().querySelectorAll("img")).toHaveLength(0);
+  });
+
+  it("need a connection while the browser is offline", async () => {
+    await render(<SignInButtons methods={METHODS} online={false} />);
+    for (const button of buttons()) {
+      expect(button.getAttribute("aria-disabled")).toBe("true");
+    }
+    await expect.element(page.getByRole("button", { name: t("login.with-google") })).toHaveAccessibleDescription(t("outside.needs-connection"));
+  });
+
+  it("show nothing for an install with no provider", async () => {
+    await render(<SignInButtons methods={{ bankId: false, oidcProviders: [], logos: ["google"] }} online />);
+    expect(buttons()).toEqual([]);
+  });
+});

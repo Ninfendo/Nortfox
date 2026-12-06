@@ -101,13 +101,15 @@ describe("only the client calls the server, in every part of the repository", ()
   });
 
   it.each([
-    "export const x = window.location.href;",
+    "export const x = window.document.title;",
     "const o = { window: 1, self: 2, global: 3 };\nexport const x = o.self + o.global;",
     "export class Probe {\n  window = 1;\n  self(): number {\n    return this.window;\n  }\n}",
     "export interface Probe {\n  globalThis: number;\n  window(): void;\n}",
     "declare global {\n  interface Window {\n    probe: number;\n  }\n}\nexport {};",
   ])("lets the global object before a dot, and the same word as a key, through: %j", async (code) => {
-    expect(await hits("apps/web/src/probe.ts", code)).toEqual([]);
+    // The web app's support, which the four rules hold: its source also
+    // refuses a member named window or self (no-way-to-server, plan 2.12).
+    expect(await hits("apps/web/test/probe.ts", code)).toEqual([]);
   });
 });
 
@@ -233,7 +235,8 @@ describe("who may import whom, also by a path inside a package, import() or requ
   });
 
   it.each([
-    ["apps/web/src/probe.ts", 'export const x = import("@nortfox/client");'],
+    // Only client.ts may load the client's namespace by import(), since it holds createClient (eslint-rules.test.ts).
+    ["apps/web/src/api/client.ts", 'export const x = import("@nortfox/client");'],
     ["apps/web/src/probe.ts", 'import { x } from "@nortfox/engine/sub";\nexport const y = x;'],
     ["apps/web/src/probe.ts", 'export const x = import("./page.tsx");'],
     ["apps/server/src/probe.ts", 'export const x = await import("@nortfox/engine");'],

@@ -150,6 +150,7 @@ import {
   querySchema,
   successStatus,
   takesIdempotencyKey,
+  type BrandLogo,
   type FieldIssue,
   type JsonValue,
   type Operation,
@@ -324,6 +325,8 @@ export interface Services {
    * refuses with oidc-not-configured.
    */
   readonly oidc: OidcProviders;
+  /** The brands whose logo file the install serves, checked at start (modules/auth/brand-logos.ts). */
+  readonly brandLogos: readonly BrandLogo[];
   /** The origin people open NortFox at: the issuer of the MCP login, which each redirect back to an MCP client names. */
   readonly publicOrigin: string;
   /**

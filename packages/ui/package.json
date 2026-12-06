@@ -12,6 +12,7 @@
     ".": {
       "@nortfox/source": "./src/index.ts"
     },
+    "./theme.css": "./src/theme/theme.css",
     "./vite": {
       "@nortfox/source": "./scripts/font-licences.ts",
       "default": "./scripts/font-licences.ts"

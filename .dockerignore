@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # What the image builds leave out of their context, the repository root
-# (deploy/server/Dockerfile and deploy/postgres/Dockerfile). Each build
+# (deploy/server/Dockerfile, deploy/postgres/Dockerfile and
+# deploy/caddy/Dockerfile). Each build
 # installs its own dependencies, so no node_modules, build output, secret or
 # env file goes in. Docker matches each line from the root of the context,
 # not in every folder as git does, so a line for a file in any folder starts

@@ -323,6 +323,8 @@ interface Operation {
   /** Whether a call needs an idempotency key. */
   readonly key: boolean;
   readonly answer: AnswerKind;
+  /** The status of a success. */
+  readonly status: number;
   readonly result: string;
   /** The credentials it takes, each as its doc comment names it; none for an operation that needs no actor. */
   readonly credentials: readonly string[];
@@ -540,7 +542,7 @@ function field(value: unknown, key: string): unknown {
 }
 
 /** The success answer of an operation: what it answers, and the type its method gives. */
-function successOf(responses: Json, where: string): Pick<Operation, "answer" | "result"> {
+function successOf(responses: Json, where: string): Pick<Operation, "answer" | "status" | "result"> {
   const statuses = Object.keys(responses).filter((status) => /^[23]/.test(status));
   const [status, ...more] = statuses;
   if (status === undefined) {
@@ -558,15 +560,15 @@ function successOf(responses: Json, where: string): Pick<Operation, "answer" | "
   switch (status) {
     case "200":
     case "201":
-      return { answer: "json", result: json() };
+      return { answer: "json", status: Number(status), result: json() };
     case "202":
     case "204":
       if (response["content"] !== undefined) {
         throw new GeneratorError(`${where}.${status} has content, but ${status} answers with no body.`);
       }
-      return { answer: "none", result: "void" };
+      return { answer: "none", status: Number(status), result: "void" };
     case "303":
-      return { answer: "redirect", result: json() };
+      return { answer: "redirect", status: 303, result: json() };
     default:
       throw new GeneratorError(`${where} answers ${status}, which the generator does not support yet.`);
   }
@@ -777,8 +779,8 @@ function implementation(operation: Operation): string {
   return `    ${operation.id}: async (${parameters}) => (await ${sent}) as ${operation.result},`;
 }
 
-/** Writes the TypeScript source of src/generated.ts for an API description. */
-export function generateClient(input: unknown): string {
+/** An API description's schemas and operations, read and checked. */
+function parse(input: unknown): { readonly schemas: Json; readonly found: readonly Operation[] } {
   const document = record(input, "The API description");
   const openapi = text(document["openapi"], "openapi");
   if (!openapi.startsWith("3.1.")) {
@@ -791,7 +793,12 @@ export function generateClient(input: unknown): string {
   }
   const components = record(document["components"] ?? {}, "components");
   const schemas = record(components["schemas"] ?? {}, "components.schemas");
-  const found = operations(document, schemas, securitySchemes(components["securitySchemes"]));
+  return { schemas, found: operations(document, schemas, securitySchemes(components["securitySchemes"])) };
+}
+
+/** Writes the TypeScript source of src/generated.ts for an API description. */
+export function generateClient(input: unknown): string {
+  const { schemas, found } = parse(input);
 
   // Each type the methods use, and no other: an unused import does not compile.
   const runtimeTypes = [
@@ -825,4 +832,54 @@ export function generateClient(input: unknown): string {
   }
   out.push("  };", "}", "");
   return out.join("\n");
+}
+
+/**
+ * Writes the TypeScript source of src/operation-map.ts for an API
+ * description: each operation by its id, with its method, its path, the
+ * status of its success and its permission, in the client's order. A screen
+ * reads there what it needs to know of an operation, such as the permission
+ * a menu entry needs and whether an operation answers with a redirect,
+ * without the whole description, which is far larger (plan D27).
+ */
+export function generateOperationMap(input: unknown): string {
+  const { found } = parse(input);
+  const entries = found.map((operation) => {
+    const { permission } = operation.meta;
+    if (permission === undefined) {
+      throw new GeneratorError(`paths["${operation.path}"].${operation.method.toLowerCase()} names no permission in x-nortfox, which the operation map needs.`);
+    }
+    const fields = [`method: ${JSON.stringify(operation.method)}`, `path: ${JSON.stringify(operation.path)}`, `status: ${String(operation.status)}`, `permission: ${JSON.stringify(permission)}`];
+    return `  ${operation.id}: { ${fields.join(", ")} },`;
+  });
+  return [
+    "// SPDX-License-Identifier: MIT",
+    "",
+    "// Generated from openapi.json by scripts/generate.ts. Do not edit it by hand:",
+    "// change the API, then run `pnpm openapi`.",
+    "//",
+    "// Each operation by its id: its method, its path with each path parameter",
+    "// as {name}, the status of its success, and its permission. A screen reads",
+    "// here what it needs to know of an operation, without the whole API",
+    "// description.",
+    "",
+    "/** What the map holds of one operation. */",
+    "export interface OperationEntry {",
+    '  readonly method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";',
+    "  /** The path, with each path parameter as {name}. */",
+    "  readonly path: string;",
+    "  /** The status of a success: 200, 201, 202, 204 or 303. */",
+    "  readonly status: number;",
+    "  /** The permission a call needs: public, none, signed-in or a permission's key. */",
+    "  readonly permission: string;",
+    "}",
+    "",
+    "export const OPERATION_MAP = {",
+    ...entries,
+    "} as const satisfies Readonly<Record<string, OperationEntry>>;",
+    "",
+    "/** The id of an operation. */",
+    "export type OperationId = keyof typeof OPERATION_MAP;",
+    "",
+  ].join("\n");
 }

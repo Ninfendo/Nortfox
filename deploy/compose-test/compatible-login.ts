@@ -38,7 +38,10 @@ const ORIGIN = new URL(setting("NORTFOX_COMPOSE_ORIGIN"));
 /** The headers that Caddy sets on every answer over HTTPS (deploy/caddy/Caddyfile; scripts/guards/deploy.ts). */
 const BROWSER_HEADERS: readonly (readonly [string, string])[] = [
   ["strict-transport-security", "max-age=31536000"],
-  ["content-security-policy", "frame-ancestors 'none'"],
+  [
+    "content-security-policy",
+    "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+  ],
   ["x-frame-options", "DENY"],
   ["referrer-policy", "no-referrer"],
   ["x-content-type-options", "nosniff"],

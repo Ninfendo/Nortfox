@@ -1,3 +1,9 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 
-@import "tailwindcss";
+/* The web app's CSS: packages/ui's theme, which brings Tailwind with the
+   theme's tokens, variants and radius scale, and the web app's own sources,
+   which Tailwind scans for their classes (plan 2.2). A second import of
+   Tailwind here would build another Tailwind without the theme. */
+@import "@nortfox/ui/theme.css";
+
+@source "./";

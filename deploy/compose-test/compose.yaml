@@ -2,9 +2,11 @@
 #
 # The compose test (run.sh) runs deploy/compose.yaml with this file on top. It
 # gives the test a project of its own, the made-up test secrets from the
-# folder that run.sh makes, and a second local volume in place of a real
-# off-site repository. It sets nothing else, so the test runs the install's
-# own settings (scripts/guards/deploy.ts checks it). The site address, the
+# folder that run.sh makes, a second local volume in place of a real
+# off-site repository, and Caddy a logo folder with a made-up logo, as an
+# install's compose.override.yaml mounts its own (deploy/README.md). It sets
+# nothing else, so the test runs the install's own settings
+# (scripts/guards/deploy.ts checks it). The site address, the
 # origin and the ports come from the variables that run.sh sets, as an
 # install's come from deploy/.env. For the site address localhost, Caddy
 # issues the certificate from its own certificate authority.
@@ -15,6 +17,9 @@ services:
   postgres:
     volumes:
       - offsite:/var/lib/pgbackrest-offsite
+  caddy:
+    volumes:
+      - ${NORTFOX_TEST_LOGOS:?run.sh sets NORTFOX_TEST_LOGOS}:/srv/brand-logos:ro
 
 secrets:
   postgres-password:

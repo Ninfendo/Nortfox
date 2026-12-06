@@ -10,6 +10,7 @@
 // key are made up.
 
 import { generateKeyPairSync } from "node:crypto";
+import type { BrandLogo } from "@nortfox/contract";
 import { describe, expect, it } from "vitest";
 import { buildTestApp, untouchedDatabase } from "../../../test/api.ts";
 import { FakeBankId } from "../../../test/bankid.ts";
@@ -22,7 +23,7 @@ const MICROSOFT: OidcProviderEntry = { kind: "microsoft", clientId: "microsoft-c
 const APPLE: OidcProviderEntry = { kind: "apple", clientId: "example.nortfox.signin", key: generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey, keyId: "TESTKEY123", teamId: "TESTTEAM12" };
 
 /** getLoginMethods' answer on an install with these providers, asked with no credential. */
-async function methodsOf(options: { readonly bankId?: FakeBankId; readonly oidc?: OidcProviders } = {}): Promise<{ status: number; body: unknown; asked: readonly string[] }> {
+async function methodsOf(options: { readonly bankId?: FakeBankId; readonly oidc?: OidcProviders; readonly brandLogos?: readonly BrandLogo[] } = {}): Promise<{ status: number; body: unknown; asked: readonly string[] }> {
   const database = untouchedDatabase();
   const app = buildTestApp({ database, resolve: resolveNoActor, ...options });
   const response = await app.hono.request("/v1/auth/methods");
@@ -31,12 +32,12 @@ async function methodsOf(options: { readonly bankId?: FakeBankId; readonly oidc?
 
 describe("getLoginMethods", () => {
   it("gives no BankID and no OIDC provider on an install with neither, and asks no database", async () => {
-    expect(await methodsOf()).toEqual({ status: 200, body: { bankId: false, oidcProviders: [] }, asked: [] });
+    expect(await methodsOf()).toEqual({ status: 200, body: { bankId: false, oidcProviders: [], logos: [] }, asked: [] });
   });
 
   it("gives BankID with a BankID provider, and a provider of the install's own by its id and name, with the kind oidc and nothing secret", async () => {
     const { body } = await methodsOf({ bankId: new FakeBankId(), oidc: new OidcProviders([OWN]) });
-    expect(body).toEqual({ bankId: true, oidcProviders: [{ id: "login-example", name: "Login Example", kind: "oidc" }] });
+    expect(body).toEqual({ bankId: true, oidcProviders: [{ id: "login-example", name: "Login Example", kind: "oidc" }], logos: [] });
     for (const secret of ["https://login.example", "own-client", "made-up-own-secret"]) {
       expect(JSON.stringify(body)).not.toContain(secret);
     }
@@ -52,6 +53,7 @@ describe("getLoginMethods", () => {
         { id: "microsoft", name: "Microsoft", kind: "microsoft" },
         { id: "google", name: "Google", kind: "google" },
       ],
+      logos: [],
     });
     for (const row of (body as { oidcProviders: object[] }).oidcProviders) {
       expect(Object.keys(row)).toEqual(["id", "name", "kind"]);
@@ -59,5 +61,10 @@ describe("getLoginMethods", () => {
     for (const secret of ["google-client", "made-up-google-secret", "microsoft-client", "0f1e2d3c-4b5a-4697-8a8b-9c0d1e2f3a4b", "example.nortfox.signin", "TESTKEY123", "TESTTEAM12", "issuer", "tenants"]) {
       expect(JSON.stringify(body)).not.toContain(secret);
     }
+  });
+
+  it("gives the brands whose logo file passed the check at start, as the server's options hold them (L2, D51)", async () => {
+    const { body } = await methodsOf({ oidc: new OidcProviders([GOOGLE, APPLE]), brandLogos: ["bankid", "google", "apple"] });
+    expect(body).toMatchObject({ logos: ["bankid", "google", "apple"] });
   });
 });

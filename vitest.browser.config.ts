@@ -30,6 +30,15 @@ export default defineConfig({
           setupFiles: ["packages/ui/test/setup.ts"],
         },
       },
+      {
+        // Every test of the web app, which runs in the browser (plan 2.18).
+        extends: true,
+        test: {
+          name: "web",
+          include: ["apps/web/src/**/*.browser.test.{ts,tsx}"],
+          setupFiles: ["apps/web/test/setup.ts"],
+        },
+      },
     ],
     browser: {
       enabled: true,
@@ -37,6 +46,12 @@ export default defineConfig({
       headless: true,
       instances: [{ browser: "chromium" }],
       screenshotFailures: false,
+      commands: {
+        // The browser's own colour scheme, as the system's setting turns it (apps/web/test/colour-scheme.ts).
+        colourScheme: async ({ page }, scheme: "light" | "dark") => {
+          await page.emulateMedia({ colorScheme: scheme });
+        },
+      },
     },
     coverage: {
       provider: "v8",
