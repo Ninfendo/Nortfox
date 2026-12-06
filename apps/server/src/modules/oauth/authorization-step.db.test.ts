@@ -497,23 +497,23 @@ describe("the person's step of the MCP login", () => {
       await turnOnBankId(owner, person.id);
       const order = await startedLogin(server, { authorizationRequestId: request.request }, browser);
       expect(order.login).toBe(request.binding);
-      server.bankId.complete(order.autoStartToken, number);
+      server.bankId.complete(order, number);
       expect((await collectLogin(server, order.orderId, order.login)).status).toBe(200);
       // A person at the first BankID login: the session at the password step.
       const firstNumber = await freeNumber(owner);
       const first = await addSignInIdentity(owner, { personalIdentityNumber: firstNumber });
       const firstOrder = await startedLogin(server, { authorizationRequestId: request.request }, browser);
-      server.bankId.complete(firstOrder.autoStartToken, firstNumber);
+      server.bankId.complete(firstOrder, firstNumber);
       expect(await jsonOf(await collectLogin(server, firstOrder.orderId, firstOrder.login))).toEqual({ status: "password-step" });
       expect((await confirmLogin(server, firstOrder.orderId, "fel-lösenord-vid-steget", firstOrder.login)).status).toBe(422);
       expect((await confirmLogin(server, firstOrder.orderId, first.password, firstOrder.login)).status).toBe(204);
       // No id, or a browser with no cookie of the request: the web app.
       const plain = await startedLogin(server, {}, browser);
-      server.bankId.complete(plain.autoStartToken, number);
+      server.bankId.complete(plain, number);
       expect((await collectLogin(server, plain.orderId, plain.login)).status).toBe(200);
       const elsewhere = await startedLogin(server, { authorizationRequestId: request.request });
       expect(elsewhere.login).not.toBe(request.binding);
-      server.bankId.complete(elsewhere.autoStartToken, number);
+      server.bankId.complete(elsewhere, number);
       expect((await collectLogin(server, elsewhere.orderId, elsewhere.login)).status).toBe(200);
       await server.app.afterAnswer.idle();
       expect((await signInsOf(person)).map(applicationOf)).toEqual([client, { application: "web" }, { application: "web" }]);

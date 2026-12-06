@@ -16,6 +16,10 @@ import { coverageOf } from "./vitest.floors.ts";
 // Without one it fails; it never skips. They run at most three files at once,
 // after the other projects, so their connections fit the test cluster's
 // (scripts/guards/database-workers.test.ts).
+//
+// The run's global setup makes one temporary folder for the files that its
+// tests make, such as the BankID stand-in's certificates, and removes it
+// when the run ends (apps/server/test/run-folder.ts).
 
 export default defineConfig({
   resolve: {
@@ -27,6 +31,7 @@ export default defineConfig({
     },
   },
   test: {
+    globalSetup: ["apps/server/test/run-folder.ts"],
     projects: [
       {
         extends: true,

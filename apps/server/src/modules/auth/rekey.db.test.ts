@@ -269,7 +269,7 @@ describe("the rekey command", () => {
       expect((await signIn(after, anna)).session).toEqual(expect.any(String));
       expect((await profile.confirmTotp(after, boSession, totpCode(pending, clock.now()))).status).toBe(204);
       const startedAt = (await superuser.query<{ started_at: Date }>("SELECT started_at FROM access.bankid_orders")).rows[0]?.started_at ?? new Date(0);
-      const fakeOrder = before.bankId.orderOf(order.autoStartToken);
+      const fakeOrder = before.bankId.orderOf(order);
       expect(await jsonOf(await collectLogin(after, order.orderId, order.login))).toEqual({
         status: "pending",
         hintCode: "outstandingTransaction",

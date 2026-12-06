@@ -24,6 +24,19 @@ export const BANKID_NOT_CONFIGURED: RuleRefusal = {
   detail: message("problem.bankid-not-configured"),
 };
 
+/**
+ * The address that a start sends BankID as endUserIp: the person's own, as
+ * the request gives it (api/rate-limit.ts, clientAddress). A request with
+ * none, which a server on Node never gives, is the server's fault: a throw
+ * before the provider, so 500 and a report.
+ */
+export function startAddress(ipAddress: string | undefined): string {
+  if (ipAddress === undefined) {
+    throw new Error("A BankID order starts only with the address of the person's request, and this request has none.");
+  }
+  return ipAddress;
+}
+
 /** The row an order's QR start secret is sealed for: the provider's order reference. */
 export function qrContext(orderRef: string): string[] {
   return ["bankid-qr", orderRef];

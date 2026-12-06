@@ -375,7 +375,7 @@ describe("deleting an identity", () => {
       // collectBankIdLogin with the old personnummer, of an order started before the deletion and of one started after: no identity holds it.
       const later = await startedLogin(server);
       for (const order of [bankIdOrder, later]) {
-        server.bankId.complete(order.autoStartToken, PERSONAL_IDENTITY_NUMBERS[0]);
+        server.bankId.complete(order, PERSONAL_IDENTITY_NUMBERS[0]);
         const collected = await collectLogin(server, order.orderId, order.login);
         expect(await jsonOf(collected, 422)).toMatchObject({ code: "bankid-unknown-person" });
         expect(setCookiesOf(collected)["__Host-nortfox-session"]).toBeUndefined();
@@ -647,7 +647,7 @@ describe("deleting an identity", () => {
       const { person, number, session } = await aBankIdPerson();
       await turnOnBankId(owner, person.id);
       const order = await startedLogin(server);
-      server.bankId.complete(order.autoStartToken, number);
+      server.bankId.complete(order, number);
       afterNextCollect(server.bankId, async () => {
         expect((await deleteMe(server, session, confirmed(person.password))).status).toBe(204);
       });
@@ -663,7 +663,7 @@ describe("deleting an identity", () => {
     it("confirmBankIdLogin: the right password is checked, the deletion commits, and the step opens no session, turns BankID on for no one, and writes no Kontoaktivitet and no sign-in entry", async () => {
       const { person, number, session } = await aBankIdPerson();
       const order = await startedLogin(server);
-      server.bankId.complete(order.autoStartToken, number);
+      server.bankId.complete(order, number);
       expect(await jsonOf(await collectLogin(server, order.orderId, order.login))).toEqual({ status: "password-step" });
       const racing = signInApp(pool.database, {
         clock: server.clock,
