@@ -24,6 +24,7 @@ import type { Client } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { TEST_INSTALL_KEY, appPool, appPoolHolding, appPoolRewriting, problemIn, type AppPool, type ProblemBody } from "../../../test/api.ts";
 import {
+  bankIdSignIn,
   collectLogin,
   collectVerification,
   confirmLogin,
@@ -50,6 +51,7 @@ import {
   jsonOf,
   passwordStep,
   passwordsWith,
+  postAsBrowser,
   setCookiesOf,
   signIn,
   signInApp,
@@ -195,7 +197,7 @@ describe("the BankID sign-in", () => {
   /** A login order that the fake has completed for `number`, collected once: the order, and the collect's answer. */
   async function collectedFor(number: string, target: SignInApp = server, browser: { readonly ipAddress?: string } = {}): Promise<{ order: StartedLogin; answer: Response }> {
     const order = await startedLogin(target, {}, browser);
-    target.bankId.complete(order.autoStartToken, number);
+    target.bankId.complete(order, number);
     return { order, answer: await collectLogin(target, order.orderId, order.login, browser) };
   }
 
@@ -206,8 +208,8 @@ describe("the BankID sign-in", () => {
     const answer = await jsonOf<{ orderId: string; autoStartToken: string; qrData: string }>(started.clone());
     expect(Object.keys(answer).sort()).toEqual(["autoStartToken", "orderId", "qrData"]);
     expect(answer.orderId).toMatch(/^nfb_[A-Za-z0-9_-]{43}$/);
-    const order = fake.orderOf(answer.autoStartToken);
-    expect(order.start).toEqual({ endUserIp: "192.0.2.7" });
+    const order = fake.orderOf(answer);
+    expect(order.start).toEqual({ endUserIp: "192.0.2.7", kind: "other-device" });
     expect(answer.qrData).toBe(qrDataOf(order.started.qrStartToken, order.started.qrStartSecret, 0));
     // The order is bound to the login cookie that the answer sets: a new one, for 10 minutes.
     const login = setCookiesOf(started)["__Host-nortfox-login"];
@@ -229,7 +231,7 @@ describe("the BankID sign-in", () => {
       hintCode: "outstandingTransaction",
       qrData: qrDataOf(order.started.qrStartToken, order.started.qrStartSecret, 3),
     });
-    fake.hint(answer.autoStartToken, "userSign");
+    fake.hint(answer, "userSign");
     server.clock.advance(SECOND);
     expect(await jsonOf(await collectLogin(server, answer.orderId, cookie))).toEqual({
       status: "pending",
@@ -237,7 +239,7 @@ describe("the BankID sign-in", () => {
       qrData: qrDataOf(order.started.qrStartToken, order.started.qrStartSecret, 4),
     });
     // The person signs: the collect gives the session, with the method bankid and no second step.
-    fake.complete(answer.autoStartToken, person.personalIdentityNumber);
+    fake.complete(answer, person.personalIdentityNumber);
     const complete = await collectLogin(server, answer.orderId, cookie, { ipAddress: "192.0.2.7" });
     expect(await jsonOf(complete.clone())).toEqual({ status: "complete" });
     const session = sessionCookieOf(complete);
@@ -260,7 +262,7 @@ describe("the BankID sign-in", () => {
     const strange = setCookiesOf(await startLogin(server, {}, { cookies: { login: "no-login-token-at-all" } }))["__Host-nortfox-login"]?.value;
     expect(strange).toMatch(/^nfl_[A-Za-z0-9_-]{43}$/);
     const second = await jsonOf<{ orderId: string; autoStartToken: string }>(again);
-    fake.complete(second.autoStartToken, person.personalIdentityNumber);
+    fake.complete(second, person.personalIdentityNumber);
     server.clock.advance(10 * MINUTE);
     // Past its end, the order works no more, though the provider holds it complete.
     expect(await problemIn(await collectLogin(server, second.orderId, first.login))).toEqual(ORDER_FAILED);
@@ -269,7 +271,7 @@ describe("the BankID sign-in", () => {
 
   it("collect answers failed with the hint code, and the order stays failed", async () => {
     const order = await startedLogin(server);
-    fake.fail(order.autoStartToken, "userCancel");
+    fake.fail(order, "userCancel");
     expect(await jsonOf(await collectLogin(server, order.orderId, order.login))).toEqual({ status: "failed", hintCode: "userCancel" });
     expect(await orderRow(order.orderId)).toMatchObject({ status: "failed", used: false, identity_id: null });
     const collects = fake.collects;
@@ -282,7 +284,7 @@ describe("the BankID sign-in", () => {
     const number = await freeNumber(owner);
     const order = await startedLogin(server);
     const before = await signInRows();
-    fake.complete(order.autoStartToken, number);
+    fake.complete(order, number);
     const answer = await collectLogin(server, order.orderId, order.login);
     expect(await problemIn(answer)).toEqual(UNKNOWN_PERSON);
     expect(setCookiesOf(answer)).toEqual({});
@@ -303,7 +305,7 @@ describe("the BankID sign-in", () => {
   it("refuses a collect from another browser, or from none, and the order still works in its own", async () => {
     const person = await bankIdPerson();
     const order = await startedLogin(server);
-    fake.complete(order.autoStartToken, person.personalIdentityNumber);
+    fake.complete(order, person.personalIdentityNumber);
     const other = await startedLogin(server);
     expect(await problemIn(await collectLogin(server, order.orderId, other.login))).toEqual(ORDER_FAILED);
     expect(await problemIn(await collectLogin(server, order.orderId, undefined))).toEqual(ORDER_FAILED);
@@ -316,7 +318,7 @@ describe("the BankID sign-in", () => {
   it("gives one session for two collects of a complete order at the same time: the one that completes it second gets sign-in-failed", async () => {
     const person = await bankIdPerson();
     const order = await startedLogin(server);
-    fake.complete(order.autoStartToken, person.personalIdentityNumber);
+    fake.complete(order, person.personalIdentityNumber);
     // The first collect asks the provider, and then waits before it completes the order, so the second completes it first.
     const collecting = appPoolHolding(db, 2, /complete_bankid_login/);
     const collector = signInApp(collecting.database, { clock: server.clock, options: { bankId: fake } });
@@ -335,7 +337,7 @@ describe("the BankID sign-in", () => {
   it("answers the password step to both of two collects at the same time of an order that reaches it, and the order still takes its password", async () => {
     const person = await bankIdPerson(false);
     const order = await startedLogin(server);
-    fake.complete(order.autoStartToken, person.personalIdentityNumber);
+    fake.complete(order, person.personalIdentityNumber);
     // The first collect asks the provider, and then waits before it completes the order, so the second moves it to the step first.
     const collecting = appPoolHolding(db, 2, /complete_bankid_login/);
     const collector = signInApp(collecting.database, { clock: server.clock, options: { bankId: fake } });
@@ -603,14 +605,14 @@ describe("the BankID sign-in", () => {
     const started = await startLogin(server);
     expect(started.status).toBe(500);
     const order = await startedLogin(server);
-    fake.complete(order.autoStartToken, person.personalIdentityNumber);
+    fake.complete(order, person.personalIdentityNumber);
     const failure = Object.assign(new Error(`No answer for ${person.personalIdentityNumber}.`), { status: 503 });
     fake.failNext(failure);
     expect((await collectLogin(server, order.orderId, order.login)).status).toBe(500);
     const reported = server.reports.slice(reports);
     expect(reported.map((error) => (error instanceof Error ? error.message : String(error)))).toEqual([
-      "The BankID provider's start failed: Error.",
-      "The BankID provider's collect failed: Error, status 503.",
+      "The BankID provider's start failed: Error (other).",
+      "The BankID provider's collect failed: Error (other), status 503.",
     ]);
     const digits = person.personalIdentityNumber.replace("-", "");
     for (const error of reported) {
@@ -622,19 +624,38 @@ describe("the BankID sign-in", () => {
     server.reports.splice(reports);
   });
 
+  it("a start with no address is refused before the provider, with 500 and a report, for a login and a verification", async () => {
+    const person = await bankIdPerson();
+    const session = await bankIdSignIn(server, fake, person);
+    const starts = fake.starts.length;
+    const reports = server.reports.length;
+    const before = await signInRows();
+    // Through app.request, as here, a request has no socket and so no address. A server on Node always has one.
+    const login = await postAsBrowser(server, "/v1/auth/bankid", {});
+    expect(login.status).toBe(500);
+    expect(setCookiesOf(login)).toEqual({});
+    const verification = await writeAs(server, session, "POST", "/v1/me/verifications/bankid", { operation: "updateMe", change: { name: "Alva Ny" } });
+    expect(verification.status).toBe(500);
+    expect(fake.starts.length).toBe(starts);
+    const noAddress = "A BankID order starts only with the address of the person's request, and this request has none.";
+    expect(server.reports.slice(reports).map((error) => (error instanceof Error ? error.message : String(error)))).toEqual([noAddress, noAddress]);
+    expect(await signInRows()).toBe(before);
+    server.reports.splice(reports);
+  });
+
   it("gives sign-in-failed, and opens and turns on nothing, when the database opens no session, as for an identity that a deletion holds", async () => {
     const rewriting = appPoolRewriting(db, 2, (text) => (text.includes("access.open_session(") ? "SELECT NULL::uuid AS id" : text));
     const broken = signInApp(rewriting.database, { clock: server.clock, options: { bankId: fake } });
     try {
       const person = await bankIdPerson();
       const at = await startedLogin(broken);
-      fake.complete(at.autoStartToken, person.personalIdentityNumber);
+      fake.complete(at, person.personalIdentityNumber);
       expect(await problemIn(await collectLogin(broken, at.orderId, at.login))).toEqual(ORDER_FAILED);
       // The order stays pending, and names no one: the transaction rolled back whole.
       expect(await orderRow(at.orderId)).toMatchObject({ status: "pending", identity_id: null, used: false });
       const first = await bankIdPerson(false);
       const step = await startedLogin(broken);
-      fake.complete(step.autoStartToken, first.personalIdentityNumber);
+      fake.complete(step, first.personalIdentityNumber);
       expect(await jsonOf(await collectLogin(broken, step.orderId, step.login))).toEqual({ status: "password-step" });
       expect(await problemIn(await confirmLogin(broken, step.orderId, first.password, step.login))).toEqual(STEP_FAILED);
       expect(await bankIdEnabledAt(first.id)).toBeNull();

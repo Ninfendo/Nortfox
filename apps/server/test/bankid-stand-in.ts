@@ -27,6 +27,7 @@ import { createServer, type Server } from "node:https";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { isIP } from "node:net";
 import { TLSSocket } from "node:tls";
+import { bankIdCredentials, type BankIdCredentials } from "../src/modules/auth/bankid/relying-party.ts";
 import { testCertificates, type Pkcs12 } from "./bankid-certificates.ts";
 
 /** A request as the stand-in recorded it. */
@@ -76,6 +77,8 @@ export interface StandIn {
   readonly serverRoot: string;
   /** The client's PKCS#12, which the stand-in takes, and its passphrase. */
   readonly client: Pkcs12;
+  /** The credentials of the client's PKCS#12 that trust the server root alone, as a provider of the stand-in takes them. */
+  readonly credentials: BankIdCredentials;
   /** Every request, in the order they came. */
   readonly requests: StandInRequest[];
   /** Every order, by its reference. */
@@ -333,6 +336,7 @@ export async function standIn(options: StandInOptions = {}): Promise<StandIn> {
     endpoint: { baseUrl: `https://127.0.0.1:${String(port)}${BASE_PATH}` },
     serverRoot: certificates.serverRoot().cert,
     client: certificates.client(),
+    credentials: bankIdCredentials(certificates.client().pfx, certificates.client().passphrase, certificates.serverRoot().cert),
     requests,
     orders,
     complete(orderRef, personalIdentityNumber, deviceIpAddress) {

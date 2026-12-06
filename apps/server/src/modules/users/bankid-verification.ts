@@ -14,7 +14,8 @@
 //   must fit its operation's body (400 at /change otherwise), and be one that
 //   BankID may approve (BANKID_VERIFIABLE): another gets 422
 //   password-verification-required. The order is started for the identity's
-//   personnummer, from the address of the person's request, with the
+//   personnummer, from the address of the person's request (a request with
+//   none is refused before the provider, with 500 and a report), with the
 //   change's text for the BankID app when it has one, such as the deletion's.
 //   An identity without a personnummer gets bankid-login-required too, and
 //   no provider is asked. The call's transaction keeps the order with the
@@ -48,7 +49,7 @@ import { credentialEnded, handlePerson, invalidInput, ok, refused, type Answer, 
 import { newToken, tokenHash } from "../../auth/tokens.ts";
 import { commit, type Queryable } from "../../db/database.ts";
 import { asPerson } from "../auth/account-events.ts";
-import { BANKID_NOT_CONFIGURED, BANKID_ORDER_MS, freshQrData, orderAnswer, sealQrSecret, type QrSource } from "../auth/bankid/orders.ts";
+import { BANKID_NOT_CONFIGURED, BANKID_ORDER_MS, freshQrData, orderAnswer, sealQrSecret, startAddress, type QrSource } from "../auth/bankid/orders.ts";
 import { fromBankIdLogin } from "../auth/sign-in.ts";
 import { readMe } from "./identity.ts";
 import { BANKID_LOGIN_REQUIRED, BANKID_VERIFIABLE, bankIdRefused, changeHashOf, passwordVerificationRequired } from "./verification.ts";
@@ -118,9 +119,11 @@ export const startBankIdVerificationHandler = handlePerson<typeof startBankIdVer
       if (personalIdentityNumber === undefined) {
         return refused(BANKID_LOGIN_REQUIRED);
       }
+      const endUserIp = startAddress(call.request.ipAddress);
       const text = BANKID_VERIFIABLE[body.operation]?.userVisibleData;
       const started = await provider.start({
-        endUserIp: call.request.ipAddress,
+        endUserIp,
+        kind: "other-device",
         personalIdentityNumber,
         ...(text === undefined ? {} : { userVisibleData: text }),
       });

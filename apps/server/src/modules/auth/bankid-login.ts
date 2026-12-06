@@ -6,7 +6,8 @@
 // writes nothing.
 //
 // - startBankIdLogin asks the provider to start an order, with the address
-//   of the person's request, and keeps it in access.bankid_orders for 10
+//   of the person's request (a request with none is refused before the
+//   provider, with 500 and a report), and keeps it in access.bankid_orders for 10
 //   minutes, bound to the browser's login cookie: the one the browser holds,
 //   or a new one, which the answer sets for 10 minutes either way. The order
 //   keeps the authorization request whose id, nfq_, the sign-in passed, while
@@ -61,7 +62,7 @@ import { newToken, tokenHash, tokenKind } from "../../auth/tokens.ts";
 import { commit, rollBack, type Ending, type Queryable } from "../../db/database.ts";
 import type { SignInApplication } from "../audit/entries.ts";
 import { addAccountEvent, asPerson, servedRequest, signInApplication, signInDetails } from "./account-events.ts";
-import { BANKID_NOT_CONFIGURED, BANKID_ORDER_MS, freshQrData, orderAnswer, sealQrSecret, type QrSource } from "./bankid/orders.ts";
+import { BANKID_NOT_CONFIGURED, BANKID_ORDER_MS, freshQrData, orderAnswer, sealQrSecret, startAddress, type QrSource } from "./bankid/orders.ts";
 import type { BankIdProvider } from "./bankid/provider.ts";
 import { checkAttempt, countPasswordAttempt, failedAttempt, rightAttempt, type Login, type PasswordAttempt } from "./login.ts";
 import { openSession } from "./sign-in.ts";
@@ -126,7 +127,8 @@ export const startBankIdLoginHandler = handleNone(startBankIdLogin, async (call,
   const { database, channel, request, services } = call;
   // The browser's login cookie binds the order, or a new one when it holds none.
   const binding = request.login !== undefined && tokenKind(request.login) === "login" ? request.login : newToken("login");
-  const started = await provider.start({ endUserIp: request.ipAddress });
+  const endUserIp = startAddress(request.ipAddress);
+  const started = await provider.start({ endUserIp, kind: "other-device" });
   const at = call.now();
   const orderId = newToken("bankidOrder");
   await database.write({ channel }, async (tx) => {

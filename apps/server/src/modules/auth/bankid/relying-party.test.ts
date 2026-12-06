@@ -1,0 +1,462 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The provider for BankID's relying party API (issue section 1, plan F3 to
+// F8 and 2.2 to 2.4), against the stand-in on 127.0.0.1: what goes over the
+// wire (S3's half), the trust in the environment's root alone (S2), each
+// failure's fixed kind, and BankID's error with its code and status and
+// nothing of its details (PL9's half). No test reaches BankID: the base URL
+// and the root of each environment are only read. Every value is made up,
+// and the personnummer is one of the fixture guard's list.
+
+import { execFile } from "node:child_process";
+import { X509Certificate } from "node:crypto";
+import { connect, getCACertificates, setDefaultCACertificates, type ConnectionOptions, type PeerCertificate } from "node:tls";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { testCertificates } from "../../../../test/bankid-certificates.ts";
+import { standIn, type StandIn } from "../../../../test/bankid-stand-in.ts";
+import { BankIdProviderError, RelyingPartyError, guardedBankId, type BankIdStart } from "./provider.ts";
+import { ENVIRONMENTS, MAX_ANSWER_BYTES, REQUEST_TIMEOUT_MS, bankIdCredentials, relyingParty, relyingPartyProvider } from "./relying-party.ts";
+import { PRODUCTION_ROOT, TEST_ROOT } from "./roots.ts";
+
+const NUMBER = "19900101-2385";
+
+/** A made-up secret that BankID's details might hold, which nothing may carry on. */
+const DETAILS_SECRET = "nf-made-up-secret-7d1e";
+
+/** A start of an order for another device, from a documentation address. */
+const START: BankIdStart = { endUserIp: "192.0.2.10", kind: "other-device" };
+
+/** The error that `promise` rejects with, which must be the relying party's. */
+async function errorOf(promise: Promise<unknown>): Promise<RelyingPartyError> {
+  const error: unknown = await promise.then(
+    () => undefined,
+    (caught: unknown) => caught,
+  );
+  expect(error).toBeInstanceOf(RelyingPartyError);
+  return error as RelyingPartyError;
+}
+
+/** What a raw TLS connection to the stand-in gives: "connected", or the error's code. */
+function connectCode(stand: StandIn, options: ConnectionOptions): Promise<string> {
+  const url = new URL(stand.endpoint.baseUrl);
+  return new Promise((resolve) => {
+    const socket = connect({ host: url.hostname, port: Number(url.port), ...options }, () => {
+      socket.destroy();
+      resolve("connected");
+    });
+    socket.on("error", (error: NodeJS.ErrnoException) => {
+      resolve(error.code ?? error.message);
+    });
+  });
+}
+
+describe("the relying party provider", { timeout: 60_000 }, () => {
+  let stand: StandIn;
+
+  beforeAll(async () => {
+    stand = await standIn();
+  }, 60_000);
+
+  afterAll(async () => {
+    await stand.close();
+  });
+
+  /** A provider of the stand-in's own credentials. */
+  const provider = (timeoutMs?: number): ReturnType<typeof relyingParty> =>
+    relyingParty(stand.endpoint, stand.credentials, timeoutMs === undefined ? {} : { timeoutMs });
+
+  /** The body of the stand-in's last request. */
+  const lastBody = (): Readonly<Record<string, unknown>> => stand.requests.at(-1)?.body as Readonly<Record<string, unknown>>;
+
+  it("ENVIRONMENTS maps production to https://appapi2.bankid.com/rp/v6.0/ with PRODUCTION_ROOT, and test to https://appapi2.test.bankid.com/rp/v6.0/ with TEST_ROOT", () => {
+    expect(ENVIRONMENTS).toEqual({
+      production: { baseUrl: "https://appapi2.bankid.com/rp/v6.0/", root: PRODUCTION_ROOT },
+      test: { baseUrl: "https://appapi2.test.bankid.com/rp/v6.0/", root: TEST_ROOT },
+    });
+    expect(ENVIRONMENTS.production.root.pem).not.toBe(ENVIRONMENTS.test.root.pem);
+    // Each environment's provider is made from the environment alone. It calls nothing until asked.
+    const { client } = stand;
+    for (const environment of ["production", "test"] as const) {
+      const made = relyingPartyProvider(environment, client.pfx, client.passphrase);
+      expect(Object.keys(made).sort()).toEqual(["cancel", "collect", "start"]);
+    }
+  });
+
+  it("the stand-in sees HTTP/1.1, application/json with no charset, and the client certificate", async () => {
+    const before = stand.requests.length;
+    const rp = provider();
+    const { orderRef } = await rp.start(START);
+    await rp.collect(orderRef);
+    await rp.cancel(orderRef);
+    const seen = stand.requests.slice(before);
+    expect(seen.map((each) => each.path)).toEqual(["/rp/v6.0/auth", "/rp/v6.0/collect", "/rp/v6.0/cancel"]);
+    for (const each of seen) {
+      expect(each).toMatchObject({ httpVersion: "1.1", method: "POST", contentType: "application/json" });
+      expect(each.clientSubject).toContain("CN=Stand-in client");
+    }
+    expect(seen[1]?.body).toEqual({ orderRef });
+    expect(seen[2]?.body).toEqual({ orderRef });
+  });
+
+  it("the personnummer goes as 12 digits and comes back as YYYYMMDD-NNNN", async () => {
+    const rp = provider();
+    const { orderRef } = await rp.start({ ...START, personalIdentityNumber: NUMBER });
+    expect(lastBody()["requirement"]).toEqual({ personalNumber: "199001012385" });
+    stand.complete(orderRef, NUMBER, "198.51.100.9");
+    expect(await rp.collect(orderRef)).toEqual({ status: "complete", personalIdentityNumber: NUMBER, deviceIpAddress: "198.51.100.9" });
+    // A personnummer that is not in NortFox's form is the server's fault: nothing is sent.
+    const before = stand.requests.length;
+    await expect(rp.start({ ...START, personalIdentityNumber: "199001012385" })).rejects.toThrow(/personnummer/);
+    expect(stand.requests.length).toBe(before);
+  });
+
+  it("the text goes as base64 of UTF-8 with plaintext", async () => {
+    const rp = provider();
+    const text = "Godkänn borttagning av ditt NortFox ID";
+    await rp.start({ ...START, userVisibleData: text });
+    const sent = stand.requests.at(-1);
+    expect(sent?.body).toMatchObject({ userVisibleData: text, userVisibleDataFormat: "plaintext" });
+    // The stand-in decodes base64 as UTF-8: a text sent as Latin-1 would not read back as å, ä and ö.
+    await rp.start({ ...START, userVisibleData: "åäö ÅÄÖ é" });
+    expect(lastBody()["userVisibleData"]).toBe("åäö ÅÄÖ é");
+    // A text over BankID's 1,500 characters of base64 is the server's fault: nothing is sent.
+    const before = stand.requests.length;
+    await expect(rp.start({ ...START, userVisibleData: "å".repeat(600) })).rejects.toThrow(/1,500/);
+    expect(stand.requests.length).toBe(before);
+  });
+
+  it("a start sends endUserIp, and returnUrl and the requirement only when given, and never web, returnRisk or userNonVisibleData", async () => {
+    const rp = provider();
+    await rp.start(START);
+    expect(lastBody()).toEqual({ endUserIp: "192.0.2.10" });
+    await rp.start({ endUserIp: "2001:db8::7", kind: "this-device", returnUrl: "https://nortfox.example/login#nonce=nfn_made-up", personalIdentityNumber: NUMBER, userVisibleData: "Logga in på NortFox" });
+    expect(Object.keys(lastBody()).sort()).toEqual(["endUserIp", "requirement", "returnUrl", "userVisibleData", "userVisibleDataFormat"]);
+    expect(lastBody()).toMatchObject({ endUserIp: "2001:db8::7", returnUrl: "https://nortfox.example/login#nonce=nfn_made-up" });
+    for (const each of stand.requests) {
+      const body = each.body as Readonly<Record<string, unknown>>;
+      expect(body).not.toHaveProperty("web");
+      expect(body).not.toHaveProperty("returnRisk");
+      expect(body).not.toHaveProperty("userNonVisibleData");
+      expect(body).not.toHaveProperty("app");
+      expect(body).not.toHaveProperty("kind");
+    }
+  });
+
+  it("refuses the stand-in when its server certificate has another issuer", async () => {
+    const { client } = stand;
+    const before = stand.requests.length;
+    for (const root of [testCertificates().otherRoot().cert, TEST_ROOT.pem, PRODUCTION_ROOT.pem]) {
+      const error = await errorOf(relyingParty(stand.endpoint, bankIdCredentials(client.pfx, client.passphrase, root)).start(START));
+      expect(error).toMatchObject({ source: "transport", code: "tls", status: undefined });
+    }
+    expect(stand.requests.length).toBe(before);
+  });
+
+  it("refuses with tls a stand-in server certificate issued by the client root that the client's PKCS#12 carries", async () => {
+    const byClientRoot = await standIn({ serverIssuedByClientRoot: true });
+    try {
+      const { client } = byClientRoot;
+      const credentials = bankIdCredentials(client.pfx, client.passphrase, byClientRoot.serverRoot);
+      const check = vi.fn(credentials.checkServerIdentity);
+      const error = await errorOf(relyingParty(byClientRoot.endpoint, { ...credentials, checkServerIdentity: check }).start(START));
+      expect(error).toMatchObject({ source: "transport", code: "tls" });
+      // The chain passed through the CA inside the PKCS#12, and the pin of the root refused it.
+      expect(check).toHaveBeenCalledTimes(1);
+      expect(byClientRoot.requests).toEqual([]);
+      // With the client root as the given root, the same server passes.
+      const trusting = relyingParty(byClientRoot.endpoint, bankIdCredentials(client.pfx, client.passphrase, testCertificates().clientRoot().cert));
+      await expect(trusting.start(START)).resolves.toMatchObject({ orderRef: expect.any(String) as unknown });
+      expect(byClientRoot.requests).toHaveLength(1);
+    } finally {
+      await byClientRoot.close();
+    }
+  });
+
+  it("checks the host name first, and then that the chain ends at the given root", () => {
+    const root = testCertificates().serverRoot().cert;
+    const { checkServerIdentity } = bankIdCredentials(stand.client.pfx, stand.client.passphrase, root);
+    const pinned = (fingerprint256: string, issuer?: "self" | PeerCertificate): PeerCertificate => {
+      const certificate = { subject: { CN: "Made-up root" }, subjectaltname: "IP Address:127.0.0.1", fingerprint256 } as unknown as PeerCertificate & { issuerCertificate?: PeerCertificate };
+      if (issuer === "self") {
+        certificate.issuerCertificate = certificate;
+      } else if (issuer !== undefined) {
+        certificate.issuerCertificate = issuer;
+      }
+      return certificate;
+    };
+    const serverRootSha = new X509Certificate(root).fingerprint256;
+    // A chain that ends at the given root, and one that ends at another.
+    expect(checkServerIdentity("127.0.0.1", pinned("AA:BB", pinned(serverRootSha, "self")))).toBeUndefined();
+    expect(checkServerIdentity("127.0.0.1", pinned("AA:BB", pinned("CC:DD", "self")))).toBeInstanceOf(Error);
+    // A certificate with no issuer given counts as the top of its chain.
+    expect(checkServerIdentity("127.0.0.1", pinned(serverRootSha))).toBeUndefined();
+    expect(checkServerIdentity("127.0.0.1", pinned("AA:BB"))).toBeInstanceOf(Error);
+    // Another host name fails before the pin is read.
+    expect(checkServerIdentity("192.0.2.1", pinned(serverRootSha, "self"))).toMatchObject({ code: "ERR_TLS_CERT_ALTNAME_INVALID" });
+  });
+
+  describe("trusts the given root alone, never the default store", () => {
+    it("in this process, with the stand-in's root in the default store", async () => {
+      const before = getCACertificates("default");
+      setDefaultCACertificates([...before, stand.serverRoot]);
+      try {
+        const { client } = stand;
+        // The default store now trusts the stand-in: a connection with it passes.
+        expect(await connectCode(stand, { pfx: client.pfx, passphrase: client.passphrase })).toBe("connected");
+        // The secure context alone, with no check of the provider's, fails the chain's verification.
+        const credentials = bankIdCredentials(client.pfx, client.passphrase, TEST_ROOT.pem);
+        expect(await connectCode(stand, { secureContext: credentials.secureContext, rejectUnauthorized: true })).toBe("UNABLE_TO_VERIFY_LEAF_SIGNATURE");
+        // The provider refuses it with tls, before its pin runs.
+        const check = vi.fn(credentials.checkServerIdentity);
+        const error = await errorOf(relyingParty(stand.endpoint, { ...credentials, checkServerIdentity: check }).start(START));
+        expect(error).toMatchObject({ source: "transport", code: "tls" });
+        expect(check).not.toHaveBeenCalled();
+      } finally {
+        setDefaultCACertificates(before);
+      }
+    });
+
+    it("in a child process, with the stand-in's root in NODE_EXTRA_CA_CERTS", async () => {
+      const script = `
+        import { connect } from "node:tls";
+        import { readFileSync } from "node:fs";
+        const { bankIdCredentials, relyingParty } = await import(${JSON.stringify(new URL("./relying-party.ts", import.meta.url).href)});
+        const { TEST_ROOT } = await import(${JSON.stringify(new URL("./roots.ts", import.meta.url).href)});
+        const base = new URL(process.env.STAND_IN_URL);
+        const pfx = readFileSync(process.env.STAND_IN_PFX);
+        const passphrase = process.env.STAND_IN_PASSPHRASE;
+        const code = (options) => new Promise((resolve) => {
+          const socket = connect({ host: base.hostname, port: Number(base.port), ...options }, () => { socket.destroy(); resolve("connected"); });
+          socket.on("error", (error) => resolve(error.code ?? error.message));
+        });
+        const credentials = bankIdCredentials(pfx, passphrase, TEST_ROOT.pem);
+        let checks = 0;
+        const provider = relyingParty({ baseUrl: base.href }, { ...credentials, checkServerIdentity: (host, certificate) => { checks += 1; return credentials.checkServerIdentity(host, certificate); } });
+        const started = await provider.start({ endUserIp: "192.0.2.10", kind: "other-device" }).then(() => "started", (error) => error.source + " " + error.code);
+        console.log(JSON.stringify({ plain: await code({ pfx, passphrase }), raw: await code({ secureContext: credentials.secureContext, rejectUnauthorized: true }), started, checks }));
+      `;
+      // The child runs while this process serves the stand-in, so it is waited for without blocking.
+      const child = await new Promise<{ readonly stdout: string; readonly stderr: string }>((resolve) => {
+        execFile(process.execPath, ["--input-type=module", "-e", script], {
+        env: {
+          ...process.env,
+          NODE_EXTRA_CA_CERTS: testCertificates().serverRoot().certFile,
+          STAND_IN_URL: stand.endpoint.baseUrl,
+          STAND_IN_PFX: stand.client.file,
+          STAND_IN_PASSPHRASE: stand.client.passphrase,
+        },
+        }, (_error, stdout, stderr) => {
+          resolve({ stdout, stderr });
+        });
+      });
+      expect(child.stderr).toBe("");
+      expect(JSON.parse(child.stdout)).toEqual({ plain: "connected", raw: "UNABLE_TO_VERIFY_LEAF_SIGNATURE", started: "transport tls", checks: 0 });
+    });
+  });
+
+  it("a client certificate that the stand-in refuses gives kind tls at a start, a collect and a cancel", async () => {
+    const before = stand.requests.length;
+    const { orderRef } = await provider().start(START);
+    const after = stand.requests.length;
+    for (const refused of [testCertificates().expiredClient(), testCertificates().otherClient()]) {
+      for (const call of ["start", "collect", "cancel"] as const) {
+        const rp = relyingParty(stand.endpoint, bankIdCredentials(refused.pfx, refused.passphrase, stand.serverRoot));
+        const error = await errorOf(call === "start" ? rp.start(START) : rp[call](orderRef));
+        expect(error, `${call} with ${refused.file}`).toMatchObject({ source: "transport", code: "tls", status: undefined });
+      }
+    }
+    expect(stand.requests.length).toBe(after);
+    expect(after).toBe(before + 1);
+  });
+
+  it("a time-out, a closed connection, a TLS failure and an unreadable answer give their fixed kinds", async () => {
+    stand.hangNext();
+    expect(await errorOf(provider(200).start(START))).toMatchObject({ source: "transport", code: "timeout", status: undefined });
+    // A connection that closes after it served a call.
+    const rp = provider();
+    const { orderRef } = await rp.start(START);
+    stand.closeNext();
+    expect(await errorOf(rp.collect(orderRef))).toMatchObject({ source: "transport", code: "connection", status: undefined });
+    // A reset before any answer, on a connection made for this call, counts as tls: under TLS 1.3 a client certificate that BankID refuses can come so.
+    stand.closeNext();
+    expect(await errorOf(provider().start(START))).toMatchObject({ source: "transport", code: "tls", status: undefined });
+    // No server at the address.
+    const gone = await standIn();
+    const goneProvider = relyingParty(gone.endpoint, gone.credentials);
+    await gone.close();
+    expect(await errorOf(goneProvider.start(START))).toMatchObject({ source: "transport", code: "connection" });
+    // A server of another issuer.
+    const other = relyingParty(stand.endpoint, bankIdCredentials(stand.client.pfx, stand.client.passphrase, testCertificates().otherRoot().cert));
+    expect(await errorOf(other.collect(orderRef))).toMatchObject({ source: "transport", code: "tls" });
+    // An answer of 200 that is no JSON, and one over 64 KiB.
+    stand.answerNext(200, "{ not json");
+    expect(await errorOf(rp.collect(orderRef))).toMatchObject({ source: "transport", code: "unreadable-answer", status: 200 });
+    stand.answerNext(200, { orderRef, status: "pending", hintCode: "outstandingTransaction", padding: "x".repeat(MAX_ANSWER_BYTES) });
+    expect(await errorOf(rp.collect(orderRef))).toMatchObject({ source: "transport", code: "unreadable-answer", status: 200 });
+    // The provider goes on after each.
+    await expect(rp.collect(orderRef)).resolves.toEqual({ status: "pending", hintCode: "outstandingTransaction" });
+  });
+
+  it("each request's time-out is 10 seconds, from its start to the answer's end", async () => {
+    expect(REQUEST_TIMEOUT_MS).toBe(10_000);
+    const rp = provider();
+    const before = stand.requests.length;
+    stand.hangNext();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let outcome: unknown = "pending";
+      const started = rp.start(START).then(
+        () => "answered",
+        (error: unknown) => error,
+      );
+      void started.then((value) => {
+        outcome = value;
+      });
+      // setImmediate is not faked: the request reaches the stand-in meanwhile.
+      for (let tick = 0; tick < 10_000 && stand.requests.length === before; tick += 1) {
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      expect(stand.requests.length).toBe(before + 1);
+      vi.advanceTimersByTime(REQUEST_TIMEOUT_MS - 1);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(outcome).toBe("pending");
+      vi.advanceTimersByTime(1);
+      expect(await started).toMatchObject({ source: "transport", code: "timeout" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("an error gives BankID's errorCode and status, and nothing of details", async () => {
+    const rp = provider();
+    const details = `Personnummer ${NUMBER.replace("-", "")} and ${NUMBER}, ${DETAILS_SECRET}`;
+    stand.answerNext(400, { errorCode: "invalidParameters", details });
+    const error = await errorOf(rp.collect("made-up-order"));
+    expect(error).toMatchObject({ source: "bankid", code: "invalidParameters", status: 400 });
+    stand.answerNext(400, { errorCode: "alreadyInProgress", details });
+    const guarded = await guardedBankId(rp)
+      .start({ ...START, personalIdentityNumber: NUMBER })
+      .catch((caught: unknown) => caught);
+    expect(guarded).toBeInstanceOf(BankIdProviderError);
+    expect(guarded).toMatchObject({ call: "start", source: "bankid", kind: "alreadyInProgress", status: 400 });
+    for (const each of [error, guarded as BankIdProviderError]) {
+      const seen = `${each.message} ${JSON.stringify(each)} ${String(each.stack)} ${String(each.cause)}`;
+      expect(seen).not.toContain(DETAILS_SECRET);
+      expect(seen).not.toContain(NUMBER);
+      expect(seen).not.toContain(NUMBER.replace("-", ""));
+      expect(seen).not.toContain("details");
+    }
+  });
+
+  it("an errorCode of another form, or none, gives the status's code: 401 and 403 unauthorized, 404 notFound, 405 methodNotAllowed, 415 unsupportedMediaType, and unknown-code for any other status", async () => {
+    const rp = provider();
+    const cases: readonly (readonly [number, unknown, string])[] = [
+      [401, { details: "x" }, "unauthorized"],
+      [403, "", "unauthorized"],
+      [404, "not json", "notFound"],
+      [405, { errorCode: "", details: "" }, "methodNotAllowed"],
+      [415, { errorCode: "has space" }, "unsupportedMediaType"],
+      [400, { errorCode: "x".repeat(65) }, "unknown-code"],
+      [400, { errorCode: 7 }, "unknown-code"],
+      [400, [], "unknown-code"],
+      [502, {}, "unknown-code"],
+      [503, null, "unknown-code"],
+      [405, { errorCode: "x".repeat(64) }, "x".repeat(64)],
+      [408, { errorCode: "requestTimeout", details: "" }, "requestTimeout"],
+      [500, { errorCode: "internalError", details: "" }, "internalError"],
+      [503, { errorCode: "maintenance", details: "" }, "maintenance"],
+      [400, { errorCode: "aNewCode2", details: "" }, "aNewCode2"],
+      [404, { errorCode: "notFound", details: "x".repeat(MAX_ANSWER_BYTES) }, "notFound"],
+      [400, { errorCode: "invalidParameters", details: "x".repeat(MAX_ANSWER_BYTES) }, "unknown-code"],
+    ];
+    for (const [status, body, code] of cases) {
+      stand.answerNext(status, body);
+      expect(await errorOf(rp.collect("made-up-order")), `${String(status)} ${JSON.stringify(body).slice(0, 40)}`).toMatchObject({ source: "bankid", code, status });
+    }
+  });
+
+  it("reads only the fields it needs, and an unknown field changes nothing", async () => {
+    const rp = provider();
+    const tokens = { orderRef: "a1b2-made-up", autoStartToken: "c3d4-made-up", qrStartToken: "e5f6-made-up", qrStartSecret: "g7h8-made-up-qr-secret" };
+    stand.answerNext(200, { ...tokens, somethingNew: { nested: true }, risk: "low" });
+    expect(await rp.start(START)).toEqual(tokens);
+    stand.answerNext(200, { orderRef: tokens.orderRef, status: "pending", hintCode: "userSign", somethingNew: 1 });
+    expect(await rp.collect(tokens.orderRef)).toEqual({ status: "pending", hintCode: "userSign" });
+    stand.answerNext(200, { orderRef: tokens.orderRef, status: "failed", hintCode: "a code BankID adds later", extra: [] });
+    expect(await rp.collect(tokens.orderRef)).toEqual({ status: "failed", hintCode: "a code BankID adds later" });
+    stand.answerNext(200, {
+      orderRef: tokens.orderRef,
+      status: "complete",
+      newField: "x",
+      completionData: {
+        user: { personalNumber: "199001012385", name: "Saga Provperson", givenName: "Saga", surname: "Provperson", newUserField: 1 },
+        device: { ipAddress: "::ffff:198.51.100.9", uhi: "made-up", newDeviceField: true },
+        bankIdIssueDate: "2025-03-14Z",
+        signature: "bWFkZS11cA==",
+        ocspResponse: "bWFkZS11cA==",
+        risk: "low",
+        somethingNew: {},
+      },
+    });
+    expect(await rp.collect(tokens.orderRef)).toEqual({ status: "complete", personalIdentityNumber: NUMBER, deviceIpAddress: "::ffff:198.51.100.9" });
+    // A cancel's 200 counts, whatever its body.
+    stand.answerNext(200, "anything at all");
+    await expect(rp.cancel(tokens.orderRef)).resolves.toBeUndefined();
+  });
+
+  it("a missing or malformed needed field is unreadable", async () => {
+    const rp = provider();
+    const tokens = { orderRef: "a1b2-made-up", autoStartToken: "c3d4-made-up", qrStartToken: "e5f6-made-up", qrStartSecret: "g7h8-made-up-qr-secret" };
+    const user = { personalNumber: "199001012385" };
+    const device = { ipAddress: "198.51.100.9" };
+    const starts: readonly unknown[] = [
+      null,
+      [],
+      "text",
+      { ...tokens, qrStartSecret: undefined },
+      { ...tokens, orderRef: "" },
+      { ...tokens, orderRef: "has space" },
+      { ...tokens, autoStartToken: 7 },
+      { ...tokens, qrStartToken: "x".repeat(256) },
+      { ...tokens, qrStartSecret: "x".repeat(15) },
+      { ...tokens, qrStartSecret: "x".repeat(257) },
+      { ...tokens, qrStartSecret: "åäö-made-up-secret" },
+    ];
+    for (const body of starts) {
+      stand.answerNext(200, body);
+      expect(await errorOf(rp.start(START)), JSON.stringify(body)).toMatchObject({ source: "transport", code: "unreadable-answer", status: 200 });
+    }
+    const collects: readonly unknown[] = [
+      {},
+      { status: "done" },
+      { status: "pending" },
+      { status: "failed", hintCode: 3 },
+      { status: "complete" },
+      { status: "complete", completionData: { device } },
+      { status: "complete", completionData: { user } },
+      { status: "complete", completionData: { user: { personalNumber: "19900101238" }, device } },
+      { status: "complete", completionData: { user: { personalNumber: "19900101-2385" }, device } },
+      { status: "complete", completionData: { user, device: { ipAddress: "not an address" } } },
+      { status: "complete", completionData: { user, device: { ipAddress: 5 } } },
+      { status: "complete", completionData: "user" },
+    ];
+    for (const body of collects) {
+      stand.answerNext(200, body);
+      expect(await errorOf(rp.collect(tokens.orderRef)), JSON.stringify(body)).toMatchObject({ source: "transport", code: "unreadable-answer", status: 200 });
+    }
+  });
+
+  it("reuses one connection across calls", async () => {
+    const before = stand.requests.length;
+    const rp = provider();
+    const { orderRef } = await rp.start(START);
+    await rp.collect(orderRef);
+    await rp.collect(orderRef);
+    await rp.cancel(orderRef);
+    const connections = new Set(stand.requests.slice(before).map((each) => each.connection));
+    expect(connections.size).toBe(1);
+    // Another provider has a connection of its own.
+    await provider().start(START);
+    expect(stand.requests.at(-1)?.connection).not.toBe([...connections][0]);
+  });
+});
