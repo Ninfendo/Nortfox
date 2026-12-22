@@ -1,8 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Weekly updates, one grouped PR per ecosystem. A version is proposed once it
+# Weekly updates: one grouped PR per ecosystem for the minor and patch
+# updates, and a PR of its own for each major. A version is proposed once it
 # is a week old, well past the three-day minimum release age that
 # pnpm-workspace.yaml sets for every install.
+#
+# Each group's update-types takes only minor and patch, so a major stays out
+# of the group, and Dependabot raises it in a PR of its own. There it comes
+# with the changes it asks for, and it never holds back the group's other
+# updates (issue #188; scripts/guards/dependabot.test.ts).
 
 version: 2
 updates:
@@ -22,6 +28,7 @@ updates:
     groups:
       npm:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
 
   - package-ecosystem: github-actions
     directory: /
@@ -32,3 +39,4 @@ updates:
     groups:
       github-actions:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
