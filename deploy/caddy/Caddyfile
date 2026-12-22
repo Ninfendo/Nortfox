@@ -55,7 +55,9 @@
 # The install's brand logos (deploy/README.md, Brand logos) are under
 # /brand-logos/, from the folder that compose.override.yaml mounts at
 # /srv/brand-logos, read-only: the four names alone, and 404 for any other
-# path and a missing file, never the page. The path's own CSP takes the
+# path and a missing file, never the page. @logo matches only a file of the
+# four names that is there, so the SVG type goes with that file alone, and a
+# missing one gets a plain 404. The path's own CSP takes the
 # site's place there: a logo opened on its own loads nothing, runs nothing,
 # keeps only its inline styles, and no site can frame it. no-cache, since the
 # install may change a file while the stack is stopped. A logo goes out with
@@ -103,6 +105,9 @@
 
 	@logo {
 		path /brand-logos/bankid.svg /brand-logos/google.svg /brand-logos/microsoft.svg /brand-logos/apple.svg
+		file {
+			root /srv
+		}
 	}
 
 	handle /brand-logos/* {
