@@ -212,7 +212,8 @@ describe("the BankID sign-in", () => {
     expect(answer.kind).toBe("other-device");
     expect(answer.orderId).toMatch(/^nfb_[A-Za-z0-9_-]{43}$/);
     const order = fake.orderOf(answer);
-    expect(order.start).toEqual({ endUserIp: "192.0.2.7", kind: "other-device" });
+    // With the login's text for the BankID app, in Swedish (slice 2f, part 4).
+    expect(order.start).toEqual({ endUserIp: "192.0.2.7", kind: "other-device", userVisibleData: "Logga in på NortFox" });
     expect(answer.qrData).toBe(qrDataOf(order.started.qrStartToken, order.started.qrStartSecret, 0));
     // The order is bound to the login cookie that the answer sets: a new one, for 10 minutes.
     const login = setCookiesOf(started)["__Host-nortfox-login"];

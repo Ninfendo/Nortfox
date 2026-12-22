@@ -7,7 +7,8 @@
 //
 // - startBankIdLogin asks the provider to start an order of the kind that the
 //   body names, with the address of the person's request (a request with
-//   none is refused before the provider, with 500 and a report), and keeps
+//   none is refused before the provider, with 500 and a report) and the
+//   login's text for the BankID app, in Swedish (bankid/texts.ts), and keeps
 //   it in access.bankid_orders for 10 minutes, bound to the browser's login
 //   cookie: the one the browser holds, or a new one, which the answer sets
 //   for 10 minutes either way. The order keeps the authorization request
@@ -100,6 +101,7 @@ import {
   type QrSource,
 } from "./bankid/orders.ts";
 import type { BankIdProvider } from "./bankid/provider.ts";
+import { loginText } from "./bankid/texts.ts";
 import { checkAttempt, countPasswordAttempt, failedAttempt, rightAttempt, type Login, type PasswordAttempt } from "./login.ts";
 import { openSession } from "./sign-in.ts";
 import { message } from "@nortfox/i18n";
@@ -171,7 +173,7 @@ export const startBankIdLoginHandler = handleNone(startBankIdLogin, async (call,
   if (thisDevice !== undefined && "problems" in thisDevice) {
     return invalidInput(thisDevice.problems);
   }
-  const started = await provider.start({ endUserIp, kind: body.kind, ...(thisDevice === undefined ? {} : { returnUrl: thisDevice.returnUrl }) });
+  const started = await provider.start({ endUserIp, kind: body.kind, ...(thisDevice === undefined ? {} : { returnUrl: thisDevice.returnUrl }), userVisibleData: loginText() });
   const at = call.now();
   const orderId = newToken("bankidOrder");
   await database.write({ channel }, async (tx) => {

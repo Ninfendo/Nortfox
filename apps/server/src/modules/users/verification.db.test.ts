@@ -772,7 +772,13 @@ describe("a change of login data", () => {
       const { person, number, session } = await bankIdSigned();
       const order = await jsonOf<BankIdOrderAnswer>(await startVerification(server, session, "updateMe", { name: "Alva Väntar" }, undefined, "198.51.100.23"), 201);
       expect(order.orderId).toMatch(/^nfb_[A-Za-z0-9_-]{43}$/);
-      expect(server.bankId.orderOf(order).start).toEqual({ endUserIp: "198.51.100.23", kind: "other-device", personalIdentityNumber: number });
+      // With the change's text for the BankID app (slice 2f, part 4).
+      expect(server.bankId.orderOf(order).start).toEqual({
+        endUserIp: "198.51.100.23",
+        kind: "other-device",
+        personalIdentityNumber: number,
+        userVisibleData: "Godkänn ändring av namn på ditt NortFox ID",
+      });
       server.clock.advance(2 * SECOND);
       const pending = await jsonOf<{ status: string; hintCode: string; qrData: string }>(await collectVerification(server, session, order.orderId));
       expect(pending).toMatchObject({ status: "pending", hintCode: "outstandingTransaction" });
@@ -877,12 +883,20 @@ describe("a change of login data", () => {
       expect(await jsonOf(await collectVerification(server, session, "nfb_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"), 422)).toEqual(unknown);
     });
 
-    it("the order for deleteMe passes the provider its userVisibleData text, and one for updateMe none", async () => {
+    it("the order for deleteMe passes the provider its userVisibleData text, and one for updateMe its text by the change", async () => {
       const { session } = await bankIdSigned();
       const deletion = await started(session, "deleteMe", { confirmation: true });
       expect(server.bankId.orderOf(deletion).start.userVisibleData).toBe(DELETION_TEXT);
       const name = await started(session, "updateMe", { name: "Alva Text" });
-      expect(server.bankId.orderOf(name).start).not.toHaveProperty("userVisibleData");
+      expect(server.bankId.orderOf(name).start.userVisibleData).toBe("Godkänn ändring av namn på ditt NortFox ID");
+      const mobile = await started(session, "updateMe", { mobile: "070-174 06 26" });
+      expect(server.bankId.orderOf(mobile).start.userVisibleData).toBe("Godkänn ändring av mobilnummer på ditt NortFox ID");
+      const removed = await started(session, "updateMe", { mobile: null });
+      expect(server.bankId.orderOf(removed).start.userVisibleData).toBe("Godkänn borttagning av mobilnummer på ditt NortFox ID");
+      const both = await started(session, "updateMe", { name: "Alva Text", mobile: null });
+      expect(server.bankId.orderOf(both).start.userVisibleData).toBe("Godkänn ändring av ditt NortFox ID");
+      const unlink = await started(session, "unlinkOidc", { provider: "google" });
+      expect(server.bankId.orderOf(unlink).start.userVisibleData).toBe("Godkänn bortkoppling av ett kopplat konto från ditt NortFox ID");
     });
 
     it.each([

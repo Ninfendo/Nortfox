@@ -366,15 +366,10 @@ async function passwordMatches(call: CheckCall, password: string, pointer: strin
   return right && stored !== undefined ? { hash: stored, pointer } : undefined;
 }
 
-/** The text that the BankID app shows for a deletion of the NortFox ID (the owner's choice Q of 2026-12-01; slice 2f's draft text), as plain text. */
-export const DELETION_TEXT = "Godkänn borttagning av ditt NortFox ID";
-
 /** What BankID may approve of one operation's change. */
 export interface BankIdApproval {
   /** The field that BankID may not approve when the change holds it, since it gives out another way to sign in: the change then needs the password, whole. */
   readonly passwordOnly?: string;
-  /** The text that the BankID app shows the person for the change, as plain text, when it has one. */
-  readonly userVisibleData?: string;
 }
 
 /**
@@ -384,14 +379,15 @@ export interface BankIdApproval {
  * the change refuses an order for one that is not. updateMe approves the name
  * and the mobile number, and not a new personal e-mail address, also with
  * another field; unlinkOidc an unlink, of the provider that its change
- * names; deleteMe the deletion, with its text for the BankID app. enrolTotp
+ * names; deleteMe the deletion. Each order's text for the BankID app is in
+ * auth/bankid/texts.ts (slice 2f, issue section 7). enrolTotp
  * (which confirmTotp completes), updateTwoStep, createRecoveryCode and
  * linkOidc need the password.
  */
 export const BANKID_VERIFIABLE: Readonly<Partial<Record<VerifiedChange, BankIdApproval>>> = {
   updateMe: { passwordOnly: "email" },
   unlinkOidc: {},
-  deleteMe: { userVisibleData: DELETION_TEXT },
+  deleteMe: {},
 };
 
 /** The refusal of a BankID verification in a session that did not come from a BankID login (the owner's choice D of 2026-12-01). */
