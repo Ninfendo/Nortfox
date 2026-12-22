@@ -25,7 +25,11 @@
 // writes it: "uses: actions/checkout@<SHA> # v7.0.1" (actionPins). A tag or a
 // branch can move to other code; a commit cannot. Every use of one action has
 // the same pin, so an update moves all of them in one PR. The tests take each
-// pin from the workflows, so they pass such an update.
+// pin from the workflows, so they pass such an update. The pin check reads one
+// line at a time too, so outside run: it fails each form that could hide a
+// uses: key from it: a backslash, a key after "? ", an alias as a key, a { }
+// or [ ] form but {} and a one-line list of plain words, and a character that
+// YAML reads as a line break.
 
 /** The types of pull_request_target event that start the workflow. */
 export const APPROVAL_EVENT_TYPES = ["opened", "synchronize", "reopened", "edited", "ready_for_review", "labeled", "unlabeled"];
@@ -165,11 +169,14 @@ function isPlainLine(line: string): boolean {
   return !/^[|>]/.test(value);
 }
 
-/** Whether a line, its comment taken off, holds a { } or [ ] form, an index or a .* filter. */
-function hidesInBrackets(line: string): boolean {
+/** Whether a line's value, outside its ${{ }} marks, holds what `pattern` finds, and is not a PLAIN_FLOW form. */
+function holdsBeyondPlainFlow(line: string, pattern: RegExp): boolean {
   const value = (keyOf(line)?.rest ?? line).trim();
-  return !PLAIN_FLOW.test(value) && /[[\]{}]|\.\s*\*/.test(value.replaceAll("${{", "").replaceAll("}}", ""));
+  return !PLAIN_FLOW.test(value) && pattern.test(value.replaceAll("${{", "").replaceAll("}}", ""));
 }
+
+/** Whether a line, its comment taken off, holds a { } or [ ] form, an index or a .* filter. */
+const hidesInBrackets = (line: string): boolean => holdsBeyondPlainFlow(line, /[[\]{}]|\.\s*\*/);
 
 /** A key line as the guard reads it: where its key sits, and whether it starts a list item. */
 interface Entry {
@@ -314,12 +321,29 @@ export interface ActionPin {
 }
 
 /**
- * A uses: key, its comment taken off the line: at the line's start, after
- * "- ", or in a { } form, also in quotes or with a space before its colon.
+ * A uses: key: at the line's start, after "- ", or in a { } or [ ] form, also
+ * in quotes or with a space before its colon.
  */
-const USES_KEY = /(?:^|[\s{,])(["']?)uses\1\s*:/;
+const USES_KEY = /(?:^|[\s{[,])(["']?)uses\1\s*:/;
 /** A uses: line as the pin rule wants it: the action, its full commit SHA in lower-case hex, and its version comment. */
 const PINNED_USES = /^ *(?:- )?uses: ([\w.-]+\/[\w.-]+(?:\/[\w.-]+)*)@([0-9a-f]{40}) # (v\d+(?:\.\d+)*)$/;
+/**
+ * A quote that can open a quoted text: one after no letter, digit or _, so
+ * not the one in "the PR's". Within quotes, " #" is text, not a comment.
+ */
+const OPENING_QUOTE = /(?<!\w)["']/;
+/** A key that the line does not spell out: one after "? ", and an alias, as in "*name :". */
+const HIDDEN_KEY = /^\s*(?:-\s+)*(?:\?(?:\s|$)|\*\S+\s*:(?:\s|$))/;
+
+/**
+ * Whether the pin check cannot tell if a line, as it reads it, holds a uses:
+ * key. A backslash is an escape in a quoted text, so "u\x73es" is uses. A key
+ * after "? " can stand on the lines below, and an alias can be a key. A { }
+ * or [ ] form can go on over the lines below, where a line in quotes may
+ * start with "#", which the check reads as a comment.
+ */
+const hidesUses = (text: string): boolean =>
+  text.includes("\\") || HIDDEN_KEY.test(text) || holdsBeyondPlainFlow(text, /[[\]{}]/);
 
 /**
  * The pin of each action that the workflows use, by its name in lower case,
@@ -327,21 +351,40 @@ const PINNED_USES = /^ *(?:- )?uses: ([\w.-]+\/[\w.-]+(?:\/[\w.-]+)*)@([0-9a-f]{
  * key, outside a run: step and its text, must be one plain "uses:" line that
  * pins its action to a full commit SHA, with its version in a comment after
  * it. Every use of one action, in any of the workflows, must have the same
- * pin. The workflows are given by file name.
+ * pin. The check reads one line at a time, so outside run: it also fails a
+ * line where it cannot tell whether a uses: key is there (hidesUses), and a
+ * character that YAML reads as a line break, on any line. The workflows are
+ * given by file name.
  */
 export function actionPins(workflows: ReadonlyMap<string, string>): { pins: ReadonlyMap<string, ActionPin>; problems: string[] } {
   /** Each action's pin, and where the action is first used. */
   const first = new Map<string, { pin: ActionPin; where: string }>();
   const problems: string[] = [];
+  const unreadable = (where: string, line: string): string =>
+    `${where}: "${line.trim()}". The pin check reads one line at a time, so it cannot tell whether this line holds a uses: key. ` +
+    'Outside run:, it takes no backslash, no key after "? ", no alias as a key, no character that YAML reads as a line break, ' +
+    "and no { } or [ ] form but {} and a one-line list of plain words.";
   for (const [file, text] of workflows) {
     const lines = text.split(/\r?\n/);
     const runs = runLines(lines);
     for (const [index, line] of lines.entries()) {
-      // A run: step is text for the shell, and a comment is no part of the YAML.
-      if (runs.keys.has(index) || runs.bodies.has(index) || !isContent(line) || !USES_KEY.test(withoutComment(line))) {
+      const where = `${file}, line ${String(index + 1)}`;
+      // YAML starts a new line there, so a comment or the text of a run: step could end before a uses: key.
+      if (LINE_BREAK.test(line)) {
+        problems.push(unreadable(where, line));
         continue;
       }
-      const where = `${file}, line ${String(index + 1)}`;
+      // A run: step is text for the shell, and a comment is no part of the YAML.
+      if (runs.keys.has(index) || runs.bodies.has(index) || !isContent(line)) {
+        continue;
+      }
+      const read = OPENING_QUOTE.test(line) ? line : withoutComment(line);
+      if (!USES_KEY.test(read)) {
+        if (hidesUses(read)) {
+          problems.push(unreadable(where, line));
+        }
+        continue;
+      }
       const pinned = PINNED_USES.exec(line);
       if (pinned === null) {
         problems.push(

@@ -402,6 +402,10 @@ describe("the pins of the workflows' actions", () => {
   const RULE =
     'Each action must be pinned to a full commit SHA, 40 characters of lower-case hex, with its version in a comment after it: "uses: <action>@<SHA> # v<version>".';
   const ONE_PIN = "Give every use of an action the same pin.";
+  const UNREADABLE =
+    "The pin check reads one line at a time, so it cannot tell whether this line holds a uses: key. " +
+    'Outside run:, it takes no backslash, no key after "? ", no alias as a key, no character that YAML reads as a line break, ' +
+    "and no { } or [ ] form but {} and a one-line list of plain words.";
 
   /** Both workflows, with the first `from` in one of them replaced; the text must be there. */
   function withChange(file: string, from: string, to: string): Map<string, string> {
@@ -450,16 +454,58 @@ describe("the pins of the workflows' actions", () => {
         expect(actionPins(withChange(file, from, to)).problems).toEqual([`${where(file, from)}: "${to.trim()}". ${RULE}`]);
       }
     }
-    // A quoted key, a space before the colon, two spaces after it, and a { } form, also with the full pin.
+    // A quoted key, a space before the colon, two spaces after it, and a { } or [ ] form, also with the full pin.
+    // Within quotes, " #" is text, so the line is read whole.
     for (const to of [
       `- "uses": ${CHECKOUT_PIN}`,
       `- 'uses': ${CHECKOUT_PIN}`,
       `- uses : ${CHECKOUT_PIN}`,
       `- uses:  ${CHECKOUT_PIN}`,
       "- { uses: actions/checkout@main }",
+      "- {uses: actions/checkout@main}",
       `- {name: Check out, "uses": ${CHECKOUT}} # ${version}`,
+      `- {name: Check out,uses: ${CHECKOUT}} # ${version}`,
+      '- {name: "Check out #1", uses: actions/checkout@main}',
+      "- {name: 'Check out #1', uses: actions/checkout@main}",
+      "- [uses: actions/checkout@main]",
     ]) {
       expect(actionPins(withChange("ci.yml", first, to)).problems).toEqual([`${where("ci.yml", first)}: "${to}". ${RULE}`]);
+    }
+    // A uses: key at the start of a line.
+    const atStart = withChange("ci.yml", "\njobs:\n", "\nuses: actions/checkout@main\njobs:\n");
+    expect(actionPins(atStart).problems).toEqual([
+      `${where("ci.yml", "uses: actions/checkout@main", atStart.get("ci.yml"))}: "uses: actions/checkout@main". ${RULE}`,
+    ]);
+  });
+
+  it("fails a line where it cannot tell whether a uses: key is there, as it reads one line at a time", () => {
+    const first = `- uses: ${CHECKOUT_PIN}`;
+    // Each holds a uses: key that GitHub reads: by an escape, after "? ", by an alias, or in a { } form over more lines,
+    // where a line in quotes starts with "#". The problem names the first line of each.
+    for (const [to, line] of [
+      ['- "u\\x73es": actions/checkout@main', '- "u\\x73es": actions/checkout@main'],
+      ["- ? uses\n        : actions/checkout@main", "- ? uses"],
+      ["- ?\n          uses\n        : actions/checkout@main", "- ?"],
+      ["- *uses : actions/checkout@main", "- *uses : actions/checkout@main"],
+      ['- {name: "Check out\n        #", uses: actions/checkout@main}', '- {name: "Check out'],
+      ["- {name: Check out #1, uses: actions/checkout@main}", "- {name: Check out #1, uses: actions/checkout@main}"],
+      ["- {name: Check out, with: {persist-credentials: false}}", "- {name: Check out, with: {persist-credentials: false}}"],
+    ] as const) {
+      expect(actionPins(withChange("ci.yml", first, to)).problems).toEqual([`${where("ci.yml", first)}: "${line}". ${UNREADABLE}`]);
+    }
+    // A key after "? " needs no "- " before it.
+    const from = `  uses: ${CHECKOUT_PIN}`;
+    expect(actionPins(withChange("approvals.yml", from, "  ? uses\n        : actions/checkout@main")).problems).toEqual([
+      `${where("approvals.yml", from)}: "? uses". ${UNREADABLE}`,
+    ]);
+    // YAML reads a line break here, where the check reads none: in a comment, and in the text of a run: step.
+    const comment = withChange("ci.yml", "    steps:\n", "    steps:\n      # Check out       - uses: actions/checkout@main\n");
+    const script = withChange("ci.yml", "          count=0\n", "          count=0\r      - uses: actions/checkout@main\n");
+    for (const [workflows, line] of [
+      [comment, "# Check out       - uses: actions/checkout@main"],
+      [script, "count=0\r      - uses: actions/checkout@main"],
+    ] as const) {
+      expect(actionPins(workflows).problems).toEqual([`${where("ci.yml", line, workflows.get("ci.yml"))}: "${line}". ${UNREADABLE}`]);
     }
   });
 
@@ -512,10 +558,14 @@ describe("the pins of the workflows' actions", () => {
 
   it("reads no comment and nothing in a run: step, and finds nothing where nothing is", () => {
     const comment = withChange("ci.yml", "    steps:\n", "    steps:\n      # uses: actions/checkout@v7\n");
+    const atStart = withChange("ci.yml", "\njobs:\n", "\n# uses: actions/checkout@v7\njobs:\n");
     const after = withChange("ci.yml", "      - name: Install\n", "      - name: Install # uses: actions/checkout@v7\n");
+    // A quote inside a word opens no quoted text, and {} is a whole { } form, so the comment after each is cut.
+    const word = withChange("ci.yml", "      - name: The web app's build\n", "      - name: The web app's build # uses: [actions/checkout@v7\n");
+    const empty = withChange("ci.yml", "\npermissions: {}\n", "\npermissions: {} # uses: {actions/checkout@v7\n");
     const script = withChange("ci.yml", "          count=0\n", "          count=0\n          uses: actions/checkout@v7\n");
-    const run = withChange("ci.yml", "        run: pnpm fixtures\n", '        run: echo "uses: actions/checkout@v7"\n');
-    for (const workflows of [comment, after, script, run]) {
+    const run = withChange("ci.yml", "        run: pnpm fixtures\n", "        run: echo uses: actions/checkout@v7\n");
+    for (const workflows of [comment, atStart, after, word, empty, script, run]) {
       expect(actionPins(workflows)).toEqual(actionPins(WORKFLOWS));
     }
     expect(actionPins(new Map([["other.yml", "name: Other\n"]]))).toEqual({ pins: new Map(), problems: [] });
