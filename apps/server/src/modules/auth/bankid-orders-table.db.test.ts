@@ -16,9 +16,9 @@
 // person's own number. Only the right login cookie or session with the
 // right nonce's hash moves it on, once. A signed order that fails keeps no
 // personnummer, and a login order no identity. An unknown personnummer fails
-// an order for another device and keeps nothing (the server still rolls
-// that back until part 2b). The start address changes only when the rekey
-// command moves it. The people, the numbers and the sealed values are made up.
+// an order for another device and keeps nothing (since part 2b the server
+// commits that). The start address changes only when the rekey command moves
+// it. The people, the numbers and the sealed values are made up.
 
 import { randomBytes, randomUUID } from "node:crypto";
 import type { Client } from "pg";

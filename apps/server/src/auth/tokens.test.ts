@@ -29,8 +29,19 @@ describe("a token", () => {
       mcpRefresh: "r",
       bankidOrder: "b",
       oidcState: "f",
+      bankidNonce: "n",
     });
     expect(new Set(Object.values(TOKEN_LETTERS)).size).toBe(KINDS.length);
+  });
+
+  it("the nonce of a BankID order for this device is a token kind of its own, nfn_, which no other kind's form takes", () => {
+    const nonce = newToken("bankidNonce");
+    expect(nonce).toMatch(/^nfn_[A-Za-z0-9_-]{43}$/);
+    expect(tokenKind(nonce)).toBe("bankidNonce");
+    // A nonce is no order id, no login cookie and no session: each of those reads another letter.
+    for (const kind of KINDS.filter((other) => other !== "bankidNonce")) {
+      expect(tokenKind(`nf${TOKEN_LETTERS[kind]}_${nonce.slice(4)}`)).toBe(kind);
+    }
   });
 
   it.each(KINDS)("of the kind %s is nf, its letter, an underscore and 43 characters of base64url from 32 random bytes", (kind) => {

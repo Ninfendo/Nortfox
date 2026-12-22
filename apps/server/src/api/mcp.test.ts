@@ -1958,15 +1958,51 @@ const ACTIVITY_TOOLS = [
   },
 ];
 
-/** A BankID order's answer: NortFox's id of it, and what the BankID app is started with. */
+/** The kind of a BankID order (slice 2f): the BankID app on another device, by the QR code, or on this device. */
+const BANKID_KIND = {
+  type: "string",
+  enum: ["other-device", "this-device"],
+  description:
+    "How the person uses the BankID app. other-device: the app on another device scans the QR code, from qrData. " +
+    "this-device: the app on this device, which autoStartToken opens; when the person is done, the app opens the return URL, which carries the order's nonce.",
+};
+
+/** The return path of a start of an order for this device. */
+const RETURN_PATH = {
+  type: "string",
+  maxLength: 512,
+  pattern: String.raw`^\/(?!\/)[^\\#]*$`,
+  description:
+    "Only for this-device: the path, with its query, of the page that starts the order. The BankID app opens it on the install's origin when the person is done, " +
+    "so the app most likely returns to that tab. It starts with one /, and has no // at its start, no backslash, no # and no control character. " +
+    "The whole return URL, the install's origin, the path and #nonce= with the nonce, stays within BankID's 512 characters: a longer one gets 400 at /returnPath. " +
+    "Without it the path is /login for a sign-in and /me for a verification.",
+};
+
+/** The nonce that a collect of an order for this device brings. */
+const BANKID_NONCE = {
+  type: "string",
+  pattern: "^nfn_[A-Za-z0-9_-]{43}$",
+  description:
+    "Only for this-device, once the BankID app has opened the return URL: the nonce from its fragment, #nonce=<nonce>. Send it with every collect from then on, and {} before it comes. " +
+    "A nonce that is not the order's fails the order. Until it comes, an order that BankID has completed answers pending, with nothing about the person.",
+};
+
+/** A BankID order's answer: NortFox's id of it, its kind, and what the BankID app is started with. */
 const BANKID_ORDER = {
   type: "object",
   properties: {
     orderId: { type: "string", pattern: BANKID_ORDER_PATTERN, description: "NortFox's id of the BankID order, for its collect. It works for 10 minutes, and no answer gives it again." },
-    autoStartToken: { type: "string", description: "What starts the BankID app on the same device, in its link bankid:///?autostarttoken=<token>. No answer gives it again." },
-    qrData: { type: "string", description: "The data of BankID's animated QR code now, for the BankID app on another device. Each collect gives fresh data." },
+    kind: BANKID_KIND,
+    autoStartToken: {
+      type: "string",
+      description:
+        "Only for this-device: what starts the BankID app on this device, in the link https://app.bankid.com/?autostarttoken=<token> on a phone or a tablet, " +
+        "and bankid:///?autostarttoken=<token> on a computer, with no redirect parameter. No answer gives it again, and no answer of an order for another device gives it at all.",
+    },
+    qrData: { type: "string", description: "Only for other-device: the data of BankID's animated QR code now, for the BankID app on another device. Each collect gives fresh data." },
   },
-  required: ["orderId", "autoStartToken", "qrData"],
+  required: ["orderId", "kind"],
   additionalProperties: false,
   description: "A BankID order that waits for the person's BankID app.",
 };
@@ -1974,11 +2010,12 @@ const BANKID_ORDER = {
 const HINT_CODE = {
   description:
     "BankID's hint code, which tells the screen what to show: such as outstandingTransaction or userSign while the order waits, " +
-    "or userCancel or expiredTransaction in the answer of the collect that found the order failed at BankID. A later collect of a failed order gives none.",
+    "or userCancel or expiredTransaction in the answer of the collect that found the order failed at BankID. A later collect of a failed order gives none. " +
+    "Neither does an order for this device that BankID has completed while its nonce has not come.",
   type: "string",
 };
 
-const QR_DATA = { description: "While the order is pending: the data of BankID's animated QR code now.", type: "string" };
+const QR_DATA = { description: "While an order for another device is pending: the data of BankID's animated QR code now.", type: "string" };
 
 /** An OIDC provider's id, in a path. */
 const OIDC_PROVIDER = {
@@ -2130,9 +2167,11 @@ const BANKID_TOOLS = [
           description:
             "The change that a BankID order is started for: the body that the change will send, without its verification, and for linkOidc and unlinkOidc the provider of the path. The order works only for exactly this change.",
         },
+        kind: BANKID_KIND,
+        returnPath: RETURN_PATH,
         idempotencyKey: SECRET_IDEMPOTENCY_KEY,
       },
-      required: ["operation", "change", "idempotencyKey"],
+      required: ["operation", "change", "kind", "idempotencyKey"],
       additionalProperties: false,
     },
     outputSchema: BANKID_ORDER,
@@ -2144,7 +2183,11 @@ const BANKID_TOOLS = [
     description: `Collects a BankID verification of a change of your login data. ${BROWSER_SESSION}`,
     inputSchema: {
       type: "object",
-      properties: { orderId: { type: "string", pattern: BANKID_ORDER_PATTERN, description: "The order's id, which startBankIdVerification gave." }, idempotencyKey: SECRET_IDEMPOTENCY_KEY },
+      properties: {
+        orderId: { type: "string", pattern: BANKID_ORDER_PATTERN, description: "The order's id, which startBankIdVerification gave." },
+        nonce: BANKID_NONCE,
+        idempotencyKey: SECRET_IDEMPOTENCY_KEY,
+      },
       required: ["orderId", "idempotencyKey"],
       additionalProperties: false,
     },
@@ -2169,7 +2212,12 @@ const BANKID_TOOLS = [
     name: "startBankIdLogin",
     title: "Start a BankID sign-in",
     description: "Starts a browser's BankID sign-in. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
-    inputSchema: { type: "object", properties: { authorizationRequestId: AUTHORIZATION_REQUEST_ID }, additionalProperties: false },
+    inputSchema: {
+      type: "object",
+      properties: { authorizationRequestId: AUTHORIZATION_REQUEST_ID, kind: BANKID_KIND, returnPath: RETURN_PATH },
+      required: ["kind"],
+      additionalProperties: false,
+    },
     outputSchema: BANKID_ORDER,
     annotations: { readOnlyHint: false },
   },
@@ -2179,7 +2227,7 @@ const BANKID_TOOLS = [
     description: "Collects a browser's BankID sign-in. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
     inputSchema: {
       type: "object",
-      properties: { orderId: { type: "string", pattern: BANKID_ORDER_PATTERN, description: "The order's id, which startBankIdLogin gave." } },
+      properties: { orderId: { type: "string", pattern: BANKID_ORDER_PATTERN, description: "The order's id, which startBankIdLogin gave." }, nonce: BANKID_NONCE },
       required: ["orderId"],
       additionalProperties: false,
     },

@@ -229,6 +229,12 @@ export const sv = {
   "field.permissions-with-full": "{field} kan inte komma med full: true. Ange ett av de två.",
   "field.recovery-change-missing": "{field} saknas: ange mobile, email, eller emailCode med koden som skickades till den nya adressen.",
   "field.recovery-change-several": "{field} kan inte komma med ett annat av mobile, email och emailCode. Ange ett av dem i varje anrop.",
+  "field.return-path-this-device-only": "{field} gäller bara en order för den här enheten, kind this-device.",
+  "field.path-control-character": "{field} innehåller en radbrytning eller ett annat styrtecken, som en sökväg aldrig innehåller.",
+  "field.return-url-too-long": {
+    one: "{field} gör returadressen längre än {count} tecken, som BankID tar som mest: installationens origin, sökvägen och noncen måste rymmas i dem.",
+    other: "{field} gör returadressen längre än {count} tecken, som BankID tar som mest: installationens origin, sökvägen och noncen måste rymmas i dem.",
+  },
   "field.cursor": "{field} är ingen markör som den här servern skapade för den här listan. Börja om listan utan den.",
   "field.idempotency-key-missing": "{field} saknas. En skrivning tar en idempotensnyckel.",
   "field.idempotency-key-form": "{field} måste vara 1 till 255 tecken av synlig ASCII utan \" och \\.",

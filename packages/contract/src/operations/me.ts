@@ -689,7 +689,76 @@ export const createRecoveryCode = defineOperation({
   writes: true,
 });
 
-/** A BankID order that waits for the person's BankID app: NortFox's id of it, and what the app is started with. */
+/**
+ * The two kinds of BankID order (slice 2f): the BankID app on another
+ * device, which scans the QR code, or the app on this device, which a link
+ * opens and which comes back to the return URL with the order's nonce.
+ */
+export const BANKID_KINDS = ["other-device", "this-device"] as const;
+
+export type BankIdKind = (typeof BANKID_KINDS)[number];
+
+/** The kind of a BankID order, which both starts need, so no client gets a kind it did not choose. */
+const BANKID_KIND = z.enum(BANKID_KINDS).meta({
+  description:
+    "How the person uses the BankID app. other-device: the app on another device scans the QR code, from qrData. " +
+    "this-device: the app on this device, which autoStartToken opens; when the person is done, the app opens the return URL, which carries the order's nonce.",
+});
+
+/**
+ * The path that the BankID app opens on the install's own origin once an
+ * order for this device is done: one slash first and no second right after
+ * it, so it never names another host, and no backslash and no fragment.
+ */
+const RETURN_PATH = /^\/(?!\/)[^\\#]*$/;
+
+/** A control character, C0, DEL or C1, which a return path never holds. */
+const CONTROL_CHARACTER = /\p{Cc}/u;
+
+/** The most characters that BankID takes in a return URL. */
+export const BANKID_RETURN_URL_MAX = 512;
+
+/** The fields of a BankID start's body that choose the kind of the order, and the return path of one for this device. */
+export const BANKID_START_FIELDS = {
+  kind: BANKID_KIND,
+  returnPath: z
+    .string()
+    .max(BANKID_RETURN_URL_MAX)
+    .regex(RETURN_PATH)
+    .check(
+      wellFormed(),
+      z.refine((path: string) => !CONTROL_CHARACTER.test(path), { params: { text: "path-control-character", data: {} } }),
+    )
+    .optional()
+    .meta({
+      description:
+        "Only for this-device: the path, with its query, of the page that starts the order. The BankID app opens it on the install's origin when the person is done, " +
+        "so the app most likely returns to that tab. It starts with one /, and has no // at its start, no backslash, no # and no control character. " +
+        `The whole return URL, the install's origin, the path and #nonce= with the nonce, stays within BankID's ${String(BANKID_RETURN_URL_MAX)} characters: a longer one gets 400 at /returnPath. ` +
+        "Without it the path is /login for a sign-in and /me for a verification.",
+    }),
+};
+
+/** The check of a BankID start's body: a return path only for an order for this device, else a field problem at /returnPath. */
+export function bankIdStartCheck(check: z.core.ParsePayload<{ readonly kind: BankIdKind; readonly returnPath?: string | undefined }>): void {
+  if (check.value.kind !== "this-device" && check.value.returnPath !== undefined) {
+    check.issues.push({ code: "custom", input: check.value, path: ["returnPath"], params: { text: "return-path-this-device-only", data: {} } });
+  }
+}
+
+/** The nonce of a BankID order for this device: nfn_ and 43 characters of base64url. */
+const BANKID_NONCE = /^nfn_[A-Za-z0-9_-]{43}$/;
+
+/** The body of a collect of a BankID order: the nonce of an order for this device, once the return URL has brought it. */
+export const BankIdCollectBody = z.strictObject({
+  nonce: z.string().regex(BANKID_NONCE).optional().meta({
+    description:
+      "Only for this-device, once the BankID app has opened the return URL: the nonce from its fragment, #nonce=<nonce>. Send it with every collect from then on, and {} before it comes. " +
+      "A nonce that is not the order's fails the order. Until it comes, an order that BankID has completed answers pending, with nothing about the person.",
+  }),
+});
+
+/** A BankID order that waits for the person's BankID app: NortFox's id of it, its kind, and what the app is started with. */
 export const BankIdOrder = z
   .strictObject({
     orderId: secret(
@@ -697,8 +766,17 @@ export const BankIdOrder = z
         description: "NortFox's id of the BankID order, for its collect. It works for 10 minutes, and no answer gives it again.",
       }),
     ),
-    autoStartToken: secret(z.string().meta({ description: "What starts the BankID app on the same device, in its link bankid:///?autostarttoken=<token>. No answer gives it again." })),
-    qrData: secret(z.string().meta({ description: "The data of BankID's animated QR code now, for the BankID app on another device. Each collect gives fresh data." })),
+    kind: BANKID_KIND,
+    autoStartToken: secret(
+      z.string().meta({
+        description:
+          "Only for this-device: what starts the BankID app on this device, in the link https://app.bankid.com/?autostarttoken=<token> on a phone or a tablet, " +
+          "and bankid:///?autostarttoken=<token> on a computer, with no redirect parameter. No answer gives it again, and no answer of an order for another device gives it at all.",
+      }),
+    ).optional(),
+    qrData: secret(
+      z.string().meta({ description: "Only for other-device: the data of BankID's animated QR code now, for the BankID app on another device. Each collect gives fresh data." }),
+    ).optional(),
   })
   .meta({ id: "BankIdOrder", description: "A BankID order that waits for the person's BankID app." });
 
@@ -708,9 +786,10 @@ export type BankIdOrder = z.infer<typeof BankIdOrder>;
 const HINT_CODE = z.string().optional().meta({
   description:
     "BankID's hint code, which tells the screen what to show: such as outstandingTransaction or userSign while the order waits, " +
-    "or userCancel or expiredTransaction in the answer of the collect that found the order failed at BankID. A later collect of a failed order gives none.",
+    "or userCancel or expiredTransaction in the answer of the collect that found the order failed at BankID. A later collect of a failed order gives none. " +
+    "Neither does an order for this device that BankID has completed while its nonce has not come.",
 });
-const FRESH_QR_DATA = secret(z.string().meta({ description: "While the order is pending: the data of BankID's animated QR code now." })).optional();
+const FRESH_QR_DATA = secret(z.string().meta({ description: "While an order for another device is pending: the data of BankID's animated QR code now." })).optional();
 
 export const BankIdVerificationStatus = z
   .strictObject({
@@ -775,12 +854,17 @@ export const startBankIdVerification = defineOperation({
     "It works only in a session from a BankID login: any other session gets 422 bankid-login-required, and the password is its verification. " +
     "BankID approves only what gives out no other way to sign in: updateMe's name and mobile number, unlinkOidc and deleteMe. " +
     "A new personal e-mail address, enrolTotp, updateTwoStep, createRecoveryCode and linkOidc get 422 password-verification-required. " +
+    "kind says how the person uses the BankID app: other-device gives qrData, and this-device gives autoStartToken and a return URL with a nonce, to returnPath on the install's origin, or to /me. " +
+    "The order is bound to this session: no other session finds, collects or uses it. " +
     "The answer gives the order's id once, and collectBankIdVerification follows. With no BankID provider set up for the install, it gets 422 bankid-not-configured. " +
     SESSION_ONLY,
-  body: z.strictObject({
-    operation: z.enum(VERIFIED_CHANGES).meta({ description: "The change of login data the order is for, by its operation's id." }),
-    change: Change,
-  }),
+  body: z
+    .strictObject({
+      operation: z.enum(VERIFIED_CHANGES).meta({ description: "The change of login data the order is for, by its operation's id." }),
+      change: Change,
+      ...BANKID_START_FIELDS,
+    })
+    .check(bankIdStartCheck),
   output: BankIdOrder,
   status: 201,
   permission: "signed-in",
@@ -797,13 +881,16 @@ export const collectBankIdVerification = defineOperation({
   tags: ["me"],
   summary: "Collect a BankID verification",
   description:
-    "Gives where the signed-in person's BankID verification stands: pending, with fresh QR data and BankID's hint code; " +
+    "Gives where the signed-in person's BankID verification stands, in the session that started it: pending, with BankID's hint code and, for other-device, fresh QR data; " +
     "failed, with BankID's hint code in the answer of the collect that found the failure, and alone in a later collect of the failed order, since BankID gives the hint code once; " +
     "or complete, once the person's own personnummer signed. " +
-    "A signature by another personnummer fails the order, with no hint code. An order that is unknown, used, past its 10 minutes or another person's gets 422 verification-failed. " +
+    "An order for this device completes only with its nonce in the body: until it comes, an order that BankID has completed answers pending, with no hint code. " +
+    "A nonce that is not the order's, and a device that BankID saw at another address than the order's public start address of the same family, fail the order with 422 verification-failed. " +
+    "A signature by another personnummer fails the order, with no hint code. An order that is unknown, used, past its 10 minutes, another person's or another session's gets 422 verification-failed. " +
     "With no BankID provider set up for the install, it gets 422 bankid-not-configured. " +
     SESSION_ONLY,
   params: z.strictObject({ orderId: z.string().regex(BANKID_ORDER_ID).meta({ description: "The order's id, which startBankIdVerification gave." }) }),
+  body: BankIdCollectBody,
   output: BankIdVerificationStatus,
   permission: "signed-in",
   session: "only",

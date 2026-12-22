@@ -1833,19 +1833,26 @@
             "pattern": "^nfb_[A-Za-z0-9_-]{43}$",
             "description": "NortFox's id of the BankID order, for its collect. It works for 10 minutes, and no answer gives it again."
           },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "other-device",
+              "this-device"
+            ],
+            "description": "How the person uses the BankID app. other-device: the app on another device scans the QR code, from qrData. this-device: the app on this device, which autoStartToken opens; when the person is done, the app opens the return URL, which carries the order's nonce."
+          },
           "autoStartToken": {
             "type": "string",
-            "description": "What starts the BankID app on the same device, in its link bankid:///?autostarttoken=<token>. No answer gives it again."
+            "description": "Only for this-device: what starts the BankID app on this device, in the link https://app.bankid.com/?autostarttoken=<token> on a phone or a tablet, and bankid:///?autostarttoken=<token> on a computer, with no redirect parameter. No answer gives it again, and no answer of an order for another device gives it at all."
           },
           "qrData": {
             "type": "string",
-            "description": "The data of BankID's animated QR code now, for the BankID app on another device. Each collect gives fresh data."
+            "description": "Only for other-device: the data of BankID's animated QR code now, for the BankID app on another device. Each collect gives fresh data."
           }
         },
         "required": [
           "orderId",
-          "autoStartToken",
-          "qrData"
+          "kind"
         ],
         "additionalProperties": false,
         "description": "A BankID order that waits for the person's BankID app."
@@ -1939,11 +1946,11 @@
           },
           "hintCode": {
             "type": "string",
-            "description": "BankID's hint code, which tells the screen what to show: such as outstandingTransaction or userSign while the order waits, or userCancel or expiredTransaction in the answer of the collect that found the order failed at BankID. A later collect of a failed order gives none."
+            "description": "BankID's hint code, which tells the screen what to show: such as outstandingTransaction or userSign while the order waits, or userCancel or expiredTransaction in the answer of the collect that found the order failed at BankID. A later collect of a failed order gives none. Neither does an order for this device that BankID has completed while its nonce has not come."
           },
           "qrData": {
             "type": "string",
-            "description": "While the order is pending: the data of BankID's animated QR code now."
+            "description": "While an order for another device is pending: the data of BankID's animated QR code now."
           }
         },
         "required": [
@@ -1967,11 +1974,11 @@
           },
           "hintCode": {
             "type": "string",
-            "description": "BankID's hint code, which tells the screen what to show: such as outstandingTransaction or userSign while the order waits, or userCancel or expiredTransaction in the answer of the collect that found the order failed at BankID. A later collect of a failed order gives none."
+            "description": "BankID's hint code, which tells the screen what to show: such as outstandingTransaction or userSign while the order waits, or userCancel or expiredTransaction in the answer of the collect that found the order failed at BankID. A later collect of a failed order gives none. Neither does an order for this device that BankID has completed while its nonce has not come."
           },
           "qrData": {
             "type": "string",
-            "description": "While the order is pending: the data of BankID's animated QR code now."
+            "description": "While an order for another device is pending: the data of BankID's animated QR code now."
           }
         },
         "required": [
@@ -11890,7 +11897,7 @@
           "me"
         ],
         "summary": "Start a BankID verification",
-        "description": "Starts a BankID order for the signed-in person's personnummer, which approves one change of login data: operation names it, and change holds the body it will send, without its verification. It works only in a session from a BankID login: any other session gets 422 bankid-login-required, and the password is its verification. BankID approves only what gives out no other way to sign in: updateMe's name and mobile number, unlinkOidc and deleteMe. A new personal e-mail address, enrolTotp, updateTwoStep, createRecoveryCode and linkOidc get 422 password-verification-required. The answer gives the order's id once, and collectBankIdVerification follows. With no BankID provider set up for the install, it gets 422 bankid-not-configured. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.",
+        "description": "Starts a BankID order for the signed-in person's personnummer, which approves one change of login data: operation names it, and change holds the body it will send, without its verification. It works only in a session from a BankID login: any other session gets 422 bankid-login-required, and the password is its verification. BankID approves only what gives out no other way to sign in: updateMe's name and mobile number, unlinkOidc and deleteMe. A new personal e-mail address, enrolTotp, updateTwoStep, createRecoveryCode and linkOidc get 422 password-verification-required. kind says how the person uses the BankID app: other-device gives qrData, and this-device gives autoStartToken and a return URL with a nonce, to returnPath on the install's origin, or to /me. The order is bound to this session: no other session finds, collects or uses it. The answer gives the order's id once, and collectBankIdVerification follows. With no BankID provider set up for the install, it gets 422 bankid-not-configured. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.",
         "x-nortfox": {
           "permission": "signed-in",
           "scope": null,
@@ -11948,11 +11955,26 @@
                   },
                   "change": {
                     "$ref": "#/components/schemas/VerifiedChangeBody"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "other-device",
+                      "this-device"
+                    ],
+                    "description": "How the person uses the BankID app. other-device: the app on another device scans the QR code, from qrData. this-device: the app on this device, which autoStartToken opens; when the person is done, the app opens the return URL, which carries the order's nonce."
+                  },
+                  "returnPath": {
+                    "type": "string",
+                    "maxLength": 512,
+                    "pattern": "^\\/(?!\\/)[^\\\\#]*$",
+                    "description": "Only for this-device: the path, with its query, of the page that starts the order. The BankID app opens it on the install's origin when the person is done, so the app most likely returns to that tab. It starts with one /, and has no // at its start, no backslash, no # and no control character. The whole return URL, the install's origin, the path and #nonce= with the nonce, stays within BankID's 512 characters: a longer one gets 400 at /returnPath. Without it the path is /login for a sign-in and /me for a verification."
                   }
                 },
                 "required": [
                   "operation",
-                  "change"
+                  "change",
+                  "kind"
                 ],
                 "additionalProperties": false
               }
@@ -12076,7 +12098,7 @@
           "me"
         ],
         "summary": "Collect a BankID verification",
-        "description": "Gives where the signed-in person's BankID verification stands: pending, with fresh QR data and BankID's hint code; failed, with BankID's hint code in the answer of the collect that found the failure, and alone in a later collect of the failed order, since BankID gives the hint code once; or complete, once the person's own personnummer signed. A signature by another personnummer fails the order, with no hint code. An order that is unknown, used, past its 10 minutes or another person's gets 422 verification-failed. With no BankID provider set up for the install, it gets 422 bankid-not-configured. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.",
+        "description": "Gives where the signed-in person's BankID verification stands, in the session that started it: pending, with BankID's hint code and, for other-device, fresh QR data; failed, with BankID's hint code in the answer of the collect that found the failure, and alone in a later collect of the failed order, since BankID gives the hint code once; or complete, once the person's own personnummer signed. An order for this device completes only with its nonce in the body: until it comes, an order that BankID has completed answers pending, with no hint code. A nonce that is not the order's, and a device that BankID saw at another address than the order's public start address of the same family, fail the order with 422 verification-failed. A signature by another personnummer fails the order, with no hint code. An order that is unknown, used, past its 10 minutes, another person's or another session's gets 422 verification-failed. With no BankID provider set up for the install, it gets 422 bankid-not-configured. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.",
         "x-nortfox": {
           "permission": "signed-in",
           "scope": null,
@@ -12121,6 +12143,24 @@
             "in": "header"
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "nonce": {
+                    "type": "string",
+                    "pattern": "^nfn_[A-Za-z0-9_-]{43}$",
+                    "description": "Only for this-device, once the BankID app has opened the return URL: the nonce from its fragment, #nonce=<nonce>. Send it with every collect from then on, and {} before it comes. A nonce that is not the order's fails the order. Until it comes, an order that BankID has completed answers pending, with nothing about the person."
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Where a BankID verification stands.",
@@ -12188,6 +12228,26 @@
               }
             }
           },
+          "413": {
+            "description": "The body is larger than 1 MiB.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body is not application/json.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "422": {
             "description": "A rule refused the request, or a write's idempotency key belongs to another request.",
             "content": {
@@ -12218,7 +12278,7 @@
           "auth"
         ],
         "summary": "Start a BankID sign-in",
-        "description": "Starts a BankID order for a sign-in, bound to the browser's login cookie, which the answer sets for 10 minutes. The person signs in the BankID app: on the same device with autoStartToken, or on another with the QR code. collectBankIdLogin follows, about once a second. With no BankID provider set up for the install, it gets 422 bankid-not-configured.",
+        "description": "Starts a BankID order for a sign-in, bound to the browser's login cookie, which the answer sets for 10 minutes. The person signs in the BankID app, as kind says: on another device with the QR code, from qrData; or on this device with autoStartToken, and the app then opens the return URL, returnPath on the install's origin, or /login, with the order's nonce in its fragment. collectBankIdLogin follows, about once a second. With no BankID provider set up for the install, it gets 422 bankid-not-configured.",
         "x-nortfox": {
           "permission": "none",
           "scope": null,
@@ -12247,8 +12307,25 @@
                     "type": "string",
                     "pattern": "^nfq_[A-Za-z0-9_-]{43}$",
                     "description": "At an MCP client's authorization step: the id of its authorization request, which the page passes. The sign-in names the client as its application only while that request lives and this browser started it."
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "other-device",
+                      "this-device"
+                    ],
+                    "description": "How the person uses the BankID app. other-device: the app on another device scans the QR code, from qrData. this-device: the app on this device, which autoStartToken opens; when the person is done, the app opens the return URL, which carries the order's nonce."
+                  },
+                  "returnPath": {
+                    "type": "string",
+                    "maxLength": 512,
+                    "pattern": "^\\/(?!\\/)[^\\\\#]*$",
+                    "description": "Only for this-device: the path, with its query, of the page that starts the order. The BankID app opens it on the install's origin when the person is done, so the app most likely returns to that tab. It starts with one /, and has no // at its start, no backslash, no # and no control character. The whole return URL, the install's origin, the path and #nonce= with the nonce, stays within BankID's 512 characters: a longer one gets 400 at /returnPath. Without it the path is /login for a sign-in and /me for a verification."
                   }
                 },
+                "required": [
+                  "kind"
+                ],
                 "additionalProperties": false
               }
             }
@@ -12371,7 +12448,7 @@
           "auth"
         ],
         "summary": "Collect a BankID sign-in",
-        "description": "Gives where a BankID sign-in stands, in the browser that started it: pending, with fresh QR data and BankID's hint code; failed, with BankID's hint code in the answer of the collect that found the failure, and alone in a later collect of the failed order, since BankID gives the hint code once; or complete, with the session cookie, for the active identity that holds the personnummer that signed, with no second step. At the identity's first BankID login it gives the password step, and confirmBankIdLogin follows. A personnummer that no identity has gets 422 bankid-unknown-person. An order that is unknown, used, past its 10 minutes or another browser's gets 422 sign-in-failed. With no BankID provider set up for the install, it gets 422 bankid-not-configured.",
+        "description": "Gives where a BankID sign-in stands, in the browser that started it: pending, with BankID's hint code and, for other-device, fresh QR data; failed, with BankID's hint code in the answer of the collect that found the failure, and alone in a later collect of the failed order, since BankID gives the hint code once; or complete, with the session cookie, for the active identity that holds the personnummer that signed, with no second step. At the identity's first BankID login it gives the password step, and confirmBankIdLogin follows. An order for this device completes only with its nonce in the body: until it comes, an order that BankID has completed answers pending, with nothing about the person. A personnummer that no identity has fails the order with 422 bankid-unknown-person, and is kept nowhere. A nonce that is not the order's, and a device that BankID saw at another address than the order's public start address of the same family, fail the order with 422 sign-in-failed. An order that is unknown, used, past its 10 minutes or another browser's gets 422 sign-in-failed. With no BankID provider set up for the install, it gets 422 bankid-not-configured.",
         "x-nortfox": {
           "permission": "none",
           "scope": null,
@@ -12400,6 +12477,24 @@
             "in": "path"
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "nonce": {
+                    "type": "string",
+                    "pattern": "^nfn_[A-Za-z0-9_-]{43}$",
+                    "description": "Only for this-device, once the BankID app has opened the return URL: the nonce from its fragment, #nonce=<nonce>. Send it with every collect from then on, and {} before it comes. A nonce that is not the order's fails the order. Until it comes, an order that BankID has completed answers pending, with nothing about the person."
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Where a BankID sign-in stands.",
@@ -12423,6 +12518,26 @@
           },
           "403": {
             "description": "The request may not call the operation: it carries the session cookie without the install's own Origin, as a page of another site sends it (origin-not-allowed); or its Origin is another site's, not the install's own (origin-not-allowed).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than 1 MiB.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body is not application/json.",
             "content": {
               "application/problem+json": {
                 "schema": {

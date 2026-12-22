@@ -662,7 +662,7 @@ describe("the tables of BankID and OIDC", () => {
       expect(await orderRow(ended)).toMatchObject({ status: "pending", identity_id: null });
     });
 
-    // Since slice 2f's part 2a the order fails: the server rolls that back, and so keeps it pending, until part 2b.
+    // Since slice 2f's part 2a the order fails, and since part 2b the server commits that failure.
     it("writes nowhere a personnummer that no active identity has: the order fails and names no one", async () => {
       const id = await openLogin(app);
       const free = await owner.query<{ held: boolean }>("SELECT EXISTS (SELECT FROM access.identities WHERE personal_identity_number = $1) AS held", [PERSONAL_IDENTITY_NUMBERS[2]]);
