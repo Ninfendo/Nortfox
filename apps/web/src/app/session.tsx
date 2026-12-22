@@ -14,7 +14,9 @@
 // them from its start, while its first read runs and while the failed look
 // shows too. No news is lost, and no answer older than the tab's own change
 // of the session is taken: neither a read's nor a choice's that answers
-// after the tab's own logout or the end of its session.
+// after the tab's own logout or the end of its session. Of two choices that
+// run at once, from the switcher opened again, the later wins: the earlier
+// one's answer is dropped, and the session is read once both have ended.
 
 import type { Session } from "@nortfox/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -52,12 +54,17 @@ export interface SessionApi {
 /** A choice of company that the tab has started. */
 export interface Choosing {
   /**
-   * Whether the session may take the choice's answer: no logout of the
-   * tab's own and no end of the session came after the choice started. An
-   * answer after them is older than they are, and is dropped.
+   * Whether the session may take the choice's answer: no later choice of
+   * the tab's, no logout of its own and no end of the session came after
+   * the choice started. An answer after them is older than they are, and
+   * is dropped.
    */
   readonly current: () => boolean;
-  /** Ends the choice, after chose() or a failure, or once its answer is dropped. */
+  /**
+   * Ends the choice, after chose() or a failure, or once its answer is
+   * dropped. When a later choice started meanwhile, the session is read
+   * once all the tab's choices have ended.
+   */
   readonly done: () => void;
 }
 
@@ -154,7 +161,7 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
         run(why);
       }
     };
-    return { once, run, readAgain };
+    return { once, queue, run, readAgain };
   }, [client]);
   // The tab's own read: at start, after a sign-in, and when the person asks
   // to try again. Its answer is newer than that of any read that runs.
@@ -207,11 +214,16 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
   const choosing = useCallback((): Choosing => {
     starts.current += 1;
     choices.current += 1;
-    const at = ends.current;
+    const at = { starts: starts.current, ends: ends.current };
     return {
-      current: () => ends.current === at,
+      current: () => starts.current === at.starts && ends.current === at.ends,
       done: () => {
         choices.current -= 1;
+        // A later choice started while this one ran: the session is read
+        // once both have ended, since the server may have taken either last.
+        if (starts.current !== at.starts && ends.current === at.ends) {
+          reads.queue("news");
+        }
         reads.readAgain();
       },
     };

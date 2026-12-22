@@ -8,8 +8,10 @@
 // företag", with the count line when there are more; with one, the matches,
 // up to 12. The current company has a check, and the count line shows only
 // while there are more rows than it shows. Up and Down move, and the active
-// row stays in view; Enter switches, Esc closes and gives focus back to the
-// switcher, and "Alla företag" at its foot opens the picker's page. The
+// row stays in view; Enter switches. During the search's pause Up, Down and
+// Enter send the search at once and reach no row of the last query. Esc
+// closes and gives focus back to the switcher, and "Alla företag" at its
+// foot opens the picker's page. The
 // search takes at most the 200 characters that listCompanies takes, and a
 // refusal whose pointer is the query shows on it. A failure of Senaste
 // hides no search's matches. While a failure stands in place of the lists,
@@ -23,6 +25,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { MemoryRouter, useLocation } from "react-router";
 import { COMPANY, COMPANY_B, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, choiceOf, companiesPage, fakeClient, madeUpCompanies, refusal } from "../../test/fake-client.ts";
+import { holdSearchWait } from "../../test/search-wait.ts";
 import { renderSession } from "../../test/session-probe.tsx";
 import { useSession } from "../app/session.tsx";
 import { SEARCH_MAX_LENGTH } from "./lists.ts";
@@ -80,6 +83,7 @@ async function open() {
 }
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await page.viewport(1280, 800);
 });
 
@@ -185,6 +189,29 @@ describe("the company switcher", () => {
       await userEvent.keyboard("{ArrowUp}");
       await expect.poll(inView).toBe(true);
     }
+  });
+
+  it.each(["{ArrowDown}", "{ArrowUp}"])("switches to no row of the last query with %s and Enter while the search pauses: the search goes at once", async (key) => {
+    const onChosen = vi.fn();
+    const { listCompanies, selectCompany } = await renderSwitcher([COMPANY, COMPANY_B], [COMPANY_B], onChosen);
+    await open();
+    await expect.element(page.getByRole("group", { name: t("companies.recent") })).toBeVisible();
+    const wait = holdSearchWait();
+    listCompanies.mockClear();
+    await search().fill("Lambda");
+    await userEvent.keyboard(`${key}{Enter}`);
+    // Senaste's row, which "Lambda" does not match, is neither active nor chosen, and the pause ends with the key.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(selectCompany).not.toHaveBeenCalled();
+    await expect.poll(() => listCompanies.mock.calls.at(-1)?.[0]).toEqual({ query: "Lambda", limit: 12 });
+    expect(wait.waiting()).toBe(0);
+    await expect.element(option(COMPANY.name)).toBeVisible();
+    expect(page.getByRole("group", { name: t("companies.recent") }).elements()).toEqual([]);
+    expect(search().element().getAttribute("aria-activedescendant")).toBeNull();
+    expect(selectCompany).not.toHaveBeenCalled();
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    await expect.poll(() => selectCompany.mock.calls.length).toBe(1);
+    expect(selectCompany.mock.calls[0]?.[0]).toEqual({ companyId: COMPANY.id });
   });
 
   it("switches nothing with Enter before a row is chosen", async () => {

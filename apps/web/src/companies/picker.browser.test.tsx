@@ -3,10 +3,13 @@
 // The company picker's page, /companies (issue #13, I15, I17 and I18; plan
 // 2.5; docs/design/screens/login.md, section 5): a page of its own, without
 // the frame. Focus starts in the search field, whose query goes to
-// listCompanies as typed, once per pause of 200 ms. "Senaste" comes from
-// listRecentCompanies and hides while a search runs. "Alla företag" loads
-// more as the page scrolls, and the count line shows when the total is more
-// than the rows shown. A row shows the initials, the name, the organisation
+// listCompanies as typed, once per pause of 200 ms. Down during the pause
+// sends the search at once and moves to no row of the last query, and a
+// new query that takes away the row with focus gives focus back to the
+// search field. "Senaste" comes from listRecentCompanies and hides while a
+// search runs. "Alla företag" loads more as the page scrolls, and the count
+// line shows when the total is more than the rows shown, in a status that
+// stays while a search loads. A row shows the initials, the name, the organisation
 // number and "Systemadministratör" where the person has an admin level
 // (D7). Up and Down move between the rows, Enter chooses: selectCompany with
 // a key, whose answer the session takes as it is, and the page lands on
@@ -38,6 +41,7 @@ import {
   refusal,
 } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
+import { holdSearchWait } from "../../test/search-wait.ts";
 import { SEARCH_MAX_LENGTH, SEARCH_PAUSE_MS, searchWait } from "./lists.ts";
 
 const { t } = translator("sv", sv);
@@ -150,6 +154,77 @@ describe("the company picker's page", () => {
     }
     await expect.poll(() => listCompanies.mock.calls.length).toBe(1);
     expect(listCompanies.mock.calls[0]?.[0]).toEqual({ query: "Lam", limit: 40 });
+  });
+
+  it("moves to no row of the last query with Down while the search pauses: the search goes at once, and Down moves once its rows have come", async () => {
+    const { client, listCompanies, selectCompany } = pickerClient([COMPANY, COMPANY_B], [COMPANY_B]);
+    await renderApp(client, "/companies");
+    await expect.element(page.getByRole("region", { name: t("companies.recent") })).toBeVisible();
+    const wait = holdSearchWait();
+    listCompanies.mockClear();
+    await search().fill("Lambda");
+    await userEvent.keyboard("{ArrowDown}");
+    // Senaste's row, which "Lambda" does not match, takes no focus, and the pause ends with the key.
+    await expect.element(search()).toHaveFocus();
+    expect(wait.waiting()).toBe(0);
+    await expect.poll(() => listCompanies.mock.calls.at(-1)?.[0]).toEqual({ query: "Lambda", limit: 40 });
+    await expect.element(rowOf(COMPANY.name)).toBeVisible();
+    expect(page.getByRole("heading", { name: t("companies.recent") }).elements()).toEqual([]);
+    await expect.element(search()).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(rowOf(COMPANY.name)).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => selectCompany.mock.calls.length).toBe(1);
+    expect(selectCompany.mock.calls[0]?.[0]).toEqual({ companyId: COMPANY.id });
+  });
+
+  it("gives focus back to the search field when a new query takes away the row that had it", async () => {
+    const { client } = pickerClient([COMPANY, COMPANY_B], [COMPANY_B]);
+    await renderApp(client, "/companies");
+    const recentRow = page.getByRole("region", { name: t("companies.recent") }).getByRole("button", { name: new RegExp(`^${COMPANY_B.name}`) });
+    await expect.element(recentRow).toBeVisible();
+    const wait = holdSearchWait();
+    await search().fill("Lambda");
+    await userEvent.tab();
+    await expect.element(recentRow).toHaveFocus();
+    // The pause ends: Senaste hides, and its row with it.
+    wait.end();
+    await expect.element(rowOf(COMPANY.name)).toBeVisible();
+    await expect.element(search()).toHaveFocus();
+  });
+
+  it("leaves focus that the person put outside the rows where it is when a new query comes", async () => {
+    const { client } = pickerClient([COMPANY, COMPANY_B], [COMPANY_B]);
+    await renderApp(client, "/companies");
+    await expect.element(page.getByRole("region", { name: t("companies.recent") })).toBeVisible();
+    const wait = holdSearchWait();
+    await search().fill("Lambda");
+    const logout = page.getByRole("button", { name: t("session.logout") });
+    (logout.element() as HTMLElement).focus();
+    wait.end();
+    await expect.element(rowOf(COMPANY.name)).toBeVisible();
+    await expect.element(logout).toHaveFocus();
+  });
+
+  it("keeps the count's status while a search loads, and changes only its text, so a screen reader reads the new count (login.md, section 5)", async () => {
+    const companies = madeUpCompanies(40);
+    const answer = deferred<ReturnType<typeof companiesPage>>();
+    const listCompanies = vi.fn((input: ListInput) => (input?.query === undefined ? Promise.resolve(companiesPage(companies, 100, "page-2")) : answer.promise));
+    const client = fakeClient({ getSession: () => Promise.resolve(SESSION), listCompanies, listRecentCompanies: () => Promise.resolve({ companies: [] }) });
+    await renderApp(client, "/companies");
+    await expect.element(page.getByText(t("companies.count", { shown: 40, total: 100 }))).toBeVisible();
+    const heading = page.getByRole("heading", { name: t("companies.all") }).element();
+    const status = heading.parentElement?.querySelector("[role=status]");
+    expect(status?.textContent).toBe(t("companies.count", { shown: 40, total: 100 }));
+    await search().fill("Nummer");
+    await expect.poll(() => listCompanies.mock.calls.length).toBe(2);
+    // While the search's answer loads, the heading row and its status stay, with no count of the last query.
+    expect(status?.isConnected).toBe(true);
+    expect(status?.textContent).toBe("");
+    answer.resolve(companiesPage(companies, 60, "page-2"));
+    await expect.poll(() => status?.textContent).toBe(t("companies.count", { shown: 40, total: 60 }));
+    expect(status?.isConnected).toBe(true);
+    expect(page.getByRole("heading", { name: t("companies.all") }).element().parentElement?.querySelector("[role=status]")).toBe(status);
   });
 
   it("shows the count line while the total is more than the rows shown, and loads more as the page scrolls (I15, D30)", async () => {

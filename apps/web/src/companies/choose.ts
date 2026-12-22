@@ -3,11 +3,15 @@
 // Choosing a company (plan 2.5): selectCompany with a key, whose answer is
 // the session in the new company. The session takes it as it is, so the
 // cache of the old company goes, with no second getSession (session.tsx).
-// One choice at a time. While it runs, the session reads nothing: its
-// answer would be older than the choice, and news that comes meanwhile is
-// read once the choice has ended (D41). An answer that comes after the
-// tab's own logout, or after the session ended, is dropped: the page stays
-// on the login page, and no tab hears of it. A choice that failed keeps
+// One choice at a time in a list. While it runs, the session reads nothing:
+// its answer would be older than the choice, and news that comes meanwhile
+// is read once the choice has ended (D41). A choice that starts while
+// another runs, from the switcher opened again, wins: the earlier one's
+// answer is dropped, no tab hears of it, and the session is read once both
+// have ended, so the tab shows the company that the server took last. An
+// answer that comes after the tab's own logout, or after the session
+// ended, is dropped: the page stays on the login page, and no tab hears of
+// it. A choice that failed keeps
 // its key, so "Försök igen", or the same row again, sends the same key and
 // gets the first answer (D18).
 

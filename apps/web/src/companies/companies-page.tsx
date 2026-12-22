@@ -5,12 +5,17 @@
 // without the frame, after every login and from the switcher's "Alla
 // företag". Its heading, who is signed in and "Logga ut från NortFox" show
 // in every state. Focus starts in the search field; Down moves to the first
-// row. The rows are one Tab stop: Up and Down move between them, Enter
+// row. Down during the search's pause moves to no row of the last query: it
+// sends the search at once, and moves once its rows have come. A new query
+// that takes away the row with focus gives focus back to the search field.
+// The rows are one Tab stop: Up and Down move between them, Enter
 // chooses, and each row's menu follows its row in the Tab order. "Senaste"
 // hides while a search runs. "Alla företag" loads more as the page scrolls,
 // and its heading row carries the count line while the total is more than
-// the rows shown (D30). Choosing a row lands on Startsida, in one move with
-// the new session, so the picker does not render again in the new company.
+// the rows shown (D30), in one status that stays while a search loads, so
+// a screen reader reads the new count. Choosing a row lands on Startsida,
+// in one move with the new session, so the picker does not render again in
+// the new company.
 // What went wrong with a row's action shows under the row the person used
 // alone, though the company may stand in both lists, and it is the failure
 // of the last action the person took there. A leave takes the row away,
@@ -70,10 +75,24 @@ function Picker({ session, heading }: { readonly session: Session; readonly head
   const go = useGo();
   const cache = useQueryClient();
   const { chose, loggedOut } = useSession();
-  const { typed, setTyped, query } = useSearch();
+  // A new query takes the rows away, and the focus of one of them with it:
+  // whether a row had focus is noted while the page still shows them.
+  const rowsBox = useRef<HTMLDivElement>(null);
+  const fromRows = useRef(false);
+  const onQuery = useCallback(() => {
+    fromRows.current = rowsBox.current?.contains(document.activeElement) === true;
+  }, []);
+  const { typed, setTyped, query, flush } = useSearch(onQuery);
   const searching = query !== "";
   const recent = useRecentCompanies(!searching);
   const pages = useCompanyPages(query, PAGE_ROWS);
+  // "Alla företag" shows from its first answer on, and stays while a new
+  // query loads, so the status in its heading row keeps its node and only
+  // its text changes: a screen reader reads the new count.
+  const [listed, setListed] = useState(false);
+  if (!listed && pages.data !== undefined) {
+    setListed(true);
+  }
   const [left, setLeft] = useState<readonly string[]>([]);
   const [leftName, setLeftName] = useState<string | undefined>(undefined);
   // The move to Startsida and the new session are one update: the router
@@ -136,6 +155,13 @@ function Picker({ session, heading }: { readonly session: Session; readonly head
       (rowButtons.current[Math.min(index, lastRow)] ?? searchRef.current ?? heading.current)?.focus();
     }
   }, [left]);
+  useEffect(() => {
+    // Focus that the person put elsewhere stays there.
+    if (fromRows.current && document.activeElement === document.body) {
+      searchRef.current?.focus();
+    }
+    fromRows.current = false;
+  }, [query]);
 
   const more = useRef<HTMLDivElement>(null);
   const { hasNextPage, isFetchingNextPage, fetchNextPage } = pages;
@@ -160,7 +186,14 @@ function Picker({ session, heading }: { readonly session: Session; readonly head
   const empty = listFailure === undefined && !searching && total === 0;
 
   const onSearchKey = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "ArrowDown" && rows.length > 0) {
+    if (event.key !== "ArrowDown") {
+      return;
+    }
+    if (typed !== query) {
+      // The rows on the page are the last query's: the new query goes at once, and Down moves once its rows have come.
+      event.preventDefault();
+      flush();
+    } else if (rows.length > 0) {
       event.preventDefault();
       focusRow(0);
     }
@@ -245,7 +278,7 @@ function Picker({ session, heading }: { readonly session: Session; readonly head
     listFailure === undefined ? (
       <>
         {recentRows.length > 0 && <Section title={t("companies.recent")}>{list(recentRows, 0)}</Section>}
-        {pages.data !== undefined && (
+        {listed && (
           <Section
             title={t("companies.all")}
             heading={
@@ -298,7 +331,9 @@ function Picker({ session, heading }: { readonly session: Session; readonly head
       <p role="status" className="text-sm text-muted-foreground">
         {leftName !== undefined && t("companies.left", { company: leftName })}
       </p>
-      {empty ? <p>{t("companies.none")}</p> : lists}
+      <div ref={rowsBox} className="contents">
+        {empty ? <p>{t("companies.none")}</p> : lists}
+      </div>
     </div>
   );
 }

@@ -16,8 +16,10 @@ const SIDEBAR_WIDTH_ICON = "3.5rem";
 
 /**
  * Under 768 px the sidebar is a sheet over the page (docs/design/app-shell.md,
- * The frame at phone width; plan 2.15, D54), as Tailwind's md starts the
- * sidebar beside the content at 768 px. The frame may give another.
+ * The frame at phone width; plan 2.15, D54). The query alone decides: the
+ * wide sidebar shows with no breakpoint of Tailwind's, whose md is 48rem
+ * and so moves with the browser's default font size, to 960 px at 20 px.
+ * The frame may give another.
  */
 export const NARROW_SCREEN = "(max-width: 767.98px)";
 
@@ -145,6 +147,7 @@ export type SidebarProps = ComponentProps<"div"> & {
 /**
  * The sidebar. On a narrow screen it is a sheet, min(288px, 85%) wide
  * (app-shell.md), which a style's own width for a sheet does not change.
+ * On a wide one it shows beside the content, whatever the font size.
  * When the sheet closes, focus goes back to the toggle that opened it
  * (app-shell.md): the sheet names it, since Safari, and Firefox on macOS,
  * give a button no focus when it is clicked or tapped, so the focus before
@@ -185,7 +188,7 @@ export function Sidebar({ side = "left", collapsible = "icon", label, className,
   }
   return (
     <div
-      className="group peer hidden text-sidebar-foreground md:block"
+      className="group peer block text-sidebar-foreground"
       data-state={state}
       data-collapsible={state === "collapsed" ? collapsible : ""}
       data-variant="sidebar"
@@ -201,7 +204,7 @@ export function Sidebar({ side = "left", collapsible = "icon", label, className,
         data-side={side}
         {...props}
         className={cn(
-          "fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) transition-[left,right,width] duration-200 ease-linear group-data-[collapsible=icon]:w-(--sidebar-width-icon) group-data-[side=left]:border-r group-data-[side=right]:border-l data-[side=left]:left-0 data-[side=left]:group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)] data-[side=right]:right-0 data-[side=right]:group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)] md:flex",
+          "fixed inset-y-0 z-10 flex h-svh w-(--sidebar-width) transition-[left,right,width] duration-200 ease-linear group-data-[collapsible=icon]:w-(--sidebar-width-icon) group-data-[side=left]:border-r group-data-[side=right]:border-l data-[side=left]:left-0 data-[side=left]:group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)] data-[side=right]:right-0 data-[side=right]:group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)]",
           className,
         )}
       >

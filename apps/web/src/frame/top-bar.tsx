@@ -31,7 +31,7 @@ export function TopBar({ title, place, logout, toggleRef }: TopBarProps) {
   const { t } = texts;
   const { narrow } = useSidebar();
   return (
-    <header className="flex h-[52px] shrink-0 items-center gap-2 border-b border-border bg-background px-4 max-md:px-2">
+    <header className="flex h-[52px] shrink-0 items-center gap-2 border-b border-border bg-background px-4 max-[768px]:px-2">
       <SidebarTrigger ref={toggleRef} label={narrow ? t("frame.open-menu") : t("frame.menu")} className="shrink-0" />
       <span aria-hidden className="h-5 w-px shrink-0 bg-border" />
       <h1 className="min-w-0 flex-1 truncate text-base font-semibold">{title}</h1>

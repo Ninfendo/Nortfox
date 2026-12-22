@@ -3,7 +3,9 @@
 // The lists of the company picker and the switcher (plan 2.5, D30): the
 // search, "Senaste" and "Alla företag", from the server. The search sends
 // the text as typed, once the person has paused for 200 ms, so a word costs
-// one call, not one per key; the server matches the name, and the
+// one call, not one per key. A key that moves to a row or chooses one ends
+// the pause at once, so it never acts on the rows of the last query. The
+// server matches the name, and the
 // organisation number with or without the hyphen. "Senaste" is
 // listRecentCompanies, the last three companies chosen. "Alla företag" is
 // listCompanies, a page at a time through its cursor. Both are kept in the
@@ -35,33 +37,56 @@ export const searchWait: { start: (end: () => void, ms: number) => number; stop:
   },
 };
 
+/** The search of a list: what the person typed, and the query that the lists show. */
+export interface Search {
+  readonly typed: string;
+  readonly setTyped: (text: string) => void;
+  /** The text that the lists show: what the person typed, once the person has paused for 200 ms. */
+  readonly query: string;
+  /** Ends the pause at once, so the query is what the person typed. */
+  readonly flush: () => void;
+}
+
 /**
  * What the person typed, and the query: the same text, once the person has
- * paused for 200 ms. Each key starts the wait again, from the key's own
- * event, and the wait ends with the page.
+ * paused for 200 ms, or at once when `flush` ends the pause, as a key that
+ * moves to a row or chooses one does. Each key starts the wait again, from
+ * the key's own event, and the wait ends with the page. `onQuery` runs
+ * just before a new query takes the lists' rows away, while the page still
+ * shows them.
  */
-export function useSearch(): { readonly typed: string; readonly setTyped: (text: string) => void; readonly query: string } {
+export function useSearch(onQuery?: () => void): Search {
   const [typed, setText] = useState("");
   const [query, setQuery] = useState("");
   const wait = useRef<number | undefined>(undefined);
-  const setTyped = useCallback((text: string) => {
-    setText(text);
+  const stop = useCallback(() => {
     if (wait.current !== undefined) {
       searchWait.stop(wait.current);
     }
-    wait.current = searchWait.start(() => {
-      setQuery(text);
-    }, SEARCH_PAUSE_MS);
   }, []);
-  useEffect(
-    () => () => {
-      if (wait.current !== undefined) {
-        searchWait.stop(wait.current);
-      }
+  const settle = useCallback(
+    (text: string) => {
+      onQuery?.();
+      setQuery(text);
     },
-    [],
+    [onQuery],
   );
-  return { typed, setTyped, query };
+  const setTyped = useCallback(
+    (text: string) => {
+      setText(text);
+      stop();
+      wait.current = searchWait.start(() => {
+        settle(text);
+      }, SEARCH_PAUSE_MS);
+    },
+    [stop, settle],
+  );
+  const flush = useCallback(() => {
+    stop();
+    settle(typed);
+  }, [stop, settle, typed]);
+  useEffect(() => stop, [stop]);
+  return { typed, setTyped, query, flush };
 }
 
 /** "Senaste": the companies the person chose last, the latest first. */

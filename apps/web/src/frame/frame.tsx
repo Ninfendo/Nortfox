@@ -152,7 +152,7 @@ export default function Frame({ session, moved, menu = MENU, pages = PAGES, plac
       </Sidebar>
       <SidebarInset className="h-svh min-w-0">
         <TopBar title={current === undefined ? "" : textOf(current.label)} place={place} logout={logout} toggleRef={toggle} />
-        <main id="content" tabIndex={-1} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-6 outline-none max-md:p-4">
+        <main id="content" tabIndex={-1} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-6 outline-none max-[768px]:p-4">
           <LogoutFailure logout={logout} />
           {me.isError && (
             <ServerFailed

@@ -8,9 +8,11 @@
 // as the picker's does. Without a search: "Senaste" and up to 12 rows of
 // "Alla företag", with the count line when there are more; with one, the
 // matches, up to 12. The current company has a check. Up and Down move,
-// and the list scrolls to keep the active row in view; Enter switches, Esc
-// closes and gives focus back to the button, and "Alla företag" at its
-// foot opens the picker's page. A failure of the lists stands in their
+// and the list scrolls to keep the active row in view; Enter switches.
+// During the search's pause Up, Down and Enter reach no row of the last
+// query: they send the search at once, and reach its rows once they have
+// come. Esc closes and gives focus back to the button, and "Alla företag"
+// at its foot opens the picker's page. A failure of the lists stands in their
 // place, and the search stays; a failure of "Senaste" counts only while it
 // shows, so not during a search. While the failure shows, no row and no
 // count line show, and the keys reach no row. A switch calls selectCompany
@@ -84,7 +86,7 @@ export function CompanySwitcher({ company, onChosen, buttonRef }: CompanySwitche
 function Lists({ company, onChosen, search }: { readonly company: Company; readonly onChosen: (session: Session) => void; readonly search: RefObject<HTMLInputElement | null> }) {
   const { t } = texts;
   const id = useId();
-  const { typed, setTyped, query } = useSearch();
+  const { typed, setTyped, query, flush } = useSearch();
   const searching = query !== "";
   const recent = useRecentCompanies(!searching);
   const pages = useCompanyPages(query, POPOVER_ROWS);
@@ -104,8 +106,12 @@ function Lists({ company, onChosen, search }: { readonly company: Company; reado
   useEffect(() => {
     document.getElementById(`${id}-option-${String(active)}`)?.scrollIntoView({ block: "nearest" });
   }, [id, active]);
-  const onKey =(event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "ArrowDown" && options.length > 0) {
+  const onKey = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (["ArrowDown", "ArrowUp", "Enter"].includes(event.key) && typed !== query) {
+      // The rows shown are the last query's: the new query goes at once, and the keys reach its rows once they have come.
+      event.preventDefault();
+      flush();
+    } else if (event.key === "ArrowDown" && options.length > 0) {
       event.preventDefault();
       setActive((index) => Math.min(index + 1, options.length - 1));
     } else if (event.key === "ArrowUp" && options.length > 0) {

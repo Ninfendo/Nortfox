@@ -11,6 +11,8 @@
 // gave the toggle no focus, as in Safari and in Firefox on macOS. From 768 px
 // the toggle "Meny" collapses the sidebar to its icons: each entry's label
 // shows as a tooltip, and the company switcher stays inside the sidebar.
+// The sidebar and the padding follow 768 px with a larger default font
+// too, where Tailwind's md, 48rem, would move.
 // The current entry is found as the routes match an address, with a
 // trailing slash or in another letter case too. A failed logout shows its
 // look in full, under the top bar. At 360 px the sheet
@@ -27,6 +29,7 @@ import { useQuery } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { COMPANY, SESSION_IN_COMPANY, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
+import { setDefaultFontSize } from "../../test/font-size.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { StartPage } from "../start/start-page.tsx";
 import type { MenuItem } from "./menu.ts";
@@ -75,6 +78,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  await setDefaultFontSize(16);
   await page.viewport(1280, 800);
 });
 
@@ -131,6 +135,24 @@ describe("the frame", () => {
     await renderFrame(path, []);
     await expect.element(page.getByRole("heading", { level: 1, name: t("companies.title") })).toBeVisible();
     await expect.element(menu().getByRole("link", { name: t("companies.title") })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("pads the content and the top bar by the sidebar's own query, from 768 px and under it, with a larger default font too (app-shell.md)", async () => {
+    // A rem of 20 px puts Tailwind's md, 48rem, at 960 px; the frame's 768 px stay 768 px.
+    await setDefaultFontSize(20);
+    await page.viewport(800, 800);
+    await renderFrame("/", []);
+    await expect.element(switcher()).toBeVisible();
+    const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+    expect(rem).toBe(20);
+    const padding = (selector: string) => getComputedStyle(document.querySelector(selector) ?? document.body).paddingLeft;
+    // 24 px and 16 px at the browser's own font size, as app-shell.md gives them.
+    expect(padding("main")).toBe(`${String(1.5 * rem)}px`);
+    expect(padding("header")).toBe(`${String(rem)}px`);
+    await page.viewport(767, 800);
+    await expect.element(toggle(t("frame.open-menu"))).toBeVisible();
+    await expect.poll(() => padding("main")).toBe(`${String(rem)}px`);
+    expect(padding("header")).toBe(`${String(0.5 * rem)}px`);
   });
 
   it("collapses the sidebar to its icons with Meny from 768 px (D54)", async () => {

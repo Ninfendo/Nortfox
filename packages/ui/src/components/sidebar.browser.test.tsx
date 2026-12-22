@@ -5,6 +5,7 @@ import { Component, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import { setDefaultFontSize } from "../../test/font-size.ts";
 import {
   NARROW_SCREEN,
   Sidebar,
@@ -101,12 +102,13 @@ class Catch extends Component<{ readonly children: ReactNode }, { readonly messa
 const NEVER_NARROW = "(max-width: 1px)";
 const ALWAYS_NARROW = "(min-width: 1px)";
 
-// Each test starts on a wide screen, whichever test ran before it.
+// Each test starts on a wide screen with the browser's own font size, whichever test ran before it.
 beforeEach(async () => {
   await page.viewport(1280, 800);
 });
 
 afterEach(async () => {
+  await setDefaultFontSize(16);
   await page.viewport(1280, 800);
 });
 
@@ -239,6 +241,29 @@ describe("Sidebar", () => {
     expect(screen.container.querySelector("[data-slot=sidebar-container]")).toBeNull();
     await page.viewport(768, 800);
     await expect.poll(() => screen.container.querySelector("[data-slot=sidebar-container]")).not.toBeNull();
+  });
+
+  it("shows the sidebar from 768 px and the sheet under it with a larger default font too, since the query alone decides (app-shell.md, D54)", async () => {
+    // A person who sets the browser's font to Large: 20 px, so a rem is 20 px and Tailwind's md, 48rem, is 960 px.
+    await setDefaultFontSize(20);
+    await page.viewport(800, 800);
+    expect(matchMedia("(min-width: 48rem)").matches).toBe(false);
+    const screen = await render(
+      <SidebarProvider>
+        <Frame />
+      </SidebarProvider>,
+    );
+    const shown = (slot: string) => {
+      const element = screen.container.querySelector(`[data-slot=${slot}]`);
+      return element !== null && getComputedStyle(element).display !== "none" && element.getBoundingClientRect().width > 0;
+    };
+    expect(shown("sidebar")).toBe(true);
+    expect(shown("sidebar-container")).toBe(true);
+    expect(page.getByRole("dialog").elements()).toEqual([]);
+    await page.viewport(767, 800);
+    await expect.poll(() => screen.container.querySelector("[data-slot=sidebar-container]")).toBeNull();
+    await page.getByRole("button", { name: MENU }).click();
+    await expect.element(page.getByRole("dialog", { name: MAIN })).toBeVisible();
   });
 
   it("opens the sheet again only from its toggle: one left open on a narrow screen is closed when the screen widens", async () => {

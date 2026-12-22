@@ -12,16 +12,31 @@
 // tab's return brings moves no focus. Another person in the same company
 // drops the cache and the frame too, so nothing of the first person stays.
 // A read of the session that began before the switch and answers after it
-// is dropped. The browser suite checks the page, storage and the Cache API
+// is dropped. Of two choices that run at once, the second from the
+// switcher opened again, the later wins, in either order of their answers:
+// the tab reads the session once both have ended, and the other tabs hear
+// of one switch. The browser suite checks the page, storage and the Cache API
 // through Caddy (e2e/switch.spec.ts).
 
-import type { Session } from "@nortfox/client";
+import type { Company, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
 import { useQuery } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { MemoryRouter, useLocation } from "react-router";
-import { ANOTHER_IN_COMPANY, COMPANY, COMPANY_B, SESSION_IN_B, SESSION_IN_COMPANY, choiceOf, companiesPage, deferred, fakeClient, meIn } from "../../test/fake-client.ts";
+import {
+  ANOTHER_IN_COMPANY,
+  COMPANY,
+  COMPANY_B,
+  SESSION_IN_B,
+  SESSION_IN_COMPANY,
+  choiceOf,
+  companiesPage,
+  deferred,
+  fakeClient,
+  madeUpCompanies,
+  meIn,
+} from "../../test/fake-client.ts";
 import { renderSession, seenCaches } from "../../test/session-probe.tsx";
 import { AppRoutes } from "../app/router.tsx";
 import { useSession } from "../app/session.tsx";
@@ -65,7 +80,10 @@ function Where() {
   return null;
 }
 
-async function renderSwitch(path: string) {
+/** A third made-up company of the person's. */
+const [COMPANY_C] = madeUpCompanies(1) as [Company];
+
+async function renderSwitch(path: string, companies = [COMPANY, COMPANY_B]) {
   recordRenders.length = 0;
   let current = SESSION_IN_COMPANY;
   const getSession = vi.fn(() => Promise.resolve(current));
@@ -80,7 +98,7 @@ async function renderSwitch(path: string) {
   const client = fakeClient({
     getSession,
     getMe: () => Promise.resolve(meIn(current, [])),
-    listCompanies: () => Promise.resolve(companiesPage([COMPANY, COMPANY_B])),
+    listCompanies: () => Promise.resolve(companiesPage(companies)),
     listRecentCompanies: () => Promise.resolve({ companies: [choiceOf(COMPANY_B)] }),
     selectCompany,
   });
@@ -258,6 +276,53 @@ describe("a switch of company", () => {
     expect(page.getByRole("dialog").elements()).toEqual([]);
     await expect.element(page.getByRole("button", { name: t("frame.open-menu"), exact: true })).toHaveFocus();
   });
+
+  it.each([
+    ["C's answer first", [COMPANY_C, COMPANY_B]],
+    ["B's answer first", [COMPANY_B, COMPANY_C]],
+  ] as const)(
+    "takes the later of two choices that run at once in the tab, from the switcher opened again, with %s, and reads the session once both have ended",
+    async (_order, answerOrder) => {
+      const { getSession, selectCompany, moveTo } = await renderSwitch("/", [COMPANY, COMPANY_B, COMPANY_C]);
+      const answers = new Map<string, () => void>();
+      selectCompany.mockImplementation(({ companyId }) => {
+        const chosen: Session = { ...SESSION_IN_COMPANY, company: [COMPANY_B, COMPANY_C].find((company) => company.id === companyId) ?? COMPANY };
+        // The server takes each choice as it comes: B, then C.
+        moveTo(chosen);
+        const answer = deferred<Session>();
+        answers.set(companyId, () => {
+          answer.resolve(chosen);
+        });
+        return answer.promise;
+      });
+      const heard: unknown[] = [];
+      const listener = new BroadcastChannel(TAB_CHANNEL);
+      listener.onmessage = (event: MessageEvent) => {
+        heard.push(event.data);
+      };
+      const reads = getSession.mock.calls.length;
+      await page.getByRole("button", { name: new RegExp(`^${COMPANY.name}`) }).click();
+      await page.getByRole("option", { name: new RegExp(`^${COMPANY_B.name}`) }).first().click();
+      await userEvent.keyboard("{Escape}");
+      await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
+      await page.getByRole("button", { name: new RegExp(`^${COMPANY.name}`) }).click();
+      await page.getByRole("option", { name: new RegExp(`^${COMPANY_C.name}`) }).click();
+      expect(selectCompany.mock.calls.map(([input]) => input.companyId)).toEqual([COMPANY_B.id, COMPANY_C.id]);
+      for (const company of answerOrder) {
+        answers.get(company.id)?.();
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      // The tab ends in the company that the server took last, and nothing of B shows.
+      await expect.element(page.getByRole("button", { name: new RegExp(`^${COMPANY_C.name}`) })).toBeVisible();
+      await expect.element(page.getByTestId("company-data")).toHaveTextContent(COMPANY_C.name);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(document.body.textContent).not.toContain(COMPANY_B.name);
+      expect(getSession).toHaveBeenCalledTimes(reads + 1);
+      // The other tabs hear of the one switch that the tab took.
+      expect(heard).toEqual([{ news: "company" }]);
+      listener.close();
+    },
+  );
 
   it("stays in B when a read of the session that began before the switch answers after it", async () => {
     const { getSession } = await renderSwitch("/");
