@@ -2,16 +2,43 @@
 
 // The approval workflow keeps the triggers, the checkout, the concurrency and
 // the settings that its checks depend on (docs/plan.md, section 6). The CI
-// workflow checks every commit that a push to main adds.
+// workflow checks every commit that a push to main adds. Both workflows pin
+// every action to a full commit SHA, with one pin for each action. The tests
+// take each pin from the workflows, so an update of an action, which changes
+// every use of it, passes them.
 
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { createTestRepo, FAKE_LIST, FAKE_WORDS, type TestRepo } from "../testing/repo.ts";
-import { APPROVAL_EVENT_TYPES, approvalsProblems, block, children, listOf } from "./workflows.ts";
+import { actionPins, APPROVAL_EVENT_TYPES, approvalsProblems, block, children, listOf } from "./workflows.ts";
 
 const approvals = readFileSync(new URL("../../.github/workflows/approvals.yml", import.meta.url), "utf8");
+const ci = readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8").replaceAll("\r\n", "\n");
+/** Both workflows, by file name, as the pin check reads them. */
+const WORKFLOWS: ReadonlyMap<string, string> = new Map([
+  ["approvals.yml", approvals],
+  ["ci.yml", ci],
+]);
+
+/** An action as the workflows use it, "name@SHA # version", with the one pin that they give it. */
+function pinned(action: string, workflows: ReadonlyMap<string, string> = WORKFLOWS): string {
+  const pin = actionPins(workflows).pins.get(action);
+  if (pin === undefined) {
+    throw new Error(`The workflows do not use ${action}.`);
+  }
+  return `${action}@${pin.sha} # ${pin.version}`;
+}
+
+/** The pin that the workflows give an action: its SHA, and the version in its comment, as in v1.2.3. */
+function pinOf(action: string): { sha: string; version: string } {
+  const [, sha = "", version = ""] = /@([0-9a-f]{40}) # (\S+)$/.exec(pinned(action)) ?? [];
+  return { sha, version };
+}
+
+/** A SHA that differs from the given one in its first character. */
+const otherSha = (sha: string): string => (sha.startsWith("0") ? "1" : "0") + sha.slice(1);
 
 /** The workflow with one text replaced; the replaced text must be there. */
 function changed(from: string, to: string): string {
@@ -33,9 +60,11 @@ const LINE_BREAK =
   "The workflow holds a character that YAML reads as a line break, where the guard sees none: " +
   "a carriage return without a line feed, U+0085, U+2028 or U+2029.";
 const NAMES_RESULT = "          NAMES_RESULT: ${{ needs.names.result }}\n";
-const CHECKOUT = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1";
+/** The checkout as the workflows pin it, with its version comment, and without it. */
+const CHECKOUT_PIN = pinned("actions/checkout");
+const CHECKOUT = CHECKOUT_PIN.replace(/ # .*$/, "");
 const NAMES_CHECKOUT =
-  `        uses: ${CHECKOUT} # v7.0.1\n        with:\n          ref: \${{ github.event.repository.default_branch }}\n          fetch-depth`;
+  `        uses: ${CHECKOUT_PIN}\n        with:\n          ref: \${{ github.event.repository.default_branch }}\n          fetch-depth`;
 const OUTSIDE_STEP =
   "      - name: The owner wrote the PR, or approved its head commit\n        run: node scripts/approvals/cli.ts outside-approval\n";
 const OUTSIDE_ENV_END = "          HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n\n  owner-ok:";
@@ -142,7 +171,7 @@ describe("the approval workflow guard", () => {
     const only = "The workflow may use only actions/checkout and actions/setup-node, each pinned to a full commit SHA.";
     const sha = CHECKOUT.slice(-40);
     for (const uses of ["actions/checkout@v7.0.1", `someone/checkout-pr@${sha}`, `"${CHECKOUT}"`, `actions/checkout/sub@${sha}`]) {
-      expect(approvalsProblems(changed(`        uses: ${CHECKOUT} # v7.0.1\n`, `        uses: ${uses}\n`))).toEqual([`${only} It uses "${uses}".`]);
+      expect(approvalsProblems(changed(`        uses: ${CHECKOUT_PIN}\n`, `        uses: ${uses}\n`))).toEqual([`${only} It uses "${uses}".`]);
     }
     const reusable = changed("  owner-ok:\n", "  reuse:\n    uses: ./.github/workflows/other.yml\n  owner-ok:\n");
     expect(approvalsProblems(reusable)).toContain(`${only} It uses "./.github/workflows/other.yml".`);
@@ -369,11 +398,134 @@ describe("the approval workflow guard", () => {
   });
 });
 
+describe("the pins of the workflows' actions", () => {
+  const RULE =
+    'Each action must be pinned to a full commit SHA, 40 characters of lower-case hex, with its version in a comment after it: "uses: <action>@<SHA> # v<version>".';
+  const ONE_PIN = "Give every use of an action the same pin.";
+
+  /** Both workflows, with the first `from` in one of them replaced; the text must be there. */
+  function withChange(file: string, from: string, to: string): Map<string, string> {
+    const text = WORKFLOWS.get(file) ?? "";
+    expect(text).toContain(from);
+    return new Map([...WORKFLOWS, [file, text.replace(from, to)]]);
+  }
+
+  /** Where the first line of a workflow that holds `find` is, as the problems say it: "ci.yml, line 51". */
+  function where(file: string, find: string, text: string = WORKFLOWS.get(file) ?? ""): string {
+    const at = text.split("\n").findIndex((line) => line.includes(find));
+    expect(at).toBeGreaterThan(-1);
+    return `${file}, line ${String(at + 1)}`;
+  }
+
+  /** The pin in a uses: value, "SHA # version". */
+  const pinIn = (uses: string): string => uses.slice(uses.indexOf("@") + 1);
+
+  it("pins every action of both workflows, zizmor's included, with one pin for each action", () => {
+    const { pins, problems } = actionPins(WORKFLOWS);
+    expect(problems).toEqual([]);
+    expect([...pins.keys()].sort()).toEqual(["actions/checkout", "actions/setup-node", "pnpm/action-setup", "zizmorcore/zizmor-action"]);
+    for (const pin of pins.values()) {
+      expect(pin.sha).toMatch(/^[0-9a-f]{40}$/);
+      expect(pin.version).toMatch(/^v\d+(?:\.\d+)*$/);
+    }
+  });
+
+  it("fails a tag, a branch, a short or long SHA, a SHA in upper case, and a uses: line it cannot read, in either workflow", () => {
+    const { sha, version } = pinOf("actions/checkout");
+    const first = `- uses: ${CHECKOUT_PIN}`;
+    for (const uses of [
+      `actions/checkout@${version} # ${version}`,
+      `actions/checkout@main # ${version}`,
+      `actions/checkout@${sha.slice(0, 7)} # ${version}`,
+      `actions/checkout@${sha}0 # ${version}`,
+      `actions/checkout@${sha.toUpperCase()} # ${version}`,
+      `"${CHECKOUT}" # ${version}`,
+      "./.github/actions/checkout",
+      "docker://alpine:3",
+    ]) {
+      for (const file of ["ci.yml", "approvals.yml"]) {
+        // approvals.yml writes its checkouts after a name: key, ci.yml after "- ".
+        const from = file === "ci.yml" ? first : `  uses: ${CHECKOUT_PIN}`;
+        const to = file === "ci.yml" ? `- uses: ${uses}` : `  uses: ${uses}`;
+        expect(actionPins(withChange(file, from, to)).problems).toEqual([`${where(file, from)}: "${to.trim()}". ${RULE}`]);
+      }
+    }
+    // A quoted key, a space before the colon, two spaces after it, and a { } form, also with the full pin.
+    for (const to of [
+      `- "uses": ${CHECKOUT_PIN}`,
+      `- 'uses': ${CHECKOUT_PIN}`,
+      `- uses : ${CHECKOUT_PIN}`,
+      `- uses:  ${CHECKOUT_PIN}`,
+      "- { uses: actions/checkout@main }",
+      `- {name: Check out, "uses": ${CHECKOUT}} # ${version}`,
+    ]) {
+      expect(actionPins(withChange("ci.yml", first, to)).problems).toEqual([`${where("ci.yml", first)}: "${to}". ${RULE}`]);
+    }
+  });
+
+  it("fails a pin without its version comment, or with another comment", () => {
+    const { version } = pinOf("actions/checkout");
+    for (const uses of [CHECKOUT, `${CHECKOUT} # ${version.slice(1)}`, `${CHECKOUT} # latest`, `${CHECKOUT} #${version}`, `${CHECKOUT} # ${version} and more`]) {
+      const from = `- uses: ${CHECKOUT_PIN}`;
+      expect(actionPins(withChange("ci.yml", from, `- uses: ${uses}`)).problems).toEqual([
+        `${where("ci.yml", from)}: "- uses: ${uses}". ${RULE}`,
+      ]);
+    }
+  });
+
+  it("fails zizmor's action when it is not pinned", () => {
+    const from = `uses: ${pinned("zizmorcore/zizmor-action")}`;
+    const to = `uses: zizmorcore/zizmor-action@${pinOf("zizmorcore/zizmor-action").version}`;
+    expect(actionPins(withChange("ci.yml", from, to)).problems).toEqual([`${where("ci.yml", from)}: "${to}". ${RULE}`]);
+  });
+
+  it("fails two pins of one action, in one workflow and across both, also when only the version differs", () => {
+    const node = pinned("actions/setup-node");
+    const { sha, version } = pinOf("actions/setup-node");
+    const firstAt = where("approvals.yml", node);
+    for (const other of [`actions/setup-node@${otherSha(sha)} # ${version}`, `actions/setup-node@${sha} # ${version}.1`]) {
+      // The browser job's setup-node, in ci.yml, and the outside approval's, the second use in approvals.yml.
+      const browser = ci.indexOf("\n  browser:\n");
+      const inBrowser = ci.slice(0, browser) + ci.slice(browser).replace(node, other);
+      expect(actionPins(new Map([...WORKFLOWS, ["ci.yml", inBrowser]])).problems).toEqual([
+        `${where("ci.yml", other, inBrowser)}: actions/setup-node is pinned to ${pinIn(other)} here, but to ${pinIn(node)} in ${firstAt}. ${ONE_PIN}`,
+      ]);
+      const second = approvals.indexOf(node) + 1;
+      const inApprovals = approvals.slice(0, second) + approvals.slice(second).replace(node, other);
+      expect(actionPins(new Map([...WORKFLOWS, ["approvals.yml", inApprovals]])).problems).toEqual([
+        `${where("approvals.yml", other, inApprovals)}: actions/setup-node is pinned to ${pinIn(other)} here, but to ${pinIn(node)} in ${firstAt}. ${ONE_PIN}`,
+      ]);
+    }
+  });
+
+  it("takes a new pin that every use of an action has, as an update writes it, and reads an action's name in any case", () => {
+    const node = pinned("actions/setup-node");
+    const { sha, version } = pinOf("actions/setup-node");
+    const update = `actions/setup-node@${otherSha(sha)} # ${version}.1`;
+    const updated = new Map([...WORKFLOWS].map(([file, text]) => [file, text.replaceAll(node, update)]));
+    expect(actionPins(updated).problems).toEqual([]);
+    expect(pinned("actions/setup-node", updated)).toBe(update);
+    // GitHub reads an action's name in any case, so a name in other cases is the same action, with the same pin.
+    const cased = withChange("approvals.yml", node, node.replace("actions/setup-node", "Actions/Setup-Node"));
+    expect(actionPins(cased)).toEqual(actionPins(WORKFLOWS));
+  });
+
+  it("reads no comment and nothing in a run: step, and finds nothing where nothing is", () => {
+    const comment = withChange("ci.yml", "    steps:\n", "    steps:\n      # uses: actions/checkout@v7\n");
+    const after = withChange("ci.yml", "      - name: Install\n", "      - name: Install # uses: actions/checkout@v7\n");
+    const script = withChange("ci.yml", "          count=0\n", "          count=0\n          uses: actions/checkout@v7\n");
+    const run = withChange("ci.yml", "        run: pnpm fixtures\n", '        run: echo "uses: actions/checkout@v7"\n');
+    for (const workflows of [comment, after, script, run]) {
+      expect(actionPins(workflows)).toEqual(actionPins(WORKFLOWS));
+    }
+    expect(actionPins(new Map([["other.yml", "name: Other\n"]]))).toEqual({ pins: new Map(), problems: [] });
+  });
+});
+
 // The CI workflow's "names (main)" job checks every commit that a push to main
 // adds, and no newer run cancels a run on main.
 
 describe("the CI workflow", () => {
-  const ci = readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8").replaceAll("\r\n", "\n");
   const STEP = "No protected name in a commit the push added";
   const CLI = fileURLToPath(new URL("../names/cli.ts", import.meta.url)).replaceAll("\\", "/");
 
@@ -502,25 +654,109 @@ describe("the CI workflow", () => {
     expect(permissions).toEqual(["permissions:", "contents: read # check out the code"]);
   });
 
-  it("runs the point-in-time restore test in a job of its own, with the checkout alone and no more permissions", () => {
-    const lines = ci.split(/\r?\n/);
-    const backup = linesUnder(lines, lines.indexOf("  backup:"))
+  /**
+   * The lines of a job of a CI workflow, from its key, trimmed and without
+   * blank lines. Comment lines stay, unless `comments` is "drop".
+   */
+  function jobOf(workflow: string, name: string, comments: "keep" | "drop"): string[] {
+    const lines = workflow.split(/\r?\n/);
+    return linesUnder(lines, lines.indexOf(`  ${name}:`))
       .map((line) => line.trim())
-      .filter((line) => line !== "");
-    expect(backup).toEqual([
-      "backup:",
-      "name: backup",
-      "runs-on: ubuntu-24.04",
-      "timeout-minutes: 20",
-      "permissions:",
-      "contents: read # check out the code",
-      "steps:",
-      "- uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1",
-      "with:",
-      "persist-credentials: false",
-      "- name: Point-in-time restore from both repositories",
-      "run: bash deploy/backup-test/pitr.sh",
-    ]);
+      .filter((line) => line !== "" && (comments === "keep" || !line.startsWith("#")));
+  }
+
+  /**
+   * The jobs that the tests below hold line by line, each with the comment
+   * lines it keeps, and the lines it must have. Each action's pin, the one
+   * part that an update changes, comes from the workflows.
+   */
+  type JobName = "backup" | "compose" | "browser";
+  const JOBS: Record<JobName, { comments: "keep" | "drop"; lines: (workflows: ReadonlyMap<string, string>) => string[] }> = {
+    backup: {
+      comments: "keep",
+      lines: (workflows) => [
+        "backup:",
+        "name: backup",
+        "runs-on: ubuntu-24.04",
+        "timeout-minutes: 20",
+        "permissions:",
+        "contents: read # check out the code",
+        "steps:",
+        `- uses: ${pinned("actions/checkout", workflows)}`,
+        "with:",
+        "persist-credentials: false",
+        "- name: Point-in-time restore from both repositories",
+        "run: bash deploy/backup-test/pitr.sh",
+      ],
+    },
+    compose: {
+      comments: "keep",
+      lines: (workflows) => [
+        "compose:",
+        "name: compose",
+        "runs-on: ubuntu-24.04",
+        "timeout-minutes: 35",
+        "permissions:",
+        "contents: read # check out the code",
+        "steps:",
+        `- uses: ${pinned("actions/checkout", workflows)}`,
+        "with:",
+        "persist-credentials: false",
+        `- uses: ${pinned("pnpm/action-setup", workflows)}`,
+        `- uses: ${pinned("actions/setup-node", workflows)}`,
+        "with:",
+        "node-version-file: .nvmrc",
+        "cache: pnpm",
+        "- name: Install",
+        "run: pnpm install --frozen-lockfile",
+        "- name: Chromium's headless shell",
+        "run: pnpm exec playwright install --with-deps --only-shell chromium",
+        "- name: The stack through Caddy, and the browser suite against it",
+        "run: bash deploy/compose-test/run.sh",
+      ],
+    },
+    browser: {
+      comments: "drop",
+      lines: (workflows) => [
+        "browser:",
+        "name: browser",
+        "runs-on: ubuntu-24.04",
+        "timeout-minutes: 20",
+        "permissions:",
+        "contents: read # check out the code",
+        "steps:",
+        `- uses: ${pinned("actions/checkout", workflows)}`,
+        "with:",
+        "persist-credentials: false",
+        `- uses: ${pinned("pnpm/action-setup", workflows)}`,
+        `- uses: ${pinned("actions/setup-node", workflows)}`,
+        "with:",
+        "node-version-file: .nvmrc",
+        "cache: pnpm",
+        "- name: Install",
+        "run: pnpm install --frozen-lockfile",
+        "- name: Chromium's headless shell",
+        "run: pnpm exec playwright install --with-deps --only-shell chromium",
+        "- name: Test in the browser with coverage",
+        "run: pnpm test:browser",
+      ],
+    },
+  };
+
+  /** ci.yml with the first `from` in the job `name` replaced; the text must be in that job. */
+  function inJob(name: JobName, from: string, to: string): string {
+    const start = ci.indexOf(`\n  ${name}:\n`) + 1;
+    expect(start).toBeGreaterThan(0);
+    const rest = ci.slice(start);
+    // The job ends where the next job's key starts, after the job's own key.
+    const body = rest.indexOf("\n") + 1;
+    const next = rest.slice(body).search(/^ {2}[a-z-]+:$/m);
+    expect(rest.slice(0, next === -1 ? undefined : body + next)).toContain(from);
+    return ci.slice(0, start) + rest.replace(from, to);
+  }
+
+  it("runs the point-in-time restore test in a job of its own, with the checkout alone and no more permissions", () => {
+    expect(jobOf(ci, "backup", JOBS.backup.comments)).toEqual(JOBS.backup.lines(WORKFLOWS));
   });
 
   it("checks the web app's build after the build, and that the client's generated files are up to date (plan 2.14, D27)", () => {
@@ -534,63 +770,47 @@ describe("the CI workflow", () => {
   });
 
   it("runs the compose test in a job of its own, with Node, the install and Chromium's headless shell alone and no more permissions", () => {
-    const lines = ci.split(/\r?\n/);
-    const compose = linesUnder(lines, lines.indexOf("  compose:"))
-      .map((line) => line.trim())
-      .filter((line) => line !== "");
-    expect(compose).toEqual([
-      "compose:",
-      "name: compose",
-      "runs-on: ubuntu-24.04",
-      "timeout-minutes: 35",
-      "permissions:",
-      "contents: read # check out the code",
-      "steps:",
-      "- uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1",
-      "with:",
-      "persist-credentials: false",
-      "- uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1",
-      "- uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0",
-      "with:",
-      "node-version-file: .nvmrc",
-      "cache: pnpm",
-      "- name: Install",
-      "run: pnpm install --frozen-lockfile",
-      "- name: Chromium's headless shell",
-      "run: pnpm exec playwright install --with-deps --only-shell chromium",
-      "- name: The stack through Caddy, and the browser suite against it",
-      "run: bash deploy/compose-test/run.sh",
-    ]);
+    expect(jobOf(ci, "compose", JOBS.compose.comments)).toEqual(JOBS.compose.lines(WORKFLOWS));
   });
 
   it("runs the browser tests in a job of its own, with Node, the install and Chromium's headless shell alone, and no more permissions", () => {
-    const lines = ci.split(/\r?\n/);
-    const browser = linesUnder(lines, lines.indexOf("  browser:"))
-      .map((line) => line.trim())
-      .filter((line) => line !== "" && !line.startsWith("#"));
-    expect(browser).toEqual([
-      "browser:",
-      "name: browser",
-      "runs-on: ubuntu-24.04",
-      "timeout-minutes: 20",
-      "permissions:",
-      "contents: read # check out the code",
-      "steps:",
-      "- uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1",
-      "with:",
-      "persist-credentials: false",
-      "- uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1",
-      "- uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0",
-      "with:",
-      "node-version-file: .nvmrc",
-      "cache: pnpm",
-      "- name: Install",
-      "run: pnpm install --frozen-lockfile",
-      "- name: Chromium's headless shell",
-      "run: pnpm exec playwright install --with-deps --only-shell chromium",
-      "- name: Test in the browser with coverage",
-      "run: pnpm test:browser",
-    ]);
+    expect(jobOf(ci, "browser", JOBS.browser.comments)).toEqual(JOBS.browser.lines(WORKFLOWS));
+  });
+
+  it("holds those jobs to their steps when an update gives an action a new pin in every use", () => {
+    const node = pinned("actions/setup-node");
+    const { sha, version } = pinOf("actions/setup-node");
+    const update = `actions/setup-node@${otherSha(sha)} # ${version}.1`;
+    const updated = new Map([...WORKFLOWS].map(([file, text]) => [file, text.replaceAll(node, update)]));
+    const updatedCi = updated.get("ci.yml") ?? "";
+    expect(actionPins(updated).problems).toEqual([]);
+    for (const [name, job] of Object.entries(JOBS)) {
+      expect(jobOf(updatedCi, name, job.comments)).toEqual(job.lines(updated));
+    }
+    // The compose and browser jobs use setup-node, so they now hold its new pin, and not the old one.
+    for (const job of [JOBS.compose, JOBS.browser]) {
+      expect(job.lines(updated)).toContain(`- uses: ${update}`);
+      expect(job.lines(updated)).not.toContain(`- uses: ${node}`);
+    }
+  });
+
+  it("fails another action, a pin of its own, another input, and a step more or less in those jobs", () => {
+    const node = pinned("actions/setup-node");
+    const { sha } = pinOf("actions/setup-node");
+    for (const name of ["compose", "browser"] as const) {
+      const job = JOBS[name];
+      for (const probe of [
+        inJob(name, `- uses: ${node}`, `- uses: ${node.replace("actions/setup-node", "someone/setup-node")}`),
+        inJob(name, `- uses: ${pinned("actions/checkout")}`, `- uses: ${pinned("actions/checkout").replace("actions/", "someone/")}`),
+        inJob(name, `- uses: ${node}`, `- uses: ${node.replace(sha, otherSha(sha))}`),
+        inJob(name, "          cache: pnpm\n", "          cache: pnpm\n          cache-dependency-path: pnpm-lock.yaml\n"),
+        inJob(name, "      - name: Install\n", "      - name: Something more\n        run: echo more\n      - name: Install\n"),
+        inJob(name, "      - name: Chromium's headless shell\n        run: pnpm exec playwright install --with-deps --only-shell chromium\n", ""),
+      ]) {
+        const workflows = new Map([...WORKFLOWS, ["ci.yml", probe]]);
+        expect(jobOf(probe, name, job.comments)).not.toEqual(job.lines(workflows));
+      }
+    }
   });
 
   it("makes CI OK need every other job that runs on a PR", () => {

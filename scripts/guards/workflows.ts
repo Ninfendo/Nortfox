@@ -19,6 +19,13 @@
 // space before a colon, a text over more lines, a { } or [ ] form, a value
 // read by index or by a .* filter, toJSON, a YAML anchor or alias, a backslash
 // escape, and a character that YAML reads as a line break.
+//
+// Both workflows, ci.yml and approvals.yml, pin every action to a full commit
+// SHA in lower-case hex, with its version in a comment after it, as Dependabot
+// writes it: "uses: actions/checkout@<SHA> # v7.0.1" (actionPins). A tag or a
+// branch can move to other code; a commit cannot. Every use of one action has
+// the same pin, so an update moves all of them in one PR. The tests take each
+// pin from the workflows, so they pass such an update.
 
 /** The types of pull_request_target event that start the workflow. */
 export const APPROVAL_EVENT_TYPES = ["opened", "synchronize", "reopened", "edited", "ready_for_review", "labeled", "unlabeled"];
@@ -298,6 +305,66 @@ function secretProblems(lines: readonly string[]): string[] {
     }
   }
   return [...problems];
+}
+
+/** An action's pin: the commit it is pinned to, and the version that the comment after it names, as in v7.0.1. */
+export interface ActionPin {
+  readonly sha: string;
+  readonly version: string;
+}
+
+/**
+ * A uses: key, its comment taken off the line: at the line's start, after
+ * "- ", or in a { } form, also in quotes or with a space before its colon.
+ */
+const USES_KEY = /(?:^|[\s{,])(["']?)uses\1\s*:/;
+/** A uses: line as the pin rule wants it: the action, its full commit SHA in lower-case hex, and its version comment. */
+const PINNED_USES = /^ *(?:- )?uses: ([\w.-]+\/[\w.-]+(?:\/[\w.-]+)*)@([0-9a-f]{40}) # (v\d+(?:\.\d+)*)$/;
+
+/**
+ * The pin of each action that the workflows use, by its name in lower case,
+ * and what is wrong with the pins, in plain words. Each line with a uses:
+ * key, outside a run: step and its text, must be one plain "uses:" line that
+ * pins its action to a full commit SHA, with its version in a comment after
+ * it. Every use of one action, in any of the workflows, must have the same
+ * pin. The workflows are given by file name.
+ */
+export function actionPins(workflows: ReadonlyMap<string, string>): { pins: ReadonlyMap<string, ActionPin>; problems: string[] } {
+  /** Each action's pin, and where the action is first used. */
+  const first = new Map<string, { pin: ActionPin; where: string }>();
+  const problems: string[] = [];
+  for (const [file, text] of workflows) {
+    const lines = text.split(/\r?\n/);
+    const runs = runLines(lines);
+    for (const [index, line] of lines.entries()) {
+      // A run: step is text for the shell, and a comment is no part of the YAML.
+      if (runs.keys.has(index) || runs.bodies.has(index) || !isContent(line) || !USES_KEY.test(withoutComment(line))) {
+        continue;
+      }
+      const where = `${file}, line ${String(index + 1)}`;
+      const pinned = PINNED_USES.exec(line);
+      if (pinned === null) {
+        problems.push(
+          `${where}: "${line.trim()}". Each action must be pinned to a full commit SHA, 40 characters of lower-case hex, ` +
+            'with its version in a comment after it: "uses: <action>@<SHA> # v<version>".',
+        );
+        continue;
+      }
+      const [, name = "", sha = "", version = ""] = pinned;
+      // GitHub reads an action's name in any case.
+      const action = name.toLowerCase();
+      const seen = first.get(action);
+      if (seen === undefined) {
+        first.set(action, { pin: { sha, version }, where });
+      } else if (seen.pin.sha !== sha || seen.pin.version !== version) {
+        problems.push(
+          `${where}: ${action} is pinned to ${sha} # ${version} here, but to ${seen.pin.sha} # ${seen.pin.version} in ${seen.where}. ` +
+            "Give every use of an action the same pin.",
+        );
+      }
+    }
+  }
+  return { pins: new Map([...first].map(([action, { pin }]) => [action, pin])), problems };
 }
 
 /** What is wrong with the approval workflow, in plain words; empty when nothing is. */
