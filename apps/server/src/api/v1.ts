@@ -99,6 +99,7 @@ import { bodyLimit } from "hono/body-limit";
 import type { z } from "zod";
 import { DEVICE_COOKIE, LOGIN_COOKIE, readCookie, setCookieHeader } from "../auth/cookies.ts";
 import { carriesBearer, crossSiteRefused } from "../auth/origin.ts";
+import { parseJsonFloats } from "../modules/compatible-api/wire/parse.ts";
 import type { AfterAnswerQueue } from "./after-answer.ts";
 import { isToken, type ContextResolver, type Principal, type RequestContext } from "./context.ts";
 import { readKeyHeader } from "./idempotency.ts";
@@ -203,9 +204,22 @@ const JSON_MEDIA_TYPE = /^application\/json[ \t]*(;|$)/i;
 
 const UTF8 = new TextDecoder("utf-8", { fatal: true });
 
-/** Parses bytes as JSON in UTF-8. Throws on bytes that are not UTF-8, as on text that is not JSON: /v1 and /mcp read a body the same way. */
+/**
+ * Parses bytes as JSON in UTF-8. Throws on bytes that are not UTF-8, as on
+ * text that is not JSON: /v1 and /mcp read a body the same way.
+ *
+ * The read is split, for #164. Node's JSON.parse may give a key that is
+ * written with an escape the key of an earlier object: one that holds a
+ * backslash and is as long once read (compatible-api/wire/parse.ts). Every
+ * escape starts with a backslash. So a text with no backslash cannot meet
+ * that fault, and JSON.parse reads it, which costs least. A text with a
+ * backslash is read by the reader of NortFox's own, in its plain-number
+ * mode. That reader reads each key from its own text, and gives every
+ * other value as JSON.parse does, at about twice JSON.parse's cost.
+ */
 export function parseJsonBytes(bytes: ArrayBuffer | Uint8Array): unknown {
-  return JSON.parse(UTF8.decode(bytes)) as unknown;
+  const text = UTF8.decode(bytes);
+  return text.includes("\\") ? parseJsonFloats(text) : (JSON.parse(text) as unknown);
 }
 
 /**
