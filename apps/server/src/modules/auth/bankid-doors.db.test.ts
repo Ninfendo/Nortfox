@@ -1,0 +1,276 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The doors that BankID keeps shut (issue section 8, items 2 and 5, and its
+// last paragraph; slice 2f, part 4): R5's half and O7's half, through the
+// API, with BankID orders that the real provider completed against the
+// stand-in of BankID's relying party API. BankID gives out no other way to
+// sign in and resets none:
+//
+// - resetPassword takes only the mailed link: no field of its body takes a
+//   BankID order, and the link alone sets a new password.
+// - createRecoveryCode refuses a BankID order with 400 invalid-request: it
+//   takes the password alone.
+// - useRecoveryCode takes no BankID order in place of the recovery code.
+// - acceptInvitation and completeSetup take no BankID order.
+// - A BankID sign-in never sets or renews the known-device cookie, which
+//   only a TOTP step sets: not at its collect, not at the first BankID
+//   login's password step, and the known device's last TOTP step stays as
+//   it was.
+//
+// That no reset page, recovery screen or invitation page offers BankID is
+// part 5's browser test. The people are made up, each personnummer is one of
+// the fixture guard's list, and each address is of the documentation ranges.
+
+import type { Client } from "pg";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { appPool, type AppPool } from "../../../test/api.ts";
+import { collectLogin, confirmLogin, freeNumber, startedLogin, turnOnBankId } from "../../../test/bankid.ts";
+import { standInApp, standInSignIn, standInVerifiedOrder, type StandInApp } from "../../../test/bankid-stand-in-app.ts";
+import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
+import { deleteIdentity } from "../../../test/identities.ts";
+import { expectNoTokensButIssuedFromSignInApps } from "../../../test/oauth.ts";
+import { profile, resetTokenFor, signedOut } from "../../../test/profile.ts";
+import { expectNoBankIdTokensInAnswers, expectNoSecretsInAnswers } from "../../../test/secrets.ts";
+import {
+  MINUTE,
+  SECOND,
+  TEST_ORIGIN,
+  addSignInIdentity,
+  expectNoSecretsAtRestFromSignInApps,
+  jsonOf,
+  passwordStep,
+  postAsBrowser,
+  setCookiesOf,
+  signIn,
+  signInApp,
+  testClock,
+  type TestIdentity,
+} from "../../../test/sign-in.ts";
+import { apiCompany, calls, invite, sessionIn, type ApiCompany } from "../../../test/users.ts";
+import { createSetupLink } from "../../setup.ts";
+
+/** The field problems of a 400 answer, as their code and their pointer, sorted. */
+async function fieldProblems(response: Response): Promise<string[]> {
+  const problem = await jsonOf<{ code: string; errors: readonly { code: string; pointer: string }[] }>(response, 400);
+  expect(problem.code).toBe("invalid-request");
+  return problem.errors.map((each) => `${each.code} ${each.pointer}`).sort();
+}
+
+describe("the doors that BankID keeps shut, through the real provider", () => {
+  let db: TestDatabase;
+  let app: Client;
+  let owner: Client;
+  /** Reads every row past row level security, for the checks. */
+  let superuser: Client;
+  let pool: AppPool;
+  let bankId: StandInApp;
+  /** A company whose creator, a system administrator, invites. */
+  let alfa: ApiCompany;
+  const people: TestIdentity[] = [];
+  /** The identities of the test that runs, which give their personnummer back after it. */
+  const holders: TestIdentity[] = [];
+
+  beforeAll(async () => {
+    db = await freshDatabase();
+    app = await db.connect("app");
+    owner = await db.connect("owner");
+    superuser = await db.admin();
+    pool = appPool(db, 4);
+    // The database stamps an invitation's time with its own clock, so the server's starts at the same time.
+    bankId = await standInApp(pool.database, { clock: testClock(new Date()) });
+    alfa = await apiCompany(bankId.server, { app, owner });
+    people.push(alfa.creator);
+  });
+
+  afterEach(async () => {
+    // Each personnummer of the fixture guard's list serves one identity at a time: the identity is deleted, which frees it. No person here joins a company.
+    for (const person of holders.splice(0)) {
+      if ((await superuser.query("SELECT 1 FROM access.identities WHERE id = $1 AND status = 'active'", [person.id])).rowCount === 1) {
+        await deleteIdentity(app, person.id);
+      }
+    }
+  });
+
+  afterAll(async () => {
+    await bankId.close();
+    await pool.pool.end();
+    await db.close();
+  });
+
+  /** A new person with a free personnummer, and BankID on unless `bankIdOn` is false. */
+  async function bankIdPerson(bankIdOn = true): Promise<TestIdentity & { readonly personalIdentityNumber: string }> {
+    const personalIdentityNumber = await freeNumber(owner);
+    const person = await addSignInIdentity(owner, { personalIdentityNumber });
+    if (bankIdOn) {
+      await turnOnBankId(owner, person.id);
+    }
+    people.push(person);
+    holders.push(person);
+    return { ...person, personalIdentityNumber };
+  }
+
+  /** A person signed in with BankID through the stand-in, with an order that the stand-in completed for a change of the name, unused. */
+  async function withCompleteOrder(): Promise<{ readonly person: TestIdentity & { readonly personalIdentityNumber: string }; readonly session: string; readonly orderId: string }> {
+    const person = await bankIdPerson();
+    bankId.server.clock.advance(MINUTE);
+    const session = await standInSignIn(bankId, person);
+    const order = await standInVerifiedOrder(bankId, session, person.personalIdentityNumber, "updateMe", { name: "Alva Dörr" });
+    expect(order.collected).toEqual({ status: "complete" });
+    return { person, session, orderId: order.orderId };
+  }
+
+  /** The person's password hash, sessions and recovery codes: what a reset or a recovery would change. */
+  async function accessRows(person: string): Promise<string> {
+    const found = await superuser.query<{ rows: string }>(
+      `SELECT pg_catalog.jsonb_build_array(
+         (SELECT pg_catalog.jsonb_agg(p) FROM access.password_credentials AS p WHERE p.identity_id = $1),
+         (SELECT pg_catalog.jsonb_agg(s ORDER BY s.id) FROM access.sessions AS s WHERE s.identity_id = $1),
+         (SELECT pg_catalog.jsonb_agg(r ORDER BY r.id) FROM access.recovery_codes AS r WHERE r.identity_id = $1),
+         (SELECT pg_catalog.jsonb_agg(k ORDER BY k.id) FROM access.known_devices AS k WHERE k.identity_id = $1),
+         (SELECT pg_catalog.to_jsonb(i) FROM access.identities AS i WHERE i.id = $1)
+       )::text AS rows`,
+      [person],
+    );
+    return found.rows[0]?.rows ?? "";
+  }
+
+  describe("no recovery and no password reset with BankID (R5's half)", () => {
+    it("resetPassword takes only the mailed link: a BankID order in its body, with the link or in its place, gets 400, and the link alone sets the password", async () => {
+      const { person, orderId } = await withCompleteOrder();
+      const token = await resetTokenFor(bankId.server, person.email);
+      const before = await accessRows(person.id);
+      const newPassword = "nytt-lösenord-genom-länken";
+      const reset = (body: Readonly<Record<string, unknown>>): Promise<Response> => postAsBrowser(bankId.server, "/v1/auth/password/reset", body);
+      expect(await fieldProblems(await reset({ newPassword, bankIdOrderId: orderId }))).toEqual(["missing-field /token", "unknown-field /bankIdOrderId"]);
+      expect(await fieldProblems(await reset({ newPassword, verification: { bankIdOrderId: orderId } }))).toEqual(["missing-field /token", "unknown-field /verification"]);
+      expect(await fieldProblems(await reset({ token, newPassword, bankIdOrderId: orderId }))).toEqual(["unknown-field /bankIdOrderId"]);
+      expect(await fieldProblems(await reset({ token, newPassword, verification: { bankIdOrderId: orderId } }))).toEqual(["unknown-field /verification"]);
+      expect(await accessRows(person.id)).toBe(before);
+      // The mailed link alone sets it, once.
+      expect((await signedOut.resetPassword(bankId.server, token, newPassword)).status).toBe(204);
+      expect((await passwordStep(bankId.server, person.email, newPassword)).status).toBe(200);
+    });
+
+    it("createRecoveryCode refuses a BankID order with 400 invalid-request, and makes no code", async () => {
+      const { person, session, orderId } = await withCompleteOrder();
+      const before = await accessRows(person.id);
+      expect(await fieldProblems(await profile.createRecoveryCode(bankId.server, session, { verification: { bankIdOrderId: orderId } }))).toEqual([
+        "missing-field /verification/password",
+        "unknown-field /verification/bankIdOrderId",
+      ]);
+      expect(await accessRows(person.id)).toBe(before);
+    });
+
+    it("useRecoveryCode takes no BankID order in place of the recovery code, and changes nothing", async () => {
+      const { person, orderId } = await withCompleteOrder();
+      const before = await accessRows(person.id);
+      expect(await fieldProblems(await signedOut.useRecoveryCode(bankId.server, { identifier: person.email, bankIdOrderId: orderId, mobile: "070-174 06 30" }))).toEqual([
+        "missing-field /recoveryCode",
+        "unknown-field /bankIdOrderId",
+      ]);
+      expect(await fieldProblems(await signedOut.useRecoveryCode(bankId.server, { identifier: person.email, verification: { bankIdOrderId: orderId }, mobile: "070-174 06 30" }))).toEqual([
+        "missing-field /recoveryCode",
+        "unknown-field /verification",
+      ]);
+      expect(await accessRows(person.id)).toBe(before);
+      // The order still works for its own change.
+      expect((await profile.updateMe(bankId.server, (await signIn(bankId.server, person)).session, { name: "Alva Dörr", verification: { password: person.password } })).status).toBe(200);
+    });
+  });
+
+  describe("no door that gives out a way to sign in takes a BankID order (O7's half)", () => {
+    it("acceptInvitation takes no BankID order, with or without a new identity, and the invitation stays open", async () => {
+      const { person, session, orderId } = await withCompleteOrder();
+      bankId.server.clock.advance(MINUTE);
+      const owners = await sessionIn(bankId.server, alfa.creator, alfa.id);
+      const invited = await invite(bankId.server, owners, "inbjuden.bankid@example.com");
+      const open = async (): Promise<unknown> =>
+        (await superuser.query<{ status: string }>("SELECT status FROM access.memberships WHERE id = $1", [invited.id])).rows[0]?.status;
+      expect(await open()).toBe("invited");
+      for (const body of [
+        { bankIdOrderId: orderId },
+        { verification: { bankIdOrderId: orderId } },
+        { newIdentity: { name: "Ny Person", password: "ett-lösenord-för-ny-person" }, bankIdOrderId: orderId },
+        { newIdentity: { name: "Ny Person", bankIdOrderId: orderId } },
+      ]) {
+        const problems = await fieldProblems(await calls.acceptInvitation(bankId.server, invited.token, body, session));
+        expect(problems.some((problem) => problem.startsWith("unknown-field ")), JSON.stringify(body)).toBe(true);
+      }
+      expect(await open()).toBe("invited");
+      expect((await superuser.query("SELECT 1 FROM access.memberships WHERE live_user_id = $1 AND company_id = $2", [person.id, alfa.id])).rowCount).toBe(0);
+    });
+
+    it("completeSetup takes no BankID order, and its link stays unused", async () => {
+      const { orderId } = await withCompleteOrder();
+      // The setup link of an empty install: a database of its own.
+      const empty = await freshDatabase();
+      const emptyPool = appPool(empty, 2);
+      try {
+        const clock = testClock();
+        const install = signInApp(emptyPool.database, { clock });
+        const link = await createSetupLink(emptyPool.database, TEST_ORIGIN, clock.now());
+        const token = new URL(link.url).pathname.split("/").at(-1) ?? "";
+        const fields = { name: "Alva Berg", email: "alva.berg@example.com", password: "första-lösenordet-20" };
+        const setup = (body: Readonly<Record<string, unknown>>): Promise<Response> => postAsBrowser(install, `/v1/setup/${token}`, body);
+        expect(await fieldProblems(await setup({ ...fields, bankIdOrderId: orderId }))).toEqual(["unknown-field /bankIdOrderId"]);
+        expect(await fieldProblems(await setup({ name: fields.name, email: fields.email, bankIdOrderId: orderId }))).toEqual(["missing-field /password", "unknown-field /bankIdOrderId"]);
+        expect(await fieldProblems(await setup({ ...fields, verification: { bankIdOrderId: orderId } }))).toEqual(["unknown-field /verification"]);
+        const emptyOwner = await empty.connect("owner");
+        expect((await emptyOwner.query("SELECT 1 FROM access.identities")).rowCount).toBe(0);
+        // The link still makes the first identity, with its password.
+        expect((await setup(fields)).status).toBe(201);
+      } finally {
+        await emptyPool.pool.end();
+        await empty.close();
+      }
+    });
+
+    it("a BankID sign-in never sets or renews the known-device cookie: not at its collect, and the known device's last TOTP step stays", async () => {
+      const person = await bankIdPerson();
+      const { device } = await signIn(bankId.server, person);
+      const known = async (): Promise<unknown[]> =>
+        (await superuser.query<Readonly<Record<string, unknown>>>("SELECT device_hash, last_totp_at, created_at FROM access.known_devices WHERE identity_id = $1 ORDER BY id", [person.id])).rows;
+      const before = await known();
+      expect(before).toHaveLength(1);
+      bankId.server.clock.advance(24 * 60 * MINUTE);
+      // In the browser that holds the device cookie.
+      const order = await startedLogin(bankId.server, {}, { cookies: { device } });
+      bankId.stand.complete(bankId.lastOrderRef(), person.personalIdentityNumber, bankId.nextDeviceAddress());
+      bankId.server.clock.advance(2 * SECOND);
+      const collected = await postAsBrowser(bankId.server, `/v1/auth/bankid/${order.orderId}/collect`, {}, { cookies: { login: order.login, device } });
+      expect(await jsonOf(collected.clone())).toEqual({ status: "complete" });
+      const set = setCookiesOf(collected);
+      expect(set["__Host-nortfox-session"]).toBeDefined();
+      expect(set["__Host-nortfox-device"]).toBeUndefined();
+      // In a browser with none.
+      bankId.server.clock.advance(MINUTE);
+      const fresh = await startedLogin(bankId.server);
+      bankId.stand.complete(bankId.lastOrderRef(), person.personalIdentityNumber, bankId.nextDeviceAddress());
+      bankId.server.clock.advance(2 * SECOND);
+      expect(setCookiesOf(await collectLogin(bankId.server, fresh.orderId, fresh.login))["__Host-nortfox-device"]).toBeUndefined();
+      expect(await known()).toEqual(before);
+    });
+
+    it("the first BankID login's password step sets no known-device cookie either", async () => {
+      const person = await bankIdPerson(false);
+      const order = await startedLogin(bankId.server);
+      bankId.stand.complete(bankId.lastOrderRef(), person.personalIdentityNumber, bankId.nextDeviceAddress());
+      bankId.server.clock.advance(2 * SECOND);
+      expect(await jsonOf(await collectLogin(bankId.server, order.orderId, order.login))).toEqual({ status: "password-step" });
+      const confirmed = await confirmLogin(bankId.server, order.orderId, person.password, order.login);
+      expect(confirmed.status).toBe(204);
+      const set = setCookiesOf(confirmed);
+      expect(set["__Host-nortfox-session"]).toBeDefined();
+      expect(set["__Host-nortfox-device"]).toBeUndefined();
+      expect((await superuser.query("SELECT 1 FROM access.known_devices WHERE identity_id = $1", [person.id])).rowCount).toBe(0);
+    });
+  });
+
+  it("leaves no token in an answer or a report but those issued, and no secret in clear in the database", async () => {
+    expectNoTokensButIssuedFromSignInApps();
+    const secrets = bankId.secrets();
+    expectNoSecretsInAnswers(bankId.server.bodies, bankId.server.reports, secrets);
+    expectNoBankIdTokensInAnswers(bankId.server.bodies, bankId.server.reports, secrets);
+    await expectNoSecretsAtRestFromSignInApps(db, { ...secrets, passwords: people.map((person) => person.password) });
+  });
+});

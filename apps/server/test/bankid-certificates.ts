@@ -92,6 +92,8 @@ export interface Certificates {
   clientRoot(): Root;
   /** The client's certificate of the client root, in PKCS#12 with the client root. */
   client(): Pkcs12;
+  /** The client's key and certificate in PEM, which its PKCS#12 holds: for the scans that look for the key's text. */
+  clientKey(): KeyPair;
   /** A server certificate for 127.0.0.1 that the client root issued. */
   serverByClientRoot(): KeyPair;
   /** That certificate's key, and the certificate with a forged intermediate and the server root, as a server sends its chain. */
@@ -317,6 +319,7 @@ export function makeCertificates(openssl: string): Certificates {
       clientPair();
       return pkcs12("client", "client", "client-root");
     },
+    clientKey: () => clientPair(),
     serverByClientRoot: () => leaf("server-by-client-root", "127.0.0.1", clientRoot(), "server"),
     serverWithForgedChain: () =>
       once("forged-chain", () => {
