@@ -31,11 +31,16 @@
 //   request's address from the proxy's hop of that header
 //   (api/rate-limit.ts); 0 or unset when none does. A client that reaches
 //   the server itself could write that header as it likes.
-// - NORTFOX_BANKID_PROVIDER: the install's BankID provider. No provider
-//   ships yet (slice 2f), so it must be unset: an install has none, and the
-//   BankID operations refuse with bankid-not-configured. Any value stops the
-//   start. No value selects the fake provider of the tests
-//   (in apps/server/test), which no file of the build imports.
+// - NORTFOX_BANKID_ENVIRONMENT, NORTFOX_BANKID_CERTIFICATE_FILE,
+//   NORTFOX_BANKID_PASSPHRASE_FILE and NORTFOX_TEST_INSTALL: the install's
+//   BankID provider over BankID's relying party API, and the mark of a test
+//   install (modules/auth/bankid/settings.ts). With none of the three BankID
+//   settings the install has none, and the BankID operations refuse with
+//   bankid-not-configured. The test environment starts only on a test
+//   install. The certificate file is read as bytes. NORTFOX_BANKID_PROVIDER
+//   is gone: any value stops the start. No setting selects the fake provider
+//   or the stand-in of the tests (in apps/server/test), which no file of the
+//   build imports, and no setting sets BankID's address or its root.
 // - NORTFOX_OIDC_PROVIDERS_FILE: the install's OIDC providers
 //   (modules/auth/oidc.ts), a JSON list. With it unset the install has none,
 //   and the OIDC operations refuse with oidc-not-configured. An entry whose
@@ -62,6 +67,7 @@ import { isOrigin } from "./auth/origin.ts";
 import type { Environment } from "./db/connect.ts";
 import { smtpSettingsOf, type SmtpSettings } from "./mail/smtp.ts";
 import type { BankIdProvider } from "./modules/auth/bankid/provider.ts";
+import { bankIdProviderOf } from "./modules/auth/bankid/settings.ts";
 import { brandLogosOf, type LogoFolder } from "./modules/auth/brand-logos.ts";
 import type { OidcProviderEntry } from "./modules/auth/oidc.ts";
 
@@ -74,23 +80,14 @@ export interface ServerConfig {
   readonly smtp: SmtpSettings | undefined;
   /** Whether a proxy that adds X-Forwarded-For stands in front of the server. */
   readonly trustProxy: boolean;
-  /** The install's BankID provider: none, until one ships (slice 2f). */
+  /** The install's BankID provider, from its BankID settings: none without them. */
   readonly bankId: BankIdProvider | undefined;
+  /** The end of the install's BankID certificate, read at start, for the log's warning before it and after it: none without a provider. */
+  readonly bankIdCertificateEnd: Date | undefined;
   /** The install's OIDC providers, from its providers file: none without one. */
   readonly oidc: readonly OidcProviderEntry[];
   /** The brands whose logo file the install serves, each checked: none without a logo folder. */
   readonly brandLogos: readonly BrandLogo[];
-}
-
-/** The install's BankID provider, from NORTFOX_BANKID_PROVIDER: none while it is unset. No provider ships yet, so any value stops the start. */
-export function bankIdProviderOf(env: Environment): BankIdProvider | undefined {
-  const value = env["NORTFOX_BANKID_PROVIDER"];
-  if (value === undefined || value === "") {
-    return undefined;
-  }
-  throw new Error(
-    "NORTFOX_BANKID_PROVIDER names a BankID provider, and this version of NortFox ships none: leave it unset. Without one, BankID does not work, and the other sign-ins do.",
-  );
 }
 
 /** Whether a proxy stands in front of the server, from NORTFOX_TRUST_PROXY: 1 when one does, 0 or unset when none does. Throws on any other value. */
@@ -214,15 +211,29 @@ export function installKeyOf(env: Environment, readFile: (path: string) => strin
   );
 }
 
-/** The server's settings from the environment. Throws on any that is missing or wrong. */
-export function serverConfig(env: Environment, readFile: (path: string) => string = (path) => readFileSync(path, "utf8"), logoFolder?: LogoFolder): ServerConfig {
+/**
+ * The server's settings from the environment. Throws on any that is missing
+ * or wrong. Files are read as text, but the BankID certificate, a PKCS#12
+ * file, as bytes.
+ */
+export function serverConfig(
+  env: Environment,
+  readFile: (path: string) => string = (path) => readFileSync(path, "utf8"),
+  logoFolder?: LogoFolder,
+  readBytes: (path: string) => Buffer = (path) => readFileSync(path),
+): ServerConfig {
   const publicOrigin = publicOriginOf(env);
+  const installKey = installKeyOf(env, readFile);
+  const smtp = smtpSettingsOf(env, readFile);
+  const trustProxy = trustProxyOf(env);
+  const bankId = bankIdProviderOf(env, readFile, readBytes);
   return {
     publicOrigin,
-    installKey: installKeyOf(env, readFile),
-    smtp: smtpSettingsOf(env, readFile),
-    trustProxy: trustProxyOf(env),
-    bankId: bankIdProviderOf(env),
+    installKey,
+    smtp,
+    trustProxy,
+    bankId: bankId?.provider,
+    bankIdCertificateEnd: bankId?.certificateEndsAt,
     oidc: oidcProvidersOf(env, readFile),
     brandLogos: brandLogosOf(env, logoFolder),
   };

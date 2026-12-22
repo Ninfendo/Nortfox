@@ -37,6 +37,12 @@
 //   openssl ca and a past -startdate and -enddate, since req and x509 take
 //   -not_before and -not_after only from OpenSSL 3.4, and CI's ubuntu-24.04
 //   runner has 3.0.
+// - For the settings' refusals and the warning before a certificate's end
+//   (slice 2f, part 4): the client's certificate and key in a PKCS#12 of the
+//   legacy algorithms, which Node's OpenSSL 3 does not open (openssl pkcs12
+//   -legacy, which needs OpenSSL's legacy provider); its certificate alone
+//   in a PKCS#12 with no key; its key alone in one with no certificate; and
+//   client certificates of the client root that end in 20 and in 40 days.
 //
 // The command must be OpenSSL 3.0 or later: the maker uses -noenc and
 // authorityKeyIdentifier = none, which came in 3.0. LibreSSL, the openssl
@@ -101,6 +107,14 @@ export interface Certificates {
   otherClient(): Pkcs12;
   /** An expired client certificate of the client root, in PKCS#12. */
   expiredClient(): Pkcs12;
+  /** The client's certificate and key in a PKCS#12 of the legacy algorithms, which Node's OpenSSL 3 does not open. */
+  legacyClient(): Pkcs12;
+  /** The client's certificate alone, in a PKCS#12 with no key. */
+  clientWithoutKey(): Pkcs12;
+  /** The client's key alone, in a PKCS#12 with no certificate. */
+  keyAlone(): Pkcs12;
+  /** A client certificate of the client root that ends in `days` days, in PKCS#12. */
+  clientEndingIn(days: 20 | 40): Pkcs12;
 }
 
 /** The extensions of each kind of certificate, and the small CA that issues the expired one. */
@@ -240,7 +254,7 @@ export function makeCertificates(openssl: string): Certificates {
   };
 
   /** Issues the certificate `name` of the signing request `name.csr` by `issuer`, with the extensions of `kind`. */
-  const issue = (name: string, issuer: string, kind: "server" | "client" | "wrong_purpose" | "forged" | "no_ca"): void => {
+  const issue = (name: string, issuer: string, kind: "server" | "client" | "wrong_purpose" | "forged" | "no_ca", days = 30): void => {
     run([
       "x509",
       "-req",
@@ -253,7 +267,7 @@ export function makeCertificates(openssl: string): Certificates {
       "-set_serial",
       String(randomInt(1, 2 ** 47)),
       "-days",
-      "30",
+      String(days),
       "-sha256",
       "-extfile",
       "openssl.cnf",
@@ -265,23 +279,29 @@ export function makeCertificates(openssl: string): Certificates {
   };
 
   /** A certificate of `issuer`, with the extensions of `kind`. */
-  const leaf = (name: string, commonName: string, issuer: Root & { readonly name: string }, kind: "server" | "client" | "wrong_purpose"): KeyPair =>
+  const leaf = (name: string, commonName: string, issuer: Root & { readonly name: string }, kind: "server" | "client" | "wrong_purpose", days = 30): KeyPair =>
     once(name, () => {
       request(name, commonName);
-      issue(name, issuer.name, kind);
+      issue(name, issuer.name, kind, days);
       return { key: text(`${name}.key`), keyFile: file(`${name}.key`), cert: text(`${name}.pem`), certFile: file(`${name}.pem`) };
+    });
+
+  /** The PKCS#12 file `name` that openssl pkcs12 -export makes of what `args` name. */
+  const exported = (name: string, args: readonly string[]): Pkcs12 =>
+    once(`${name}.p12`, () => {
+      run(["pkcs12", "-export", ...args, "-passout", "env:NORTFOX_STAND_IN_PASS", "-out", `${name}.p12`]);
+      return { pfx: readFileSync(file(`${name}.p12`)), file: file(`${name}.p12`), passphrase };
     });
 
   /** The PKCS#12 file of a key and its certificate, with `chain` as its CA certificates. */
   const pkcs12 = (name: string, of: string, chain?: string): Pkcs12 =>
-    once(`${name}.p12`, () => {
-      run(["pkcs12", "-export", "-inkey", `${of}.key`, "-in", `${of}.pem`, ...(chain === undefined ? [] : ["-certfile", `${chain}.pem`]), "-passout", "env:NORTFOX_STAND_IN_PASS", "-out", `${name}.p12`]);
-      return { pfx: readFileSync(file(`${name}.p12`)), file: file(`${name}.p12`), passphrase };
-    });
+    exported(name, ["-inkey", `${of}.key`, "-in", `${of}.pem`, ...(chain === undefined ? [] : ["-certfile", `${chain}.pem`])]);
 
   const serverRoot = (): Root & { readonly name: string } => ({ ...root("server-root", "Stand-in server root"), name: "server-root" });
   const clientRoot = (): Root & { readonly name: string } => ({ ...root("client-root", "Stand-in client root"), name: "client-root" });
   const otherRoot = (): Root & { readonly name: string } => ({ ...root("other-root", "Stand-in other root"), name: "other-root" });
+  /** The client's key and certificate of the client root: client.key and client.pem. */
+  const clientPair = (): KeyPair => leaf("client", "Stand-in client", clientRoot(), "client");
 
   return {
     get folder() {
@@ -294,7 +314,7 @@ export function makeCertificates(openssl: string): Certificates {
     server: () => leaf("server", "127.0.0.1", serverRoot(), "server"),
     clientRoot: () => root("client-root", "Stand-in client root"),
     client: () => {
-      leaf("client", "Stand-in client", clientRoot(), "client");
+      clientPair();
       return pkcs12("client", "client", "client-root");
     },
     serverByClientRoot: () => leaf("server-by-client-root", "127.0.0.1", clientRoot(), "server"),
@@ -366,6 +386,23 @@ export function makeCertificates(openssl: string): Certificates {
         ]);
         return pkcs12("expired-client", "expired-client");
       }),
+    legacyClient: () => {
+      clientPair();
+      return exported("legacy-client", ["-legacy", "-inkey", "client.key", "-in", "client.pem"]);
+    },
+    clientWithoutKey: () => {
+      clientPair();
+      return exported("client-without-key", ["-nokeys", "-in", "client.pem"]);
+    },
+    keyAlone: () => {
+      clientPair();
+      return exported("key-alone", ["-nocerts", "-inkey", "client.key"]);
+    },
+    clientEndingIn: (days) => {
+      const name = `client-${String(days)}-days`;
+      leaf(name, `Stand-in client of ${String(days)} days`, clientRoot(), "client", days);
+      return pkcs12(name, name);
+    },
   };
 }
 
