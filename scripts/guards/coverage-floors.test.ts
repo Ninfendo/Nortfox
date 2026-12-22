@@ -81,6 +81,14 @@ describe("the coverage of each part", () => {
     expect(tests.filter((file) => !/.browser.test.tsx?$/.test(file))).toEqual([]);
   });
 
+  it("runs every test of the browser suite's helpers in Node (#160)", () => {
+    const projects = (nodeConfig.test?.projects ?? []) as { test?: { include?: string[] } }[];
+    const run = new Set(projects.flatMap((project) => globSync(project.test?.include ?? [], { cwd: ROOT })).map((file) => file.replaceAll("\\", "/")));
+    const tests = globSync("apps/web/e2e/**/*.test.ts", { cwd: ROOT }).map((file) => file.replaceAll("\\", "/"));
+    expect(tests).toContain("apps/web/e2e/support/person.test.ts");
+    expect(tests.filter((file) => !run.has(file))).toEqual([]);
+  });
+
   it("keeps every floor at least where it was, and packages/ui at 100%", () => {
     expect(floorProblems(PARTS, FLOORS_BEFORE)).toEqual([]);
   });

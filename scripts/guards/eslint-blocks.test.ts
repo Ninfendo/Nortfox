@@ -388,6 +388,21 @@ describe("packages/i18n: who may import it, and what it may import (plan 2.12)",
       expect(found.some((hit) => hit.message.includes(CALL_SERVER)), JSON.stringify(found)).toBe(true);
     },
   );
+
+  // Plan 2.12: a network name or location read as a member of any value is
+  // refused in packages/i18n's source too, which reaches the browser's
+  // bundle, beside its other rules (#163).
+  it("refuses a network name and location as members of a value in its source, and keeps its other rules there", async () => {
+    const code =
+      'import { parseWire } from "@nortfox/engine";\nimport { readFileSync } from "node:fs";\n' +
+      "export const go = (g: { fetch: (url: string) => void; location: { href: string } }, url: string) => { g.fetch(url); g.location.href = url; return [parseWire, readFileSync]; };";
+    const found = await hits("packages/i18n/src/probe.ts", code);
+    const rules = found.map((hit) => hit.rule);
+    expect(found.filter((hit) => hit.rule === "nortfox/no-way-to-server" && hit.message.startsWith("packages/i18n reaches no server")), JSON.stringify(found)).toHaveLength(2);
+    expect(rules, JSON.stringify(found)).toContain("no-restricted-imports");
+    expect(found.some((hit) => hit.message.includes("packages/i18n runs in the browser too: it imports no Node module.")), JSON.stringify(found)).toBe(true);
+    expect(found.some((hit) => hit.message.includes(CALL_SERVER)), JSON.stringify(found)).toBe(false);
+  });
 });
 
 describe("packages/ui: what it may import, in every file of it (plan 2.12)", () => {

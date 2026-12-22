@@ -655,10 +655,13 @@ describe("the Caddyfile", () => {
     ["a logo in another charset", "charset=utf-8", "charset=iso-2022-jp", LOGOS],
     ["every file of the logo folder", "\t\t\tfile_server @logo {", "\t\t\tfile_server {", LOGOS],
     ["another name of a logo", "/brand-logos/apple.svg", "/brand-logos/*.svg", LOGO_NAMES],
+    // Without the file matcher, the header labels a missing logo's 404 as SVG (#162).
+    ["a logo that need not be there", "/brand-logos/apple.svg\n\t\tfile {\n\t\t\troot /srv\n\t\t}\n", "/brand-logos/apple.svg\n", LOGO_NAMES],
+    ["a logo looked for outside /srv", "/brand-logos/apple.svg\n\t\tfile {\n\t\t\troot /srv\n", "/brand-logos/apple.svg\n\t\tfile {\n\t\t\troot /\n", LOGO_NAMES],
     ["a missing asset given the page", "\t\t\theader @asset", "\t\t\ttry_files {path} /index.html\n\t\t\theader @asset", ASSETS],
     ["a missing asset cached", '\t\t\theader Cache-Control "no-cache"\n', "", ASSETS],
     ["every asset cached for a year", "\t\t\theader @asset Cache-Control", "\t\t\theader Cache-Control", ASSETS],
-    ["an asset that need not exist", "\t\tfile {\n\t\t\troot /srv\n\t\t}\n", "", ASSET],
+    ["an asset that need not exist", "\t\tpath /assets/*\n\t\tfile {\n\t\t\troot /srv\n\t\t}\n", "\t\tpath /assets/*\n", ASSET],
     ["a fixed site", "{$NORTFOX_SITE_ADDRESS} {", "nortfox.example {", TOP],
   ])("fails %s", (_case, from, to, problem) => {
     expect(caddyfileProblems(changed(caddyfile, from, to))).toEqual([problem]);

@@ -59,7 +59,7 @@ describe("the sign-in buttons", () => {
     ]);
   });
 
-  it("come in that order in a browser with no Array.prototype.toSorted too, as Firefox 114, which the build's target takes", async () => {
+  it("come in that order in a browser with no Array.prototype.toSorted too, since they sort a copy in place", async () => {
     onTestFinished(lacking(Array.prototype, "toSorted"));
     await render(<SignInButtons methods={{ ...METHODS, bankId: true }} online />);
     expect(buttons().map((button) => button.textContent)).toEqual([

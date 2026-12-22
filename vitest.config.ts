@@ -83,6 +83,13 @@ export default defineConfig({
         extends: true,
         test: { name: "scripts", include: ["scripts/**/*.test.ts"], testTimeout: 60_000 },
       },
+      {
+        // The browser suite's helpers, such as its TOTP codes, which run in
+        // Node beside Playwright (apps/web/e2e/support). The suite's specs
+        // run only against the compose stack.
+        extends: true,
+        test: { name: "e2e-support", include: ["apps/web/e2e/support/**/*.test.ts"] },
+      },
     ],
     coverage: {
       provider: "v8",

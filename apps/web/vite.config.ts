@@ -23,6 +23,12 @@ export default defineConfig({
     conditions: ["@nortfox/source", ...defaultClientConditions],
   },
   build: {
+    // The browsers that the web app supports (deploy/README.md, The
+    // browsers): Vite lowers most syntax to them, but not a regular
+    // expression's v flag. Lint refuses that flag, and keeps the code to the
+    // built-ins of JavaScript and the URL API that they have (BROWSERS in
+    // eslint.config.js, #169). It does not check the DOM's late APIs.
+    target: ["chrome111", "edge111", "safari16.4", "firefox128"],
     // No file becomes a data: URL, which the CSP refuses (plan 2.14, D23).
     assetsInlineLimit: 0,
   },

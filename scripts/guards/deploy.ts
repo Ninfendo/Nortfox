@@ -1007,7 +1007,11 @@ export const LOGO_TYPE = "image/svg+xml; charset=utf-8";
 
 /** What each block of the web app's files must hold, line by line, each block's lines between its head and its end. */
 const WEB_BLOCKS: readonly (readonly [head: string, lines: readonly string[], why: string])[] = [
-  ["@logo", [`path ${LOGO_FILES.map((name) => `/brand-logos/${name}`).join(" ")}`], "the four names of the install's brand logo files, and no other path"],
+  [
+    "@logo",
+    [`path ${LOGO_FILES.map((name) => `/brand-logos/${name}`).join(" ")}`, "file {", "root /srv", "}"],
+    "the four names of the install's brand logo files, and no other path, each only when its file is there, so a missing logo's 404 goes out with no SVG type",
+  ],
   [
     "handle /brand-logos/*",
     [`header Content-Security-Policy "${LOGO_CSP}"`, 'header Cache-Control "no-cache"', `header @logo Content-Type "${LOGO_TYPE}"`, "route {", "file_server @logo {", "root /srv", "}", "respond 404", "}"],

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// A browser that the build's target takes, but that lacks a built-in which
-// the test's Chromium has. Vite's default target goes back to Chrome and
-// Edge 111, Firefox 114 and Safari 16.4: URL.parse came only in Chrome 126,
-// Firefox 126 and Safari 18, and Array.prototype.toSorted in Firefox 115.
+// A browser that lacks a built-in which the test's Chromium has. URL.parse,
+// for one, came only in Chrome 126, Firefox 126 and Safari 18, past the
+// browsers that the web app supports: Chrome and Edge 111, Safari 16.4 and
+// Firefox 128 (the build's target in apps/web/vite.config.ts;
+// deploy/README.md, The browsers).
 
 /**
  * Takes the built-in `name` away from `owner`, as such a browser lacks it,
