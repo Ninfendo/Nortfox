@@ -217,7 +217,7 @@ async function verificationOrder(tx: Queryable, orderId: string, binding: Buffer
 /** Fails the person's pending or signed order in the check's own transaction, which commits before the refusal that follows. */
 async function failInCheck(call: CheckCall, order: VerificationOrder, at: Date): Promise<void> {
   await call.database.person("write", asPerson(call.context.personId, call.context.channel), async (tx) => {
-    await tx.query("SELECT access.fail_bankid_order($1, $2)", [order.order_id, at]);
+    await tx.query("SELECT access.fail_bankid_order($1, NULL, false, $2)", [order.order_id, at]);
     return commit(undefined);
   });
 }
@@ -282,7 +282,7 @@ export const collectBankIdVerificationHandler = handlePerson<typeof collectBankI
       case "pending":
         return ok({ status: "pending", hintCode: collected.hintCode, ...(order.kind === "other-device" ? { qrData: freshQrData(services.installKey, order, at) } : {}) });
       case "failed":
-        await tx.query("SELECT access.fail_bankid_order($1, $2)", [order.order_id, at]);
+        await tx.query("SELECT access.fail_bankid_order($1, NULL, false, $2)", [order.order_id, at]);
         return ok({ status: "failed", hintCode: collected.hintCode });
       case "complete": {
         const done = await tx.query<{ status: "complete" | "signed" | "failed" | null }>("SELECT access.complete_bankid_verification($1, $2, $3) AS status", [

@@ -763,14 +763,14 @@ describe("the rekey command", () => {
         ["a TOTP secret", "INSERT INTO access.totp_secrets (id, identity_id, secret, state, created_at) VALUES ($1, $2, $3, 'pending', $4)", [randomUUID(), person, sealedUnder10(50), at]],
         [
           "a BankID order's QR start secret",
-          `INSERT INTO access.bankid_orders (token_hash, purpose, identity_id, operation, change_hash, binding_hash, kind, order_ref, qr_start_token, qr_start_secret, started_at, expires_at)
-           VALUES ($1, 'verification', $2, 'deleteMe', $1, $1, 'other-device', 'order-ref', 'qr-token', $3, $4, $5)`,
+          `INSERT INTO access.bankid_orders (token_hash, purpose, identity_id, operation, change_hash, binding_hash, kind, order_ref, qr_start_token, qr_start_secret, started_at, collected_at, expires_at)
+           VALUES ($1, 'verification', $2, 'deleteMe', $1, $1, 'other-device', 'order-ref', 'qr-token', $3, $4, $4, $5)`,
           [randomBytes(32), person, sealedUnder10(70), at, ends],
         ],
         [
           "the start address of a BankID order for this device",
-          `INSERT INTO access.bankid_orders (token_hash, purpose, binding_hash, kind, nonce_hash, start_address, order_ref, qr_start_token, qr_start_secret, started_at, expires_at)
-           VALUES ($1, 'login', $1, 'this-device', $1, $2, 'order-ref', 'qr-token', $3, $4, $5)`,
+          `INSERT INTO access.bankid_orders (token_hash, purpose, binding_hash, kind, nonce_hash, start_address, order_ref, qr_start_token, qr_start_secret, started_at, collected_at, expires_at)
+           VALUES ($1, 'login', $1, 'this-device', $1, $2, 'order-ref', 'qr-token', $3, $4, $4, $5)`,
           [randomBytes(32), sealedUnder10(41), seal(third, "provider-secret v1", randomBytes(36), []), at, ends],
         ],
         [
@@ -854,8 +854,8 @@ describe("the rekey command", () => {
       const qrSealed = seal(NEW_ALONE, "provider-secret v1", qrSecret, qrContext);
       const order = (
         await owner.query<{ id: string }>(
-          `INSERT INTO access.bankid_orders (token_hash, purpose, binding_hash, kind, order_ref, qr_start_token, qr_start_secret, started_at, expires_at)
-           VALUES ($1, 'login', $1, 'other-device', 'order-ref', 'qr-token', $2, $3, $3::timestamptz + interval '10 minutes') RETURNING id`,
+          `INSERT INTO access.bankid_orders (token_hash, purpose, binding_hash, kind, order_ref, qr_start_token, qr_start_secret, started_at, collected_at, expires_at)
+           VALUES ($1, 'login', $1, 'other-device', 'order-ref', 'qr-token', $2, $3, $3, $3::timestamptz + interval '10 minutes') RETURNING id`,
           [randomBytes(32), qrSealed, clock.now()],
         )
       ).rows[0]?.id;
@@ -864,8 +864,8 @@ describe("the rekey command", () => {
       const addressSealed = seal(NEW_ALONE, "provider-secret v1", address, addressContext);
       const thisDevice = (
         await owner.query<{ id: string }>(
-          `INSERT INTO access.bankid_orders (token_hash, purpose, binding_hash, kind, nonce_hash, start_address, order_ref, qr_start_token, qr_start_secret, started_at, expires_at)
-           VALUES ($1, 'login', $1, 'this-device', $1, $2, 'address-ref', 'qr-token', $3, $4, $4::timestamptz + interval '10 minutes') RETURNING id`,
+          `INSERT INTO access.bankid_orders (token_hash, purpose, binding_hash, kind, nonce_hash, start_address, order_ref, qr_start_token, qr_start_secret, started_at, collected_at, expires_at)
+           VALUES ($1, 'login', $1, 'this-device', $1, $2, 'address-ref', 'qr-token', $3, $4, $4, $4::timestamptz + interval '10 minutes') RETURNING id`,
           [randomBytes(32), addressSealed, seal(current, "provider-secret v1", qrSecret, ["bankid-qr", "address-ref"]), clock.now()],
         )
       ).rows[0]?.id;
@@ -934,8 +934,8 @@ describe("the rekey command", () => {
       const secret = Buffer.from(randomUUID(), "utf8");
       const sealed = seal(NEW_ALONE, "provider-secret v1", secret, ["bankid-qr", "order-ref"]);
       const found = await owner.query<{ id: string }>(
-        `INSERT INTO access.bankid_orders (token_hash, purpose, binding_hash, kind, order_ref, qr_start_token, qr_start_secret, started_at, expires_at)
-         VALUES ($1, 'login', $1, 'other-device', 'order-ref', 'qr-token', $2, $3, $3::timestamptz + interval '10 minutes') RETURNING id`,
+        `INSERT INTO access.bankid_orders (token_hash, purpose, binding_hash, kind, order_ref, qr_start_token, qr_start_secret, started_at, collected_at, expires_at)
+         VALUES ($1, 'login', $1, 'other-device', 'order-ref', 'qr-token', $2, $3, $3, $3::timestamptz + interval '10 minutes') RETURNING id`,
         [randomBytes(32), sealed, clock.now()],
       );
       const order = found.rows[0]?.id ?? "";

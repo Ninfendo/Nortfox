@@ -18,7 +18,20 @@
 // personnummer, and a login order no identity. An unknown personnummer fails
 // an order for another device and keeps nothing (since part 2b the server
 // commits that). The start address changes only when the rekey command moves
-// it. The people, the numbers and the sealed values are made up.
+// it.
+//
+// The pace (part 3a; plan 2.10; the migration NNNN_bankid_pace.sql): an
+// order keeps when it last asked BankID, from the start's answer on, and a
+// collect claims the right to ask with one conditional update, two seconds
+// after the last ask, so two at once claim once. It keeps BankID's last
+// pending hint code, and BankID's failed one; every fail of NortFox's own
+// clears it, and a failed order never keeps one of BankID's pending codes. It
+// counts BankID's maintenance answers in a row, and marks an order that
+// NortFox failed on its own error. The cancels that part 3b calls fail an
+// order here: a cancel of a pending or signed order, and of a login at the
+// password step, which only that cancel moves out of the step; and a new
+// start's cancel of the browser's or the session's own pending and signed
+// orders. The people, the numbers and the sealed values are made up.
 
 import { randomBytes, randomUUID } from "node:crypto";
 import type { Client } from "pg";
@@ -35,7 +48,7 @@ import {
   untilWaitingForLock,
   type TestDatabase,
 } from "../../../test/database.ts";
-import { DELETE_IDENTITY, addIdentity, anonymously, asPerson, later, tokenHash } from "../../../test/identities.ts";
+import { DELETE_IDENTITY, addIdentity, addPassword, anonymously, asPerson, later, tokenHash } from "../../../test/identities.ts";
 import { expectNoSecretsAtRest } from "../../../test/secrets.ts";
 import { migrate, readMigrations } from "../../db/migrate.ts";
 import { tableGuardProblems } from "../../db/table-guard.ts";
@@ -83,6 +96,16 @@ const MOVES: Readonly<Record<Kind, readonly (readonly [Status, Status])[]>> = {
 /** The migration of part 2a, found by its name's end, so a new number for it changes nothing here. */
 const KINDS_MIGRATION = "_bankid_kinds.sql";
 
+/** The migration of part 3a, found the same way. */
+const PACE_MIGRATION = "_bankid_pace.sql";
+
+/**
+ * BankID's hint codes of a pending order, which no failed order keeps: those
+ * of its Collect page (its API reference 6.0, read 2026-12-04) and of the
+ * status table of issue #153's section 9.
+ */
+const PENDING_HINT_CODES = ["outstandingTransaction", "noClient", "started", "userSign", "processing", "userMrtd", "userFace", "userStepUp", "userCallConfirm"];
+
 /** What a new order may name; each value left out takes a made-up one that fits its kind. */
 interface NewOrder {
   readonly hash?: Buffer;
@@ -96,11 +119,12 @@ interface NewOrder {
   readonly end?: Date;
 }
 
-/** An order as a test opened it: its id, its hash, its binding and, for this device, its nonce's hash. */
+/** An order as a test opened it: its id, its hash, its binding, its order reference and, for this device, its nonce's hash and its sealed address. */
 interface Opened {
   readonly id: string;
   readonly hash: Buffer;
   readonly binding: Buffer;
+  readonly ref: string;
   readonly nonce: Buffer | null;
   readonly address: Buffer | null;
 }
@@ -172,19 +196,20 @@ describe("the two kinds of BankID order", () => {
     const hash = order.hash ?? tokenHash();
     const binding = order.binding === undefined ? tokenHash() : order.binding;
     const { kind, nonce, address } = kindOf(order);
+    const ref = randomUUID();
     const [row] = await anonymously<{ id: string }>(client, "SELECT access.open_bankid_login($1, $2, NULL, $3, $4, $5, $6, $7, $8, $9, $10) AS id", [
       hash,
       binding,
       kind,
       nonce,
       address,
-      randomUUID(),
+      ref,
       randomUUID(),
       someQrSecret(),
       at,
       order.end ?? later(at, 10),
     ]);
-    return { id: String(row?.id), hash, binding: binding ?? Buffer.alloc(0), nonce, address };
+    return { id: String(row?.id), hash, binding: binding ?? Buffer.alloc(0), ref, nonce, address };
   }
 
   /** Opens a verification order of `person`, bound to the session whose token's hash is the binding, as startBankIdVerification does. */
@@ -193,6 +218,7 @@ describe("the two kinds of BankID order", () => {
     const hash = order.hash ?? tokenHash();
     const binding = order.binding === undefined ? tokenHash() : order.binding;
     const { kind, nonce, address } = kindOf(order);
+    const ref = randomUUID();
     const [row] = await asPerson(client, person, async () =>
       (
         await client.query<{ id: string | null }>("SELECT access.open_bankid_verification($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) AS id", [
@@ -203,7 +229,7 @@ describe("the two kinds of BankID order", () => {
           address,
           order.operation ?? "deleteMe",
           order.change ?? tokenHash(),
-          randomUUID(),
+          ref,
           randomUUID(),
           someQrSecret(),
           at,
@@ -211,7 +237,7 @@ describe("the two kinds of BankID order", () => {
         ])
       ).rows,
     );
-    return { id: String(row?.id), hash, binding: binding ?? Buffer.alloc(0), nonce, address };
+    return { id: String(row?.id), hash, binding: binding ?? Buffer.alloc(0), ref, nonce, address };
   }
 
   interface Completed {
@@ -247,12 +273,14 @@ describe("the two kinds of BankID order", () => {
     return rows[0]?.used;
   }
 
-  async function failOrder(order: string, person: string | null = null, at = later(T0, 3)): Promise<boolean | undefined> {
-    const sql = "SELECT access.fail_bankid_order($1, $2) AS failed";
+  /** Fails an order as NortFox's own fail does, with no hint code; with `code`, as BankID's failed answer does; with `ownError`, on NortFox's own error. */
+  async function failOrder(order: string, person: string | null = null, at = later(T0, 3), code: string | null = null, ownError = false): Promise<boolean | undefined> {
+    const sql = "SELECT access.fail_bankid_order($1, $2, $3, $4) AS failed";
+    const values = [order, code, ownError, at];
     const rows =
       person === null
-        ? await anonymously<{ failed: boolean }>(app, sql, [order, at])
-        : await asPerson(app, person, async () => (await app.query<{ failed: boolean }>(sql, [order, at])).rows);
+        ? await anonymously<{ failed: boolean }>(app, sql, values)
+        : await asPerson(app, person, async () => (await app.query<{ failed: boolean }>(sql, values)).rows);
     return rows[0]?.failed;
   }
 
@@ -279,6 +307,7 @@ describe("the two kinds of BankID order", () => {
       qr_start_token: randomUUID(),
       qr_start_secret: someQrSecret(),
       started_at: T0,
+      collected_at: T0,
       expires_at: later(T0, 10),
       ...(purpose === "verification" ? { operation: "deleteMe", change_hash: tokenHash() } : {}),
       ...values,
@@ -356,6 +385,40 @@ describe("the two kinds of BankID order", () => {
           NOT_NULL_VIOLATION,
           /kind/,
         );
+      } finally {
+        await old.close();
+      }
+    });
+
+    it("gives the orders that were there their start's time as their last ask, and no hint code, no maintenance answer and no own-error mark", async () => {
+      const old = await emptyDatabase();
+      try {
+        const oldOwner = await old.connect("owner");
+        const migrations = readMigrations();
+        const place = migrations.findIndex((migration) => migration.name.endsWith(PACE_MIGRATION));
+        expect(place).toBeGreaterThan(migrations.findIndex((migration) => migration.name.endsWith(KINDS_MIGRATION)));
+        await migrate(oldOwner, migrations.slice(0, place));
+        const insert = (at: Date): Promise<unknown> =>
+          oldOwner.query(
+            `INSERT INTO access.bankid_orders (token_hash, purpose, binding_hash, kind, order_ref, qr_start_token, qr_start_secret, started_at, expires_at)
+             VALUES ($1, 'login', $2, 'other-device', $3, $4, $5, $6, $7)`,
+            [tokenHash(), tokenHash(), randomUUID(), randomUUID(), someQrSecret(), at, later(at, 10)],
+          );
+        await insert(T0);
+        await insert(later(T0, 1));
+        await oldOwner.query("UPDATE access.bankid_orders SET status = 'failed' WHERE started_at = $1", [later(T0, 1)]);
+        const applied = await migrate(oldOwner, migrations);
+        expect(applied.some((name) => name.endsWith(PACE_MIGRATION))).toBe(true);
+        expect(await tableGuardProblems(oldOwner)).toEqual([]);
+        const rows = await oldOwner.query(
+          "SELECT status, started_at, collected_at, hint_code, maintenance_count, failed_on_own_error FROM access.bankid_orders ORDER BY started_at",
+        );
+        expect(rows.rows).toEqual([
+          { status: "pending", started_at: T0, collected_at: T0, hint_code: null, maintenance_count: 0, failed_on_own_error: false },
+          { status: "failed", started_at: later(T0, 1), collected_at: later(T0, 1), hint_code: null, maintenance_count: 0, failed_on_own_error: false },
+        ]);
+        // The last ask had a value only for the rows that were there: a new row names it.
+        await expectError(insert(later(T0, 2)), NOT_NULL_VIOLATION, /collected_at/);
       } finally {
         await old.close();
       }
@@ -455,8 +518,8 @@ describe("the two kinds of BankID order", () => {
       for (const client of [owner, superuser]) {
         await expectError(
           (async () => {
-            const names = ["token_hash", "purpose", "identity_id", "operation", "change_hash", "kind", "order_ref", "qr_start_token", "qr_start_secret", "started_at", "expires_at"];
-            const values = [tokenHash(), "verification", person, "deleteMe", tokenHash(), "other-device", randomUUID(), randomUUID(), someQrSecret(), T0, later(T0, 10)];
+            const names = ["token_hash", "purpose", "identity_id", "operation", "change_hash", "kind", "order_ref", "qr_start_token", "qr_start_secret", "started_at", "collected_at", "expires_at"];
+            const values = [tokenHash(), "verification", person, "deleteMe", tokenHash(), "other-device", randomUUID(), randomUUID(), someQrSecret(), T0, T0, later(T0, 10)];
             await client.query(`INSERT INTO access.bankid_orders (${names.join(", ")}) VALUES (${names.map((_, place) => `$${String(place + 1)}`).join(", ")})`, values);
           })(),
           CHECK_VIOLATION,
@@ -846,6 +909,566 @@ describe("the two kinds of BankID order", () => {
     });
   });
 
+  describe("the pace, the kept hint code and the cancels", () => {
+    /** The time `count` seconds after T0. */
+    const seconds = (count: number): Date => new Date(T0.getTime() + count * 1000);
+
+    /** What a cancel gives: what the caller does next, and the order reference of a pending order, which BankID's cancel then takes. */
+    interface Cancelled {
+      readonly outcome: string;
+      readonly order_ref: string | null;
+    }
+
+    /** The one answer of a cancel of an order that is unknown, used, past its end, or another browser's or session's. */
+    const UNKNOWN: readonly Cancelled[] = [{ outcome: "unknown", order_ref: null }];
+
+    /** The one answer of a cancel of an order that has failed, or of a verification that is complete. */
+    const UNCHANGED: readonly Cancelled[] = [{ outcome: "unchanged", order_ref: null }];
+
+    /** Runs `sql` with `values`, as the person, or anonymously with none, as `client`. */
+    async function run<T extends object>(sql: string, values: readonly unknown[], person: string | null, client = app): Promise<T[]> {
+      return person === null ? anonymously<T>(client, sql, values) : asPerson(client, person, async () => (await client.query<T>(sql, [...values])).rows);
+    }
+
+    async function claim(order: string, at: Date, person: string | null = null, client = app): Promise<boolean | undefined> {
+      return (await run<{ claimed: boolean }>("SELECT access.claim_bankid_collect($1, $2) AS claimed", [order, at], person, client))[0]?.claimed;
+    }
+
+    /** Notes BankID's pending answer with `code`, or with maintenance its answer that it is down: the count of maintenance answers in a row after, or null. */
+    async function note(order: string, code: string | null, maintenance = false, person: string | null = null): Promise<number | null | undefined> {
+      return (await run<{ count: number | null }>("SELECT access.note_bankid_pending($1, $2, $3) AS count", [order, code, maintenance], person))[0]?.count;
+    }
+
+    function cancelLogin(order: Opened, at = later(T0, 3), binding = order.binding, client = app): Promise<Cancelled[]> {
+      return run<Cancelled>("SELECT outcome, order_ref FROM access.cancel_bankid_login($1, $2, $3)", [order.hash, binding, at], null, client);
+    }
+
+    function cancelVerification(person: string | null, order: Opened, at = later(T0, 3), binding = order.binding): Promise<Cancelled[]> {
+      return run<Cancelled>("SELECT outcome, order_ref FROM access.cancel_bankid_verification($1, $2, $3)", [order.hash, binding, at], person);
+    }
+
+    /** The references that a new start's cancel of the browser's or the session's own orders gives, in order. */
+    async function cancelOwn(purpose: Purpose, binding: Buffer, at = later(T0, 3), person: string | null = null): Promise<string[]> {
+      const rows = await run<{ order_ref: string }>("SELECT order_ref FROM access.cancel_own_bankid_orders($1, $2, $3)", [purpose, binding, at], person);
+      return rows.map((row) => row.order_ref).sort();
+    }
+
+    async function paceOf(id: string): Promise<Record<string, unknown> | undefined> {
+      const found = await owner.query<Record<string, unknown>>(
+        `SELECT status, collected_at, hint_code, maintenance_count, failed_on_own_error, identity_id, personal_identity_number, unknown_person
+         FROM access.bankid_orders WHERE id = $1`,
+        [id],
+      );
+      return found.rows[0];
+    }
+
+    /** Runs two calls at once, each in a connection of its own, which wait for the order's row until both wait; then lets them go. */
+    async function atOnce<A, B>(order: string, first: (client: Client) => Promise<A>, second: (client: Client) => Promise<B>): Promise<[A, B]> {
+      const [one, two] = pair();
+      const pids = [await backendPid(one), await backendPid(two)];
+      await superuser.query("BEGIN");
+      await superuser.query("SELECT 1 FROM access.bankid_orders WHERE id = $1 FOR UPDATE", [order]);
+      const both = Promise.all([first(one), second(two)]);
+      try {
+        for (const pid of pids) {
+          await untilWaitingForLock(app, pid);
+        }
+      } catch (error) {
+        await superuser.query("ROLLBACK");
+        await both.catch(() => undefined);
+        throw error;
+      }
+      await superuser.query("ROLLBACK");
+      return both;
+    }
+
+    it("takes the start's answer as the order's last ask, and claims the right to ask two seconds after the last ask, by one conditional update", async () => {
+      const order = await openLogin();
+      expect(await paceOf(order.id)).toMatchObject({ status: "pending", collected_at: T0, hint_code: null, maintenance_count: 0, failed_on_own_error: false });
+      for (const at of [T0, seconds(1), seconds(1.5), seconds(1.999)]) {
+        expect(await claim(order.id, at), String(at)).toBe(false);
+      }
+      expect(await paceOf(order.id)).toMatchObject({ collected_at: T0 });
+      expect(await claim(order.id, seconds(2))).toBe(true);
+      expect(await paceOf(order.id)).toMatchObject({ status: "pending", collected_at: seconds(2) });
+      expect(await claim(order.id, seconds(2))).toBe(false);
+      expect(await claim(order.id, seconds(3.9))).toBe(false);
+      expect(await claim(order.id, seconds(4))).toBe(true);
+      // A verification order is claimed as its person alone.
+      const person = await numbered(BANKID_NUMBERS[0] ?? "");
+      const verification = await openVerification(person, { at: seconds(10) });
+      expect(await paceOf(verification.id)).toMatchObject({ collected_at: seconds(10) });
+      expect(await claim(verification.id, seconds(12))).toBe(false);
+      expect(await claim(verification.id, seconds(12), await addIdentity(owner))).toBe(false);
+      expect(await claim(verification.id, seconds(12), person)).toBe(true);
+      expect(await paceOf(verification.id)).toMatchObject({ collected_at: seconds(12) });
+    });
+
+    it("claims no order that is held, failed, complete, at the password step, or past its end", async () => {
+      const on = BANKID_NUMBERS[1] ?? "";
+      const off = BANKID_NUMBERS[2] ?? "";
+      await numbered(on, true);
+      await numbered(off);
+      const held = await openLogin({ kind: "this-device" });
+      await completeLogin(held.id, on);
+      const failed = await openLogin();
+      await failOrder(failed.id);
+      const complete = await openLogin();
+      await completeLogin(complete.id, on);
+      const step = await openLogin();
+      await completeLogin(step.id, off);
+      for (const order of [held, failed, complete, step]) {
+        const before = await paceOf(order.id);
+        expect(await claim(order.id, seconds(5))).toBe(false);
+        expect(await paceOf(order.id)).toEqual(before);
+      }
+      const ending = await openLogin({ end: seconds(5) });
+      expect(await claim(ending.id, seconds(5))).toBe(false);
+      expect(await claim(ending.id, seconds(4.999))).toBe(true);
+    });
+
+    it("lets one of two claims at once claim", async () => {
+      const order = await openLogin();
+      const claims = await atOnce(
+        order.id,
+        (client) => claim(order.id, seconds(2), null, client),
+        (client) => claim(order.id, seconds(2), null, client),
+      );
+      expect([...claims].sort()).toEqual([false, true]);
+      expect(await paceOf(order.id)).toMatchObject({ collected_at: seconds(2) });
+    });
+
+    it("keeps BankID's last pending hint code, counts its maintenance answers in a row up to three, and notes nothing on an order that is not pending", async () => {
+      const order = await openLogin();
+      expect(await note(order.id, "outstandingTransaction")).toBe(0);
+      expect(await paceOf(order.id)).toMatchObject({ hint_code: "outstandingTransaction", maintenance_count: 0 });
+      expect(await note(order.id, null, true)).toBe(1);
+      expect(await note(order.id, null, true)).toBe(2);
+      // The code is kept while BankID is down.
+      expect(await paceOf(order.id)).toMatchObject({ hint_code: "outstandingTransaction", maintenance_count: 2 });
+      // A pending answer ends the run of maintenance answers.
+      expect(await note(order.id, "userSign")).toBe(0);
+      expect(await paceOf(order.id)).toMatchObject({ hint_code: "userSign", maintenance_count: 0 });
+      for (const count of [1, 2, 3]) {
+        expect(await note(order.id, null, true)).toBe(count);
+      }
+      await expectError(note(order.id, null, true), CHECK_VIOLATION, /bankid_orders_maintenance_count_range/);
+      expect(await paceOf(order.id)).toMatchObject({ hint_code: "userSign", maintenance_count: 3 });
+      // A pending answer with no hint code keeps none.
+      expect(await note(order.id, null)).toBe(0);
+      expect(await paceOf(order.id)).toMatchObject({ hint_code: null, maintenance_count: 0 });
+      // A verification order is noted as its person alone.
+      const person = await numbered(BANKID_NUMBERS[0] ?? "");
+      const verification = await openVerification(person);
+      expect(await note(verification.id, "userSign")).toBeNull();
+      expect(await note(verification.id, "userSign", false, await addIdentity(owner))).toBeNull();
+      expect(await note(verification.id, "userSign", false, person)).toBe(0);
+      expect(await paceOf(verification.id)).toMatchObject({ hint_code: "userSign" });
+      // An order that is not pending is noted no more.
+      expect(await failOrder(order.id)).toBe(true);
+      expect(await note(order.id, "userSign")).toBeNull();
+      expect(await note(order.id, null, true)).toBeNull();
+      expect(await paceOf(order.id)).toMatchObject({ status: "failed", hint_code: null, maintenance_count: 0 });
+    });
+
+    it("keeps a hint code only of letters, 1 to 64 of them", async () => {
+      const order = await openLogin();
+      for (const bad of ["", "user1Sign", "user-sign", "user sign", "a".repeat(65)]) {
+        await expectError(note(order.id, bad), CHECK_VIOLATION, /bankid_orders_hint_code_form/);
+        await expectError(failOrder(order.id, null, later(T0, 3), bad), CHECK_VIOLATION, /bankid_orders_hint_code_form/);
+      }
+      expect(await note(order.id, "a".repeat(64))).toBe(0);
+      expect(await failOrder(order.id, null, later(T0, 3), "Z".repeat(64))).toBe(true);
+      expect(await paceOf(order.id)).toMatchObject({ status: "failed", hint_code: "Z".repeat(64) });
+    });
+
+    it("keeps BankID's failed code on the failed order, one that BankID adds later too, and never one of BankID's pending codes", async () => {
+      for (const code of ["userCancel", "expiredTransaction", "startFailed", "certificateErr", "aFailedCodeOfLater"]) {
+        const order = await openLogin();
+        await note(order.id, "userSign");
+        expect(await failOrder(order.id, null, later(T0, 3), code)).toBe(true);
+        expect(await paceOf(order.id)).toMatchObject({ status: "failed", hint_code: code, failed_on_own_error: false });
+        // The failed order's code is kept for every later collect: it never changes, for every role.
+        for (const client of [owner, superuser]) {
+          for (const other of ["cancelled", null]) {
+            await expectRefusal(client.query("UPDATE access.bankid_orders SET hint_code = $2 WHERE id = $1", [order.id, other]), "immutable_field", {
+              field: "hint_code",
+              operation: "update",
+            });
+          }
+        }
+      }
+      // A held order is BankID's completed one: a fail of it keeps no code.
+      const number = BANKID_NUMBERS[0] ?? "";
+      await numbered(number);
+      const held = await openLogin({ kind: "this-device" });
+      await completeLogin(held.id, number);
+      expect(await failOrder(held.id, null, later(T0, 3), "userCancel")).toBe(true);
+      expect(await paceOf(held.id)).toMatchObject({ status: "failed", hint_code: null });
+      for (const code of PENDING_HINT_CODES) {
+        const order = await openLogin();
+        await expectError(failOrder(order.id, null, later(T0, 3), code), CHECK_VIOLATION, /bankid_orders_failed_code/);
+        expect(await paceOf(order.id), code).toMatchObject({ status: "pending", hint_code: null });
+      }
+      // The check holds without the trigger too, for every role.
+      const order = await openLogin();
+      await superuser.query("BEGIN");
+      try {
+        await superuser.query("SET LOCAL session_replication_role = replica");
+        for (const code of PENDING_HINT_CODES) {
+          await superuser.query("SAVEPOINT each");
+          await expectError(superuser.query("UPDATE access.bankid_orders SET status = 'failed', hint_code = $2 WHERE id = $1", [order.id, code]), CHECK_VIOLATION, /bankid_orders_failed_code/);
+          await superuser.query("ROLLBACK TO SAVEPOINT each");
+        }
+      } finally {
+        await superuser.query("ROLLBACK");
+      }
+    });
+
+    it("clears the kept hint code at every fail of NortFox's own, and at every move out of pending but BankID's failed answer", async () => {
+      const known = BANKID_NUMBERS[0] ?? "";
+      const person = await numbered(known);
+      const free = await unknownNumber(BANKID_NUMBERS[3] ?? "");
+      /** A pending order with a kept hint code, as a collect noted it. */
+      const noted = async (order: Opened, as: string | null = null): Promise<Opened> => {
+        expect(await note(order.id, "userSign", false, as)).toBe(0);
+        return order;
+      };
+      const cases: readonly (readonly [string, () => Promise<string>])[] = [
+        [
+          "fail_bankid_order with no code: a wrong nonce, another device address, the third maintenance answer, a 502",
+          async () => {
+            const order = await noted(await openLogin());
+            expect(await failOrder(order.id)).toBe(true);
+            return order.id;
+          },
+        ],
+        [
+          "fail_bankid_order on NortFox's own error",
+          async () => {
+            const order = await noted(await openLogin());
+            expect(await failOrder(order.id, null, later(T0, 3), null, true)).toBe(true);
+            return order.id;
+          },
+        ],
+        [
+          "cancel_bankid_login",
+          async () => {
+            const order = await noted(await openLogin());
+            expect(await cancelLogin(order)).toEqual([{ outcome: "cancel-at-bankid", order_ref: order.ref }]);
+            return order.id;
+          },
+        ],
+        [
+          "cancel_bankid_verification",
+          async () => {
+            const order = await noted(await openVerification(person), person);
+            expect(await cancelVerification(person, order)).toEqual([{ outcome: "cancel-at-bankid", order_ref: order.ref }]);
+            return order.id;
+          },
+        ],
+        [
+          "cancel_own_bankid_orders, at a new start",
+          async () => {
+            const order = await noted(await openLogin());
+            expect(await cancelOwn("login", order.binding)).toEqual([order.ref]);
+            return order.id;
+          },
+        ],
+        [
+          "complete_bankid_login with a personnummer that no identity holds",
+          async () => {
+            const order = await noted(await openLogin());
+            expect(await completeLogin(order.id, free)).toEqual([{ identity_id: null, bankid_enabled: false, status: "failed" }]);
+            return order.id;
+          },
+        ],
+        [
+          "complete_bankid_verification with another personnummer",
+          async () => {
+            const order = await noted(await openVerification(person), person);
+            expect(await completeVerification(person, order.id, free)).toBe("failed");
+            return order.id;
+          },
+        ],
+        [
+          "use_signed_bankid_login of a held order with the unknown mark",
+          async () => {
+            const order = await noted(await openLogin({ kind: "this-device" }));
+            expect(await completeLogin(order.id, free)).toEqual([{ identity_id: null, bankid_enabled: false, status: "signed" }]);
+            expect(await useSignedLogin(order)).toEqual([{ identity_id: null, bankid_enabled: false, status: "failed" }]);
+            return order.id;
+          },
+        ],
+      ];
+      for (const [name, fails] of cases) {
+        expect(await paceOf(await fails()), name).toMatchObject({ status: "failed", hint_code: null });
+      }
+      // A move to signed, complete or the password step keeps no hint code either.
+      const on = BANKID_NUMBERS[1] ?? "";
+      const off = BANKID_NUMBERS[2] ?? "";
+      await numbered(on, true);
+      await numbered(off);
+      for (const [kind, number, status] of [
+        ["this-device", on, "signed"],
+        ["other-device", on, "complete"],
+        ["other-device", off, "password-step"],
+      ] as const) {
+        const order = await noted(await openLogin({ kind }));
+        expect(await completeLogin(order.id, number)).toMatchObject([{ status }]);
+        expect(await paceOf(order.id), status).toMatchObject({ status, hint_code: null });
+      }
+      const verification = await noted(await openVerification(person), person);
+      expect(await completeVerification(person, verification.id, known)).toBe("complete");
+      expect(await paceOf(verification.id)).toMatchObject({ status: "complete", hint_code: null });
+      // The table holds a hint code only on a pending or a failed order, for every role.
+      await superuser.query("BEGIN");
+      try {
+        await superuser.query("SET LOCAL session_replication_role = replica");
+        await expectError(superuser.query("UPDATE access.bankid_orders SET hint_code = 'userSign' WHERE id = $1", [verification.id]), CHECK_VIOLATION, /bankid_orders_hint_code_when/);
+      } finally {
+        await superuser.query("ROLLBACK");
+      }
+    });
+
+    it("marks an order that NortFox failed on its own error, with no hint code, only with its move to failed, and for good", async () => {
+      const order = await openLogin();
+      await note(order.id, "userSign");
+      await expectError(failOrder(order.id, null, later(T0, 3), "userCancel", true), CHECK_VIOLATION, /bankid_orders_own_error_form/);
+      expect(await failOrder(order.id, null, later(T0, 3), null, true)).toBe(true);
+      expect(await paceOf(order.id)).toMatchObject({ status: "failed", hint_code: null, failed_on_own_error: true });
+      const pending = await openLogin();
+      for (const client of [owner, superuser]) {
+        await expectRefusal(client.query("UPDATE access.bankid_orders SET failed_on_own_error = false WHERE id = $1", [order.id]), "immutable_field", {
+          field: "failed_on_own_error",
+          operation: "update",
+        });
+        await expectRefusal(client.query("UPDATE access.bankid_orders SET failed_on_own_error = true WHERE id = $1", [pending.id]), "immutable_field", {
+          field: "failed_on_own_error",
+          operation: "update",
+        });
+      }
+      // A failed order of BankID's code is no order failed on NortFox's own error, and gets no mark later.
+      const bankIds = await openLogin();
+      await failOrder(bankIds.id, null, later(T0, 3), "userCancel");
+      await expectRefusal(owner.query("UPDATE access.bankid_orders SET failed_on_own_error = true WHERE id = $1", [bankIds.id]), "immutable_field", {
+        field: "failed_on_own_error",
+        operation: "update",
+      });
+      // Only a failed order holds the mark, for every role.
+      await superuser.query("BEGIN");
+      try {
+        await superuser.query("SET LOCAL session_replication_role = replica");
+        await expectError(superuser.query("UPDATE access.bankid_orders SET failed_on_own_error = true WHERE id = $1", [pending.id]), CHECK_VIOLATION, /bankid_orders_own_error_when/);
+      } finally {
+        await superuser.query("ROLLBACK");
+      }
+    });
+
+    it("gives a live order's kept hint code and its own-error mark, by its hash and its binding", async () => {
+      const login = await openLogin();
+      await note(login.id, "userSign");
+      const readLogin = (order: Opened): Promise<Record<string, unknown>[]> =>
+        anonymously(app, "SELECT status, hint_code, failed_on_own_error FROM access.bankid_login_order($1, $2, $3)", [order.hash, order.binding, later(T0, 4)]);
+      expect(await readLogin(login)).toEqual([{ status: "pending", hint_code: "userSign", failed_on_own_error: false }]);
+      await failOrder(login.id, null, later(T0, 3), "userCancel");
+      expect(await readLogin(login)).toEqual([{ status: "failed", hint_code: "userCancel", failed_on_own_error: false }]);
+      const ownError = await openLogin();
+      await failOrder(ownError.id, null, later(T0, 3), null, true);
+      expect(await readLogin(ownError)).toEqual([{ status: "failed", hint_code: null, failed_on_own_error: true }]);
+      const person = await numbered(BANKID_NUMBERS[0] ?? "");
+      const verification = await openVerification(person);
+      await note(verification.id, "outstandingTransaction", false, person);
+      const readVerification = async (): Promise<Record<string, unknown>[]> =>
+        asPerson(app, person, async () =>
+          (
+            await app.query<Record<string, unknown>>("SELECT status, hint_code, failed_on_own_error FROM access.bankid_verification_order($1, $2, $3)", [
+              verification.hash,
+              verification.binding,
+              later(T0, 4),
+            ])
+          ).rows,
+        );
+      expect(await readVerification()).toEqual([{ status: "pending", hint_code: "outstandingTransaction", failed_on_own_error: false }]);
+      await failOrder(verification.id, person, later(T0, 3), null, true);
+      expect(await readVerification()).toEqual([{ status: "failed", hint_code: null, failed_on_own_error: true }]);
+    });
+
+    it("moves an order at the password step to failed only by access.cancel_bankid_login, which clears its number and its identity", async () => {
+      const number = BANKID_NUMBERS[1] ?? "";
+      const person = await numbered(number);
+      const order = await openLogin();
+      expect(await completeLogin(order.id, number)).toEqual([{ identity_id: person, bankid_enabled: false, status: "password-step" }]);
+      expect(await failOrder(order.id)).toBe(false);
+      for (const client of [owner, superuser]) {
+        await expectRefusal(
+          client.query("UPDATE access.bankid_orders SET status = 'failed', identity_id = NULL, personal_identity_number = NULL WHERE id = $1", [order.id]),
+          "immutable_field",
+          { field: "status", operation: "update" },
+        );
+      }
+      expect(await orderRow(order.id)).toMatchObject({ status: "password-step", identity_id: person, personal_identity_number: number });
+      // Another browser's cookie, or the order's end: no order, and it stays at the step.
+      expect(await cancelLogin(order, later(T0, 3), tokenHash())).toEqual(UNKNOWN);
+      expect(await cancelLogin(order, later(T0, 10))).toEqual(UNKNOWN);
+      expect(await orderRow(order.id)).toMatchObject({ status: "password-step" });
+      expect(await cancelLogin(order)).toEqual([{ outcome: "failed-here", order_ref: null }]);
+      expect(await orderRow(order.id)).toEqual({
+        status: "failed",
+        kind: "other-device",
+        identity_id: null,
+        personal_identity_number: null,
+        unknown_person: false,
+        used_at: null,
+      });
+      // The step then takes no password, and a cancel again changes nothing.
+      const hash = await addPassword(owner, person);
+      const confirmed = await asPerson(app, person, async () =>
+        (await app.query<{ done: string }>("SELECT access.confirm_bankid_login($1, $2, $3, $4) AS done", [order.id, order.binding, hash, later(T0, 4)])).rows,
+      );
+      expect(confirmed).toEqual([{ done: "no-step" }]);
+      expect(await cancelLogin(order)).toEqual(UNCHANGED);
+    });
+
+    it("cancels a login order of the browser: a pending one at NortFox and then at BankID, a held one at NortFox alone, and leaves a failed one as it is", async () => {
+      const number = BANKID_NUMBERS[2] ?? "";
+      const person = await numbered(number, true);
+      const pending = await openLogin();
+      await note(pending.id, "userSign");
+      expect(await cancelLogin(pending)).toEqual([{ outcome: "cancel-at-bankid", order_ref: pending.ref }]);
+      expect(await paceOf(pending.id)).toMatchObject({ status: "failed", hint_code: null, failed_on_own_error: false });
+      expect(await cancelLogin(pending)).toEqual(UNCHANGED);
+      const held = await openLogin({ kind: "this-device" });
+      await completeLogin(held.id, number);
+      expect(await cancelLogin(held)).toEqual([{ outcome: "failed-here", order_ref: null }]);
+      expect(await orderRow(held.id)).toMatchObject({ status: "failed", identity_id: null, personal_identity_number: null, unknown_person: false });
+      const unknown = await openLogin({ kind: "this-device" });
+      await completeLogin(unknown.id, await unknownNumber(BANKID_NUMBERS[3] ?? ""));
+      expect(await cancelLogin(unknown)).toEqual([{ outcome: "failed-here", order_ref: null }]);
+      expect(await orderRow(unknown.id)).toMatchObject({ status: "failed", unknown_person: false });
+      const failed = await openLogin();
+      await failOrder(failed.id, null, later(T0, 3), "userCancel");
+      expect(await cancelLogin(failed)).toEqual(UNCHANGED);
+      expect(await paceOf(failed.id)).toMatchObject({ status: "failed", hint_code: "userCancel" });
+      // A used order, another browser's cookie, another hash, the order's end, and a verification order: no order.
+      const used = await openLogin();
+      expect(await completeLogin(used.id, number)).toEqual([{ identity_id: person, bankid_enabled: true, status: "complete" }]);
+      expect(await cancelLogin(used)).toEqual(UNKNOWN);
+      const other = await openLogin();
+      expect(await cancelLogin(other, later(T0, 3), tokenHash())).toEqual(UNKNOWN);
+      expect(await cancelLogin({ ...other, hash: tokenHash() })).toEqual(UNKNOWN);
+      expect(await cancelLogin(other, later(T0, 10))).toEqual(UNKNOWN);
+      expect(await cancelLogin(await openVerification(person))).toEqual(UNKNOWN);
+      expect(await orderRow(other.id)).toMatchObject({ status: "pending" });
+      expect(await orderRow(used.id)).toMatchObject({ status: "complete", identity_id: person });
+    });
+
+    it("cancels a verification order of the person, in its session alone: a pending one at NortFox and then at BankID, a held one at NortFox alone, and leaves a failed or complete one as it is", async () => {
+      const number = BANKID_NUMBERS[0] ?? "";
+      const person = await numbered(number);
+      const pending = await openVerification(person);
+      await note(pending.id, "userSign", false, person);
+      expect(await cancelVerification(person, pending)).toEqual([{ outcome: "cancel-at-bankid", order_ref: pending.ref }]);
+      expect(await paceOf(pending.id)).toMatchObject({ status: "failed", hint_code: null, identity_id: person });
+      expect(await cancelVerification(person, pending)).toEqual(UNCHANGED);
+      const held = await openVerification(person, { kind: "this-device" });
+      expect(await completeVerification(person, held.id, number)).toBe("signed");
+      expect(await cancelVerification(person, held)).toEqual([{ outcome: "failed-here", order_ref: null }]);
+      expect(await orderRow(held.id)).toMatchObject({ status: "failed", identity_id: person, personal_identity_number: null });
+      const change = tokenHash();
+      const complete = await openVerification(person, { change });
+      expect(await completeVerification(person, complete.id, number)).toBe("complete");
+      expect(await cancelVerification(person, complete)).toEqual(UNCHANGED);
+      expect(await orderRow(complete.id)).toMatchObject({ status: "complete", personal_identity_number: number });
+      // Another session, another person, no person, the order's end, a used order and a login order: no order.
+      const other = await openVerification(person);
+      expect(await cancelVerification(person, other, later(T0, 3), tokenHash())).toEqual(UNKNOWN);
+      expect(await cancelVerification(await addIdentity(owner), other)).toEqual(UNKNOWN);
+      expect(await cancelVerification(null, other)).toEqual(UNKNOWN);
+      expect(await cancelVerification(person, other, later(T0, 10))).toEqual(UNKNOWN);
+      expect(await cancelVerification(person, await openLogin())).toEqual(UNKNOWN);
+      expect(await orderRow(other.id)).toMatchObject({ status: "pending" });
+      const used = await asPerson(app, person, async () =>
+        (await app.query<{ used: boolean }>("SELECT access.use_bankid_verification($1, $2, 'deleteMe', $3, $4) AS used", [complete.hash, complete.binding, change, later(T0, 2)])).rows,
+      );
+      expect(used).toEqual([{ used: true }]);
+      expect(await cancelVerification(person, complete)).toEqual(UNKNOWN);
+    });
+
+    it("fails the browser's own pending and held login orders at a new start, gives the pending ones' references, and leaves every other order as it is", async () => {
+      const on = BANKID_NUMBERS[1] ?? "";
+      const off = BANKID_NUMBERS[2] ?? "";
+      const person = await numbered(on, true);
+      await numbered(off);
+      const browser = tokenHash();
+      const first = await openLogin({ binding: browser });
+      await note(first.id, "userSign");
+      const second = await openLogin({ binding: browser, kind: "this-device" });
+      const held = await openLogin({ binding: browser, kind: "this-device" });
+      await completeLogin(held.id, on);
+      const step = await openLogin({ binding: browser });
+      await completeLogin(step.id, off);
+      const failed = await openLogin({ binding: browser });
+      await failOrder(failed.id, null, later(T0, 3), "userCancel");
+      const ended = await openLogin({ binding: browser, end: later(T0, 2) });
+      const another = await openLogin();
+      const verification = await openVerification(person, { binding: browser });
+      expect(await cancelOwn("login", browser)).toEqual([first.ref, second.ref].sort());
+      expect(await paceOf(first.id)).toMatchObject({ status: "failed", hint_code: null });
+      expect(await orderRow(second.id)).toMatchObject({ status: "failed" });
+      expect(await orderRow(held.id)).toMatchObject({ status: "failed", identity_id: null, personal_identity_number: null });
+      expect(await orderRow(step.id)).toMatchObject({ status: "password-step" });
+      expect(await paceOf(failed.id)).toMatchObject({ status: "failed", hint_code: "userCancel" });
+      for (const order of [ended, another, verification]) {
+        expect(await orderRow(order.id)).toMatchObject({ status: "pending" });
+      }
+      expect(await cancelOwn("login", browser)).toEqual([]);
+    });
+
+    it("fails the session's own pending and held verification orders at a new start, as its person alone, and leaves every other order as it is", async () => {
+      const number = BANKID_NUMBERS[0] ?? "";
+      const person = await numbered(number);
+      const session = tokenHash();
+      const pending = await openVerification(person, { binding: session });
+      const held = await openVerification(person, { binding: session, kind: "this-device" });
+      expect(await completeVerification(person, held.id, number)).toBe("signed");
+      const complete = await openVerification(person, { binding: session });
+      expect(await completeVerification(person, complete.id, number)).toBe("complete");
+      const another = await openVerification(person);
+      const login = await openLogin({ binding: session });
+      expect(await cancelOwn("verification", session, later(T0, 3), await addIdentity(owner))).toEqual([]);
+      expect(await cancelOwn("verification", session)).toEqual([]);
+      expect(await orderRow(pending.id)).toMatchObject({ status: "pending" });
+      expect(await cancelOwn("verification", session, later(T0, 3), person)).toEqual([pending.ref]);
+      expect(await orderRow(pending.id)).toMatchObject({ status: "failed", identity_id: person });
+      expect(await orderRow(held.id)).toMatchObject({ status: "failed", identity_id: person, personal_identity_number: null });
+      expect(await orderRow(complete.id)).toMatchObject({ status: "complete" });
+      for (const order of [another, login]) {
+        expect(await orderRow(order.id)).toMatchObject({ status: "pending" });
+      }
+    });
+
+    it("lets one of a cancel and a complete at once move a login order: it is failed or complete after, never both", async () => {
+      const number = BANKID_NUMBERS[2] ?? "";
+      const person = await numbered(number, true);
+      const order = await openLogin();
+      const [completed, cancelled] = await atOnce(
+        order.id,
+        (client) => completeLogin(order.id, number, later(T0, 1), client),
+        (client) => cancelLogin(order, later(T0, 1), order.binding, client),
+      );
+      const row = await orderRow(order.id);
+      if (row?.["status"] === "complete") {
+        expect(completed).toEqual([{ identity_id: person, bankid_enabled: true, status: "complete" }]);
+        expect(cancelled).toEqual(UNKNOWN);
+      } else {
+        expect(row).toMatchObject({ status: "failed", identity_id: null, personal_identity_number: null });
+        expect(completed).toEqual([]);
+        expect(cancelled).toEqual([{ outcome: "cancel-at-bankid", order_ref: order.ref }]);
+      }
+    });
+  });
+
   describe("the functions", () => {
     // Each function whose arguments or columns changed was dropped by its old signature and made again:
     // CREATE OR REPLACE with another argument list makes a second function, and the old one's grant keeps it callable.
@@ -861,10 +1484,15 @@ describe("the two kinds of BankID order", () => {
         { signature: `access.bankid_login_order(bytea,bytea,${TIME})`, app: true },
         { signature: "access.bankid_orders_rules()", app: false },
         { signature: `access.bankid_verification_order(bytea,bytea,${TIME})`, app: true },
+        { signature: `access.cancel_bankid_login(bytea,bytea,${TIME})`, app: true },
+        { signature: `access.cancel_bankid_verification(bytea,bytea,${TIME})`, app: true },
+        { signature: `access.cancel_own_bankid_orders(text,bytea,${TIME})`, app: true },
+        { signature: `access.claim_bankid_collect(uuid,${TIME})`, app: true },
         { signature: `access.complete_bankid_login(uuid,text,${TIME})`, app: true },
         { signature: `access.complete_bankid_verification(uuid,text,${TIME})`, app: true },
         { signature: `access.confirm_bankid_login(uuid,bytea,text,${TIME})`, app: true },
-        { signature: `access.fail_bankid_order(uuid,${TIME})`, app: true },
+        { signature: `access.fail_bankid_order(uuid,text,boolean,${TIME})`, app: true },
+        { signature: `access.note_bankid_pending(uuid,text,boolean)`, app: true },
         { signature: `access.open_bankid_login(bytea,bytea,uuid,text,bytea,bytea,text,text,bytea,${TIME},${TIME})`, app: true },
         { signature: `access.open_bankid_verification(bytea,bytea,text,bytea,bytea,text,bytea,text,text,bytea,${TIME},${TIME})`, app: true },
         { signature: `access.use_bankid_verification(bytea,bytea,text,bytea,${TIME})`, app: true },

@@ -271,7 +271,7 @@ function useSignedLogin(call: NoneCall, order: LoginOrder, login: string, nonce:
 /** Fails a pending or signed login order, in a transaction of its own: it keeps no number and no identity after. */
 async function failOrder(call: NoneCall, order: LoginOrder, at: Date): Promise<void> {
   await call.database.write({ channel: call.channel }, async (tx) => {
-    await tx.query("SELECT access.fail_bankid_order($1, $2)", [order.order_id, at]);
+    await tx.query("SELECT access.fail_bankid_order($1, NULL, false, $2)", [order.order_id, at]);
     return commit(undefined);
   });
 }
