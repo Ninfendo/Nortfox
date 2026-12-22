@@ -1,14 +1,17 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Weekly updates: one grouped PR per ecosystem for the minor and patch
-# updates, and a PR of its own for each major. A version is proposed once it
-# is a week old, well past the three-day minimum release age that
-# pnpm-workspace.yaml sets for every install.
+# Weekly updates: a grouped PR for the minor and patch updates of each
+# ecosystem (npm has a second group, for the MCP packages), and a PR of its
+# own for each major. A version is proposed once it is a week old, well past
+# the three-day minimum release age that pnpm-workspace.yaml sets for every
+# install.
 #
 # Each group's update-types takes only minor and patch, so a major stays out
-# of the group, and Dependabot raises it in a PR of its own. There it comes
-# with the changes it asks for, and it never holds back the group's other
-# updates (issue #188; scripts/guards/dependabot.test.ts).
+# of the groups, and Dependabot raises it in a PR of its own. So a major never
+# holds back a group's other updates (issue #188). A major that needs changes
+# in our code is taken in a PR of ours, with those changes: nobody pushes to
+# Dependabot's branch (AGENTS.md). The settings are checked by
+# scripts/guards/dependabot.test.ts.
 
 version: 2
 updates:
@@ -26,6 +29,18 @@ updates:
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
     groups:
+      # The MCP packages stay on 2.4.0. From 2.5.0 they ask for
+      # @opentelemetry/api ~1.9.0. Its exports map sends the "module"
+      # condition to a build that Node cannot load: its imports have no file
+      # extension. Vitest gives Node Vite's server conditions, "module" among
+      # them, so the server tests fail at import. A group of their own keeps a
+      # failing MCP update from holding back the other updates. Dependabot puts
+      # a dependency in the first group it matches, so this group comes before
+      # npm. Its PR passes once an MCP release takes @opentelemetry/api 1.10,
+      # which loads.
+      mcp:
+        patterns: ["@modelcontextprotocol/*"]
+        update-types: ["minor", "patch"]
       npm:
         patterns: ["*"]
         update-types: ["minor", "patch"]
