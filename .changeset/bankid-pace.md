@@ -1,0 +1,10 @@
+---
+"@nortfox/server": minor
+"@nortfox/client": patch
+---
+
+The BankID collects keep BankID's pace and its hint code. No install can set a BankID provider up yet, so every BankID operation still refuses with 422 `bankid-not-configured`. `docs/api.md` gives the rules, under BankID.
+
+- The server asks BankID at most once every two seconds per order, as BankID asks, and the start counts as the first ask. A collect within two seconds of the last ask answers from the order as it is: `pending`, with the hint code that the order kept, and for an order for another device the QR data of its own second. Of two collects at once, one asks BankID.
+- A failed order answers `failed` with BankID's failed code at every later collect. Before, only the collect that found the failure gave the code. An order that NortFox failed, such as on a wrong nonce, gives no hint code.
+- A verification's QR data counts its seconds from BankID's answer to the start, as a sign-in's does.
