@@ -13,8 +13,12 @@
 //   answer that issues each (test/oauth.ts), in that answer only; an OIDC
 //   request's state (nff_) in the address that a start gives, and an MCP
 //   client's request id (nfq_) in the consent page's address that an OIDC
-//   sign-in sends the browser back to, each in that answer only; a session's
-//   token never is, since it comes only in a cookie. It also fails
+//   sign-in sends the browser back to, each in that answer only, where the
+//   address's nonce and PKCE challenge are read by their form, since a value
+//   made at random may hold a token's pattern by chance (ANY_TOKEN); a
+//   session's token never is, since it comes only in a cookie. A list's
+//   cursor is read by its form anywhere: the sort key it holds, and not its
+//   signature, which is such a value (withCursorsRead). It also fails
 //   on any PKCE verifier that the test file kept (below), in any answer.
 //   Beside it, expectNoSecretsInAnswers fails on any password, recovery code
 //   or code of six digits that the test sent, was shown or was mailed, in an
@@ -45,8 +49,10 @@
 // provider's code that a sign-in app sent a callback (test/sign-in.ts).
 // - expectNoSecretsAtRest reads, as the cluster's superuser, every column of
 //   every table in ledger, audit and access, as text. It fails on any token,
-//   and on any password, TOTP secret, code, PKCE verifier or BankID QR start
-//   secret that the test used, in clear; and on an OIDC request's nonce
+//   but reads a nonce or a PKCE challenge in its own column by its form
+//   (tokensAtRest), and on any password, TOTP secret, code, PKCE verifier
+//   or BankID QR start secret that the test used, in clear; and on an OIDC
+//   request's nonce
 //   anywhere but in its own row's nonce column, which keeps it to check the
 //   ID token: a nonce is no credential, and the provider's ID token carries it
 //   back. It fails on a BankID auto-start token anywhere, and on a QR start
@@ -78,9 +84,73 @@ import type { TestDatabase } from "./database.ts";
  * A token of any kind, anywhere in a text: nf, a letter, an underscore and
  * 43 characters, or a compatible client's secret, nfx_ and 28 letters and
  * digits (slice 2e, D17). The range takes both, and a public client id,
- * nfg_ and 8, is no secret.
+ * nfg_ and 8, is no secret. It has no boundary, so it finds a token written
+ * straight after other characters: after another value in a log, or after
+ * %2F or %3D in an encoded address. So it matches inside a longer random
+ * value by chance: a value of 43 characters of base64url holds nf, a letter,
+ * an underscore and 28 characters more about once in 50,000 (#172). The
+ * scans read such a value by its form (RANDOM_VALUE) where they know it is
+ * one: the nonce and the PKCE challenge of an OIDC start's address
+ * (isOidcLocationAnswer), and the columns that hold them (tokensAtRest); and
+ * a list's cursor, whose signature is such a value, anywhere (tokensIn).
  */
 export const ANY_TOKEN = /nf[a-z]_[A-Za-z0-9_-]{28,43}/g;
+
+/**
+ * A list's cursor in a text, as signCursor writes it (src/api/cursor.ts):
+ * base64url of its payload, a point, and its signature, 43 characters of
+ * base64url, with no character of base64url before or after it. So a
+ * character glued before the cursor is in its payload. The pattern starts
+ * only where a run of base64url starts, so a long run takes time in step
+ * with its length, not with its square.
+ */
+const CURSOR = /(?<![A-Za-z0-9_-])([A-Za-z0-9_-]+)\.[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g;
+
+/**
+ * The sort key in a cursor's payload, when the payload is exactly what
+ * signCursor makes of one: base64url of {"v":1,"after":[...]}, with strings
+ * only. Any other text, also one that decodes to the same JSON, gives
+ * undefined.
+ */
+function cursorSortKey(payload: string): readonly string[] | undefined {
+  const parsed = parsedBody(Buffer.from(payload, "base64url").toString("utf8"));
+  if (!isObject(parsed) || Object.keys(parsed).join() !== "v,after") {
+    return undefined;
+  }
+  const { v, after } = parsed;
+  if (v !== 1 || !Array.isArray(after) || !after.every((part) => typeof part === "string")) {
+    return undefined;
+  }
+  return Buffer.from(JSON.stringify({ v, after }), "utf8").toString("base64url") === payload ? after : undefined;
+}
+
+/**
+ * A text with each list's cursor in it read by its form: the sort key that
+ * its payload holds, each part on a line of its own, in the cursor's place.
+ * The payload is exactly the base64url of the sort key (cursorSortKey), so
+ * it holds nothing more. The signature is not read: it is an HMAC over ids
+ * that each run makes at random, so it may hold a token's pattern by chance
+ * (#172), and it is shorter than a token of NortFox's, 47 characters, so it
+ * holds none whole. A compatible client's secret, 32 characters, would fit,
+ * but no list gives one. A token glued to a cursor, before or after it, or
+ * in its sort key, is still found: glued, the text is no cursor, and is read
+ * whole.
+ */
+function withCursorsRead(text: string): string {
+  return text.replace(CURSOR, (cursor, payload: string) => {
+    const after = cursorSortKey(payload);
+    return after === undefined ? cursor : ["", ...after, ""].join("\n");
+  });
+}
+
+/**
+ * A value made at random, as an OIDC request's nonce (32 random bytes) and a
+ * PKCE challenge (RFC 7636, 4.2) are: 43 characters of base64url. It is
+ * shorter than a token of NortFox's, 47 characters, so it holds none whole.
+ * A compatible client's secret, 32 characters, would fit, but has no part
+ * in an OIDC request or an MCP client's login, where such values are made.
+ */
+const RANDOM_VALUE = /^[A-Za-z0-9_-]{43}$/;
 
 /** A value as the scan reads it: an Error by its message, stack and causes; anything else as JSON, or as text. */
 function textOf(value: unknown): string {
@@ -180,9 +250,42 @@ function jsonOf(value: unknown): string | undefined {
   return JSON.stringify(value);
 }
 
-/** The tokens in a value, in the order they come. */
+/** The tokens in a value, in the order they come, where a list's cursor is read by its form (withCursorsRead). */
 export function tokensIn(value: unknown): string[] {
-  return [...textOf(value).matchAll(ANY_TOKEN)].map((match) => match[0]);
+  return [...withCursorsRead(textOf(value)).matchAll(ANY_TOKEN)].map((match) => match[0]);
+}
+
+/**
+ * The columns that hold a value made at random, which the database holds to
+ * 43 characters of base64url: an OIDC request's nonce, and the PKCE
+ * challenge that an MCP client sent, in its request and in its code.
+ */
+const RANDOM_COLUMNS: Readonly<Partial<Record<string, readonly string[]>>> = {
+  "access.oidc_requests": ["nonce"],
+  "access.oauth_requests": ["code_challenge"],
+  "access.oauth_codes": ["code_challenge"],
+};
+
+/**
+ * The tokens in a row of `table`, as JSON text, as the scan of the database
+ * reads them: every column for a token's pattern (ANY_TOKEN), but a column of
+ * RANDOM_COLUMNS whose value has the form of a random value (RANDOM_VALUE),
+ * which may hold the pattern by chance and holds no token whole. Such a
+ * column with any other value is read for the pattern too.
+ */
+export function tokensAtRest(table: string, row: string): string[] {
+  const columns = RANDOM_COLUMNS[table] ?? [];
+  const parsed = parsedBody(row);
+  if (columns.length === 0 || !isObject(parsed)) {
+    return tokensIn(row);
+  }
+  for (const column of columns) {
+    const value = parsed[column];
+    if (typeof value === "string" && RANDOM_VALUE.test(value)) {
+      parsed[column] = null;
+    }
+  }
+  return tokensIn(JSON.stringify(parsed));
 }
 
 /** Fails when any of the values holds a PKCE verifier that the test file kept. */
@@ -235,12 +338,22 @@ function isBankIdOrderAnswer(body: string): boolean {
   return /^nfb_[A-Za-z0-9_-]{43}$/.test(String(orderId)) && tokensIn(`${String(autoStartToken)} ${String(qrData)}`).length === 0;
 }
 
+/** The parameters of a provider's address that hold a value made at random: the request's nonce, and the PKCE challenge of its verifier. */
+const RANDOM_PARAMETERS = ["nonce", "code_challenge"];
+
 /**
  * Whether a body is the answer of an OIDC start or callback that sends the
- * browser on: its location alone, whose one token is the state (nff_) of the
- * provider's address that startOidcLogin or startOidcLink gives, or the
- * request id (nfq_) of the consent page's address that completeOidcLogin
- * sends the browser back to.
+ * browser on: its location alone, which holds a token only in one
+ * parameter, once and whole: the state (nff_) of the provider's address that
+ * startOidcLogin or startOidcLink gives, or the request id (nfq_) of the
+ * consent page's address that completeOidcLogin sends the browser back to.
+ * The provider's address also carries the nonce and the PKCE challenge,
+ * each at most once: values made at random, which may hold a token's
+ * pattern by chance (#172), so each is read by its form (RANDOM_VALUE).
+ * The rest of the address, its other parameters decoded, holds no token,
+ * also none glued to other characters. The address is in the URL parser's
+ * own form, as the server writes it, so the parsed address that the scan
+ * reads holds all of the answer's text.
  */
 export function isOidcLocationAnswer(body: string): boolean {
   const parsed = parsedBody(body);
@@ -252,10 +365,25 @@ export function isOidcLocationAnswer(body: string): boolean {
     return false;
   }
   const url = new URL(location);
-  const tokens = tokensIn(location);
-  const carried = url.pathname === "/oauth/authorize" ? url.searchParams.get("request") : url.searchParams.get("state");
-  const kind = url.pathname === "/oauth/authorize" ? /^nfq_/ : /^nff_/;
-  return tokens.length === 1 && carried !== null && tokens[0] === carried && kind.test(carried);
+  // The parser drops a path segment before a dot segment, and a token in it with it: an address that parsing changes is refused.
+  if (url.href !== location) {
+    return false;
+  }
+  const consent = url.pathname === "/oauth/authorize";
+  const name = consent ? "request" : "state";
+  const carried = url.searchParams.getAll(name);
+  if (carried.length !== 1 || !(consent ? /^nfq_[A-Za-z0-9_-]{43}$/ : /^nff_[A-Za-z0-9_-]{43}$/).test(carried[0] ?? "")) {
+    return false;
+  }
+  url.searchParams.delete(name);
+  for (const parameter of consent ? [] : RANDOM_PARAMETERS) {
+    const values = url.searchParams.getAll(parameter);
+    if (values.length > 1 || values.some((value) => !RANDOM_VALUE.test(value))) {
+      return false;
+    }
+    url.searchParams.delete(parameter);
+  }
+  return tokensIn(url.href).length === 0 && tokensIn([...url.searchParams].flat().join("\n")).length === 0;
 }
 
 /**
@@ -540,8 +668,8 @@ export async function expectNoSecretsAtRest(db: TestDatabase, named: SecretsInCl
     for (const { schema, name } of tables.rows) {
       const rows = await admin.query<{ row: string }>(`SELECT pg_catalog.to_jsonb(t)::text AS row FROM ${admin.escapeIdentifier(schema)}.${admin.escapeIdentifier(name)} AS t`);
       for (const { row } of rows.rows) {
-        for (const token of row.matchAll(ANY_TOKEN)) {
-          found.push(`${schema}.${name} holds a token`, token[0]);
+        for (const token of tokensAtRest(`${schema}.${name}`, row)) {
+          found.push(`${schema}.${name} holds a token`, token);
         }
         if (holdsSecret(row, secrets, { table: `${schema}.${name}`, columns: xids })) {
           found.push(`${schema}.${name} holds a secret in clear`);

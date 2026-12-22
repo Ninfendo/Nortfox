@@ -14,20 +14,25 @@
 
 import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import { CURSOR_KEY } from "../../test/api.ts";
 import { challengeOf, expectNoTokensButIssued, someVerifier } from "../../test/oauth.ts";
 import { MAIL_ORIGIN } from "../../test/mail.ts";
 import {
+  ANY_TOKEN,
   expectNoBankIdTokensInAnswers,
   expectNoSecretsInAnswers,
   expectNoSecretsInMails,
   expectNoTokens,
   expectNoTokensButChallenges,
+  isOidcLocationAnswer,
   LINK_LINE,
   holdsSecret,
   keepVerifiersOf,
   keptVerifiers,
+  tokensAtRest,
   tokensIn,
 } from "../../test/secrets.ts";
+import { signCursor } from "../api/cursor.ts";
 import type { MailMessage } from "../mail/mailer.ts";
 import { emailCodeMail, invitationLink, invitationMail, resetLink, resetMail } from "../mail/texts.ts";
 import { base32Encode, newTotpSecret, otpauthUri } from "./totp.ts";
@@ -166,6 +171,257 @@ describe("the scan of answers and reports", () => {
     expect(() => {
       expectNoTokensButChallenges([JSON.stringify({ outcome: "totp-required", challenge: newToken("session") })], []);
     }).toThrow("A token reached an answer, a tool result or a report.");
+  });
+
+  it("finds a token written straight after other characters: a value in a log, an encoded slash or equals sign in an address", () => {
+    const token = newToken("session");
+    for (const glued of [`request=0d1a5c3e-1234-4567-8901-123456789012${token}`, `redirect_uri=https%3A%2F%2Fnortfox.example%2Fback%3Ft%3D${token}`, `x${token}y`]) {
+      expect(tokensIn(glued), glued).toEqual([token]);
+      expect(() => {
+        expectNoTokensButChallenges([], [new Error(glued)]);
+      }, glued).toThrow("A token reached an answer, a tool result or a report.");
+    }
+  });
+});
+
+// A value made at random, 43 characters of base64url as a nonce and a PKCE
+// challenge are, holds nf, a letter, an underscore and 28 characters more
+// by chance about once in 50,000 (#172). The scans find a token glued to
+// other characters, so they read such a value by its form, where they know
+// it is one, and not for a token's pattern.
+describe("the scan of an OIDC start's address", () => {
+  /** A made-up value of 43 characters of base64url, with nfs_ in its middle: ANY_TOKEN finds nfs_ and the 28 characters after it. */
+  const BY_CHANCE = "Gq7XbLw2PzRnfs_Vt8kHy3MaJc6EoQ1uWd9iBx-Zr4F";
+  const state = newToken("oidcState");
+
+  /** The start's answer: the provider's address, with the parameters that authorizationUrl gives, and `changes`; an undefined value takes one out. */
+  function started(changes: Readonly<Record<string, string | undefined>> = {}, address = "https://idp.example.org/authorize"): string {
+    const parameters: Record<string, string | undefined> = {
+      client_id: "nortfox-test",
+      response_type: "code",
+      redirect_uri: "https://nortfox.example/v1/auth/oidc/test-idp/callback",
+      scope: "openid email",
+      state,
+      nonce: "Hk3TqZ8wLm2PvX5cRb9NdY4sGf7JaE1oUi6WtC0yQ-_",
+      code_challenge: "Pz4Mq9TwKe2XbN7rLc5VhY8sJg1DfA6uEo3WiR0tS_-",
+      code_challenge_method: "S256",
+      ...changes,
+    };
+    const url = new URL(address);
+    for (const [name, value] of Object.entries(parameters)) {
+      if (value !== undefined) {
+        url.searchParams.append(name, value);
+      }
+    }
+    return JSON.stringify({ location: url.href });
+  }
+
+  /** The start's answer with its address written as it stands, `address` and then the start's query: an address that the URL parser changes, such as one with a dot segment. */
+  function startedAs(address: string): string {
+    const { search } = new URL((JSON.parse(started()) as { readonly location: string }).location);
+    return JSON.stringify({ location: `${address}${search}` });
+  }
+
+  it("holds a made-up value that ANY_TOKEN matches inside", () => {
+    expect(BY_CHANCE).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(tokensIn(BY_CHANCE)).toEqual([BY_CHANCE.slice(11)]);
+  });
+
+  it("lets the state through in the start's answer, with a nonce or a PKCE challenge that holds a token's pattern by chance", () => {
+    for (const answer of [started(), started({ nonce: BY_CHANCE }), started({ code_challenge: BY_CHANCE }), started({ nonce: BY_CHANCE, code_challenge: BY_CHANCE })]) {
+      expect(isOidcLocationAnswer(answer), answer).toBe(true);
+      expect(() => {
+        expectNoTokensButChallenges([answer], []);
+      }, answer).not.toThrow();
+    }
+    expect(() => {
+      expectNoSecretsInAnswers([started({ nonce: BY_CHANCE })], [], { nonces: [BY_CHANCE] });
+    }).not.toThrow();
+  });
+
+  it("lets the request id through in the consent page's address", () => {
+    const answer = JSON.stringify({ location: `https://nortfox.example/oauth/authorize?request=${newToken("oauthRequest")}` });
+    expect(isOidcLocationAnswer(answer)).toBe(true);
+  });
+
+  it("fails on a token anywhere else in the address, also glued to other characters", () => {
+    const token = newToken("session");
+    const leaks = [
+      started({ redirect_uri: `https://nortfox.example/v1/auth/oidc/test-idp/callback?t=${token}` }),
+      started({ scope: `openid${token}` }),
+      started({ prompt: token }),
+      started({}, `https://idp.example.org/authorize/${token}`),
+      started({}, `https://idp.example.org/authorize#${token}`),
+      started({ nonce: token }),
+      started({ nonce: `${BY_CHANCE}${token}` }),
+      started({ code_challenge: token }),
+      started({ code_challenge: `x${token}` }),
+      // A path segment that a dot segment after it takes out of the parsed address: the answer's text still holds the token.
+      startedAs(`https://idp.example.org/${token}/../authorize`),
+      startedAs(`https://idp.example.org/${token}/%2e%2e/authorize`),
+      startedAs(`https://idp.example.org/${token}/%2E%2E/authorize`),
+      startedAs(`https://idp.example.org/authorize/./${token}/..`),
+      JSON.stringify({ location: `https://nortfox.example/${token}/../oauth/authorize?request=${newToken("oauthRequest")}` }),
+      JSON.stringify({ location: `https://nortfox.example/${token}/%2e%2e/oauth/authorize?request=${newToken("oauthRequest")}` }),
+    ];
+    for (const leak of leaks) {
+      expect(isOidcLocationAnswer(leak), leak).toBe(false);
+      expect(() => {
+        expectNoTokensButChallenges([leak], []);
+      }, leak).toThrow("A token reached an answer, a tool result or a report.");
+    }
+  });
+
+  it("reads a nonce or a challenge by its form only once, as 43 characters of base64url, and only in a provider's address", () => {
+    const shapes = [
+      started({ nonce: `${BY_CHANCE}x` }),
+      started({ nonce: BY_CHANCE.slice(0, 42) }),
+      started({ code_challenge: `${BY_CHANCE}.` }),
+      `${started({ nonce: BY_CHANCE }).slice(0, -2)}&nonce=${BY_CHANCE}"}`,
+      JSON.stringify({ location: `https://nortfox.example/oauth/authorize?request=${newToken("oauthRequest")}&nonce=${BY_CHANCE}` }),
+    ];
+    for (const shape of shapes) {
+      expect(isOidcLocationAnswer(shape), shape).toBe(false);
+      expect(() => {
+        expectNoTokensButChallenges([shape], []);
+      }, shape).toThrow("A token reached an answer, a tool result or a report.");
+    }
+  });
+
+  it("fails on a state that is no nff_ token whole, on two states, and on no state", () => {
+    const shapes = [
+      started({ state: newToken("session") }),
+      started({ state: `${state}x` }),
+      started({ state: state.slice(0, -1) }),
+      `${started().slice(0, -2)}&state=${newToken("oidcState")}"}`,
+      started({ state: undefined, nonce: BY_CHANCE }),
+    ];
+    for (const shape of shapes) {
+      expect(isOidcLocationAnswer(shape), shape).toBe(false);
+    }
+  });
+});
+
+// The scan of the database reads each column that holds a value made at
+// random, 43 characters of base64url that the database holds to that form,
+// by its form, and every other column for a token's pattern (#172).
+describe("the scan of a database row for tokens", () => {
+  const BY_CHANCE = "Gq7XbLw2PzRnfs_Vt8kHy3MaJc6EoQ1uWd9iBx-Zr4F";
+  const row = (fields: Record<string, unknown>): string => JSON.stringify({ id: "0d1a5c3e-1234-4567-8901-123456789012", ...fields });
+
+  it("takes an OIDC request's nonce and an MCP request's or code's PKCE challenge for no token, though it holds a token's pattern by chance", () => {
+    expect(tokensAtRest("access.oidc_requests", row({ nonce: BY_CHANCE, provider: "google" }))).toEqual([]);
+    expect(tokensAtRest("access.oauth_requests", row({ code_challenge: BY_CHANCE, state: "made-up-state" }))).toEqual([]);
+    expect(tokensAtRest("access.oauth_codes", row({ code_challenge: BY_CHANCE }))).toEqual([]);
+  });
+
+  it("still finds the pattern in any other column and table, and a token in such a column that is not 43 characters of base64url", () => {
+    const token = newToken("session");
+    expect(tokensAtRest("access.identities", row({ name: BY_CHANCE }))).toEqual([BY_CHANCE.slice(11)]);
+    expect(tokensAtRest("access.oidc_requests", row({ nonce: BY_CHANCE, provider: BY_CHANCE }))).toEqual([BY_CHANCE.slice(11)]);
+    expect(tokensAtRest("access.oauth_requests", row({ code_challenge: BY_CHANCE, state: BY_CHANCE }))).toEqual([BY_CHANCE.slice(11)]);
+    expect(tokensAtRest("access.oauth_codes", row({ nonce: BY_CHANCE }))).toEqual([BY_CHANCE.slice(11)]);
+    expect(tokensAtRest("access.oidc_requests", row({ nonce: token }))).toEqual([token]);
+    expect(tokensAtRest("access.oidc_requests", row({ nonce: `${BY_CHANCE}x` }))).toEqual([`${BY_CHANCE.slice(11)}x`]);
+    expect(tokensAtRest("access.oauth_codes", row({ code_challenge: `x${token}` }))).toEqual([token]);
+    expect(tokensAtRest("ledger.companies", row({ name: `x${token}` }))).toEqual([token]);
+  });
+});
+
+// A list's cursor (src/api/cursor.ts) ends in its signature: 43 characters
+// of base64url, an HMAC over ids that each run makes at random. So it holds
+// nf, a letter, an underscore and 28 characters more by chance as often as
+// a nonce does (#172). The scans read a cursor by its form: the sort key in
+// its payload, but not its signature. The form is exactly what signCursor
+// makes, so a token glued to a cursor, or in its sort key, is still found.
+describe("the scan of a list's cursor", () => {
+  const scope = { operationId: "listCompanies", companyId: "", personId: "5e2b7c41-8d3a-4f6e-9a1b-2c4d6e8f0a13" };
+  const after = ["Testbolaget AB", "0d1a5c3e-1234-4567-8901-000000014852"];
+  /** The cursor that signCursor makes of `after` with the tests' key: its signature holds nfq_ and 31 characters more. */
+  const BY_CHANCE = "eyJ2IjoxLCJhZnRlciI6WyJUZXN0Ym9sYWdldCBBQiIsIjBkMWE1YzNlLTEyMzQtNDU2Ny04OTAxLTAwMDAwMDAxNDg1MiJdfQ.Gjz2nfq_wE5ep1OoDcMzUJIqdOYEo6P51JsJPUURvBM";
+  const [payload = "", signature = ""] = BY_CHANCE.split(".");
+  /** A cursor of the same list whose signature holds no token's pattern. */
+  const plain = signCursor(CURSOR_KEY, scope, ["Testbolaget AB", "0d1a5c3e-1234-4567-8901-000000000000"]);
+  const [plainPayload = "", plainSignature = ""] = plain.split(".");
+  const base64url = (text: string): string => Buffer.from(text, "utf8").toString("base64url");
+
+  it("holds a made-up cursor whose signature ANY_TOKEN matches inside, and another whose signature it does not", () => {
+    expect(signCursor(CURSOR_KEY, scope, after)).toBe(BY_CHANCE);
+    expect(signature).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(BY_CHANCE.match(ANY_TOKEN)).toEqual([signature.slice(4)]);
+    expect(plain.match(ANY_TOKEN)).toBeNull();
+  });
+
+  it("lets the cursor through in a page, in a problem that gives it back, in a tool result, in a report and in an address", () => {
+    const page = { items: [], total: 3, nextCursor: BY_CHANCE };
+    const problem = { status: 400, code: "invalid-request", errors: [{ code: "cursor-invalid", pointer: "/cursor", data: { value: BY_CHANCE } }] };
+    const result = { content: [{ type: "text", text: JSON.stringify(page) }], structuredContent: page };
+    const address = `https://nortfox.example/v1/companies?limit=1&cursor=${encodeURIComponent(BY_CHANCE)}`;
+    for (const value of [JSON.stringify(page), JSON.stringify(problem), result, address, BY_CHANCE]) {
+      expect(tokensIn(value), JSON.stringify(value)).toEqual([]);
+    }
+    expect(() => {
+      expectNoTokensButChallenges([JSON.stringify(page), JSON.stringify(problem)], [new Error(`No page at ${address}.`)]);
+    }).not.toThrow();
+    expect(() => {
+      expectNoTokens([result]);
+    }).not.toThrow();
+  });
+
+  it("still finds a token glued before or after a cursor, before its point, in the place of its signature, in its sort key, and beside it", () => {
+    const token = newToken("session");
+    const leaks = [
+      `${token}${plain}`,
+      `${plain}${token}`,
+      `${plainPayload}${token}.${plainSignature}`,
+      `${plainPayload}.${token}`,
+      signCursor(CURSOR_KEY, scope, [token, "0d1a5c3e-1234-4567-8901-000000000000"]),
+      signCursor(CURSOR_KEY, scope, [`Testbolaget AB${token}`]),
+      `${plain} ${token}`,
+    ];
+    for (const leak of leaks) {
+      const page = JSON.stringify({ items: [], total: 3, nextCursor: leak });
+      expect(tokensIn(page), leak).toEqual([token]);
+      expect(() => {
+        expectNoTokensButChallenges([page], []);
+      }, leak).toThrow("A token reached an answer, a tool result or a report.");
+      expect(() => {
+        expectNoTokens([{ content: [{ type: "text", text: page }], structuredContent: JSON.parse(page) as unknown }]);
+      }, leak).toThrow("A token reached an answer, a tool result or a report.");
+      expect(() => {
+        expectNoTokensButChallenges([], [new Error(`No page at /v1/companies?cursor=${leak}.`)]);
+      }, leak).toThrow("A token reached an answer, a tool result or a report.");
+    }
+  });
+
+  it("reads a long run of base64url at once, with no point in it or with one", () => {
+    for (const text of ["a".repeat(100_000), `${"a".repeat(50_000)}.${"b".repeat(50_000)}`]) {
+      const started = performance.now();
+      expect(tokensIn(text)).toEqual([]);
+      // About a millisecond; a pattern that starts inside the run takes seconds.
+      expect(performance.now() - started).toBeLessThan(1_000);
+    }
+  });
+
+  it("reads a cursor by its form only when it is exactly what signCursor makes, with a signature of 43 characters", () => {
+    const shapes = [
+      `${base64url('{"v":2,"after":["Testbolaget AB"]}')}.${signature}`,
+      `${base64url('{"v":1,"after":["Testbolaget AB"],"more":1}')}.${signature}`,
+      `${base64url('{"v":1,"after":[1]}')}.${signature}`,
+      `${base64url('{"v":1,"after":"Testbolaget AB"}')}.${signature}`,
+      `${base64url('{"after":["Testbolaget AB"],"v":1}')}.${signature}`,
+      `${base64url('{"v":1, "after":["Testbolaget AB"]}')}.${signature}`,
+      `${payload}A.${signature}`,
+      `x${BY_CHANCE}`,
+      `${BY_CHANCE}x`,
+      `${payload}.${signature.slice(1)}`,
+    ];
+    for (const shape of shapes) {
+      expect(tokensIn(shape), shape).not.toEqual([]);
+      expect(() => {
+        expectNoTokensButChallenges([JSON.stringify({ items: [], total: 3, nextCursor: shape })], []);
+      }, shape).toThrow("A token reached an answer, a tool result or a report.");
+    }
   });
 });
 
