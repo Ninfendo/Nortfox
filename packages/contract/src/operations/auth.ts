@@ -307,8 +307,9 @@ export const BankIdLoginStatus = z
     hintCode: z.string().optional().meta({
       description:
         "BankID's hint code, which tells the screen what to show: such as outstandingTransaction or userSign while the order waits, " +
-        "or userCancel or expiredTransaction in the answer of the collect that found the order failed at BankID. A later collect of a failed order gives none. " +
-        "Neither does an order for this device that BankID has completed while its nonce has not come.",
+        "or userCancel or expiredTransaction once BankID has failed the order. The order keeps BankID's last code: a collect that comes within two seconds of the last ask of BankID gives it, " +
+        "and every later collect of a failed order gives BankID's failed code. An order that NortFox failed, such as on a wrong nonce, gives none, " +
+        "and neither does an order for this device that BankID has completed while its nonce has not come.",
     }),
     qrData: secret(z.string().meta({ description: "While an order for another device is pending: the data of BankID's animated QR code now." })).optional(),
   })
@@ -324,10 +325,11 @@ export const collectBankIdLogin = defineOperation({
   tags: ["auth"],
   summary: "Collect a BankID sign-in",
   description:
-    "Gives where a BankID sign-in stands, in the browser that started it: pending, with BankID's hint code and, for other-device, fresh QR data; " +
-    "failed, with BankID's hint code in the answer of the collect that found the failure, and alone in a later collect of the failed order, since BankID gives the hint code once; " +
+    "Gives where a BankID sign-in stands, in the browser that started it: pending, with BankID's hint code and, for other-device, the QR data of this second; " +
+    "failed, with BankID's failed code, at every later collect of the failed order too, or with none when NortFox failed the order; " +
     "or complete, with the session cookie, for the active identity that holds the personnummer that signed, with no second step. " +
     "At the identity's first BankID login it gives the password step, and confirmBankIdLogin follows. " +
+    "The server asks BankID at most once every two seconds per order, as BankID asks, and the start counts as the first ask: a collect in between answers from the order as it is, with the hint code it kept. " +
     "An order for this device completes only with its nonce in the body: until it comes, an order that BankID has completed answers pending, with nothing about the person. " +
     "A personnummer that no identity has fails the order with 422 bankid-unknown-person, and is kept nowhere. " +
     "A nonce that is not the order's, and a device that BankID saw at another address than the order's public start address of the same family, fail the order with 422 sign-in-failed. " +

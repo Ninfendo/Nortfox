@@ -12,7 +12,10 @@
 // device computes fresh QR data from the secret, the qrStartToken and the
 // seconds since the provider answered the start. The nonce goes to BankID
 // only inside the return URL, which the BankID app opens when the person is
-// done, and comes back in a collect's body.
+// done, and comes back in a collect's body. A collect asks the provider at
+// most once every two seconds per order (access.claim_bankid_collect; plan
+// F23): one that may not ask answers pending with the hint code that the
+// order kept, BankID's last, and the QR data of its own second.
 
 import { BANKID_RETURN_URL_MAX, fieldIssue, type BankIdKind, type BankIdOrder, type FieldIssue } from "@nortfox/contract";
 import type { Later, RuleRefusal } from "../../../api/operation.ts";
@@ -81,6 +84,38 @@ export function freshQrData(installKey: InstallKey, order: QrSource, at: Date): 
     );
   }
   return qrData(order.qr_start_token, secret.toString("utf8"), (at.getTime() - order.started_at.getTime()) / 1000);
+}
+
+/** The form of a hint code that an order keeps, as access.bankid_orders holds it: letters, 1 to 64. */
+const KEPT_HINT_CODE = /^[A-Za-z]{1,64}$/;
+
+/**
+ * BankID's hint code as the order keeps it, for the collects that do not
+ * ask BankID and for every later collect of a failed order: none for a code
+ * of another form, which the table refuses.
+ */
+export function keptHintCode(hintCode: string): string | null {
+  return KEPT_HINT_CODE.test(hintCode) ? hintCode : null;
+}
+
+/** What a pending answer of a collect gives, of a sign-in and a verification alike. */
+export interface PendingAnswer {
+  readonly status: "pending";
+  readonly hintCode?: string;
+  readonly qrData?: string;
+}
+
+/**
+ * A collect's answer of a pending order: the hint code, BankID's of this
+ * ask or the one the order kept, when there is one; and for an order for
+ * another device the QR data of `at`, its own second.
+ */
+export function pendingAnswer(installKey: InstallKey, order: QrSource & { readonly kind: BankIdKind }, hintCode: string | null, at: Date): PendingAnswer {
+  return {
+    status: "pending",
+    ...(hintCode === null ? {} : { hintCode }),
+    ...(order.kind === "other-device" ? { qrData: freshQrData(installKey, order, at) } : {}),
+  };
 }
 
 /**

@@ -302,32 +302,40 @@ describe("docs/api.md's refused OIDC sign-in", () => {
 });
 
 // BankID gives the hint code of a failed order once, in the collect that
-// finds the failure, and the server keeps none: a later collect of the failed
-// order answers failed alone, and so does a verification that another
-// personnummer signed. The collects' descriptions, the hint code's field and
-// docs/api.md say so, and promise the hint code with no later collect.
+// finds the failure, and since slice 2f's part 3a the order keeps it: every
+// later collect of the failed order answers failed with BankID's failed code,
+// and an order that NortFox failed, such as on a wrong nonce or by another
+// personnummer, answers failed with none. The collects' descriptions, the
+// hint code's field and docs/api.md say so, and none says any more that a
+// later collect gives the failed order alone.
 describe("the hint code of a failed BankID order", () => {
-  const FOUND = "in the answer of the collect that found the failure";
+  const KEPT = "at every later collect of the failed order too";
+  const NONE = "or with none when NortFox failed the order";
   /** The description of a status's hint code. */
   const hintOf = (schema: typeof BankIdLoginStatus | typeof BankIdVerificationStatus): string => String(schema.shape.hintCode.description);
 
-  it("is given only with the collect that finds the failure, in the collects' descriptions and the hint code's field", () => {
+  it("is kept for every later collect, but of an order that NortFox failed, in the collects' descriptions and the hint code's field", () => {
     for (const operationId of ["collectBankIdLogin", "collectBankIdVerification"]) {
       const description = REGISTRY.find((operation) => operation.operationId === operationId)?.description ?? "";
-      expect(description, operationId).not.toContain("failed, with the hint code;");
-      expect(description, operationId).toContain(FOUND);
+      expect(description, operationId).not.toContain("alone in a later collect");
+      expect(description, operationId).toContain(KEPT);
+      expect(description, operationId).toContain(NONE);
     }
     for (const schema of [BankIdLoginStatus, BankIdVerificationStatus]) {
-      expect(hintOf(schema)).toContain("A later collect of a failed order gives none.");
+      expect(hintOf(schema)).not.toContain("A later collect of a failed order gives none.");
+      expect(hintOf(schema)).toContain("every later collect of a failed order gives BankID's failed code");
+      expect(hintOf(schema)).toContain("An order that NortFox failed, such as on a wrong nonce, gives none");
     }
   });
 
-  it("is given only with the collect that finds the failure, in docs/api.md", () => {
+  it("is kept for every later collect, but of an order that NortFox failed, in docs/api.md", () => {
     const login = LINES.find((line) => line.startsWith("2. `collectBankIdLogin` takes the order id")) ?? "";
     const verification = section("## The person's own login data").find((each) => each.startsWith("**A BankID verification**")) ?? "";
     for (const line of [login, verification]) {
-      expect(line).not.toContain("`failed`, with the hint code;");
-      expect(line).toContain(FOUND);
+      expect(line).not.toContain("alone in a later collect");
+      expect(line).not.toContain("the server keeps none");
+      expect(line).toContain(KEPT);
+      expect(line).toContain(NONE);
     }
   });
 });

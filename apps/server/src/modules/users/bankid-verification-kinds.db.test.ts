@@ -25,7 +25,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { appPool, appPoolHolding, problemIn, type AppPool, type ProblemBody } from "../../../test/api.ts";
-import { bankIdSignIn, collectVerification, freeNumber, nonceIn, nonceOf, startVerification, turnOnBankId, type BankIdOrderAnswer, type FakeBankId } from "../../../test/bankid.ts";
+import { BANKID_PACE_MS, bankIdSignIn, collectVerification, freeNumber, nonceIn, nonceOf, startVerification, turnOnBankId, type BankIdOrderAnswer, type FakeBankId } from "../../../test/bankid.ts";
 import { standIn, type StandIn } from "../../../test/bankid-stand-in.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { deleteIdentity } from "../../../test/identities.ts";
@@ -188,8 +188,10 @@ describe("the two kinds of BankID order for a verification", () => {
       const bodies = standServer.bodies.length;
       const order = await started(standServer, session, "other-device", "203.0.113.60", "updateMe", { name: "Alva Annan Enhet" });
       expect(Object.keys(order).sort()).toEqual(["kind", "orderId", "qrData"]);
+      standServer.clock.advance(BANKID_PACE_MS);
       expect(await jsonOf(await collectVerification(standServer, session, order.orderId))).toMatchObject({ status: "pending", hintCode: "outstandingTransaction" });
       await standComplete(order.orderId, number, "198.51.100.160");
+      standServer.clock.advance(BANKID_PACE_MS);
       expect(await jsonOf(await collectVerification(standServer, session, order.orderId))).toEqual({ status: "complete" });
       expect(standServer.bodies.slice(bodies).filter((body) => body.includes("autoStartToken"))).toEqual([]);
       expect((await profile.updateMe(standServer, session, { name: "Alva Annan Enhet", verification: { bankIdOrderId: order.orderId } })).status).toBe(200);
@@ -201,8 +203,10 @@ describe("the two kinds of BankID order for a verification", () => {
       const order = await started(standServer, session, "this-device", "203.0.113.61", "updateMe", { name: "Alva Den Här" });
       expect(Object.keys(order).sort()).toEqual(["autoStartToken", "kind", "orderId"]);
       const nonce = await standNonce(order.orderId);
+      standServer.clock.advance(BANKID_PACE_MS);
       expect(await jsonOf(await collectVerification(standServer, session, order.orderId, undefined, { nonce }))).toEqual({ status: "pending", hintCode: "outstandingTransaction" });
       await standComplete(order.orderId, number, "203.0.113.61");
+      standServer.clock.advance(BANKID_PACE_MS);
       for (let collect = 0; collect < 2; collect += 1) {
         expect(await jsonOf(await collectVerification(standServer, session, order.orderId))).toEqual({ status: "pending" });
       }
@@ -224,6 +228,7 @@ describe("the two kinds of BankID order for a verification", () => {
       const order = await started(standServer, session, "this-device", "203.0.113.62");
       const nonce = await standNonce(order.orderId);
       await standComplete(order.orderId, someone, "203.0.113.62");
+      standServer.clock.advance(BANKID_PACE_MS);
       expect(await jsonOf(await collectVerification(standServer, session, order.orderId, undefined, { nonce }))).toEqual({ status: "failed" });
       expect(await orderRow(order.orderId)).toMatchObject({ status: "failed", personal_identity_number: null });
       expect(await standCollects(order.orderId)).toBe(1);
@@ -231,6 +236,7 @@ describe("the two kinds of BankID order for a verification", () => {
       // The own number holds it, signed, and the nonce completes it in the same collect.
       const own = await started(standServer, session, "this-device", "203.0.113.62");
       await standComplete(own.orderId, number, "203.0.113.62");
+      standServer.clock.advance(BANKID_PACE_MS);
       expect(await jsonOf(await collectVerification(standServer, session, own.orderId, undefined, { nonce: await standNonce(own.orderId) }))).toEqual({ status: "complete" });
     });
 
@@ -242,6 +248,7 @@ describe("the two kinds of BankID order for a verification", () => {
       // Another session of the person finds no order, also with the right nonce, and fails nothing.
       expect(await jsonOf(await collectVerification(standServer, other, order.orderId, undefined, { nonce }), 422)).toEqual(ORDER_UNKNOWN);
       expect(await orderRow(order.orderId)).toMatchObject({ status: "pending" });
+      standServer.clock.advance(BANKID_PACE_MS);
       expect(await jsonOf(await collectVerification(standServer, session, order.orderId, undefined, { nonce }))).toEqual({ status: "complete" });
       // A wrong nonce fails the order, held or pending, and the refusal leaves it failed.
       for (const completeFirst of [true, false]) {
@@ -249,6 +256,7 @@ describe("the two kinds of BankID order for a verification", () => {
         const right = await standNonce(wrong.orderId);
         if (completeFirst) {
           await standComplete(wrong.orderId, number, "203.0.113.63");
+          standServer.clock.advance(BANKID_PACE_MS);
           expect(await jsonOf(await collectVerification(standServer, session, wrong.orderId))).toEqual({ status: "pending" });
         }
         expect(await jsonOf(await collectVerification(standServer, session, wrong.orderId, undefined, { nonce: someNonce() }), 422)).toEqual(ORDER_UNKNOWN);
@@ -274,6 +282,7 @@ describe("the two kinds of BankID order for a verification", () => {
       const nonce = await standNonce(order.orderId);
       await standComplete(order.orderId, number, device);
       const reports = standServer.reports.length;
+      standServer.clock.advance(BANKID_PACE_MS);
       expect(await jsonOf(await collectVerification(standServer, session, order.orderId, undefined, { nonce }), 422)).toEqual(ORDER_UNKNOWN);
       expect(await orderRow(order.orderId)).toMatchObject({ status: "failed", personal_identity_number: null });
       const collects = await standCollects(order.orderId);
@@ -283,6 +292,7 @@ describe("the two kinds of BankID order for a verification", () => {
       const second = await started(standServer, session, "this-device", start);
       const secondNonce = await standNonce(second.orderId);
       await standComplete(second.orderId, number, device);
+      standServer.clock.advance(BANKID_PACE_MS);
       expect(await jsonOf(await collectVerification(standServer, session, second.orderId), 422)).toEqual(ORDER_UNKNOWN);
       expect(await orderRow(second.orderId)).toMatchObject({ status: "failed", personal_identity_number: null });
       const secondCollects = await standCollects(second.orderId);
@@ -301,6 +311,7 @@ describe("the two kinds of BankID order for a verification", () => {
       const order = await started(standServer, session, "this-device", start);
       await standComplete(order.orderId, number, device);
       const reports = standServer.reports.length;
+      standServer.clock.advance(BANKID_PACE_MS);
       expect(await jsonOf(await collectVerification(standServer, session, order.orderId, undefined, { nonce: await standNonce(order.orderId) }))).toEqual({ status: "complete" });
       await standServer.app.afterAnswer.idle();
       const report = standServer.reports.slice(reports);
@@ -359,6 +370,7 @@ describe("the two kinds of BankID order for a verification", () => {
           fake.complete(order, number, "203.0.113.70");
           const nonce = kind === "this-device" ? { nonce: nonceOf(fake, order) } : {};
           expect(await jsonOf(await collectVerification(server, other, order.orderId, undefined, nonce), 422), kind).toEqual(ORDER_UNKNOWN);
+          server.clock.advance(BANKID_PACE_MS);
           expect(await jsonOf(await collectVerification(server, session, order.orderId, undefined, nonce)), kind).toEqual({ status: "complete" });
           expect(await jsonOf(await collectVerification(server, other, order.orderId, undefined, nonce), 422), kind).toEqual(ORDER_UNKNOWN);
           orders.push(order.orderId);
@@ -389,6 +401,7 @@ describe("the two kinds of BankID order for a verification", () => {
     const order = await started(server, session, "this-device", "203.0.113.71");
     const nonce = nonceOf(fake, order);
     fake.complete(order, number, "203.0.113.71");
+    server.clock.advance(BANKID_PACE_MS);
     expect(await jsonOf(await collectVerification(server, session, order.orderId))).toEqual({ status: "pending" });
     const holding = appPoolHolding(db, 2, /use_signed_bankid_verification/);
     const collector = signInApp(holding.database, { clock: server.clock, options: { bankId: fake } });
