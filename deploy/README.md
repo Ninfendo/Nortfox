@@ -287,7 +287,7 @@ with `"clientSecretFile": "/run/secrets/google-client-secret"` in the file's Goo
 
 ## The browsers
 
-The web app supports Chrome and Edge 111 and later, Safari 16.4 and later, and Firefox 128 and later. It is the list that Tailwind 4, which draws the app's styles, states, so the styles and the code have the same floor. The build writes the app for these browsers, and a guard keeps its code to the built-ins that each of them has. In an older browser the app may not load. Tell the people who use your install.
+The web app supports Chrome and Edge 111 and later, Safari 16.4 and later, and Firefox 128 and later. It is the list that Tailwind 4, which draws the app's styles, states, so the styles and the code have the same floor. The build writes the app for these browsers, and a guard keeps its code to the built-ins of JavaScript and the URL API that each of them has, and refuses a regular expression's v flag. The guard does not check the DOM's late APIs, such as `showPopover`, or other late parts of a regular expression. In an older browser the app may not load. Tell the people who use your install.
 
 ## Caddy
 

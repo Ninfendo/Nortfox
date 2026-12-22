@@ -1947,8 +1947,9 @@ const LATE_BUILT_INS = [
   ["Uint8Array.fromHex", 140, 140, 18.2, 133],
   ["URL.canParse", 120, 120, 17, 115],
   ["URL.parse", 126, 126, 18, 126],
-  // A Set's methods of sets.
+  // A Set's methods of sets, and those of an Iterator's helpers whose names no older built-in has.
   ...["union", "intersection", "difference", "symmetricDifference", "isSubsetOf", "isSupersetOf", "isDisjointFrom"].map((name) => [`.${name}`, 122, 122, 17, 127]),
+  ...["take", "drop", "toArray"].map((name) => [`.${name}`, 122, 122, 18.4, 131]),
   // An array's copying methods, and a string's well-formed ones.
   ...["toSorted", "toReversed", "toSpliced"].map((name) => [`.${name}`, 110, 110, 16, 115]),
   ...["isWellFormed", "toWellFormed"].map((name) => [`.${name}`, 111, 111, 16.4, 119]),
@@ -1962,19 +1963,33 @@ const LATE_BUILT_INS = [
   [".toTemporalInstant", 144, 144, 27.3, 139],
 ];
 
+/**
+ * A regular expression's v flag, with the first version of Chrome, Edge,
+ * Safari and Firefox that has it (browser-compat-data 8.1.12,
+ * javascript.builtins.RegExp.unicodeSets). Vite does not lower it: it
+ * writes a literal with it as a call of RegExp, which throws in a browser
+ * that lacks the flag.
+ */
+const V_FLAG = ["The v flag of a regular expression", 112, 112, 17, 116];
+
 /** The global object by its names, before whose dot a global stands too: window.URL is URL. */
 const GLOBAL_OBJECTS = new Set(globalObjects);
 
 /**
  * Code that runs in the browser calls only the built-ins that each browser
- * of its target has (LATE_BUILT_INS; #169). Vite lowers the syntax to its
- * target, but adds no built-in that a browser lacks. It refuses a late
- * global used as a value, by its own name or after the global object's
- * dot; a late member of a global by any key that lint reads, a template or
- * a const too, with or without ?., after the global object too, and taken
- * by a destructuring; and a call of a late method by its name on any value.
- * A local of the same name is not the global. Like the other guards, it
- * reads what is written: a name built at run time is not seen.
+ * of its target has (LATE_BUILT_INS; #169). Vite lowers most syntax to its
+ * target, but not a regular expression's v flag (V_FLAG), and it adds no
+ * built-in that a browser lacks. It refuses a late global used as a value,
+ * by its own name or after the global object's dot; a late member of a
+ * global by any key that lint reads, a template or a const too, with or
+ * without ?., after the global object too, and taken by a destructuring;
+ * and a call of a late method by its name on any value. It reads through
+ * a TypeScript wrapper, as in (URL as typeof URL).parse. A local of the same
+ * name is not the global, but a name whose every definition the build
+ * drops is (isAmbient), as in declare const URL. It refuses the v flag in a
+ * literal, and in a call of RegExp whose flags lint reads. Like the other
+ * guards, it reads what is written: a name built at run time is not seen.
+ * It knows JavaScript's built-ins and the URL API, not the DOM's.
  */
 const browserTargetRule = {
   meta: {
@@ -1993,31 +2008,50 @@ const browserTargetRule = {
     const [target] = context.options;
     const browsers = Object.keys(BROWSERS);
     const supported = `${BROWSER_NAMES.chrome} and ${BROWSER_NAMES.edge} ${String(target.chrome)}, ${BROWSER_NAMES.safari} ${String(target.safari)} and ${BROWSER_NAMES.firefox} ${String(target.firefox)} and later`;
-    // Each late built-in that a browser of the target lacks, with what the rule says of it.
-    const late = new Map();
-    for (const [name, ...versions] of LATE_BUILT_INS) {
+    // What the rule says of a late built-in that a browser of the target lacks, or undefined when each of them has it.
+    const lateMessage = ([name, ...versions]) => {
       const lacking = browsers.flatMap((browser, index) => (versions[index] > target[browser] ? [[browser, versions[index]]] : []));
       const told = lacking.map(([browser, version], index) =>
         version === NONE ? `${BROWSER_NAMES[browser]} has none yet` : `${BROWSER_NAMES[browser]} ${index === 0 ? "has it " : ""}from ${String(version)}`,
       );
-      if (lacking.length > 0) {
-        const list = told.length === 1 ? told[0] : `${told.slice(0, -1).join(", ")} and ${told.at(-1)}`;
-        late.set(name, `${name} is newer than the browsers that the web app supports, ${supported} (deploy/README.md, The browsers): ${list}. Write it with what each of them has.`);
+      if (lacking.length === 0) {
+        return undefined;
+      }
+      const list = told.length === 1 ? told[0] : `${told.slice(0, -1).join(", ")} and ${told.at(-1)}`;
+      return `${name} is newer than the browsers that the web app supports, ${supported} (deploy/README.md, The browsers): ${list}. Write it with what each of them has.`;
+    };
+    // Each late built-in that a browser of the target lacks, with what the rule says of it.
+    const late = new Map();
+    for (const entry of LATE_BUILT_INS) {
+      const message = lateMessage(entry);
+      if (message !== undefined) {
+        late.set(entry[0], message);
       }
     }
+    const vFlag = lateMessage(V_FLAG);
     const constOf = (name) => constValue(sourceCode, name);
     const report = (node, name) => {
       context.report({ node, message: late.get(name) });
     };
-    // The members of a global that `node` stands for: its own late members, read after a dot or taken by a destructuring.
+    // The v flag in the flags that a call of RegExp, which `node` stands for, gives as its second argument.
+    const flagsOf = (node) => {
+      const top = unwrapped(node);
+      const call = top.parent;
+      const flags = (call.type === "CallExpression" || call.type === "NewExpression") && call.callee === top && call.arguments.length > 1 ? keyText(call.arguments[1], constOf) : undefined;
+      if (vFlag !== undefined && typeof flags === "string" && flags.includes("v")) {
+        context.report({ node: call.arguments[1], message: vFlag });
+      }
+    };
+    // The members of a global that `node` stands for, through a TypeScript wrapper: its own late members, read after a dot or taken by a destructuring.
     const members = (node, owner) => {
-      const { parent } = node;
-      if (parent.type === "MemberExpression" && parent.object === node) {
+      const top = unwrapped(node);
+      const { parent } = top;
+      if (parent.type === "MemberExpression" && parent.object === top) {
         const key = writtenKey(parent, constOf);
         if (typeof key === "string" && late.has(`${owner}.${key}`)) {
           report(parent, `${owner}.${key}`);
         }
-      } else if (parent.type === "VariableDeclarator" && parent.init === node && parent.id.type === "ObjectPattern") {
+      } else if (parent.type === "VariableDeclarator" && parent.init === top && parent.id.type === "ObjectPattern") {
         for (const property of parent.id.properties) {
           const key = property.type === "Property" ? writtenKey(property, constOf) : undefined;
           if (typeof key === "string" && late.has(`${owner}.${key}`)) {
@@ -2031,26 +2065,40 @@ const browserTargetRule = {
       if (late.has(name)) {
         report(node, name);
       } else {
+        if (name === "RegExp") {
+          flagsOf(node);
+        }
         members(node, name);
       }
     };
     return {
       "Program:exit"(program) {
         const scope = sourceCode.getScope(program);
-        const references = [...[...scope.set.values()].filter((variable) => variable.defs.length === 0).flatMap((variable) => variable.references), ...scope.through];
+        // A name whose every definition the build drops, as in declare const URL, is still the global (isAmbient).
+        const ambient = sourceCode.scopeManager.scopes.flatMap((inner) => [...inner.set.values()].filter((variable) => variable.defs.length > 0 && variable.defs.every(isAmbient)));
+        const references = [
+          ...[...scope.set.values()].filter((variable) => variable.defs.length === 0).flatMap((variable) => variable.references),
+          ...scope.through,
+          ...ambient.flatMap((variable) => variable.references),
+        ];
         for (const { identifier, isValueReference } of references) {
           if (isValueReference === false) {
             continue;
           }
-          const { parent } = identifier;
-          if (GLOBAL_OBJECTS.has(identifier.name) && parent.type === "MemberExpression" && parent.object === identifier) {
-            const key = writtenKey(parent, constOf);
+          const top = unwrapped(identifier);
+          if (GLOBAL_OBJECTS.has(identifier.name) && top.parent.type === "MemberExpression" && top.parent.object === top) {
+            const key = writtenKey(top.parent, constOf);
             if (typeof key === "string") {
-              lateGlobal(parent, key);
+              lateGlobal(top.parent, key);
             }
           } else {
             lateGlobal(identifier, identifier.name);
           }
+        }
+      },
+      Literal(node) {
+        if (vFlag !== undefined && node.regex?.flags.includes("v") === true) {
+          context.report({ node, message: vFlag });
         }
       },
       MemberExpression(node) {

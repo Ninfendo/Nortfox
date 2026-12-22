@@ -2627,9 +2627,38 @@ describe("the browsers that the web app supports (#169)", () => {
     ["the Iterator global", "export const from = (all: number[]) => Iterator.from(all);", "Iterator"],
     ["Temporal through the global object", "export const now = () => globalThis.Temporal.Now.instant();", "Temporal"],
     ["Intl.DurationFormat", 'export const format = () => new Intl.DurationFormat("sv");', "Intl.DurationFormat"],
+    // An Iterator's take, drop and toArray came with Iterator: no older built-in has these names.
+    ["an Iterator's toArray", "export const all = (seen: Set<number>) => seen.values().toArray();", ".toArray"],
+    ["an Iterator's take", "export const first = (seen: Set<number>) => seen.values().take(2);", ".take"],
+    ["an Iterator's drop", "export const rest = (seen: Set<number>) => seen.values().drop(1);", ".drop"],
+    // A regular expression's v flag came in Chrome 112 and Safari 17, and nothing lowers it.
+    ["the v flag of a regular expression", String.raw`export const letters = (text: string) => /^[\p{L}--[a-z]]+$/v.test(text);`, "The v flag of a regular expression"],
+    ["the v flag of new RegExp", String.raw`export const letters = (text: string) => new RegExp("^[\\p{L}--[a-z]]+$", "v").test(text);`, "The v flag of a regular expression"],
+    ["the v flag of RegExp called", String.raw`export const letters = (text: string) => RegExp("^[\\p{L}--[a-z]]+$", ${"`gv`"}).test(text);`, "The v flag of a regular expression"],
+    ["the v flag of the global object's RegExp", String.raw`export const letters = (text: string) => new window.RegExp("^[\\p{L}--[a-z]]+$", "v").test(text);`, "The v flag of a regular expression"],
   ])("refuses %s", async (_name, code, name) => {
     for (const path of SOURCES) {
       const found = await lateHits(path, jsx(path, code));
+      expect(found.some((message) => message.startsWith(`${name} is newer than the browsers that the web app supports`)), `${path}: ${JSON.stringify(found)}`).toBe(true);
+    }
+  });
+
+  it.each([
+    // A cast is how code gets past the type check's lib, which refuses a bare Promise.try.
+    ["URL.parse through as", "export const read = (text: string) => (URL as typeof URL).parse(text);", "URL.parse"],
+    ["URL.parse through !", "export const read = (text: string) => URL!.parse(text);", "URL.parse"],
+    ["URL.parse through satisfies", "export const read = (text: string) => (URL satisfies typeof URL).parse(text);", "URL.parse"],
+    ["Promise.try through a cast", "export const later = () => (Promise as unknown as { try: (f: () => number) => unknown }).try(() => 1);", "Promise.try"],
+    ["URL.parse by a destructuring through as", "export const read = (text: string) => { const { parse } = URL as typeof URL; return parse(text); };", "URL.parse"],
+    ["Temporal through a cast of the global object", "export const now = () => (globalThis as unknown as { Temporal: { Now: { instant(): unknown } } }).Temporal.Now.instant();", "Temporal"],
+    ["URL.parse through a cast of the global object's URL", "export const read = (text: string) => (window.URL as typeof URL).parse(text);", "URL.parse"],
+    ["URL.parse through ?. and a cast of the global object's URL", "export const read = (text: string) => (window?.URL as typeof URL).parse(text);", "URL.parse"],
+    // A declare line, which the build drops, leaves the browser's own global.
+    ["URL.parse of a declared URL", "declare const URL: { parse(t: string): unknown };\nexport const read = (t: string): unknown => URL.parse(t);", "URL.parse"],
+    ["Temporal of a declared Temporal", "declare const Temporal: { Now: { instant(): unknown } };\nexport const now = (): unknown => Temporal.Now.instant();", "Temporal"],
+  ])("refuses %s, where TypeScript is written", async (_name, code, name) => {
+    for (const path of SOURCES.filter((source) => !source.endsWith(".jsx"))) {
+      const found = await lateHits(path, code);
       expect(found.some((message) => message.startsWith(`${name} is newer than the browsers that the web app supports`)), `${path}: ${JSON.stringify(found)}`).toBe(true);
     }
   });
@@ -2643,6 +2672,10 @@ describe("the browsers that the web app supports (#169)", () => {
       "Error.isError is newer than the browsers that the web app supports, Chrome and Edge 111, Safari 16.4 and Firefox 128 and later (deploy/README.md, The browsers): " +
         "Chrome has it from 134, Edge from 134, Safari has none yet and Firefox from 138. Write it with what each of them has.",
     ]);
+    expect(await lateHits("apps/web/src/probe.tsx", "export const any = (text: string) => /[\\w--_]/v.test(text);")).toEqual([
+      "The v flag of a regular expression is newer than the browsers that the web app supports, Chrome and Edge 111, Safari 16.4 and Firefox 128 and later (deploy/README.md, The browsers): " +
+        "Chrome has it from 112, Edge from 112 and Safari from 17. Write it with what each of them has.",
+    ]);
   });
 
   it.each([
@@ -2654,14 +2687,37 @@ describe("the browsers that the web app supports (#169)", () => {
     ["a parse of another value", "const URLs = { parse: (text: string) => text };\nexport const read = (text: string) => URLs.parse(text);"],
     ["a local of a late global's name", "export const read = (text: string) => { const URL = { parse: (t: string) => t }; return URL.parse(text); };"],
     ["a union read and not called", "export const has = (shape: { union?: unknown }) => shape.union !== undefined;"],
+    // A string's isWellFormed and toWellFormed came in Chrome and Edge 111 and Safari 16.4: exactly at the target.
+    ["a string's isWellFormed and toWellFormed", "export const tidy = (text: string) => (text.isWellFormed() ? text : text.toWellFormed());"],
+    ["a regular expression with the u flag, and flags that lint cannot read", String.raw`export const letters = (text: string, flags: string) => /^\p{L}+$/u.test(text) && new RegExp("^a$", flags).test(text);`],
+    ["a local RegExp's v", 'export const make = (text: string) => { const RegExp = (t: string, f: string) => t + f; return RegExp(text, "v"); };'],
   ])("lets %s through", async (_name, code) => {
     for (const path of SOURCES) {
       expect(await lateHits(path, jsx(path, code)), path).toEqual([]);
     }
   });
 
+  it.each([
+    // A name in a type is no value that the bundle calls.
+    ["an Iterator in a type", "export const first = (it: Iterator<number>): number => it.next().value;"],
+    ["an AsyncDisposableStack in a type", "export let stack: AsyncDisposableStack | undefined;"],
+  ])("lets %s through, where TypeScript is written", async (_name, code) => {
+    for (const path of SOURCES.filter((source) => !source.endsWith(".jsx"))) {
+      expect(await lateHits(path, code), path).toEqual([]);
+    }
+  });
+
   it("leaves the tests, which run in Chromium or in Node, alone", async () => {
-    for (const path of ["apps/web/src/probe.browser.test.tsx", "packages/ui/src/probe.browser.test.tsx", "packages/ui/src/probe.test.ts", "packages/i18n/src/probe.test.ts", "apps/web/test/probe.ts", "apps/server/src/probe.ts"]) {
+    for (const path of [
+      "apps/web/src/probe.browser.test.tsx",
+      "packages/ui/src/probe.browser.test.tsx",
+      "packages/ui/src/probe.test.ts",
+      "packages/i18n/src/probe.test.ts",
+      "packages/engine/src/probe.test.ts",
+      "packages/client/src/probe.test.ts",
+      "apps/web/test/probe.ts",
+      "apps/server/src/probe.ts",
+    ]) {
       expect(await lateHits(path, "export const read = (text: string) => URL.parse(text);"), path).toEqual([]);
     }
   });
