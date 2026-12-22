@@ -8,15 +8,16 @@
 // /mcp. A key given twice keeps its last value, in the place of the first.
 // An escaped lone surrogate is one code unit. A value nested as deep as
 // 1 MiB holds is read whole, and refused by its place, not its depth. A
-// number is the float that JSON.parse makes of it, past 2^53 too. No case
-// here reads a key written with an escape after an object whose key holds
-// a backslash, where Node's JSON.parse may give the earlier key (#164).
+// number is the float that JSON.parse makes of it, past 2^53 too. None of
+// these pins reads a key written with an escape after an object whose key
+// holds a backslash, where Node's JSON.parse may give the earlier key
+// (#164). The cases after them do, and get each key from its own text.
 
 import { CLIENT_CAPABILITIES_META_KEY, CLIENT_INFO_META_KEY, PROTOCOL_VERSION_META_KEY } from "@modelcontextprotocol/client";
 import { randomUUID } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { bearer, buildTestApp, principalOf, problemIn, testResolver, untouchedDatabase, writeHeaders } from "../../test/api.ts";
-import { BODY_LIMIT, readBody } from "./v1.ts";
+import { BODY_LIMIT, parseJsonBytes, readBody } from "./v1.ts";
 
 const TOKENS = { writer: await principalOf(randomUUID()) };
 
@@ -208,5 +209,57 @@ describe("the answers of /v1's and /mcp's JSON reader", () => {
       400,
       { jsonrpc: "2.0", id: 9007199254740992, error: { code: -32600, message: "Bad Request: the request body is not a valid JSON-RPC message" } },
     ]);
+  });
+});
+
+// The two pairs of #164, each as the text before, its keys, the text after
+// and its keys. On Node 24.19, JSON.parse gives the text after the first
+// pair's earlier key, \, in this realm, where JSON says a line feed. The
+// second pair shows the fault only in a realm of its own
+// (compatible-api/wire/parse.test.ts); here it is read in turn after the
+// first, as the issue asks.
+const PAIRS = [
+  ['{"a":0,"\\\\":0}', ["a", "\\"], '{"a":0,"\\n":0}', ["a", "\n"]],
+  ['{"\\\\\\"":0}', ['\\"'], '{"\\"b":0}', ['"b']],
+] as const;
+
+describe("the keys of a body on /v1 and /mcp", () => {
+  it("reads the two pairs of #164 in that order, in one realm, through /v1's reader and /mcp's, each key from its own text", async () => {
+    for (const [before, beforeKeys, after, afterKeys] of PAIRS) {
+      for (const [text, keys] of [
+        [before, beforeKeys],
+        [after, afterKeys],
+      ] as const) {
+        const pointers = keys.map((key) => `/${key}`);
+        expect(Object.keys((await readV1(text)) as object), text).toEqual(keys);
+        expect(unknownPointers(await problemIn(await postV1(text))), text).toEqual(pointers);
+        expect(unknownPointers(await structuredIn(await postMcp(callText(text)))), text).toEqual(pointers);
+      }
+    }
+  });
+});
+
+// The fault of #164 needs a key written with an escape, and every escape
+// holds a backslash. So /v1 and /mcp read a text with no backslash with
+// JSON.parse, which costs least, and one with a backslash with the reader
+// of compatible-api/wire/parse.ts, which reads each key from its own text.
+describe("the reader that /v1 and /mcp read a body's text with", () => {
+  it("is JSON.parse for a text with no backslash, and the reader for one with a backslash in a value, in a key or in both, which give the same value", () => {
+    const parse = vi.spyOn(JSON, "parse");
+    try {
+      const plain = '{"a":[1,-0,1.5,"x"]}';
+      expect(parseJsonBytes(new TextEncoder().encode(plain))).toEqual({ a: [1, -0, 1.5, "x"] });
+      expect(parse).toHaveBeenCalledWith(plain);
+      for (const [text, value] of [
+        ['{"a":[1,-0,1.5,"x\\ny"]}', { a: [1, -0, 1.5, "x\ny"] }],
+        ['{"\\u0061":[1,-0,1.5,"x"]}', { a: [1, -0, 1.5, "x"] }],
+        ['{"\\u0061":[1,-0,1.5,"x\\ny"]}', { a: [1, -0, 1.5, "x\ny"] }],
+      ] as const) {
+        expect(parseJsonBytes(new TextEncoder().encode(text)), text).toEqual(value);
+        expect(parse, text).not.toHaveBeenCalledWith(text);
+      }
+    } finally {
+      parse.mockRestore();
+    }
   });
 });

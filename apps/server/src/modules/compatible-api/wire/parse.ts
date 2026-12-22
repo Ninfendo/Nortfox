@@ -36,6 +36,11 @@
 // it may give a later object the earlier key in that place, where the later
 // key is written with an escape and is as long once read
 // (wire/parse.test.ts).
+//
+// It has a second mode, parseJsonFloats, which gives each number as the
+// float that JSON.parse makes of it, and is the same in every other way.
+// /v1 and /mcp read a body whose text holds a backslash with it, for its
+// keys (#164; parseJsonBytes in api/v1.ts; wire/parse.floats.test.ts).
 
 /** A JSON number of a body, as its own text. */
 export class JsonNumber {
@@ -122,11 +127,14 @@ type Open = { readonly start: number; readonly fields: undefined; key: string } 
 /** One read of one text. */
 class Reader {
   private readonly text: string;
+  /** Whether each number is the float that JSON.parse makes of it, rather than its own text. */
+  private readonly floats: boolean;
   /** Where the reader is in the text. */
   private at = 0;
 
-  constructor(text: string) {
+  constructor(text: string, floats: boolean) {
     this.text = text;
+    this.floats = floats;
   }
 
   /** The text's one value; it throws a SyntaxError for text that is not JSON. */
@@ -324,12 +332,13 @@ class Reader {
     }
   }
 
-  /** The number that starts here, by JSON's grammar, as its own text. */
-  private number(): JsonNumber {
+  /** The number that starts here, by JSON's grammar: its own text, or the float that JSON.parse makes of it. */
+  private number(): JsonNumber | number {
     const { text } = this;
     const start = this.at;
     let at = start;
-    if (text.charCodeAt(at) === MINUS) {
+    const negative = text.charCodeAt(at) === MINUS;
+    if (negative) {
       at += 1;
     }
     // An integer part: 0 alone, or digits that start with 1 to 9.
@@ -341,6 +350,7 @@ class Reader {
     } else {
       throw this.fail(at);
     }
+    const integer = at;
     if (text.charCodeAt(at) === POINT) {
       at = this.someDigits(at + 1);
     }
@@ -354,7 +364,22 @@ class Reader {
       at = this.someDigits(at);
     }
     this.at = at;
-    return new JsonNumber(text.slice(start, at));
+    if (!this.floats) {
+      return new JsonNumber(text.slice(start, at));
+    }
+    // An integer of at most 15 digits is below 2^53, so its float is exact,
+    // and is made digit by digit, with no slice; -0 is -0, as JSON.parse
+    // makes it. Any other number is made as Number makes it, which is how
+    // JSON.parse makes it too.
+    const from = negative ? start + 1 : start;
+    if (at === integer && at - from <= 15) {
+      let value = 0;
+      for (let digit = from; digit < at; digit += 1) {
+        value = value * 10 + (text.charCodeAt(digit) - ZERO);
+      }
+      return negative ? -value : value;
+    }
+    return Number(text.slice(start, at));
   }
 
   /** Where the digits from `at` end. */
@@ -377,5 +402,10 @@ class Reader {
 
 /** `text` as JSON, as JSON.parse reads it but with each number as its own text; it throws a SyntaxError where JSON.parse would. */
 export function parseJson(text: string): unknown {
-  return new Reader(text).read();
+  return new Reader(text, false).read();
+}
+
+/** `text` as JSON, as JSON.parse reads it, each number the float that JSON.parse makes of it, but each key from its own text; it throws a SyntaxError where JSON.parse would. */
+export function parseJsonFloats(text: string): unknown {
+  return new Reader(text, true).read();
 }
