@@ -339,6 +339,63 @@ describe("an error the server did not expect", () => {
     const answered = await problemIn(response);
     expect(logged.mock.calls).toEqual([[`The server failed, error id ${String(answered.errorId)}: ${errorReport(error)}`]]);
   });
+
+  it.each([new Error(SECRET, { cause: new Error(SECRET) }), new TypeError(SECRET, { cause: SECRET }), new Error("another text", { cause: SECRET }), new Error("", { cause: new Error(SECRET) })])(
+    "reports an Error with a cause %# as it was thrown, also when it reaches the app's own handler",
+    async (thrown) => {
+      const reported: unknown[] = [];
+      const resolve = () => Promise.reject(thrown);
+      const hono = buildTestApp({ database: untouchedDatabase(), resolve, report: (error) => reported.push(error) }).hono;
+      const response = await hono.request("/v1/company", { headers: bearer("reader") });
+      expect(await problemIn(response)).toEqual(INTERNAL);
+      expect(reported).toHaveLength(1);
+      expect(reported[0]).toBe(thrown);
+    },
+  );
+
+  // A value that is not an Error, thrown where no step of NortFox's catches it: by the resolver, which /v1 and /mcp
+  // ask first, or by a route outside them. The app answers it as any error it did not expect, and the reporter gets
+  // the value as it was thrown, so the safe report names only its type (report.ts), never a string's text. Hono 4
+  // let such a value out of app.fetch, so no report was made. Hono 5 gives it to the app's own handler, wrapped in
+  // an Error whose message is the value when it is a string.
+  describe("a thrown value that is not an Error", () => {
+    const THROWN: readonly unknown[] = [SECRET, { detail: SECRET }, undefined];
+
+    function throwing(thrown: unknown): () => never {
+      return () => {
+        throw thrown;
+      };
+    }
+
+    it.each(THROWN)("answers 500 on /v1 and /mcp when the resolver throws %j, and reports the value as it was thrown", async (thrown) => {
+      const reported: unknown[] = [];
+      const hono = buildTestApp({ database: untouchedDatabase(), resolve: throwing(thrown), report: (error) => reported.push(error) }).hono;
+      for (const path of ["/v1/company", "/mcp"]) {
+        const response = await hono.request(path, { headers: bearer("reader") });
+        expect(response.status).toBe(500);
+        expect(await problemIn(response)).toEqual(INTERNAL);
+      }
+      expect(reported).toStrictEqual([thrown, thrown]);
+    });
+
+    it.each(THROWN)("answers 500 for %j thrown outside /v1 too, and reports the value as it was thrown", async (thrown) => {
+      const reported: unknown[] = [];
+      const hono = buildTestApp({ database: untouchedDatabase(), resolve: testResolver(TOKENS), report: (error) => reported.push(error) }).hono;
+      hono.get("/broken", throwing(thrown));
+      const response = await hono.request("/broken");
+      expect(response.status).toBe(500);
+      expect(await problemIn(response)).toEqual(INTERNAL);
+      expect(reported).toStrictEqual([thrown]);
+    });
+
+    it("logs only the type of a thrown string to console.error, never its text", async () => {
+      const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const hono = buildTestApp({ database: untouchedDatabase(), resolve: throwing(SECRET) }).hono;
+      const response = await hono.request("/v1/company", { headers: bearer("reader") });
+      const answered = await problemIn(response);
+      expect(logged.mock.calls).toEqual([[`The server failed, error id ${String(answered.errorId)}: a thrown string, which is not an Error`]]);
+    });
+  });
 });
 
 /** The shapes app's reader, in the company. */
