@@ -46,13 +46,16 @@ export const BANKID_NOT_CONFIGURED: RuleRefusal = {
  * The address that a start sends BankID as endUserIp: the person's own, as
  * the request gives it (api/rate-limit.ts, clientAddress). A request with
  * none, which a server on Node never gives, is the server's fault: a throw
- * before the provider, so 500 and a report.
+ * before the provider, so 500 and a report. A socket's link-local IPv6
+ * address can carry its zone, %eth0, which names the server's own interface
+ * and is no part of the person's address: BankID gets the address without
+ * it, as the order seals it.
  */
 export function startAddress(ipAddress: string | undefined): string {
   if (ipAddress === undefined) {
     throw new Error("A BankID order starts only with the address of the person's request, and this request has none.");
   }
-  return ipAddress;
+  return ipAddress.replace(/%.*$/s, "");
 }
 
 /** The row an order's QR start secret is sealed for: the provider's order reference. */
