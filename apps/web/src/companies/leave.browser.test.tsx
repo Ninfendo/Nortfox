@@ -160,7 +160,8 @@ describe("Koppla bort användaren", () => {
       await userEvent.tab();
       await expect.element(page.getByRole("button", { name: t("companies.row-menu", { company: companies[index].name }) })).toHaveFocus();
       await userEvent.keyboard("{Enter}");
-      await expect.element(page.getByRole("menuitem", { name: t("companies.leave") })).toBeVisible();
+      // The menu has moved focus to its item, so Enter chooses it and does not reach the menu's button.
+      await expect.element(page.getByRole("menuitem", { name: t("companies.leave") })).toHaveFocus();
       await userEvent.keyboard("{Enter}");
       await expect.element(page.getByRole("status").getByText(t("companies.left", { company: companies[index].name }))).toBeVisible();
       await expect.element(rowOf(focused)).toHaveFocus();
@@ -199,7 +200,8 @@ describe("Koppla bort användaren", () => {
     await expect.element(region.getByRole("button", { name: new RegExp(`^${COMPANY.name}`) })).toHaveFocus();
     await userEvent.tab();
     await userEvent.keyboard("{Enter}");
-    await expect.element(page.getByRole("menuitem", { name: t("companies.leave") })).toBeVisible();
+    // The menu has moved focus to its item, so Enter chooses it and does not reach the menu's button.
+    await expect.element(page.getByRole("menuitem", { name: t("companies.leave") })).toHaveFocus();
     await userEvent.keyboard("{Enter}");
     await expect.element(page.getByRole("status").getByText(t("companies.left", { company: COMPANY.name }))).toBeVisible();
     // Senaste's B and Alla företag's C and D are left: the row now in A's place in the same list has focus.
@@ -244,7 +246,8 @@ describe("Koppla bort användaren", () => {
     await userEvent.keyboard("{ArrowDown}");
     await userEvent.tab();
     await userEvent.keyboard("{Enter}");
-    await expect.element(page.getByRole("menuitem", { name: t("companies.leave") })).toBeVisible();
+    // The menu has moved focus to its item, so Enter chooses it and does not reach the menu's button.
+    await expect.element(page.getByRole("menuitem", { name: t("companies.leave") })).toHaveFocus();
     await userEvent.keyboard("{Enter}");
     await expect.element(page.getByText(t("companies.no-match", { text: "My" }))).toBeVisible();
     await expect.element(page.getByRole("searchbox")).toHaveFocus();
@@ -253,7 +256,8 @@ describe("Koppla bort användaren", () => {
     await userEvent.keyboard("{ArrowDown}");
     await userEvent.tab();
     await userEvent.keyboard("{Enter}");
-    await expect.element(page.getByRole("menuitem", { name: t("companies.leave") })).toBeVisible();
+    // The menu has moved focus to its item, so Enter chooses it and does not reach the menu's button.
+    await expect.element(page.getByRole("menuitem", { name: t("companies.leave") })).toHaveFocus();
     await userEvent.keyboard("{Enter}");
     await expect.element(page.getByText(t("companies.none"))).toBeVisible();
     await expect.element(page.getByRole("heading", { level: 1, name: t("companies.title") })).toHaveFocus();
