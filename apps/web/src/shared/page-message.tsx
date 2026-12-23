@@ -10,9 +10,12 @@
 // the person is not signed in, which holds only for a sign-in. Focus moves
 // to the message when it shows. A 401 has signed the page out, and offline
 // shows the page's bar, so neither gives a message. The bar is here too.
+// PageRefusal is a page's one text in place of its form, such as a dead
+// link's, in the refusal's look: focus moves to it when an action brought
+// it.
 
 import { CircleAlert, Clock, WifiOff } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type Ref } from "react";
 import type { Failure } from "../api/call.ts";
 import { ServerFailed } from "../app/failure.tsx";
 import type { FormMessage } from "../login/login-form.tsx";
@@ -44,6 +47,26 @@ export interface PageMessageProps {
   readonly disabledReason?: string | undefined;
 }
 
+/** A refusal's or a warning's look: the tint, the icon and the text, an alert that can take focus. */
+function Look({ look, text, ref }: { readonly look: "refusal" | "warning"; readonly text: string; readonly ref: Ref<HTMLDivElement> }) {
+  return (
+    <div
+      ref={ref}
+      role="alert"
+      tabIndex={-1}
+      data-look={look}
+      className={
+        look === "warning"
+          ? "flex items-start gap-2 rounded-lg bg-warning-tint p-3 text-warning-ink"
+          : "flex items-start gap-2 rounded-lg bg-[var(--destructive-tint)] p-3 text-[var(--destructive-ink)]"
+      }
+    >
+      {look === "warning" ? <Clock aria-hidden className="mt-0.5 size-4 shrink-0" /> : <CircleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />}
+      <span>{text}</span>
+    </div>
+  );
+}
+
 /** The message, which takes focus when it shows. The server-failed look's "Försök igen" is an outline button, so the form keeps its one primary. */
 export function PageMessage({ message, onRetry, disabledReason }: PageMessageProps) {
   const own = useRef<HTMLDivElement>(null);
@@ -53,22 +76,24 @@ export function PageMessage({ message, onRetry, disabledReason }: PageMessagePro
   if (message.look === "server") {
     return <ServerFailed ref={own} text={message.text} errorId={message.errorId} inForm disabledReason={disabledReason} onRetry={onRetry} />;
   }
-  return (
-    <div
-      ref={own}
-      role="alert"
-      tabIndex={-1}
-      data-look={message.look}
-      className={
-        message.look === "warning"
-          ? "flex items-start gap-2 rounded-lg bg-warning-tint p-3 text-warning-ink"
-          : "flex items-start gap-2 rounded-lg bg-[var(--destructive-tint)] p-3 text-[var(--destructive-ink)]"
-      }
-    >
-      {message.look === "warning" ? <Clock aria-hidden className="mt-0.5 size-4 shrink-0" /> : <CircleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />}
-      <span>{message.text}</span>
-    </div>
-  );
+  return <Look ref={own} look={message.look} text={message.text} />;
+}
+
+export interface PageRefusalProps {
+  readonly text: string;
+  /** Whether focus moves to it as it shows: when an action brought it, not when the page loads with it (login.md, sections 1 and 7). */
+  readonly takesFocus?: boolean | undefined;
+}
+
+/** A page's one text in place of its form, such as a dead link's, in the refusal's look. */
+export function PageRefusal({ text, takesFocus = true }: PageRefusalProps) {
+  const own = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (takesFocus) {
+      own.current?.focus();
+    }
+  }, [takesFocus]);
+  return <Look ref={own} look="refusal" text={text} />;
 }
 
 /** The bar of a page outside the app while the browser is offline (login.md, section 1). */

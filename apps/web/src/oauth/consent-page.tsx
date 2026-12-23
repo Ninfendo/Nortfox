@@ -14,29 +14,35 @@
 // the id: the password in loginWithPassword's body, each OIDC start in
 // startOidcLogin's query (D3). A refused OIDC sign-in comes back here with
 // its code in error, and the form shows that code's text; the request still
-// works.
+// works. The text shows once in a page load: the router keeps in memory
+// that it showed (refusalShown), so a logout on the page shows the form
+// with none, and the address keeps its query.
 //
 // Signed in, the page reads the request with getAuthorizationRequest and
 // shows who is signed in with the way to log out, the client's name, the
 // host it sends the browser back to, the scopes it asks for, each with its
 // label and all kept, and the person's companies, none chosen, even when
 // there is one. Approve and Deny act only once the gate of D42 is open
-// (gate.ts). Each takes a key, and "Försök igen" sends the same key. The
-// answer's redirectTo is a secret shown once: the browser goes there at
-// once through leaveFor, and the page keeps it nowhere. A request that no
+// (gate.ts). Each takes a key, and "Försök igen" of their failure sends
+// the same key, also only once the gate is open. The answer's redirectTo
+// is a secret shown once: the browser goes there at once through
+// leaveFor, and the page keeps it nowhere. A request that no
 // longer works, 422 authorization-request-invalid and 409
 // answer-shown-once, gets the start-again text. A session from a BankID
 // login gets its refusal in the page's own words, before any click when the
 // session says that it is one, with "Logga in med lösenord", which logs out
 // and shows the page's form for the same request; the logout keeps the
-// login cookie, so the password sign-in that follows still approves.
+// login cookie, so the password sign-in that follows still approves. When
+// approve's refusal brings it, it takes the buttons' place and focus moves
+// to it; a failed logout shows above it. A request that cannot be read
+// offline shows the page's bar, and is read again once the browser is back.
 //
 // For slice 2e's part 4a, which composes its compatible consent from these
 // parts: the page's default export and its props (ConsentPageProps),
 // isRequestId (request-id.ts), SignedInAs (shared/signed-in-as.tsx),
 // SCOPE_LABELS (scope-labels.ts), useGate (gate.ts), and the parts below,
 // ConsentClient, ScopeChoice, CompanyChoice, ConsentButtons, BankIdOffer
-// and RequestGone, the start-again text.
+// (BankIdOfferProps) and RequestGone, the start-again text.
 
 import type { AuthorizationRequest, CompanySummary, LoginMethods, Scope, Session } from "@nortfox/client";
 import { Button, Checkbox, FieldError, FieldLabel, Input, RadioGroup, RadioGroupItem } from "@nortfox/ui";
@@ -45,7 +51,7 @@ import { useSearchParams } from "react-router";
 import { call, failureOf, keyedWrite, type Failure, type KeyedWrite } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
 import { leaveFor } from "../api/navigate.ts";
-import { useLogout } from "../app/logout.tsx";
+import { LogoutFailure, useLogout } from "../app/logout.tsx";
 import { NotAllowed } from "../app/not-allowed.tsx";
 import { useOnline } from "../app/online.ts";
 import { OutsidePage } from "../app/outside.tsx";
@@ -66,16 +72,27 @@ export const FILTER_FROM = 9;
 export interface ConsentPageProps {
   /** The browser's session, or none: signed out, the page signs the person in on its own form. */
   readonly session?: Session | undefined;
+  /** Whether the form has shown the OIDC refusal of this address already, in this page load: then it shows none. */
+  readonly refusalShown?: boolean | undefined;
+  /** The form shows the OIDC refusal of its address: the router keeps that in memory (router.tsx). */
+  readonly onRefusalShown?: (() => void) | undefined;
 }
 
-export default function ConsentPage({ session }: ConsentPageProps) {
+export default function ConsentPage({ session, refusalShown = false, onRefusalShown }: ConsentPageProps) {
   const [params] = useSearchParams();
   // Read once as the page shows, into memory: the address keeps them, so the page reads them again when it shows again.
   const [requestId] = useState(() => {
     const id = params.get("request");
     return isRequestId(id) ? id : undefined;
   });
-  const [refusal] = useState(() => oidcRefusalText(params.get("error")));
+  // The refusal of an OIDC return shows once: a logout on the page shows the form with none, though the address keeps its code.
+  const [refusal] = useState(() => (refusalShown ? undefined : oidcRefusalText(params.get("error"))));
+  const shows = session === undefined && requestId !== undefined && refusal !== undefined;
+  useEffect(() => {
+    if (shows) {
+      onRefusalShown?.();
+    }
+  }, [shows, onRefusalShown]);
   if (requestId === undefined) {
     return <RequestGone />;
   }
@@ -150,6 +167,7 @@ function isGone(failure: Failure): boolean {
 function RequestOfSession({ session, requestId }: { readonly session: Session; readonly requestId: string }) {
   const { t } = texts;
   const client = useClient();
+  const { online, recheck } = useOnline();
   const [read, setRead] = useState<Read>({ status: "loading" });
   const [tries, setTries] = useState(0);
   const bankId = session.method === "bankid";
@@ -165,6 +183,9 @@ function RequestOfSession({ session, requestId }: { readonly session: Session; r
       (error: unknown) => {
         if (!controller.signal.aborted) {
           const failure = failureOf(error);
+          if (failure.kind === "offline") {
+            recheck();
+          }
           setRead(isGone(failure) ? { status: "gone" } : { status: "failed", failure });
         }
       },
@@ -172,7 +193,12 @@ function RequestOfSession({ session, requestId }: { readonly session: Session; r
     return () => {
       controller.abort();
     };
-  }, [client, requestId, tries, bankId]);
+  }, [client, requestId, tries, bankId, recheck]);
+  // A read that failed offline runs again once the browser is back: the bar goes by itself (rules.md, section 5).
+  if (online && read.status === "failed" && read.failure.kind === "offline") {
+    setRead({ status: "loading" });
+    setTries(tries + 1);
+  }
   if (bankId) {
     return (
       <OutsidePage consent>
@@ -191,10 +217,13 @@ function RequestOfSession({ session, requestId }: { readonly session: Session; r
       const message = actionMessage(read.failure, t("consent.not-read"));
       return (
         <OutsidePage consent>
+          <OfflineBar online={online} />
           <Heading text={t("consent.title")} />
+          <SignedInAs user={session.user} />
           {message !== undefined && (
             <PageMessage
               message={message}
+              disabledReason={online ? undefined : t("outside.needs-connection")}
               onRetry={() => {
                 setRead({ status: "loading" });
                 setTries(tries + 1);
@@ -209,17 +238,36 @@ function RequestOfSession({ session, requestId }: { readonly session: Session; r
   }
 }
 
-/** "Logga in med lösenord": a session from a BankID login approves no request, and a logout shows the page's form for the same request. */
-export function BankIdOffer() {
+export interface BankIdOfferProps {
+  /** Whether focus moves to the refusal as it shows: when approve's refusal brought it in place of the buttons, not when the page loads with it. */
+  readonly takesFocus?: boolean | undefined;
+}
+
+/**
+ * "Logga in med lösenord": a session from a BankID login approves no
+ * request, and a logout shows the page's form for the same request. A
+ * failed logout shows above the refusal, and its "Försök igen" sends the
+ * same key.
+ */
+export function BankIdOffer({ takesFocus = false }: BankIdOfferProps) {
   const { t } = texts;
   const logout = useLogout();
+  const own = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (takesFocus) {
+      own.current?.focus();
+    }
+  }, [takesFocus]);
   return (
-    <NotAllowed alert>
-      <p>{t("consent.bankid-session")}</p>
-      <Button type="button" variant="outline" className="mt-2 h-10 self-start" busy={logout.busy} onClick={() => void logout.run()}>
-        {t("consent.sign-in-with-password")}
-      </Button>
-    </NotAllowed>
+    <>
+      <LogoutFailure logout={logout} />
+      <NotAllowed ref={own} alert>
+        <p>{t("consent.bankid-session")}</p>
+        <Button type="button" variant="outline" className="mt-2 h-10 self-start" busy={logout.busy} onClick={() => void logout.run()}>
+          {t("consent.sign-in-with-password")}
+        </Button>
+      </NotAllowed>
+    </>
   );
 }
 
@@ -481,7 +529,7 @@ function Consent({ session, requestId, request }: { readonly session: Session; r
       <SignedInAs user={session.user} />
       <ConsentClient request={request} />
       {outcome === "bankid" ? (
-        <BankIdOffer />
+        <BankIdOffer takesFocus />
       ) : (
         <>
           {noCompany ? (
@@ -506,6 +554,10 @@ function Consent({ session, requestId, request }: { readonly session: Session; r
               message={failure.message}
               disabledReason={online ? undefined : t("outside.needs-connection")}
               onRetry={() => {
+                // The gate holds for a retry too: after the page was hidden or lost focus, a click meant for another site sends nothing (D42).
+                if (running !== undefined || !gateOpen()) {
+                  return;
+                }
                 // The message goes as the call starts, so no second click comes while it runs.
                 void send(failure.action, failure.sending);
               }}

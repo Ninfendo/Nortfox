@@ -9,7 +9,9 @@
 // storage, and takes the person there as soon as the session's routes hold
 // the page: the picker once the session has the sign-in, the login page
 // once it has ended, also when the server ended it, so a 401 or a read of
-// the session brings it.
+// the session brings it. A page that reads the session next, as "Koppla
+// ihop" does after its sign-in, says so: the router then waits for that
+// read, so the picker of a session that the sign-in replaced never shows.
 
 import type { Message } from "@nortfox/i18n";
 
@@ -17,6 +19,8 @@ import type { Message } from "@nortfox/i18n";
 export interface Landing {
   readonly path: "/login" | "/companies";
   readonly notice?: Message | undefined;
+  /** The page reads the session next: the router moves only once the session has changed since the landing was given. */
+  readonly afterRead?: boolean | undefined;
 }
 
 /** Gives the router the next page and its notice. */

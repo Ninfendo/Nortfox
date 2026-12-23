@@ -25,12 +25,15 @@
 // on, with a notice for the next page (landing.ts): the router keeps it in
 // memory, takes the person there as soon as the session's routes hold that
 // page, and drops it once the person leaves the page that gave it or the
-// page that shows it.
+// page that shows it. A landing given before a read of the session waits
+// until the session has changed (landing.ts). The router keeps in memory
+// too the address whose OIDC refusal the consent page has shown, so it
+// shows once in a page load.
 // While the session is read, nothing shows. When it cannot be read, the
 // server-failed look shows, and its "Försök igen" is busy while the session
 // is read again: one read at a time (plan 2.9).
 
-import { Suspense, useCallback, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Route, Routes, useLocation } from "react-router";
 import { errorIdOf } from "../api/call.ts";
 import { LoginPage } from "../login/login-page.tsx";
@@ -41,7 +44,7 @@ import { ServerFailed } from "./failure.tsx";
 import { GoTo } from "./go.tsx";
 import type { Landing } from "./landing.ts";
 import { OutsidePage } from "./outside.tsx";
-import { keyOf, useSession } from "./session.tsx";
+import { keyOf, useSession, type SessionState } from "./session.tsx";
 
 /**
  * The company picker's page and the frame, each in a file of its own, so
@@ -73,25 +76,36 @@ interface SidebarChoice {
   readonly expanded: boolean;
 }
 
-/** A landing that a page gave: where it was given, and whether the person has come to its page. */
+/** A landing that a page gave: where it was given, whether the person has come to its page, and the session it waits to see change, if any. */
 interface Given extends Landing {
   readonly at: string;
   readonly landed: boolean;
+  readonly from: SessionState | undefined;
 }
 
 /** The routes; a test may give the frame its own menu, pages and place (FrameProps). */
 export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
   const { state, read } = useSession();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const [moved, setMoved] = useState<Moved>({ key: undefined, at: undefined });
   // The frame goes with its company, but the person's choice of the sidebar stays: a switch reloads data, not the app.
   const [sidebar, setSidebar] = useState<SidebarChoice | undefined>(undefined);
   const [retrying, setRetrying] = useState(false);
+  // The consent page's address whose OIDC refusal its form has shown, in memory only.
+  const [refusedAt, setRefusedAt] = useState<string | undefined>(undefined);
+  const refusalShown = useCallback(() => {
+    setRefusedAt(search);
+  }, [search]);
   // The next page that a page outside the app gave, with its notice, in memory only.
   const [given, setGiven] = useState<Given | undefined>(undefined);
+  // The session as last shown, which a landing given after a sign-in waits to see change.
+  const shownState = useRef(state);
+  useEffect(() => {
+    shownState.current = state;
+  }, [state]);
   const land = useCallback(
     (landing: Landing) => {
-      setGiven({ ...landing, at: pathname, landed: false });
+      setGiven({ ...landing, at: pathname, landed: false, from: landing.afterRead === true ? shownState.current : undefined });
     },
     [pathname],
   );
@@ -105,7 +119,8 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
       setGiven({ ...given, landed: true });
     }
   }
-  const pending = given !== undefined && !given.landed && pathname !== given.path && holds(given.path) ? given.path : undefined;
+  // A landing that waits for a read of the session moves once the session has changed, so no other person's page shows meanwhile.
+  const pending = given !== undefined && !given.landed && given.from !== state && pathname !== given.path && holds(given.path) ? given.path : undefined;
   const noticeOn = (path: Landing["path"]) => (given?.path === path && pathname === path ? given.notice : undefined);
   // A busy button takes no click, so the session is read once at a time.
   const retry = () => {
@@ -134,7 +149,7 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
             path="/oauth/authorize"
             element={
               <Suspense fallback={null}>
-                <ConsentPage />
+                <ConsentPage refusalShown={refusedAt === search} onRefusalShown={refusalShown} />
               </Suspense>
             }
           />

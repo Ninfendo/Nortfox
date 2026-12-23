@@ -9,17 +9,26 @@
 // and the login page says so. A new e-mail address gets a code of six
 // digits mailed there: a second step on the same page takes it, in a second
 // call that repeats the address and the recovery code, which stay in the
-// page's memory between the calls, and then the login page says so.
+// page's memory between the calls, and then the login page says so. The
+// second step's "Tillbaka" returns to the first with its values kept, but
+// the recovery code and the mailed code, which are secrets (rules.md,
+// section 3); the first step's "Tillbaka" goes to the login page.
 //
 // recovery-failed gets one text, for an unknown address and a wrong or used
 // code alike; a wrong mailed code, verification-failed at /emailCode, shows
 // on its field; email-taken and mail-not-configured show the server's text,
 // and 429 too-many-attempts too, in the warning look. A field problem shows
 // on its field. The recovery code is grouped XXXX-XXXX-...-XX when its field
-// is left, in any letter case, with or without hyphens. useRecoveryCode runs
-// with no actor, so it works with a session live too: then the page shows
-// its notice in place, with "Logga in", which logs that session out first.
+// is left, in any letter case, with or without hyphens or spaces, and the
+// calls send it grouped, also when Enter sends the form from the field.
+// useRecoveryCode runs with no actor, so it works with a session live too:
+// then the page shows its notice in place, with "Logga in", which logs
+// that session out first.
 // The calls take no key, so "Försök igen" is a new call.
+//
+// Slice 2g's parts 3 to 5 read this screen: its route, /login/recovery, its
+// default export RecoveryPage({ session, onLand }) and groupedRecoveryCode.
+// Keep them stable.
 
 import type { Session } from "@nortfox/client";
 import { message } from "@nortfox/i18n";
@@ -91,7 +100,7 @@ export default function RecoveryPage({ session, onLand }: RecoveryPageProps) {
     },
   });
 
-  /** Shows a failure: a field problem on its field, recovery-failed\x27s one text, the rest as the form\x27s message. */
+  /** Shows a failure: a field problem on its field, recovery-failed's one text, the rest as the form's message. */
   const fail = (failure: Failure) => {
     if (failure.kind === "offline") {
       recheck();
@@ -121,7 +130,9 @@ export default function RecoveryPage({ session, onLand }: RecoveryPageProps) {
     setBusy(true);
     setErrors({});
     setShown(undefined);
-    const { identifier, recoveryCode } = values;
+    // The code as its field groups it, also when Enter sent the form before the field was left.
+    const { identifier } = values;
+    const recoveryCode = groupedRecoveryCode(values.recoveryCode);
     const input = step === "emailCode" ? { identifier, recoveryCode, emailCode: values.emailCode } : change === "mobile" ? { identifier, recoveryCode, mobile: values.mobile } : { identifier, recoveryCode, email: values.email };
     try {
       await call((options) => client.useRecoveryCode(input, options));
@@ -140,6 +151,14 @@ export default function RecoveryPage({ session, onLand }: RecoveryPageProps) {
     if (session !== undefined) {
       setDone(texts.text(notice));
     }
+  };
+
+  /** The second step's "Tillbaka": the first step, with its values kept but the codes, which are secrets. */
+  const back = () => {
+    setValues((now) => ({ ...now, recoveryCode: "", emailCode: "" }));
+    setErrors({});
+    setShown(undefined);
+    setStep("change");
   };
 
   const submit = (event: SubmitEvent<HTMLFormElement>) => {
@@ -222,10 +241,13 @@ export default function RecoveryPage({ session, onLand }: RecoveryPageProps) {
             <Button type="submit" className="h-10 w-full" busy={busy} disabledReason={reason}>
               {t("recovery.verify")}
             </Button>
+            <Button type="button" variant="link" onClick={back}>
+              {t("recovery.back")}
+            </Button>
           </>
         )}
       </form>
-      <BackToLogin text={t("recovery.back")} />
+      {step === "change" && <BackToLogin text={t("recovery.back")} />}
     </OutsidePage>
   );
 }

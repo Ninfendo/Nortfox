@@ -13,7 +13,7 @@
 import type { Operations, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { ANOTHER_IN_COMPANY, NO_METHODS, SIGNED_OUT, fakeClient, refusal } from "../../test/fake-client.ts";
 import { expectNowhere } from "../../test/nowhere.ts";
 import { renderApp, renderAppInHistory } from "../../test/render-app.tsx";
@@ -186,6 +186,48 @@ describe("the recovery screen (W5)", () => {
     expect(useRecoveryCode).toHaveBeenCalledTimes(1);
   });
 
+  it("sends the code grouped when Enter in its field sends the form, before the field is left, in both calls", async () => {
+    const useRecoveryCode = vi.fn<Operations["useRecoveryCode"]>(() => Promise.resolve());
+    await renderApp(recoveryClient({ useRecoveryCode }).client, "/login/recovery");
+    await emailField().fill("elin@example.com");
+    await page.getByRole("radio", { name: t("recovery.personal-email") }).click();
+    await newEmailField().fill(NEW_EMAIL);
+    await codeField().fill("abcd efgh ijkl mnop qrst uvwx yz ");
+    await expect.element(codeField()).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(emailCodeField()).toHaveFocus();
+    await emailCodeField().fill("123456");
+    await verifyButton().click();
+    await expect.element(page.getByRole("status").getByText(t("recovery.email-done"))).toBeVisible();
+    expect(useRecoveryCode.mock.calls.map(([input]) => input)).toEqual([
+      { identifier: "elin@example.com", recoveryCode: RECOVERY_CODE, email: NEW_EMAIL },
+      { identifier: "elin@example.com", recoveryCode: RECOVERY_CODE, emailCode: "123456" },
+    ]);
+  });
+
+  it("goes back from the second step to the first with Tillbaka, with the address, the choice and the new address kept and the codes cleared", async () => {
+    const useRecoveryCode = vi.fn<Operations["useRecoveryCode"]>(() => Promise.resolve());
+    const app = await renderApp(recoveryClient({ useRecoveryCode }).client, "/login/recovery");
+    await fillStart("email");
+    await expect.element(emailCodeField()).toHaveFocus();
+    await emailCodeField().fill("123456");
+    // Step 2's Tillbaka returns to step 1 on the same page (rules.md, section 3): no link to the login page there.
+    expect(page.getByRole("link", { name: t("recovery.back") }).elements()).toEqual([]);
+    await page.getByRole("button", { name: t("recovery.back") }).click();
+    await expect.element(emailField()).toHaveFocus();
+    expect(app.location()).toBe("/login/recovery");
+    await expect.element(emailField()).toHaveValue("elin@example.com");
+    await expect.element(page.getByRole("radio", { name: t("recovery.personal-email") })).toHaveAttribute("aria-checked", "true");
+    await expect.element(newEmailField()).toHaveValue(NEW_EMAIL);
+    // The recovery code and the mailed code are secrets: they are cleared.
+    await expect.element(codeField()).toHaveValue("");
+    await expect.element(page.getByRole("link", { name: t("recovery.back") })).toBeVisible();
+    await codeField().fill(RECOVERY_CODE);
+    await continueButton().click();
+    await expect.element(emailCodeField()).toHaveValue("");
+    expect(useRecoveryCode).toHaveBeenCalledTimes(2);
+  });
+
   it("groups the recovery code when its field is left, in any letter case, with or without hyphens", async () => {
     await renderApp(recoveryClient().client, "/login/recovery");
     await codeField().fill("abcd efgh ijkl mnop qrst uvwx yz");
@@ -242,6 +284,8 @@ describe("the recovery screen (W5)", () => {
     const app = await renderApp(client, "/login/recovery");
     await fillStart("mobile");
     await expect.element(page.getByRole("status").getByText(t("recovery.mobile-done"))).toBeVisible();
+    // The notice took the form's place: focus moves to it.
+    await expect.element(page.getByRole("status")).toHaveFocus();
     expect(app.location()).toBe("/login/recovery");
     await page.getByRole("button", { name: t("outside.sign-in-again") }).click();
     await expect.element(loginShown()).toBeVisible();
@@ -282,5 +326,8 @@ describe("nothing kept (W5)", () => {
     await expectNowhere(RECOVERY_CODE);
     await expectNowhere("ABCDEFGHIJKLMNOPQRSTUVWXYZ");
     await expectNowhere("123456");
+    // The router holds the login page's notice as its message, by its key: neither the key nor the text is kept.
+    await expectNowhere("recovery.email-done");
+    await expectNowhere(t("recovery.email-done"));
   });
 });

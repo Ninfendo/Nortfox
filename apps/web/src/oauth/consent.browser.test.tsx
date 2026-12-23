@@ -250,6 +250,21 @@ describe("signed out: the sign-in on the page (W2)", () => {
     expect(approveAuthorizationRequest.mock.calls[0]?.[0]).toEqual({ requestId: REQUEST_ID, companyId: COMPANY.id, scopes: REQUEST.scopes });
   });
 
+  it("shows an OIDC refusal once: after a sign-in and a logout on the page the form shows none, and the address keeps its query", async () => {
+    const at = address(`request=${REQUEST_ID}&error=oidc-account-not-linked`);
+    const app = await renderApp(consentClient().client, at);
+    await expect.element(page.getByRole("alert").getByText(t("oidc-login-refusal.oidc-account-not-linked"))).toBeVisible();
+    await expect.element(page.getByRole("alert")).toHaveFocus();
+    await signInOnThePage();
+    await expectRequestShown();
+    await page.getByRole("button", { name: t("session.logout") }).click();
+    await expect.element(page.getByRole("heading", { level: 1, name: t("consent.sign-in-title") })).toBeVisible();
+    await expect.element(identifier()).toHaveFocus();
+    expect(page.getByText(t("oidc-login-refusal.oidc-account-not-linked")).elements()).toEqual([]);
+    expect(page.getByRole("alert").elements()).toEqual([]);
+    expect(app.location()).toBe(at);
+  });
+
   it("offers the login page's links under the form, Glömt ditt lösenord? and Använd återställningskod", async () => {
     await renderApp(consentClient().client, address());
     await expect.element(page.getByRole("link", { name: t("login.forgot") })).toHaveAttribute("href", "/login/forgot");
@@ -461,6 +476,49 @@ describe("the gate (D42)", () => {
     await expect.poll(() => to.mock.calls).toEqual([[REDIRECT_TO]]);
   });
 
+  it.each(["approve", "deny"] as const)("Försök igen of a failed %s waits for the gate too, after the page was hidden, and then sends the same key", async (action) => {
+    const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const approveAuthorizationRequest = vi
+      .fn<Operations["approveAuthorizationRequest"]>()
+      .mockRejectedValueOnce(refusal(500, "internal-error", "Made-up detail.", { errorId: ERROR_ID }))
+      .mockResolvedValueOnce({ redirectTo: REDIRECT_TO });
+    const denyAuthorizationRequest = vi
+      .fn<Operations["denyAuthorizationRequest"]>()
+      .mockRejectedValueOnce(refusal(500, "internal-error", "Made-up detail.", { errorId: ERROR_ID }))
+      .mockResolvedValueOnce({ redirectTo: DENIED_TO });
+    await renderApp(consentClient({ session: SESSION, approveAuthorizationRequest, denyAuthorizationRequest }).client, address());
+    await expectRequestShown();
+    if (action === "approve") {
+      await chooseAndApprove();
+    } else {
+      aSecondPasses();
+      await denyButton().click();
+    }
+    const retry = page.getByRole("button", { name: t("outside.retry") });
+    await expect.element(retry).toBeVisible();
+    // Hidden and shown again, and focus lost and back: the gate closes, as it does for the buttons.
+    visibility.mockReturnValue("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    visibility.mockReturnValue("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("blur"));
+    window.dispatchEvent(new Event("focus"));
+    // A program's click at once, and the pointer's within the second, send nothing.
+    (retry.element() as HTMLElement).click();
+    now += 500;
+    await retry.click();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const sent = action === "approve" ? approveAuthorizationRequest : denyAuthorizationRequest;
+    expect(sent).toHaveBeenCalledTimes(1);
+    await expect.element(retry).toBeVisible();
+    now += 500;
+    await retry.click();
+    await expect.poll(() => to.mock.calls).toEqual([[action === "approve" ? REDIRECT_TO : DENIED_TO]]);
+    expect(sent).toHaveBeenCalledTimes(2);
+    expect(sent.mock.calls[1]?.[1].idempotencyKey).toBe(sent.mock.calls[0]?.[1].idempotencyKey);
+  });
+
   it("waits for a pointer move or a key press: a click that comes with neither does nothing", async () => {
     const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
     const { client, calls } = consentClient({ session: SESSION, request: { ...REQUEST, companies: [summaryOf(COMPANY)] } });
@@ -584,6 +642,8 @@ describe("the refusals", () => {
     const look = page.getByRole("alert");
     await expect.element(look.getByText(t("consent.bankid-session"))).toBeVisible();
     await expect.element(look).toHaveAttribute("data-look", "not-allowed");
+    // The refusal took the buttons' place: focus moves to it (login.md, section 1).
+    await expect.element(look).toHaveFocus();
     expect(startAgain().elements()).toEqual([]);
     expect(page.getByText("Made-up detail of bankid-session-not-allowed.").elements()).toEqual([]);
     await look.getByRole("button", { name: t("consent.sign-in-with-password") }).click();
@@ -607,6 +667,25 @@ describe("the refusals", () => {
     expect(denyButton().elements()).toEqual([]);
     expect(calls.filter((call) => call !== "getSession")).toEqual([]);
     await expect.element(page.getByRole("region", { name: t("signed-in.label") })).toBeVisible();
+    // No action brought the refusal: focus starts on the heading.
+    await expect.element(page.getByRole("heading", { level: 1, name: t("consent.title") })).toHaveFocus();
+  });
+
+  it("shows a failed logout of Logga in med lösenord, and its Försök igen sends the same key", async () => {
+    const logout = vi.fn<Operations["logout"]>();
+    const { client, browser } = consentClient({ session: { ...SESSION, method: "bankid" }, logout });
+    logout.mockRejectedValueOnce(refusal(500, "internal-error", "Made-up detail.", { errorId: ERROR_ID })).mockImplementation(() => {
+      browser.session = undefined;
+      return Promise.resolve();
+    });
+    await renderApp(client, address());
+    await page.getByRole("button", { name: t("consent.sign-in-with-password") }).click();
+    await expect.element(page.getByRole("alert").getByText(t("session.logout-failed"))).toBeVisible();
+    await expect.element(page.getByRole("button", { name: t("outside.copy-error-id") })).toBeVisible();
+    await page.getByRole("button", { name: t("outside.retry") }).click();
+    await expect.element(page.getByRole("heading", { level: 1, name: t("consent.sign-in-title") })).toBeVisible();
+    expect(logout).toHaveBeenCalledTimes(2);
+    expect(logout.mock.calls[1]?.[0].idempotencyKey).toBe(logout.mock.calls[0]?.[0].idempotencyKey);
   });
 
   it("shows the empty state to a person with no company, with Avböj alone", async () => {
@@ -688,26 +767,43 @@ describe("the refusals", () => {
   it("waits while the request is read, and keeps Godkänn busy while approve runs", async () => {
     const answer = deferred<{ redirectTo: string }>();
     const approveAuthorizationRequest = vi.fn<Operations["approveAuthorizationRequest"]>(() => answer.promise);
-    await renderApp(consentClient({ session: SESSION, approveAuthorizationRequest }).client, address());
+    const { client, calls } = consentClient({ session: SESSION, approveAuthorizationRequest });
+    await renderApp(client, address());
     await expectRequestShown();
     await chooseAndApprove();
     await expect.element(approveButton()).toHaveAttribute("aria-busy", "true");
     await approveButton().click({ force: true });
     await denyButton().click();
+    await new Promise((resolve) => setTimeout(resolve, 100));
     expect(approveAuthorizationRequest).toHaveBeenCalledTimes(1);
+    // Avböj sends nothing while approve runs: one answer per request.
+    expect(calls.filter((call) => call === "denyAuthorizationRequest")).toEqual([]);
     answer.resolve({ redirectTo: REDIRECT_TO });
   });
 });
 
 describe("nothing kept (W1)", () => {
-  it("keeps the request's id and the answer in no storage and no history state, through a sign-in and an approve", async () => {
+  it("keeps the request's id, the login challenge and the answer in no storage and no history state, through a sign-in with a code and an approve", async () => {
     const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
-    await renderAppInHistory(consentClient().client, address());
+    const verifyTotp = vi.fn<Operations["verifyTotp"]>();
+    const { client, browser } = consentClient({ loginWithPassword: () => Promise.resolve({ outcome: "totp-required", challenge: CHALLENGE }), verifyTotp });
+    verifyTotp.mockImplementation(() => {
+      browser.session = SESSION;
+      return Promise.resolve();
+    });
+    await renderAppInHistory(client, address());
     await signInOnThePage();
+    // The code step holds the challenge, in memory only.
+    await expect.element(page.getByLabelText(t("login.code"))).toBeVisible();
+    await expectNowhere(REQUEST_ID);
+    await expectNowhere(CHALLENGE);
+    await page.getByLabelText(t("login.code")).fill("123456");
+    await signInButton().click();
     await expectRequestShown();
     await chooseAndApprove();
     await expect.poll(() => to.mock.calls).toEqual([[REDIRECT_TO]]);
     await expectNowhere(REQUEST_ID);
+    await expectNowhere(CHALLENGE);
     await expectNowhere(REDIRECT_TO);
     await expectNowhere("nfa_MadeUpCodeOfTheConsentPageTest_000000000001");
   });
@@ -738,6 +834,44 @@ describe("offline and a hidden page", () => {
     await expect.element(approveButton()).toHaveAttribute("aria-disabled", "true");
     await expect.element(denyButton()).toHaveAccessibleDescription(t("outside.needs-connection"));
     expect(page.getByRole("alert").elements()).toEqual([]);
+  });
+
+  it("shows the bar, with who is signed in, when the request cannot be read because the browser is offline, and reads it once the browser is back", async () => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    const getAuthorizationRequest = vi
+      .fn<Operations["getAuthorizationRequest"]>()
+      .mockImplementationOnce(() => {
+        online.mockReturnValue(false);
+        return Promise.reject(new TypeError("Failed to fetch"));
+      })
+      .mockResolvedValueOnce(REQUEST);
+    await renderApp(consentClient({ session: SESSION, getAuthorizationRequest }).client, address());
+    await expect.element(page.getByText(t("outside.offline"))).toBeVisible();
+    await expect.element(page.getByRole("heading", { level: 1, name: t("consent.title") })).toHaveFocus();
+    await expect.element(page.getByRole("region", { name: t("signed-in.label") })).toBeVisible();
+    expect(page.getByRole("alert").elements()).toEqual([]);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(getAuthorizationRequest).toHaveBeenCalledTimes(1);
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event("online"));
+    await expectRequestShown();
+    expect(getAuthorizationRequest).toHaveBeenCalledTimes(2);
+    expect(page.getByText(t("outside.offline")).elements()).toEqual([]);
+  });
+
+  it("gives Försök igen of a failed read the reason while the browser is offline", async () => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    const getAuthorizationRequest = vi.fn<Operations["getAuthorizationRequest"]>(() => Promise.reject(refusal(500, "internal-error", "Made-up detail.")));
+    await renderApp(consentClient({ session: SESSION, getAuthorizationRequest }).client, address());
+    const retry = page.getByRole("button", { name: t("outside.retry") });
+    await expect.element(retry).not.toHaveAttribute("aria-disabled");
+    online.mockReturnValue(false);
+    window.dispatchEvent(new Event("offline"));
+    await expect.element(page.getByText(t("outside.offline"))).toBeVisible();
+    await expect.element(retry).toHaveAttribute("aria-disabled", "true");
+    await expect.element(retry).toHaveAccessibleDescription(t("outside.needs-connection"));
+    await retry.click({ force: true });
+    expect(getAuthorizationRequest).toHaveBeenCalledTimes(1);
   });
 
   it("gives Försök igen of a failed approve the reason too while the browser is offline", async () => {

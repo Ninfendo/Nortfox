@@ -121,6 +121,7 @@ export const en = {
   "consent.not-denied": "The request is not denied.",
 
   // The invitation page.
+  "invitation.heading": "Invitation",
   "invitation.title": "Invitation to {company}",
   "invitation.invited-by": "{inviter} has invited you to {company}.",
   "invitation.sent-to": "The invitation was sent to {name}, {email}.",

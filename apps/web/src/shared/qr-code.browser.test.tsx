@@ -3,16 +3,19 @@
 // The QR code of a secret (plan D39; docs/design/rules.md, section 3;
 // login.md, section 2): uqr's matrix drawn in JSX as one SVG path, black on
 // a white tile with a quiet zone of four modules, never inverted, also in
-// dark mode. No img, no data: or blob: address, and no text of SVG: the
-// page draws the path itself, so the CSP's img-src 'self' holds. The text
-// encoded is made up.
+// the dark look, with no filter or blend on its way to the page. The path
+// draws the matrix's dark modules and nothing else. No img, no data: or
+// blob: address, and no text of SVG: the page draws the path itself, so the
+// CSP's img-src 'self' holds. The text encoded is made up.
 
+import { DEFAULT_APPEARANCE } from "@nortfox/engine";
 import { sv, translator } from "@nortfox/i18n";
 import { encode } from "uqr";
 import { afterEach, describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { setColourScheme } from "../../test/colour-scheme.ts";
+import { showAppearance } from "../app/look.ts";
 import { QrCode } from "./qr-code.tsx";
 
 const { t } = translator("sv", sv);
@@ -20,10 +23,17 @@ const { t } = translator("sv", sv);
 /** A made-up otpauth URI, as acceptInvitation gives one. */
 const URI = "otpauth://totp/NortFox:nora.vik%40example.org?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=NortFox";
 
-/** The dark modules that a path of rectangles, one row each, draws, as a matrix of the given size. */
+/**
+ * The dark modules that a path of rectangles, one row each, draws, as a
+ * matrix of the given size. Every part of the path must be such a
+ * rectangle, so no part draws what the matrix does not hold.
+ */
 function modulesOf(path: string, size: number): boolean[][] {
   const matrix = Array.from({ length: size }, () => Array.from({ length: size }, () => false));
-  for (const [, x, y, width] of path.matchAll(/M(\d+) (\d+)h(\d+)v1h-\d+z/gu)) {
+  const read: string[] = [];
+  for (const [whole, x, y, width, back] of path.matchAll(/M(\d+) (\d+)h(\d+)v1h-(\d+)z/gu)) {
+    read.push(whole);
+    expect(back, whole).toBe(width);
     for (let column = Number(x); column < Number(x) + Number(width); column += 1) {
       const row = matrix[Number(y)];
       if (row !== undefined) {
@@ -31,6 +41,7 @@ function modulesOf(path: string, size: number): boolean[][] {
       }
     }
   }
+  expect(read.join(""), "the path holds only rectangles of one row").toBe(path);
   return matrix;
 }
 
@@ -59,17 +70,35 @@ describe("QrCode", () => {
     expect(svg.getBoundingClientRect().width).toBe(200);
   });
 
-  it("stays black on a white tile in dark mode, never inverted", async () => {
+  it("refuses a path with any part that is not a rectangle of one row", () => {
+    expect(() => modulesOf("M0 0h49v49h-49zM4 4h7v1h-7z", 49)).toThrow();
+    expect(() => modulesOf("M4 4h7v1h-6z", 49)).toThrow();
+  });
+
+  it("stays black on a white tile in the dark look, never inverted, with no filter or blend on its way to the page", async () => {
     await setColourScheme("dark");
-    document.documentElement.classList.add("dark");
+    await showAppearance({ ...DEFAULT_APPEARANCE, mode: "dark" }).ready;
     try {
-      await render(<QrCode text={URI} label={t("invitation.qr-code")} />);
+      await render(
+        <>
+          <p className="text-foreground">{t("invitation.key")}</p>
+          <QrCode text={URI} label={t("invitation.qr-code")} />
+        </>,
+      );
+      // The dark look is on the page: its text is light, so a code that followed the look would not be black.
+      expect(document.documentElement.classList.contains("dark")).toBe(true);
+      expect(getComputedStyle(page.getByText(t("invitation.key")).element()).color).not.toBe("rgb(0, 0, 0)");
       const svg = page.getByRole("img", { name: t("invitation.qr-code") }).element();
-      expect(getComputedStyle(svg.querySelector("path") ?? svg).fill).toBe("rgb(0, 0, 0)");
+      const path = svg.querySelector("path");
+      expect(path === null ? "" : getComputedStyle(path).fill).toBe("rgb(0, 0, 0)");
       const tile = svg.parentElement;
       expect(tile === null ? "" : getComputedStyle(tile).backgroundColor).toBe("rgb(255, 255, 255)");
+      for (let element: Element | null = path; element !== null; element = element.parentElement) {
+        expect(getComputedStyle(element).filter, element.tagName).toBe("none");
+        expect(getComputedStyle(element).mixBlendMode, element.tagName).toBe("normal");
+      }
     } finally {
-      document.documentElement.classList.remove("dark");
+      await showAppearance(DEFAULT_APPEARANCE).ready;
     }
   });
 

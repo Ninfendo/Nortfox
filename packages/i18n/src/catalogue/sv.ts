@@ -146,6 +146,7 @@ export const sv = {
 
   // The invitation page (login.md, section 7), and the company picker's
   // notice after "Koppla ihop med befintligt NortFox ID".
+  "invitation.heading": "Inbjudan",
   "invitation.title": "Inbjudan till {company}",
   "invitation.invited-by": "{inviter} har bjudit in dig till {company}.",
   "invitation.sent-to": "Inbjudan skickades till {name}, {email}.",

@@ -23,6 +23,7 @@ import { renderApp, renderAppInHistory } from "../../test/render-app.tsx";
 const { t } = translator("sv", sv);
 
 const TOKEN = "nfi_MadeUpInvitationTokenOfTheInvitationTest_01";
+const CHALLENGE = "nfc_made-up-challenge-of-the-invitation-test-0001";
 const address = `/invitations/${TOKEN}`;
 const SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
 const URI = `otpauth://totp/NortFox:nora.vik%40example.org?secret=${SECRET}&issuer=NortFox`;
@@ -345,6 +346,52 @@ describe("Koppla ihop med befintligt NortFox ID (W3)", () => {
     await expect.element(page.getByRole("alert").getByText("Made-up detail of already-member.")).toBeVisible();
     await expect.element(signInButton()).toBeVisible();
   });
+
+  it("with person Y's session live, names Y no longer once the page's own sign-in has replaced Y's session, also when the acceptance then fails", async () => {
+    const { client, browser } = invitationClient({ session: ANOTHER_IN_COMPANY, acceptInvitation: () => Promise.reject(refusal(422, "already-member", "Made-up detail of already-member.")) });
+    await renderApp(client, address);
+    await expect.element(page.getByRole("region", { name: t("signed-in.label") })).toBeVisible();
+    await existingWay().click();
+    await signInHere();
+    await expect.element(page.getByRole("alert").getByText("Made-up detail of already-member.")).toBeVisible();
+    expect(browser.session).toBe(NORA);
+    expect(page.getByRole("region", { name: t("signed-in.label") }).elements()).toEqual([]);
+    expect(page.getByText(ANOTHER_IN_COMPANY.user.name).elements()).toEqual([]);
+    expect(page.getByText(ANOTHER_IN_COMPANY.user.email).elements()).toEqual([]);
+  });
+
+  it("with person Y's session live, never shows Y's picker: the landing waits for the read of the session that the page's sign-in made", async () => {
+    const read = deferred<Session>();
+    const { client, browser, calls } = invitationClient({ session: ANOTHER_IN_COMPANY });
+    const app = await renderApp(
+      fakeClient({
+        ...client,
+        // The read of the session that the page's sign-in made waits for the test.
+        getSession: (options) => {
+          if (browser.session === NORA) {
+            calls.push("the read after the sign-in");
+            return read.promise;
+          }
+          return client.getSession(options);
+        },
+      }),
+      address,
+    );
+    await existingWay().click();
+    await signInHere();
+    await expect.poll(() => calls).toContain("the read after the sign-in");
+    expect(calls.indexOf("acceptInvitation")).toBeLessThan(calls.indexOf("the read after the sign-in"));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(app.location()).toBe(address);
+    expect(page.getByRole("heading", { name: t("companies.title") }).elements()).toEqual([]);
+    expect(calls).not.toContain("listCompanies");
+    expect(calls).not.toContain("listRecentCompanies");
+    read.resolve(NORA);
+    await expect.element(joined()).toBeVisible();
+    expect(app.location()).toBe("/companies");
+    await expect.element(page.getByText(`${NORA.user.name}, ${NORA.user.email}`)).toBeVisible();
+    expect(page.getByText(ANOTHER_IN_COMPANY.user.email).elements()).toEqual([]);
+  });
 });
 
 describe("a link that does not work (W3)", () => {
@@ -368,9 +415,17 @@ describe("a link that does not work (W3)", () => {
       await existingWay().click();
       await signInHere();
     }
-    await expect.element(linkGone()).toBeVisible();
+    const alert = page.getByRole("alert");
+    await expect.element(alert.getByText(t("invitation.link-invalid"))).toBeVisible();
     expect(page.getByText("Made-up detail of invitation-link-invalid.").elements()).toEqual([]);
     expect(page.getByRole("radiogroup").elements()).toEqual([]);
+    // The page keeps a heading. Focus starts on it when the page loads, and moves to the refusal when an action brought it (login.md, sections 1 and 7).
+    if (way === undefined) {
+      await expect.element(page.getByRole("heading", { level: 1, name: t("invitation.heading") })).toHaveFocus();
+    } else {
+      await expect.element(page.getByRole("heading", { level: 1, name: t("invitation.title", { company: INVITATION.companyName }) })).toBeVisible();
+      await expect.element(alert).toHaveFocus();
+    }
   });
 });
 
@@ -384,13 +439,31 @@ describe("nothing kept (W3)", () => {
     await expectNowhere(SECRET);
   });
 
-  it("keeps the token in no storage and no history state through a sign-in on the page and the picker", async () => {
-    const app = await renderAppInHistory(invitationClient().client, address);
+  it("keeps the token, the login challenge and the picker's notice in no storage and no history state, through a sign-in with a code on the page and the picker", async () => {
+    const verifyTotp = vi.fn<Operations["verifyTotp"]>();
+    const { client, browser } = invitationClient({ loginWithPassword: () => Promise.resolve({ outcome: "totp-required", challenge: CHALLENGE }), verifyTotp });
+    verifyTotp.mockImplementation(() => {
+      browser.session = NORA;
+      return Promise.resolve();
+    });
+    const app = await renderAppInHistory(client, address);
     await existingWay().click();
+    // While the form shows, and in its code step, before the landing takes the page's place in the history.
+    await expect.element(signInButton()).toBeVisible();
+    await expectNowhere(TOKEN);
     await signInHere();
+    await expect.element(page.getByLabelText(t("login.code"))).toBeVisible();
+    await expectNowhere(TOKEN);
+    await expectNowhere(CHALLENGE);
+    await page.getByLabelText(t("login.code")).fill("123456");
+    await signInButton().click();
     await expect.element(joined()).toBeVisible();
     expect(app.location()).toBe("/companies");
+    expect(verifyTotp.mock.calls.map(([input]) => input)).toEqual([{ challenge: CHALLENGE, code: "123456" }]);
     await expectNowhere(TOKEN);
+    await expectNowhere(CHALLENGE);
+    // The router holds the notice as its message, by its key: neither the key nor the text is kept.
+    await expectNowhere("invitation.joined");
     await expectNowhere(t("invitation.joined", { company: INVITATION.companyName }));
   });
 });
@@ -417,6 +490,43 @@ describe("the picker's notice, and offline", () => {
     await expect.element(page.getByRole("heading", { name: t("companies.title") })).toBeVisible();
     expect(app.location()).toBe("/companies");
     expect(page.getByText(t("invitation.joined", { company: INVITATION.companyName })).elements()).toEqual([]);
+  });
+
+  it("shows the bar and the page's heading when the invitation cannot be read because the browser is offline, and reads it once the browser is back", async () => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    const getInvitation = vi
+      .fn<Operations["getInvitation"]>()
+      .mockImplementationOnce(() => {
+        online.mockReturnValue(false);
+        return Promise.reject(new TypeError("Failed to fetch"));
+      })
+      .mockResolvedValueOnce(INVITATION);
+    await renderApp(invitationClient({ getInvitation }).client, address);
+    await expect.element(page.getByText(t("outside.offline"))).toBeVisible();
+    await expect.element(page.getByRole("heading", { level: 1, name: t("invitation.heading") })).toHaveFocus();
+    expect(page.getByRole("alert").elements()).toEqual([]);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(getInvitation).toHaveBeenCalledTimes(1);
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event("online"));
+    await expect.element(heading()).toBeVisible();
+    expect(getInvitation).toHaveBeenCalledTimes(2);
+    expect(page.getByText(t("outside.offline")).elements()).toEqual([]);
+  });
+
+  it("gives Försök igen of a failed read the reason while the browser is offline", async () => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    const getInvitation = vi.fn<Operations["getInvitation"]>(() => Promise.reject(refusal(500, "internal-error", "Made-up detail.")));
+    await renderApp(invitationClient({ getInvitation }).client, address);
+    const retry = page.getByRole("button", { name: t("outside.retry") });
+    await expect.element(retry).not.toHaveAttribute("aria-disabled");
+    online.mockReturnValue(false);
+    window.dispatchEvent(new Event("offline"));
+    await expect.element(page.getByText(t("outside.offline"))).toBeVisible();
+    await expect.element(retry).toHaveAttribute("aria-disabled", "true");
+    await expect.element(retry).toHaveAccessibleDescription(t("outside.needs-connection"));
+    await retry.click({ force: true });
+    expect(getInvitation).toHaveBeenCalledTimes(1);
   });
 
   it.each(["new", "existing"] as const)("shows the bar when the acceptance of a %s identity fails because the browser went offline", async (way) => {

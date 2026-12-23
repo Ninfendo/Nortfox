@@ -6,7 +6,8 @@
 // requestPasswordReset, which answers 202 at once for every address, also
 // on an install with no mail. So the form gives way to one text, "Kolla din
 // e-post", the same whatever the address, and never tells whether one
-// exists (rules.md, section 3). An address of a bad form gets 400 at
+// exists (rules.md, section 3). Focus moves to its heading, so it never
+// falls to the body. An address of a bad form gets 400 at
 // /email, on the field; 429 shows the server's text. The call runs before
 // sign-in and takes no key, so "Försök igen" after a failure is a new call.
 
@@ -19,6 +20,7 @@ import { useOnline } from "../app/online.ts";
 import { OutsidePage } from "../app/outside.tsx";
 import type { FormMessage } from "./login-form.tsx";
 import { TextField } from "../shared/fields.tsx";
+import { FocusedHeading } from "../shared/focused-heading.tsx";
 import { OfflineBar, PageMessage, actionMessage } from "../shared/page-message.tsx";
 import { texts } from "../texts.ts";
 
@@ -83,7 +85,7 @@ export default function ForgotPage() {
   if (sent) {
     return (
       <OutsidePage>
-        <h1 className="text-2xl font-semibold">{t("forgot.check-title")}</h1>
+        <FocusedHeading level={1} text={t("forgot.check-title")} />
         <p role="status">{t("forgot.check-text")}</p>
         <BackToLogin text={t("forgot.back")} />
       </OutsidePage>

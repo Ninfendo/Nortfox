@@ -28,7 +28,13 @@
 // that the page made.
 //
 // invitation-link-invalid gets one text whatever its cause, and so does a
-// token of another form.
+// token of another form, under the page's heading: "Inbjudan" when the
+// page could not read the invitation, its own heading once it has. Focus
+// starts on the heading as the page loads, and moves to the text when an
+// action brought it (login.md, sections 1 and 7). A read that failed
+// offline shows the page's bar, and runs again once the browser is back.
+// Once the page's own sign-in has replaced another person's session, the
+// page no longer names that person.
 // already-member and email-taken come with no pointer, so they show as the
 // form's own message, with the server's text; a field problem of the new
 // identity shows on its field. The token, the challenge and the URI stay in
@@ -48,7 +54,8 @@ import { OutsidePage } from "../app/outside.tsx";
 import { useSession } from "../app/session.tsx";
 import { LoginForm, type FormMessage } from "../login/login-form.tsx";
 import { PasswordField, TextField } from "../shared/fields.tsx";
-import { OfflineBar, PageMessage, actionMessage } from "../shared/page-message.tsx";
+import { FocusedHeading } from "../shared/focused-heading.tsx";
+import { OfflineBar, PageMessage, PageRefusal, actionMessage } from "../shared/page-message.tsx";
 import { QrCode } from "../shared/qr-code.tsx";
 import { SignedInAs } from "../shared/signed-in-as.tsx";
 import { texts } from "../texts.ts";
@@ -76,6 +83,7 @@ export default function InvitationPage({ session, onLand }: InvitationPageProps)
   const { t } = texts;
   const client = useClient();
   const params = useParams();
+  const { online, recheck } = useOnline();
   // Read once as the page shows, into memory: the address keeps it, so the page reads it again when it shows again.
   // The route always names it; String() writes the impossible absence as a token that the server does not know.
   const [token] = useState(() => String(params["token"]));
@@ -90,6 +98,9 @@ export default function InvitationPage({ session, onLand }: InvitationPageProps)
       (error: unknown) => {
         if (!controller.signal.aborted) {
           const failure = failureOf(error);
+          if (failure.kind === "offline") {
+            recheck();
+          }
           setRead(isGone(failure) ? { status: "gone" } : { status: "failed", failure });
         }
       },
@@ -97,7 +108,12 @@ export default function InvitationPage({ session, onLand }: InvitationPageProps)
     return () => {
       controller.abort();
     };
-  }, [client, token, tries]);
+  }, [client, token, tries, recheck]);
+  // A read that failed offline runs again once the browser is back: the bar goes by itself (rules.md, section 5).
+  if (online && read.status === "failed" && read.failure.kind === "offline") {
+    setRead({ status: "loading" });
+    setTries(tries + 1);
+  }
   switch (read.status) {
     case "loading":
       return null;
@@ -107,9 +123,12 @@ export default function InvitationPage({ session, onLand }: InvitationPageProps)
       const shown = actionMessage(read.failure, t("invitation.not-read"));
       return (
         <OutsidePage>
+          <OfflineBar online={online} />
+          <FocusedHeading level={1} text={t("invitation.heading")} />
           {shown !== undefined && (
             <PageMessage
               message={shown}
+              disabledReason={online ? undefined : t("outside.needs-connection")}
               onRetry={() => {
                 setRead({ status: "loading" });
                 setTries(tries + 1);
@@ -124,29 +143,18 @@ export default function InvitationPage({ session, onLand }: InvitationPageProps)
   }
 }
 
-/** The one text of a link that does not work, whatever the cause. */
-function LinkGone() {
+/**
+ * The one text of a link that does not work, whatever the cause, under the
+ * page's heading. As the page loads, focus starts on the heading; once the
+ * invitation was read, an action brought the text, and focus moves to it.
+ */
+function LinkGone({ company }: { readonly company?: string | undefined }) {
+  const { t } = texts;
   return (
     <OutsidePage>
-      <p>{texts.t("invitation.link-invalid")}</p>
+      {company === undefined ? <FocusedHeading level={1} text={t("invitation.heading")} /> : <h1 className="text-2xl font-semibold">{t("invitation.title", { company })}</h1>}
+      <PageRefusal text={t("invitation.link-invalid")} takesFocus={company !== undefined} />
     </OutsidePage>
-  );
-}
-
-/** A heading that takes focus when it shows: the page's, and the secret's (login.md, section 7). */
-function FocusedHeading({ text, level }: { readonly text: string; readonly level: 1 | 2 }) {
-  const own = useRef<HTMLHeadingElement>(null);
-  useEffect(() => {
-    own.current?.focus();
-  }, []);
-  return level === 1 ? (
-    <h1 ref={own} tabIndex={-1} className="text-2xl font-semibold outline-none">
-      {text}
-    </h1>
-  ) : (
-    <h2 ref={own} tabIndex={-1} className="text-lg font-semibold outline-none">
-      {text}
-    </h2>
   );
 }
 
@@ -158,8 +166,10 @@ function Invited({ session, token, invitation, onLand }: { readonly session: Ses
   const [way, setWay] = useState<"new" | "existing" | undefined>(undefined);
   const [secret, setSecret] = useState<string | undefined>(undefined);
   const [gone, setGone] = useState(false);
+  // Once the page's own sign-in succeeded, the browser's session is that one, which the page has not read: it names no one.
+  const [signedInHere, setSignedInHere] = useState(false);
   if (gone) {
-    return <LinkGone />;
+    return <LinkGone company={invitation.companyName} />;
   }
   if (secret !== undefined) {
     return <SecretShownOnce uri={secret} signedIn={session !== undefined} onLand={onLand} />;
@@ -170,7 +180,7 @@ function Invited({ session, token, invitation, onLand }: { readonly session: Ses
       <FocusedHeading level={1} text={t("invitation.title", { company: invitation.companyName })} />
       <p>{t("invitation.invited-by", { inviter: invitation.inviterName, company: invitation.companyName })}</p>
       <p className="text-muted-foreground">{t("invitation.sent-to", { name: invitation.name, email: invitation.email })}</p>
-      {session !== undefined && <SignedInAs user={session.user} />}
+      {session !== undefined && !signedInHere && <SignedInAs user={session.user} />}
       <p id={groupLabel} className="font-medium">
         {t("invitation.how")}
       </p>
@@ -190,7 +200,19 @@ function Invited({ session, token, invitation, onLand }: { readonly session: Ses
         ))}
       </RadioGroup>
       {way === "new" && <NewIdentity token={token} invitation={invitation} online={online} onOffline={recheck} onCreated={setSecret} onGone={setGone} />}
-      {way === "existing" && <ExistingIdentity token={token} invitation={invitation} online={online} onOffline={recheck} onLand={onLand} onGone={setGone} />}
+      {way === "existing" && (
+        <ExistingIdentity
+          token={token}
+          invitation={invitation}
+          online={online}
+          onOffline={recheck}
+          onLand={onLand}
+          onGone={setGone}
+          onSignedInHere={() => {
+            setSignedInHere(true);
+          }}
+        />
+      )}
     </OutsidePage>
   );
 }
@@ -376,6 +398,7 @@ function ExistingIdentity({
   onOffline,
   onLand,
   onGone,
+  onSignedInHere,
 }: {
   readonly token: string;
   readonly invitation: Invitation;
@@ -383,14 +406,22 @@ function ExistingIdentity({
   readonly onOffline: () => void;
   readonly onLand: Land;
   readonly onGone: (gone: true) => void;
+  /** The page's own sign-in succeeded: the browser's session is now the one it made. */
+  readonly onSignedInHere: () => void;
 }) {
   const { t } = texts;
   const client = useClient();
   const { signedIn } = useSession();
   const [shown, setShown] = useState<FormMessage | undefined>(undefined);
 
-  /** Accepts with the session that the page's sign-in made, and only then tells the session, which mounts the routes anew. */
+  /**
+   * Accepts with the session that the page's sign-in made, and only then
+   * tells the session, which mounts the routes anew. The landing waits for
+   * that read, so the picker of a session that the sign-in replaced never
+   * shows.
+   */
   const accept = async () => {
+    onSignedInHere();
     setShown(undefined);
     try {
       await call((options) => client.acceptInvitation({ token }, options));
@@ -406,7 +437,7 @@ function ExistingIdentity({
       }
       return;
     }
-    onLand({ path: "/companies", notice: message("invitation.joined", { company: invitation.companyName }) });
+    onLand({ path: "/companies", notice: message("invitation.joined", { company: invitation.companyName }), afterRead: true });
     await signedIn();
   };
 

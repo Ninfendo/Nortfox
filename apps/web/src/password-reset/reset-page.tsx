@@ -7,8 +7,9 @@
 // and the password, and "Tillbaka" goes to the login page. The link works
 // once, so nothing checks it on load: reset-link-invalid, whose pointer
 // /token names no field of the page, gives way to the page's one text,
-// with "Be om en ny länk" to the reset request. A bad password gets 400 at
-// /newPassword, on its field; 429 shows the server's text. The call takes
+// with "Be om en ny länk" to the reset request; focus moves to the text
+// (login.md, section 1). A bad password gets 400 at /newPassword, on its
+// field; 429 shows the server's text. The call takes
 // no key, so after a lost answer "Försök igen" is a new call, which gets
 // that one text.
 //
@@ -18,7 +19,8 @@
 // session, the page reads it: the reset ended it when it was the person's
 // own, and the login page follows; another person's lives on, and the page
 // shows the notice in place, with "Logga in", which logs that session out
-// first, since the signed-in routes have no login page.
+// first, since the signed-in routes have no login page. Focus moves to the
+// notice, which takes the form's place.
 
 import type { Session } from "@nortfox/client";
 import { message } from "@nortfox/i18n";
@@ -35,7 +37,7 @@ import { OutsidePage } from "../app/outside.tsx";
 import { useSession } from "../app/session.tsx";
 import type { FormMessage } from "../login/login-form.tsx";
 import { PasswordField } from "../shared/fields.tsx";
-import { OfflineBar, PageMessage, actionMessage } from "../shared/page-message.tsx";
+import { OfflineBar, PageMessage, PageRefusal, actionMessage } from "../shared/page-message.tsx";
 import { texts } from "../texts.ts";
 
 export interface ResetPageProps {
@@ -112,7 +114,7 @@ export default function ResetPage({ session, onLand }: ResetPageProps) {
     return (
       <OutsidePage>
         <h1 className="text-2xl font-semibold">{t("reset.title")}</h1>
-        <p role="alert">{t("reset.link-invalid")}</p>
+        <PageRefusal text={t("reset.link-invalid")} />
         <Link to="/login/forgot" className={buttonVariants({ variant: "default", className: "h-10 w-full" })}>
           {t("reset.ask-again")}
         </Link>
@@ -147,13 +149,18 @@ export default function ResetPage({ session, onLand }: ResetPageProps) {
  * The notice of a change made while another person's session lives on, in
  * place of the login page, which the signed-in routes do not have: "Logga
  * in" logs that session out with a key, and the login page follows with
- * the notice. The recovery screen shows it too.
+ * the notice. Focus moves to the notice, which takes the form's place. The
+ * recovery screen shows it too.
  */
 export function ChangedInPlace({ text }: { readonly text: string }) {
   const logout = useLogout();
+  const own = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    own.current?.focus();
+  }, []);
   return (
     <OutsidePage>
-      <p role="status" className="flex items-start gap-2 rounded-lg bg-ok-tint p-3 text-ok-ink">
+      <p ref={own} role="status" tabIndex={-1} className="flex items-start gap-2 rounded-lg bg-ok-tint p-3 text-ok-ink">
         <CircleCheck aria-hidden className="mt-0.5 size-4 shrink-0" />
         <span>{text}</span>
       </p>

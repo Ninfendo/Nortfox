@@ -83,7 +83,8 @@ describe("Glömt ditt lösenord? (W4)", () => {
       const app = await renderApp(resetClient({ requestPasswordReset }).client, "/login/forgot");
       await emailField().fill(email);
       await sendButton().click();
-      await expect.element(page.getByRole("heading", { level: 1, name: t("forgot.check-title") })).toBeVisible();
+      // The answer took the form's place: focus moves to its heading, the same for every address.
+      await expect.element(page.getByRole("heading", { level: 1, name: t("forgot.check-title") })).toHaveFocus();
       expect(requestPasswordReset.mock.calls[0]?.[0]).toEqual({ email });
       texts.push(document.querySelector("main")?.textContent ?? "");
       expect(emailField().elements()).toEqual([]);
@@ -212,6 +213,9 @@ describe("the reset page (W4)", () => {
     await newPassword().fill(NEW_PASSWORD);
     await verifyButton().click();
     await expect.element(page.getByRole("alert").getByText(t("reset.link-invalid"))).toBeVisible();
+    // The one text took the form's place: focus moves to it (login.md, section 1).
+    await expect.element(page.getByRole("alert")).toHaveFocus();
+    await expect.element(page.getByRole("heading", { level: 1, name: t("reset.title") })).toBeVisible();
     expect(page.getByText("Made-up detail of reset-link-invalid.").elements()).toEqual([]);
     expect(newPassword().elements()).toEqual([]);
     await page.getByRole("link", { name: t("reset.ask-again") }).click();
@@ -227,6 +231,7 @@ describe("the reset page (W4)", () => {
     await newPassword().fill(NEW_PASSWORD);
     await verifyButton().click();
     await expect.element(page.getByRole("alert").getByText(t("reset.link-invalid"))).toBeVisible();
+    await expect.element(page.getByRole("alert")).toHaveFocus();
     expect(page.getByText("Made-up detail of a bad token.").elements()).toEqual([]);
   });
 
@@ -299,6 +304,8 @@ describe("the reset page (W4)", () => {
     await newPassword().fill(NEW_PASSWORD);
     await verifyButton().click();
     await expect.element(page.getByRole("status").getByText(t("reset.done"))).toBeVisible();
+    // The notice took the form's place: focus moves to it.
+    await expect.element(page.getByRole("status")).toHaveFocus();
     expect(app.location()).toBe(address);
     expect(logout).not.toHaveBeenCalled();
     await page.getByRole("button", { name: t("outside.sign-in-again") }).click();
@@ -347,6 +354,8 @@ describe("nothing kept (W4)", () => {
     expect(app.location()).toBe("/login");
     await expectNowhere(TOKEN);
     await expectNowhere(NEW_PASSWORD);
+    // The router holds the notice as its message, by its key: neither the key nor the text is kept.
+    await expectNowhere("reset.done");
     await expectNowhere(t("reset.done"));
   });
 });
