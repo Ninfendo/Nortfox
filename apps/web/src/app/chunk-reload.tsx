@@ -30,8 +30,8 @@
 // module that reloads the page (eslint.config.js).
 
 import { lazy, useEffect, useState, type ComponentType, type ReactNode } from "react";
-import { texts } from "../texts.ts";
 import { ServerFailed } from "./failure.tsx";
+import { useTexts } from "./texts.tsx";
 
 /** The mark of a reload after a failed chunk. */
 export const CHUNK_FLAG = "nortfox:chunk-reload";
@@ -198,6 +198,7 @@ export function lazyPage<P extends object>(load: () => Promise<{ readonly defaul
  * reload a minute or more before counts for nothing in it.
  */
 export function ChunkGuard({ children }: { readonly children: ReactNode }) {
+  const { t } = useTexts();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     const heard = (event: Event) => {
@@ -225,7 +226,7 @@ export function ChunkGuard({ children }: { readonly children: ReactNode }) {
   return (
     <main className="mx-auto w-full max-w-[400px] px-4 py-10">
       <ServerFailed
-        text={texts.t("app.page-failed")}
+        text={t("app.page-failed")}
         onRetry={() => {
           clearMark(sessionMarks());
           reloading.reload();

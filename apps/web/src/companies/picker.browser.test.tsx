@@ -35,6 +35,7 @@ import { page, userEvent } from "vitest/browser";
 import {
   COMPANY,
   COMPANY_B,
+  MY_APPEARANCE,
   NO_METHODS,
   SESSION,
   SIGNED_OUT,
@@ -77,6 +78,7 @@ function pickerClient(companies: readonly Company[], recent: readonly Company[] 
     listRecentCompanies,
     selectCompany,
     getMe: () => Promise.resolve(meIn(SESSION_IN_COMPANY, [])),
+    getMyAppearance: () => Promise.resolve(MY_APPEARANCE),
   });
   return { client, listCompanies, listRecentCompanies, selectCompany, getSession };
 }
@@ -612,6 +614,7 @@ describe("the company picker's page", () => {
       listRecentCompanies: () => Promise.resolve({ companies: [] }),
       selectCompany,
       getMe: () => Promise.resolve(meIn(SESSION_IN_COMPANY, [])),
+      getMyAppearance: () => Promise.resolve(MY_APPEARANCE),
     });
     const app = await renderApp(client, "/companies");
     await rowOf(COMPANY.name).click();
@@ -711,6 +714,7 @@ describe("the company picker's page", () => {
         return keys.length === 1 ? Promise.reject(refusal(500, "internal-error", t("problem.internal-error"))) : Promise.resolve(SESSION_IN_COMPANY);
       },
       getMe: () => Promise.resolve(meIn(SESSION_IN_COMPANY, [])),
+      getMyAppearance: () => Promise.resolve(MY_APPEARANCE),
     });
     const app = await renderApp(client, "/companies");
     await rowOf(COMPANY.name).click();

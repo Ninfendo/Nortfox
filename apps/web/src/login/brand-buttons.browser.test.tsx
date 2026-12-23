@@ -22,6 +22,7 @@ import { render } from "vitest-browser-react";
 import { SIGNED_OUT, fakeClient } from "../../test/fake-client.ts";
 import { lacking } from "../../test/older-browser.ts";
 import { renderApp } from "../../test/render-app.tsx";
+import { renderInLanguage } from "../../test/texts.tsx";
 import { leaving } from "../api/navigate.ts";
 import { SignInButtons } from "./sign-in-buttons.tsx";
 
@@ -116,8 +117,8 @@ describe("the sign-in buttons", () => {
     const titles = () => buttons().map((button) => button.textContent);
     expect(titles()).toEqual([t("login.with-bankid"), t("login.with-google"), t("login.with-microsoft"), t("login.with-apple"), t("login.with-provider", { name: OWN.name })]);
     await shown.unmount();
-    await render(<SignInButtons methods={{ ...METHODS, bankId: true }} online texts={english} />);
-    expect(titles()).toEqual([
+    await renderInLanguage("en", <SignInButtons methods={{ ...METHODS, bankId: true }} online />);
+    await expect.poll(titles).toEqual([
       english.t("login.with-bankid"),
       english.t("login.with-google"),
       english.t("login.with-microsoft"),

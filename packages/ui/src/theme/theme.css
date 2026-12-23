@@ -81,6 +81,15 @@
   --color-ok-ink: var(--ok-ink);
   --color-warning-tint: var(--warning-tint);
   --color-warning-ink: var(--warning-ink);
+  /*
+   * NortFox's derived colours (docs/design/theming.md): the server-failed
+   * look's tint and ink, the solid fill for white text, and the one
+   * colour of every link (plan 2.10).
+   */
+  --color-destructive-tint: var(--destructive-tint);
+  --color-destructive-ink: var(--destructive-ink);
+  --color-destructive-solid: var(--destructive-solid);
+  --color-link: var(--link);
 }
 
 @layer base {
@@ -90,6 +99,19 @@
 
   body {
     @apply bg-background font-sans text-foreground;
+  }
+
+  /*
+   * The focus ring (docs/design/rules.md, section 9; plan 2.15): whatever
+   * has the keyboard's focus shows a 2 px outline in --ring, 2 px from its
+   * edge, which the AA adjustment holds at 3:1 on the background. A
+   * utility's outline-none would win over this layer, so no control
+   * outside the sidebar has one. In the sidebar each control keeps one
+   * ring, the sidebar's own (#207).
+   */
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
   }
 }
 

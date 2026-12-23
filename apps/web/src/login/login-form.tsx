@@ -15,12 +15,13 @@
 // this form too.
 
 import { Button, Field, FieldError, FieldLabel, Input } from "@nortfox/ui";
+import type { Translator } from "@nortfox/i18n";
 import { CircleAlert, Clock, Eye, EyeOff } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode, type SubmitEvent } from "react";
 import { call, failureOf, type Failure } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
 import { ServerFailed } from "../app/failure.tsx";
-import { texts } from "../texts.ts";
+import { useTexts } from "../app/texts.tsx";
 
 /** A message at the top of the form: a refusal, a refusal that asks to wait, or the server's failure. */
 export type FormMessage =
@@ -28,8 +29,7 @@ export type FormMessage =
   | { readonly look: "server"; readonly text: string; readonly errorId?: string | undefined };
 
 /** The message of a failure, or none: a 401 has signed the page out, and offline shows the page's bar. */
-export function messageOf(failure: Failure): FormMessage | undefined {
-  const { t } = texts;
+export function messageOf(failure: Failure, { t }: Translator): FormMessage | undefined {
   switch (failure.kind) {
     case "signed-out":
     case "offline":
@@ -64,6 +64,7 @@ export interface LoginFormProps {
 }
 
 export function LoginForm({ refusal, online, onSignedIn, onOffline }: LoginFormProps) {
+  const texts = useTexts();
   const { t } = texts;
   const client = useClient();
   const id = useId();
@@ -94,7 +95,7 @@ export function LoginForm({ refusal, online, onSignedIn, onOffline }: LoginFormP
       setFocus({ on: onFields[0]?.pointer.slice(1) as FieldName });
       return;
     }
-    const shownMessage = messageOf(failure);
+    const shownMessage = messageOf(failure, texts);
     setMessage(shownMessage);
     if (shownMessage !== undefined) {
       setFocus({ on: "message" });

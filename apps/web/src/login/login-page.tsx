@@ -11,6 +11,7 @@
 // app shows the company picker's page.
 
 import type { LoginMethods } from "@nortfox/client";
+import type { Translator } from "@nortfox/i18n";
 import { WifiOff } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
@@ -19,13 +20,12 @@ import { useClient } from "../api/client.ts";
 import { useOnline } from "../app/online.ts";
 import { OutsidePage } from "../app/outside.tsx";
 import { useSession } from "../app/session.tsx";
-import { texts } from "../texts.ts";
+import { useTexts } from "../app/texts.tsx";
 import { LoginForm } from "./login-form.tsx";
 import { SignInButtons, hasSignInButtons } from "./sign-in-buttons.tsx";
 
 /** The text of a refused OIDC sign-in's code (the contract's OIDC_LOGIN_REFUSALS), or none for any other value. */
-export function oidcRefusalText(code: string | null): string | undefined {
-  const { t } = texts;
+export function oidcRefusalText(code: string | null, { t }: Translator): string | undefined {
   switch (code) {
     case "oidc-not-configured":
       return t("oidc-login-refusal.oidc-not-configured");
@@ -40,6 +40,7 @@ export function oidcRefusalText(code: string | null): string | undefined {
 }
 
 export function LoginPage() {
+  const texts = useTexts();
   const { t } = texts;
   const client = useClient();
   const { signedIn } = useSession();
@@ -71,7 +72,7 @@ export function LoginPage() {
           </p>
         </>
       )}
-      <LoginForm refusal={oidcRefusalText(params.get("error"))} online={online} onSignedIn={signedIn} onOffline={recheck} />
+      <LoginForm refusal={oidcRefusalText(params.get("error"), texts)} online={online} onSignedIn={signedIn} onOffline={recheck} />
     </OutsidePage>
   );
 }

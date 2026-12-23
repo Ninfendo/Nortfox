@@ -23,7 +23,7 @@ import { Suspense, type ComponentType, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
-import { SESSION_IN_COMPANY, deferred, fakeClient, meIn } from "../../test/fake-client.ts";
+import { MY_APPEARANCE, SESSION_IN_COMPANY, deferred, fakeClient, meIn } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { CHUNK_FLAG, ChunkGuard, LATER_UPGRADE_AFTER, MARK_HOLDS_FOR, chunkFailed, chunksLoaded, lazyPage, loadChunk, marking, pageLoad, reloading } from "./chunk-reload.tsx";
 
@@ -416,7 +416,7 @@ describe("a page in a code-split file", () => {
     markedAgo(0);
     const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
     const getMe = vi.fn(() => Promise.resolve(meIn(SESSION_IN_COMPANY, [])));
-    await renderApp(fakeClient({ getSession: () => Promise.resolve(SESSION_IN_COMPANY), getMe }), "/");
+    await renderApp(fakeClient({ getSession: () => Promise.resolve(SESSION_IN_COMPANY), getMe, getMyAppearance: () => Promise.resolve(MY_APPEARANCE) }), "/");
     await expect.element(page.getByRole("heading", { name: t("start.title") })).toBeVisible();
     await expect.poll(() => getMe.mock.calls.length).toBe(1);
     await new Promise((resolve) => setTimeout(resolve, 50));

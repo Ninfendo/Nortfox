@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The screens' texts in the session's language (plan 2.1; D6, D8, D45 and
+// D46; I26's screen half). Before the sign-in and on the login page they
+// are Swedish, with <html lang="sv">; once the person has signed in, they
+// are the person's, with lang following and the direction ltr; after a
+// logout, Swedish again. English comes in a file of its own, loaded once
+// through loadChunk: while it loads, the page shows nothing, so no page
+// shows two languages, and a file that fails reloads the page once. The
+// people and companies are made up.
+
+import type { Session } from "@nortfox/client";
+import { sv, translator } from "@nortfox/i18n";
+import { en } from "@nortfox/i18n/en";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { page } from "vitest/browser";
+import { COMPANY, MY_APPEARANCE, NO_METHODS, SESSION, SESSION_IN_COMPANY, SIGNED_OUT, companiesPage, deferred, fakeClient, meIn } from "../../test/fake-client.ts";
+import { renderApp } from "../../test/render-app.tsx";
+import { chooseInUserMenu } from "../../test/user-menu.ts";
+import { pageLoad, reloading } from "./chunk-reload.tsx";
+import { englishFile } from "./texts.tsx";
+
+const { t } = translator("sv", sv);
+const english = translator("en", en);
+
+/** A session of a person whose language is English. */
+const inEnglish = (session: Session): Session => ({ ...session, user: { ...session.user, language: "en" } });
+
+const load = englishFile.load;
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  englishFile.load = load;
+  document.documentElement.lang = "sv";
+  await page.viewport(1280, 800);
+});
+
+describe("the screens' texts", () => {
+  it("are Swedish before the sign-in, on the login page, with lang sv and the direction ltr (D8)", async () => {
+    await renderApp(fakeClient({ getSession: () => Promise.reject(SIGNED_OUT()), getLoginMethods: () => Promise.resolve(NO_METHODS) }), "/login");
+    await expect.element(page.getByRole("button", { name: t("login.submit") })).toBeVisible();
+    expect(document.documentElement.lang).toBe("sv");
+    expect(document.documentElement.dir).toBe("ltr");
+  });
+
+  // Before any test loads the English file, which the page keeps once it has come.
+  it("reload the page once when the English file fails after an upgrade (D46)", async () => {
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    // A page load with no mark of a reload: the first failure reloads.
+    pageLoad.startedAt = Date.now();
+    pageLoad.failed = false;
+    sessionStorage.clear();
+    // Vite tells the page of a failed file with vite:preloadError, and its import then gives nothing.
+    englishFile.load = () => {
+      window.dispatchEvent(new Event("vite:preloadError", { cancelable: true }));
+      return Promise.resolve(undefined as unknown as { readonly en: typeof en });
+    };
+    await renderApp(fakeClient({ getSession: () => Promise.resolve(inEnglish(SESSION)) }), "/companies");
+    await expect.poll(() => reload.mock.calls.length).toBe(1);
+    expect(document.body.textContent).not.toContain(t("companies.title"));
+    sessionStorage.clear();
+  });
+
+  it("are the person's once signed in: English from its own file, with lang en, and nothing shown until it has come (D45)", async () => {
+    const file = deferred<{ readonly en: typeof en }>();
+    const loads = vi.fn(() => file.promise);
+    englishFile.load = loads;
+    const session = inEnglish(SESSION);
+    await renderApp(
+      fakeClient({ getSession: () => Promise.resolve(session), listCompanies: () => Promise.resolve(companiesPage([COMPANY])), listRecentCompanies: () => Promise.resolve({ companies: [] }) }),
+      "/companies",
+    );
+    await expect.poll(() => loads.mock.calls.length).toBe(1);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    // While the English texts load, the page shows nothing: no Swedish text of the picker either.
+    expect(document.body.textContent).not.toContain(t("companies.title"));
+    expect(document.body.textContent).not.toContain(english.t("companies.title"));
+    file.resolve({ en });
+    await expect.element(page.getByRole("heading", { level: 1, name: english.t("companies.title") })).toBeVisible();
+    expect(document.body.textContent).not.toContain(t("companies.search"));
+    expect(document.documentElement.lang).toBe("en");
+    expect(document.documentElement.dir).toBe("ltr");
+  });
+
+  it("are Swedish again after a logout from an English session", async () => {
+    let signedIn = true;
+    const session = inEnglish(SESSION_IN_COMPANY);
+    await page.viewport(1280, 800);
+    await renderApp(
+      fakeClient({
+        getSession: () => (signedIn ? Promise.resolve(session) : Promise.reject(SIGNED_OUT())),
+        getMe: () => Promise.resolve(meIn(session, [])),
+        getMyAppearance: () => Promise.resolve(MY_APPEARANCE),
+        getLoginMethods: () => Promise.resolve(NO_METHODS),
+        logout: () => {
+          signedIn = false;
+          return Promise.resolve();
+        },
+      }),
+      "/",
+    );
+    await expect.element(page.getByRole("heading", { level: 1, name: english.t("start.title") })).toBeVisible();
+    expect(document.documentElement.lang).toBe("en");
+    await chooseInUserMenu(english.t("session.logout"), session.user.name);
+    await expect.element(page.getByRole("button", { name: t("login.submit") })).toBeVisible();
+    expect(document.documentElement.lang).toBe("sv");
+  });
+
+});

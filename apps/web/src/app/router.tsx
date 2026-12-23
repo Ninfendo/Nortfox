@@ -23,12 +23,12 @@ import { Route, Routes, useLocation } from "react-router";
 import { errorIdOf } from "../api/call.ts";
 import { LoginPage } from "../login/login-page.tsx";
 import type { FrameProps } from "../frame/frame.tsx";
-import { texts } from "../texts.ts";
 import { lazyPage } from "./chunk-reload.tsx";
 import { ServerFailed } from "./failure.tsx";
 import { GoTo } from "./go.tsx";
 import { OutsidePage } from "./outside.tsx";
 import { keyOf, useSession } from "./session.tsx";
+import { useTexts, useTextsReady } from "./texts.tsx";
 
 /**
  * The company picker's page and the frame, each in a file of its own, so
@@ -58,6 +58,8 @@ interface SidebarChoice {
 /** The routes; a test may give the frame its own menu, pages and place (FrameProps). */
 export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
   const { state, read } = useSession();
+  const { t } = useTexts();
+  const textsReady = useTextsReady();
   const { pathname } = useLocation();
   const [moved, setMoved] = useState<Moved>({ key: undefined, at: undefined });
   // The frame goes with its company, but the person's choice of the sidebar stays: a switch reloads data, not the app.
@@ -70,13 +72,15 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
       setRetrying(false);
     });
   };
+  // While the session is read, and while the catalogue of a person who has just signed in loads, nothing shows (texts.tsx).
+  if (state.status === "loading" || !textsReady) {
+    return null;
+  }
   switch (state.status) {
-    case "loading":
-      return null;
     case "failed":
       return (
         <OutsidePage>
-          <ServerFailed text={texts.t("app.session-failed")} errorId={errorIdOf(state.failure)} busy={retrying} onRetry={retry} />
+          <ServerFailed text={t("app.session-failed")} errorId={errorIdOf(state.failure)} busy={retrying} onRetry={retry} />
         </OutsidePage>
       );
     case "signed-out":

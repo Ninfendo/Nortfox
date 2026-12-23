@@ -36,15 +36,15 @@
 // an end dropped moves none.
 
 import type { Session } from "@nortfox/client";
+import type { Translator } from "@nortfox/i18n";
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { failureOf, keyedWrite, type Failure, type KeyedWrite } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
 import { keyOf, useSession } from "../app/session.tsx";
-import { texts } from "../texts.ts";
 
 /** The page's own words for a refusal of a row's action, by its code: "Du har inte längre tillgång till företaget." for company-not-available (login.md, section 5); undefined for the server's text. */
-export function refusalTextOf(code: string): string | undefined {
-  return code === "company-not-available" ? texts.t("companies.not-available") : undefined;
+export function refusalTextOf(code: string, { t }: Translator): string | undefined {
+  return code === "company-not-available" ? t("companies.not-available") : undefined;
 }
 
 /** The choice in flight or the one that failed, by its company. */

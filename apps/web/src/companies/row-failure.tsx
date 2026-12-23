@@ -17,12 +17,15 @@ export interface RowFailureProps {
   readonly failure: Failure;
   /** What did not happen, for the server-failed look. */
   readonly failedText: string;
-  /** The text of a refusal by its code, when the screen has its own words for it; undefined for the server's text. */
-  readonly refusalText: (code: string) => string | undefined;
+  /** The text of a refusal by its code, when the screen has its own words for it; undefined for the server's text, which shows when none is given. */
+  readonly refusalText?: (code: string) => string | undefined;
   readonly onRetry: () => void;
 }
 
-export function RowFailure({ failure, failedText, refusalText, onRetry }: RowFailureProps) {
+/** No words of the screen's own for a refusal: the server's text shows. */
+const serversText = (): undefined => undefined;
+
+export function RowFailure({ failure, failedText, refusalText = serversText, onRetry }: RowFailureProps) {
   if (failure.kind === "signed-out") {
     return null;
   }

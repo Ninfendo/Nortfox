@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Kortkommandon (issue #13, I32; plan 2.8; docs/design/app-shell.md,
+// Kortkommandon; rules.md, section 9; D29): a dialog, 440 px wide and 12 %
+// from the top, that lists the keys the current page serves, which its menu
+// entry names (menu.ts). It opens from the user menu, or with ? when focus is
+// in no field, the page lists ?, and the person's switch "Kortkommandon med
+// en tangent" is on. Focus starts on "Stäng"; Esc or "Stäng" closes it, and
+// focus goes back to the control that opened it: the user menu's button, or
+// what had focus when ? came. The switch at its bottom is one of the
+// appearance values (appearance.ts): it turns every one-key shortcut off at
+// once, and is saved like them, with the status line of theming.md under it.
+// Until getMyAppearance has answered with the switch's value, no one-key
+// shortcut works; when the read fails, the dialog says so in place of the
+// switch, with "Försök igen". Esc and the keys with Ctrl do not obey it.
+// Under 768 px the sidebar is a sheet, a modal dialog, and dialogs never
+// stack (rules.md, section 8): from the sheet, and with ? while it is open,
+// the sheet closes, the dialog opens, and when it closes focus goes to the
+// sheet's toggle, "Öppna menyn".
+
+import { Button, Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Switch, useSidebar } from "@nortfox/ui";
+import { CloudOff } from "lucide-react";
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import type { Appearance } from "../app/appearance.ts";
+import { ServerFailed } from "../app/failure.tsx";
+import { useTexts } from "../app/texts.tsx";
+import type { PageKey } from "./menu.ts";
+
+/** Opens Kortkommandon; focus goes back to `from` when it closes, or to the sheet's toggle when it came from the sheet. */
+type OpenShortcuts = (from: HTMLElement | null) => void;
+
+const OpenContext = createContext<OpenShortcuts | undefined>(undefined);
+
+/** The way to open Kortkommandon, as the user menu does. */
+export function useOpenShortcuts(): OpenShortcuts {
+  const open = useContext(OpenContext);
+  if (open === undefined) {
+    throw new Error("useOpenShortcuts needs the frame's Shortcuts.");
+  }
+  return open;
+}
+
+/** Whether a key press goes to a field: one-key shortcuts never fire there (rules.md, section 9). */
+function inField(target: EventTarget | null): boolean {
+  return (
+    target instanceof Element &&
+    target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false']), [role=textbox], [role=combobox], [role=searchbox]") !== null
+  );
+}
+
+export interface ShortcutsProps {
+  /** The name of the page, which the dialog's line names. */
+  readonly page: string;
+  /** The keys the page serves. */
+  readonly keys: readonly PageKey[];
+  readonly appearance: Appearance;
+  /** The sheet's toggle, "Öppna menyn", where focus goes when the dialog opened from the sheet closes. */
+  readonly toggle: RefObject<HTMLButtonElement | null>;
+  readonly children: ReactNode;
+}
+
+/** The dialog and the ? key, around the frame, whose user menu opens the dialog too. */
+export function Shortcuts({ page, keys, appearance, toggle, children }: ShortcutsProps) {
+  const { t } = useTexts();
+  const { openNarrow, setOpenNarrow } = useSidebar();
+  const [open, setOpen] = useState(false);
+  const back = useRef<HTMLElement | null>(null);
+  const close = useRef<HTMLButtonElement>(null);
+  const switchId = useId();
+  const singleKey = appearance.values?.singleKeyShortcuts === true;
+  const openShortcuts = useCallback<OpenShortcuts>(
+    (from) => {
+      if (openNarrow) {
+        setOpenNarrow(false);
+        back.current = toggle.current;
+      } else {
+        back.current = from;
+      }
+      setOpen(true);
+    },
+    [openNarrow, setOpenNarrow, toggle],
+  );
+  useEffect(() => {
+    const pressed = (event: KeyboardEvent) => {
+      if (event.key !== "?" || event.ctrlKey || event.metaKey || event.altKey || !singleKey || !keys.includes("?") || open || inField(event.target)) {
+        return;
+      }
+      event.preventDefault();
+      const focused = document.activeElement;
+      openShortcuts(focused instanceof HTMLElement && focused !== document.body ? focused : null);
+    };
+    document.addEventListener("keydown", pressed);
+    return () => {
+      document.removeEventListener("keydown", pressed);
+    };
+  }, [singleKey, keys, open, openShortcuts]);
+  const { status, values } = appearance;
+  return (
+    <OpenContext value={openShortcuts}>
+      {children}
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent
+          showCloseButton={false}
+          initialFocus={close}
+          finalFocus={() => back.current ?? true}
+          className="top-[12%] w-[440px] max-w-[calc(100%-2rem)] translate-y-0 sm:max-w-[calc(100%-2rem)]"
+        >
+          <DialogHeader>
+            <DialogTitle>{t("shortcuts.title")}</DialogTitle>
+            <DialogDescription>{t("shortcuts.intro", { page })}</DialogDescription>
+          </DialogHeader>
+          <dl className="grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-2">
+            {keys.map((key) => (
+              <div key={key} className="contents">
+                <dt>
+                  <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-num text-xs">{key === "?" ? t("shortcuts.key.help") : t("shortcuts.key.close")}</kbd>
+                </dt>
+                <dd>{key === "?" ? t("shortcuts.action.help") : t("shortcuts.action.close")}</dd>
+              </div>
+            ))}
+          </dl>
+          {appearance.failed ? (
+            <ServerFailed text={t("appearance.read-failed")} onRetry={appearance.retry} inForm />
+          ) : values === undefined ? null : (
+            <div className="flex flex-col gap-1 border-t border-border pt-4">
+              <div className="flex items-center justify-between gap-4">
+                <label htmlFor={switchId}>{t("shortcuts.single-key")}</label>
+                <Switch
+                  id={switchId}
+                  nativeButton
+                  render={<button type="button" />}
+                  checked={singleKey}
+                  onCheckedChange={(checked) => {
+                    appearance.change({ ...values, singleKeyShortcuts: checked });
+                  }}
+                />
+              </div>
+              <p role="status" className={status === "failed" ? "flex items-start gap-2 text-sm text-destructive-ink" : "text-sm text-muted-foreground"}>
+                {status === "failed" && <CloudOff aria-hidden className="mt-0.5 size-4 shrink-0" />}
+                {status === "saving" && t("appearance.saving")}
+                {status === "saved" && t("appearance.saved")}
+                {status === "failed" && <span>{t("appearance.save-failed")}</span>}
+              </p>
+            </div>
+          )}
+          <DialogFooter>
+            <DialogClose ref={close} render={<Button type="button" variant="outline" />}>
+              {t("dialog.close")}
+            </DialogClose>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </OpenContext>
+  );
+}

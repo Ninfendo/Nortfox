@@ -8,9 +8,10 @@
 
 import type { CompanyChoice } from "@nortfox/client";
 import { Initials } from "@nortfox/ui";
-import { texts } from "../texts.ts";
+import { useTexts } from "../app/texts.tsx";
 
 export function CompanyName({ choice }: { readonly choice: CompanyChoice }) {
+  const { t } = useTexts();
   const { company, adminLevel } = choice;
   return (
     <>
@@ -19,7 +20,7 @@ export function CompanyName({ choice }: { readonly choice: CompanyChoice }) {
         <span className="truncate font-medium">{company.name}</span>
         <span className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
           <span>{company.organizationNumber}</span>
-          {adminLevel !== undefined && <span>{texts.t("companies.system-administrator")}</span>}
+          {adminLevel !== undefined && <span>{t("companies.system-administrator")}</span>}
         </span>
       </span>
     </>

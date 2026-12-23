@@ -7,7 +7,8 @@
 // refusal is the client's own ApiError with made-up problem details. The
 // people and companies are made up, with test values only.
 
-import { ApiError, type Company, type CompanyChoice, type LoginMethods, type Me, type Operations, type Problem, type Session, type SysAdmin } from "@nortfox/client";
+import { ApiError, type Company, type CompanyChoice, type LoginMethods, type Me, type MyAppearance, type Operations, type Problem, type Session, type SysAdmin } from "@nortfox/client";
+import { DEFAULT_APPEARANCE } from "@nortfox/engine";
 
 /** The methods that the page called and the test's client lacks, since the last test ended. */
 const missingCalls: string[] = [];
@@ -95,6 +96,9 @@ export function meIn(session: Session, permissions: readonly string[]): Me {
 }
 
 export const NO_METHODS: LoginMethods = { bankId: false, oidcProviders: [], logos: [] };
+
+/** getMyAppearance of a person who has saved no values: the default, with the one-key shortcuts on, which the frame reads at its start. */
+export const MY_APPEARANCE: MyAppearance = { source: "company", values: DEFAULT_APPEARANCE };
 
 /** A promise and the functions that settle it, for a call that the test answers later. */
 export function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (error: unknown) => void } {

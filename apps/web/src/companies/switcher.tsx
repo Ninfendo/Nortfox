@@ -34,7 +34,7 @@ import { FieldError, initialsOf, Popover, PopoverContent, PopoverTrigger } from 
 import { CheckIcon, ChevronsUpDown } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type Ref, type RefObject } from "react";
 import { Link } from "react-router";
-import { texts } from "../texts.ts";
+import { useTexts } from "../app/texts.tsx";
 import { refusalTextOf, type Chooser, type ChoiceList } from "./choose.tsx";
 import { CompanyName } from "./company-name.tsx";
 import { ListFailure, listFailureOf, queryProblemOf } from "./list-failure.tsx";
@@ -49,6 +49,7 @@ export interface CompanySwitcherProps extends Chooser {
 }
 
 export function CompanySwitcher({ company, choice, choose, buttonRef }: CompanySwitcherProps) {
+  const { t } = useTexts();
   const [open, setOpen] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const close = useCallback(() => {
@@ -77,7 +78,7 @@ export function CompanySwitcher({ company, choice, choose, buttonRef }: CompanyS
       <PopoverContent
         align="start"
         initialFocus={search}
-        aria-label={texts.t("companies.switch")}
+        aria-label={t("companies.switch")}
         className="flex max-h-(--available-height) w-[300px] max-w-[calc(100vw-2rem)] flex-col gap-2 overflow-y-auto p-2"
       >
         <Lists company={company} choice={choice} choose={choose} close={close} search={search} />
@@ -105,6 +106,7 @@ interface ListsProps extends Chooser {
 }
 
 function Lists({ company, choice, choose, close, search }: ListsProps) {
+  const texts = useTexts();
   const { t } = texts;
   const id = useId();
   const { typed, setTyped, query, flush } = useSearch();
@@ -205,7 +207,7 @@ function Lists({ company, choice, choose, close, search }: ListsProps) {
           setActive(undefined);
         }}
         onKeyDown={onKey}
-        className="h-9 w-full min-w-0 shrink-0 rounded-md border border-input bg-transparent px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring aria-invalid:border-destructive"
+        className="h-9 w-full min-w-0 shrink-0 rounded-md border border-input bg-transparent px-3 text-sm aria-invalid:border-destructive"
       />
       <FieldError id={`${id}-error`} className="px-2">
         {queryProblem}
@@ -234,13 +236,13 @@ function Lists({ company, choice, choose, close, search }: ListsProps) {
         <RowFailure
           failure={choice.failure}
           failedText={t("companies.choose-failed")}
-          refusalText={refusalTextOf}
+          refusalText={(code) => refusalTextOf(code, texts)}
           onRetry={() => {
             choose(choice.companyId, list);
           }}
         />
       )}
-      <Link to="/companies" className="rounded-md p-2 text-sm font-medium hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
+      <Link to="/companies" className="rounded-md p-2 text-sm font-medium hover:bg-accent">
         {t("companies.all")}
       </Link>
     </>

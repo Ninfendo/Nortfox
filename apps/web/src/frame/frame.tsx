@@ -34,11 +34,12 @@
 // bar.
 
 import type { Company, Session } from "@nortfox/client";
-import type { TextKey } from "@nortfox/i18n";
+import type { TextKey, Translator } from "@nortfox/i18n";
 import {
   NARROW_SCREEN,
   Sidebar,
   SidebarContent,
+  SidebarFooter,
   SidebarGroup,
   SidebarGroupLabel,
   SidebarHeader,
@@ -54,22 +55,26 @@ import {
   useSidebar,
 } from "@nortfox/ui";
 import { useQuery } from "@tanstack/react-query";
-import { Dot, House } from "lucide-react";
+import { Dot, House, WifiOff } from "lucide-react";
 import { startTransition, useCallback, useEffect, useId, useRef, type ReactNode } from "react";
 import { Link, matchPath, Route, Routes, useLocation } from "react-router";
-import { call, errorIdOf, failureOf } from "../api/call.ts";
+import { call, failureOf } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
-import { ServerFailed } from "../app/failure.tsx";
+import { useAppearance } from "../app/appearance.ts";
 import { appPath, GoTo, useGo } from "../app/go.tsx";
 import { LogoutFailure, useLogout } from "../app/logout.tsx";
 import { NotAllowed } from "../app/not-allowed.tsx";
+import { useOnline } from "../app/online.ts";
 import { keyOf, ME_QUERY_KEY, useSession } from "../app/session.tsx";
+import { useTexts } from "../app/texts.tsx";
 import { useChoose } from "../companies/choose.tsx";
+import { RowFailure } from "../companies/row-failure.tsx";
 import { CompanySwitcher } from "../companies/switcher.tsx";
 import { StartPage } from "../start/start-page.tsx";
-import { texts } from "../texts.ts";
-import { MENU, allows, entriesOf, isGroup, permissionOf, shownItems, type MenuEntry, type MenuItem } from "./menu.ts";
+import { MENU, allows, entriesOf, isGroup, keysOf, permissionOf, shownItems, type MenuEntry, type MenuItem } from "./menu.ts";
+import { Shortcuts } from "./shortcuts.tsx";
 import { TopBar } from "./top-bar.tsx";
+import { UserMenu, useLanguageChange } from "./user-menu.tsx";
 
 /** The pages of the frame, by their menu entry's id. */
 const PAGES: Readonly<Record<string, ReactNode>> = { start: <StartPage /> };
@@ -85,7 +90,7 @@ export interface FrameProps {
 export type SessionInCompany = Session & { readonly company: Company };
 
 /** A text of the catalogue by a key that the menu holds or that is made at run time, such as a permission's label (D37). */
-function textOf(key: TextKey): string {
+function textOf(texts: Translator, key: TextKey): string {
   return texts.text({ key });
 }
 
@@ -106,12 +111,16 @@ export interface FrameOwnProps {
 }
 
 export default function Frame({ session, moved, sidebar, menu = MENU, pages = PAGES, place }: FrameProps & FrameOwnProps) {
+  const texts = useTexts();
   const { t } = texts;
   const client = useClient();
   const go = useGo();
   const { chose } = useSession();
   const { pathname } = useLocation();
   const logout = useLogout();
+  const language = useLanguageChange();
+  const appearance = useAppearance();
+  const { online } = useOnline();
   const me = useQuery({ queryKey: ME_QUERY_KEY, queryFn: ({ signal }) => call((options) => client.getMe(options), { signal }) });
   const permissions = me.data?.permissions ?? [];
   const entries = entriesOf(menu);
@@ -152,8 +161,10 @@ export default function Frame({ session, moved, sidebar, menu = MENU, pages = PA
   if (moved && current?.namesRecord === true) {
     return <GoTo to="/" replace />;
   }
+  const title = current === undefined ? "" : textOf(texts, current.label);
   return (
     <SidebarProvider narrowQuery={NARROW_SCREEN} open={sidebar.open} onOpenChange={sidebar.onOpenChange} className="h-svh overflow-hidden">
+      <Shortcuts page={title} keys={keysOf(current)} appearance={appearance} toggle={toggle}>
       <a
         href="#content"
         className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-background focus:px-3 focus:py-2"
@@ -169,15 +180,31 @@ export default function Frame({ session, moved, sidebar, menu = MENU, pages = PA
             <MenuNav items={shownItems(menu, permissions)} current={current} />
           </TooltipProvider>
         </SidebarContent>
+        <SidebarFooter className="p-2">
+          <UserMenu session={session} me={me.data} language={language} logout={logout} />
+        </SidebarFooter>
       </Sidebar>
       <SidebarInset className="h-svh min-w-0">
-        <TopBar title={current === undefined ? "" : textOf(current.label)} place={place} logout={logout} toggleRef={toggle} />
+        <TopBar title={title} place={place} toggleRef={toggle} />
+        <div role="status">
+          {!online && (
+            <p data-look="offline" className="flex items-start gap-2 bg-warning-tint px-6 py-2 text-sm text-warning-ink max-[768px]:px-4">
+              <WifiOff aria-hidden className="mt-0.5 size-4 shrink-0" />
+              <span>{t("frame.offline")}</span>
+            </p>
+          )}
+        </div>
         <main id="content" tabIndex={-1} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-6 outline-none max-[768px]:p-4">
+          <p role="status" className="text-sm empty:sr-only">
+            {language.confirmed === "sv" && t("user-menu.language-is-sv")}
+            {language.confirmed === "en" && t("user-menu.language-is-en")}
+          </p>
           <LogoutFailure logout={logout} />
+          {language.failed !== undefined && <RowFailure failure={language.failed.failure} failedText={t("user-menu.language-failed")} onRetry={language.failed.retry} />}
           {me.isError && (
-            <ServerFailed
-              text={t("frame.me-failed")}
-              errorId={errorIdOf(failureOf(me.error))}
+            <RowFailure
+              failure={failureOf(me.error)}
+              failedText={t("frame.me-failed")}
               onRetry={() => {
                 void me.refetch();
               }}
@@ -191,12 +218,14 @@ export default function Frame({ session, moved, sidebar, menu = MENU, pages = PA
           </Routes>
         </main>
       </SidebarInset>
+      </Shortcuts>
     </SidebarProvider>
   );
 }
 
 /** An entry's page, or the you-may-not look when the session lacks its permission. Nothing while the permissions load. */
 function EntryPage({ entry, permissions, loaded, page }: { readonly entry: MenuEntry; readonly permissions: readonly string[]; readonly loaded: boolean; readonly page: ReactNode }) {
+  const texts = useTexts();
   const { t } = texts;
   if (allows(entry, permissions)) {
     return page;
@@ -206,20 +235,21 @@ function EntryPage({ entry, permissions, loaded, page }: { readonly entry: MenuE
   }
   return (
     <NotAllowed>
-      <p className="font-medium">{t("not-allowed.page", { page: textOf(entry.label) })}</p>
-      <p>{t("not-allowed.needs", { permission: textOf(`permission.${permissionOf(entry)}` as TextKey) })}</p>
+      <p className="font-medium">{t("not-allowed.page", { page: textOf(texts, entry.label) })}</p>
+      <p>{t("not-allowed.needs", { permission: textOf(texts, `permission.${permissionOf(entry)}` as TextKey) })}</p>
     </NotAllowed>
   );
 }
 
 /** The menu: its entries and groups, the current entry marked. Choosing an entry closes the sheet on a narrow screen. */
 function MenuNav({ items, current }: { readonly items: readonly MenuItem[]; readonly current: MenuEntry | undefined }) {
+  const texts = useTexts();
   const { t } = texts;
   return (
     <nav aria-label={t("frame.menu")} className="flex flex-col">
       {items.map((item) =>
         isGroup(item) ? (
-          <Group key={item.id} label={textOf(item.label)}>
+          <Group key={item.id} label={textOf(texts, item.label)}>
             {item.entries.map((entry) => (
               <Entry key={entry.id} entry={entry} current={entry === current} />
             ))}
@@ -255,8 +285,9 @@ function EntryIcon({ id }: { readonly id: string }) {
 
 /** An entry of the menu: its link, and its label as a tooltip while the sidebar is collapsed to its icons. */
 function Entry({ entry, current }: { readonly entry: MenuEntry; readonly current: boolean }) {
+  const texts = useTexts();
   const { setOpenNarrow, state, narrow } = useSidebar();
-  const label = textOf(entry.label);
+  const label = textOf(texts, entry.label);
   return (
     <SidebarMenuItem>
       <Tooltip disabled={state === "expanded" || narrow}>

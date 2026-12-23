@@ -16,7 +16,7 @@ import { useCallback, useRef, useState } from "react";
 import { failureOf, keyedWrite, type Failure, type KeyedWrite } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
 import { useSession } from "../app/session.tsx";
-import { texts } from "../texts.ts";
+import { useTexts } from "../app/texts.tsx";
 
 /** The leave in flight or the one that failed, by its company. */
 export interface Departure {
@@ -66,7 +66,7 @@ export function useLeave(onLeft: (company: CompanySummary) => void): { readonly 
 
 /** The row's menu at its far right, with "Koppla bort användaren". */
 export function RowMenu({ company, onLeave, tabIndex }: { readonly company: CompanySummary; readonly onLeave: () => void; readonly tabIndex: number }) {
-  const { t } = texts;
+  const { t } = useTexts();
   return (
     <Menu>
       <MenuTrigger render={<Button type="button" variant="ghost" size="icon-sm" tabIndex={tabIndex} aria-label={t("companies.row-menu", { company: company.name })} />}>

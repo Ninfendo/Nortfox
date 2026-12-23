@@ -17,7 +17,7 @@ export function ComboboxInput({ className, ...props }: WithClassName<ComboboxPri
     <ComboboxPrimitive.Input
       data-slot="combobox-input"
       {...props}
-      className={cn("cn-input cn-combobox-input w-full min-w-0 outline-none placeholder:text-muted-foreground", className)}
+      className={cn("cn-input cn-combobox-input w-full min-w-0 placeholder:text-muted-foreground", className)}
     />
   );
 }

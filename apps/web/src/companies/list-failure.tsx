@@ -10,7 +10,7 @@
 // for the rest.
 
 import { failureOf, type Failure } from "../api/call.ts";
-import { texts } from "../texts.ts";
+import { useTexts } from "../app/texts.tsx";
 import { RowFailure } from "./row-failure.tsx";
 
 /** A read of one of the lists, as TanStack Query gives it. */
@@ -30,10 +30,8 @@ export function queryProblemOf(failure: Failure | undefined): string | undefined
   return failure?.kind === "refused" ? failure.problem.errors?.find((problem) => problem.pointer === "/query")?.detail : undefined;
 }
 
-/** The lists have no words of their own for a refusal: the server's text shows. */
-const serversText = (): undefined => undefined;
-
 /** The failure of the lists, in their place: nothing when the search field shows it. */
 export function ListFailure({ failure, onRetry }: { readonly failure: Failure; readonly onRetry: () => void }) {
-  return queryProblemOf(failure) === undefined ? <RowFailure failure={failure} failedText={texts.t("companies.list-failed")} refusalText={serversText} onRetry={onRetry} /> : null;
+  const { t } = useTexts();
+  return queryProblemOf(failure) === undefined ? <RowFailure failure={failure} failedText={t("companies.list-failed")} onRetry={onRetry} /> : null;
 }

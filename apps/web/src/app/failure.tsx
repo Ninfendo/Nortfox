@@ -14,7 +14,7 @@
 import { Button } from "@nortfox/ui";
 import { ServerOff } from "lucide-react";
 import type { Ref } from "react";
-import { texts } from "../texts.ts";
+import { useTexts } from "./texts.tsx";
 
 export interface ServerFailedProps {
   /** What did not happen. */
@@ -33,7 +33,7 @@ export interface ServerFailedProps {
 }
 
 export function ServerFailed({ text, errorId, onRetry, busy = false, disabledReason, inForm = false, ref }: ServerFailedProps) {
-  const { t } = texts;
+  const { t } = useTexts();
   return (
     <div ref={ref} role="alert" tabIndex={-1} className="flex flex-col gap-3 rounded-lg bg-[var(--destructive-tint)] p-4 text-[var(--destructive-ink)]">
       <p className="flex items-start gap-2">

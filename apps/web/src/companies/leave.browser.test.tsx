@@ -28,6 +28,7 @@ import { page, userEvent } from "vitest/browser";
 import {
   COMPANY,
   COMPANY_B,
+  MY_APPEARANCE,
   NO_METHODS,
   SESSION,
   SESSION_IN_B,
@@ -37,6 +38,7 @@ import {
   companiesPage,
   deferred,
   fakeClient,
+  madeUpCompanies,
   meIn,
   refusal,
 } from "../../test/fake-client.ts";
@@ -166,6 +168,45 @@ describe("Koppla bort användaren", () => {
       await expect.element(rowOf(focused)).toHaveFocus();
       await app.shown.unmount();
     }
+  });
+
+  it.each([
+    ["Alla företag", "{ArrowDown}{ArrowDown}{ArrowDown}", 1],
+    ["Senaste", "{ArrowDown}", 0],
+  ] as const)("puts focus on the row now in the left row's place in the same list, after a leave from %s of a company in both lists (#211)", async (list, keys, after) => {
+    const [third, fourth] = madeUpCompanies(2);
+    if (third === undefined || fourth === undefined) {
+      throw new Error("The test needs two more companies.");
+    }
+    let member: readonly Company[] = [COMPANY, third, fourth];
+    let recent: readonly Company[] = [COMPANY, COMPANY_B];
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION),
+      listCompanies: () => Promise.resolve(companiesPage(member)),
+      listRecentCompanies: () => Promise.resolve({ companies: recent.map((company) => choiceOf(company)) }),
+      leaveCompany: (input) => {
+        member = member.filter((company) => company.id !== input.companyId);
+        recent = recent.filter((company) => company.id !== input.companyId);
+        return Promise.resolve();
+      },
+    });
+    await renderApp(client, "/companies");
+    await expect.element(rowOf(fourth.name)).toBeVisible();
+    await expect.element(rowOf(COMPANY_B.name)).toBeVisible();
+    // The rows: Senaste's A and B, then Alla företag's A, C and D. The keys move to A in the list given.
+    await userEvent.keyboard(keys);
+    const region = page.getByRole("region", { name: list === "Senaste" ? t("companies.recent") : t("companies.all") });
+    await expect.element(region.getByRole("button", { name: new RegExp(`^${COMPANY.name}`) })).toHaveFocus();
+    await userEvent.tab();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("menuitem", { name: t("companies.leave") })).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("status").getByText(t("companies.left", { company: COMPANY.name }))).toBeVisible();
+    // Senaste's B and Alla företag's C and D are left: the row now in A's place in the same list has focus.
+    const now = after === 0 ? COMPANY_B.name : third.name;
+    await expect.element(rowOf(now)).toHaveFocus();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await expect.element(rowOf(now)).toHaveFocus();
   });
 
   it("leaves the focus where the person put it while the leave ran", async () => {
@@ -378,6 +419,7 @@ describe("Koppla bort användaren", () => {
         getSession: () => (current === undefined ? Promise.reject(SIGNED_OUT()) : Promise.resolve(current)),
         getLoginMethods: () => Promise.resolve(NO_METHODS),
         getMe: () => Promise.resolve(meIn(SESSION_IN_B, [])),
+        getMyAppearance: () => Promise.resolve(MY_APPEARANCE),
         listCompanies: () => Promise.resolve(companiesPage([COMPANY, COMPANY_B])),
         listRecentCompanies: () => Promise.resolve({ companies: [] }),
         selectCompany: () => {

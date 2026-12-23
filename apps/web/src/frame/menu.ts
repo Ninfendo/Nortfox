@@ -9,7 +9,10 @@
 // address shows the you-may-not look. A group shows when one of its entries
 // shows, so a permission that has the group's name, such as Bokföring's
 // "Inställningar", never hides it. An entry whose address names a record of
-// one company says so, and a switch from it lands on Startsida (D54). In 2d
+// one company says so, and a switch from it lands on Startsida (D54). An
+// entry lists the keys that its page serves, which Kortkommandon shows and
+// which the frame lets work (D29): the frame's keys, ? and Esc, unless the
+// entry names its own; a page whose spec lists no ? leaves it out. In 2d
 // the menu holds Startsida; slice 2d's part 5 adds "Inställningar" with
 // "Mitt utseende", and each later slice its own entries. This module and
 // api/navigate.ts are the only ones that read the operation map
@@ -17,6 +20,12 @@
 
 import { OPERATION_MAP, type OperationId } from "@nortfox/client/operation-map";
 import type { TextKey } from "@nortfox/i18n";
+
+/** A key that a page serves: ? shows Kortkommandon, and Esc closes a dialog, a panel or a menu (app-shell.md, Kortkommandon). */
+export type PageKey = "?" | "Esc";
+
+/** The keys of the frame, which every page serves unless its entry names its own. */
+export const FRAME_KEYS: readonly PageKey[] = ["?", "Esc"];
 
 /** An entry of the menu, at an address of its own. */
 export interface MenuEntry {
@@ -29,6 +38,8 @@ export interface MenuEntry {
   readonly operation: OperationId | null;
   /** Whether its address names a record of one company, so a switch from it lands on Startsida. */
   readonly namesRecord?: boolean;
+  /** The keys that its page serves, when they are not the frame's. */
+  readonly keys?: readonly PageKey[];
 }
 
 /** A group of entries, such as "Inställningar". */
@@ -40,8 +51,13 @@ export interface MenuGroup {
 
 export type MenuItem = MenuEntry | MenuGroup;
 
-/** The menu of slice 2d: Startsida, at /, for every signed-in person (app-shell.md). */
-export const MENU: readonly MenuItem[] = [{ id: "start", path: "/", label: "start.title", operation: null }];
+/** The menu of slice 2d: Startsida, at /, for every signed-in person, with the frame's keys (app-shell.md). */
+export const MENU: readonly MenuItem[] = [{ id: "start", path: "/", label: "start.title", operation: null, keys: FRAME_KEYS }];
+
+/** The keys that an entry's page serves: its own, or the frame's; the frame's at an address that no entry has. */
+export function keysOf(entry: MenuEntry | undefined): readonly PageKey[] {
+  return entry?.keys ?? FRAME_KEYS;
+}
 
 /** Whether an item is a group. */
 export function isGroup(item: MenuItem): item is MenuGroup {

@@ -28,8 +28,8 @@
 // runs starts nothing and hides no failure, and so does a second leave; a
 // choice and a leave may run at once, each failure under its own row. A
 // leave takes the row away, and the focus of its menu with it: focus goes
-// to the row now in its place, or the one before it, or to the search
-// field, or, after the last company, to the page's heading. After a leave
+// to the row now in its place in the same list, or the one before it, or
+// to the search field, or, after the last company, to the page's heading. After a leave
 // the session is read (leave.tsx), so the login page follows only when the
 // leave ended the session. A failure of the lists stands in their place,
 // and the search stays; a failure of "Senaste" counts only while it shows.
@@ -46,7 +46,7 @@ import { useGo } from "../app/go.tsx";
 import { LogoutButton } from "../app/logout.tsx";
 import { OutsidePage } from "../app/outside.tsx";
 import { useSession } from "../app/session.tsx";
-import { texts } from "../texts.ts";
+import { useTexts } from "../app/texts.tsx";
 import { refusalTextOf, useChoose } from "./choose.tsx";
 import { CompanyName } from "./company-name.tsx";
 import { RowMenu, useLeave } from "./leave.tsx";
@@ -73,11 +73,12 @@ interface Acted {
 
 export default function CompaniesPage({ session }: { readonly session: Session }) {
   const { user } = session;
+  const { t } = useTexts();
   const heading = useRef<HTMLHeadingElement>(null);
   return (
     <OutsidePage wide>
       <h1 ref={heading} tabIndex={-1} className="text-2xl font-semibold outline-none">
-        {texts.t("companies.title")}
+        {t("companies.title")}
       </h1>
       <p className="text-muted-foreground">
         {user.name}, {user.email}
@@ -89,6 +90,7 @@ export default function CompaniesPage({ session }: { readonly session: Session }
 }
 
 function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | null> }) {
+  const texts = useTexts();
   const { t } = texts;
   const go = useGo();
   const cache = useQueryClient();
@@ -164,15 +166,17 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
   };
   const found = rows.findIndex((row) => row.key === active.key);
   const current = found >= 0 ? found : Math.min(active.index, Math.max(rows.length - 1, 0));
-  // The index of the row whose leave the person chose last, until that leave has taken the row away.
-  const leftFrom = useRef<number | undefined>(undefined);
-  const lastRow = rows.length - 1;
+  // The list and the place in it of the row whose leave the person chose last, until that leave has taken the row
+  // away. A company can stand in both lists, and both its rows go: the row now in its place is in the same list (#211).
+  const leftFrom = useRef<{ readonly list: "recent" | "all"; readonly place: number } | undefined>(undefined);
   useEffect(() => {
-    const index = leftFrom.current;
+    const from = leftFrom.current;
     leftFrom.current = undefined;
     // Focus that the person put elsewhere meanwhile stays there.
-    if (index !== undefined && document.activeElement === document.body) {
-      (rowButtons.current[Math.min(index, lastRow)] ?? searchRef.current ?? heading.current)?.focus();
+    if (from !== undefined && document.activeElement === document.body) {
+      const [offset, length] = from.list === "recent" ? [0, recentRows.length] : [recentRows.length, allRows.length];
+      const row = length > 0 ? rowButtons.current[offset + Math.min(from.place, length - 1)] : undefined;
+      (row ?? searchRef.current ?? heading.current)?.focus();
     }
   }, [left]);
   useEffect(() => {
@@ -250,7 +254,7 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
       }
     }
   };
-  const list = (shown: readonly Row[], offset: number) => (
+  const list = (name: "recent" | "all", shown: readonly Row[], offset: number) => (
     <ul className="flex flex-col gap-1">
       {shown.map((row, place) => {
         const index = offset + place;
@@ -269,7 +273,7 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
         };
         const startLeave = () => {
           if (leave(company)) {
-            leftFrom.current = index;
+            leftFrom.current = { list: name, place };
             setActed((was) => ({ ...was, leave: row.key, last: "leave" }));
           }
         };
@@ -288,7 +292,7 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
                 onKeyDown={onRowKey(index)}
                 onClick={startChoice}
                 aria-busy={chosen !== undefined && chosen.failure === undefined ? true : undefined}
-                className="flex min-w-0 flex-1 items-center gap-3 rounded-md p-2 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                className="flex min-w-0 flex-1 items-center gap-3 rounded-md p-2 text-left hover:bg-muted"
               >
                 <CompanyName choice={row.choice} />
               </button>
@@ -302,7 +306,7 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
               <RowFailure
                 failure={failure}
                 failedText={used === "choose" ? t("companies.choose-failed") : t("companies.leave-failed")}
-                refusalText={refusalTextOf}
+                refusalText={(code) => refusalTextOf(code, texts)}
                 onRetry={used === "choose" ? startChoice : startLeave}
               />
             )}
@@ -316,7 +320,7 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
   const lists =
     listFailure === undefined ? (
       <>
-        {recentRows.length > 0 && <Section title={t("companies.recent")}>{list(recentRows, 0)}</Section>}
+        {recentRows.length > 0 && <Section title={t("companies.recent")}>{list("recent", recentRows, 0)}</Section>}
         {listed && (
           <Section
             title={t("companies.all")}
@@ -327,7 +331,7 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
               </p>
             }
           >
-            {noMatch ? <p>{t("companies.no-match", { text: query })}</p> : list(allRows, recentRows.length)}
+            {noMatch ? <p>{t("companies.no-match", { text: query })}</p> : list("all", allRows, recentRows.length)}
             <div ref={more} />
           </Section>
         )}

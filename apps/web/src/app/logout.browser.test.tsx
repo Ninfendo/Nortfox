@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// "Logga ut från NortFox" (issue #13, I28's half; plan 2.8): logout with a
-// key, then the page drops the cache and shows the login page. "Försök igen"
+// "Logga ut från NortFox" (issue #13, I28; plan 2.8): logout with a key,
+// from the user menu's entry in the frame and from the company picker's
+// button, then the page drops the cache and shows the login page. "Försök igen"
 // sends the same key. A 401 means the session had ended already: the login
 // page shows. The old cookie's refusal on the next call is the server's,
 // which the browser suite checks through Caddy (e2e/login.spec.ts).
@@ -9,9 +10,10 @@
 import { sv, translator } from "@nortfox/i18n";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
-import { NO_METHODS, SESSION_IN_COMPANY, SIGNED_OUT, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
+import { MY_APPEARANCE, NO_METHODS, SESSION_IN_COMPANY, SIGNED_OUT, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { renderSession, seenCaches, shownStatus } from "../../test/session-probe.tsx";
+import { chooseInUserMenu } from "../../test/user-menu.ts";
 import { LogoutButton } from "./logout.tsx";
 
 const { t } = translator("sv", sv);
@@ -34,6 +36,7 @@ describe("the logout", () => {
       getSession: () => (signedIn ? Promise.resolve(SESSION_IN_COMPANY) : Promise.reject(SIGNED_OUT())),
       getLoginMethods: () => Promise.resolve(NO_METHODS),
       getMe,
+      getMyAppearance: () => Promise.resolve(MY_APPEARANCE),
       logout,
     });
     const app = await renderApp(client, "/");
@@ -42,7 +45,7 @@ describe("the logout", () => {
     await expect.poll(() => getMe.mock.calls.length).toBe(1);
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(page.getByRole("alert").elements()).toEqual([]);
-    await page.getByRole("button", { name: t("session.logout") }).click();
+    await chooseInUserMenu(t("session.logout"));
     await expect.element(page.getByRole("button", { name: t("login.submit") })).toBeVisible();
     expect(app.location()).toBe("/login");
     expect(logout).toHaveBeenCalledTimes(1);

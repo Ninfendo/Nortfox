@@ -14,9 +14,9 @@ import { Button } from "@nortfox/ui";
 import { useState } from "react";
 import { errorIdOf, failureOf, keyedWrite, type Failure } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
-import { texts } from "../texts.ts";
 import { ServerFailed } from "./failure.tsx";
 import { useSession } from "./session.tsx";
+import { useTexts } from "./texts.tsx";
 
 /** The logout: its call, whether it runs, and why it failed, for the button and the place that shows its failure. */
 export interface Logout {
@@ -48,18 +48,20 @@ export function useLogout(): Logout {
 
 /** "Logga ut från NortFox". */
 export function LogoutAction({ logout }: { readonly logout: Logout }) {
+  const { t } = useTexts();
   return (
     <Button type="button" variant="outline" busy={logout.busy} onClick={() => void logout.run()}>
-      {texts.t("session.logout")}
+      {t("session.logout")}
     </Button>
   );
 }
 
 /** The server-failed look of a failed logout, with "Försök igen"; nothing for a 401, since the login page follows. */
 export function LogoutFailure({ logout }: { readonly logout: Logout }) {
+  const { t } = useTexts();
   const { failure } = logout;
   return failure !== undefined && failure.kind !== "signed-out" ? (
-    <ServerFailed text={texts.t("session.logout-failed")} errorId={errorIdOf(failure)} onRetry={() => void logout.run()} />
+    <ServerFailed text={t("session.logout-failed")} errorId={errorIdOf(failure)} onRetry={() => void logout.run()} />
   ) : null;
 }
 

@@ -26,8 +26,10 @@
 // left when the leave came (D31), and a choice of this tab's or another
 // tab's may have moved it first. A session that ended shows the login
 // page, and the other tabs hear "signed-out"; one that lives on stays.
+// A change of the person's own data, such as the language, is taken from
+// updateMe's answer; the other tabs take it at their next read (D41).
 
-import type { Session } from "@nortfox/client";
+import type { Session, User } from "@nortfox/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { call, failureOf, onSignedOut, type Failure } from "../api/call.ts";
@@ -64,6 +66,12 @@ export interface SessionApi {
    * it, the login page shows and the other tabs hear "signed-out".
    */
   readonly left: () => void;
+  /**
+   * The person's own data changed, such as the language that "Språk"
+   * saved: the session takes the person as updateMe answered it. A read
+   * that began before is older, and its answer is dropped.
+   */
+  readonly userChanged: (user: User) => void;
 }
 
 /** A choice of company that the tab has started. */
@@ -313,6 +321,10 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
     leaves.current += 1;
     reads.run("left");
   }, [reads]);
+  const userChanged = useCallback((user: User) => {
+    sets.current += 1;
+    setState((was) => (was.status === "signed-in" && was.session.user.id === user.id ? { status: "signed-in", session: { ...was.session, user } } : was));
+  }, []);
   const key = cacheKeyOf(state);
   // The key names the person and the company, so each gets a cache of its
   // own, which goes when the key changes or the page ends.
@@ -323,7 +335,10 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
       cache.clear();
     };
   }, [key, cache]);
-  const api = useMemo(() => ({ state, read, ended, signedIn, chose, choosing, loggedOut, left }), [state, read, ended, signedIn, chose, choosing, loggedOut, left]);
+  const api = useMemo(
+    () => ({ state, read, ended, signedIn, chose, choosing, loggedOut, left, userChanged }),
+    [state, read, ended, signedIn, chose, choosing, loggedOut, left, userChanged],
+  );
   return (
     <SessionContext value={api}>
       <QueryClientProvider client={cache}>{children}</QueryClientProvider>

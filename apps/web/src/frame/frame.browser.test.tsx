@@ -33,9 +33,10 @@ import { sv, translator } from "@nortfox/i18n";
 import { useQuery } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { COMPANY, COMPANY_B, SESSION_IN_COMPANY, choiceOf, companiesPage, deferred, fakeClient, madeUpCompanies, meIn, refusal } from "../../test/fake-client.ts";
+import { COMPANY, COMPANY_B, MY_APPEARANCE, SESSION_IN_COMPANY, choiceOf, companiesPage, deferred, fakeClient, madeUpCompanies, meIn, refusal } from "../../test/fake-client.ts";
 import { setDefaultFontSize } from "../../test/font-size.ts";
 import { renderApp } from "../../test/render-app.tsx";
+import { chooseInUserMenu, userMenuButton } from "../../test/user-menu.ts";
 import { TAB_CHANNEL } from "../app/tabs.ts";
 import { StartPage } from "../start/start-page.tsx";
 import type { MenuItem } from "./menu.ts";
@@ -85,7 +86,7 @@ const usersPage = () => document.querySelector("[data-testid=users-page]");
 /** Shows the app at `path`, in COMPANY, with the given permissions and the test menu. */
 async function renderFrame(path: string, permissions: readonly string[], session: Session = SESSION_IN_COMPANY) {
   usersReads.length = 0;
-  const client = fakeClient({ getSession: () => Promise.resolve(session), getMe: () => Promise.resolve(meIn(session, permissions)) });
+  const client = fakeClient({ getSession: () => Promise.resolve(session), getMe: () => Promise.resolve(meIn(session, permissions)), getMyAppearance: () => Promise.resolve(MY_APPEARANCE) });
   return renderApp(client, path, { menu: TEST_MENU, pages: TEST_PAGES });
 }
 
@@ -104,6 +105,7 @@ function rechoiceClient(before: readonly string[], after: readonly string[]) {
   const client = fakeClient({
     getSession: () => Promise.resolve(SESSION_IN_COMPANY),
     getMe,
+    getMyAppearance: () => Promise.resolve(MY_APPEARANCE),
     listCompanies: () => Promise.resolve(companiesPage([COMPANY, COMPANY_B])),
     listRecentCompanies: () => Promise.resolve({ companies: [] }),
     selectCompany: () => {
@@ -154,9 +156,14 @@ describe("the frame", () => {
     expect(sidebar?.getBoundingClientRect().width).toBe(256);
   });
 
-  it("keeps the logout in the top bar until the user menu comes", async () => {
+  it("has no logout in the top bar, whose controls are the toggle alone, and the user menu at the bottom of the sidebar (app-shell.md)", async () => {
     await renderFrame("/", []);
-    await expect.element(page.getByRole("banner").getByRole("button", { name: t("session.logout") })).toBeVisible();
+    await expect.element(userMenuButton()).toBeVisible();
+    const bar = page.getByRole("banner");
+    expect(bar.getByRole("button", { name: t("session.logout") }).elements()).toEqual([]);
+    expect(bar.getByRole("button").elements()).toEqual([toggle(t("frame.menu")).element()]);
+    const footer = document.querySelector("[data-sidebar=footer]");
+    expect(footer?.contains(userMenuButton().element())).toBe(true);
   });
 
   it("marks the current entry with aria-current and the menu accent's active colours (I24)", async () => {
@@ -250,23 +257,29 @@ describe("the frame", () => {
     await expect.poll(() => document.querySelector("[data-slot=tooltip-content]")?.textContent).toBe(t("start.title"));
   });
 
-  it.each([360, 1280])("shows a failed logout in full under the top bar at %i px, and Försök igen sends it again", async (width) => {
+  it.each([360, 1280])("shows a failed logout of the user menu in full at the top of the content area at %i px, and Försök igen sends it again", async (width) => {
     await page.viewport(width, 740);
     let fail = true;
     const client = fakeClient({
       getSession: () => Promise.resolve(SESSION_IN_COMPANY),
       getMe: () => Promise.resolve(meIn(SESSION_IN_COMPANY, [])),
+      getMyAppearance: () => Promise.resolve(MY_APPEARANCE),
       getLoginMethods: () => Promise.resolve({ bankId: false, oidcProviders: [], logos: [] }),
       logout: () => (fail ? Promise.reject(refusal(500, "internal-error", t("problem.internal-error"), { errorId: "0c0ffee0-0000-4000-8000-0000000000e1" })) : Promise.resolve()),
     });
     await renderApp(client, "/", { menu: TEST_MENU });
     const bar = page.getByRole("banner");
-    await bar.getByRole("button", { name: t("session.logout") }).click();
+    await chooseInUserMenu(t("session.logout"));
+    // Under 768 px the sheet stays open over the page: Esc closes it, as a person does to read the failure.
+    if (width < 768) {
+      await userEvent.keyboard("{Escape}");
+    }
     const text = page.getByText(t("session.logout-failed"));
     await expect.element(text).toBeVisible();
     const header = bar.element();
     const look = page.getByRole("alert").filter({ hasText: t("session.logout-failed") }).element();
     expect(header.contains(look)).toBe(false);
+    expect(document.querySelector("#content")?.contains(look)).toBe(true);
     for (const box of [text.element().getBoundingClientRect(), look.getBoundingClientRect()]) {
       expect(box.top).toBeGreaterThanOrEqual(header.getBoundingClientRect().bottom);
       expect(box.bottom).toBeLessThanOrEqual(740);
@@ -477,7 +490,7 @@ describe("the frame", () => {
       usersReads.length = 0;
       const getSession = vi.fn(() => Promise.resolve(SESSION_IN_COMPANY));
       const getMe = vi.fn(() => Promise.resolve(meIn(SESSION_IN_COMPANY, ["users:read"])));
-      await renderApp(fakeClient({ getSession, getMe }), "/test/users", { menu: TEST_MENU, pages: TEST_PAGES });
+      await renderApp(fakeClient({ getSession, getMe, getMyAppearance: () => Promise.resolve(MY_APPEARANCE) }), "/test/users", { menu: TEST_MENU, pages: TEST_PAGES });
       await expect.element(page.getByTestId("users-page")).toBeVisible();
       const shown = usersPage();
       const [reads, permissionReads] = [getSession.mock.calls.length, getMe.mock.calls.length];
@@ -538,6 +551,7 @@ describe("the frame", () => {
     const client = fakeClient({
       getSession: () => Promise.resolve(SESSION_IN_COMPANY),
       getMe: () => Promise.resolve(meIn(SESSION_IN_COMPANY, [])),
+      getMyAppearance: () => Promise.resolve(MY_APPEARANCE),
       listCompanies: (input) => Promise.resolve(companiesPage([COMPANY, ...madeUpCompanies(20)].slice(0, input?.limit ?? 100), 21)),
       listRecentCompanies: () => Promise.resolve({ companies: [choiceOf(COMPANY_B), ...madeUpCompanies(2, 50).map((one) => choiceOf(one))] }),
     });
@@ -564,7 +578,7 @@ describe("the frame", () => {
       { id: "start", path: "/", label: "start.title", operation: null },
       { id: "settings", label: "menu.settings", entries: [{ id: "users", path: "/test/users", label: "permission.users:read", operation: "listUsers" }] },
     ];
-    const client = fakeClient({ getSession: () => Promise.resolve(SESSION_IN_COMPANY), getMe: () => Promise.resolve(meIn(SESSION_IN_COMPANY, [])) });
+    const client = fakeClient({ getSession: () => Promise.resolve(SESSION_IN_COMPANY), getMe: () => Promise.resolve(meIn(SESSION_IN_COMPANY, [])), getMyAppearance: () => Promise.resolve(MY_APPEARANCE) });
     await renderApp(client, "/", { menu: hidden });
     await expect.element(menu().getByRole("link", { name: t("start.title") })).toBeVisible();
     expect(menu().getByRole("group").elements()).toEqual([]);
@@ -579,7 +593,7 @@ describe("the frame", () => {
   it("shows nothing of an entry that needs a permission while the permissions load", async () => {
     usersReads.length = 0;
     const me = deferred<Me>();
-    const client = fakeClient({ getSession: () => Promise.resolve(SESSION_IN_COMPANY), getMe: () => me.promise });
+    const client = fakeClient({ getSession: () => Promise.resolve(SESSION_IN_COMPANY), getMe: () => me.promise, getMyAppearance: () => Promise.resolve(MY_APPEARANCE) });
     await renderApp(client, "/test/users", { menu: TEST_MENU, pages: TEST_PAGES });
     await expect.element(page.getByRole("heading", { level: 1, name: USERS_LABEL })).toBeVisible();
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -597,6 +611,7 @@ describe("the frame", () => {
     const client = fakeClient({
       getSession: () => Promise.resolve(SESSION_IN_COMPANY),
       getMe: () => (fail ? Promise.reject(refusal(500, "internal-error", t("problem.internal-error"))) : Promise.resolve(meIn(SESSION_IN_COMPANY, ["users:read"]))),
+      getMyAppearance: () => Promise.resolve(MY_APPEARANCE),
     });
     await renderApp(client, "/", { menu: TEST_MENU });
     await expect.element(page.getByRole("alert").getByText(t("frame.me-failed"))).toBeVisible();

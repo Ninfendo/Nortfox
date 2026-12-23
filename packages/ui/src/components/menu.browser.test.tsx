@@ -4,7 +4,7 @@ import { sv, translator } from "@nortfox/i18n";
 import { describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
-import { Menu, MenuContent, MenuGroup, MenuItem, MenuLabel, MenuSeparator, MenuShortcut, MenuTrigger } from "./menu.tsx";
+import { Menu, MenuContent, MenuGroup, MenuItem, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuShortcut, MenuTrigger } from "./menu.tsx";
 
 // The texts come from the catalogue, as a screen's do. A test needs some
 // text, not a particular one, so each is a key whose text suits its part.
@@ -69,5 +69,45 @@ describe("Menu", () => {
     await userEvent.keyboard("{Escape}");
     await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
     await expect.element(trigger).toHaveFocus();
+  });
+
+  it("holds radio items, one of them checked, and chooses one with a click", async () => {
+    const chosen = vi.fn();
+    await render(
+      <Menu>
+        <MenuTrigger>{OPEN}</MenuTrigger>
+        <MenuContent>
+          <MenuRadioGroup defaultValue="book" onValueChange={chosen}>
+            <MenuRadioItem value="book">{BOOK}</MenuRadioItem>
+            <MenuRadioItem value="alter" closeOnClick>
+              {ALTER}
+            </MenuRadioItem>
+          </MenuRadioGroup>
+        </MenuContent>
+      </Menu>,
+    );
+    await page.getByRole("button", { name: OPEN }).click();
+    await expect.element(page.getByRole("menuitemradio", { name: BOOK })).toHaveAttribute("aria-checked", "true");
+    await expect.element(page.getByRole("menuitemradio", { name: ALTER })).toHaveAttribute("aria-checked", "false");
+    await page.getByRole("menuitemradio", { name: ALTER }).click();
+    expect(chosen).toHaveBeenLastCalledWith("alter", expect.anything());
+    await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+  });
+
+  it("shows the focus ring of every control on the item that the keys reach (plan 2.15)", async () => {
+    await render(
+      <Menu>
+        <MenuTrigger>{OPEN}</MenuTrigger>
+        <MenuContent>
+          <MenuItem>{BOOK}</MenuItem>
+        </MenuContent>
+      </Menu>,
+    );
+    await userEvent.tab();
+    await userEvent.keyboard("{ArrowDown}");
+    const item = page.getByRole("menuitem", { name: BOOK });
+    await expect.element(item).toHaveFocus();
+    const style = getComputedStyle(item.element());
+    await expect.poll(() => [style.outlineStyle, style.outlineWidth, style.outlineOffset]).toEqual(["solid", "2px", "2px"]);
   });
 });

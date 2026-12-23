@@ -2,6 +2,7 @@
 // Adapted from shadcn/ui's Base UI dropdown menu (MIT), apps/v4/registry/bases/base/ui/dropdown-menu.tsx (packages/ui/vendor/shadcn/SOURCE.md).
 
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
+import { CheckIcon } from "lucide-react";
 import type { ComponentProps } from "react";
 import { cn, type WithClassName } from "../cn.ts";
 
@@ -57,10 +58,36 @@ export function MenuItem({
       data-variant={variant}
       {...props}
       className={cn(
-        "cn-dropdown-menu-item group/dropdown-menu-item relative flex cursor-default items-center outline-hidden select-none data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0",
+        "cn-dropdown-menu-item group/dropdown-menu-item relative flex cursor-default items-center select-none data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0",
         className,
       )}
     />
+  );
+}
+
+/** Items of which one is chosen, such as Språk's Svenska and Engelska in the user menu: each is a menuitemradio. */
+export function MenuRadioGroup(props: MenuPrimitive.RadioGroup.Props) {
+  return <MenuPrimitive.RadioGroup data-slot="dropdown-menu-radio-group" {...props} />;
+}
+
+/** One item of a MenuRadioGroup, with a check while it is the one chosen (aria-checked). */
+export function MenuRadioItem({ className, children, ...props }: WithClassName<MenuPrimitive.RadioItem.Props>) {
+  return (
+    <MenuPrimitive.RadioItem
+      data-slot="dropdown-menu-radio-item"
+      {...props}
+      className={cn(
+        "cn-dropdown-menu-radio-item relative flex cursor-default items-center select-none data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0",
+        className,
+      )}
+    >
+      <span data-slot="dropdown-menu-radio-item-indicator" className="cn-dropdown-menu-item-indicator pointer-events-none absolute right-2 flex items-center justify-center">
+        <MenuPrimitive.RadioItemIndicator>
+          <CheckIcon aria-hidden />
+        </MenuPrimitive.RadioItemIndicator>
+      </span>
+      {children}
+    </MenuPrimitive.RadioItem>
   );
 }
 

@@ -100,6 +100,35 @@ export const sv = {
   "not-allowed.page": "Du kan inte öppna {page}.",
   "not-allowed.needs": "Det kräver behörigheten {permission}. En systemadministratör i företaget kan ge dig den.",
 
+  // The user menu at the bottom of the sidebar, Språk and Kortkommandon
+  // (app-shell.md, User menu and Kortkommandon; plan 2.8). "Språk",
+  // "Svenska", "Engelska", "Kortkommandon", the confirmation of the language,
+  // the dialog's line, its keys and their actions, and "Kortkommandon med
+  // en tangent" are app-shell.md's; the switch's name is provisional
+  // there. The keys' own signs are texts too, so no screen holds a literal.
+  // A failed change of the language, and the offline bar of the frame, are
+  // NortFox's own, provisional. The status of a save is theming.md's.
+  "user-menu.language": "Språk",
+  "user-menu.shortcuts": "Kortkommandon",
+  "language.sv": "Svenska",
+  "language.en": "Engelska",
+  "user-menu.language-is-sv": "Språket är svenska. Det gäller i alla företag.",
+  "user-menu.language-is-en": "Språket är engelska. Det gäller i alla företag.",
+  "user-menu.language-failed": "Servern svarade inte som väntat. Språket ändrades inte.",
+  "shortcuts.title": "Kortkommandon",
+  "shortcuts.intro": "Tangenterna som {page} har. Bokstäver fungerar när du inte skriver i ett fält.",
+  "shortcuts.key.help": "?",
+  "shortcuts.key.close": "Esc",
+  "shortcuts.action.help": "Visa kortkommandon",
+  "shortcuts.action.close": "Stäng dialog, panel eller meny",
+  "shortcuts.single-key": "Kortkommandon med en tangent",
+  "appearance.saving": "Sparar.",
+  "appearance.saved": "Sparat.",
+  "appearance.save-failed": "Kunde inte spara. Ändringen gäller i den här webbläsaren tills den sparas.",
+  "appearance.read-failed": "Servern svarade inte som väntat. Inställningen kunde inte visas.",
+  "frame.offline": "Du är offline. Det du ser finns kvar, men det som kräver servern väntar tills anslutningen är tillbaka.",
+  "companies.offline": "Du är offline. Att välja ett företag kräver anslutning.",
+
   // The display forms of docs/design/rules.md, section 1.
   "form.date-range": "{from} till {to}",
 

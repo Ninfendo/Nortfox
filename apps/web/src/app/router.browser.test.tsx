@@ -13,7 +13,7 @@ import { sv, translator } from "@nortfox/i18n";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { setColourScheme } from "../../test/colour-scheme.ts";
-import { COMPANY, NO_METHODS, SESSION, SESSION_IN_COMPANY, SIGNED_OUT, companiesPage, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
+import { COMPANY, MY_APPEARANCE, NO_METHODS, SESSION, SESSION_IN_COMPANY, SIGNED_OUT, companiesPage, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
 
 const { t } = translator("sv", sv);
@@ -29,6 +29,7 @@ const PAGES_READ = {
   listCompanies: () => Promise.resolve(companiesPage([COMPANY])),
   listRecentCompanies: () => Promise.resolve({ companies: [] }),
   getMe: () => Promise.resolve(meIn(SESSION_IN_COMPANY, [])),
+  getMyAppearance: () => Promise.resolve(MY_APPEARANCE),
 };
 
 /** A client whose session is the given one, and whose picker and frame show what they read. */
@@ -58,8 +59,9 @@ describe("the start", () => {
     for (const path of ["/", "/login", "/no-such-page"]) {
       const app = await renderApp(signedIn(SESSION_IN_COMPANY), path);
       await expect.element(page.getByRole("heading", { name: t("start.title") })).toBeVisible();
-      // The frame, with the permissions read: no failed look.
-      await expect.element(page.getByRole("banner").getByRole("button", { name: t("session.logout") })).toBeVisible();
+      // The frame, with the permissions read: no failed look. The logout is in the user menu, not in the top bar.
+      await expect.element(page.getByRole("banner")).toBeVisible();
+      expect(page.getByRole("banner").getByRole("button", { name: t("session.logout") }).elements()).toEqual([]);
       await new Promise((resolve) => setTimeout(resolve, 100));
       expect(page.getByRole("alert").elements()).toEqual([]);
       expect(app.location(), path).toBe("/");

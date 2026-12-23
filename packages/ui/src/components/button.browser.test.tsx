@@ -111,4 +111,18 @@ describe("Spinner", () => {
     expect(spinner?.getAttribute("role")).toBeNull();
     expect(spinner?.getAttribute("class")).toContain("size-6");
   });
+
+  it("shows the focus ring of every control from the keyboard: a 2 px outline in --ring, 2 px from its edge (plan 2.15, rules.md section 9)", async () => {
+    document.documentElement.style.setProperty("--ring", "oklch(0.5 0.2 20)");
+    try {
+      await render(<Button type="button">{t("login.submit")}</Button>);
+      await userEvent.tab();
+      const button = page.getByRole("button", { name: t("login.submit") }).element();
+      const style = getComputedStyle(button);
+      // The button moves its colours with a transition, which ends at the ring.
+      await expect.poll(() => [style.outlineStyle, style.outlineWidth, style.outlineOffset, style.outlineColor]).toEqual(["solid", "2px", "2px", "oklch(0.5 0.2 20)"]);
+    } finally {
+      document.documentElement.style.removeProperty("--ring");
+    }
+  });
 });

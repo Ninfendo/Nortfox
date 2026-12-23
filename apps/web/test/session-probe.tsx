@@ -10,6 +10,7 @@ import type { ReactNode } from "react";
 import { render } from "vitest-browser-react";
 import { ClientContext } from "../src/api/client.ts";
 import { SessionProvider, useSession } from "../src/app/session.tsx";
+import { TextsProvider } from "../src/app/texts.tsx";
 import { ChoicesProvider } from "../src/companies/choose.tsx";
 
 /** Each cache the probe saw, the first first. */
@@ -33,8 +34,10 @@ export async function renderSession(client: Operations, children?: ReactNode) {
   return render(
     <ClientContext value={client}>
       <SessionProvider>
-        <Probe />
-        <ChoicesProvider>{children}</ChoicesProvider>
+        <TextsProvider>
+          <Probe />
+          <ChoicesProvider>{children}</ChoicesProvider>
+        </TextsProvider>
       </SessionProvider>
     </ClientContext>,
   );
