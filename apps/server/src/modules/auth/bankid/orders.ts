@@ -15,15 +15,22 @@
 // done, and comes back in a collect's body. A collect asks the provider at
 // most once every two seconds per order (access.claim_bankid_collect; plan
 // F23): one that may not ask answers pending with the hint code that the
-// order kept, BankID's last, and the QR data of its own second.
+// order kept, BankID's last, and the QR data of its own second. A claim holds
+// the order for its whole ask: its lease ends at the claim's time plus the
+// provider's time-out, and the note of the answer sets the last ask back to
+// the answer's time (0020). A hint code that the order cannot keep, of another
+// form or a pending order's code for a failed one, is left out of the answer
+// too, and reported (issue section 6).
 
-import { BANKID_RETURN_URL_MAX, fieldIssue, type BankIdKind, type BankIdOrder, type FieldIssue } from "@nortfox/contract";
+import { BANKID_RETURN_URL_MAX, HINT_CODE_FORM, fieldIssue, type BankIdKind, type BankIdOrder, type FieldIssue } from "@nortfox/contract";
 import type { Later, RuleRefusal } from "../../../api/operation.ts";
+import { reportLater } from "./errors.ts";
 import type { InstallKey } from "../../../auth/install-key.ts";
 import { open, seal } from "../../../auth/secret-box.ts";
 import { newToken, tokenHash } from "../../../auth/tokens.ts";
 import { checkDeviceAddress, normalisedAddress } from "./address.ts";
 import { qrData, type BankIdStarted } from "./provider.ts";
+import { REQUEST_TIMEOUT_MS } from "./relying-party.ts";
 import { message } from "@nortfox/i18n";
 
 /** An order works this long from the provider's answer to its start: as long as the login cookie (auth/cookies.ts). The provider ends a pending order sooner by itself. */
@@ -86,16 +93,53 @@ export function freshQrData(installKey: InstallKey, order: QrSource, at: Date): 
   return qrData(order.qr_start_token, secret.toString("utf8"), (at.getTime() - order.started_at.getTime()) / 1000);
 }
 
-/** The form of a hint code that an order keeps, as access.bankid_orders holds it: letters, 1 to 64. */
-const KEPT_HINT_CODE = /^[A-Za-z]{1,64}$/;
+/**
+ * How long a collect's claim holds the order while it asks the provider: the
+ * provider's own time-out (relying-party.ts), so no second collect asks before
+ * the first has its answer or has failed. The note of the answer sets the last
+ * ask back to the answer's time.
+ */
+export const BANKID_ASK_LEASE_MS = REQUEST_TIMEOUT_MS;
+
+/** The end of the lease of a claim at `at`. */
+export function leaseEnd(at: Date): Date {
+  return new Date(at.getTime() + BANKID_ASK_LEASE_MS);
+}
 
 /**
- * BankID's hint code as the order keeps it, for the collects that do not
- * ask BankID and for every later collect of a failed order: none for a code
- * of another form, which the table refuses.
+ * BankID's pending codes, which no failed order keeps (0019's
+ * bankid_orders_failed_code lists them with their source): those of BankID's
+ * Collect page and of the status table of issue #153's section 9.
  */
-export function keptHintCode(hintCode: string): string | null {
-  return KEPT_HINT_CODE.test(hintCode) ? hintCode : null;
+const PENDING_CODES: ReadonlySet<string> = new Set([
+  "outstandingTransaction",
+  "noClient",
+  "started",
+  "userSign",
+  "processing",
+  "userMrtd",
+  "userFace",
+  "userStepUp",
+  "userCallConfirm",
+]);
+
+/** What the server reports of a hint code that it leaves out: never the code. */
+const ODD_HINT_CODE = "BankID gave a hint code that NortFox does not keep: of another form than letters, 1 to 64, or a pending order's code for a failed order. The answer leaves it out.";
+
+/**
+ * BankID's hint code of a pending or a failed answer as the order keeps it,
+ * and as the answer gives it: letters, 1 to 64, as the contract's hintCode
+ * and the table's bankid_orders_hint_code_form hold it; and for a failed
+ * order none of BankID's pending codes, as bankid_orders_failed_code holds
+ * it. Any other code is left out, and reported once after the answer,
+ * without the code.
+ */
+export function keptHintCode(hintCode: string, status: "pending" | "failed", later: Later): string | null {
+  if (HINT_CODE_FORM.test(hintCode) && !(status === "failed" && PENDING_CODES.has(hintCode))) {
+    return hintCode;
+  }
+  reportLater(later, new Error(ODD_HINT_CODE));
+  return null;
 }
 
 /** What a pending answer of a collect gives, of a sign-in and a verification alike. */

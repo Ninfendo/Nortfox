@@ -782,14 +782,18 @@ export const BankIdOrder = z
 
 export type BankIdOrder = z.infer<typeof BankIdOrder>;
 
-/** What a hint code and fresh QR data say while an order waits. */
-const HINT_CODE = z.string().optional().meta({
+/** The form of a hint code that NortFox gives: letters, 1 to 64 (issue section 6). */
+export const HINT_CODE_FORM = /^[A-Za-z]{1,64}$/;
+
+/** What a hint code says while an order waits, and once BankID has failed it: of a sign-in and a verification alike. */
+export const HINT_CODE = z.string().regex(HINT_CODE_FORM).optional().meta({
   description:
     "BankID's hint code, which tells the screen what to show: such as outstandingTransaction or userSign while the order waits, " +
     "or userCancel or expiredTransaction once BankID has failed the order. The order keeps BankID's last code: a collect that comes within two seconds of the last ask of BankID gives it, " +
     "and every later collect of a failed order gives BankID's failed code. BankID's answer to the start has none, so the order keeps no code until a collect first asks BankID, two seconds after the start, " +
     "and the collects before it give none. An order that NortFox failed, such as on a wrong nonce, gives none, " +
-    "and neither does an order for this device that BankID has completed while its nonce has not come.",
+    "and neither does an order for this device that BankID has completed while its nonce has not come. " +
+    "A code is letters, 1 to 64: one of another form that BankID sends is left out, and the server reports it.",
 });
 const FRESH_QR_DATA = secret(z.string().meta({ description: "While an order for another device is pending: the data of BankID's animated QR code now." })).optional();
 
@@ -858,7 +862,9 @@ export const startBankIdVerification = defineOperation({
     "A new personal e-mail address, enrolTotp, updateTwoStep, createRecoveryCode and linkOidc get 422 password-verification-required. " +
     "kind says how the person uses the BankID app: other-device gives qrData, and this-device gives autoStartToken and a return URL with a nonce, to returnPath on the install's origin, or to /me. " +
     "The order is bound to this session: no other session finds, collects or uses it. " +
-    "The answer gives the order's id once, and collectBankIdVerification follows. With no BankID provider set up for the install, it gets 422 bankid-not-configured. " +
+    "The answer gives the order's id once, and collectBankIdVerification follows. " +
+    "BankID's order for the personnummer that is already in progress gets 422 bankid-already-in-progress, BankID's failure 502 bankid-failed, and BankID's maintenance 503 bankid-unavailable with Retry-After. " +
+    "With no BankID provider set up for the install, it gets 422 bankid-not-configured. " +
     SESSION_ONLY,
   body: z
     .strictObject({
@@ -871,6 +877,7 @@ export const startBankIdVerification = defineOperation({
   status: 201,
   permission: "signed-in",
   session: "only",
+  bankId: "start",
   tool: `Starts a BankID verification of a change of your login data. ${BROWSER_SESSION}`,
   writes: true,
 });
@@ -890,6 +897,7 @@ export const collectBankIdVerification = defineOperation({
     "An order for this device completes only with its nonce in the body: until it comes, an order that BankID has completed answers pending, with no hint code. " +
     "A nonce that is not the order's, and a device that BankID saw at another address than the order's public start address of the same family, fail the order with 422 verification-failed. " +
     "A signature by another personnummer fails the order, with no hint code. An order that is unknown, used, past its 10 minutes, another person's or another session's gets 422 verification-failed. " +
+    "While BankID is down for maintenance a collect answers pending, with the kept hint code; BankID's failure, and its third maintenance answer in a row, fail the order with 502 bankid-failed. " +
     "With no BankID provider set up for the install, it gets 422 bankid-not-configured. " +
     SESSION_ONLY,
   params: z.strictObject({ orderId: z.string().regex(BANKID_ORDER_ID).meta({ description: "The order's id, which startBankIdVerification gave." }) }),
@@ -897,6 +905,7 @@ export const collectBankIdVerification = defineOperation({
   output: BankIdVerificationStatus,
   permission: "signed-in",
   session: "only",
+  bankId: "collect",
   tool: `Collects a BankID verification of a change of your login data. ${BROWSER_SESSION}`,
   writes: true,
 });

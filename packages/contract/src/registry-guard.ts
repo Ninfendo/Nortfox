@@ -16,7 +16,7 @@ import { z } from "zod";
 import { personalPointers, secretPointers } from "./fields.ts";
 import { IDEMPOTENCY_KEY_ARGUMENT, IDEMPOTENCY_KEY_HEADER } from "./idempotency-key.ts";
 import { jsonSchemaOf, type JsonSchema } from "./json-schema.ts";
-import { COMPANY_SOURCES, METHODS, NONE, OPEN_PERMISSIONS, PUBLIC, SIGNED_IN, VERIFIES, securityOf } from "./operation.ts";
+import { BANKID_MARKS, COMPANY_SOURCES, METHODS, NONE, OPEN_PERMISSIONS, PUBLIC, SIGNED_IN, VERIFIES, securityOf } from "./operation.ts";
 import { SCOPES } from "./scopes.ts";
 
 const ID = /^[a-z][A-Za-z0-9]{0,63}$/;
@@ -25,8 +25,16 @@ const PARAMETER = String.raw`\{[a-z][A-Za-z0-9]*\}`;
 /** /v1, a word, and then words or {parameter} segments. */
 const PATH = new RegExp(`^/v1/${WORD}(/(${WORD}|${PARAMETER}))*$`);
 
-/** The marks of x-nortfox, in the order they are read. */
-const MARKS = ["permission", "scope", "tool", "assistant", "writes", "list", "session", "company", "personalOutput", "secretOutput", "verifies"];
+/** The marks of x-nortfox, in the order they are read. The last ones are optional: an entry without one has none of it. */
+const MARKS = ["permission", "scope", "tool", "assistant", "writes", "list", "session", "company", "personalOutput", "secretOutput", "verifies", "bankId"];
+
+/** The operations that ask BankID and answer its errors, with the bankId mark each has (slice 2f, plan F28). */
+const BANKID_MARKED: ReadonlyMap<string, string> = new Map([
+  ["startBankIdLogin", "start"],
+  ["startBankIdVerification", "start"],
+  ["collectBankIdLogin", "collect"],
+  ["collectBankIdVerification", "collect"],
+]);
 
 /** The fields of a body that carry a password or a code of the person's, which an operation that needs an actor checks before it runs. */
 const VERIFYING_FIELDS: readonly string[] = ["verification", "password", "oldPassword", "code"];
@@ -180,7 +188,23 @@ function markProblems(name: string, meta: Entry, permissions: ReadonlySet<string
   if (verifies !== null && !(VERIFIES as readonly unknown[]).includes(verifies)) {
     problems.push(`${name} verifies ${shown(verifies)}. It is "password", "code" or null.`);
   }
-  return problems;
+  return [...problems, ...bankIdMarkProblems(name, meta)];
+}
+
+/** What is wrong with the bankId mark: it is "start" or "collect", and only the two starts and the two collects have it, each its own. */
+function bankIdMarkProblems(name: string, meta: Entry): string[] {
+  if (!Object.hasOwn(meta, "bankId")) {
+    return [];
+  }
+  const mark = meta["bankId"];
+  if (!(BANKID_MARKS as readonly unknown[]).includes(mark)) {
+    return [`${name} has the bankId mark ${shown(mark)}. It is "start" or "collect".`];
+  }
+  const own = BANKID_MARKED.get(name);
+  if (own === undefined) {
+    return [`${name} has the bankId mark ${shown(mark)}, which only startBankIdLogin, startBankIdVerification, collectBankIdLogin and collectBankIdVerification have.`];
+  }
+  return mark === own ? [] : [`${name} has the bankId mark ${shown(mark)}. Its mark is ${JSON.stringify(own)}.`];
 }
 
 /** Why an operation names no scope, or undefined for one that a token may call by a scope. */

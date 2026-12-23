@@ -637,9 +637,16 @@ describe("the BankID sign-in", () => {
       const text = JSON.stringify(error) + String((error as Error).stack) + String((error as Error).cause);
       expect(text.includes(digits) || text.includes(person.personalIdentityNumber)).toBe(false);
     }
-    // The order still works once the provider answers.
+    // An error of no source of BankID's is NortFox's own (slice 2f, part 3b): the order failed with the own-error mark, so a later
+    // collect answers 500 again, asks the provider nothing, and reports a notice of its own, not the provider's error.
+    expect(await orderRow(order.orderId)).toMatchObject({ status: "failed", identity_id: null, used: false });
+    const collects = fake.collects;
     server.clock.advance(BANKID_PACE_MS);
-    expect((await collectLogin(server, order.orderId, order.login)).status).toBe(200);
+    expect((await collectLogin(server, order.orderId, order.login)).status).toBe(500);
+    expect(fake.collects).toBe(collects);
+    expect(server.reports.slice(reports + 2).map((error) => (error instanceof Error ? error.message : String(error)))).toEqual([
+      "A BankID order that failed on an error of NortFox's own at an earlier collect was collected again.",
+    ]);
     server.reports.splice(reports);
   });
 

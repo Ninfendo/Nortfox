@@ -931,13 +931,31 @@ describe("the two kinds of BankID order", () => {
       return person === null ? anonymously<T>(client, sql, values) : asPerson(client, person, async () => (await client.query<T>(sql, [...values])).rows);
     }
 
-    async function claim(order: string, at: Date, person: string | null = null, client = app): Promise<boolean | undefined> {
-      return (await run<{ claimed: boolean }>("SELECT access.claim_bankid_collect($1, $2) AS claimed", [order, at], person, client))[0]?.claimed;
+    /** Claims the right to ask at `at`, with a lease that ends at `leaseEnd`: by default at `at`, so the claim holds the pace alone. */
+    async function claim(order: string, at: Date, person: string | null = null, client = app, leaseEnd = at): Promise<boolean | undefined> {
+      return (await run<{ claimed: boolean }>("SELECT access.claim_bankid_collect($1, $2, $3) AS claimed", [order, at, leaseEnd], person, client))[0]?.claimed;
     }
 
-    /** Notes BankID's pending answer with `code`, or with maintenance its answer that it is down: the count of maintenance answers in a row after, or null. */
-    async function note(order: string, code: string | null, maintenance = false, person: string | null = null): Promise<number | null | undefined> {
-      return (await run<{ count: number | null }>("SELECT access.note_bankid_pending($1, $2, $3) AS count", [order, code, maintenance], person))[0]?.count;
+    /**
+     * Notes BankID's pending answer with `code`, or with maintenance its
+     * answer that it is down: the count of maintenance answers in a row after,
+     * or null. With the ask's lease and the answer's time, an order that still
+     * holds that lease gets the answer's time as its last ask.
+     */
+    async function note(
+      order: string,
+      code: string | null,
+      maintenance = false,
+      person: string | null = null,
+      lease: { readonly end: Date; readonly answered: Date } | null = null,
+    ): Promise<number | null | undefined> {
+      return (
+        await run<{ count: number | null }>(
+          "SELECT access.note_bankid_pending($1, $2, $3, $4, $5) AS count",
+          [order, code, maintenance, lease?.end ?? null, lease?.answered ?? null],
+          person,
+        )
+      )[0]?.count;
     }
 
     function cancelLogin(order: Opened, at = later(T0, 3), binding = order.binding, client = app): Promise<Cancelled[]> {
@@ -1037,6 +1055,47 @@ describe("the two kinds of BankID order", () => {
       );
       expect([...claims].sort()).toEqual([false, true]);
       expect(await paceOf(order.id)).toMatchObject({ collected_at: seconds(2) });
+    });
+
+    // The lease (0020): a claim holds the order for its whole ask, not for the pace alone.
+    it("holds a claimed order until its lease ends, and the note of its own ask sets the last ask back to the answer's time", async () => {
+      const order = await openLogin();
+      // The claim at 2.0 holds the order for the provider's time-out, 10 seconds.
+      expect(await claim(order.id, seconds(2), null, app, seconds(12))).toBe(true);
+      expect(await paceOf(order.id)).toMatchObject({ collected_at: seconds(12) });
+      for (const at of [seconds(4), seconds(5), seconds(9), seconds(13.999)]) {
+        expect(await claim(order.id, at), String(at)).toBe(false);
+      }
+      // BankID answered the ask at 5.0: the last ask is the answer's time, and the pace runs from it.
+      expect(await note(order.id, "userSign", false, null, { end: seconds(12), answered: seconds(5) })).toBe(0);
+      expect(await paceOf(order.id)).toMatchObject({ collected_at: seconds(5), hint_code: "userSign" });
+      expect(await claim(order.id, seconds(6.999))).toBe(false);
+      expect(await claim(order.id, seconds(7), null, app, seconds(17))).toBe(true);
+      // A maintenance answer of its own ask sets it back too.
+      expect(await note(order.id, null, true, null, { end: seconds(17), answered: seconds(8) })).toBe(1);
+      expect(await paceOf(order.id)).toMatchObject({ collected_at: seconds(8), hint_code: "userSign", maintenance_count: 1 });
+    });
+
+    it("ends a lease that no note follows, as after a crash before the note, at its end: a claim may come the pace's two seconds after it", async () => {
+      const order = await openLogin();
+      expect(await claim(order.id, seconds(2), null, app, seconds(12))).toBe(true);
+      expect(await claim(order.id, seconds(12))).toBe(false);
+      expect(await claim(order.id, seconds(13.999))).toBe(false);
+      expect(await claim(order.id, seconds(14), null, app, seconds(24))).toBe(true);
+      expect(await paceOf(order.id)).toMatchObject({ collected_at: seconds(24) });
+    });
+
+    it("keeps a later claim's lease when the note of an earlier ask comes after it, and claims nothing with a lease that ends before its claim", async () => {
+      const order = await openLogin();
+      expect(await claim(order.id, seconds(2), null, app, seconds(12))).toBe(true);
+      expect(await claim(order.id, seconds(14), null, app, seconds(24))).toBe(true);
+      // The first ask's answer is noted late: its code is BankID's, but the lease is no more its own.
+      expect(await note(order.id, "userSign", false, null, { end: seconds(12), answered: seconds(11) })).toBe(0);
+      expect(await paceOf(order.id)).toMatchObject({ collected_at: seconds(24), hint_code: "userSign" });
+      expect(await claim(order.id, seconds(25.999))).toBe(false);
+      const other = await openLogin();
+      expect(await claim(other.id, seconds(2), null, app, seconds(1.999))).toBe(false);
+      expect(await paceOf(other.id)).toMatchObject({ collected_at: T0 });
     });
 
     it("keeps BankID's last pending hint code, counts its maintenance answers in a row up to three, and notes nothing on an order that is not pending", async () => {
@@ -1488,12 +1547,12 @@ describe("the two kinds of BankID order", () => {
         { signature: `access.cancel_bankid_login(bytea,bytea,${TIME})`, app: true },
         { signature: `access.cancel_bankid_verification(bytea,bytea,${TIME})`, app: true },
         { signature: `access.cancel_own_bankid_orders(text,bytea,${TIME})`, app: true },
-        { signature: `access.claim_bankid_collect(uuid,${TIME})`, app: true },
+        { signature: `access.claim_bankid_collect(uuid,${TIME},${TIME})`, app: true },
         { signature: `access.complete_bankid_login(uuid,text,${TIME})`, app: true },
         { signature: `access.complete_bankid_verification(uuid,text,${TIME})`, app: true },
         { signature: `access.confirm_bankid_login(uuid,bytea,text,${TIME})`, app: true },
         { signature: `access.fail_bankid_order(uuid,text,boolean,${TIME})`, app: true },
-        { signature: `access.note_bankid_pending(uuid,text,boolean)`, app: true },
+        { signature: `access.note_bankid_pending(uuid,text,boolean,${TIME},${TIME})`, app: true },
         { signature: `access.open_bankid_login(bytea,bytea,uuid,text,bytea,bytea,text,text,bytea,${TIME},${TIME})`, app: true },
         { signature: `access.open_bankid_verification(bytea,bytea,text,bytea,bytea,text,bytea,text,text,bytea,${TIME},${TIME})`, app: true },
         { signature: `access.use_bankid_verification(bytea,bytea,text,bytea,${TIME})`, app: true },

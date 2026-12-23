@@ -2013,7 +2013,9 @@ const HINT_CODE = {
     "or userCancel or expiredTransaction once BankID has failed the order. The order keeps BankID's last code: a collect that comes within two seconds of the last ask of BankID gives it, " +
     "and every later collect of a failed order gives BankID's failed code. BankID's answer to the start has none, so the order keeps no code until a collect first asks BankID, two seconds after the start, " +
     "and the collects before it give none. An order that NortFox failed, such as on a wrong nonce, gives none, " +
-    "and neither does an order for this device that BankID has completed while its nonce has not come.",
+    "and neither does an order for this device that BankID has completed while its nonce has not come. " +
+    "A code is letters, 1 to 64: one of another form that BankID sends is left out, and the server reports it.",
+  pattern: "^[A-Za-z]{1,64}$",
   type: "string",
 };
 

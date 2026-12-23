@@ -150,6 +150,7 @@ export {
   BankIdVerificationStatus,
   ChangeVerification,
   EmailChange,
+  HINT_CODE_FORM,
   LANGUAGES,
   Me,
   OIDC_KINDS,

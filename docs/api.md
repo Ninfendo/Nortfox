@@ -566,6 +566,7 @@ The registry keeps the names apart, so a pointer is never ambiguous. The same re
 | 422 | `bankid-login-required` | A BankID verification in a session that did not come from a BankID login: `startBankIdVerification`, or a change that gives an order, at `/verification`. |
 | 422 | `password-verification-required` | A BankID verification of a change that only the password approves. `startBankIdVerification` refuses a new personal e-mail address, at `/change/email`, and `enrolTotp`, `updateTwoStep`, `createRecoveryCode` and `linkOidc`, at `/operation`. An `updateMe` that gives a BankID order with a new personal e-mail address gets it at `/verification`. |
 | 422 | `bankid-session-not-allowed` | A session from a BankID login asked `createApiToken`, `createClient`, `rotateClientSecret` or `approveAuthorizationRequest`, which it may not. |
+| 422 | `bankid-already-in-progress` | BankID has an order in progress for the personnummer already, which only an order with one, a verification, meets: `startBankIdVerification` (BankID's errors). |
 | 422 | `oidc-not-configured` | The path of `startOidcLink` or `linkOidc` names an OIDC provider that the install's providers file does not set up. A sign-in carries the code to the login page instead (Signing in, OIDC). |
 | 422 | `oidc-link-failed` | `linkOidc`: the state fits no unused link request of this session and provider within its 10 minutes, or the provider refused the code. |
 | 422 | `oidc-account-taken` | `linkOidc`: another NortFox ID has linked the provider's account. |
@@ -588,7 +589,9 @@ The registry keeps the names apart, so a pointer is never ambiguous. The same re
 | 429 | `too-many-attempts` | An attempt came too soon after failed ones, or while its step is locked. `Retry-After` gives the seconds to wait. |
 | 429 | `too-many-requests` | More requests came from one address than its limit allows: to the operations that run before sign-in, and to the MCP login's endpoints and documents (Signing in, The limits). `Retry-After` gives the seconds to wait. |
 | 500 | `internal-error` | The server failed. |
+| 502 | `bankid-failed` | BankID failed the order, could not be reached, or answered out of its form, at a BankID start or collect; or BankID was down for maintenance at three collects of the order in a row. The order has failed, and the page asks no more (BankID's errors). |
 | 503 | `server-busy` | The server checks as many passwords as it can at once. `Retry-After` gives the seconds to wait. |
+| 503 | `bankid-unavailable` | BankID is down for maintenance at a BankID start. `Retry-After` gives the seconds to wait (BankID's errors). |
 
 The field problems:
 

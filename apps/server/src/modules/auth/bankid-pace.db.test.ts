@@ -398,7 +398,7 @@ describe("the pace of a BankID order", () => {
   });
 
   describe("the order as it is", () => {
-    // Part 3b drops such a code from the answer too, and reports it (S6); here the order keeps none of it.
+    // The answer leaves such a code out too, and the server reports it (S6, bankid-errors.db.test.ts); here the order keeps none of it.
     it("keeps no hint code of another form than letters, 1 to 64 of them: a later collect that may not ask answers none, and a failed order none", async () => {
       const pending = await startedLogin(server);
       const from = clock.now().getTime();
