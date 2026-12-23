@@ -11,9 +11,12 @@
 // Engelska as radio items: choosing one calls updateMe with a key, loads its
 // texts, and the page is in that language at once, <html lang> too, with
 // the menu closed and a confirmation in the frame's status. A failure shows
-// at the top of the content area, with "Försök igen" on the same key. While
-// offline, Språk's items and the logout say "Kräver anslutning". The people
-// and companies are made up.
+// at the top of the content area, with "Försök igen" on the same key. The
+// same language chosen again while its change runs sends nothing more.
+// Under 768 px a language chosen in the sheet closes the sheet, so its
+// confirmation or its failure is seen and read, and focus goes to "Öppna
+// menyn". While offline, Språk's items and the logout say "Kräver
+// anslutning". The people and companies are made up.
 
 import type { Me, Profile, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
@@ -23,6 +26,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { COMPANY, MY_APPEARANCE, NO_METHODS, SESSION, SESSION_IN_COMPANY, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
+import { coveredOrHidden } from "../../test/seen.ts";
 import { openUserMenu, userMenuButton } from "../../test/user-menu.ts";
 
 const { t } = translator("sv", sv);
@@ -149,6 +153,53 @@ describe("the user menu", () => {
     expect(keys).toHaveLength(2);
     expect(keys[1]).toBe(keys[0]);
     expect(page.getByRole("alert").elements()).toEqual([]);
+  });
+
+  it("sends no second change of the language while the first runs, so no refusal stays once it has succeeded", async () => {
+    await page.viewport(1280, 800);
+    const first = deferred<Profile>();
+    const running = new Set<string>();
+    // The server refuses a key that a request still runs with (docs/api.md).
+    const updateMe = vi.fn((_input: { readonly language?: "sv" | "en" }, { idempotencyKey }: { readonly idempotencyKey: string }) => {
+      if (running.has(idempotencyKey)) {
+        return Promise.reject(refusal(409, "idempotency-key-in-use", "Made-up detail of idempotency-key-in-use."));
+      }
+      running.add(idempotencyKey);
+      return first.promise;
+    });
+    await renderApp(frameClient(undefined, { updateMe }), "/");
+    await openUserMenu();
+    await page.getByRole("menuitem", { name: starting(t("user-menu.language")) }).click();
+    await page.getByRole("menuitemradio", { name: t("language.en") }).click();
+    await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+    // The change runs: the menu still shows Svenska, and Engelska is chosen again.
+    await openUserMenu();
+    await page.getByRole("menuitem", { name: starting(t("user-menu.language")) }).click();
+    await expect.element(page.getByRole("menuitemradio", { name: t("language.sv") })).toHaveAttribute("aria-checked", "true");
+    await page.getByRole("menuitemradio", { name: t("language.en") }).click();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(updateMe).toHaveBeenCalledTimes(1);
+    first.resolve(profileIn("en"));
+    await expect.element(page.getByRole("heading", { level: 1, name: english.t("start.title") })).toBeVisible();
+    await expect.element(page.getByRole("status").filter({ hasText: english.t("user-menu.language-is-en") })).toBeVisible();
+    expect(page.getByRole("alert").elements()).toEqual([]);
+  });
+
+  it.each(["fails", "succeeds"] as const)("closes the sheet under 768 px when Språk %s from it, so its look is seen and heard, and gives focus to Öppna menyn", async (how) => {
+    await page.viewport(360, 740);
+    const updateMe = vi.fn(() => (how === "fails" ? Promise.reject(refusal(500, "internal-error", t("problem.internal-error"))) : Promise.resolve(profileIn("en"))));
+    await renderApp(frameClient(undefined, { updateMe }), "/");
+    await openUserMenu();
+    await page.getByRole("menuitem", { name: starting(t("user-menu.language")) }).click();
+    await page.getByRole("menuitemradio", { name: t("language.en") }).click();
+    const look =
+      how === "fails" ? page.getByRole("alert").filter({ hasText: t("user-menu.language-failed") }) : page.getByRole("status").filter({ hasText: english.t("user-menu.language-is-en") });
+    await expect.element(look).toBeVisible();
+    await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
+    expect(coveredOrHidden(look.element())).toEqual([]);
+    const toggle = page.getByRole("button", { name: (how === "fails" ? t : english.t)("frame.open-menu"), exact: true });
+    await expect.element(toggle).toHaveFocus();
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
   });
 
   it("says Kräver anslutning on Språk's items and the logout while offline, and sends nothing", async () => {

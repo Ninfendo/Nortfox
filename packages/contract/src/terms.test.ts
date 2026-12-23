@@ -373,8 +373,13 @@ const TERMS: readonly (readonly [string, readonly string[]])[] = [
       "NewClient.clientSecret",
     ],
   ],
-  ["Utseende, Mitt utseende / appearance", ["MyAppearance", "MyAppearance.source", "MyAppearance.values", "AppearanceValues", "AppearanceCatalogue", "AppearanceCatalogue.locks"]],
+  [
+    "Utseende, Mitt utseende / appearance",
+    ["MyAppearance", "MyAppearance.source", "MyAppearance.values", "AppearanceValues", "AppearanceValues.singleKeyShortcuts", "AppearanceCatalogue", "AppearanceCatalogue.locks"],
+  ],
   ["Talformat / number format", ["AppearanceValues.numberFormat"]],
+  // Slice 2d, part 4b.
+  ["Kortkommandon med en tangent / single-key shortcuts", ["AppearanceValues.singleKeyShortcuts"]],
   ["(no screen word) / sign-in methods", ["LoginMethods", "LoginMethods.bankId", "LoginMethods.oidcProviders", "LoginMethods.logos"]],
   [
     "(no screen word) / consent",

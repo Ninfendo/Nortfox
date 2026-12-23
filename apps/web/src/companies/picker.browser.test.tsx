@@ -7,7 +7,8 @@
 // sends the search at once and moves to no row of the last query, and a
 // new query that takes away the row with focus gives focus back to the
 // search field. "Senaste" comes from listRecentCompanies and hides while a
-// search runs. "Alla företag" loads more as the page scrolls, and the count
+// search runs; while it is read again, its rows stay with the thin line at
+// the top. "Alla företag" loads more as the page scrolls, and the count
 // line shows when the total is more than the rows shown, in a status that
 // stays while a search loads. A next page refused for its cursor, as after
 // a restart of the server, starts the list again and keeps its rows, once.
@@ -185,6 +186,28 @@ describe("the company picker's page", () => {
     await userEvent.keyboard("{Enter}");
     await expect.poll(() => selectCompany.mock.calls.length).toBe(1);
     expect(selectCompany.mock.calls[0]?.[0]).toEqual({ companyId: COMPANY.id });
+  });
+
+  it("shows the thin line while Senaste alone is read again, and keeps its rows (rules.md, section 5)", async () => {
+    const { client, listRecentCompanies } = pickerClient([COMPANY, COMPANY_B], [COMPANY_B]);
+    await renderApp(client, "/companies");
+    const recent = page.getByRole("region", { name: t("companies.recent") });
+    await expect.element(recent).toBeVisible();
+    const wait = holdSearchWait();
+    await search().fill("Lambda");
+    wait.end();
+    await expect.element(recent).not.toBeInTheDocument();
+    // The search goes: Senaste is read again, and its answer is held, while Alla företag answers at once.
+    const again = deferred<{ companies: CompanyChoice[] }>();
+    listRecentCompanies.mockImplementationOnce(() => again.promise);
+    await search().fill("");
+    wait.end();
+    await expect.poll(() => listRecentCompanies.mock.calls.length).toBe(2);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(document.querySelector("[data-slot=refreshing]")).not.toBeNull();
+    await expect.element(recent.getByRole("button", { name: new RegExp(`^${COMPANY_B.name}`) })).toBeVisible();
+    again.resolve({ companies: [choiceOf(COMPANY_B)] });
+    await expect.poll(() => document.querySelector("[data-slot=refreshing]")).toBeNull();
   });
 
   it("gives focus back to the search field when a new query takes away the row that had it", async () => {

@@ -70,6 +70,9 @@ describe("the values of updateMyAppearance", () => {
     const schema = jsonSchemaOf(AppearanceValues, "input") as { properties: Record<string, { type?: string }>; required: string[] };
     expect(schema.properties["singleKeyShortcuts"]?.type).toBe("boolean");
     expect(schema.required).toContain("singleKeyShortcuts");
+    // The operation's description, which openapi.json and the client carry, names the switch's own code.
+    expect(updateMyAppearance.description).toContain("singleKeyShortcuts is a boolean, and any other value gets 400 invalid-type");
+    expect(updateMyAppearance.description).not.toContain("Each value is an id of the catalogue");
   });
 
   it("list every allowed value in the schema that openapi.json and the MCP tool carry", () => {

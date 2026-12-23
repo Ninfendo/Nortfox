@@ -4,7 +4,8 @@
 // I35's half; plan 2.18; D55), in light and in dark: the browser's dark
 // setting comes from Playwright's colorScheme, which the pages follow, as
 // the default look has the mode system. The frame is checked as it shows,
-// with the user menu open, and with Kortkommandon open. The login page's
+// with the user menu open, and with Kortkommandon open, and the
+// server-failed look in the frame and in Kortkommandon. The login page's
 // run is login.spec.ts's, slice 2d's part 5 runs the side panel and Mitt
 // utseende, and part 6 its own pages.
 
@@ -61,6 +62,31 @@ for (const scheme of ["light", "dark"] as const) {
       await chooseInUserMenu(page, owner.name, t("user-menu.shortcuts"));
       await expect(page.getByRole("dialog", { name: t("shortcuts.title") })).toBeVisible();
       await expect(page.getByRole("switch", { name: t("shortcuts.single-key") })).toBeVisible();
+      expect(await violations(page)).toEqual([]);
+    });
+
+    test(`has no violation that axe finds in the server-failed look, with Kopiera fel-ID, in the frame and in Kortkommandon (I35, ${scheme})`, async ({ page }) => {
+      const { alfa, owner } = world();
+      await signIn(page, "owner");
+      // getMe and getMyAppearance answer a 500 with an error id, as the server does (S2).
+      await page.route(
+        (url) => url.pathname === "/v1/me" || url.pathname === "/v1/me/appearance",
+        (route) =>
+          route.fulfill({
+            status: 500,
+            contentType: "application/problem+json",
+            body: JSON.stringify({ type: "about:blank", title: "Internal Server Error", status: 500, detail: "Made up.", code: "internal-error", errorId: "0c0ffee0-0000-4000-8000-0000000000e7" }),
+          }),
+      );
+      await page.getByRole("region", { name: t("companies.all") }).getByRole("button", { name: startOf(alfa.name) }).click();
+      const look = page.getByRole("alert").filter({ hasText: t("frame.me-failed") });
+      await expect(look.getByRole("button", { name: t("outside.copy-error-id") })).toBeVisible();
+      await lookIn(page, scheme);
+      await page.waitForLoadState("networkidle");
+      expect(await violations(page)).toEqual([]);
+      await chooseInUserMenu(page, owner.name, t("user-menu.shortcuts"));
+      const dialog = page.getByRole("dialog", { name: t("shortcuts.title") });
+      await expect(dialog.getByRole("alert").getByRole("button", { name: t("outside.copy-error-id") })).toBeVisible();
       expect(await violations(page)).toEqual([]);
     });
   });

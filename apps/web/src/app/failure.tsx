@@ -10,13 +10,18 @@
 // every one while the browser is offline (rules.md, section 5). "Försök igen" is the view's
 // primary where the look stands alone. In a form, which has its
 // own primary, such as the login page's "Logga in", it is an outline button
-// (one primary per view, rules.md section 7).
+// (one primary per view, rules.md section 7). An outline button's own fill
+// in dark would bring its text, the destructive ink, below 4.5:1 over the
+// tint, so the look's outline buttons have none there, but on hover.
 
 import { Button } from "@nortfox/ui";
 import { ServerOff } from "lucide-react";
 import type { Ref } from "react";
 import { useOnline } from "./online.ts";
 import { useTexts } from "./texts.tsx";
+
+/** An outline button on the destructive tint: no fill of its own in dark, so its text keeps 4.5:1 over the tint. */
+const ON_TINT = "dark:bg-transparent dark:hover:bg-input/50";
 
 export interface ServerFailedProps {
   /** What did not happen. */
@@ -45,11 +50,11 @@ export function ServerFailed({ text, errorId, onRetry, busy = false, disabledRea
         <span>{text}</span>
       </p>
       <div className="flex flex-wrap gap-2">
-        <Button type="button" variant={inForm ? "outline" : "default"} busy={busy} disabledReason={reason} onClick={onRetry}>
+        <Button type="button" variant={inForm ? "outline" : "default"} className={inForm ? ON_TINT : undefined} busy={busy} disabledReason={reason} onClick={onRetry}>
           {t("outside.retry")}
         </Button>
         {errorId !== undefined && (
-          <Button type="button" variant="outline" onClick={() => void navigator.clipboard.writeText(errorId)}>
+          <Button type="button" variant="outline" className={ON_TINT} onClick={() => void navigator.clipboard.writeText(errorId)}>
             {t("outside.copy-error-id")}
           </Button>
         )}

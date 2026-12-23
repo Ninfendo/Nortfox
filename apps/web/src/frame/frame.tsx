@@ -188,7 +188,7 @@ export default function Frame({ session, moved, sidebar, menu = MENU, pages = PA
           </TooltipProvider>
         </SidebarContent>
         <SidebarFooter className="p-2">
-          <UserMenu session={session} me={me.data} language={language} logout={logout} />
+          <UserMenu session={session} me={me.data} language={language} logout={logout} toggle={toggle} />
         </SidebarFooter>
       </Sidebar>
       <SidebarInset className="h-svh min-w-0">

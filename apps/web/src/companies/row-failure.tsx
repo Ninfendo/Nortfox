@@ -20,12 +20,14 @@ export interface RowFailureProps {
   /** The text of a refusal by its code, when the screen has its own words for it; undefined for the server's text, which shows when none is given. */
   readonly refusalText?: (code: string) => string | undefined;
   readonly onRetry: () => void;
+  /** Whether the failure stands in a view with a primary of its own, such as a dialog, so "Försök igen" is an outline button (failure.tsx). */
+  readonly inForm?: boolean | undefined;
 }
 
 /** No words of the screen's own for a refusal: the server's text shows. */
 const serversText = (): undefined => undefined;
 
-export function RowFailure({ failure, failedText, refusalText = serversText, onRetry }: RowFailureProps) {
+export function RowFailure({ failure, failedText, refusalText = serversText, onRetry, inForm }: RowFailureProps) {
   if (failure.kind === "signed-out") {
     return null;
   }
@@ -49,5 +51,5 @@ export function RowFailure({ failure, failedText, refusalText = serversText, onR
       </p>
     );
   }
-  return <ServerFailed text={failedText} errorId={errorIdOf(failure)} onRetry={onRetry} />;
+  return <ServerFailed text={failedText} errorId={errorIdOf(failure)} onRetry={onRetry} inForm={inForm} />;
 }

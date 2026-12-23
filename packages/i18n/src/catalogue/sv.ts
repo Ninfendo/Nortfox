@@ -106,8 +106,9 @@ export const sv = {
   // the dialog's line, its keys and their actions, and "Kortkommandon med
   // en tangent" are app-shell.md's; the switch's name is provisional
   // there. The keys' own signs are texts too, so no screen holds a literal.
-  // A failed change of the language, and the offline bar of the frame, are
-  // NortFox's own, provisional. The status of a save is theming.md's.
+  // A failed change of the language, a failed read of the switch, and the
+  // offline bars of the frame and of the company picker are NortFox's own,
+  // provisional. The status of a save is theming.md's.
   "user-menu.language": "Språk",
   "user-menu.shortcuts": "Kortkommandon",
   "language.sv": "Svenska",

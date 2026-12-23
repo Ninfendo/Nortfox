@@ -15,7 +15,8 @@
 // too, where Tailwind's md, 48rem, would move.
 // The current entry is found as the routes match an address, with a
 // trailing slash or in another letter case too. A failed logout shows its
-// look in full, under the top bar. At 360 px the sheet
+// look in full, under the top bar; chosen in the sheet, it closes the sheet,
+// so nothing covers the look, and focus goes to the toggle. At 360 px the sheet
 // is min(288px, 85%) wide. An entry whose operation's permission the
 // session lacks is hidden, and its address shows the you-may-not look with
 // the permission's label and that a system administrator of the company can
@@ -36,6 +37,7 @@ import { page, userEvent } from "vitest/browser";
 import { COMPANY, COMPANY_B, MY_APPEARANCE, SESSION_IN_COMPANY, choiceOf, companiesPage, deferred, fakeClient, madeUpCompanies, meIn, refusal } from "../../test/fake-client.ts";
 import { setDefaultFontSize } from "../../test/font-size.ts";
 import { renderApp } from "../../test/render-app.tsx";
+import { coveredOrHidden } from "../../test/seen.ts";
 import { chooseInUserMenu, userMenuButton } from "../../test/user-menu.ts";
 import { TAB_CHANNEL } from "../app/tabs.ts";
 import { StartPage } from "../start/start-page.tsx";
@@ -270,14 +272,16 @@ describe("the frame", () => {
     await renderApp(client, "/", { menu: TEST_MENU });
     const bar = page.getByRole("banner");
     await chooseInUserMenu(t("session.logout"));
-    // Under 768 px the sheet stays open over the page: Esc closes it, as a person does to read the failure.
-    if (width < 768) {
-      await userEvent.keyboard("{Escape}");
-    }
     const text = page.getByText(t("session.logout-failed"));
     await expect.element(text).toBeVisible();
     const header = bar.element();
     const look = page.getByRole("alert").filter({ hasText: t("session.logout-failed") }).element();
+    // Under 768 px the sheet closed when the logout was chosen in it: nothing covers the look or hides it, and focus is on Öppna menyn.
+    await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
+    expect(coveredOrHidden(look)).toEqual([]);
+    if (width < 768) {
+      await expect.element(toggle(t("frame.open-menu"))).toHaveFocus();
+    }
     expect(header.contains(look)).toBe(false);
     expect(document.querySelector("#content")?.contains(look)).toBe(true);
     for (const box of [text.element().getBoundingClientRect(), look.getBoundingClientRect()]) {

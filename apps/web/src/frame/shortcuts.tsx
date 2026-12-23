@@ -11,8 +11,11 @@
 // appearance values (appearance.ts): it turns every one-key shortcut off at
 // once, and is saved like them, with the status line of theming.md under it.
 // Until getMyAppearance has answered with the switch's value, no one-key
-// shortcut works; when the read fails, the dialog says so in place of the
-// switch, with "Försök igen". Esc and the keys with Ctrl do not obey it.
+// shortcut works; when the read fails, the dialog shows the failure's kind
+// in place of the switch (rules.md, section 5): the server-failed look with
+// "Försök igen", and "Kopiera fel-ID" when the answer gave an error id.
+// Esc and the keys with Ctrl do not obey it. Another tab's save of the
+// switch holds here at the tab's next read of the session (appearance.ts).
 // Under 768 px the sidebar is a sheet, a modal dialog, and dialogs never
 // stack (rules.md, section 8): from the sheet, and with ? while it is open,
 // the sheet closes, the dialog opens, and when it closes focus goes to the
@@ -22,8 +25,8 @@ import { Button, Dialog, DialogClose, DialogContent, DialogDescription, DialogFo
 import { CloudOff } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { Appearance } from "../app/appearance.ts";
-import { ServerFailed } from "../app/failure.tsx";
 import { useTexts } from "../app/texts.tsx";
+import { RowFailure } from "../companies/row-failure.tsx";
 import type { PageKey } from "./menu.ts";
 
 /** Opens Kortkommandon; focus goes back to `from` when it closes, or to the sheet's toggle when it came from the sheet. */
@@ -119,8 +122,8 @@ export function Shortcuts({ page, keys, appearance, toggle, children }: Shortcut
               </div>
             ))}
           </dl>
-          {appearance.failed ? (
-            <ServerFailed text={t("appearance.read-failed")} onRetry={appearance.retry} inForm />
+          {appearance.failure !== undefined ? (
+            <RowFailure failure={appearance.failure} failedText={t("appearance.read-failed")} onRetry={appearance.retry} inForm />
           ) : values === undefined ? null : (
             <div className="flex flex-col gap-1 border-t border-border pt-4">
               <div className="flex items-center justify-between gap-4">

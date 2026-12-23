@@ -13758,7 +13758,7 @@
           "me"
         ],
         "summary": "Change your appearance",
-        "description": "Saves the signed-in person's appearance values, every one of them, and answers them as the person's own. Each value is an id of the catalogue: any other value, CSS text among them, gets 400 invalid-value at its field. The values are resolved with their locks and the AA adjustment of the colours, and each contrast pair of the modes they use is checked: a pair below its minimum refuses the save with 422 contrast-too-low, with each failing pair in data.pairs, and nothing is saved. The appearance is the person's own, and holds in every company.",
+        "description": "Saves the signed-in person's appearance values, every one of them, and answers them as the person's own. Each setting's value is an id of the catalogue: any other value, CSS text among them, gets 400 invalid-value at its field. singleKeyShortcuts is a boolean, and any other value gets 400 invalid-type. The values are resolved with their locks and the AA adjustment of the colours, and each contrast pair of the modes they use is checked: a pair below its minimum refuses the save with 422 contrast-too-low, with each failing pair in data.pairs, and nothing is saved. The appearance is the person's own, and holds in every company.",
         "x-nortfox": {
           "permission": "signed-in",
           "scope": "profile",

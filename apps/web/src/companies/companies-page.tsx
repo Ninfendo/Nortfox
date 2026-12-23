@@ -339,7 +339,7 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
   const lists =
     listFailure === undefined ? (
       <>
-        <Refreshing active={pages.isRefetching} />
+        <Refreshing active={pages.isRefetching || recent.isRefetching} />
         {loading && <Loading />}
         {recentRows.length > 0 && <Section title={t("companies.recent")}>{list("recent", recentRows, 0)}</Section>}
         {listed && (

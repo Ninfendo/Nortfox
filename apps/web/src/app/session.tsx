@@ -10,7 +10,9 @@
 // (D19). The session is the browser's, so a sign-in, a choice and a logout
 // reach the browser's other tabs (tabs.ts, D41). A tab that hears one, and
 // a tab that gains focus or becomes visible, reads the session again, and
-// shows the session's company, the picker or the login page. The tab hears
+// shows the session's company, the picker or the login page; in the same
+// company, it then reads the person's appearance again, which another tab
+// may have saved (D33, READ_AGAIN_WITH_SESSION). The tab hears
 // them from its start, while its first read runs and while the failed look
 // shows too. No news is lost, and no answer older than the tab's own change
 // of the session is taken: neither a read's nor a choice's that answers
@@ -27,7 +29,10 @@
 // tab's may have moved it first. A session that ended shows the login
 // page, and the other tabs hear "signed-out"; one that lives on stays.
 // A change of the person's own data, such as the language, is taken from
-// updateMe's answer; the other tabs take it at their next read (D41).
+// updateMe's answer; the other tabs take it at their next read (D41). A
+// read or a choice that ran meanwhile may answer with the person as they
+// were: the read is made again, and the session is read once the choice has
+// ended, so neither the change nor another tab's news is lost.
 
 import type { Session, User } from "@nortfox/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -69,7 +74,9 @@ export interface SessionApi {
   /**
    * The person's own data changed, such as the language that "Språk"
    * saved: the session takes the person as updateMe answered it. A read
-   * that began before is older, and its answer is dropped.
+   * that began before may hold the person as they were: its answer is
+   * dropped, and the read is made again. A choice that runs meanwhile is
+   * taken, and the session is read once the choices have ended.
    */
   readonly userChanged: (user: User) => void;
 }
@@ -142,6 +149,21 @@ function takePermissionsAnew(shown: Shown | undefined, session: Session): void {
   }
 }
 
+/**
+ * The meta of a query that the tab reads again after each read of the
+ * session that keeps the person and the company, such as on the tab's
+ * return: the person's appearance, which another tab may have saved
+ * meanwhile (D33). The session is read first (D41).
+ */
+export const READ_AGAIN_WITH_SESSION = { readAgainWithSession: true } as const;
+
+/** Reads again the queries of the cache that the page shows that a read of the session brings, when the read kept its key. */
+function readAgainWithSession(shown: Shown | undefined, session: Session): void {
+  if (shown?.key === keyOf(session)) {
+    void shown.cache.invalidateQueries({ predicate: (query) => query.meta?.["readAgainWithSession"] === true });
+  }
+}
+
 /** A cache of the server's data, kept in memory only. A tab re-reads the session before it refetches (D41). */
 function newCache(): QueryClient {
   return new QueryClient({ defaultOptions: { queries: { refetchOnWindowFocus: false, retry: false } } });
@@ -164,6 +186,11 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
   // Each logout of the tab's own and each end of the session. A choice's
   // answer that comes after one is dropped: the session it gives has ended.
   const ends = useRef(0);
+  // Each change of the person's own data that the tab took from updateMe's
+  // answer. A read's or a choice's answer that comes after one may hold the
+  // person as they were: the read is made again, and after the choice the
+  // session is read.
+  const users = useRef(0);
   // The reads that run, the choices that run, and the read that news or a
   // return asked for meanwhile.
   const reading = useRef(0);
@@ -186,7 +213,7 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
      */
     const once = async (why: Why): Promise<void> => {
       reading.current += 1;
-      const at = { sets: sets.current, starts: starts.current, leaves: leaves.current };
+      const at = { sets: sets.current, starts: starts.current, users: users.current, leaves: leaves.current };
       let next: SessionState | undefined;
       try {
         next = { status: "signed-in", session: await call((options) => client.getSession(options)) };
@@ -195,7 +222,8 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
         next = failure.kind === "signed-out" ? { status: "signed-out" } : why === "news" ? { status: "failed", failure } : undefined;
       }
       reading.current -= 1;
-      if (sets.current === at.sets && starts.current !== at.starts) {
+      // A choice started, or the person's data changed, while the read ran: the read is made again, as it was asked.
+      if (sets.current === at.sets && (starts.current !== at.starts || users.current !== at.users)) {
         queue(why);
         readAgain();
         return;
@@ -205,6 +233,9 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
         // News is a choice, a sign-in or a logout, the tab's own choices among them: a choice may have kept the key.
         if (why === "news" && next.status === "signed-in") {
           takePermissionsAnew(shown.current, next.session);
+        }
+        if (next.status === "signed-in") {
+          readAgainWithSession(shown.current, next.session);
         }
       }
       // The leaves that came before this read have their answer, unless it
@@ -290,7 +321,7 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
   const choosing = useCallback((): Choosing => {
     starts.current += 1;
     choices.current += 1;
-    const at = { starts: starts.current, ends: ends.current };
+    const at = { starts: starts.current, ends: ends.current, users: users.current };
     const later = () => starts.current !== at.starts && ends.current === at.ends;
     return {
       current: () => starts.current === at.starts && ends.current === at.ends,
@@ -306,6 +337,11 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
             tabs.current?.tell("company");
           }
           reads.queue("news");
+        } else if (took && ends.current === at.ends && users.current !== at.users) {
+          // The person's data changed while the choice ran, whose answer
+          // the session took: the server may have read the person before the
+          // change, so the session is read again, as on the tab's return.
+          reads.queue("back");
         }
         reads.readAgain();
       },
@@ -322,7 +358,7 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
     reads.run("left");
   }, [reads]);
   const userChanged = useCallback((user: User) => {
-    sets.current += 1;
+    users.current += 1;
     setState((was) => (was.status === "signed-in" && was.session.user.id === user.id ? { status: "signed-in", session: { ...was.session, user } } : was));
   }, []);
   const key = cacheKeyOf(state);

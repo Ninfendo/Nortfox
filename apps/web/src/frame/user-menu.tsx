@@ -13,16 +13,21 @@
 // two radio items in the same menu, Svenska and Engelska: choosing one
 // saves it at once with updateMe, loads its texts, changes the screen with
 // no reload, and closes the menu; the frame confirms it in a status, and
-// shows a failure at the top of its content area (frame.tsx). The language
-// is the person's, in every company. While the browser is offline, Språk's
-// items and the logout say "Kräver anslutning" and send nothing. The button
-// takes the ring of the sidebar's other controls.
+// shows a failure at the top of its content area (frame.tsx). While a change
+// runs, the same language chosen again sends nothing more. The language is
+// the person's, in every company. Under 768 px the menu is in the sheet,
+// and choosing a language or the logout closes the sheet too, so the
+// confirmation or the failure at the top of the content area is seen, and
+// focus goes to the sheet's toggle, "Öppna menyn" (app-shell.md: choosing an
+// item closes it). While the browser is offline, Språk's items and the
+// logout say "Kräver anslutning" and send nothing. The button takes the
+// ring of the sidebar's other controls.
 
 import type { Me, Profile } from "@nortfox/client";
 import type { Language } from "@nortfox/i18n";
-import { Badge, initialsOf, Menu, MenuContent, MenuGroup, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuShortcut, MenuTrigger } from "@nortfox/ui";
+import { Badge, initialsOf, Menu, MenuContent, MenuGroup, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuShortcut, MenuTrigger, useSidebar } from "@nortfox/ui";
 import { ChevronsUpDown, Keyboard, Languages, LogOut } from "lucide-react";
-import { useCallback, useId, useRef, useState } from "react";
+import { useCallback, useId, useRef, useState, type RefObject } from "react";
 import { failureOf, keyedWrite, type Failure, type KeyedWrite } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
 import type { Logout } from "../app/logout.tsx";
@@ -56,21 +61,29 @@ export function useLanguageChange(): LanguageChange {
   const { userChanged } = useSession();
   const [failed, setFailed] = useState<FailedChange | undefined>(undefined);
   const [confirmed, setConfirmed] = useState<Language | undefined>(undefined);
-  // The change that runs or failed, with its key.
-  const pending = useRef<{ readonly language: Language; readonly change: KeyedWrite<Profile> } | undefined>(undefined);
+  // The change that runs or failed, with its key, and whether its call runs.
+  const pending = useRef<{ readonly language: Language; readonly change: KeyedWrite<Profile>; running: boolean } | undefined>(undefined);
   const run = useCallback(
     async (language: Language) => {
-      const kept = pending.current?.language === language ? pending.current : { language, change: keyedWrite((options) => client.updateMe({ language }, options)) };
+      const kept = pending.current?.language === language ? pending.current : { language, change: keyedWrite((options) => client.updateMe({ language }, options)), running: false };
+      // The same change runs: a second call would send its key while the first runs, which the server refuses.
+      if (kept.running) {
+        return;
+      }
       pending.current = kept;
+      kept.running = true;
       setFailed(undefined);
       try {
         const profile = await kept.change.run();
         await textsOf(profile.user.language);
         pending.current = undefined;
+        setFailed(undefined);
         setConfirmed(profile.user.language);
         userChanged(profile.user);
       } catch (error) {
         setFailed({ failure: failureOf(error), retry: () => void run(language) });
+      } finally {
+        kept.running = false;
       }
     },
     [client, userChanged],
@@ -90,14 +103,26 @@ export interface UserMenuProps {
   readonly me: Me | undefined;
   readonly language: LanguageChange;
   readonly logout: Logout;
+  /** The sheet's toggle, "Öppna menyn", where focus goes when a choice in the menu closed the sheet. */
+  readonly toggle: RefObject<HTMLButtonElement | null>;
 }
 
-export function UserMenu({ session, me, language, logout }: UserMenuProps) {
+export function UserMenu({ session, me, language, logout, toggle }: UserMenuProps) {
   const { t } = useTexts();
   const { online } = useOnline();
+  const { openNarrow, setOpenNarrow } = useSidebar();
   const openShortcuts = useOpenShortcuts();
   const button = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
+  // Whether a choice closed the sheet as well as the menu: focus goes to the sheet's toggle then.
+  const sheetClosed = useRef(false);
+  /** Closes the sheet under 768 px, when the menu stands in it, since choosing an item closes it. */
+  const leaveSheet = () => {
+    if (openNarrow) {
+      sheetClosed.current = true;
+      setOpenNarrow(false);
+    }
+  };
   // Språk's two items show once Språk is activated, until the menu closes.
   const [languages, setLanguages] = useState(false);
   const { user, company } = session;
@@ -135,7 +160,16 @@ export function UserMenu({ session, me, language, logout }: UserMenuProps) {
         </span>
         <ChevronsUpDown aria-hidden className="size-4 shrink-0 group-data-[collapsible=icon]:hidden" />
       </MenuTrigger>
-      <MenuContent side="top" align="start" className="w-[272px] max-w-[calc(100vw-2rem)]">
+      <MenuContent
+        side="top"
+        align="start"
+        finalFocus={() => {
+          const closed = sheetClosed.current;
+          sheetClosed.current = false;
+          return closed ? toggle.current : true;
+        }}
+        className="w-[272px] max-w-[calc(100vw-2rem)]"
+      >
         <div className="flex flex-col gap-1 px-2 py-1.5 text-sm">
           <span className="font-medium">{user.name}</span>
           <span className="text-muted-foreground">{company.name}</span>
@@ -164,7 +198,7 @@ export function UserMenu({ session, me, language, logout }: UserMenuProps) {
               }}
             >
               {(["sv", "en"] as const).map((one) => (
-                <MenuRadioItem key={one} value={one} closeOnClick disabled={reason !== undefined} aria-describedby={why} className="pl-8">
+                <MenuRadioItem key={one} value={one} closeOnClick disabled={reason !== undefined} aria-describedby={why} onClick={leaveSheet} className="pl-8">
                   <span className="flex-1">{name(one)}</span>
                   {reason !== undefined && (
                     <span aria-hidden className="mr-6 text-xs text-muted-foreground">
@@ -190,6 +224,7 @@ export function UserMenu({ session, me, language, logout }: UserMenuProps) {
           disabled={reason !== undefined || logout.busy}
           aria-describedby={why}
           onClick={() => {
+            leaveSheet();
             void logout.run();
           }}
         >

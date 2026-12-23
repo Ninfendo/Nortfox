@@ -28,7 +28,9 @@
 // chooses one company at a time. When the sidebar is
 // collapsed to its icons, the button shows the initials alone, and keeps
 // the name and the number for a screen reader. While the lists load, a
-// skeleton shows after 300 ms. While the browser is offline, each row says
+// skeleton shows after 300 ms; each opening reads them again, and the rows
+// it showed stay, with the thin line at the top (rules.md, section 5).
+// While the browser is offline, each row says
 // "Kräver anslutning" and chooses nothing.
 
 import type { Company, CompanyChoice } from "@nortfox/client";
@@ -36,7 +38,7 @@ import { FieldError, initialsOf, Popover, PopoverContent, PopoverTrigger } from 
 import { CheckIcon, ChevronsUpDown } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type Ref, type RefObject } from "react";
 import { Link } from "react-router";
-import { Loading } from "../app/loading.tsx";
+import { Loading, Refreshing } from "../app/loading.tsx";
 import { useOnline } from "../app/online.ts";
 import { useTexts } from "../app/texts.tsx";
 import { refusalTextOf, type Chooser, type ChoiceList } from "./choose.tsx";
@@ -241,6 +243,7 @@ function Lists({ company, choice, choose, close, search }: ListsProps) {
           aria-busy={pages.isPending || undefined}
           className="flex max-h-[60svh] min-h-0 flex-col gap-1 overflow-y-auto"
         >
+          <Refreshing active={pages.isRefetching || recent.isRefetching} />
           {pages.isPending && <Loading />}
           {recentRows.length > 0 && group("recent", t("companies.recent"), recentRows)}
           {searching ? rows(allRows) : allRows.length > 0 && group("all", t("companies.all"), allRows)}

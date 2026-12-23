@@ -14,7 +14,8 @@
 // företag; Enter switches. During the search's pause Up, Down and
 // Enter send the search at once and reach no row of the last query. Esc
 // closes and gives focus back to the switcher, and "Alla företag" at its
-// foot opens the picker's page. The
+// foot opens the picker's page. An opening reads the lists again, with the
+// rows it showed and the thin line at the top while it does. The
 // search takes at most the 200 characters that listCompanies takes, and a
 // refusal whose pointer is the query shows on it. A failure of Senaste
 // hides no search's matches. While a failure stands in place of the lists,
@@ -305,6 +306,24 @@ describe("the company switcher", () => {
     await userEvent.keyboard("{Escape}");
     await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
     await expect.element(switcher()).toHaveFocus();
+  });
+
+  it("keeps the rows it showed while it reads the lists again at its next opening, with the thin line at the top (rules.md, section 5)", async () => {
+    const { listCompanies } = await renderSwitcher([COMPANY, COMPANY_B]);
+    await open();
+    await expect.element(option(COMPANY_B.name)).toBeVisible();
+    expect(document.querySelector("[data-slot=refreshing]")).toBeNull();
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
+    const again = deferred<ReturnType<typeof companiesPage>>();
+    listCompanies.mockImplementationOnce(() => again.promise);
+    await open();
+    await expect.poll(() => listCompanies.mock.calls.length).toBe(2);
+    await expect.element(option(COMPANY_B.name)).toBeVisible();
+    const line = () => page.getByRole("dialog", { name: t("companies.switch") }).element().querySelector("[data-slot=refreshing]");
+    await expect.poll(line).not.toBeNull();
+    again.resolve(companiesPage([COMPANY, COMPANY_B]));
+    await expect.poll(line).toBeNull();
   });
 
   it("opens the picker's page from Alla företag at its foot", async () => {

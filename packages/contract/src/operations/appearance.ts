@@ -29,7 +29,7 @@ import {
 import { z } from "zod";
 import { NoBody, defineOperation } from "../operation.ts";
 
-/** The fields of the appearance's values, one id per setting, in theming.md's order. */
+/** The fields of the appearance's values: one id per setting, in theming.md's order, and the one-key shortcuts switch, a boolean. */
 const APPEARANCE_FIELDS = {
   style: z.enum(STYLES).meta({ description: "The style: one of shadcn's styles, which shapes every component. Lyra and Sera have no radius, and Rhea no large one." }),
   base: z.enum(BASE_COLOURS).meta({ description: "The base colour, which tints the neutral scale." }),
@@ -164,7 +164,8 @@ export const updateMyAppearance = defineOperation({
   tags: ["me"],
   summary: "Change your appearance",
   description:
-    "Saves the signed-in person's appearance values, every one of them, and answers them as the person's own. Each value is an id of the catalogue: any other value, CSS text among them, gets 400 invalid-value at its field. " +
+    "Saves the signed-in person's appearance values, every one of them, and answers them as the person's own. Each setting's value is an id of the catalogue: any other value, CSS text among them, gets 400 invalid-value at its field. " +
+    "singleKeyShortcuts is a boolean, and any other value gets 400 invalid-type. " +
     "The values are resolved with their locks and the AA adjustment of the colours, and each contrast pair of the modes they use is checked: a pair below its minimum refuses the save with 422 contrast-too-low, " +
     `with each failing pair in data.pairs, and nothing is saved. ${ANY_COMPANY}`,
   // The same fields as AppearanceValues, in a body of its own, which the client's generator writes as the method's input.

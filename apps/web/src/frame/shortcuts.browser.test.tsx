@@ -4,12 +4,15 @@
 // app-shell.md, Kortkommandon; rules.md, section 9; D29 and D33). ? and
 // "Kortkommandon" in the user menu open a dialog that lists the keys the
 // current page serves, with focus on "Stäng"; Esc closes it, and focus goes
-// back to the opener. ? does nothing in a field, on a page that lists no ?,
-// while the switch "Kortkommandon med en tangent" is off, and until
-// getMyAppearance has given the switch's value. The switch is on by default;
-// a change works at once, and is saved through updateMyAppearance with every
-// value, 400 ms after the last change, with a new key. A failed save says so
-// under the switch, in theming.md's words, and the next change tries again.
+// back to the opener. ? does nothing with Ctrl, Alt or Meta, in a field, on
+// a page that lists no ?, while the switch "Kortkommandon med en tangent" is
+// off, and until getMyAppearance has given the switch's value. A failed read
+// shows its kind, with "Kopiera fel-ID" for a 500's error id. The switch is
+// on by default; a change works at once, and is saved through
+// updateMyAppearance with every value, 400 ms after the last change, with a
+// new key. A failed save says so under the switch, in theming.md's words,
+// and the next change tries again. Another tab's save holds once the tab
+// gains focus again and the session has been read (D33, D41).
 // Under 768 px, from the sheet and with ? while it is open, the sheet closes
 // and the dialog opens, and when it closes focus goes to "Öppna menyn". The
 // people and companies are made up.
@@ -182,6 +185,117 @@ describe("Kortkommandon", () => {
     await expect.element(singleKey()).toHaveAttribute("aria-checked", "true");
   });
 
+  it("shows the kind of a failed read of the switch: Kopiera fel-ID copies the error id of a 500, and a 403 offers no Försök igen", async () => {
+    await page.viewport(1280, 800);
+    const errorId = "0c0ffee0-0000-4000-8000-0000000000e4";
+    let failure = refusal(500, "internal-error", t("problem.internal-error"), { errorId });
+    const { client } = shortcutsClient(() => Promise.reject(failure));
+    const first = await frameAt("/", client);
+    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    await chooseInUserMenu(t("user-menu.shortcuts"));
+    const look = dialog().getByRole("alert");
+    await expect.element(look.getByText(t("appearance.read-failed"))).toBeVisible();
+    await look.getByRole("button", { name: t("outside.copy-error-id") }).click();
+    expect(writeText).toHaveBeenCalledWith(errorId);
+    // In the dialog, Försök igen stays an outline button.
+    expect(look.getByRole("button", { name: t("outside.retry") }).element().classList.contains("cn-button-variant-outline")).toBe(true);
+    await first.unmount();
+    const detail = "Made-up detail of permission-missing.";
+    failure = refusal(403, "permission-missing", detail);
+    await frameAt("/", client);
+    await chooseInUserMenu(t("user-menu.shortcuts"));
+    await expect.element(dialog().getByRole("alert").getByText(detail)).toBeVisible();
+    expect(dialog().getByRole("button", { name: t("outside.retry") }).elements()).toEqual([]);
+  });
+
+  it("takes the values that another tab saved when the tab gains focus again, once the session is read (D33, D41)", async () => {
+    await page.viewport(1280, 800);
+    const calls: string[] = [];
+    let saved: AppearanceValues = DEFAULT_APPEARANCE;
+    const client = fakeClient({
+      getSession: () => {
+        calls.push("getSession");
+        return Promise.resolve(SESSION_IN_COMPANY);
+      },
+      getMe: () => Promise.resolve(meIn(SESSION_IN_COMPANY, [])),
+      getMyAppearance: () => {
+        calls.push("getMyAppearance");
+        return Promise.resolve({ source: "own", values: saved });
+      },
+    });
+    await frameAt("/", client);
+    calls.length = 0;
+    // Another tab saved the switch off.
+    saved = { ...DEFAULT_APPEARANCE, singleKeyShortcuts: false };
+    window.dispatchEvent(new Event("focus"));
+    await expect.poll(() => calls).toEqual(["getSession", "getMyAppearance"]);
+    await pause(50);
+    document.body.focus();
+    await userEvent.keyboard("?");
+    await pause(100);
+    expect(dialog().elements()).toEqual([]);
+    await chooseInUserMenu(t("user-menu.shortcuts"));
+    await expect.element(singleKey()).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("takes another tab's later save on its return after its own change was saved, and keeps the values when that read fails", async () => {
+    await page.viewport(1280, 800);
+    let saved: AppearanceValues = DEFAULT_APPEARANCE;
+    let fail = false;
+    const getMyAppearance = vi.fn(() => (fail ? Promise.reject(refusal(500, "internal-error", t("problem.internal-error"))) : Promise.resolve<MyAppearance>({ source: "own", values: saved })));
+    const { client } = shortcutsClient(getMyAppearance, (values) => {
+      saved = values;
+      return Promise.resolve({ source: "own", values });
+    });
+    await frameAt("/", client);
+    const wait = holdSaveWait();
+    await chooseInUserMenu(t("user-menu.shortcuts"));
+    await singleKey().click();
+    wait.end();
+    await expect.element(dialog().getByRole("status")).toHaveTextContent(t("appearance.saved"));
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog()).not.toBeInTheDocument();
+    // Another tab saved the switch on again, after this tab's save.
+    saved = DEFAULT_APPEARANCE;
+    window.dispatchEvent(new Event("focus"));
+    await expect.poll(() => getMyAppearance.mock.calls.length).toBe(2);
+    await pause(50);
+    document.body.focus();
+    await userEvent.keyboard("?");
+    await expect.element(singleKey()).toHaveAttribute("aria-checked", "true");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog()).not.toBeInTheDocument();
+    // A read on the next return that fails keeps the values, as the session's read on a return does.
+    fail = true;
+    window.dispatchEvent(new Event("focus"));
+    await expect.poll(() => getMyAppearance.mock.calls.length).toBe(3);
+    await pause(50);
+    document.body.focus();
+    await userEvent.keyboard("?");
+    await expect.element(singleKey()).toHaveAttribute("aria-checked", "true");
+    expect(dialog().getByRole("alert").elements()).toEqual([]);
+  });
+
+  it("keeps its saved values when a read that began before the save answers after it", async () => {
+    await page.viewport(1280, 800);
+    const held = deferred<MyAppearance>();
+    const getMyAppearance = vi.fn(() => (getMyAppearance.mock.calls.length === 1 ? Promise.resolve(MY_APPEARANCE) : held.promise));
+    const { client } = shortcutsClient(getMyAppearance);
+    await frameAt("/", client);
+    const wait = holdSaveWait();
+    await chooseInUserMenu(t("user-menu.shortcuts"));
+    await singleKey().click();
+    // The tab comes back while the change waits: the read again runs, and every read after the first is held.
+    window.dispatchEvent(new Event("focus"));
+    await expect.poll(() => getMyAppearance.mock.calls.length).toBeGreaterThan(1);
+    wait.end();
+    await expect.element(dialog().getByRole("status")).toHaveTextContent(t("appearance.saved"));
+    // The server read the values before the save.
+    held.resolve(MY_APPEARANCE);
+    await pause(100);
+    await expect.element(singleKey()).toHaveAttribute("aria-checked", "false");
+  });
+
   it("turns the one-key shortcuts off at once, and saves every value through updateMyAppearance 400 ms after the last change, with a new key (D33)", async () => {
     await page.viewport(1280, 800);
     const { client, updateMyAppearance } = shortcutsClient();
@@ -277,6 +391,21 @@ describe("Kortkommandon", () => {
     await userEvent.keyboard("{Escape}");
     await expect.element(dialog()).not.toBeInTheDocument();
     expect(page.getByRole("dialog").elements()).toEqual([]);
+    // No control had focus, and none has it now.
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it.each(["{Control>}?{/Control}", "{Alt>}?{/Alt}", "{Meta>}?{/Meta}"])("does nothing on ? with a modifier, %s, since a one-key shortcut is one character alone (rules.md, section 9)", async (keys) => {
+    await page.viewport(1280, 800);
+    const { client } = shortcutsClient();
+    await frameAt("/", client);
+    document.body.focus();
+    await userEvent.keyboard(keys);
+    await pause(100);
+    expect(dialog().elements()).toEqual([]);
+    // The same ? alone opens it, so the switch is on and the page lists ?.
+    await userEvent.keyboard("?");
+    await expect.element(dialog()).toBeVisible();
   });
 
   it("sends a change that waits for its 400 ms at once when the frame goes, so none is lost", async () => {

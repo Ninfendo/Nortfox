@@ -13,7 +13,11 @@
 // the tab's own logout or the end of its session. A new person in the same
 // company drops the cache too. A read whose answer comes while the tab's own
 // choice runs is read again once the choice has ended, since the choice may
-// fail. A read after news that fails, but for a 401, shows the
+// fail. A read or a choice that runs while the person's own data changes,
+// such as the language, may answer with the person as they were: the read
+// is made again as it was asked, and the session is read after the choice,
+// so neither the change nor another tab's news is lost. A read after news
+// that fails, but for a 401, shows the
 // session-failed look. The news holds no data, and anything else on the
 // channel is no news. The browser suite shows two real tabs through Caddy
 // (e2e/tabs.spec.ts).
@@ -31,6 +35,9 @@ import { TAB_CHANNEL } from "./tabs.ts";
 const COMPANY_C: Company = { id: "2e4a6c8e-0f1b-4d3c-8a5e-7b9d1f3a5c7e", name: "Testbolaget Ny AB", organizationNumber: "556000-0167", databaseNumber: 3 };
 
 const SESSION_IN_C: Session = { ...SESSION, company: COMPANY_C };
+
+/** The person after a change of the language to English, as updateMe answers it. */
+const ENGLISH = { ...SESSION.user, language: "en" as const };
 
 /** Another tab of the same browser: its own end of the channel. */
 function anotherTab() {
@@ -458,6 +465,69 @@ describe("the other tabs", () => {
     await pause();
     expect(api?.state).toEqual({ status: "signed-in", session: SESSION_IN_B });
     other.close();
+  });
+
+  it("reads again when the person's own data changed while a read for another tab's news ran, so the other tab's choice is taken (D41)", async () => {
+    const { answer, held } = heldReads(SESSION_IN_COMPANY);
+    const { getSession } = await renderTab(answer);
+    const other = anotherTab();
+    other.post({ news: "company" });
+    await expect.poll(() => getSession.mock.calls.length).toBe(2);
+    api?.userChanged(ENGLISH);
+    await expect.poll(() => api?.state).toEqual({ status: "signed-in", session: { ...SESSION_IN_COMPANY, user: ENGLISH } });
+    // The server read the session after the other tab's choice of B, and before the change of the language.
+    held[0]?.resolve(SESSION_IN_B);
+    await expect.poll(() => getSession.mock.calls.length).toBe(3);
+    held[1]?.resolve({ ...SESSION_IN_B, user: ENGLISH });
+    await expect.poll(() => api?.state).toEqual({ status: "signed-in", session: { ...SESSION_IN_B, user: ENGLISH } });
+    other.close();
+  });
+
+  it("drops a read's answer that began before the person's own data changed, and reads again as it was asked, so a failure keeps the page", async () => {
+    const { answer, held } = heldReads(SESSION_IN_COMPANY);
+    const { getSession } = await renderTab(answer);
+    window.dispatchEvent(new Event("focus"));
+    await expect.poll(() => getSession.mock.calls.length).toBe(2);
+    api?.userChanged(ENGLISH);
+    await expect.poll(() => api?.state).toEqual({ status: "signed-in", session: { ...SESSION_IN_COMPANY, user: ENGLISH } });
+    // The server read the person before the change of the language was saved.
+    held[0]?.resolve(SESSION_IN_COMPANY);
+    await expect.poll(() => getSession.mock.calls.length).toBe(3);
+    await pause();
+    expect(api?.state).toEqual({ status: "signed-in", session: { ...SESSION_IN_COMPANY, user: ENGLISH } });
+    // The read again is the tab's return's: its failure keeps the page as it is.
+    held[1]?.reject(refusal(500, "internal-error", "Made-up detail of internal-error."));
+    await pause();
+    expect(api?.state).toEqual({ status: "signed-in", session: { ...SESSION_IN_COMPANY, user: ENGLISH } });
+  });
+
+  it("reads the session after its own choice when the person's own data changed while the choice ran", async () => {
+    const { answer, held } = heldReads(SESSION_IN_COMPANY);
+    const chosen = deferred<Session>();
+    const { getSession } = await renderTab(answer, () => chosen.promise);
+    choose?.(COMPANY_B.id);
+    await pause();
+    api?.userChanged(ENGLISH);
+    // The server read the person for the choice before the change of the language was saved.
+    chosen.resolve(SESSION_IN_B);
+    await expect.poll(() => getSession.mock.calls.length).toBe(2);
+    held[0]?.resolve({ ...SESSION_IN_B, user: ENGLISH });
+    await expect.poll(() => api?.state).toEqual({ status: "signed-in", session: { ...SESSION_IN_B, user: ENGLISH } });
+  });
+
+  it("takes a sign-in's read when the answer to a change of the person's data from before the logout comes while it runs", async () => {
+    const { answer, held } = heldReads(SESSION_IN_COMPANY);
+    const { getSession } = await renderTab(answer);
+    api?.loggedOut();
+    await expect.poll(shownStatus).toBe("signed-out");
+    const signedIn = api?.signedIn();
+    await expect.poll(() => getSession.mock.calls.length).toBe(2);
+    api?.userChanged(ENGLISH);
+    held[0]?.resolve(SESSION_IN_COMPANY);
+    await signedIn;
+    await expect.poll(() => getSession.mock.calls.length).toBe(3);
+    held[1]?.resolve(SESSION_IN_COMPANY);
+    await expect.poll(() => api?.state).toEqual({ status: "signed-in", session: SESSION_IN_COMPANY });
   });
 
   it.each(["company", "signed-in", "signed-out"])("shows the session-failed look and drops the cache when the read after another tab's %s news fails but for a 401", async (news) => {

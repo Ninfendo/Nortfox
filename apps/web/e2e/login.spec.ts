@@ -6,7 +6,8 @@
 // picker's page; "Logga ut från NortFox" shows the login page, and the old
 // session cookie gets 401 on the next call. Every request of the page goes
 // to the install's own origin, and axe finds no violation on the login page,
-// in light and in dark: the page follows the browser's dark setting (D55).
+// in light and in dark, also in its server-failed look: the page follows
+// the browser's dark setting (D55).
 // The fixture fails each test on a request that the app must not make and
 // on a violation of the CSP. The texts come from the catalogue.
 
@@ -61,6 +62,28 @@ for (const scheme of ["light", "dark"] as const) {
       await page.goto("/login");
       await expect(page.getByRole("button", { name: t("login.submit") })).toBeVisible();
       // The default look follows the browser's scheme (D55).
+      await page.waitForFunction((dark) => document.documentElement.classList.contains("style-nova") && document.documentElement.classList.contains("dark") === dark, scheme === "dark");
+      await page.waitForLoadState("networkidle");
+      const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((violation) => `${violation.id}: ${violation.nodes.map((node) => node.target.join(" ")).join(", ")}`)).toEqual([]);
+    });
+
+    test(`has no violation that axe finds in the login page's server-failed look, with Kopiera fel-ID (I35, ${scheme})`, async ({ page }) => {
+      // The password's call answers a 500 with an error id, as the server does (S2).
+      await page.route(
+        (url) => url.pathname === "/v1/auth/password",
+        (route) =>
+          route.fulfill({
+            status: 500,
+            contentType: "application/problem+json",
+            body: JSON.stringify({ type: "about:blank", title: "Internal Server Error", status: 500, detail: "Made up.", code: "internal-error", errorId: "0c0ffee0-0000-4000-8000-0000000000e6" }),
+          }),
+      );
+      await page.goto("/login");
+      await page.getByLabel(t("login.identifier")).fill("nobody@example.com");
+      await page.getByLabel(t("login.password"), { exact: true }).fill("made-up password of the test");
+      await page.getByRole("button", { name: t("login.submit") }).click();
+      await expect(page.getByRole("alert").filter({ hasText: t("outside.server-failed") }).getByRole("button", { name: t("outside.copy-error-id") })).toBeVisible();
       await page.waitForFunction((dark) => document.documentElement.classList.contains("style-nova") && document.documentElement.classList.contains("dark") === dark, scheme === "dark");
       await page.waitForLoadState("networkidle");
       const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
