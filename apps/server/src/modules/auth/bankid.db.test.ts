@@ -26,6 +26,8 @@ import { TEST_INSTALL_KEY, appPool, appPoolHolding, appPoolRewriting, problemIn,
 import {
   BANKID_PACE_MS,
   bankIdSignIn,
+  cancelLogin,
+  cancelVerification,
   collectLogin,
   collectVerification,
   confirmLogin,
@@ -592,7 +594,7 @@ describe("the BankID sign-in", () => {
   });
 
   describe("with no provider set up", () => {
-    it("refuses each of the five BankID operations with bankid-not-configured, and writes nothing", async () => {
+    it("refuses each of the seven BankID operations with bankid-not-configured, both cancels among them, and writes nothing", async () => {
       const none = signInApp(pool.database, { clock: server.clock, bankId: "none" });
       const person = await addSignInIdentity(owner);
       people.push(person);
@@ -606,6 +608,8 @@ describe("the BankID sign-in", () => {
         await confirmLogin(none, order, person.password, login),
         await startVerification(none, session, "updateMe", { name: "Alva Ny" }),
         await collectVerification(none, session, order),
+        await cancelLogin(none, order, login),
+        await cancelVerification(none, session, order),
       ];
       for (const answer of answers) {
         expect(await problemIn(answer)).toEqual(NOT_CONFIGURED);

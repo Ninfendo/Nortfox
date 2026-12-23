@@ -2,7 +2,7 @@
 
 // The BankID sign-in (issue 12, The login identity 2 and 5; plan 2.16 and
 // 2.20; slice 2f, issue sections 2 and 3), through the install's BankID
-// provider. With no provider set up, each of the three operations refuses
+// provider. With no provider set up, each of the four operations refuses
 // with 422 bankid-not-configured, and writes nothing.
 //
 // - startBankIdLogin asks the provider to start an order of the kind that the
@@ -20,14 +20,17 @@
 //   origin, the body's return path or /login, and #nonce=, and which the
 //   order keeps only as its hash; and it keeps the start address, sealed. A
 //   return URL over BankID's 512 characters gets 400 at /returnPath, and
-//   nothing is started. The provider's error answers by the table of
-//   bankid/errors.ts (answeringStart): 422 bankid-already-in-progress, 502
-//   bankid-failed, 503 bankid-unavailable with Retry-After, or 500.
+//   nothing is started. A start in a browser that holds a login cookie first
+//   cancels that browser's own pending and held orders, at NortFox and then
+//   at BankID (bankid-cancel.ts). The provider's error answers by the table
+//   of bankid/errors.ts (answeringStart): 422 bankid-already-in-progress,
+//   502 bankid-failed, 503 bankid-unavailable with Retry-After, or 500.
 // - collectBankIdLogin reads the order by its id and the login cookie: one
 //   that is unknown, used, past its end or another browser's gets 422
 //   sign-in-failed, and fails nothing. A nonce in the body that is not the
 //   order's, any nonce for an order for another device among them, fails the
-//   order, with the same 422. A pending order asks the provider, with no
+//   order, with the same 422; an order at the password step fails by the
+//   sign-in's cancel, its one way out (the owner's question 8, default B). A pending order asks the provider, with no
 //   transaction open, once the pace lets it: two seconds after the order last
 //   asked, which the start counts as, a collect claims the right to ask in a
 //   transaction of its own (access.claim_bankid_collect), so of two at once
@@ -75,6 +78,11 @@
 //   that bring the nonce of a held order, one gets the session, and the
 //   other finds the order used; or, at the first login, both answer the
 //   password step.
+// - cancelBankIdLogin is the person's Avbryt (bankid-cancel.ts): in the
+//   browser that started the order, a pending order fails here and then at
+//   BankID, and a held one, or one at the password step, here alone, keeping
+//   no personnummer and no identity; a failed one stays as it is. Each answers
+//   204, and an order that does not work here 422 sign-in-failed.
 // - confirmBankIdLogin is the first BankID login's password step (the
 //   owner's choice C): for an order that waits at it, in the browser that
 //   started it, before its end. The password counts as a password by the
@@ -101,7 +109,7 @@
 // the request that the order keeps lives and the login cookie is bound to it
 // (signInApplication, account-events.ts).
 
-import { collectBankIdLogin, confirmBankIdLogin, startBankIdLogin, type BankIdLoginStatus, type BankIdOrder } from "@nortfox/contract";
+import { cancelBankIdLogin, collectBankIdLogin, confirmBankIdLogin, startBankIdLogin, type BankIdLoginStatus, type BankIdOrder } from "@nortfox/contract";
 import { bankIdFailed, handleNone, invalidInput, ok, refused, tooManyAttempts, type Answer, type InputOf, type NoneCall, type RuleRefusal } from "../../api/operation.ts";
 import { newToken, tokenHash, tokenKind } from "../../auth/tokens.ts";
 import { commit, rollBack, type Ending, type LookupQueryable, type Queryable } from "../../db/database.ts";
@@ -124,6 +132,7 @@ import {
   type AddressSource,
   type QrSource,
 } from "./bankid/orders.ts";
+import { cancelEachAtBankId, cancelOrder, cancelOwnOrders } from "./bankid-cancel.ts";
 import { MAINTENANCE_LIMIT, answeringStart, cancelAtBankId, errorAnswerOf, ownErrorAgain, reportLater } from "./bankid/errors.ts";
 import type { BankIdCollected, BankIdProvider } from "./bankid/provider.ts";
 import { checkAttempt, countPasswordAttempt, failedAttempt, rightAttempt, type Login, type PasswordAttempt } from "./login.ts";
@@ -203,6 +212,11 @@ async function startLogin(call: NoneCall, { body }: InputOf<typeof startBankIdLo
   const thisDevice = thisDeviceStart(services.publicOrigin, body.kind, body.returnPath ?? DEFAULT_RETURN_PATHS.login);
   if (thisDevice !== undefined && "problems" in thisDevice) {
     return invalidInput(thisDevice.problems);
+  }
+  // A new start first cancels the browser's own pending and held orders, here and then at BankID (plan 2.11, step 5).
+  if (binding === request.login) {
+    const own = await database.write({ channel }, async (tx) => commit(await cancelOwnOrders(tx, "login", tokenHash(binding), call.now())));
+    await cancelEachAtBankId(provider, own, call.later);
   }
   const started = await provider.start({ endUserIp, kind: body.kind, ...(thisDevice === undefined ? {} : { returnUrl: thisDevice.returnUrl }) });
   const at = call.now();
@@ -392,7 +406,12 @@ export const collectBankIdLoginHandler = handleNone(collectBankIdLogin, async (c
   }
   const { nonce } = body;
   if (nonce !== undefined && !nonceMatches(order.nonce_hash, nonce)) {
-    await failOrder(call, order, at);
+    if (order.status === "password-step") {
+      // The one way out of the password step is the sign-in's cancel (0019): the order fails, keeping no number and no identity.
+      await database.write({ channel }, async (tx) => commit(await cancelOrder(tx, "login", tokenHash(params.orderId), tokenHash(login), at)));
+    } else {
+      await failOrder(call, order, at);
+    }
     return refused(ORDER_FAILED);
   }
   const answerOf = async (completed: Completed): Promise<Answer<BankIdLoginStatus>> => {
@@ -501,6 +520,26 @@ async function collectFailed(
       throw error;
   }
 }
+
+export const cancelBankIdLoginHandler = handleNone(cancelBankIdLogin, async (call, { params }): Promise<Answer<Record<string, never>>> => {
+  const provider = providerOf(call);
+  if (isRefusal(provider)) {
+    return provider;
+  }
+  const { database, channel, request } = call;
+  const login = request.login;
+  if (login === undefined) {
+    return refused(ORDER_FAILED);
+  }
+  const cancelled = await database.write({ channel }, async (tx) => commit(await cancelOrder(tx, "login", tokenHash(params.orderId), tokenHash(login), call.now())));
+  if (cancelled.outcome === "unknown") {
+    return refused(ORDER_FAILED);
+  }
+  if (cancelled.outcome === "cancel-at-bankid") {
+    await cancelAtBankId(provider, cancelled.order_ref, call.later);
+  }
+  return ok({});
+});
 
 /** What access.confirm_bankid_login gives: the step confirmed, the login the password was checked against changed, or the order at the step no more. */
 type Confirmed = "confirmed" | "login-changed" | "no-step";

@@ -912,6 +912,32 @@ export const collectBankIdVerification = defineOperation({
   writes: true,
 });
 
+/** cancelBankIdVerification: the person's Avbryt of a BankID verification (slice 2f, the owner's answer 2). */
+export const cancelBankIdVerification = defineOperation({
+  id: "cancelBankIdVerification",
+  method: "post",
+  path: "/v1/me/verifications/bankid/{orderId}/cancel",
+  tags: ["me"],
+  summary: "Cancel a BankID verification",
+  description:
+    "Cancels the signed-in person's BankID verification, in the session that started it, as the person's Avbryt or Esc does: a pending order fails here and then at BankID, " +
+    "and an order that BankID has signed while its nonce has not come fails here alone, keeping no personnummer. " +
+    "An order that has failed or is complete answers the same, and nothing changes. BankID's error on its cancel is reported, and the order fails all the same. " +
+    "A new startBankIdVerification in the same session cancels its earlier orders the same way. " +
+    "An order that is unknown, used, past its 10 minutes, another person's or another session's gets 422 verification-failed. " +
+    "It takes no idempotency key: a cancel that is sent again answers the same. " +
+    "With no BankID provider set up for the install, it gets 422 bankid-not-configured. " +
+    SESSION_ONLY,
+  params: z.strictObject({ orderId: z.string().regex(BANKID_ORDER_ID).meta({ description: "The order's id, which startBankIdVerification gave." }) }),
+  output: NoBody,
+  status: 204,
+  permission: "signed-in",
+  session: "only",
+  keyless: true,
+  tool: `Cancels a BankID verification of a change of your login data. ${BROWSER_SESSION}`,
+  writes: true,
+});
+
 export const OidcLinkStart = z
   .strictObject({
     location: secret(

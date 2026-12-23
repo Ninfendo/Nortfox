@@ -32,7 +32,7 @@ import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { RelyingPartyError, type BankIdCollected, type BankIdProvider, type BankIdStart, type BankIdStarted } from "../src/modules/auth/bankid/provider.ts";
 import { PERSONAL_IDENTITY_NUMBERS } from "./identities.ts";
-import { jsonOf, postAsBrowser, setCookiesOf, writeAs, type Browser, type SignInApp, type TestIdentity } from "./sign-in.ts";
+import { TEST_ORIGIN, cookieHeader, jsonOf, postAsBrowser, sendAsBrowser, setCookiesOf, writeAs, type Browser, type SignInApp, type TestIdentity } from "./sign-in.ts";
 
 /** The test personnummer and the test coordination number of the fixture guard's list, which an identity of a BankID test takes. */
 export const BANKID_NUMBERS: readonly string[] = [...PERSONAL_IDENTITY_NUMBERS, "20260161-2381"];
@@ -264,6 +264,19 @@ export function collectLogin(
   body: Readonly<Record<string, unknown>> = {},
 ): Promise<Response> {
   return postAsBrowser(server, `/v1/auth/bankid/${orderId}/collect`, body, { ...browser, cookies: login === undefined ? {} : { login } });
+}
+
+/** cancelBankIdLogin, the person's Avbryt, with the browser's login cookie: no body (slice 2f). */
+export function cancelLogin(server: SignInApp, orderId: string, login: string | undefined, browser: Omit<Browser, "cookies"> = {}): Promise<Response> {
+  return sendAsBrowser(server, "POST", `/v1/auth/bankid/${orderId}/cancel`, { ...browser, cookies: login === undefined ? {} : { login } });
+}
+
+/** cancelBankIdVerification, the person's Avbryt, with the browser's session: no body, and no idempotency key unless the test gives one, which the server ignores (slice 2f). */
+export function cancelVerification(server: SignInApp, session: string, orderId: string, key?: string): Promise<Response> {
+  return server.send(`/v1/me/verifications/bankid/${orderId}/cancel`, {
+    method: "POST",
+    headers: { origin: TEST_ORIGIN, ...(key === undefined ? {} : { "idempotency-key": key }), ...cookieHeader({ session }) },
+  });
 }
 
 /** confirmBankIdLogin, the first BankID login's password step, with the browser's login cookie. */

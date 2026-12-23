@@ -2213,6 +2213,20 @@ const BANKID_TOOLS = [
     annotations: { readOnlyHint: false },
   },
   {
+    name: "cancelBankIdVerification",
+    title: "Cancel a BankID verification",
+    description: `Cancels a BankID verification of a change of your login data. ${BROWSER_SESSION}`,
+    inputSchema: {
+      type: "object",
+      properties: { orderId: { type: "string", pattern: BANKID_ORDER_PATTERN, description: "The order's id, which startBankIdVerification gave." } },
+      // The cancel takes no idempotency key (slice 2f, the keyless mark).
+      required: ["orderId"],
+      additionalProperties: false,
+    },
+    outputSchema: NO_OUTPUT,
+    annotations: { readOnlyHint: false },
+  },
+  {
     name: "startBankIdLogin",
     title: "Start a BankID sign-in",
     description: "Starts a browser's BankID sign-in. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
@@ -2252,6 +2266,19 @@ const BANKID_TOOLS = [
       additionalProperties: false,
       description: "Where a BankID sign-in stands.",
     },
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: "cancelBankIdLogin",
+    title: "Cancel a BankID sign-in",
+    description: "Cancels a browser's BankID sign-in. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
+    inputSchema: {
+      type: "object",
+      properties: { orderId: { type: "string", pattern: BANKID_ORDER_PATTERN, description: "The order's id, which startBankIdLogin gave." } },
+      required: ["orderId"],
+      additionalProperties: false,
+    },
+    outputSchema: NO_OUTPUT,
     annotations: { readOnlyHint: false },
   },
   {

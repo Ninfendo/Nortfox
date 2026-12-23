@@ -343,6 +343,29 @@ export const collectBankIdLogin = defineOperation({
   writes: true,
 });
 
+/** cancelBankIdLogin: the person's Avbryt of a BankID sign-in (slice 2f, the owner's answer 2). */
+export const cancelBankIdLogin = defineOperation({
+  id: "cancelBankIdLogin",
+  method: "post",
+  path: "/v1/auth/bankid/{orderId}/cancel",
+  tags: ["auth"],
+  summary: "Cancel a BankID sign-in",
+  description:
+    "Cancels a BankID sign-in, in the browser that started it, as the person's Avbryt does: a pending order fails here and then at BankID, " +
+    "and an order that BankID has signed while its nonce has not come, or that waits at the first login's password step, fails here alone, keeping no personnummer and no identity. " +
+    "An order that has failed answers the same, and nothing changes. BankID's error on its cancel is reported, and the order fails all the same. " +
+    "A new startBankIdLogin in the same browser cancels its earlier orders the same way. " +
+    "An order that is unknown, used, past its 10 minutes or another browser's gets 422 sign-in-failed. " +
+    "With no BankID provider set up for the install, it gets 422 bankid-not-configured.",
+  params: ORDER_PATH,
+  output: NoBody,
+  status: 204,
+  permission: "none",
+  session: "flow",
+  tool: "Cancels a browser's BankID sign-in. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
+  writes: true,
+});
+
 /** confirmBankIdLogin: the first BankID login's password step (the owner's choice C of 2026-12-01). */
 export const confirmBankIdLogin = defineOperation({
   id: "confirmBankIdLogin",

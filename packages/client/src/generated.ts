@@ -1544,6 +1544,27 @@ export interface Operations {
   ): Promise<BankIdOrder>;
 
   /**
+   * Cancel a BankID sign-in
+   *
+   * Cancels a BankID sign-in, in the browser that started it, as the person's Avbryt does: a pending order fails here and then at BankID, and an order that BankID has signed while its nonce has not come, or that waits at the first login's password step, fails here alone, keeping no personnummer and no identity. An order that has failed answers the same, and nothing changes. BankID's error on its cancel is reported, and the order fails all the same. A new startBankIdLogin in the same browser cancels its earlier orders the same way. An order that is unknown, used, past its 10 minutes or another browser's gets 422 sign-in-failed. With no BankID provider set up for the install, it gets 422 bankid-not-configured.
+   *
+   * `POST /v1/auth/bankid/{orderId}/cancel`
+   *
+   * Needs no actor: anyone may call it, before signing in.
+   *
+   * Serves the browser's session: its MCP tool refuses every call.
+   */
+  cancelBankIdLogin(
+    input: {
+      /**
+       * The order's id, which startBankIdLogin gave.
+       */
+      readonly orderId: string;
+    },
+    options?: CallOptions,
+  ): Promise<void>;
+
+  /**
    * Collect a BankID sign-in
    *
    * Gives where a BankID sign-in stands, in the browser that started it: pending, with BankID's hint code and, for other-device, the QR data of this second; failed, with BankID's failed code, at every later collect of the failed order too, or with none when NortFox failed the order; or complete, with the session cookie, for the active identity that holds the personnummer that signed, with no second step. At the identity's first BankID login it gives the password step, and confirmBankIdLogin follows. The server asks BankID at most once every two seconds per order, as BankID asks, and the start counts as the first ask: a collect in between answers from the order as it is, with the hint code it kept. An order for this device completes only with its nonce in the body: until it comes, an order that BankID has completed answers pending, with nothing about the person. A personnummer that no identity has fails the order with 422 bankid-unknown-person, and is kept nowhere. A nonce that is not the order's, and a device that BankID saw at another address than the order's public start address of the same family, fail the order with 422 sign-in-failed. An order that is unknown, used, past its 10 minutes or another browser's gets 422 sign-in-failed. While BankID is down for maintenance a collect answers pending, with the kept hint code; BankID's failure, and its third maintenance answer in a row, fail the order with 502 bankid-failed. With no BankID provider set up for the install, it gets 422 bankid-not-configured.
@@ -2902,6 +2923,31 @@ export interface Operations {
   ): Promise<BankIdOrder>;
 
   /**
+   * Cancel a BankID verification
+   *
+   * Cancels the signed-in person's BankID verification, in the session that started it, as the person's Avbryt or Esc does: a pending order fails here and then at BankID, and an order that BankID has signed while its nonce has not come fails here alone, keeping no personnummer. An order that has failed or is complete answers the same, and nothing changes. BankID's error on its cancel is reported, and the order fails all the same. A new startBankIdVerification in the same session cancels its earlier orders the same way. An order that is unknown, used, past its 10 minutes, another person's or another session's gets 422 verification-failed. It takes no idempotency key: a cancel that is sent again answers the same. With no BankID provider set up for the install, it gets 422 bankid-not-configured. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.
+   *
+   * `POST /v1/me/verifications/bankid/{orderId}/cancel`
+   *
+   * Needs a signed-in person, and works in no company.
+   *
+   * Credential: the cookie `__Host-nortfox-session`.
+   *
+   * Needs a browser session: a token is refused it with 403 `session-required`.
+   *
+   * Takes no idempotency key: a call that is sent again runs again.
+   */
+  cancelBankIdVerification(
+    input: {
+      /**
+       * The order's id, which startBankIdVerification gave.
+       */
+      readonly orderId: string;
+    },
+    options?: CallOptions,
+  ): Promise<void>;
+
+  /**
    * Collect a BankID verification
    *
    * Gives where the signed-in person's BankID verification stands, in the session that started it: pending, with BankID's hint code and, for other-device, the QR data of this second; failed, with BankID's failed code, at every later collect of the failed order too, or with none when NortFox failed the order; or complete, once the person's own personnummer signed. The server asks BankID at most once every two seconds per order, as BankID asks, and the start counts as the first ask: a collect in between answers from the order as it is, with the hint code it kept. An order for this device completes only with its nonce in the body: until it comes, an order that BankID has completed answers pending, with no hint code. A nonce that is not the order's, and a device that BankID saw at another address than the order's public start address of the same family, fail the order with 422 verification-failed. A signature by another personnummer fails the order, with no hint code. An order that is unknown, used, past its 10 minutes, another person's or another session's gets 422 verification-failed. While BankID is down for maintenance a collect answers pending, with the kept hint code; BankID's failure, and its third maintenance answer in a row, fail the order with 502 bankid-failed. It takes no idempotency key: a collect that is sent again runs again, and answers the order as it is. With no BankID provider set up for the install, it gets 422 bankid-not-configured. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.
@@ -3477,6 +3523,7 @@ export function createOperations(send: Send): Operations {
     revokeApiToken: async (input, options) => { await send({ method: "DELETE", path: "/v1/api-tokens/{tokenId}", params: ["tokenId"], key: true, answer: "none" }, input, options); },
     getAppearanceCatalogue: async (options) => (await send({ method: "GET", path: "/v1/appearance/catalogue" }, undefined, options)) as AppearanceCatalogue,
     startBankIdLogin: async (input, options) => (await send({ method: "POST", path: "/v1/auth/bankid", body: true }, input, options)) as BankIdOrder,
+    cancelBankIdLogin: async (input, options) => { await send({ method: "POST", path: "/v1/auth/bankid/{orderId}/cancel", params: ["orderId"], answer: "none" }, input, options); },
     collectBankIdLogin: async (input, options) => (await send({ method: "POST", path: "/v1/auth/bankid/{orderId}/collect", params: ["orderId"], body: true }, input, options)) as BankIdLoginStatus,
     confirmBankIdLogin: async (input, options) => { await send({ method: "POST", path: "/v1/auth/bankid/{orderId}/confirm", params: ["orderId"], body: true, answer: "none" }, input, options); },
     logout: async (options) => { await send({ method: "POST", path: "/v1/auth/logout", key: true, answer: "none" }, undefined, options); },
@@ -3563,6 +3610,7 @@ export function createOperations(send: Send): Operations {
     confirmTotp: async (input, options) => { await send({ method: "POST", path: "/v1/me/totp/confirm", body: true, key: true, answer: "none" }, input, options); },
     updateTwoStep: async (input, options) => { await send({ method: "PUT", path: "/v1/me/two-step", body: true, key: true, answer: "none" }, input, options); },
     startBankIdVerification: async (input, options) => (await send({ method: "POST", path: "/v1/me/verifications/bankid", body: true, key: true }, input, options)) as BankIdOrder,
+    cancelBankIdVerification: async (input, options) => { await send({ method: "POST", path: "/v1/me/verifications/bankid/{orderId}/cancel", params: ["orderId"], answer: "none" }, input, options); },
     collectBankIdVerification: async (input, options) => (await send({ method: "POST", path: "/v1/me/verifications/bankid/{orderId}/collect", params: ["orderId"], body: true }, input, options)) as BankIdVerificationStatus,
     getAuthorizationRequest: async (input, options) => (await send({ method: "GET", path: "/v1/oauth/requests/{requestId}", params: ["requestId"] }, input, options)) as AuthorizationRequest,
     approveAuthorizationRequest: async (input, options) => (await send({ method: "POST", path: "/v1/oauth/requests/{requestId}/approve", params: ["requestId"], body: true, key: true }, input, options)) as AuthorizationRedirect,

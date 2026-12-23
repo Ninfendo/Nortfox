@@ -12293,6 +12293,119 @@
         }
       }
     },
+    "/v1/me/verifications/bankid/{orderId}/cancel": {
+      "post": {
+        "operationId": "cancelBankIdVerification",
+        "tags": [
+          "me"
+        ],
+        "summary": "Cancel a BankID verification",
+        "description": "Cancels the signed-in person's BankID verification, in the session that started it, as the person's Avbryt or Esc does: a pending order fails here and then at BankID, and an order that BankID has signed while its nonce has not come fails here alone, keeping no personnummer. An order that has failed or is complete answers the same, and nothing changes. BankID's error on its cancel is reported, and the order fails all the same. A new startBankIdVerification in the same session cancels its earlier orders the same way. An order that is unknown, used, past its 10 minutes, another person's or another session's gets 422 verification-failed. It takes no idempotency key: a cancel that is sent again answers the same. With no BankID provider set up for the install, it gets 422 bankid-not-configured. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.",
+        "x-nortfox": {
+          "permission": "signed-in",
+          "scope": null,
+          "tool": "Cancels a BankID verification of a change of your login data. It needs a browser session, so this tool refuses a call that comes with a token.",
+          "assistant": false,
+          "writes": true,
+          "list": false,
+          "session": "only",
+          "company": "none",
+          "personalOutput": [],
+          "secretOutput": [],
+          "verifies": null,
+          "keyless": true
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^nfb_[A-Za-z0-9_-]{43}$",
+              "description": "The order's id, which startBankIdVerification gave."
+            },
+            "required": true,
+            "description": "The order's id, which startBankIdVerification gave.",
+            "name": "orderId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done. The answer has no body."
+          },
+          "400": {
+            "description": "The request does not fit the operation. Each field problem names its field.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No actor: the request carries no credential that names one.",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge, as RFC 9110 asks of every 401: Cookie realm=\"NortFox\", cookie-name=\"__Host-nortfox-session\".",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request may not call the operation: the credential is a token, and the operation needs a browser session (session-required); or it carries the session cookie without the install's own Origin, as a page of another site sends it (origin-not-allowed).",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "To a token, which the operation refuses with session-required: Bearer realm=\"NortFox\", error=\"insufficient_scope\" (RFC 6750, 3.1). A session's 403 carries none.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A rule refused the request, or a write's idempotency key belongs to another request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed. The answer holds no detail of the error.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/auth/bankid": {
       "post": {
         "operationId": "startBankIdLogin",
@@ -12620,6 +12733,123 @@
           },
           "502": {
             "description": "BankID failed the order, could not be reached, or answered out of its form (bankid-failed). The order has failed, so start a new one: do not send the request again.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The server checks as many passwords as it can at once: send the request again after the seconds that Retry-After gives.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/bankid/{orderId}/cancel": {
+      "post": {
+        "operationId": "cancelBankIdLogin",
+        "tags": [
+          "auth"
+        ],
+        "summary": "Cancel a BankID sign-in",
+        "description": "Cancels a BankID sign-in, in the browser that started it, as the person's Avbryt does: a pending order fails here and then at BankID, and an order that BankID has signed while its nonce has not come, or that waits at the first login's password step, fails here alone, keeping no personnummer and no identity. An order that has failed answers the same, and nothing changes. BankID's error on its cancel is reported, and the order fails all the same. A new startBankIdLogin in the same browser cancels its earlier orders the same way. An order that is unknown, used, past its 10 minutes or another browser's gets 422 sign-in-failed. With no BankID provider set up for the install, it gets 422 bankid-not-configured.",
+        "x-nortfox": {
+          "permission": "none",
+          "scope": null,
+          "tool": "Cancels a browser's BankID sign-in. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
+          "assistant": false,
+          "writes": true,
+          "list": false,
+          "session": "flow",
+          "company": "none",
+          "personalOutput": [],
+          "secretOutput": [],
+          "verifies": null
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^nfb_[A-Za-z0-9_-]{43}$",
+              "description": "The order's id, which startBankIdLogin gave."
+            },
+            "required": true,
+            "description": "The order's id, which startBankIdLogin gave.",
+            "name": "orderId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done. The answer has no body."
+          },
+          "400": {
+            "description": "The request does not fit the operation. Each field problem names its field.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request may not call the operation: it carries the session cookie without the install's own Origin, as a page of another site sends it (origin-not-allowed); or its Origin is another site's, not the install's own (origin-not-allowed).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "A rule refused the request, or a write's idempotency key belongs to another request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "headers": {
+              "Retry-After": {
+                "description": "The whole seconds to wait before the next attempt.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The server failed. The answer holds no detail of the error.",
             "content": {
               "application/problem+json": {
                 "schema": {

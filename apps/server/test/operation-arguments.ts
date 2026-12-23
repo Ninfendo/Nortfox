@@ -185,12 +185,12 @@ export const OPERATION_ARGUMENTS: Readonly<Record<string, ArgumentsOf>> = {
   deleteMe: (_fixture, actor) => Promise.resolve({ confirmation: true, verification: { password: actorOf(actor).password }, idempotencyKey: "delete-my-identity" }),
   startBankIdLogin: () => Promise.resolve({ kind: "other-device" }),
   collectBankIdLogin: async (fixture) => ({ orderId: await fixture.bankIdLogin() }),
+  cancelBankIdLogin: async (fixture) => ({ orderId: await fixture.bankIdLogin() }),
   confirmBankIdLogin: async (fixture) => ({ ...(await fixture.bankIdFirstLogin()) }),
   startBankIdVerification: () => Promise.resolve({ operation: "updateMe", change: { name: "Alva Bankid" }, kind: "other-device", idempotencyKey: "start-my-verification" }),
-  collectBankIdVerification: async (fixture, actor) => ({
-    orderId: await fixture.bankIdVerificationOf(actorOf(actor), "updateMe", { name: "Alva Bankid" }),
-    idempotencyKey: "collect-my-verification",
-  }),
+  // The verification's collect and cancel take no idempotency key (slice 2f, the keyless mark).
+  collectBankIdVerification: async (fixture, actor) => ({ orderId: await fixture.bankIdVerificationOf(actorOf(actor), "updateMe", { name: "Alva Bankid" }) }),
+  cancelBankIdVerification: async (fixture, actor) => ({ orderId: await fixture.bankIdVerificationOf(actorOf(actor), "updateMe", { name: "Alva Bankid" }) }),
   startOidcLogin: () => Promise.resolve({ provider: "test-idp" }),
   completeOidcLogin: async (fixture) => ({ provider: "test-idp", ...(await fixture.oidcLogin()) }),
   startOidcLink: () => Promise.resolve({ provider: "test-idp", idempotencyKey: "start-my-link" }),

@@ -2,11 +2,12 @@
 
 // The BankID verification of a change of login data (issue 12, The login
 // identity 9; plan 2.16 and 2.18; the owner's choices D, F and Q of
-// 2026-12-01): startBankIdVerification and collectBankIdVerification. Each
-// needs a browser session, as every operation of the person's login data
-// does, and refuses with 422 bankid-not-configured on an install with no
-// BankID provider, before anything is written. The provider is asked in the
-// check, before the call's transaction, so no connection waits for it.
+// 2026-12-01): startBankIdVerification, collectBankIdVerification and, from
+// slice 2f, cancelBankIdVerification. Each needs a browser session, as every
+// operation of the person's login data does, and refuses with 422
+// bankid-not-configured on an install with no BankID provider, before
+// anything is written. The provider is asked in the check, before the call's
+// transaction, so no connection waits for it.
 //
 // - startBankIdVerification takes the change's operation and the body the
 //   change will send, without its verification, and the kind of the order.
@@ -34,6 +35,8 @@
 //   order's id once, and by its kind the QR data or the auto-start token: the
 //   write's key keeps the answer without them, and a repeat gets 409
 //   answer-shown-once.
+// - A start first cancels the session's own pending and held orders, at
+//   NortFox and then at BankID, in its check (auth/bankid-cancel.ts).
 // - collectBankIdVerification reads the person's live order, in the session
 //   that started it: one that is unknown, used, past its 10 minutes, another
 //   person's or another session's gets 422 verification-failed at /orderId.
@@ -70,6 +73,13 @@
 //   the order as it is (the pace, above). Of two collects at once that bring
 //   the nonce of a held order, one completes it, and both answer complete.
 //
+// - cancelBankIdVerification is the person's Avbryt: in the session that
+//   started the order, a pending order fails here and then at BankID, and a
+//   held one here alone, keeping no personnummer; a failed or complete one
+//   stays as it is. It answers 204, and an order that is not the person's
+//   live one in this session 422 verification-failed at /orderId. The
+//   collect and the cancel take no idempotency key (the keyless mark).
+//
 // The runner rolls the call's transaction back on every refusal and every
 // throw (api/operation.ts), so each write before a refusal or a 500 of the
 // collect runs in the check's own transaction, and commits: the claim of the
@@ -81,6 +91,7 @@
 
 import {
   VERIFIED_CHANGE_BODIES,
+  cancelBankIdVerification,
   collectBankIdVerification,
   fieldIssues,
   startBankIdVerification,
@@ -113,6 +124,7 @@ import {
   type QrSource,
 } from "../auth/bankid/orders.ts";
 import { MAINTENANCE_LIMIT, cancelAtBankId, errorAnswerOf, ownErrorAgain, reportLater, startAnswers } from "../auth/bankid/errors.ts";
+import { cancelEachAtBankId, cancelOrder, cancelOwnOrders } from "../auth/bankid-cancel.ts";
 import { fromBankIdLogin } from "../auth/sign-in.ts";
 import { readMe } from "./identity.ts";
 import { BANKID_LOGIN_REQUIRED, BANKID_VERIFIABLE, bankIdRefused, changeHashOf, passwordVerificationRequired } from "./verification.ts";
@@ -121,6 +133,15 @@ import { message } from "@nortfox/i18n";
 /** The binding of a verification order: the hash of the token of the session that starts it, which alone finds, collects and uses it. */
 function sessionBinding(operationId: string, credential: Credential): Buffer {
   return sessionOf(operationId, credential).tokenHash;
+}
+
+/** Fails the session's own pending and held verification orders, in the check's own transaction, and asks BankID's cancel for each pending one. */
+async function cancelOwnInCheck(call: CheckCall, provider: BankIdProvider): Promise<void> {
+  const binding = sessionBinding(startBankIdVerification.operationId, call.context.credential);
+  const own = await call.database.person("write", asPerson(call.context.personId, call.context.channel), async (tx) =>
+    commit(await cancelOwnOrders(tx, "verification", binding, call.now())),
+  );
+  await cancelEachAtBankId(provider, own, call.later);
 }
 
 /** What the start's check gave: the provider's order and the time right after it answered, the change's hash, and for an order for this device the nonce's hash and the start address. */
@@ -199,6 +220,8 @@ export const startBankIdVerificationHandler = handlePerson<typeof startBankIdVer
       if (thisDevice !== undefined && "problems" in thisDevice) {
         return invalidInput(thisDevice.problems);
       }
+      // A new start first cancels the session's own pending and held orders, here and then at BankID (plan 2.11, step 5).
+      await cancelOwnInCheck(call, provider);
       const text = BANKID_VERIFIABLE[body.operation]?.userVisibleData;
       const started = await provider.start({
         endUserIp,
@@ -483,6 +506,37 @@ export const collectBankIdVerificationHandler = handlePerson<typeof collectBankI
         return refused(ORDER_UNKNOWN);
       }
       return ok({ order, collected, lease });
+    },
+  },
+);
+
+/**
+ * cancelBankIdVerification: the person's Avbryt (slice 2f, issue section 5).
+ * The cancel and BankID's cancel run in the check, the cancel in a
+ * transaction of its own that commits first, so no connection waits on
+ * BankID and no refusal rolls the cancel back (auth/bankid-cancel.ts). The
+ * run answers 204. It takes no idempotency key (the keyless mark).
+ */
+export const cancelBankIdVerificationHandler = handlePerson<typeof cancelBankIdVerification>(
+  cancelBankIdVerification,
+  () => Promise.resolve(ok({})),
+  {
+    check: async (call, { params }): Promise<Answer<undefined>> => {
+      const provider = call.services.bankId;
+      if (provider === undefined) {
+        return refused(BANKID_NOT_CONFIGURED);
+      }
+      const binding = sessionBinding(cancelBankIdVerification.operationId, call.context.credential);
+      const cancelled = await call.database.person("write", asPerson(call.context.personId, call.context.channel), async (tx) =>
+        commit(await cancelOrder(tx, "verification", tokenHash(params.orderId), binding, call.now())),
+      );
+      if (cancelled.outcome === "unknown") {
+        return refused(ORDER_UNKNOWN);
+      }
+      if (cancelled.outcome === "cancel-at-bankid") {
+        await cancelAtBankId(provider, cancelled.order_ref, call.later);
+      }
+      return ok(undefined);
     },
   },
 );

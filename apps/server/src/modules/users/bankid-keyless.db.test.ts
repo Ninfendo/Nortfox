@@ -14,7 +14,7 @@
 import type { Client } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { appPool, type AppPool } from "../../../test/api.ts";
-import { BANKID_PACE_MS, bankIdSignIn, collectVerification, freeNumber, startVerification, turnOnBankId, type BankIdOrderAnswer } from "../../../test/bankid.ts";
+import { BANKID_PACE_MS, bankIdSignIn, cancelVerification, collectVerification, freeNumber, startVerification, turnOnBankId, type BankIdOrderAnswer } from "../../../test/bankid.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { deleteIdentity } from "../../../test/identities.ts";
 import { expectNoTokensButIssuedFromSignInApps } from "../../../test/oauth.ts";
@@ -105,6 +105,16 @@ describe("the keyless BankID verification", () => {
       expect(answer).toMatchObject({ status: "pending", hintCode: "userSign" });
     }
     expect(await keysOf(person)).toEqual(before);
+  });
+
+  it("answers a cancel with no key 204, and one with a key the same, and keeps no key row for either", async () => {
+    const { person, session } = await bankIdSession();
+    const order = await started(session);
+    const before = await keysOf(person);
+    expect((await cancelVerification(server, session, order.orderId)).status).toBe(204);
+    expect((await cancelVerification(server, session, order.orderId, "the-same-key")).status).toBe(204);
+    expect(await keysOf(person)).toEqual(before);
+    expect(server.bankId.orderOf(order).cancelled).toBe(true);
   });
 
   it("rolls back the run's writes on a throw, while the check's writes stay", async () => {
