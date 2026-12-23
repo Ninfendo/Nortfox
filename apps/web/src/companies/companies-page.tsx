@@ -11,9 +11,11 @@
 // The rows are one Tab stop: Up and Down move between them, Enter
 // chooses, and each row's menu follows its row in the Tab order. "Senaste"
 // hides while a search runs. "Alla företag" loads more as the page scrolls,
-// and its heading row carries the count line while the total is more than
-// the rows shown (D30), in one status that stays while a search loads, so
-// a screen reader reads the new count. Choosing a row lands on Startsida,
+// and starts again from its first page, keeping its rows, when the server
+// refuses a cursor (lists.ts). Its heading row carries the count line while
+// the total is more than the rows shown (D30), in one status that stays
+// while a search loads, so a screen reader reads the new count. Choosing a
+// row lands on Startsida,
 // in one move with the new session, so the picker does not render again in
 // the new company.
 // What went wrong with a row's action shows under the row the person used
@@ -23,10 +25,14 @@
 // choice and a leave may run at once, each failure under its own row. A
 // leave takes the row away, and the focus of its menu with it: focus goes
 // to the row now in its place, or the one before it, or to the search
-// field, or, after the last company, to the page's heading. A failure of the lists stands in their
-// place, and the search stays; a failure of "Senaste" counts only while it
-// shows. A person with no company sees the empty state, and focus that
-// the search field had goes to the page's heading.
+// field, or, after the last company, to the page's heading. After a leave
+// the session is read (leave.tsx), so the login page follows only when the
+// leave ended the session. A failure of the lists stands in their place,
+// and the search stays; a failure of "Senaste" counts only while it shows.
+// A person with no company sees the empty state, and focus that the search
+// field had goes to the page's heading. After a leave during a search with
+// no match left, the whole list's total decides between the empty state and
+// the search's "Inget företag matchar".
 
 import type { CompanyChoice, CompanySummary, Session } from "@nortfox/client";
 import { FieldError, Input } from "@nortfox/ui";
@@ -41,7 +47,7 @@ import { refusalTextOf, useChoose } from "./choose.ts";
 import { CompanyName } from "./company-name.tsx";
 import { RowMenu, useLeave } from "./leave.tsx";
 import { ListFailure, listFailureOf, queryProblemOf } from "./list-failure.tsx";
-import { PAGE_ROWS, SEARCH_MAX_LENGTH, useCompanyPages, useRecentCompanies, useSearch } from "./lists.ts";
+import { PAGE_ROWS, SEARCH_MAX_LENGTH, useCompanyPages, useCompanyTotal, useRecentCompanies, useSearch } from "./lists.ts";
 import { RowFailure } from "./row-failure.tsx";
 
 /** A row of one of the two lists. */
@@ -73,16 +79,16 @@ export default function CompaniesPage({ session }: { readonly session: Session }
         {user.name}, {user.email}
       </p>
       <LogoutButton />
-      <Picker session={session} heading={heading} />
+      <Picker heading={heading} />
     </OutsidePage>
   );
 }
 
-function Picker({ session, heading }: { readonly session: Session; readonly heading: RefObject<HTMLHeadingElement | null> }) {
+function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | null> }) {
   const { t } = texts;
   const go = useGo();
   const cache = useQueryClient();
-  const { chose, loggedOut } = useSession();
+  const { chose } = useSession();
   // A new query takes the rows away, and the focus of one of them with it:
   // whether a row had focus is noted while the page still shows them.
   const rowsBox = useRef<HTMLDivElement>(null);
@@ -116,17 +122,14 @@ function Picker({ session, heading }: { readonly session: Session; readonly head
     [go, chose],
   );
   const { choice, choose } = useChoose(onChosen);
+  // The session is read after each leave (leave.tsx): when the leave ended it, the login page follows.
   const onLeft = useCallback(
     (company: CompanySummary) => {
-      if (company.id === session.company?.id) {
-        loggedOut();
-        return;
-      }
       setLeft((ids) => [...ids, company.id]);
       setLeftName(company.name);
       void cache.invalidateQueries({ queryKey: ["companies"] });
     },
-    [session.company?.id, loggedOut, cache],
+    [cache],
   );
   const { departure, leave } = useLeave(onLeft);
   // The rows the person used: a company can stand in both lists, and the failure of an action shows under its row alone.
@@ -172,7 +175,10 @@ function Picker({ session, heading }: { readonly session: Session; readonly head
   }, [query]);
 
   const more = useRef<HTMLDivElement>(null);
-  const { hasNextPage, isFetchingNextPage, fetchNextPage } = pages;
+  const { hasNextPage, isFetchingNextPage, fetchNextPage, dataUpdatedAt } = pages;
+  // A watch reports the end at its start, and then only when it comes into
+  // view or leaves it: each page that comes starts a new watch, since a page
+  // that adds no row, as when the list starts again, leaves the end in view.
   useEffect(() => {
     const end = more.current;
     if (end === null || !hasNextPage) {
@@ -187,11 +193,19 @@ function Picker({ session, heading }: { readonly session: Session; readonly head
     return () => {
       watch.disconnect();
     };
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage, dataUpdatedAt]);
 
   const listFailure = listFailureOf(recent, pages, searching);
   const queryProblem = queryProblemOf(listFailure);
-  const empty = listFailure === undefined && !searching && total === 0;
+  // A search with no match after a leave may hide that the person has no
+  // company left: the whole list's total decides, and until it answers the
+  // page says neither. When it cannot be read, the search's line shows.
+  const checkWhole = searching && total === 0 && left.length > 0;
+  const whole = useCompanyTotal(checkWhole);
+  const wholeKnown = whole.isSuccess && !whole.isFetching;
+  const noneLeft = checkWhole && wholeKnown && whole.data === 0;
+  const noMatch = searching && total === 0 && (!checkWhole || whole.isError || (wholeKnown && whole.data > 0));
+  const empty = listFailure === undefined && (searching ? noneLeft : total === 0);
   // The empty state takes the search field away, which had focus while the
   // lists loaded: focus goes to the page's heading. Focus that the person
   // put elsewhere stays there.
@@ -304,7 +318,7 @@ function Picker({ session, heading }: { readonly session: Session; readonly head
               </p>
             }
           >
-            {searching && total === 0 ? <p>{t("companies.no-match", { text: query })}</p> : list(allRows, recentRows.length)}
+            {noMatch ? <p>{t("companies.no-match", { text: query })}</p> : list(allRows, recentRows.length)}
             <div ref={more} />
           </Section>
         )}

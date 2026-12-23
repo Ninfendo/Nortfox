@@ -17,8 +17,11 @@
 // search takes at most the 200 characters that listCompanies takes, and a
 // refusal whose pointer is the query shows on it. A failure of Senaste
 // hides no search's matches. While a failure stands in place of the lists,
-// the keys reach no row and no count line shows. The switch itself, its cache, its route and
-// the focus after it, is switch.browser.test.tsx's.
+// the keys reach no row and no count line shows. A switch that fails after
+// Esc closed the popover shows its failure once the popover opens again,
+// with the same key for "Försök igen"; while a company's choice runs, the
+// popover opened again chooses it no second time. The switch itself, its
+// cache, its route and the focus after it, is switch.browser.test.tsx's.
 
 import type { Company, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
@@ -26,10 +29,11 @@ import { initialsOf } from "@nortfox/ui";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { MemoryRouter, useLocation } from "react-router";
-import { COMPANY, COMPANY_B, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, choiceOf, companiesPage, fakeClient, madeUpCompanies, refusal } from "../../test/fake-client.ts";
+import { COMPANY, COMPANY_B, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, choiceOf, companiesPage, deferred, fakeClient, madeUpCompanies, refusal } from "../../test/fake-client.ts";
 import { holdSearchWait } from "../../test/search-wait.ts";
 import { renderSession } from "../../test/session-probe.tsx";
 import { useSession } from "../app/session.tsx";
+import { useChoose } from "./choose.ts";
 import { SEARCH_MAX_LENGTH } from "./lists.ts";
 import { CompanySwitcher } from "./switcher.tsx";
 
@@ -45,8 +49,10 @@ let here = "";
 function Shown({ onChosen }: { readonly onChosen: (session: Session) => void }) {
   const { state } = useSession();
   const location = useLocation();
+  // The frame keeps the switcher's choice (frame.tsx).
+  const { choice, choose } = useChoose(onChosen);
   here = location.pathname;
-  return state.status === "signed-in" && state.session.company !== undefined ? <CompanySwitcher company={state.session.company} onChosen={onChosen} /> : null;
+  return state.status === "signed-in" && state.session.company !== undefined ? <CompanySwitcher company={state.session.company} choice={choice} choose={choose} /> : null;
 }
 
 /** The switcher of a person with the given companies, in a session that works in COMPANY. */
@@ -456,5 +462,71 @@ describe("the company switcher", () => {
     await page.getByRole("dialog").getByRole("button", { name: t("outside.retry") }).click();
     await expect.poll(() => onChosen.mock.calls.length).toBe(1);
     expect(new Set(keys).size).toBe(1);
+  });
+
+  it("shows a switch that failed after Esc closed the popover once the switcher opens again, and Försök igen sends the same key", async () => {
+      const keys: string[] = [];
+      const onChosen = vi.fn();
+      const answer = deferred<Session>();
+      const client = fakeClient({
+        getSession: () => Promise.resolve(SESSION_IN_COMPANY),
+        listCompanies: () => Promise.resolve(companiesPage([COMPANY, COMPANY_B])),
+        listRecentCompanies: () => Promise.resolve({ companies: [] }),
+        selectCompany: (_input, { idempotencyKey }) => {
+          keys.push(idempotencyKey);
+          return keys.length === 1 ? answer.promise : Promise.resolve({ ...SESSION, company: COMPANY_B });
+        },
+      });
+      await renderSession(
+        client,
+        <MemoryRouter initialEntries={["/"]}>
+          <Shown onChosen={onChosen} />
+        </MemoryRouter>,
+      );
+      await open();
+      await option(COMPANY_B.name).click();
+      await expect.poll(() => keys.length).toBe(1);
+      await userEvent.keyboard("{Escape}");
+      await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
+      answer.reject(refusal(500, "internal-error", t("problem.internal-error")));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(onChosen).not.toHaveBeenCalled();
+      await open();
+      await expect.element(page.getByRole("dialog").getByRole("alert").getByText(t("companies.choose-failed"))).toBeVisible();
+      await page.getByRole("dialog").getByRole("button", { name: t("outside.retry") }).click();
+      await expect.poll(() => onChosen.mock.calls.length).toBe(1);
+      expect(keys).toHaveLength(2);
+      expect(keys[1]).toBe(keys[0]);
+  });
+
+  it("chooses nothing new from the switcher opened again while the same company's choice runs, whose key is in flight", async () => {
+    const keys: string[] = [];
+    const onChosen = vi.fn();
+    const answer = deferred<Session>();
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION_IN_COMPANY),
+      listCompanies: () => Promise.resolve(companiesPage([COMPANY, COMPANY_B])),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+      selectCompany: (_input, { idempotencyKey }) => {
+        keys.push(idempotencyKey);
+        return answer.promise;
+      },
+    });
+    await renderSession(
+      client,
+      <MemoryRouter initialEntries={["/"]}>
+        <Shown onChosen={onChosen} />
+      </MemoryRouter>,
+    );
+    await open();
+    await option(COMPANY_B.name).click();
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
+    await open();
+    await option(COMPANY_B.name).click();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(keys).toHaveLength(1);
+    answer.resolve({ ...SESSION, company: COMPANY_B });
+    await expect.poll(() => onChosen.mock.calls.length).toBe(1);
   });
 });

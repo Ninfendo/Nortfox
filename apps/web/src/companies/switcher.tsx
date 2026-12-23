@@ -18,41 +18,39 @@
 // place, and the search stays; a failure of "Senaste" counts only while it
 // shows, so not during a search. While the failure shows, no row and no
 // count line show, and the keys reach no row. A switch calls selectCompany
-// with a key; the frame takes the session it answers. When the sidebar is
+// with a key; the frame takes the session it answers. The frame keeps the
+// choice: a switch that fails after the popover closed, or after the sheet
+// closed, shows its failure once the popover opens again, and "Försök
+// igen" sends the same key. Each opening is a list of its own, which
+// chooses one company at a time. When the sidebar is
 // collapsed to its icons, the button shows the initials alone, and keeps
 // the name and the number for a screen reader.
 
-import type { Company, CompanyChoice, Session } from "@nortfox/client";
+import type { Company, CompanyChoice } from "@nortfox/client";
 import { FieldError, initialsOf, Popover, PopoverContent, PopoverTrigger } from "@nortfox/ui";
 import { CheckIcon, ChevronsUpDown } from "lucide-react";
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type Ref, type RefObject } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type Ref, type RefObject } from "react";
 import { Link } from "react-router";
 import { texts } from "../texts.ts";
-import { refusalTextOf, useChoose } from "./choose.ts";
+import { refusalTextOf, type Chooser, type ChoiceList } from "./choose.ts";
 import { CompanyName } from "./company-name.tsx";
 import { ListFailure, listFailureOf, queryProblemOf } from "./list-failure.tsx";
 import { POPOVER_ROWS, SEARCH_MAX_LENGTH, useCompanyPages, useRecentCompanies, useSearch } from "./lists.ts";
 import { RowFailure } from "./row-failure.tsx";
 
-export interface CompanySwitcherProps {
+export interface CompanySwitcherProps extends Chooser {
   /** The company the session works in. */
   readonly company: Company;
-  /** The session that selectCompany answered, for the frame to take. */
-  readonly onChosen: (session: Session) => void;
   /** The switcher's button, which the frame puts focus on after the tab's own switch. */
   readonly buttonRef?: Ref<HTMLButtonElement>;
 }
 
-export function CompanySwitcher({ company, onChosen, buttonRef }: CompanySwitcherProps) {
+export function CompanySwitcher({ company, choice, choose, buttonRef }: CompanySwitcherProps) {
   const [open, setOpen] = useState(false);
   const search = useRef<HTMLInputElement>(null);
-  const chosen = useCallback(
-    (session: Session) => {
-      setOpen(false);
-      onChosen(session);
-    },
-    [onChosen],
-  );
+  const close = useCallback(() => {
+    setOpen(false);
+  }, []);
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
@@ -79,20 +77,28 @@ export function CompanySwitcher({ company, onChosen, buttonRef }: CompanySwitche
         aria-label={texts.t("companies.switch")}
         className="flex max-h-(--available-height) w-[300px] max-w-[calc(100vw-2rem)] flex-col gap-2 overflow-y-auto p-2"
       >
-        <Lists company={company} onChosen={chosen} search={search} />
+        <Lists company={company} choice={choice} choose={choose} close={close} search={search} />
       </PopoverContent>
     </Popover>
   );
 }
 
-function Lists({ company, onChosen, search }: { readonly company: Company; readonly onChosen: (session: Session) => void; readonly search: RefObject<HTMLInputElement | null> }) {
+interface ListsProps extends Chooser {
+  readonly company: Company;
+  /** Closes the popover, once its choice succeeded. */
+  readonly close: () => void;
+  readonly search: RefObject<HTMLInputElement | null>;
+}
+
+function Lists({ company, choice, choose, close, search }: ListsProps) {
   const { t } = texts;
   const id = useId();
   const { typed, setTyped, query, flush } = useSearch();
   const searching = query !== "";
   const recent = useRecentCompanies(!searching);
   const pages = useCompanyPages(query, POPOVER_ROWS);
-  const { choice, choose } = useChoose(onChosen);
+  // This opening of the popover: one choice at a time from it.
+  const list = useMemo<ChoiceList>(() => ({ chosen: close }), [close]);
   const [active, setActive] = useState(-1);
   const listFailure = listFailureOf(recent, pages, searching);
   const queryProblem = queryProblemOf(listFailure);
@@ -123,7 +129,7 @@ function Lists({ company, onChosen, search }: { readonly company: Company; reado
       const picked = options[active];
       if (picked !== undefined) {
         event.preventDefault();
-        choose(picked.company.id);
+        choose(picked.company.id, list);
       }
     }
   };
@@ -139,7 +145,7 @@ function Lists({ company, onChosen, search }: { readonly company: Company; reado
             aria-selected={index === active}
             aria-checked={current}
             onClick={() => {
-              choose(one.company.id);
+              choose(one.company.id, list);
             }}
             onPointerMove={() => {
               setActive(index);
@@ -212,7 +218,7 @@ function Lists({ company, onChosen, search }: { readonly company: Company; reado
           failedText={t("companies.choose-failed")}
           refusalText={refusalTextOf}
           onRetry={() => {
-            choose(choice.companyId);
+            choose(choice.companyId, list);
           }}
         />
       )}

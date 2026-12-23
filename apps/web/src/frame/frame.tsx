@@ -21,10 +21,15 @@
 // nothing of the old company in it. After the tab's own switch, focus goes
 // to the new frame's company switcher, or to the toggle when the switcher
 // is in the closed sheet; a switch heard from another tab moves no focus.
-// A choice of the company that the frame shows keeps the frame, and the
-// popover gives focus back to its own button. When the sidebar is
-// collapsed to its icons, each entry's label shows as a tooltip
-// (app-shell.md). A failed logout shows under the top bar.
+// A choice of the company that the frame shows keeps the frame and its
+// route, a record's too, and the popover gives focus back to its own
+// button. The frame keeps the switcher's choice, so a switch that fails
+// after the popover or the sheet closed shows its failure once the
+// switcher opens again, with its key for "Försök igen". Whether the
+// sidebar is collapsed to its icons is the person's choice, which the
+// router keeps across a switch. When it is collapsed, each entry's label
+// shows as a tooltip (app-shell.md). A failed logout shows under the top
+// bar.
 
 import type { Company, Session } from "@nortfox/client";
 import type { TextKey } from "@nortfox/i18n";
@@ -57,6 +62,7 @@ import { appPath, GoTo, useGo } from "../app/go.tsx";
 import { LogoutFailure, useLogout } from "../app/logout.tsx";
 import { NotAllowed } from "../app/not-allowed.tsx";
 import { keyOf, ME_QUERY_KEY, useSession } from "../app/session.tsx";
+import { useChoose } from "../companies/choose.ts";
 import { CompanySwitcher } from "../companies/switcher.tsx";
 import { StartPage } from "../start/start-page.tsx";
 import { texts } from "../texts.ts";
@@ -93,9 +99,11 @@ export interface FrameOwnProps {
   readonly session: SessionInCompany;
   /** Whether the app stands where the person or the company changed (router.tsx): a route that names a record lands on Startsida from there. */
   readonly moved: boolean;
+  /** Whether the sidebar is open or collapsed to its icons: the person's choice, which outlives the frame of a company (router.tsx). */
+  readonly sidebar: { readonly open: boolean; readonly onOpenChange: (open: boolean) => void };
 }
 
-export default function Frame({ session, moved, menu = MENU, pages = PAGES, place }: FrameProps & FrameOwnProps) {
+export default function Frame({ session, moved, sidebar, menu = MENU, pages = PAGES, place }: FrameProps & FrameOwnProps) {
   const { t } = texts;
   const client = useClient();
   const go = useGo();
@@ -123,11 +131,12 @@ export default function Frame({ session, moved, menu = MENU, pages = PAGES, plac
   const onChosen = useCallback(
     (chosen: Session) => {
       startTransition(() => {
-        if (current?.namesRecord === true) {
-          go("/");
-        }
-        // A choice of the company that the frame shows keeps this frame, and the popover gives focus back to its button.
+        // A choice of the company that the frame shows keeps this frame and its route, and the popover gives focus
+        // back to its button.
         if (keyOf(chosen) !== key) {
+          if (current?.namesRecord === true) {
+            go("/");
+          }
           switchedTo = keyOf(chosen);
         }
         chose(chosen);
@@ -135,11 +144,14 @@ export default function Frame({ session, moved, menu = MENU, pages = PAGES, plac
     },
     [current, go, chose, key],
   );
+  // The switcher's choice lives here, beside the popover and the sheet that hold its lists: a choice that ends after
+  // they closed keeps its failure and its key.
+  const switching = useChoose(onChosen);
   if (moved && current?.namesRecord === true) {
     return <GoTo to="/" replace />;
   }
   return (
-    <SidebarProvider narrowQuery={NARROW_SCREEN} className="h-svh overflow-hidden">
+    <SidebarProvider narrowQuery={NARROW_SCREEN} open={sidebar.open} onOpenChange={sidebar.onOpenChange} className="h-svh overflow-hidden">
       <a
         href="#content"
         className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-background focus:px-3 focus:py-2"
@@ -148,7 +160,7 @@ export default function Frame({ session, moved, menu = MENU, pages = PAGES, plac
       </a>
       <Sidebar label={t("frame.menu")}>
         <SidebarHeader className="p-2">
-          <CompanySwitcher company={session.company} onChosen={onChosen} buttonRef={switcherButton} />
+          <CompanySwitcher company={session.company} choice={switching.choice} choose={switching.choose} buttonRef={switcherButton} />
         </SidebarHeader>
         <SidebarContent>
           <TooltipProvider>

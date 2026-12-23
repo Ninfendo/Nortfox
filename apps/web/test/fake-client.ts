@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The web app's tests call a made-up client in place of the server: each
-// test gives the methods it expects, and any other method fails the test.
-// A refusal is the client's own ApiError with made-up problem details. The
-// people and companies are made up, with test values only.
+// test gives the methods it expects. Any other method throws, which the
+// page shows as a failure, so a test that must see no failure checks that
+// no alert shows. A refusal is the client's own ApiError with made-up
+// problem details. The people and companies are made up, with test values
+// only.
 
 import { ApiError, type Company, type CompanyChoice, type LoginMethods, type Me, type Operations, type Problem, type Session, type SysAdmin } from "@nortfox/client";
 
-/** A client whose methods are those given; a call of any other fails the test. */
+/** A client whose methods are those given. A call of any other throws, which the page shows as a failure: a test that must see none checks that no alert shows. */
 export function fakeClient(methods: Partial<Operations>): Operations {
   return new Proxy(methods, {
     get(target, name) {

@@ -64,6 +64,31 @@ describe("the frame of the pages outside the app", () => {
     expect(card.paddingTop).toBe("32px");
   });
 
+  it.each([
+    [600, 552],
+    [620, 572],
+    [640, 592],
+    [687, 639],
+    [688, 640],
+    [1280, 640],
+  ])("keeps 24 px on each side of the company picker's card of 640 px at %i px, where it is %i px wide (login.md, section 1)", async (width, cardWidth) => {
+    await page.viewport(width, 800);
+    await render(
+      <OutsidePage wide>
+        <div data-content />
+      </OutsidePage>,
+    );
+    const card = document.querySelector("main")?.firstElementChild;
+    if (!(card instanceof HTMLElement)) {
+      throw new Error("The frame has no card.");
+    }
+    const box = card.getBoundingClientRect();
+    expect(getComputedStyle(card).borderTopWidth).toBe("1px");
+    expect(box.width).toBe(cardWidth);
+    expect(box.left).toBe((width - cardWidth) / 2);
+    expect(document.documentElement.clientWidth - box.right).toBe((width - cardWidth) / 2);
+  });
+
   it("shows the skip link when it has focus, as the first Tab stop", async () => {
     await renderFrame(1280, 800);
     const skip = page.getByRole("link", { name: t("outside.skip") }).element();

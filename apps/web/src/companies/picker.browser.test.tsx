@@ -9,7 +9,9 @@
 // search field. "Senaste" comes from listRecentCompanies and hides while a
 // search runs. "Alla företag" loads more as the page scrolls, and the count
 // line shows when the total is more than the rows shown, in a status that
-// stays while a search loads. A row shows the initials, the name, the organisation
+// stays while a search loads. A next page refused for its cursor, as after
+// a restart of the server, starts the list again and keeps its rows, once.
+// A row shows the initials, the name, the organisation
 // number and "Systemadministratör" where the person has an admin level
 // (D7). Up and Down move between the rows, Enter chooses: selectCompany with
 // a key, whose answer the session takes as it is, and the page lands on
@@ -272,6 +274,52 @@ describe("the company picker's page", () => {
     next.resolve(companiesPage(companies.slice(40), 41));
     await expect.element(rowOf("Testbolaget Nummer 41 AB")).toBeVisible();
     expect(page.getByText(t("companies.loading-more")).elements()).toEqual([]);
+  });
+
+  it.each([
+    ["starts the list again without it, as after a restart of the server, and keeps its rows", "once"],
+    ["shows the refusal when the cursor of the page that the list started again with is refused too", "again"],
+  ] as const)("when a next page is refused for its cursor, %s (docs/api.md, Lists)", async (_case, refused) => {
+    const companies = madeUpCompanies(50);
+    const detail = "Made-up detail of invalid-request.";
+    const cursorInvalid = () => refusal(400, "invalid-request", detail, { errors: [{ code: "cursor-invalid", detail: "Made-up detail of cursor-invalid.", pointer: "/cursor" }] });
+    let firstPages = 0;
+    const listCompanies = vi.fn((input: ListInput) => {
+      if (input?.cursor === undefined) {
+        firstPages += 1;
+        return Promise.resolve(companiesPage(companies.slice(0, 40), 50, firstPages === 1 ? "made-before-the-restart" : "made-after-the-restart"));
+      }
+      return input.cursor === "made-before-the-restart" || refused === "again" ? Promise.reject(cursorInvalid()) : Promise.resolve(companiesPage(companies.slice(40), 50));
+    });
+    const client = fakeClient({ getSession: () => Promise.resolve(SESSION), listCompanies, listRecentCompanies: () => Promise.resolve({ companies: [] }) });
+    await renderApp(client, "/companies");
+    await expect.element(rowOf("Testbolaget Nummer 40 AB")).toBeInTheDocument();
+    const firstRow = rowOf("Testbolaget Nummer 1 AB").element();
+    const alerts: string[] = [];
+    const watch = new MutationObserver(() => {
+      alerts.push(...[...document.querySelectorAll("[role=alert]")].map((alert) => alert.textContent));
+    });
+    watch.observe(document.body, { childList: true, subtree: true, characterData: true });
+    rowOf("Testbolaget Nummer 40 AB").element().scrollIntoView();
+    if (refused === "once") {
+      await expect.element(rowOf("Testbolaget Nummer 50 AB")).toBeVisible();
+      expect(listCompanies.mock.calls.map(([input]) => input)).toEqual([
+        { limit: 40 },
+        { limit: 40, cursor: "made-before-the-restart" },
+        { limit: 40 },
+        { limit: 40, cursor: "made-after-the-restart" },
+      ]);
+      // The rows that showed stayed while the list started again, and no failure showed.
+      expect(rowOf("Testbolaget Nummer 1 AB").element()).toBe(firstRow);
+      expect(page.getByRole("region", { name: t("companies.all") }).getByRole("listitem").elements()).toHaveLength(50);
+      expect(alerts).toEqual([]);
+    } else {
+      await expect.element(page.getByRole("alert")).toHaveTextContent(detail);
+      // The list starts again once, so a server that refuses each cursor gets no endless run of calls.
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(listCompanies).toHaveBeenCalledTimes(4);
+    }
+    watch.disconnect();
   });
 
   it("says that no company matches a search with no hits", async () => {

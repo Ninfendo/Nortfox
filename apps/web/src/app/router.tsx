@@ -9,9 +9,11 @@
 // the old company on the page (plan 2.1). The route stays where the person
 // or the company changed, but one that names a record lands on Startsida
 // (D54), however the change came: the tab's own switch, another tab's news,
-// or a read on the tab's return. An address that the session's routes lack
-// goes to the session's start, through go.tsx, which takes a path of the
-// app only.
+// or a read on the tab's return. The person's choice of the sidebar, open
+// or collapsed to its icons, outlives the frame of a company, in memory
+// only (app-shell.md: a switch reloads data, not the app). An address that
+// the session's routes lack goes to the session's start, through go.tsx,
+// which takes a path of the app only.
 // While the session is read, nothing shows. When it cannot be read, the
 // server-failed look shows, and its "Försök igen" is busy while the session
 // is read again: one read at a time (plan 2.9).
@@ -47,11 +49,19 @@ interface Moved {
   readonly at: string | undefined;
 }
 
+/** Whether the person keeps the sidebar open or collapsed to its icons, and whose choice that is. */
+interface SidebarChoice {
+  readonly user: string;
+  readonly expanded: boolean;
+}
+
 /** The routes; a test may give the frame its own menu, pages and place (FrameProps). */
 export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
   const { state, read } = useSession();
   const { pathname } = useLocation();
   const [moved, setMoved] = useState<Moved>({ key: undefined, at: undefined });
+  // The frame goes with its company, but the person's choice of the sidebar stays: a switch reloads data, not the app.
+  const [sidebar, setSidebar] = useState<SidebarChoice | undefined>(undefined);
   const [retrying, setRetrying] = useState(false);
   // A busy button takes no click, so the session is read once at a time.
   const retry = () => {
@@ -80,6 +90,8 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
       const { session } = state;
       const { company } = session;
       const key = keyOf(session);
+      const { id: user } = session.user;
+      const expanded = sidebar?.user === user ? sidebar.expanded : true;
       // React renders again at once with the new state, before the routes render.
       if (moved.key !== key) {
         setMoved({ key, at: moved.key === undefined ? undefined : pathname });
@@ -103,7 +115,19 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
               path="*"
               element={
                 <Suspense fallback={null}>
-                  <Frame session={{ ...session, company }} moved={moved.at === pathname} menu={frame.menu} pages={frame.pages} place={frame.place} />
+                  <Frame
+                    session={{ ...session, company }}
+                    moved={moved.at === pathname}
+                    sidebar={{
+                      open: expanded,
+                      onOpenChange: (open) => {
+                        setSidebar({ user, expanded: open });
+                      },
+                    }}
+                    menu={frame.menu}
+                    pages={frame.pages}
+                    place={frame.place}
+                  />
                 </Suspense>
               }
             />

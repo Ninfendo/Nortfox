@@ -5,7 +5,9 @@
 // at the top, and one column below it, the whole width under 600 px and a
 // card from 600 px. Tailwind's sm starts at 640 px, so the frame names its
 // own width, min-[600px], and leaves sm to packages/ui's components. The
-// company picker's column is 640 px wide (login.md, section 1).
+// company picker's column is 640 px wide, with gutters of 24 px from 600
+// px, so it is narrower than 640 px where the screen is under 688 px
+// (login.md, section 1).
 
 import type { ReactNode } from "react";
 import { texts } from "../texts.ts";
@@ -21,7 +23,11 @@ export function OutsidePage({ children, wide = false }: { readonly children: Rea
         {t("outside.skip")}
       </a>
       <p className="pt-6 text-center text-xl font-semibold min-[600px]:pt-10">{t("app.name")}</p>
-      <main id="content" tabIndex={-1} className={`mx-auto w-full px-4 py-6 outline-none ${wide ? "min-[600px]:max-w-[640px]" : "min-[600px]:max-w-[400px]"} min-[600px]:px-0`}>
+      <main
+        id="content"
+        tabIndex={-1}
+        className={`mx-auto w-full px-4 py-6 outline-none ${wide ? "min-[600px]:max-w-[min(640px,calc(100%-48px))]" : "min-[600px]:max-w-[400px]"} min-[600px]:px-0`}
+      >
         <div className="flex flex-col gap-4 min-[600px]:rounded-xl min-[600px]:border min-[600px]:border-border min-[600px]:bg-card min-[600px]:p-8">{children}</div>
       </main>
     </div>

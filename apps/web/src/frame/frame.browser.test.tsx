@@ -25,7 +25,7 @@
 // may open. A choice of the company that the frame shows, in the switcher,
 // on the picker's page or in another tab, reads the permissions again, and
 // nothing that needs one shows until they come; it moves no focus when the
-// frame next mounts. On a phone held sideways, in the sheet, the switcher
+// frame next mounts. A read on the tab's return keeps them, and the page. On a phone held sideways, in the sheet, the switcher
 // keeps its foot in view.
 
 import type { Me, Session } from "@nortfox/client";
@@ -117,6 +117,15 @@ function rechoiceClient(before: readonly string[], after: readonly string[]) {
 const toggle = (name: string) => page.getByRole("button", { name, exact: true });
 const switcher = () => page.getByRole("button", { name: new RegExp(`^${COMPANY.name}`) });
 const menu = () => page.getByRole("navigation", { name: t("frame.menu") });
+
+/**
+ * A row of the picker's page, once the page shows: the frame may stay on
+ * screen while the page's file loads, and its switcher has the same name.
+ */
+async function pickerRow(name: string) {
+  await expect.element(page.getByRole("heading", { level: 1, name: t("companies.title") })).toBeVisible();
+  return page.getByRole("region", { name: t("companies.all") }).getByRole("button", { name: new RegExp(`^${name}`) });
+}
 
 beforeEach(async () => {
   await page.viewport(1280, 800);
@@ -462,6 +471,29 @@ describe("the frame", () => {
     await expect.element(page.getByTestId("users-page")).toBeVisible();
   });
 
+  it.each(["gains focus", "becomes visible"])(
+    "keeps the permissions, the menu and the page when the tab %s and its read finds the same company: no choice is known then (D41)",
+    async (how) => {
+      usersReads.length = 0;
+      const getSession = vi.fn(() => Promise.resolve(SESSION_IN_COMPANY));
+      const getMe = vi.fn(() => Promise.resolve(meIn(SESSION_IN_COMPANY, ["users:read"])));
+      await renderApp(fakeClient({ getSession, getMe }), "/test/users", { menu: TEST_MENU, pages: TEST_PAGES });
+      await expect.element(page.getByTestId("users-page")).toBeVisible();
+      const shown = usersPage();
+      const [reads, permissionReads] = [getSession.mock.calls.length, getMe.mock.calls.length];
+      if (how === "gains focus") {
+        window.dispatchEvent(new Event("focus"));
+      } else {
+        document.dispatchEvent(new Event("visibilitychange"));
+      }
+      await expect.poll(() => getSession.mock.calls.length).toBe(reads + 1);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(getMe).toHaveBeenCalledTimes(permissionReads);
+      expect(usersPage()).toBe(shown);
+      await expect.element(menu().getByRole("link", { name: USERS_LABEL })).toBeVisible();
+    },
+  );
+
   it("shows none of the old permissions when the current company is chosen again on the picker's page", async () => {
     const { client, getMe } = rechoiceClient(["users:read"], []);
     const app = await renderApp(client, "/", { menu: TEST_MENU, pages: TEST_PAGES });
@@ -471,7 +503,7 @@ describe("the frame", () => {
     await expect.poll(() => app.location()).toBe("/companies");
     const me = deferred<Me>();
     getMe.mockImplementation(() => me.promise);
-    await page.getByRole("button", { name: new RegExp(`^${COMPANY.name}`) }).click();
+    await (await pickerRow(COMPANY.name)).click();
     await expect.poll(() => app.location()).toBe("/");
     await expect.element(menu().getByRole("link", { name: t("start.title") })).toBeVisible();
     // The new frame shows no entry of the permissions that the server took away at the choice, while it reads them.
@@ -494,7 +526,7 @@ describe("the frame", () => {
     await switcher().click();
     await page.getByRole("dialog").getByRole("link", { name: t("companies.all") }).click();
     await expect.poll(() => app.location()).toBe("/companies");
-    await page.getByRole("button", { name: new RegExp(`^${COMPANY.name}`) }).click();
+    await (await pickerRow(COMPANY.name)).click();
     await expect.poll(() => app.location()).toBe("/");
     await expect.element(switcher()).toBeVisible();
     await new Promise((resolve) => setTimeout(resolve, 50));

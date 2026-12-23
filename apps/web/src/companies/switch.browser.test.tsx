@@ -6,7 +6,11 @@
 // the new cache holds nothing of A. No page loads: the route stays where it
 // exists in B, and a route that names a record of A lands on Startsida,
 // with no render of that route in B, also when another tab's news or a read
-// on the tab's return moves the tab to B. After the tab's own switch, focus
+// on the tab's return moves the tab to B; a choice of A again keeps it. The
+// sidebar collapsed to its icons stays so. A switch that fails after a
+// click outside closed the popover, or after Esc closed it and the sheet,
+// shows its failure once the switcher opens again, and "Försök igen" sends
+// the same key. After the tab's own switch, focus
 // goes to the switcher of B, or to "Öppna menyn" when the switch came from
 // the sheet, which closes; a move that another tab's news or a read on the
 // tab's return brings moves no focus. Another person in the same company
@@ -23,6 +27,7 @@
 import type { Company, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
 import { useQuery } from "@tanstack/react-query";
+import { useLayoutEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { MemoryRouter, useLocation } from "react-router";
@@ -80,8 +85,12 @@ const MENU: readonly MenuItem[] = [
 
 let here = "";
 
+/** The address of what the screen shows: a move that React holds while a page's file loads counts once it shows. */
 function Where() {
-  here = useLocation().pathname;
+  const { pathname } = useLocation();
+  useLayoutEffect(() => {
+    here = pathname;
+  }, [pathname]);
   return null;
 }
 
@@ -262,6 +271,98 @@ describe("a switch of company", () => {
     expect(here).toBe("/test/record");
     expect(recordRenders.filter((render) => !render.endsWith(COMPANY.name))).toEqual([]);
     other.close();
+  });
+
+  it.each(["the tab's own switch", "another tab's news"])("keeps the sidebar collapsed to its icons after %s, since a switch reloads data, not the app", async (how) => {
+    const { moveTo } = await renderSwitch("/");
+    const meny = page.getByRole("button", { name: t("frame.menu"), exact: true });
+    const width = () => document.querySelector("[data-slot=sidebar-container]")?.getBoundingClientRect().width;
+    await meny.click();
+    await expect.element(meny).toHaveAttribute("aria-expanded", "false");
+    await expect.poll(width).toBe(56);
+    if (how === "the tab's own switch") {
+      await switchToB();
+    } else {
+      moveTo(SESSION_IN_B);
+      const other = new BroadcastChannel(TAB_CHANNEL);
+      other.postMessage({ news: "company" });
+      await expect.element(page.getByRole("button", { name: new RegExp(`^${COMPANY_B.name}`) })).toBeVisible();
+      other.close();
+    }
+    await expect.element(page.getByTestId("company-data")).toHaveTextContent(COMPANY_B.name);
+    await expect.element(meny).toHaveAttribute("aria-expanded", "false");
+    expect(document.querySelector("[data-slot=sidebar]")?.getAttribute("data-state")).toBe("collapsed");
+    expect(width()).toBe(56);
+    // The sidebar opens again from the toggle, and stays open after the next switch.
+    await meny.click();
+    await expect.poll(width).toBe(256);
+    moveTo(SESSION_IN_COMPANY);
+    const back = new BroadcastChannel(TAB_CHANNEL);
+    back.postMessage({ news: "company" });
+    await expect.element(page.getByTestId("company-data")).toHaveTextContent(COMPANY.name);
+    back.close();
+    await expect.element(meny).toHaveAttribute("aria-expanded", "true");
+    expect(width()).toBe(256);
+  });
+
+  it.each([
+    ["a click outside closed the popover", 1280],
+    ["Esc closed the popover and the sheet", 360],
+  ] as const)("shows a switch that failed after %s, at %i px, once the switcher opens again, and Försök igen sends the same key", async (_how, width) => {
+    await page.viewport(width, 740);
+    const { selectCompany } = await renderSwitch("/");
+    const keys: string[] = [];
+    const answer = deferred<Session>();
+    selectCompany.mockImplementation((_input, { idempotencyKey }) => {
+      keys.push(idempotencyKey);
+      return keys.length === 1 ? answer.promise : Promise.resolve(SESSION_IN_B);
+    });
+    const popover = () => page.getByRole("dialog", { name: t("companies.switch") });
+    /** Opens the switcher: in the sheet with the keys, as a phone's screen reader does, since the sheet gives it focus. */
+    const openSwitcher = async () => {
+      if (width === 360) {
+        await page.getByRole("button", { name: t("frame.open-menu"), exact: true }).click();
+        await expect.element(page.getByRole("dialog", { name: t("frame.menu") }).getByRole("button", { name: new RegExp(`^${COMPANY.name}`) })).toHaveFocus();
+        await userEvent.keyboard("{Enter}");
+      } else {
+        await page.getByRole("button", { name: new RegExp(`^${COMPANY.name}`) }).click();
+      }
+      await expect.element(popover().getByRole("combobox")).toHaveFocus();
+    };
+    await openSwitcher();
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    await expect.poll(() => keys.length).toBe(1);
+    expect(selectCompany.mock.calls[0]?.[0]).toEqual({ companyId: COMPANY_B.id });
+    if (width === 360) {
+      await userEvent.keyboard("{Escape}");
+      await expect.poll(() => page.getByRole("dialog", { name: t("companies.switch") }).elements().length).toBe(0);
+      await userEvent.keyboard("{Escape}");
+    } else {
+      await page.getByTestId("company-data").click();
+    }
+    await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
+    answer.reject(refusal(500, "internal-error", t("problem.internal-error")));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await expect.element(page.getByTestId("company-data")).toHaveTextContent(COMPANY.name);
+    await openSwitcher();
+    await expect.element(popover().getByRole("alert").getByText(t("companies.choose-failed"))).toBeVisible();
+    await popover().getByRole("button", { name: t("outside.retry") }).click();
+    await expect.element(page.getByTestId("company-data")).toHaveTextContent(COMPANY_B.name);
+    expect(keys).toHaveLength(2);
+    expect(keys[1]).toBe(keys[0]);
+  });
+
+  it("keeps the route that names a record when the tab chooses the company that it shows again", async () => {
+    const { selectCompany } = await renderSwitch("/test/record");
+    selectCompany.mockImplementation(() => Promise.resolve(SESSION_IN_COMPANY));
+    await page.getByRole("button", { name: new RegExp(`^${COMPANY.name}`) }).click();
+    await page.getByRole("option", { name: new RegExp(`^${COMPANY.name}`) }).click();
+    await expect.poll(() => selectCompany.mock.calls.length).toBe(1);
+    await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(here).toBe("/test/record");
+    await expect.element(page.getByTestId("company-data")).toHaveTextContent(COMPANY.name);
+    expect(recordRenders.filter((render) => render !== `/test/record in ${COMPANY.name}`)).toEqual([]);
   });
 
   it("puts focus on the switcher of B after a switch made with the keys at 1280 px", async () => {

@@ -106,9 +106,14 @@ test("lets an invited person leave the company, which leaves the picker, and ref
 test("lets an invited auditor sign in, pick the company and see the frame (I25)", async ({ page }) => {
   const { beta } = world();
   await signIn(page, "auditor");
+  // The frame reads the auditor's permissions in the company, and shows its failed look when it cannot.
+  const me = page.waitForResponse((answer) => new URL(answer.url()).pathname === "/v1/me");
   await page.getByRole("region", { name: t("companies.all") }).getByRole("button", rowOf(beta.name)).click();
+  expect((await me).status()).toBe(200);
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole("heading", { level: 1, name: t("start.title") })).toBeVisible();
   await expect(page.getByRole("navigation", { name: t("frame.menu") }).getByRole("link", { name: t("start.title") })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("button", { name: new RegExp(`^${beta.name}`) })).toBeVisible();
+  await expect(page.getByText(t("frame.me-failed"))).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveCount(0);
 });

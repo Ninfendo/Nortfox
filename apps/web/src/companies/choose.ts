@@ -12,9 +12,13 @@
 // the earlier one, the other tabs hear of it too, and read the session. An
 // answer that comes after the tab's own logout, or after the session
 // ended, is dropped: the page stays on the login page, and no tab hears of
-// it. A choice that failed keeps
-// its key, so "Försök igen", or the same row again, sends the same key and
-// gets the first answer (D18).
+// it. A choice that failed keeps its key, so "Försök igen", or the same
+// row again, sends the same key and gets the first answer (D18). The hook
+// that chooses outlives the lists it serves: the frame keeps the
+// switcher's, so a choice that ends after its popover closed keeps its
+// failure and its key for the popover's next opening. While a company's
+// choice runs, its key is in flight, and no list chooses that company
+// again: the server would refuse a second request with the key.
 
 import type { Session } from "@nortfox/client";
 import { useCallback, useRef, useState } from "react";
@@ -35,39 +39,72 @@ export interface Choice {
 }
 
 /**
+ * A list that chooses, such as one opening of the switcher's popover: one
+ * choice at a time from it. `chosen` runs when the list's choice succeeded
+ * and the session takes its answer, just before it does.
+ */
+export interface ChoiceList {
+  readonly chosen: () => void;
+}
+
+/** The choice that started last, and the way to choose. */
+export interface Chooser {
+  readonly choice: Choice | undefined;
+  /** Chooses a company from a list, the page's one list when none is given; says whether the choice started. */
+  readonly choose: (companyId: string, list?: ChoiceList) => boolean;
+}
+
+/**
  * Chooses a company; `onChosen` gets the session that selectCompany
  * answered. `choose` says whether the choice started: none starts while
- * another of the list's runs.
+ * another of the same list runs, or while the company's own choice runs.
+ * `choice` is the choice that started last, and its failure.
  */
-export function useChoose(onChosen: (session: Session) => void): { readonly choice: Choice | undefined; readonly choose: (companyId: string) => boolean } {
+export function useChoose(onChosen: (session: Session) => void): Chooser {
   const client = useClient();
   const { choosing } = useSession();
   const [choice, setChoice] = useState<Choice | undefined>(undefined);
-  const busy = useRef(false);
+  // The lists whose choice runs, and the companies whose choice runs.
+  const lists = useRef(new Set<ChoiceList | undefined>());
+  const companies = useRef(new Set<string>());
+  // Each choice that starts: only the last one's state shows.
+  const starts = useRef(0);
   const writes = useRef(new Map<string, KeyedWrite<Session>>());
   const choose = useCallback(
-    (companyId: string): boolean => {
-      if (busy.current) {
+    (companyId: string, list?: ChoiceList): boolean => {
+      if (lists.current.has(list) || companies.current.has(companyId)) {
         return false;
       }
-      busy.current = true;
+      lists.current.add(list);
+      companies.current.add(companyId);
+      starts.current += 1;
+      const mine = starts.current;
       const write = writes.current.get(companyId) ?? keyedWrite((options) => client.selectCompany({ companyId }, options));
       writes.current.set(companyId, write);
       setChoice({ companyId });
       const started = choosing();
+      const end = () => {
+        lists.current.delete(list);
+        companies.current.delete(companyId);
+      };
       write.run().then(
         (session) => {
-          busy.current = false;
+          end();
           writes.current.delete(companyId);
-          setChoice(undefined);
+          if (mine === starts.current) {
+            setChoice(undefined);
+          }
           if (started.current()) {
+            list?.chosen();
             onChosen(session);
           }
           started.done(true);
         },
         (error: unknown) => {
-          busy.current = false;
-          setChoice({ companyId, failure: failureOf(error) });
+          end();
+          if (mine === starts.current) {
+            setChoice({ companyId, failure: failureOf(error) });
+          }
           started.done(false);
         },
       );

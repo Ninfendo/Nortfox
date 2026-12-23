@@ -13,15 +13,33 @@
 // it, or to the search field, or to the page's heading after the last
 // company; focus that the person moved meanwhile stays. Leaving the
 // company the session is in ends the session, the login page shows, and
-// the other tabs hear of it.
+// the other tabs hear of it: the tab reads the session after each leave,
+// so a session that a choice of this tab's or another tab's moved before
+// the server took the leave lives on, and no tab hears of an end. A read
+// after a leave that fails keeps the page, and the next read tells of the
+// end. A leave of the last company during a search shows the empty state.
 // The server's side is slice 2c's, and the browser suite's
 // (e2e/companies.spec.ts).
 
-import type { Company } from "@nortfox/client";
+import type { Company, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
 import { describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { COMPANY, COMPANY_B, NO_METHODS, SESSION, SESSION_IN_COMPANY, SIGNED_OUT, choiceOf, companiesPage, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
+import {
+  COMPANY,
+  COMPANY_B,
+  NO_METHODS,
+  SESSION,
+  SESSION_IN_B,
+  SESSION_IN_COMPANY,
+  SIGNED_OUT,
+  choiceOf,
+  companiesPage,
+  deferred,
+  fakeClient,
+  meIn,
+  refusal,
+} from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { TAB_CHANNEL } from "../app/tabs.ts";
 
@@ -200,6 +218,63 @@ describe("Koppla bort användaren", () => {
     await expect.element(page.getByRole("heading", { level: 1, name: t("companies.title") })).toHaveFocus();
   });
 
+  it("shows the empty state, and no line of the search, when the person leaves the last company during a search (I17)", async () => {
+    let member: readonly Company[] = [COMPANY];
+    const whole = deferred<ReturnType<typeof companiesPage>>();
+    const listCompanies = vi.fn((input?: { readonly query?: string; readonly limit?: number }) => {
+      const found = companiesPage(member.filter((company) => company.name.includes(input?.query ?? "")));
+      // The read of the whole list, which decides whether the person has a company left, waits for the test.
+      return input?.query === undefined && input?.limit === 1 ? whole.promise : Promise.resolve(found);
+    });
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION),
+      listCompanies,
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+      leaveCompany: () => {
+        member = [];
+        return Promise.resolve();
+      },
+    });
+    await renderApp(client, "/companies");
+    await page.getByRole("searchbox").fill("Lambda");
+    await expect.poll(() => listCompanies.mock.calls.some(([input]) => input?.query === "Lambda")).toBe(true);
+    await expect.element(rowOf(COMPANY.name)).toBeVisible();
+    await leave(COMPANY);
+    await expect.element(page.getByRole("status").getByText(t("companies.left", { company: COMPANY.name }))).toBeVisible();
+    await expect.poll(() => listCompanies.mock.calls.some(([input]) => input?.query === undefined && input?.limit === 1)).toBe(true);
+    // Until the whole list answers, the page does not say that no company matches.
+    expect(page.getByText(t("companies.no-match", { text: "Lambda" })).elements()).toEqual([]);
+    whole.resolve(companiesPage([]));
+    await expect.element(page.getByText(t("companies.none"))).toBeVisible();
+    expect(page.getByText(t("companies.no-match", { text: "Lambda" })).elements()).toEqual([]);
+    expect(page.getByRole("searchbox").elements()).toEqual([]);
+    await expect.element(page.getByRole("heading", { level: 1, name: t("companies.title") })).toHaveFocus();
+    await expect.element(page.getByRole("button", { name: t("session.logout") })).toBeVisible();
+  });
+
+  it("says that no company matches the search when the whole list cannot be read after a leave of the search's last match", async () => {
+    let member: readonly Company[] = [COMPANY, COMPANY_B];
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION),
+      listCompanies: (input) =>
+        input?.query === undefined && input?.limit === 1
+          ? Promise.reject(refusal(500, "internal-error", t("problem.internal-error")))
+          : Promise.resolve(companiesPage(member.filter((company) => company.name.includes(input?.query ?? "")))),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+      leaveCompany: (input) => {
+        member = member.filter((company) => company.id !== input.companyId);
+        return Promise.resolve();
+      },
+    });
+    await renderApp(client, "/companies");
+    await page.getByRole("searchbox").fill("My");
+    await expect.poll(() => rowOf(COMPANY.name).elements().length).toBe(0);
+    await leave(COMPANY_B);
+    await expect.element(page.getByText(t("companies.no-match", { text: "My" }))).toBeVisible();
+    expect(page.getByText(t("companies.none")).elements()).toEqual([]);
+    await expect.element(page.getByRole("searchbox")).toBeVisible();
+  });
+
   it("shows the failure of the row's last action: a refused leave after a failed choice of the same row (login.md, section 5)", async () => {
     const detail = t("problem.last-system-administrator");
     const client = fakeClient({
@@ -289,6 +364,102 @@ describe("Koppla bort användaren", () => {
     expect(keys[1]).toBe(keys[0]);
   });
 
+  it.each([
+    ["the choice's answer comes first", "choice"],
+    ["the leave's answer comes first", "leave"],
+  ] as const)(
+    "stays in the company that the tab chose while a leave of the session's company ran, and tells no tab of an end, when %s",
+    async (_case, first) => {
+      // The server's one session: a choice moves it, and a leave ends it only while it works in the company left.
+      let current: Session | undefined = SESSION_IN_COMPANY;
+      const left = deferred<undefined>();
+      const chosen = deferred<Session>();
+      const client = fakeClient({
+        getSession: () => (current === undefined ? Promise.reject(SIGNED_OUT()) : Promise.resolve(current)),
+        getLoginMethods: () => Promise.resolve(NO_METHODS),
+        getMe: () => Promise.resolve(meIn(SESSION_IN_B, [])),
+        listCompanies: () => Promise.resolve(companiesPage([COMPANY, COMPANY_B])),
+        listRecentCompanies: () => Promise.resolve({ companies: [] }),
+        selectCompany: () => {
+          current = SESSION_IN_B;
+          return chosen.promise;
+        },
+        leaveCompany: async () => {
+          await left.promise;
+          if (current?.company?.id === COMPANY.id) {
+            current = undefined;
+          }
+        },
+      });
+      const app = await renderApp(client, "/companies");
+      const other = new BroadcastChannel(TAB_CHANNEL);
+      const heard: unknown[] = [];
+      other.addEventListener("message", (event: MessageEvent<unknown>) => {
+        heard.push(event.data);
+      });
+      await leave(COMPANY);
+      await rowOf(COMPANY_B.name).click();
+      // The server took the choice of B before the leave of A, so the session lives on in B.
+      if (first === "choice") {
+        chosen.resolve(SESSION_IN_B);
+        await expect.element(page.getByRole("button", { name: new RegExp(`^${COMPANY_B.name}`) })).toBeVisible();
+        left.resolve(undefined);
+      } else {
+        left.resolve(undefined);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        chosen.resolve(SESSION_IN_B);
+      }
+      await expect.element(page.getByRole("button", { name: new RegExp(`^${COMPANY_B.name}`) })).toBeVisible();
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(app.location()).toBe("/");
+      expect(page.getByRole("button", { name: t("login.submit") }).elements()).toEqual([]);
+      expect(current).toEqual(SESSION_IN_B);
+      expect(heard).toEqual([{ news: "company" }]);
+      other.close();
+    },
+  );
+
+  it("keeps the session that lives on after a leave of its company, when another tab chose another company meanwhile", async () => {
+    let current: Session | undefined = SESSION_IN_COMPANY;
+    let member: readonly Company[] = [COMPANY, COMPANY_B];
+    const left = deferred<undefined>();
+    const getSession = vi.fn(() => (current === undefined ? Promise.reject(SIGNED_OUT()) : Promise.resolve(current)));
+    const client = fakeClient({
+      getSession,
+      listCompanies: () => Promise.resolve(companiesPage(member)),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+      leaveCompany: async () => {
+        await left.promise;
+        member = [COMPANY_B];
+        if (current?.company?.id === COMPANY.id) {
+          current = undefined;
+        }
+      },
+    });
+    const app = await renderApp(client, "/companies");
+    await expect.element(rowOf(COMPANY.name)).toBeVisible();
+    const reads = getSession.mock.calls.length;
+    const heard: unknown[] = [];
+    const other = new BroadcastChannel(TAB_CHANNEL);
+    other.addEventListener("message", (event: MessageEvent<unknown>) => {
+      heard.push(event.data);
+    });
+    await leave(COMPANY);
+    // Another tab chose B before the server took the leave; its news has not come yet.
+    current = SESSION_IN_B;
+    left.resolve(undefined);
+    // The tab reads the session, finds it in B, and stays on the picker's page.
+    await expect.poll(() => getSession.mock.calls.length).toBe(reads + 1);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(app.location()).toBe("/companies");
+    await expect.element(page.getByRole("heading", { level: 1, name: t("companies.title") })).toBeVisible();
+    expect(page.getByRole("button", { name: t("login.submit") }).elements()).toEqual([]);
+    await expect.element(rowOf(COMPANY_B.name)).toBeVisible();
+    expect(rowOf(COMPANY.name).elements()).toEqual([]);
+    expect(heard).toEqual([]);
+    other.close();
+  });
+
   it("shows the login page after the person leaves the company the session works in", async () => {
     let signedIn = true;
     const client = fakeClient({
@@ -311,6 +482,47 @@ describe("Koppla bort användaren", () => {
     await leave(COMPANY);
     await expect.element(page.getByRole("button", { name: t("login.submit") })).toBeVisible();
     expect(app.location()).toBe("/login");
+    await expect.poll(() => heard).toEqual([{ news: "signed-out" }]);
+    other.close();
+  });
+
+  it("keeps the page when the read after a leave fails, and the next read that finds the session ended tells the other tabs", async () => {
+    let signedIn = true;
+    let failing = false;
+    const getSession = vi.fn(() =>
+      failing ? Promise.reject(refusal(500, "internal-error", t("problem.internal-error"))) : signedIn ? Promise.resolve(SESSION_IN_COMPANY) : Promise.reject(SIGNED_OUT()),
+    );
+    const client = fakeClient({
+      getSession,
+      getLoginMethods: () => Promise.resolve(NO_METHODS),
+      listCompanies: () => Promise.resolve(companiesPage(signedIn ? [COMPANY, COMPANY_B] : [COMPANY_B])),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+      leaveCompany: () => {
+        signedIn = false;
+        failing = true;
+        return Promise.resolve();
+      },
+    });
+    const app = await renderApp(client, "/companies");
+    await expect.element(rowOf(COMPANY.name)).toBeVisible();
+    const other = new BroadcastChannel(TAB_CHANNEL);
+    const heard: unknown[] = [];
+    other.addEventListener("message", (event: MessageEvent<unknown>) => {
+      heard.push(event.data);
+    });
+    const reads = getSession.mock.calls.length;
+    await leave(COMPANY);
+    await expect.poll(() => getSession.mock.calls.length).toBe(reads + 1);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    // The read failed: the page stays as it is, with no failed look.
+    expect(app.location()).toBe("/companies");
+    await expect.element(page.getByRole("status").getByText(t("companies.left", { company: COMPANY.name }))).toBeVisible();
+    expect(page.getByText(t("app.session-failed")).elements()).toEqual([]);
+    expect(heard).toEqual([]);
+    // The tab's return reads the session again, and finds that the leave ended it.
+    failing = false;
+    window.dispatchEvent(new Event("focus"));
+    await expect.element(page.getByRole("button", { name: t("login.submit") })).toBeVisible();
     await expect.poll(() => heard).toEqual([{ news: "signed-out" }]);
     other.close();
   });

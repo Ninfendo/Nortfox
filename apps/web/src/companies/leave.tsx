@@ -4,8 +4,10 @@
 // login.md, section 5): the row's menu, "Fler val för {företag}", holds it,
 // and it calls leaveCompany at once, with a key and no confirmation. The
 // membership ends, and only a new invitation lets the person back (slice
-// 2c). One leave at a time; a leave that failed keeps its key, so "Försök
-// igen" sends the same key.
+// 2c). Then the session is read: the server ended it if it worked in that
+// company when the leave came, and the login page follows (session.tsx).
+// One leave at a time; a leave that failed keeps its key, so "Försök igen"
+// sends the same key.
 
 import type { CompanySummary } from "@nortfox/client";
 import { Button, Menu, MenuContent, MenuItem, MenuTrigger } from "@nortfox/ui";
@@ -13,6 +15,7 @@ import { Ellipsis } from "lucide-react";
 import { useCallback, useRef, useState } from "react";
 import { failureOf, keyedWrite, type Failure, type KeyedWrite } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
+import { useSession } from "../app/session.tsx";
 import { texts } from "../texts.ts";
 
 /** The leave in flight or the one that failed, by its company. */
@@ -23,11 +26,12 @@ export interface Departure {
 
 /**
  * Leaves a company; `onLeft` gets the company once the server has ended
- * the membership. `leave` says whether the leave started: none starts while
- * another runs.
+ * the membership, and the session is read. `leave` says whether the leave
+ * started: none starts while another runs.
  */
 export function useLeave(onLeft: (company: CompanySummary) => void): { readonly departure: Departure | undefined; readonly leave: (company: CompanySummary) => boolean } {
   const client = useClient();
+  const { left } = useSession();
   const [departure, setDeparture] = useState<Departure | undefined>(undefined);
   const busy = useRef(false);
   const writes = useRef(new Map<string, KeyedWrite<void>>());
@@ -46,6 +50,7 @@ export function useLeave(onLeft: (company: CompanySummary) => void): { readonly 
           writes.current.delete(company.id);
           setDeparture(undefined);
           onLeft(company);
+          left();
         },
         (error: unknown) => {
           busy.current = false;
@@ -54,7 +59,7 @@ export function useLeave(onLeft: (company: CompanySummary) => void): { readonly 
       );
       return true;
     },
-    [client, onLeft],
+    [client, onLeft, left],
   );
   return { departure, leave };
 }
