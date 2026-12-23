@@ -2,7 +2,7 @@
 
 // The BankID sign-in (issue 12, The login identity 2 and 5; plan 2.16 and
 // 2.20; slice 2f, issue sections 2 and 3), through the install's BankID
-// provider. With no provider set up, each of the three operations refuses
+// provider. With no provider set up, each of the four operations refuses
 // with 422 bankid-not-configured, and writes nothing.
 //
 // - startBankIdLogin asks the provider to start an order of the kind that the
@@ -21,15 +21,45 @@
 //   origin, the body's return path or /login, and #nonce=, and which the
 //   order keeps only as its hash; and it keeps the start address, sealed. A
 //   return URL over BankID's 512 characters gets 400 at /returnPath, and
-//   nothing is started.
+//   nothing is started. A start in a browser that holds a login cookie first
+//   cancels that browser's own pending and held orders, at NortFox and then
+//   at BankID (bankid-cancel.ts). The provider's error answers by the table
+//   of bankid/errors.ts (answeringStart): 422 bankid-already-in-progress,
+//   502 bankid-failed, 503 bankid-unavailable with Retry-After, or 500.
 // - collectBankIdLogin reads the order by its id and the login cookie: one
 //   that is unknown, used, past its end or another browser's gets 422
 //   sign-in-failed, and fails nothing. A nonce in the body that is not the
 //   order's, any nonce for an order for another device among them, fails the
-//   order, with the same 422. A pending order asks the provider, with no
-//   transaction open. Pending gives the hint code, and for another device
-//   fresh QR data; failed fails the order, and gives the hint code in this
-//   answer alone, since BankID gives it once and the order keeps none.
+//   order, with the same 422, by the sign-in's cancel, the one way out of the
+//   password step (the owner's question 8, default B): under the order's lock,
+//   whatever its status is by then, pending, held or at the step, and with no
+//   call to BankID. A pending order asks the provider, with no
+//   transaction open, once the pace lets it: two seconds after the order last
+//   asked, which the start counts as, a collect claims the right to ask in a
+//   transaction of its own (access.claim_bankid_collect), so of two at once
+//   one asks. The claim holds the order for its whole ask and the write of
+//   its answer, until a second, the provider's time-out and ten seconds for
+//   the write have passed, and the note of a pending answer sets the last ask
+//   back to the answer's time (the lease, 0020). The ask starts within that
+//   second of the claim's time, or not at all, so its time-out ends ten
+//   seconds before the lease. A collect that does not ask answers pending,
+//   with the hint code that the order kept, and for
+//   another device the QR data of its own second. Pending gives BankID's hint
+//   code, which the order keeps, and for another device fresh QR data; failed
+//   fails the order, which keeps BankID's failed code for every later
+//   collect. An order that NortFox failed keeps none, and a code that the
+//   order cannot keep is left out of the answer and reported
+//   (bankid/orders.ts). When NortFox failed the order while this collect
+//   asked, such as on a wrong nonce, the collect answers the order as it is
+//   for BankID's pending, failed and maintenance answers.
+//   The provider's error answers by the table of bankid/errors.ts: BankID's
+//   failure fails the order, asks BankID's cancel and gets 502
+//   bankid-failed; BankID's maintenance answers pending with the kept code,
+//   and the third in a row fails the order as BankID's failure does; an error
+//   of NortFox's own fails the order with the own-error mark and answers 500,
+//   reported once, and each later collect of it answers 500 again. On an
+//   order that NortFox failed meanwhile, BankID's failure still answers 502,
+//   and asks no cancel, and an error of NortFox's own 500, with no mark.
 //   Complete: an order for this device first checks the device's address
 //   (bankid/address.ts): BankID saw it at another address than the order's
 //   public start address of the same family, and the order fails, with 422
@@ -50,9 +80,18 @@
 //   bankid and no second step, with its cookie and a sign-in in
 //   Kontoaktivitet. Otherwise the order waits at the password step, unused,
 //   and the answer says so; a collect of it again says so again, and asks the
-//   provider nothing. Of two collects at once, one gets the session, and the
+//   provider nothing. Of two collects at once of a pending order, only the
+//   one that asks gets the session or the password step, and the other
+//   answers pending from the order as it is (the pace, above); a later
+//   collect finds the order used, or at the step. Of two collects at once
+//   that bring the nonce of a held order, one gets the session, and the
 //   other finds the order used; or, at the first login, both answer the
 //   password step.
+// - cancelBankIdLogin is the person's Avbryt (bankid-cancel.ts): in the
+//   browser that started the order, a pending order fails here and then at
+//   BankID, and a held one, or one at the password step, here alone, keeping
+//   no personnummer and no identity; a failed one stays as it is. Each answers
+//   204, and an order that does not work here 422 sign-in-failed.
 // - confirmBankIdLogin is the first BankID login's password step (the
 //   owner's choice C): for an order that waits at it, in the browser that
 //   started it, before its end. The password counts as a password by the
@@ -79,8 +118,8 @@
 // the request that the order keeps lives and the login cookie is bound to it
 // (signInApplication, account-events.ts).
 
-import { collectBankIdLogin, confirmBankIdLogin, startBankIdLogin, type BankIdLoginStatus, type BankIdOrder } from "@nortfox/contract";
-import { handleNone, invalidInput, ok, refused, tooManyAttempts, type Answer, type NoneCall, type RuleRefusal } from "../../api/operation.ts";
+import { cancelBankIdLogin, collectBankIdLogin, confirmBankIdLogin, startBankIdLogin, type BankIdLoginStatus, type BankIdOrder } from "@nortfox/contract";
+import { bankIdFailed, handleNone, invalidInput, ok, refused, tooManyAttempts, type Answer, type InputOf, type NoneCall, type RuleRefusal } from "../../api/operation.ts";
 import { newToken, tokenHash, tokenKind } from "../../auth/tokens.ts";
 import { commit, rollBack, type Ending, type LookupQueryable, type Queryable } from "../../db/database.ts";
 import type { SignInApplication } from "../audit/entries.ts";
@@ -89,10 +128,13 @@ import {
   BANKID_NOT_CONFIGURED,
   BANKID_ORDER_MS,
   DEFAULT_RETURN_PATHS,
+  askStartsInTime,
   devicePasses,
-  freshQrData,
+  keptHintCode,
+  leaseEnd,
   nonceMatches,
   orderAnswer,
+  pendingAnswer,
   sealQrSecret,
   sealStartAddress,
   startAddress,
@@ -100,7 +142,9 @@ import {
   type AddressSource,
   type QrSource,
 } from "./bankid/orders.ts";
-import type { BankIdProvider } from "./bankid/provider.ts";
+import { cancelEachAtBankId, cancelOrder, cancelOwnOrders } from "./bankid-cancel.ts";
+import { MAINTENANCE_LIMIT, answeringStart, cancelAtBankId, errorAnswerOf, ownErrorAgain, reportLater } from "./bankid/errors.ts";
+import type { BankIdCollected, BankIdProvider } from "./bankid/provider.ts";
 import { loginText } from "./bankid/texts.ts";
 import { checkAttempt, countPasswordAttempt, failedAttempt, rightAttempt, type Login, type PasswordAttempt } from "./login.ts";
 import { openSession } from "./sign-in.ts";
@@ -137,13 +181,17 @@ type LoginOrder = QrSource &
     readonly personal_identity_number: string | null;
     readonly oauth_request_id: string | null;
     readonly nonce_hash: Buffer | null;
+    /** BankID's last pending hint code, or its failed one; none for an order that NortFox failed. */
+    readonly hint_code: string | null;
+    /** Whether NortFox failed the order on an error of its own: each later collect answers 500 again. */
+    readonly failed_on_own_error: boolean;
   };
 
 /** The live login order `orderId` that the login cookie `login` binds, or undefined. */
 async function loginOrder(tx: Queryable, orderId: string, login: string, at: Date): Promise<LoginOrder | undefined> {
   const found = await tx.query<LoginOrder>(
     `SELECT order_id, status, order_ref, qr_start_token, qr_start_secret, started_at, identity_id, personal_identity_number, oauth_request_id,
-       kind, nonce_hash, start_address
+       kind, nonce_hash, start_address, hint_code, failed_on_own_error
      FROM access.bankid_login_order($1, $2, $3)`,
     [tokenHash(orderId), tokenHash(login), at],
   );
@@ -160,7 +208,10 @@ function isRefusal(value: BankIdProvider | Answer<never>): value is Answer<never
   return "ok" in value;
 }
 
-export const startBankIdLoginHandler = handleNone(startBankIdLogin, async (call, { body }): Promise<Answer<BankIdOrder>> => {
+export const startBankIdLoginHandler = handleNone(startBankIdLogin, (call, input) => answeringStart(call.later, () => startLogin(call, input)));
+
+/** A login order's start, whose provider's error answeringStart answers (bankid/errors.ts). */
+async function startLogin(call: NoneCall, { body }: InputOf<typeof startBankIdLogin>): Promise<Answer<BankIdOrder>> {
   const provider = providerOf(call);
   if (isRefusal(provider)) {
     return provider;
@@ -172,6 +223,11 @@ export const startBankIdLoginHandler = handleNone(startBankIdLogin, async (call,
   const thisDevice = thisDeviceStart(services.publicOrigin, body.kind, body.returnPath ?? DEFAULT_RETURN_PATHS.login);
   if (thisDevice !== undefined && "problems" in thisDevice) {
     return invalidInput(thisDevice.problems);
+  }
+  // A new start first cancels the browser's own pending and held orders, here and then at BankID (plan 2.11, step 5).
+  if (binding === request.login) {
+    const own = await database.write({ channel }, async (tx) => commit(await cancelOwnOrders(tx, "login", tokenHash(binding), call.now())));
+    await cancelEachAtBankId(provider, own, call.later);
   }
   const started = await provider.start({ endUserIp, kind: body.kind, ...(thisDevice === undefined ? {} : { returnUrl: thisDevice.returnUrl }), userVisibleData: loginText() });
   const at = call.now();
@@ -195,7 +251,7 @@ export const startBankIdLoginHandler = handleNone(startBankIdLogin, async (call,
     return commit(undefined);
   });
   return ok(orderAnswer(orderId, body.kind, started), [{ kind: "set-login", token: binding }]);
-});
+}
 
 /** What a login order's move gave: the session, the password step, held until its nonce, a personnummer that no active identity holds, or nothing, since a call at the same time moved it first. */
 type Completed = { readonly session: string } | "password-step" | "held" | "unknown" | "used";
@@ -270,15 +326,62 @@ function useSignedLogin(call: NoneCall, order: LoginOrder, login: string, nonce:
   });
 }
 
-/** Fails a pending or signed login order, in a transaction of its own: it keeps no number and no identity after. */
-async function failOrder(call: NoneCall, order: LoginOrder, at: Date): Promise<void> {
-  await call.database.write({ channel: call.channel }, async (tx) => {
-    await tx.query("SELECT access.fail_bankid_order($1, $2)", [order.order_id, at]);
-    return commit(undefined);
+/**
+ * Fails a pending or signed login order, in a transaction of its own, and
+ * gives whether it failed it: it keeps no number and no identity after. With
+ * BankID's failed code it keeps that code; with none it is a fail of
+ * NortFox's own, and keeps none; with `ownError` it is marked as failed on
+ * an error of NortFox's own, and keeps none.
+ */
+async function failOrder(call: NoneCall, order: LoginOrder, at: Date, hintCode: string | null = null, ownError = false): Promise<boolean> {
+  return call.database.write({ channel: call.channel }, async (tx) => {
+    const failed = await tx.query<{ failed: boolean }>("SELECT access.fail_bankid_order($1, $2, $3, $4) AS failed", [order.order_id, hintCode, ownError, at]);
+    // A SELECT of one function call gives one row.
+    return commit((failed.rows as [{ readonly failed: boolean }])[0].failed);
   });
 }
 
-/** The answer of an order that asks the provider nothing: none, or a pending one, works no more here; a held one answers pending, with nothing about the person. */
+/**
+ * Claims the right to ask the provider about a pending order, in a
+ * transaction of its own: two seconds after the order last asked (plan F23),
+ * for a lease that holds it until `lease` (0020).
+ */
+async function claimAsk(call: NoneCall, order: LoginOrder, at: Date, lease: Date): Promise<boolean> {
+  return call.database.write({ channel: call.channel }, async (tx) => {
+    const claimed = await tx.query<{ claimed: boolean }>("SELECT access.claim_bankid_collect($1, $2, $3) AS claimed", [order.order_id, at, lease]);
+    // A SELECT of one function call gives one row.
+    return commit((claimed.rows as [{ readonly claimed: boolean }])[0].claimed);
+  });
+}
+
+/**
+ * Notes the provider's pending answer, or with `maintenance` its answer that
+ * BankID is down, in a transaction of its own, for the collects that may not
+ * ask: the count of maintenance answers in a row after, or null for an order
+ * that is pending no more. The last ask is the answer's time, `answered`,
+ * while the order holds this ask's lease.
+ */
+async function notePending(call: NoneCall, order: LoginOrder, hintCode: string | null, maintenance: boolean, lease: Date, answered: Date): Promise<number | null> {
+  return call.database.write({ channel: call.channel }, async (tx) => {
+    const noted = await tx.query<{ count: number | null }>("SELECT access.note_bankid_pending($1, $2, $3, $4, $5) AS count", [
+      order.order_id,
+      hintCode,
+      maintenance,
+      lease,
+      answered,
+    ]);
+    // A SELECT of one function call gives one row.
+    return commit((noted.rows as [{ readonly count: number | null }])[0].count);
+  });
+}
+
+/**
+ * The answer of an order that asks the provider nothing: none, or a pending
+ * one, works no more here; a held one answers pending, with nothing about the
+ * person; a failed one with the hint code it kept, BankID's failed code, or
+ * none when NortFox failed it; and one that NortFox failed on its own error
+ * with 500 again (ownErrorAgain).
+ */
 function settledAnswer(order: LoginOrder | undefined): Answer<BankIdLoginStatus> {
   switch (order?.status) {
     case undefined:
@@ -287,8 +390,12 @@ function settledAnswer(order: LoginOrder | undefined): Answer<BankIdLoginStatus>
     case "signed":
       return ok({ status: "pending" });
     case "failed":
+      if (order.failed_on_own_error) {
+        throw ownErrorAgain();
+      }
+      return ok({ status: "failed", ...(order.hint_code === null ? {} : { hintCode: order.hint_code }) });
     case "password-step":
-      return ok({ status: order.status });
+      return ok({ status: "password-step" });
   }
 }
 
@@ -310,7 +417,10 @@ export const collectBankIdLoginHandler = handleNone(collectBankIdLogin, async (c
   }
   const { nonce } = body;
   if (nonce !== undefined && !nonceMatches(order.nonce_hash, nonce)) {
-    await failOrder(call, order, at);
+    // The sign-in's cancel (0019), the one way out of the password step, fails the order under its lock, whatever its status is by now:
+    // pending, held, or at the password step, where a collect at the same time may have taken it since it was read. It keeps no number
+    // and no identity, and BankID's cancel is asked for none of them.
+    await database.write({ channel }, async (tx) => commit(await cancelOrder(tx, "login", tokenHash(params.orderId), tokenHash(login), at)));
     return refused(ORDER_FAILED);
   }
   const answerOf = async (completed: Completed): Promise<Answer<BankIdLoginStatus>> => {
@@ -335,13 +445,38 @@ export const collectBankIdLoginHandler = handleNone(collectBankIdLogin, async (c
     // A held order without its nonce, a failed order, and one at the password step ask the provider nothing more.
     return settledAnswer(order);
   }
-  const collected = await provider.collect(order.order_ref);
+  // The pace: a collect asks the provider two seconds after the order last asked, and one that may not answers from the order as it is.
+  // The claim holds the order until its ask's answer is written, or the provider's time-out and the write's ten seconds have passed (the
+  // lease). The ask starts within a second of the claim's time, or not at all, so its time-out ends ten seconds before the lease, however
+  // long the claim waited for the database.
+  const claimed = call.now();
+  const lease = leaseEnd(claimed);
+  if (!(await claimAsk(call, order, claimed, lease)) || !askStartsInTime(claimed, call.now())) {
+    return ok(pendingAnswer(services.installKey, order, order.hint_code, at));
+  }
+  let collected: BankIdCollected;
+  try {
+    collected = await provider.collect(order.order_ref);
+  } catch (error) {
+    return collectFailed(call, provider, order, error, lease, async () => settledAnswer(await current()));
+  }
+  const answered = call.now();
   switch (collected.status) {
-    case "pending":
-      return ok({ status: "pending", hintCode: collected.hintCode, ...(order.kind === "other-device" ? { qrData: freshQrData(services.installKey, order, at) } : {}) });
-    case "failed":
-      await failOrder(call, order, at);
-      return ok({ status: "failed", hintCode: collected.hintCode });
+    case "pending": {
+      const hintCode = keptHintCode(collected.hintCode, "pending", call.later);
+      // An order that NortFox failed meanwhile, such as on a wrong nonce or a cancel, answers as it is.
+      if ((await notePending(call, order, hintCode, false, lease, answered)) === null) {
+        return settledAnswer(await current());
+      }
+      return ok(pendingAnswer(services.installKey, order, hintCode, answered));
+    }
+    case "failed": {
+      const hintCode = keptHintCode(collected.hintCode, "failed", call.later);
+      if (!(await failOrder(call, order, at, hintCode))) {
+        return settledAnswer(await current());
+      }
+      return ok({ status: "failed", ...(hintCode === null ? {} : { hintCode }) });
+    }
     case "complete":
       if (!devicePasses(services.installKey, order, collected.deviceIpAddress, call.later)) {
         await failOrder(call, order, at);
@@ -349,6 +484,75 @@ export const collectBankIdLoginHandler = handleNone(collectBankIdLogin, async (c
       }
       return answerOf(await completeLogin(call, order, collected.personalIdentityNumber, login, nonce, at));
   }
+});
+
+/** Fails the order on BankID's failure, asks BankID's cancel when this collect failed it, and answers 502 bankid-failed. */
+async function failedAtBankId(call: NoneCall, provider: BankIdProvider, order: LoginOrder, at: Date): Promise<Answer<never>> {
+  if (await failOrder(call, order, at)) {
+    await cancelAtBankId(provider, order.order_ref, call.later);
+  }
+  return bankIdFailed();
+}
+
+/**
+ * The answer of a collect whose ask of the provider failed with `error`, by
+ * the table of bankid/errors.ts. BankID's maintenance is counted: under the
+ * limit the collect answers pending with the kept hint code, and the third in
+ * a row fails the order as BankID's failure does, with BankID's cancel and
+ * 502. An error of NortFox's own fails the order with the own-error mark, and
+ * is thrown on, so the surface answers 500 and reports it once. An order that
+ * NortFox failed meanwhile answers as it is (`asItIs`) on BankID's
+ * maintenance; BankID's failure still answers 502, with no cancel, and an
+ * error of NortFox's own 500, with no mark.
+ */
+async function collectFailed(
+  call: NoneCall,
+  provider: BankIdProvider,
+  order: LoginOrder,
+  error: unknown,
+  lease: Date,
+  asItIs: () => Promise<Answer<BankIdLoginStatus>>,
+): Promise<Answer<BankIdLoginStatus>> {
+  const at = call.now();
+  switch (errorAnswerOf(error)) {
+    case "maintenance": {
+      const counted = await notePending(call, order, null, true, lease, at);
+      if (counted === null) {
+        return asItIs();
+      }
+      if (counted < MAINTENANCE_LIMIT) {
+        return ok(pendingAnswer(call.services.installKey, order, order.hint_code, at));
+      }
+      return failedAtBankId(call, provider, order, at);
+    }
+    case "bankid-failed":
+      reportLater(call.later, error);
+      return failedAtBankId(call, provider, order, at);
+    case "already-in-progress":
+    case "own-error":
+      await failOrder(call, order, at, null, true);
+      throw error;
+  }
+}
+
+export const cancelBankIdLoginHandler = handleNone(cancelBankIdLogin, async (call, { params }): Promise<Answer<Record<string, never>>> => {
+  const provider = providerOf(call);
+  if (isRefusal(provider)) {
+    return provider;
+  }
+  const { database, channel, request } = call;
+  const login = request.login;
+  if (login === undefined) {
+    return refused(ORDER_FAILED);
+  }
+  const cancelled = await database.write({ channel }, async (tx) => commit(await cancelOrder(tx, "login", tokenHash(params.orderId), tokenHash(login), call.now())));
+  if (cancelled.outcome === "unknown") {
+    return refused(ORDER_FAILED);
+  }
+  if (cancelled.outcome === "cancel-at-bankid") {
+    await cancelAtBankId(provider, cancelled.order_ref, call.later);
+  }
+  return ok({});
 });
 
 /** What access.confirm_bankid_login gives: the step confirmed, the login the password was checked against changed, or the order at the step no more. */

@@ -51,13 +51,40 @@ export const en = {
   "login.with-apple": "Sign in with Apple",
   "login.with-provider": "Sign in with {name}",
 
-  // After the sign-in, until the company picker and the frame.
+  // After the sign-in: the pages' failures, the company picker's heading,
+  // the start page, and the logout.
   "app.session-failed": "The server did not answer as expected. The page could not be shown.",
   "app.page-failed": "The page could not be loaded.",
   "session.logout-failed": "The server did not answer as expected. You are still signed in.",
   "companies.title": "Choose a company",
   "start.title": "Start page",
   "session.logout": "Sign out of NortFox",
+
+  // The company picker and the switcher.
+  "companies.search": "Search name or organisation number",
+  "companies.recent": "Recent",
+  "companies.all": "All companies",
+  "companies.count": "Showing {shown} of {total} companies.",
+  "companies.count-search-more": "Showing {shown} of {total} companies. Search to find more.",
+  "companies.loading-more": "Loading more companies.",
+  "companies.none": "Your NortFox ID does not have access to any company yet.",
+  "companies.no-match": "No company matches “{text}”.",
+  "companies.system-administrator": "System administrator",
+  "companies.row-menu": "More options for {company}",
+  "companies.leave": "Disconnect the user",
+  "companies.left": "You are disconnected from {company}.",
+  "companies.not-available": "You no longer have access to the company.",
+  "companies.switch": "Switch company",
+  "companies.list-failed": "The server did not answer as expected. The companies could not be shown.",
+  "companies.choose-failed": "The server did not answer as expected. The company was not chosen.",
+  "companies.leave-failed": "The server did not answer as expected. You are not disconnected.",
+
+  // The frame.
+  "frame.open-menu": "Open the menu",
+  "menu.settings": "Settings",
+  "frame.me-failed": "The server did not answer as expected. The menu could not be shown.",
+  "not-allowed.page": "You cannot open {page}.",
+  "not-allowed.needs": "It needs the permission {permission}. A system administrator of the company can grant it to you.",
 
   // The display forms.
   "form.date-range": "{from} to {to}",
@@ -83,6 +110,7 @@ export const en = {
   "problem.answer-shown-once": "The first answer to this idempotency key held a secret, which is shown only once. answer gives the rest of it, such as the id of what it made. If the secret is lost, end what it made and send the request again with a new key.",
   "problem.too-many-attempts": "Too many failed attempts. Wait the seconds that Retry-After gives before the next one.",
   "problem.too-many-requests": "Too many requests from this address. Wait the seconds that Retry-After gives before the next one.",
+  "problem.too-many-requests.login-cookie": "Too many requests for this browser's BankID sign-in. Wait the seconds that Retry-After gives before the next one.",
   "problem.server-busy": "The server checks as many passwords as it can at once. Send the request again after the seconds that Retry-After gives.",
   "problem.internal-error": "The server failed. The answer holds nothing of the error. The server has logged it under the error's id, errorId.",
   "problem.sign-in-failed": "The sign-in failed: the identifier or the password is wrong.",
@@ -129,6 +157,9 @@ export const en = {
   "problem.bankid-login-required": "A BankID verification needs a session from a BankID login. Give the password as the verification instead.",
   "problem.password-verification-required": "BankID may not approve this change: a change that gives out another way to sign in needs the password.",
   "problem.bankid-session-not-allowed": "A session from a BankID login makes no API token, registers no client, gives no client a new secret and approves no MCP client. Sign in with the password to do it.",
+  "problem.bankid-already-in-progress": "BankID already has an order in progress for this personnummer. End it in the BankID app, or wait until it has run out, and try again.",
+  "problem.bankid-failed": "The BankID order failed: BankID answered with an error, could not be reached, or answered in a form that the server cannot read. Start a new order.",
+  "problem.bankid-unavailable": "BankID is down for maintenance. Try again after the seconds that Retry-After gives.",
   "problem.oidc-not-configured": "This install has no OIDC provider of that id set up, so a sign-in or a link with it does not work here.",
   "problem.oidc-link-failed": "The link failed: the provider's answer fits no link that this session started for this provider within 10 minutes and has not used, or the provider refused its code. Start the link again.",
   "problem.oidc-account-taken": "Another NortFox ID has linked this account of the provider.",

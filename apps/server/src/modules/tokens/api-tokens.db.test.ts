@@ -290,6 +290,7 @@ describe("an API token", () => {
         "deleteMe",
         "startBankIdVerification",
         "collectBankIdVerification",
+        "cancelBankIdVerification",
         "startOidcLink",
         "linkOidc",
         "unlinkOidc",

@@ -15,9 +15,10 @@
 // invalidParameters. A cancel fails a pending order with userCancel.
 //
 // A test drives it as it drives the fake provider: complete, fail and hint
-// an order by its reference, and answerNext, hangNext, closeNext, stallNext
-// and breakNext for the next request, whatever it is. It can show another
-// server certificate than its own (StandInOptions). It records each
+// an order by its reference, and answerNext, hangNext, closeNext, stallNext,
+// breakNext and holdNext for the next request, whatever it is. It can show
+// another server certificate than its own, and add an unknown field to each
+// of its answers, as BankID may add one later (StandInOptions). It records each
 // request: the connection, the HTTP version, the method, the path, the
 // content type, the client certificate's subject and the parsed body, with
 // userVisibleData decoded.
@@ -76,6 +77,14 @@ export interface StandInOptions {
    * or one of the server root for client authentication alone.
    */
   readonly serverCertificate?: "own" | "issued-by-client-root" | "forged-chain" | "wrong-purpose";
+  /** Adds an unknown field to each answer of a start and a collect, and to the completion data and its user and device, as BankID may add one later. */
+  readonly unknownFields?: boolean;
+}
+
+/** An answer that the stand-in holds: it settles once the request has come, and the answer goes once the test releases it. */
+export interface HeldAnswer {
+  readonly reached: Promise<void>;
+  release(): void;
 }
 
 export interface StandIn {
@@ -107,6 +116,12 @@ export interface StandIn {
   stallNext(): Promise<void>;
   /** The next request gets the status 200 and the start of a body, and then its connection is closed. */
   breakNext(): void;
+  /**
+   * The next request gets the answer that the stand-in makes when it comes,
+   * as BankID's state then is, or `answer` when the test gives one, but only
+   * once the test releases it: as a slow answer of BankID's.
+   */
+  holdNext(answer?: { readonly status: number; readonly body: unknown }): HeldAnswer;
   /** Stops the server and closes every connection. */
   close(): Promise<void>;
 }
@@ -129,7 +144,11 @@ type Next =
   | { readonly kind: "hang" }
   | { readonly kind: "close" }
   | { readonly kind: "stall"; readonly sent: () => void }
-  | { readonly kind: "break" };
+  | { readonly kind: "break" }
+  | { readonly kind: "hold"; readonly reached: () => void; readonly released: Promise<void>; readonly answer: { readonly status: number; readonly body: unknown } | undefined };
+
+/** The unknown field that the stand-in adds with the option unknownFields: a made-up name, as a field that BankID may add later. */
+const UNKNOWN_FIELD = "futureField";
 
 /** A refusal in BankID's error form. */
 class Refusal extends Error {
@@ -230,6 +249,9 @@ export async function standIn(options: StandInOptions = {}): Promise<StandIn> {
   let connectionCount = 0;
   let next: Next | undefined;
 
+  /** An answer's object, with the unknown field when the stand-in is made to add one. */
+  const withUnknown = <T extends object>(value: T): T => (options.unknownFields === true ? { ...value, [UNKNOWN_FIELD]: randomUUID() } : value);
+
   const orderOf = (orderRef: string): StandInOrder => {
     const order = orders.get(orderRef);
     if (order === undefined) {
@@ -245,7 +267,7 @@ export async function standIn(options: StandInOptions = {}): Promise<StandIn> {
         checkAuth(body);
         const started = { orderRef: randomUUID(), autoStartToken: randomUUID(), qrStartToken: randomUUID(), qrStartSecret: randomUUID() };
         orders.set(started.orderRef, { start: body, state: { status: "pending", hintCode: "outstandingTransaction" }, ended: false });
-        return started;
+        return withUnknown(started);
       }
       case "collect": {
         const orderRef = orderRefOf(body);
@@ -255,7 +277,11 @@ export async function standIn(options: StandInOptions = {}): Promise<StandIn> {
         }
         const { state } = order;
         order.ended = state.status !== "pending";
-        return state.status === "complete" ? { orderRef, status: "complete", completionData: state.completionData } : { orderRef, status: state.status, hintCode: state.hintCode };
+        if (state.status !== "complete") {
+          return withUnknown({ orderRef, status: state.status, hintCode: state.hintCode });
+        }
+        const { user, device, ...rest } = state.completionData;
+        return withUnknown({ orderRef, status: "complete", completionData: withUnknown({ ...rest, user: withUnknown(user), device: withUnknown(device) }) });
       }
       default: {
         const orderRef = orderRefOf(body);
@@ -315,6 +341,19 @@ export async function standIn(options: StandInOptions = {}): Promise<StandIn> {
       answer(response, told.status, told.body);
       return;
     }
+    // A held answer is made now, as BankID's state is when the request comes, and goes once the test releases it.
+    const send = (status: number, value: unknown): void => {
+      if (told?.kind !== "hold") {
+        answer(response, status, value);
+        return;
+      }
+      hanging.push(response);
+      told.reached();
+      const given = told.answer;
+      void told.released.then(() => {
+        answer(response, given?.status ?? status, given === undefined ? value : given.body);
+      });
+    };
     try {
       const path = request.url ?? "";
       const endpoint = path.startsWith(BASE_PATH) ? path.slice(BASE_PATH.length) : "";
@@ -330,12 +369,12 @@ export async function standIn(options: StandInOptions = {}): Promise<StandIn> {
       if (body === text) {
         throw invalid("The body is no JSON.");
       }
-      answer(response, 200, serve(endpoint, body));
+      send(200, serve(endpoint, body));
     } catch (error) {
       if (!(error instanceof Refusal)) {
         throw error;
       }
-      answer(response, error.status, { errorCode: error.errorCode, details: error.details });
+      send(error.status, { errorCode: error.errorCode, details: error.details });
     }
   };
 
@@ -413,6 +452,18 @@ export async function standIn(options: StandInOptions = {}): Promise<StandIn> {
     },
     breakNext() {
       next = { kind: "break" };
+    },
+    holdNext(given) {
+      let reached = (): void => undefined;
+      let release = (): void => undefined;
+      const came = new Promise<void>((resolve) => {
+        reached = resolve;
+      });
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      next = { kind: "hold", reached, released, answer: given };
+      return { reached: came, release };
     },
     async close() {
       for (const response of hanging.splice(0)) {

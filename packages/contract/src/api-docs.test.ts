@@ -7,8 +7,8 @@
 // session, the permissions that a member and an administrator hold by being
 // one, the kinds of Kontoaktivitet with the facts each gives, and the
 // operations whose verification is the password alone, where a BankID order
-// gets 400, and the collect that alone gives a failed BankID order's hint
-// code. This test reads those places and holds them to the contract, so a new
+// gets 400, the hint code that a failed BankID order keeps, and what a
+// BankID collect answers at the pace. This test reads those places and holds them to the contract, so a new
 // operation, code, scope, permission, kind of event or fact changes
 // docs/api.md in the same change, and a stale row fails. The ledger's rules are not listed one by one
 // there: one row stands for them, and db/README.md lists every reason.
@@ -302,33 +302,114 @@ describe("docs/api.md's refused OIDC sign-in", () => {
 });
 
 // BankID gives the hint code of a failed order once, in the collect that
-// finds the failure, and the server keeps none: a later collect of the failed
-// order answers failed alone, and so does a verification that another
-// personnummer signed. The collects' descriptions, the hint code's field and
-// docs/api.md say so, and promise the hint code with no later collect.
+// finds the failure, and since slice 2f's part 3a the order keeps it: every
+// later collect of the failed order answers failed with BankID's failed code,
+// and an order that NortFox failed, such as on a wrong nonce or by another
+// personnummer, answers failed with none. The collects' descriptions, the
+// hint code's field and docs/api.md say so, and none says any more that a
+// later collect gives the failed order alone.
 describe("the hint code of a failed BankID order", () => {
-  const FOUND = "in the answer of the collect that found the failure";
+  const KEPT = "at every later collect of the failed order too";
+  const NONE = "or with none when NortFox failed the order";
   /** The description of a status's hint code. */
   const hintOf = (schema: typeof BankIdLoginStatus | typeof BankIdVerificationStatus): string => String(schema.shape.hintCode.description);
 
-  it("is given only with the collect that finds the failure, in the collects' descriptions and the hint code's field", () => {
+  it("is kept for every later collect, but of an order that NortFox failed, in the collects' descriptions and the hint code's field", () => {
     for (const operationId of ["collectBankIdLogin", "collectBankIdVerification"]) {
       const description = REGISTRY.find((operation) => operation.operationId === operationId)?.description ?? "";
-      expect(description, operationId).not.toContain("failed, with the hint code;");
-      expect(description, operationId).toContain(FOUND);
+      expect(description, operationId).not.toContain("alone in a later collect");
+      expect(description, operationId).toContain(KEPT);
+      expect(description, operationId).toContain(NONE);
     }
     for (const schema of [BankIdLoginStatus, BankIdVerificationStatus]) {
-      expect(hintOf(schema)).toContain("A later collect of a failed order gives none.");
+      expect(hintOf(schema)).not.toContain("A later collect of a failed order gives none.");
+      expect(hintOf(schema)).toContain("every later collect of a failed order gives BankID's failed code");
+      expect(hintOf(schema)).toContain("An order that NortFox failed, such as on a wrong nonce, gives none");
     }
   });
 
-  it("is given only with the collect that finds the failure, in docs/api.md", () => {
+  it("is kept for every later collect, but of an order that NortFox failed, in docs/api.md", () => {
     const login = LINES.find((line) => line.startsWith("2. `collectBankIdLogin` takes the order id")) ?? "";
     const verification = section("## The person's own login data").find((each) => each.startsWith("**A BankID verification**")) ?? "";
     for (const line of [login, verification]) {
-      expect(line).not.toContain("`failed`, with the hint code;");
-      expect(line).toContain(FOUND);
+      expect(line).not.toContain("alone in a later collect");
+      expect(line).not.toContain("the server keeps none");
+      expect(line).toContain(KEPT);
+      expect(line).toContain(NONE);
     }
+  });
+});
+
+// Since slice 2f's part 3a the server asks BankID at most once every two
+// seconds per order, and the start counts as the first ask (The pace). So of
+// two collects at once of a pending order only one asks, and the other
+// answers pending with the hint code that the order kept. BankID's answer to
+// the start has no hint code, so the order keeps none until a collect first
+// asks BankID, and the collects before it answer pending with none. The race
+// of two collects that bring the nonce of a held order is as before.
+describe("the pace of a BankID collect", () => {
+  const FIRST_ASK = "until a collect first asks BankID";
+  const login = LINES.find((line) => line.startsWith("2. `collectBankIdLogin` takes the order id")) ?? "";
+  const pace = LINES.find((line) => line.startsWith("**The pace.**")) ?? "";
+
+  it("answers pending to the other of two collects at once of a pending order, in docs/api.md", () => {
+    expect(login).not.toContain("Of two collects at once, one gets the session");
+    expect(login).toContain("The other answers `pending`, with the hint code that the order kept");
+    expect(login).toContain("Of two collects at once that bring the nonce of a held order");
+  });
+
+  it("gives no hint code before a collect first asks BankID, in docs/api.md and the hint code's field", () => {
+    expect(pace).toContain(FIRST_ASK);
+    for (const schema of [BankIdLoginStatus, BankIdVerificationStatus]) {
+      expect(String(schema.shape.hintCode.description)).toContain(FIRST_ASK);
+    }
+  });
+
+  // Slice 2f's part 3b: the claim holds the order for its whole ask and the write of its answer (the lease), and the ask starts within a
+  // second of the claim, so its time-out ends 10 seconds before the lease.
+  it("says that the ask starts within a second of its claim, and that the lease ends 21 seconds after the claim, with 10 for the answer's write, in docs/api.md", () => {
+    expect(pace).not.toContain("it counts the ask as lasting the provider's time-out, 10 seconds, until BankID's answer comes");
+    expect(pace).toContain("A collect whose claim waited longer than a second for the database asks BankID nothing");
+    expect(pace).not.toContain("11 seconds after the claim");
+    expect(pace).not.toContain("or a slow database, lets no second collect ask");
+    expect(pace).toContain("NortFox's own write of BankID's answer gets 10 seconds more, so the lease ends 21 seconds after the claim");
+  });
+});
+
+// Slice 2f's part 3b: BankID's errors at a collect. When NortFox failed the
+// order while a collect asked BankID, only BankID's pending, failed and
+// maintenance answers give the order as it is; BankID's failure still answers
+// 502 and an error of NortFox's own 500, by the table. And the 429 of the
+// BankID sign-in's collect and cancel can come from the login cookie's bucket.
+describe("BankID's errors and limits in docs/api.md", () => {
+  const errors = LINES.find((line) => line.startsWith("502 `bankid-failed` is final")) ?? "";
+  const tooMany = LINES.find((line) => line.startsWith("| 429 | `too-many-requests` |")) ?? "";
+
+  it("answers the order as it is, when NortFox failed it meanwhile, only for BankID's pending, failed and maintenance answers", () => {
+    expect(errors).not.toContain("A collect that asked BankID answers the order as it is when NortFox failed it meanwhile, such as by a cancel or a wrong nonce: `failed`");
+    expect(errors).toContain("BankID's pending, failed or maintenance answer");
+    expect(errors).toContain("BankID's failure still answers 502 `bankid-failed`, and an error of NortFox's own 500 `internal-error`");
+  });
+
+  it("names the login cookie's bucket in the row of 429 too-many-requests", () => {
+    expect(tooMany).toContain("login cookie");
+  });
+});
+
+// Slice 2f's part 3b: a new start cancels the browser's or the session's own
+// pending and held orders (plan F26), and leaves a sign-in at the first
+// login's password step as it is, so the step still takes the password
+// (apps/server/src/modules/auth/bankid-cancel.db.test.ts). docs/api.md and
+// cancelBankIdLogin's description say so, and never that a new start cancels
+// such an order the way a cancel does.
+describe("what a new BankID start cancels, in docs/api.md and the registry", () => {
+  it("names the pending and held orders, and leaves a sign-in at the password step as it is", () => {
+    const cancel = LINES.find((line) => line.startsWith("**Cancel** (the owner's answer 2).")) ?? "";
+    expect(cancel).toContain("first cancels that browser's or session's own pending and held orders the same way");
+    expect(cancel).toContain("It leaves a sign-in at the first login's password step as it is, so the step still takes the password.");
+    const description = REGISTRY.find((operation) => operation.operationId === "cancelBankIdLogin")?.description ?? "";
+    expect(description).not.toContain("A new startBankIdLogin in the same browser cancels its earlier orders the same way.");
+    expect(description).toContain("A new startBankIdLogin in the same browser cancels its earlier pending and held orders the same way, and leaves one at the password step as it is.");
   });
 });
 

@@ -67,4 +67,27 @@ describe("the fake BankID provider", () => {
     expect(fake.orderOf(orderRef)).toMatchObject({ cancelled: true, state: { status: "failed", hintCode: "userCancel" } });
     expect(fake.collects).toBe(1);
   });
+
+  it("answers no further collect of an order that it answered failed or complete, as BankID does: invalidParameters 400, counted as a collect", async () => {
+    const fake = new FakeBankId();
+    const failed = await fake.start({ endUserIp: "192.0.2.34", kind: "other-device" });
+    fake.fail(failed.orderRef, "startFailed");
+    const complete = await fake.start({ endUserIp: "192.0.2.35", kind: "other-device" });
+    fake.complete(complete.orderRef, "19900101-2385");
+    expect(await fake.collect(failed.orderRef)).toEqual({ status: "failed", hintCode: "startFailed" });
+    expect(await fake.collect(complete.orderRef)).toMatchObject({ status: "complete" });
+    for (const orderRef of [failed.orderRef, complete.orderRef]) {
+      await expect(fake.collect(orderRef)).rejects.toEqual(new RelyingPartyError("invalidParameters", 400));
+    }
+    expect(fake.collects).toBe(4);
+    // An order that the test moves on after its end is answered no more either.
+    fake.complete(failed.orderRef, "19900101-2385");
+    await expect(fake.collect(failed.orderRef)).rejects.toEqual(new RelyingPartyError("invalidParameters", 400));
+    // A pending order is answered at every collect, and a failure that the test sets later at the next one.
+    const pending = await fake.start({ endUserIp: "192.0.2.36", kind: "other-device" });
+    expect(await fake.collect(pending.orderRef)).toEqual({ status: "pending", hintCode: "outstandingTransaction" });
+    expect(await fake.collect(pending.orderRef)).toEqual({ status: "pending", hintCode: "outstandingTransaction" });
+    fake.fail(pending.orderRef, "expiredTransaction");
+    expect(await fake.collect(pending.orderRef)).toEqual({ status: "failed", hintCode: "expiredTransaction" });
+  });
 });

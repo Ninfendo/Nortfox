@@ -398,7 +398,7 @@ export interface BankIdLoginStatus {
    */
   readonly status: "pending" | "failed" | "password-step" | "complete";
   /**
-   * BankID's hint code, which tells the screen what to show: such as outstandingTransaction or userSign while the order waits, or userCancel or expiredTransaction in the answer of the collect that found the order failed at BankID. A later collect of a failed order gives none. Neither does an order for this device that BankID has completed while its nonce has not come.
+   * BankID's hint code, which tells the screen what to show: such as outstandingTransaction or userSign while the order waits, or userCancel or expiredTransaction once BankID has failed the order. The order keeps BankID's last code: a collect that comes within two seconds of the last ask of BankID gives it, and every later collect of a failed order gives BankID's failed code. BankID's answer to the start has none, so the order keeps no code until a collect first asks BankID, two seconds after the start, and the collects before it give none. An order that NortFox failed, such as on a wrong nonce, gives none, and neither does an order for this device that BankID has completed while its nonce has not come. A code is letters, 1 to 64: one of another form that BankID sends is left out, and the server reports it.
    */
   readonly hintCode?: string;
   /**
@@ -438,7 +438,7 @@ export interface BankIdVerificationStatus {
    */
   readonly status: "pending" | "failed" | "complete";
   /**
-   * BankID's hint code, which tells the screen what to show: such as outstandingTransaction or userSign while the order waits, or userCancel or expiredTransaction in the answer of the collect that found the order failed at BankID. A later collect of a failed order gives none. Neither does an order for this device that BankID has completed while its nonce has not come.
+   * BankID's hint code, which tells the screen what to show: such as outstandingTransaction or userSign while the order waits, or userCancel or expiredTransaction once BankID has failed the order. The order keeps BankID's last code: a collect that comes within two seconds of the last ask of BankID gives it, and every later collect of a failed order gives BankID's failed code. BankID's answer to the start has none, so the order keeps no code until a collect first asks BankID, two seconds after the start, and the collects before it give none. An order that NortFox failed, such as on a wrong nonce, gives none, and neither does an order for this device that BankID has completed while its nonce has not come. A code is letters, 1 to 64: one of another form that BankID sends is left out, and the server reports it.
    */
   readonly hintCode?: string;
   /**
@@ -1513,13 +1513,15 @@ export interface Operations {
   /**
    * Start a BankID sign-in
    *
-   * Starts a BankID order for a sign-in, bound to the browser's login cookie, which the answer sets for 10 minutes. The person signs in the BankID app, as kind says: on another device with the QR code, from qrData; or on this device with autoStartToken, and the app then opens the return URL, returnPath on the install's origin, or /login, with the order's nonce in its fragment. collectBankIdLogin follows, about once a second. With no BankID provider set up for the install, it gets 422 bankid-not-configured.
+   * Starts a BankID order for a sign-in, bound to the browser's login cookie, which the answer sets for 10 minutes. The person signs in the BankID app, as kind says: on another device with the QR code, from qrData; or on this device with autoStartToken, and the app then opens the return URL, returnPath on the install's origin, or /login, with the order's nonce in its fragment. collectBankIdLogin follows, about once a second. BankID's failure gets 502 bankid-failed, and BankID's maintenance 503 bankid-unavailable with Retry-After. With no BankID provider set up for the install, it gets 422 bankid-not-configured.
    *
    * `POST /v1/auth/bankid`
    *
    * Needs no actor: anyone may call it, before signing in.
    *
    * Serves the browser's session: its MCP tool refuses every call.
+   *
+   * Asks BankID: its failure gets 502 `bankid-failed`, and its maintenance 503 `bankid-unavailable` with `Retry-After`.
    *
    * The answer holds a secret, which no other answer gives: `/orderId`, `/autoStartToken`, `/qrData`.
    */
@@ -1542,15 +1544,38 @@ export interface Operations {
   ): Promise<BankIdOrder>;
 
   /**
+   * Cancel a BankID sign-in
+   *
+   * Cancels a BankID sign-in, in the browser that started it, as the person's Avbryt does: a pending order fails here and then at BankID, and an order that BankID has signed while its nonce has not come, or that waits at the first login's password step, fails here alone, keeping no personnummer and no identity. An order that has failed answers the same, and nothing changes. BankID's error on its cancel is reported, and the order fails all the same. A new startBankIdLogin in the same browser cancels its earlier pending and held orders the same way, and leaves one at the password step as it is. An order that is unknown, used, past its 10 minutes or another browser's gets 422 sign-in-failed. With no BankID provider set up for the install, it gets 422 bankid-not-configured.
+   *
+   * `POST /v1/auth/bankid/{orderId}/cancel`
+   *
+   * Needs no actor: anyone may call it, before signing in.
+   *
+   * Serves the browser's session: its MCP tool refuses every call.
+   */
+  cancelBankIdLogin(
+    input: {
+      /**
+       * The order's id, which startBankIdLogin gave.
+       */
+      readonly orderId: string;
+    },
+    options?: CallOptions,
+  ): Promise<void>;
+
+  /**
    * Collect a BankID sign-in
    *
-   * Gives where a BankID sign-in stands, in the browser that started it: pending, with BankID's hint code and, for other-device, fresh QR data; failed, with BankID's hint code in the answer of the collect that found the failure, and alone in a later collect of the failed order, since BankID gives the hint code once; or complete, with the session cookie, for the active identity that holds the personnummer that signed, with no second step. At the identity's first BankID login it gives the password step, and confirmBankIdLogin follows. An order for this device completes only with its nonce in the body: until it comes, an order that BankID has completed answers pending, with nothing about the person. A personnummer that no identity has fails the order with 422 bankid-unknown-person, and is kept nowhere. A nonce that is not the order's, and a device that BankID saw at another address than the order's public start address of the same family, fail the order with 422 sign-in-failed. An order that is unknown, used, past its 10 minutes or another browser's gets 422 sign-in-failed. With no BankID provider set up for the install, it gets 422 bankid-not-configured.
+   * Gives where a BankID sign-in stands, in the browser that started it: pending, with BankID's hint code and, for other-device, the QR data of this second; failed, with BankID's failed code, at every later collect of the failed order too, or with none when NortFox failed the order; or complete, with the session cookie, for the active identity that holds the personnummer that signed, with no second step. At the identity's first BankID login it gives the password step, and confirmBankIdLogin follows. The server asks BankID at most once every two seconds per order, as BankID asks, and the start counts as the first ask: a collect in between answers from the order as it is, with the hint code it kept. An order for this device completes only with its nonce in the body: until it comes, an order that BankID has completed answers pending, with nothing about the person. A personnummer that no identity has fails the order with 422 bankid-unknown-person, and is kept nowhere. A nonce that is not the order's, and a device that BankID saw at another address than the order's public start address of the same family, fail the order with 422 sign-in-failed. An order that is unknown, used, past its 10 minutes or another browser's gets 422 sign-in-failed. While BankID is down for maintenance a collect answers pending, with the kept hint code; BankID's failure, and its third maintenance answer in a row, fail the order with 502 bankid-failed. With no BankID provider set up for the install, it gets 422 bankid-not-configured.
    *
    * `POST /v1/auth/bankid/{orderId}/collect`
    *
    * Needs no actor: anyone may call it, before signing in.
    *
    * Serves the browser's session: its MCP tool refuses every call.
+   *
+   * Asks BankID: its failure, and its third maintenance answer in a row, fail the order with 502 `bankid-failed`.
    *
    * The answer holds a secret, which no other answer gives: `/qrData`.
    */
@@ -2864,7 +2889,7 @@ export interface Operations {
   /**
    * Start a BankID verification
    *
-   * Starts a BankID order for the signed-in person's personnummer, which approves one change of login data: operation names it, and change holds the body it will send, without its verification. It works only in a session from a BankID login: any other session gets 422 bankid-login-required, and the password is its verification. BankID approves only what gives out no other way to sign in: updateMe's name and mobile number, unlinkOidc and deleteMe. A new personal e-mail address, enrolTotp, updateTwoStep, createRecoveryCode and linkOidc get 422 password-verification-required. kind says how the person uses the BankID app: other-device gives qrData, and this-device gives autoStartToken and a return URL with a nonce, to returnPath on the install's origin, or to /me. The order is bound to this session: no other session finds, collects or uses it. The answer gives the order's id once, and collectBankIdVerification follows. With no BankID provider set up for the install, it gets 422 bankid-not-configured. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.
+   * Starts a BankID order for the signed-in person's personnummer, which approves one change of login data: operation names it, and change holds the body it will send, without its verification. It works only in a session from a BankID login: any other session gets 422 bankid-login-required, and the password is its verification. BankID approves only what gives out no other way to sign in: updateMe's name and mobile number, unlinkOidc and deleteMe. A new personal e-mail address, enrolTotp, updateTwoStep, createRecoveryCode and linkOidc get 422 password-verification-required. kind says how the person uses the BankID app: other-device gives qrData, and this-device gives autoStartToken and a return URL with a nonce, to returnPath on the install's origin, or to /me. The order is bound to this session: no other session finds, collects or uses it. The answer gives the order's id once, and collectBankIdVerification follows. BankID's order for the personnummer that is already in progress gets 422 bankid-already-in-progress, BankID's failure 502 bankid-failed, and BankID's maintenance 503 bankid-unavailable with Retry-After. With no BankID provider set up for the install, it gets 422 bankid-not-configured. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.
    *
    * `POST /v1/me/verifications/bankid`
    *
@@ -2873,6 +2898,8 @@ export interface Operations {
    * Credential: the cookie `__Host-nortfox-session`.
    *
    * Needs a browser session: a token is refused it with 403 `session-required`.
+   *
+   * Asks BankID: its failure gets 502 `bankid-failed`, and its maintenance 503 `bankid-unavailable` with `Retry-After`.
    *
    * The answer holds a secret, which no other answer gives: `/orderId`, `/autoStartToken`, `/qrData`. A repeat with its idempotency key gets 409 `answer-shown-once`, without the secret.
    */
@@ -2896,9 +2923,34 @@ export interface Operations {
   ): Promise<BankIdOrder>;
 
   /**
+   * Cancel a BankID verification
+   *
+   * Cancels the signed-in person's BankID verification, in the session that started it, as the person's Avbryt or Esc does: a pending order fails here and then at BankID, and an order that BankID has signed while its nonce has not come fails here alone, keeping no personnummer. An order that has failed or is complete answers the same, and nothing changes. BankID's error on its cancel is reported, and the order fails all the same. A new startBankIdVerification in the same session cancels its earlier orders the same way. An order that is unknown, used, past its 10 minutes, another person's or another session's gets 422 verification-failed. It takes no idempotency key: a cancel that is sent again answers the same. With no BankID provider set up for the install, it gets 422 bankid-not-configured. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.
+   *
+   * `POST /v1/me/verifications/bankid/{orderId}/cancel`
+   *
+   * Needs a signed-in person, and works in no company.
+   *
+   * Credential: the cookie `__Host-nortfox-session`.
+   *
+   * Needs a browser session: a token is refused it with 403 `session-required`.
+   *
+   * Takes no idempotency key: a call that is sent again runs again.
+   */
+  cancelBankIdVerification(
+    input: {
+      /**
+       * The order's id, which startBankIdVerification gave.
+       */
+      readonly orderId: string;
+    },
+    options?: CallOptions,
+  ): Promise<void>;
+
+  /**
    * Collect a BankID verification
    *
-   * Gives where the signed-in person's BankID verification stands, in the session that started it: pending, with BankID's hint code and, for other-device, fresh QR data; failed, with BankID's hint code in the answer of the collect that found the failure, and alone in a later collect of the failed order, since BankID gives the hint code once; or complete, once the person's own personnummer signed. An order for this device completes only with its nonce in the body: until it comes, an order that BankID has completed answers pending, with no hint code. A nonce that is not the order's, and a device that BankID saw at another address than the order's public start address of the same family, fail the order with 422 verification-failed. A signature by another personnummer fails the order, with no hint code. An order that is unknown, used, past its 10 minutes, another person's or another session's gets 422 verification-failed. With no BankID provider set up for the install, it gets 422 bankid-not-configured. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.
+   * Gives where the signed-in person's BankID verification stands, in the session that started it: pending, with BankID's hint code and, for other-device, the QR data of this second; failed, with BankID's failed code, at every later collect of the failed order too, or with none when NortFox failed the order; or complete, once the person's own personnummer signed. The server asks BankID at most once every two seconds per order, as BankID asks, and the start counts as the first ask: a collect in between answers from the order as it is, with the hint code it kept. An order for this device completes only with its nonce in the body: until it comes, an order that BankID has completed answers pending, with no hint code. A nonce that is not the order's, and a device that BankID saw at another address than the order's public start address of the same family, fail the order with 422 verification-failed. A signature by another personnummer fails the order, with no hint code. An order that is unknown, used, past its 10 minutes, another person's or another session's gets 422 verification-failed. While BankID is down for maintenance a collect answers pending, with the kept hint code; BankID's failure, and its third maintenance answer in a row, fail the order with 502 bankid-failed. It takes no idempotency key: a collect that is sent again runs again, and answers the order as it is. With no BankID provider set up for the install, it gets 422 bankid-not-configured. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.
    *
    * `POST /v1/me/verifications/bankid/{orderId}/collect`
    *
@@ -2908,7 +2960,11 @@ export interface Operations {
    *
    * Needs a browser session: a token is refused it with 403 `session-required`.
    *
-   * The answer holds a secret, which no other answer gives: `/qrData`. A repeat with its idempotency key gets 409 `answer-shown-once`, without the secret.
+   * Asks BankID: its failure, and its third maintenance answer in a row, fail the order with 502 `bankid-failed`.
+   *
+   * Takes no idempotency key: a call that is sent again runs again.
+   *
+   * The answer holds a secret, which no other answer gives: `/qrData`.
    */
   collectBankIdVerification(
     input: {
@@ -2922,7 +2978,7 @@ export interface Operations {
        */
       readonly nonce?: string;
     },
-    options: WriteOptions,
+    options?: CallOptions,
   ): Promise<BankIdVerificationStatus>;
 
   /**
@@ -3467,6 +3523,7 @@ export function createOperations(send: Send): Operations {
     revokeApiToken: async (input, options) => { await send({ method: "DELETE", path: "/v1/api-tokens/{tokenId}", params: ["tokenId"], key: true, answer: "none" }, input, options); },
     getAppearanceCatalogue: async (options) => (await send({ method: "GET", path: "/v1/appearance/catalogue" }, undefined, options)) as AppearanceCatalogue,
     startBankIdLogin: async (input, options) => (await send({ method: "POST", path: "/v1/auth/bankid", body: true }, input, options)) as BankIdOrder,
+    cancelBankIdLogin: async (input, options) => { await send({ method: "POST", path: "/v1/auth/bankid/{orderId}/cancel", params: ["orderId"], answer: "none" }, input, options); },
     collectBankIdLogin: async (input, options) => (await send({ method: "POST", path: "/v1/auth/bankid/{orderId}/collect", params: ["orderId"], body: true }, input, options)) as BankIdLoginStatus,
     confirmBankIdLogin: async (input, options) => { await send({ method: "POST", path: "/v1/auth/bankid/{orderId}/confirm", params: ["orderId"], body: true, answer: "none" }, input, options); },
     logout: async (options) => { await send({ method: "POST", path: "/v1/auth/logout", key: true, answer: "none" }, undefined, options); },
@@ -3553,7 +3610,8 @@ export function createOperations(send: Send): Operations {
     confirmTotp: async (input, options) => { await send({ method: "POST", path: "/v1/me/totp/confirm", body: true, key: true, answer: "none" }, input, options); },
     updateTwoStep: async (input, options) => { await send({ method: "PUT", path: "/v1/me/two-step", body: true, key: true, answer: "none" }, input, options); },
     startBankIdVerification: async (input, options) => (await send({ method: "POST", path: "/v1/me/verifications/bankid", body: true, key: true }, input, options)) as BankIdOrder,
-    collectBankIdVerification: async (input, options) => (await send({ method: "POST", path: "/v1/me/verifications/bankid/{orderId}/collect", params: ["orderId"], body: true, key: true }, input, options)) as BankIdVerificationStatus,
+    cancelBankIdVerification: async (input, options) => { await send({ method: "POST", path: "/v1/me/verifications/bankid/{orderId}/cancel", params: ["orderId"], answer: "none" }, input, options); },
+    collectBankIdVerification: async (input, options) => (await send({ method: "POST", path: "/v1/me/verifications/bankid/{orderId}/collect", params: ["orderId"], body: true }, input, options)) as BankIdVerificationStatus,
     getAuthorizationRequest: async (input, options) => (await send({ method: "GET", path: "/v1/oauth/requests/{requestId}", params: ["requestId"] }, input, options)) as AuthorizationRequest,
     approveAuthorizationRequest: async (input, options) => (await send({ method: "POST", path: "/v1/oauth/requests/{requestId}/approve", params: ["requestId"], body: true, key: true }, input, options)) as AuthorizationRedirect,
     denyAuthorizationRequest: async (input, options) => (await send({ method: "POST", path: "/v1/oauth/requests/{requestId}/deny", params: ["requestId"], key: true }, input, options)) as AuthorizationRedirect,

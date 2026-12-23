@@ -32,7 +32,7 @@ import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appPool, appPoolHolding, bearer, postMcp, untilAtGate, type AppPool, type ProblemBody } from "../../../test/api.ts";
 import { freshDatabase, inTransaction, type TestDatabase } from "../../../test/database.ts";
-import { bankIdSignIn, collectLogin, confirmLogin, freeNumber, startVerification, startedLogin, turnOnBankId, verifiedOrder, type FakeBankId, type StartedLogin } from "../../../test/bankid.ts";
+import { BANKID_PACE_MS, bankIdSignIn, collectLogin, confirmLogin, freeNumber, startVerification, startedLogin, turnOnBankId, verifiedOrder, type FakeBankId, type StartedLogin } from "../../../test/bankid.ts";
 import { PERSONAL_IDENTITY_NUMBERS } from "../../../test/identities.ts";
 import { TestIdentityProvider } from "../../../test/identity-provider.ts";
 import { backAt, callbackOidc, expectRefusedTo, linkAccount, linkCodeOf, linkFields, linkOidcWith, startLink, startOidc } from "../../../test/oidc.ts";
@@ -375,6 +375,7 @@ describe("deleting an identity", () => {
       // collectBankIdLogin with the old personnummer, of an order started before the deletion and of one started after: no identity holds it.
       const later = await startedLogin(server);
       for (const order of [bankIdOrder, later]) {
+        server.clock.advance(BANKID_PACE_MS);
         server.bankId.complete(order, PERSONAL_IDENTITY_NUMBERS[0]);
         const collected = await collectLogin(server, order.orderId, order.login);
         expect(await jsonOf(collected, 422)).toMatchObject({ code: "bankid-unknown-person" });
@@ -651,6 +652,7 @@ describe("deleting an identity", () => {
       afterNextCollect(server.bankId, async () => {
         expect((await deleteMe(server, session, confirmed(person.password))).status).toBe(204);
       });
+      server.clock.advance(BANKID_PACE_MS);
       const collected = await collectLogin(server, order.orderId, order.login);
       expect(await jsonOf(collected, 422)).toMatchObject({ code: "bankid-unknown-person" });
       expect(setCookiesOf(collected)["__Host-nortfox-session"]).toBeUndefined();
@@ -664,6 +666,7 @@ describe("deleting an identity", () => {
       const { person, number, session } = await aBankIdPerson();
       const order = await startedLogin(server);
       server.bankId.complete(order, number);
+      server.clock.advance(BANKID_PACE_MS);
       expect(await jsonOf(await collectLogin(server, order.orderId, order.login))).toEqual({ status: "password-step" });
       const racing = signInApp(pool.database, {
         clock: server.clock,

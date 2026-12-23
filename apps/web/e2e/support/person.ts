@@ -2,10 +2,13 @@
 
 // The made-up person that the compose test set up (deploy/compose-test/
 // mcp-login.ts), from the file that run.sh names in NORTFOX_E2E_PERSON: the
-// e-mail address, the password, the TOTP secret and the step of the code
-// that the compose test used. And the six digits of that secret (RFC 6238),
-// as the person's authenticator app gives them. The server takes each step
-// of a secret once, so a sign-in takes a step that no sign-in has used.
+// e-mail address, the password, the TOTP secret and the step of the last
+// code that a sign-in of this person used. mcp-login.ts writes the file
+// first; the suite's global setup (global-setup.ts) and people.ts's
+// remember write it again after each sign-in of theirs with a code. And
+// the six digits of that secret (RFC 6238), as the person's authenticator
+// app gives them. The server takes each step of a secret once, so a
+// sign-in takes a step that no sign-in has used (people.ts, freshCode).
 
 import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -15,7 +18,7 @@ export interface Person {
   readonly password: string;
   /** The TOTP secret, in base32, as the setup's otpauth URI held it. */
   readonly totpSecret: string;
-  /** The 30-second step of the code that the compose test's own sign-in used. */
+  /** The 30-second step of the last code that a sign-in of this person used: mcp-login.ts's, then the global setup's, then people.ts's remember. */
   readonly totpStepUsed: number;
 }
 
@@ -53,14 +56,4 @@ export function totpCodeAt(secret: string, step: number): string {
   const mac = createHmac("sha1", base32Bytes(secret)).update(counter).digest();
   const offset = (mac.at(-1) ?? 0) & 0x0f;
   return String((mac.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, "0");
-}
-
-/**
- * A code of the person's secret that no sign-in has used: the code of now,
- * or, while now is still the step that the compose test used, the code of
- * the next step, which the server takes too (its window is one step on
- * each side).
- */
-export function unusedTotpCode({ totpSecret, totpStepUsed }: Person, at: number = Date.now()): string {
-  return totpCodeAt(totpSecret, Math.max(totpStep(at), totpStepUsed + 1));
 }

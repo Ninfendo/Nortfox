@@ -19,6 +19,7 @@ import {
   BANKID_START_FIELDS,
   BankIdCollectBody,
   BankIdOrder,
+  HINT_CODE,
   OIDC_KINDS,
   SIX_DIGITS,
   TotpEnrolment,
@@ -288,11 +289,13 @@ export const startBankIdLogin = defineOperation({
     "Starts a BankID order for a sign-in, bound to the browser's login cookie, which the answer sets for 10 minutes. " +
     "The person signs in the BankID app, as kind says: on another device with the QR code, from qrData; or on this device with autoStartToken, " +
     "and the app then opens the return URL, returnPath on the install's origin, or /login, with the order's nonce in its fragment. collectBankIdLogin follows, about once a second. " +
+    "BankID's failure gets 502 bankid-failed, and BankID's maintenance 503 bankid-unavailable with Retry-After. " +
     "With no BankID provider set up for the install, it gets 422 bankid-not-configured.",
   body: z.strictObject({ authorizationRequestId: AUTHORIZATION_REQUEST_ID, ...BANKID_START_FIELDS }).check(bankIdStartCheck),
   output: BankIdOrder,
   permission: "none",
   session: "flow",
+  bankId: "start",
   tool: "Starts a browser's BankID sign-in. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
   writes: true,
 });
@@ -304,12 +307,7 @@ export const BankIdLoginStatus = z
         "pending: the BankID app has not signed yet; collect again. failed: the order works no more. " +
         "password-step: the identity's first BankID login, which confirmBankIdLogin ends with the identity's password. complete: the session cookie is set.",
     }),
-    hintCode: z.string().optional().meta({
-      description:
-        "BankID's hint code, which tells the screen what to show: such as outstandingTransaction or userSign while the order waits, " +
-        "or userCancel or expiredTransaction in the answer of the collect that found the order failed at BankID. A later collect of a failed order gives none. " +
-        "Neither does an order for this device that BankID has completed while its nonce has not come.",
-    }),
+    hintCode: HINT_CODE,
     qrData: secret(z.string().meta({ description: "While an order for another device is pending: the data of BankID's animated QR code now." })).optional(),
   })
   .meta({ id: "BankIdLoginStatus", description: "Where a BankID sign-in stands." });
@@ -324,21 +322,47 @@ export const collectBankIdLogin = defineOperation({
   tags: ["auth"],
   summary: "Collect a BankID sign-in",
   description:
-    "Gives where a BankID sign-in stands, in the browser that started it: pending, with BankID's hint code and, for other-device, fresh QR data; " +
-    "failed, with BankID's hint code in the answer of the collect that found the failure, and alone in a later collect of the failed order, since BankID gives the hint code once; " +
+    "Gives where a BankID sign-in stands, in the browser that started it: pending, with BankID's hint code and, for other-device, the QR data of this second; " +
+    "failed, with BankID's failed code, at every later collect of the failed order too, or with none when NortFox failed the order; " +
     "or complete, with the session cookie, for the active identity that holds the personnummer that signed, with no second step. " +
     "At the identity's first BankID login it gives the password step, and confirmBankIdLogin follows. " +
+    "The server asks BankID at most once every two seconds per order, as BankID asks, and the start counts as the first ask: a collect in between answers from the order as it is, with the hint code it kept. " +
     "An order for this device completes only with its nonce in the body: until it comes, an order that BankID has completed answers pending, with nothing about the person. " +
     "A personnummer that no identity has fails the order with 422 bankid-unknown-person, and is kept nowhere. " +
     "A nonce that is not the order's, and a device that BankID saw at another address than the order's public start address of the same family, fail the order with 422 sign-in-failed. " +
     "An order that is unknown, used, past its 10 minutes or another browser's gets 422 sign-in-failed. " +
+    "While BankID is down for maintenance a collect answers pending, with the kept hint code; BankID's failure, and its third maintenance answer in a row, fail the order with 502 bankid-failed. " +
     "With no BankID provider set up for the install, it gets 422 bankid-not-configured.",
   params: ORDER_PATH,
   body: BankIdCollectBody,
   output: BankIdLoginStatus,
   permission: "none",
   session: "flow",
+  bankId: "collect",
   tool: "Collects a browser's BankID sign-in. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
+  writes: true,
+});
+
+/** cancelBankIdLogin: the person's Avbryt of a BankID sign-in (slice 2f, the owner's answer 2). */
+export const cancelBankIdLogin = defineOperation({
+  id: "cancelBankIdLogin",
+  method: "post",
+  path: "/v1/auth/bankid/{orderId}/cancel",
+  tags: ["auth"],
+  summary: "Cancel a BankID sign-in",
+  description:
+    "Cancels a BankID sign-in, in the browser that started it, as the person's Avbryt does: a pending order fails here and then at BankID, " +
+    "and an order that BankID has signed while its nonce has not come, or that waits at the first login's password step, fails here alone, keeping no personnummer and no identity. " +
+    "An order that has failed answers the same, and nothing changes. BankID's error on its cancel is reported, and the order fails all the same. " +
+    "A new startBankIdLogin in the same browser cancels its earlier pending and held orders the same way, and leaves one at the password step as it is. " +
+    "An order that is unknown, used, past its 10 minutes or another browser's gets 422 sign-in-failed. " +
+    "With no BankID provider set up for the install, it gets 422 bankid-not-configured.",
+  params: ORDER_PATH,
+  output: NoBody,
+  status: 204,
+  permission: "none",
+  session: "flow",
+  tool: "Cancels a browser's BankID sign-in. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
   writes: true,
 });
 

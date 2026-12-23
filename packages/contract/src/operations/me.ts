@@ -782,12 +782,18 @@ export const BankIdOrder = z
 
 export type BankIdOrder = z.infer<typeof BankIdOrder>;
 
-/** What a hint code and fresh QR data say while an order waits. */
-const HINT_CODE = z.string().optional().meta({
+/** The form of a hint code that NortFox gives: letters, 1 to 64 (issue section 6). */
+export const HINT_CODE_FORM = /^[A-Za-z]{1,64}$/;
+
+/** What a hint code says while an order waits, and once BankID has failed it: of a sign-in and a verification alike. */
+export const HINT_CODE = z.string().regex(HINT_CODE_FORM).optional().meta({
   description:
     "BankID's hint code, which tells the screen what to show: such as outstandingTransaction or userSign while the order waits, " +
-    "or userCancel or expiredTransaction in the answer of the collect that found the order failed at BankID. A later collect of a failed order gives none. " +
-    "Neither does an order for this device that BankID has completed while its nonce has not come.",
+    "or userCancel or expiredTransaction once BankID has failed the order. The order keeps BankID's last code: a collect that comes within two seconds of the last ask of BankID gives it, " +
+    "and every later collect of a failed order gives BankID's failed code. BankID's answer to the start has none, so the order keeps no code until a collect first asks BankID, two seconds after the start, " +
+    "and the collects before it give none. An order that NortFox failed, such as on a wrong nonce, gives none, " +
+    "and neither does an order for this device that BankID has completed while its nonce has not come. " +
+    "A code is letters, 1 to 64: one of another form that BankID sends is left out, and the server reports it.",
 });
 const FRESH_QR_DATA = secret(z.string().meta({ description: "While an order for another device is pending: the data of BankID's animated QR code now." })).optional();
 
@@ -856,7 +862,9 @@ export const startBankIdVerification = defineOperation({
     "A new personal e-mail address, enrolTotp, updateTwoStep, createRecoveryCode and linkOidc get 422 password-verification-required. " +
     "kind says how the person uses the BankID app: other-device gives qrData, and this-device gives autoStartToken and a return URL with a nonce, to returnPath on the install's origin, or to /me. " +
     "The order is bound to this session: no other session finds, collects or uses it. " +
-    "The answer gives the order's id once, and collectBankIdVerification follows. With no BankID provider set up for the install, it gets 422 bankid-not-configured. " +
+    "The answer gives the order's id once, and collectBankIdVerification follows. " +
+    "BankID's order for the personnummer that is already in progress gets 422 bankid-already-in-progress, BankID's failure 502 bankid-failed, and BankID's maintenance 503 bankid-unavailable with Retry-After. " +
+    "With no BankID provider set up for the install, it gets 422 bankid-not-configured. " +
     SESSION_ONLY,
   body: z
     .strictObject({
@@ -869,6 +877,7 @@ export const startBankIdVerification = defineOperation({
   status: 201,
   permission: "signed-in",
   session: "only",
+  bankId: "start",
   tool: `Starts a BankID verification of a change of your login data. ${BROWSER_SESSION}`,
   writes: true,
 });
@@ -881,12 +890,15 @@ export const collectBankIdVerification = defineOperation({
   tags: ["me"],
   summary: "Collect a BankID verification",
   description:
-    "Gives where the signed-in person's BankID verification stands, in the session that started it: pending, with BankID's hint code and, for other-device, fresh QR data; " +
-    "failed, with BankID's hint code in the answer of the collect that found the failure, and alone in a later collect of the failed order, since BankID gives the hint code once; " +
+    "Gives where the signed-in person's BankID verification stands, in the session that started it: pending, with BankID's hint code and, for other-device, the QR data of this second; " +
+    "failed, with BankID's failed code, at every later collect of the failed order too, or with none when NortFox failed the order; " +
     "or complete, once the person's own personnummer signed. " +
+    "The server asks BankID at most once every two seconds per order, as BankID asks, and the start counts as the first ask: a collect in between answers from the order as it is, with the hint code it kept. " +
     "An order for this device completes only with its nonce in the body: until it comes, an order that BankID has completed answers pending, with no hint code. " +
     "A nonce that is not the order's, and a device that BankID saw at another address than the order's public start address of the same family, fail the order with 422 verification-failed. " +
     "A signature by another personnummer fails the order, with no hint code. An order that is unknown, used, past its 10 minutes, another person's or another session's gets 422 verification-failed. " +
+    "While BankID is down for maintenance a collect answers pending, with the kept hint code; BankID's failure, and its third maintenance answer in a row, fail the order with 502 bankid-failed. " +
+    "It takes no idempotency key: a collect that is sent again runs again, and answers the order as it is. " +
     "With no BankID provider set up for the install, it gets 422 bankid-not-configured. " +
     SESSION_ONLY,
   params: z.strictObject({ orderId: z.string().regex(BANKID_ORDER_ID).meta({ description: "The order's id, which startBankIdVerification gave." }) }),
@@ -894,7 +906,35 @@ export const collectBankIdVerification = defineOperation({
   output: BankIdVerificationStatus,
   permission: "signed-in",
   session: "only",
+  bankId: "collect",
+  keyless: true,
   tool: `Collects a BankID verification of a change of your login data. ${BROWSER_SESSION}`,
+  writes: true,
+});
+
+/** cancelBankIdVerification: the person's Avbryt of a BankID verification (slice 2f, the owner's answer 2). */
+export const cancelBankIdVerification = defineOperation({
+  id: "cancelBankIdVerification",
+  method: "post",
+  path: "/v1/me/verifications/bankid/{orderId}/cancel",
+  tags: ["me"],
+  summary: "Cancel a BankID verification",
+  description:
+    "Cancels the signed-in person's BankID verification, in the session that started it, as the person's Avbryt or Esc does: a pending order fails here and then at BankID, " +
+    "and an order that BankID has signed while its nonce has not come fails here alone, keeping no personnummer. " +
+    "An order that has failed or is complete answers the same, and nothing changes. BankID's error on its cancel is reported, and the order fails all the same. " +
+    "A new startBankIdVerification in the same session cancels its earlier orders the same way. " +
+    "An order that is unknown, used, past its 10 minutes, another person's or another session's gets 422 verification-failed. " +
+    "It takes no idempotency key: a cancel that is sent again answers the same. " +
+    "With no BankID provider set up for the install, it gets 422 bankid-not-configured. " +
+    SESSION_ONLY,
+  params: z.strictObject({ orderId: z.string().regex(BANKID_ORDER_ID).meta({ description: "The order's id, which startBankIdVerification gave." }) }),
+  output: NoBody,
+  status: 204,
+  permission: "signed-in",
+  session: "only",
+  keyless: true,
+  tool: `Cancels a BankID verification of a change of your login data. ${BROWSER_SESSION}`,
   writes: true,
 });
 

@@ -2010,8 +2010,12 @@ const BANKID_ORDER = {
 const HINT_CODE = {
   description:
     "BankID's hint code, which tells the screen what to show: such as outstandingTransaction or userSign while the order waits, " +
-    "or userCancel or expiredTransaction in the answer of the collect that found the order failed at BankID. A later collect of a failed order gives none. " +
-    "Neither does an order for this device that BankID has completed while its nonce has not come.",
+    "or userCancel or expiredTransaction once BankID has failed the order. The order keeps BankID's last code: a collect that comes within two seconds of the last ask of BankID gives it, " +
+    "and every later collect of a failed order gives BankID's failed code. BankID's answer to the start has none, so the order keeps no code until a collect first asks BankID, two seconds after the start, " +
+    "and the collects before it give none. An order that NortFox failed, such as on a wrong nonce, gives none, " +
+    "and neither does an order for this device that BankID has completed while its nonce has not come. " +
+    "A code is letters, 1 to 64: one of another form that BankID sends is left out, and the server reports it.",
+  pattern: "^[A-Za-z]{1,64}$",
   type: "string",
 };
 
@@ -2186,9 +2190,9 @@ const BANKID_TOOLS = [
       properties: {
         orderId: { type: "string", pattern: BANKID_ORDER_PATTERN, description: "The order's id, which startBankIdVerification gave." },
         nonce: BANKID_NONCE,
-        idempotencyKey: SECRET_IDEMPOTENCY_KEY,
       },
-      required: ["orderId", "idempotencyKey"],
+      // The collect takes no idempotency key (slice 2f, the keyless mark).
+      required: ["orderId"],
       additionalProperties: false,
     },
     outputSchema: {
@@ -2206,6 +2210,20 @@ const BANKID_TOOLS = [
       additionalProperties: false,
       description: "Where a BankID verification stands.",
     },
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: "cancelBankIdVerification",
+    title: "Cancel a BankID verification",
+    description: `Cancels a BankID verification of a change of your login data. ${BROWSER_SESSION}`,
+    inputSchema: {
+      type: "object",
+      properties: { orderId: { type: "string", pattern: BANKID_ORDER_PATTERN, description: "The order's id, which startBankIdVerification gave." } },
+      // The cancel takes no idempotency key (slice 2f, the keyless mark).
+      required: ["orderId"],
+      additionalProperties: false,
+    },
+    outputSchema: NO_OUTPUT,
     annotations: { readOnlyHint: false },
   },
   {
@@ -2248,6 +2266,19 @@ const BANKID_TOOLS = [
       additionalProperties: false,
       description: "Where a BankID sign-in stands.",
     },
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: "cancelBankIdLogin",
+    title: "Cancel a BankID sign-in",
+    description: "Cancels a browser's BankID sign-in. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
+    inputSchema: {
+      type: "object",
+      properties: { orderId: { type: "string", pattern: BANKID_ORDER_PATTERN, description: "The order's id, which startBankIdLogin gave." } },
+      required: ["orderId"],
+      additionalProperties: false,
+    },
+    outputSchema: NO_OUTPUT,
     annotations: { readOnlyHint: false },
   },
   {

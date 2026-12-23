@@ -3,8 +3,10 @@
 # The compose test (run.sh) runs deploy/compose.yaml with this file on top. It
 # gives the test a project of its own, the made-up test secrets from the
 # folder that run.sh makes, a second local volume in place of a real
-# off-site repository, and Caddy a logo folder with a made-up logo, as an
-# install's compose.override.yaml mounts its own (deploy/README.md). It sets
+# off-site repository, Caddy a logo folder with a made-up logo, as an
+# install's compose.override.yaml mounts its own (deploy/README.md), and a
+# mail sink, Mailpit, which takes the server's mail and gives the browser
+# suite its web API on this machine only (slice 2d, plan D40). It sets
 # nothing else, so the test runs the install's own settings
 # (scripts/guards/deploy.ts checks it). The site address, the
 # origin and the ports come from the variables that run.sh sets, as an
@@ -20,6 +22,10 @@ services:
   caddy:
     volumes:
       - ${NORTFOX_TEST_LOGOS:?run.sh sets NORTFOX_TEST_LOGOS}:/srv/brand-logos:ro
+  mailpit:
+    image: axllent/mailpit:v1.34.1@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
+    ports:
+      - 127.0.0.1:${NORTFOX_TEST_MAIL_PORT:?run.sh sets NORTFOX_TEST_MAIL_PORT}:8025
 
 secrets:
   postgres-password:

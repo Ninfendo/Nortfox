@@ -80,6 +80,7 @@ describe("authorize with a token", () => {
       "deleteMe",
       "startBankIdVerification",
       "collectBankIdVerification",
+      "cancelBankIdVerification",
       "startOidcLink",
       "linkOidc",
       "unlinkOidc",

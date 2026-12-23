@@ -258,6 +258,35 @@ describe("problemOf", () => {
     });
   });
 
+  it("answers BankID's failure with 502 bankid-failed, and BankID's maintenance with 503 bankid-unavailable and Retry-After (slice 2f)", () => {
+    const failed = problemOf({ kind: "bankid-failed" }, "en");
+    expectProblem(failed);
+    expect(failed).toEqual({
+      status: 502,
+      headers: JSON_PROBLEM,
+      body: {
+        type: "about:blank",
+        title: "Bad Gateway",
+        status: 502,
+        detail: "The BankID order failed: BankID answered with an error, could not be reached, or answered in a form that the server cannot read. Start a new order.",
+        code: "bankid-failed",
+      },
+    });
+    const unavailable = problemOf({ kind: "bankid-unavailable", retryAfterSeconds: 5 }, "sv");
+    expectProblem(unavailable);
+    expect(unavailable).toEqual({
+      status: 503,
+      headers: { ...JSON_PROBLEM, "Retry-After": "5" },
+      body: {
+        type: "about:blank",
+        title: "Service Unavailable",
+        status: 503,
+        detail: "BankID har underhåll just nu. Försök igen efter så många sekunder som Retry-After anger.",
+        code: "bankid-unavailable",
+      },
+    });
+  });
+
   it("leaves out a rule's pointer and facts when it has none", () => {
     const answer = problemOf({ kind: "rule", refusal: { code: "description-missing", detail: message("problem.description-missing"), data: {} } }, "en");
     expectProblem(answer);
@@ -448,6 +477,8 @@ describe("the language of a problem", () => {
         code: "too-many-requests",
       },
     });
+    // The bucket of a BankID sign-in's login cookie (slice 2f, the owner's answer 8) names the browser's sign-in, not the address.
+    expect(tooManyRequests(1, "login-cookie").body.detail).toBe("För många begäranden för den här webbläsarens BankID-inloggning. Vänta så många sekunder som Retry-After anger innan nästa.");
     expect(crossSiteRequest().body.detail).toBe(
       "Begärans Origin är inte installationens egen webbplats. En webbläsares skrivning med sessionscookien, och en inloggning, kommer bara därifrån.",
     );

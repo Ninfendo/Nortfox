@@ -35,6 +35,7 @@ import {
   untouchedDatabase,
   voucherBody,
 } from "../../test/api.ts";
+import type { ServerApp } from "../app.ts";
 import { resolveNoActor } from "./context.ts";
 
 const COMPANY = randomUUID();
@@ -84,8 +85,13 @@ const CASES = DATA_OPERATIONS.flatMap((operation) => requestsTo(operation).map((
 
 const PERMISSION_CASES = CASES.filter(([, , operation]) => PERMISSION_OPERATIONS.includes(operation));
 
+/** Sends `sent` with `credential` to `app`. */
+function sendTo(app: ServerApp, sent: Sent, credential: Readonly<Record<string, string>>) {
+  return app.hono.request(sent.path, { ...sent.init, headers: { ...sent.init.headers, ...credential } });
+}
+
 function send(database: ReturnType<typeof untouchedDatabase>, sent: Sent, credential: Readonly<Record<string, string>>, resolve = testResolver(TOKENS)) {
-  return buildTestApp({ database, resolve }).hono.request(sent.path, { ...sent.init, headers: { ...sent.init.headers, ...credential } });
+  return sendTo(buildTestApp({ database, resolve }), sent, credential);
 }
 
 describe("no actor", () => {
@@ -140,6 +146,7 @@ describe("no actor", () => {
       "deleteMe",
       "startBankIdVerification",
       "collectBankIdVerification",
+      "cancelBankIdVerification",
       "startOidcLink",
       "linkOidc",
       "unlinkOidc",
@@ -222,6 +229,7 @@ describe("no actor", () => {
       ...writeLabels("/v1/me", "DELETE"),
       ...writeLabels("/v1/me/verifications/bankid"),
       ...writeLabels("/v1/me/verifications/bankid/{orderId}/collect"),
+      ...writeLabels("/v1/me/verifications/bankid/{orderId}/cancel"),
       ...writeLabels("/v1/me/oidc/{provider}/start"),
       ...writeLabels("/v1/me/oidc/{provider}"),
       ...writeLabels("/v1/me/oidc/{provider}", "DELETE"),
@@ -239,7 +247,16 @@ describe("no actor", () => {
     }
   });
 
+  // One test app and one database for the five credentials of a case
+  // (#199). A build of the test app costs 0.1 to 0.5 seconds on a loaded
+  // machine. The first in a process costs 0.5 to 1 second, since it also
+  // checks the registry. A request costs 2 to 12 ms. Five builds in the
+  // file's first case ran past Vitest's 5 seconds under load. The database
+  // keeps every question it is asked, so the check after each request still
+  // holds for that request.
   it.each(CASES)("%s answers 401 with the challenge of each credential it takes, and asks no database", async (_label, sent, operation) => {
+    const database = untouchedDatabase();
+    const app = buildTestApp({ database, resolve: testResolver(TOKENS) });
     // A request with a bearer token that names no actor gets RFC 6750's invalid_token in the Bearer challenge; any other, the plain challenge.
     for (const [credential, invalidToken] of [
       [{}, false],
@@ -248,8 +265,7 @@ describe("no actor", () => {
       [{ authorization: "Bearer a b" }, true],
       [{ authorization: "bearer   unknown-token" }, true],
     ] as const) {
-      const database = untouchedDatabase();
-      const response = await send(database, sent, credential);
+      const response = await sendTo(app, sent, credential);
       expect(response.status).toBe(401);
       const plain = challengeOf(operation);
       const bearerTaken = operation["x-nortfox"].scope !== null;
@@ -407,6 +423,7 @@ describe("no actor by MCP", () => {
       "deleteMe",
       "startBankIdVerification",
       "collectBankIdVerification",
+      "cancelBankIdVerification",
       "startOidcLink",
       "linkOidc",
       "unlinkOidc",

@@ -56,15 +56,49 @@ export const sv = {
   "login.with-apple": "Logga in med Apple",
   "login.with-provider": "Logga in med {name}",
 
-  // After the sign-in, until slice 2d's part 4 brings the company picker and
-  // the frame: their headings, and the logout (login.md, section 5; issue
-  // #13, open point 8).
+  // After the sign-in: the pages' failures, the company picker's heading,
+  // Startsida, and the logout (login.md, section 5; issue #13, open point 8).
   "app.session-failed": "Servern svarade inte som väntat. Sidan kunde inte visas.",
   "app.page-failed": "Sidan kunde inte laddas.",
   "session.logout-failed": "Servern svarade inte som väntat. Du är fortfarande inloggad.",
   "companies.title": "Välj företag",
   "start.title": "Startsida",
   "session.logout": "Logga ut från NortFox",
+
+  // The company picker and the switcher (login.md, section 5; app-shell.md,
+  // Company switcher). "Sök namn eller organisationsnummer", "Senaste",
+  // "Alla företag", the count lines, "Systemadministratör", "Fler val för",
+  // "Koppla bort användaren" and the empty state are the design files'.
+  // "Byt företag" is the issue's term. The failures' texts are NortFox's own,
+  // provisional.
+  "companies.search": "Sök namn eller organisationsnummer",
+  "companies.recent": "Senaste",
+  "companies.all": "Alla företag",
+  "companies.count": "Visar {shown} av {total} företag.",
+  "companies.count-search-more": "Visar {shown} av {total} företag. Sök för att hitta fler.",
+  "companies.loading-more": "Hämtar fler företag.",
+  "companies.none": "Ditt NortFox ID har inte tillgång till något företag ännu.",
+  "companies.no-match": "Inget företag matchar ”{text}”.",
+  "companies.system-administrator": "Systemadministratör",
+  "companies.row-menu": "Fler val för {company}",
+  "companies.leave": "Koppla bort användaren",
+  "companies.left": "Du är bortkopplad från {company}.",
+  "companies.not-available": "Du har inte längre tillgång till företaget.",
+  "companies.switch": "Byt företag",
+  "companies.list-failed": "Servern svarade inte som väntat. Företagen kunde inte visas.",
+  "companies.choose-failed": "Servern svarade inte som väntat. Företaget valdes inte.",
+  "companies.leave-failed": "Servern svarade inte som väntat. Du är inte bortkopplad.",
+
+  // The frame (app-shell.md): the toggle under 768 px, the menu's group
+  // "Inställningar", which slice 2d's part 5 fills, and the you-may-not look
+  // of an address whose permission the person lacks (rules.md, section 5;
+  // plan D44). The you-may-not texts and the failure's text are NortFox's
+  // own, provisional.
+  "frame.open-menu": "Öppna menyn",
+  "menu.settings": "Inställningar",
+  "frame.me-failed": "Servern svarade inte som väntat. Menyn kunde inte visas.",
+  "not-allowed.page": "Du kan inte öppna {page}.",
+  "not-allowed.needs": "Det kräver behörigheten {permission}. En systemadministratör i företaget kan ge dig den.",
 
   // The display forms of docs/design/rules.md, section 1.
   "form.date-range": "{from} till {to}",
@@ -92,6 +126,7 @@ export const sv = {
   "problem.answer-shown-once": "Det första svaret på den här idempotensnyckeln innehöll en hemlighet, som bara visas en gång. answer ger resten av svaret, till exempel id för det som skapades. Har hemligheten kommit bort, avsluta det som skapades och skicka begäran igen med en ny nyckel.",
   "problem.too-many-attempts": "För många misslyckade försök. Vänta så många sekunder som Retry-After anger innan nästa.",
   "problem.too-many-requests": "För många begäranden från den här adressen. Vänta så många sekunder som Retry-After anger innan nästa.",
+  "problem.too-many-requests.login-cookie": "För många begäranden för den här webbläsarens BankID-inloggning. Vänta så många sekunder som Retry-After anger innan nästa.",
   "problem.server-busy": "Servern kontrollerar så många lösenord som den kan på en gång. Skicka begäran igen efter så många sekunder som Retry-After anger.",
   "problem.internal-error": "Servern misslyckades. Svaret innehåller ingenting om felet. Servern har loggat det under felets id, errorId.",
   "problem.sign-in-failed": "Inloggningen misslyckades: e-postadressen, personnumret eller lösenordet är fel.",
@@ -138,6 +173,9 @@ export const sv = {
   "problem.bankid-login-required": "En verifiering med BankID kräver en session från en inloggning med BankID. Ange lösenordet som verifiering i stället.",
   "problem.password-verification-required": "BankID får inte godkänna den här ändringen: en ändring som ger ut ett annat sätt att logga in kräver lösenordet.",
   "problem.bankid-session-not-allowed": "En session från en inloggning med BankID skapar ingen API-token, registrerar ingen klient, ger ingen klient en ny hemlighet och godkänner ingen MCP-klient. Logga in med lösenordet för att göra det.",
+  "problem.bankid-already-in-progress": "BankID har redan en order för det här personnumret som pågår. Avsluta den i BankID-appen, eller vänta tills den har gått ut, och försök igen.",
+  "problem.bankid-failed": "BankID-ordern misslyckades: BankID svarade med ett fel, gick inte att nå eller svarade i en form som servern inte kan läsa. Starta en ny order.",
+  "problem.bankid-unavailable": "BankID har underhåll just nu. Försök igen efter så många sekunder som Retry-After anger.",
   "problem.oidc-not-configured": "Den här installationen har ingen OIDC-leverantör med det id:t, så en inloggning eller en koppling med den fungerar inte här.",
   "problem.oidc-link-failed": "Kopplingen misslyckades: leverantörens svar passar ingen koppling som den här sessionen startade för leverantören inom 10 minuter och inte har använt, eller så avvisade leverantören sin kod. Starta kopplingen igen.",
   "problem.oidc-account-taken": "Ett annat NortFox ID har kopplat det här kontot hos leverantören.",

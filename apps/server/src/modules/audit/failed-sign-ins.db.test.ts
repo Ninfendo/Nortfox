@@ -23,7 +23,7 @@ import { appPool, type AppPool } from "../../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { addCompanyWithOwner } from "../../../test/ledger.ts";
 import { aCompany, addMembership, changeMembership, type Company } from "../../../test/memberships.ts";
-import { collectLogin, confirmLogin, startedLogin } from "../../../test/bankid.ts";
+import { BANKID_PACE_MS, collectLogin, confirmLogin, startedLogin } from "../../../test/bankid.ts";
 import { authorizeOverHttp, registerOverHttp, someVerifier } from "../../../test/oauth.ts";
 import {
   MINUTE,
@@ -300,6 +300,7 @@ describe("the behandlingshistorik of a failed sign-in", () => {
     const { person, alfa, beta } = await memberOfTwo({ personalIdentityNumber: "19900101-2385" });
     const order = await startedLogin(server, {}, { ipAddress: ADDRESS });
     server.bankId.complete(order, "19900101-2385");
+    server.clock.advance(BANKID_PACE_MS);
     expect(await jsonOf(await collectLogin(server, order.orderId, order.login))).toEqual({ status: "password-step" });
     expect((await confirmLogin(server, order.orderId, "fel-lösenord-vid-steget", order.login, { ipAddress: ADDRESS })).status).toBe(422);
     const entries = await entriesOf(person);

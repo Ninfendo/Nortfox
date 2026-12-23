@@ -63,6 +63,16 @@ describe("licenceOf", () => {
   });
 });
 
+// Each test of the build runs one Vite build of a small page, and a test
+// cannot do less than that. With coverage, while other runs load the CPU, a
+// build takes 0.1 to 1 second in most runs, and the first in a process about
+// twice as long as a later one. The files that a test writes and reads take
+// a few ms. When the load rises, builds took 5 to 8 seconds: 5.2 and 5.4 in
+// full runs of `pnpm check` (#200), and 5.1, 5.8 and 7.9 in runs of this
+// file beside other runs. So each test of the build has a limit of its own,
+// as the test of the plugin's export has.
+const BUILD_TIMEOUT = 30_000;
+
 describe("the build", () => {
   it("copies each font's licence once, beside the fonts it ships", async () => {
     const dist = await buildPage([`${UI}/src/fonts/css/inter.css`, `${UI}/src/fonts/css/lora.css`, `${UI}/src/fonts/css/raleway.css`]);
@@ -81,12 +91,12 @@ describe("the build", () => {
       "inter-latin-ext-wght-normal.woff2",
       "inter-latin-wght-normal.woff2",
     ]);
-  });
+  }, BUILD_TIMEOUT);
 
   it("copies nothing for a page with no font", async () => {
     const dist = await buildPage([]);
     expect(existsSync(join(dist, "licenses"))).toBe(false);
-  });
+  }, BUILD_TIMEOUT);
 
   it.each([
     ["@fontsource-variable/lora", "lora"],
@@ -114,6 +124,7 @@ describe("the build", () => {
         rmSync(own, { recursive: true, force: true });
       }
     },
+    BUILD_TIMEOUT,
   );
 
   it("stops at a font file whose licence it does not know", async () => {
@@ -125,7 +136,7 @@ describe("the build", () => {
     } finally {
       rmSync(own, { recursive: true, force: true });
     }
-  });
+  }, BUILD_TIMEOUT);
 });
 
 /** The repository's root, as a file URL that ends in "/". */
