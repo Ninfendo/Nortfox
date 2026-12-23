@@ -273,6 +273,22 @@ describe("cancelling a BankID order", () => {
       expect((await confirmLogin(standServer, answer.orderId, person.password, login)).status).toBe(422);
     });
 
+    // A new start cancels the browser's own pending and held orders (plan F26), not one at the password step.
+    it("leaves a sign-in at the first login's password step as it is at a new start in the same browser, so the step still takes the password", async () => {
+      const person = await bankIdPerson(false);
+      const { from, answer, started, collect, login } = await startOf("a sign-in", "other-device", person);
+      stand.complete(started.orderRef, person.personalIdentityNumber, "198.51.100.93");
+      moveTo(from, 2);
+      expect(await jsonOf(await collect())).toEqual({ status: "password-step" });
+      const atNext = stand.requests.length;
+      const next = await startOf("a sign-in", "other-device", { ...person, login });
+      expect(next.login).toBe(login);
+      expect(stand.requests.slice(atNext).map((request) => callOf(request.path))).toEqual(["start"]);
+      expect(await orderRow(answer.orderId)).toMatchObject({ status: "password-step", identity_id: person.id, personal_identity_number: person.personalIdentityNumber });
+      expect(await orderRow(next.answer.orderId)).toMatchObject({ status: "pending" });
+      expect((await confirmLogin(standServer, answer.orderId, person.password, login)).status).toBe(204);
+    });
+
     it.each(WAYS)("refuses an order that is unknown, another browser's or session's, used, or past its end before and after the purge, and changes nothing: %s", async (way) => {
       const who = await someone(way);
       const { from, answer, started, collect, cancel, number, login } = await startOf(way, "other-device", who);

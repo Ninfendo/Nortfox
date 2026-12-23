@@ -421,8 +421,21 @@ describe("registryProblems", () => {
     });
 
     it("fails the mark on one of the two that is no signed-in write, and a mark that is not true", () => {
-      expect(problemsOf(withMeta(keylessWrite("collectBankIdVerification"), { writes: false }))).toEqual([
-        "collectBankIdVerification has the keyless mark, which only a signed-in write has: a write that runs before sign-in takes no key anyway, and a read none.",
+      const notSignedIn = "collectBankIdVerification has the keyless mark, which only a signed-in write has: a write that runs before sign-in takes no key anyway, and a read none.";
+      expect(problemsOf(withMeta(keylessWrite("collectBankIdVerification"), { writes: false }))).toEqual([notSignedIn]);
+      // A write by another permission: one in a company, one that a token may call by its scope, one that runs before sign-in, and a public one.
+      for (const meta of [
+        { permission: "test:write" },
+        { permission: "test:write", session: null, scope: "bookkeeping" },
+        { permission: "none" },
+        { permission: "none", session: "flow" },
+        { permission: "public", session: null },
+      ]) {
+        expect(problemsOf(withMeta(keylessWrite("collectBankIdVerification"), meta)), JSON.stringify(meta)).toEqual([notSignedIn]);
+      }
+      expect(problemsOf(withMeta(keylessWrite("cancelBankIdVerification"), { permission: "company:write" }))).toEqual([
+        'cancelBankIdVerification needs the permission "company:write", which is not on the list.',
+        notSignedIn.replace("collectBankIdVerification", "cancelBankIdVerification"),
       ]);
       // A write without the mark takes a key, so the entry, which declares none, gets that problem too.
       for (const keyless of [false, "true", null, undefined]) {

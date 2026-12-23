@@ -8,8 +8,10 @@
 // too-many-requests with Retry-After, before anything else of it is read.
 // The server reads the address from the socket, and from the hop that the
 // proxy adds to X-Forwarded-For only when NORTFOX_TRUST_PROXY says that a
-// proxy stands in front of it (deploy/README.md). Every address is from the
-// ranges kept for documentation (RFC 5737 and RFC 3849).
+// proxy stands in front of it (deploy/README.md). The BankID sign-in's
+// collect and cancel with a login cookie count in the bucket of their cookie
+// instead, beside a looser one of the address (slice 2f). Every address is
+// from the ranges kept for documentation (RFC 5737 and RFC 3849).
 
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
@@ -502,20 +504,35 @@ describe("the limit in the app", () => {
       expect((await withCookie(app, "collect", "192.0.2.1", loginOf("V"))).status).toBe(422);
     });
 
-    // O8 with the test clock: the limit stands before the database, so the server's own registry and handlers, with no provider, answer 422 behind it.
+    // O8 with the test clock. The 30 minutes run on the server's own limiters, as app.ts makes them, with each request's operation
+    // id, as v1.ts passes it: through the whole app, 1,860 requests took up to 5 seconds, Vitest's limit, on a loaded machine.
+    // The app then shows the same pace for two minutes: the limit stands before the database, so the server's own registry and
+    // handlers, with no provider, answer 422 behind it.
     it("lets one login cookie collect once a second for 30 minutes with no 429, and a start every 30 seconds beside it none either", async () => {
-      const { app, clock } = bankIdApp();
+      const clock = handClock();
+      const limit = addressLimit(requestLimiters(clock.now), false);
+      const headers = { origin: TEST_PUBLIC_ORIGIN, cookie: `__Host-nortfox-login=${loginOf("A")}` };
+      const collect = new Request(`http://localhost/v1/auth/bankid/${ORDER}/collect`, { method: "POST", headers });
+      const start = new Request("http://localhost/v1/auth/bankid", { method: "POST", headers });
       const refused: string[] = [];
       for (let second = 1; second <= 30 * 60; second += 1) {
         clock.advance(1000);
-        if ((await withCookie(app, "collect", "192.0.2.1", loginOf("A"))).status === 429) {
+        if (limit(collect, socket("192.0.2.1"), "collectBankIdLogin") !== undefined) {
           refused.push(`the collect at ${String(second)} s`);
         }
-        if (second % 30 === 0 && (await withCookie(app, "start", "192.0.2.1", loginOf("A"))).status === 429) {
+        if (second % 30 === 0 && limit(start, socket("192.0.2.1"), "startBankIdLogin") !== undefined) {
           refused.push(`the start at ${String(second)} s`);
         }
       }
       expect(refused).toEqual([]);
+      const { app, clock: appClock } = bankIdApp();
+      for (let second = 1; second <= 2 * 60; second += 1) {
+        appClock.advance(1000);
+        expect((await withCookie(app, "collect", "192.0.2.1", loginOf("A"))).status, `the collect at ${String(second)} s`).toBe(422);
+        if (second % 30 === 0) {
+          expect((await withCookie(app, "start", "192.0.2.1", loginOf("A"))).status, `the start at ${String(second)} s`).toBe(422);
+        }
+      }
     });
 
     it("lets two cookies behind one address each collect once a second, and gives a 21st start within a second 429, whatever cookies it brings", async () => {

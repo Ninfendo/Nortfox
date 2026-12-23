@@ -316,7 +316,9 @@ export function refusalAnswer(operation: Operation, refusal: Refusal, headers: H
 
 /**
  * The chain's first step: for an operation that runs before sign-in, the
- * limit of the request's address; then whether another site may have
+ * limit of the request's address, or for the BankID sign-in's collect and
+ * cancel of its login cookie beside a looser one of its address
+ * (rate-limit.ts); then whether another site may have
  * started the request, then who acts, and whether they may call the
  * operation. Nothing of the request but its headers is read. A public
  * operation reads nothing of anyone's, so neither check touches it.

@@ -8,7 +8,9 @@
 // same operations, decision 12), the API description at
 // /openapi.json, and problem details for an unknown path and for an error
 // the server did not expect. The operations that run before sign-in and the
-// OAuth routes share one limit per address (api/rate-limit.ts). createApp
+// OAuth routes share one limit per address (api/rate-limit.ts), but for the
+// BankID sign-in's collect and cancel with a login cookie: they count in the
+// bucket of their cookie, beside a looser one of the address. createApp
 // checks what it is given: the registry guard runs on the registry, each
 // operation must have exactly one handler, each compatible route must call
 // an operation of the registry that names a scope, and each allowed origin

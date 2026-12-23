@@ -396,6 +396,23 @@ describe("BankID's errors and limits in docs/api.md", () => {
   });
 });
 
+// Slice 2f's part 3b: a new start cancels the browser's or the session's own
+// pending and held orders (plan F26), and leaves a sign-in at the first
+// login's password step as it is, so the step still takes the password
+// (apps/server/src/modules/auth/bankid-cancel.db.test.ts). docs/api.md and
+// cancelBankIdLogin's description say so, and never that a new start cancels
+// such an order the way a cancel does.
+describe("what a new BankID start cancels, in docs/api.md and the registry", () => {
+  it("names the pending and held orders, and leaves a sign-in at the password step as it is", () => {
+    const cancel = LINES.find((line) => line.startsWith("**Cancel** (the owner's answer 2).")) ?? "";
+    expect(cancel).toContain("first cancels that browser's or session's own pending and held orders the same way");
+    expect(cancel).toContain("It leaves a sign-in at the first login's password step as it is, so the step still takes the password.");
+    const description = REGISTRY.find((operation) => operation.operationId === "cancelBankIdLogin")?.description ?? "";
+    expect(description).not.toContain("A new startBankIdLogin in the same browser cancels its earlier orders the same way.");
+    expect(description).toContain("A new startBankIdLogin in the same browser cancels its earlier pending and held orders the same way, and leaves one at the password step as it is.");
+  });
+});
+
 // An MCP client can make a company: createCompany has a scope, so a
 // consent's token may call it, and the company it makes is the one it works
 // in (apps/server/src/api/token-company.db.test.ts). What a client cannot make
