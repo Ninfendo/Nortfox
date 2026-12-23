@@ -5,14 +5,12 @@
 // with a company, the frame at Startsida, with the menu that the
 // permissions give, and the picker's page from the switcher's "Alla
 // företag". The company is not in the address: the session holds it. The
-// root applies the default look at start (D8).
+// look at start is root.browser.test.tsx's.
 
 import type { Session } from "@nortfox/client";
-import { DEFAULT_APPEARANCE, resolveAppearance } from "@nortfox/engine";
 import { sv, translator } from "@nortfox/i18n";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
-import { setColourScheme } from "../../test/colour-scheme.ts";
 import { COMPANY, MY_APPEARANCE, NO_METHODS, SESSION, SESSION_IN_COMPANY, SIGNED_OUT, companiesPage, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
 
@@ -116,32 +114,5 @@ describe("the start", () => {
     await expect.element(retry).not.toHaveAttribute("aria-busy");
     await retry.click();
     await expect.poll(() => getSession.mock.calls.length).toBe(3);
-  });
-});
-
-/** Each token of the default look's light mode, with -- before its name, as :root should hold it. */
-const DEFAULT_TOKENS = Object.entries(resolveAppearance(DEFAULT_APPEARANCE).light.tokens).map(([name, value]) => [`--${name}`, value] as const);
-
-describe("the default look at start (D8)", () => {
-  afterEach(async () => {
-    await setColourScheme("light");
-  });
-
-  // The root shows the engine's default values: Nova, light whatever the
-  // browser's own scheme, each light token and Inter alone. Run in a light
-  // browser and in a dark one, so a mode that follows the browser fails.
-  it.each(["light", "dark"] as const)("puts the default look on the login page in a %s browser", async (scheme) => {
-    await setColourScheme(scheme);
-    await renderApp(signedOut(), "/login");
-    await expect.element(page.getByRole("button", { name: t("login.submit") })).toBeVisible();
-    // The first look waits for its style file, which Tailwind compiles on its first load.
-    await expect.poll(() => document.documentElement.classList.contains("style-nova"), { timeout: 10_000 }).toBe(true);
-    const root = document.documentElement;
-    expect([...root.classList].filter((name) => name.startsWith("style-") || name === "dark")).toEqual(["style-nova"]);
-    for (const [name, value] of DEFAULT_TOKENS) {
-      expect(root.style.getPropertyValue(name), name).toBe(value);
-    }
-    expect(DEFAULT_TOKENS.length).toBeGreaterThan(20);
-    expect([...document.querySelectorAll("link[data-nortfox-font]")].map((link) => link.getAttribute("data-nortfox-font"))).toEqual(["inter"]);
   });
 });

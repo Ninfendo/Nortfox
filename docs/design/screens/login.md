@@ -8,7 +8,7 @@ Pages: `/login` (with BankID), `/companies`, `/oauth/authorize`, `/invitations/<
 
 ## 1. What holds for every page
 
-- **Standalone.** No app frame. The default look: Nova, Neutral, Inter with headings inherited, compact. Light by default; dark is designed and checked for AA as well (open point: following the browser's dark setting).
+- **Standalone.** No app frame. The default look: Nova, Neutral, Inter with headings inherited, compact, with the mode System: each page follows the browser's dark setting, light or dark, and changes with it, with no reload. Both modes are checked for AA. The owner chose this on 2026-12-05.
 - **Swedish** until the person has signed in. No language control for now.
 - **Layout.** The word `NortFox` centred at the top (text, not a link). Below it one column:
 
@@ -268,7 +268,6 @@ For a signed-out person whose NortFox ID has no personnummer, to change the pers
 ## Open points
 
 - The order of the methods, the button text for BankID and the company row's contents, after the owner has seen the reference's pages.
-- Whether a signed-out page follows the browser's dark setting.
 - Whether the login page has a language control.
 - `Verifiera` on the reset page reads as if a code was typed. If the link stays, `Spara lösenord` would read better.
 - `Tillbaka` after `Skapa NortFox ID`: the secret page has no way back, by design.

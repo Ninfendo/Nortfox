@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// axe on the company picker's page and the frame, through Caddy (issue #13,
+// I35's half; plan 2.18; D55), in light and in dark: the browser's dark
+// setting comes from Playwright's colorScheme, which the pages follow, as
+// the default look has the mode system. The frame is checked as it shows,
+// with the user menu open, and with Kortkommandon open. The login page's
+// run is login.spec.ts's, slice 2d's part 5 runs the side panel and Mitt
+// utseende, and part 6 its own pages.
+
+import AxeBuilder from "@axe-core/playwright";
+import { sv, translator } from "@nortfox/i18n";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./support/fixture.ts";
+import { chooseInUserMenu, startOf, userMenuButton } from "./support/frame.ts";
+import { signIn, world } from "./support/people.ts";
+
+const { t } = translator("sv", sv);
+
+/** What axe finds on the page, by the tags of WCAG 2.2 AA, each as its rule and its nodes. */
+async function violations(page: Page): Promise<string[]> {
+  const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
+  return results.violations.map((violation) => `${violation.id}: ${violation.nodes.map((node) => node.target.join(" ")).join(", ")}`);
+}
+
+/** Waits until the page shows the default look in the mode of the browser's scheme. */
+async function lookIn(page: Page, scheme: "light" | "dark"): Promise<void> {
+  await page.waitForFunction((dark) => document.documentElement.classList.contains("style-nova") && document.documentElement.classList.contains("dark") === dark, scheme === "dark");
+}
+
+for (const scheme of ["light", "dark"] as const) {
+  test.describe(`in ${scheme} mode`, () => {
+    test.use({ colorScheme: scheme });
+
+    test(`has no violation that axe finds on the company picker's page (I35, ${scheme})`, async ({ page }) => {
+      const { alfa } = world();
+      await signIn(page, "owner");
+      await expect(page.getByRole("region", { name: t("companies.all") }).getByRole("button", { name: startOf(alfa.name) })).toBeVisible();
+      await lookIn(page, scheme);
+      await page.waitForLoadState("networkidle");
+      expect(await violations(page)).toEqual([]);
+    });
+
+    test(`has no violation that axe finds in the frame, its user menu and Kortkommandon (I35, ${scheme})`, async ({ page }) => {
+      const { alfa, owner } = world();
+      await signIn(page, "owner");
+      await page.getByRole("region", { name: t("companies.all") }).getByRole("button", { name: startOf(alfa.name) }).click();
+      await expect(page.getByRole("heading", { level: 1, name: t("start.title") })).toBeVisible();
+      await lookIn(page, scheme);
+      await page.waitForLoadState("networkidle");
+      expect(await violations(page)).toEqual([]);
+      await userMenuButton(page, owner.name).click();
+      await expect(page.getByRole("menu")).toBeVisible();
+      expect(await violations(page)).toEqual([]);
+      await page.keyboard.press("Escape");
+      await chooseInUserMenu(page, owner.name, t("user-menu.shortcuts"));
+      await expect(page.getByRole("dialog", { name: t("shortcuts.title") })).toBeVisible();
+      await expect(page.getByRole("switch", { name: t("shortcuts.single-key") })).toBeVisible();
+      expect(await violations(page)).toEqual([]);
+    });
+  });
+}

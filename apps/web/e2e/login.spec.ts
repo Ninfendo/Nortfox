@@ -5,7 +5,8 @@
 // signs in with the password and a TOTP code, and gets the company
 // picker's page; "Logga ut från NortFox" shows the login page, and the old
 // session cookie gets 401 on the next call. Every request of the page goes
-// to the install's own origin, and axe finds no violation on the login page.
+// to the install's own origin, and axe finds no violation on the login page,
+// in light and in dark: the page follows the browser's dark setting (D55).
 // The fixture fails each test on a request that the app must not make and
 // on a violation of the CSP. The texts come from the catalogue.
 
@@ -52,10 +53,18 @@ test("makes every request of the login page to the install's own origin (I38)", 
   expect(requests.filter((url) => new URL(url).origin !== new URL(String(baseURL)).origin)).toEqual([]);
 });
 
-test("has no violation that axe finds on the login page (I35)", async ({ page }) => {
-  await page.goto("/login");
-  await expect(page.getByRole("button", { name: t("login.submit") })).toBeVisible();
-  await page.waitForLoadState("networkidle");
-  const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
-  expect(results.violations.map((violation) => `${violation.id}: ${violation.nodes.map((node) => node.target.join(" ")).join(", ")}`)).toEqual([]);
-});
+for (const scheme of ["light", "dark"] as const) {
+  test.describe(`in ${scheme} mode`, () => {
+    test.use({ colorScheme: scheme });
+
+    test(`has no violation that axe finds on the login page (I35, ${scheme})`, async ({ page }) => {
+      await page.goto("/login");
+      await expect(page.getByRole("button", { name: t("login.submit") })).toBeVisible();
+      // The default look follows the browser's scheme (D55).
+      await page.waitForFunction((dark) => document.documentElement.classList.contains("style-nova") && document.documentElement.classList.contains("dark") === dark, scheme === "dark");
+      await page.waitForLoadState("networkidle");
+      const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
+      expect(results.violations.map((violation) => `${violation.id}: ${violation.nodes.map((node) => node.target.join(" ")).join(", ")}`)).toEqual([]);
+    });
+  });
+}

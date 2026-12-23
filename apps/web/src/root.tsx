@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The web app's root: packages/ui's provider, the default look at start
-// (D8: the login page is in the default look), the client, the session, the
+// with the mode system, so the login page and the company picker follow the
+// browser's dark setting (D8, D55), the client, the session, the
 // screens's texts in the session's language (texts.tsx), the guard of
 // code-split files, the tab's choices of a company, above the routes that
 // the router keys by the person and the company (choose.tsx), and the
@@ -24,7 +25,7 @@ import { TextsProvider } from "./app/texts.tsx";
 import { ChoicesProvider } from "./companies/choose.tsx";
 
 export function Root({ client = pageClient, frame = {} }: { readonly client?: Operations; readonly frame?: FrameProps }) {
-  useEffect(() => showAppearance(DEFAULT_APPEARANCE).stop, []);
+  useEffect(() => showAppearance({ ...DEFAULT_APPEARANCE, mode: "system" }).stop, []);
   return (
     <UiProvider>
       <ClientContext value={client}>

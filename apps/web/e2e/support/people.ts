@@ -41,10 +41,12 @@ export interface World {
   readonly owner: Someone;
   readonly member: Someone;
   readonly auditor: Someone;
+  /** A member of Alfa and of the second company, whose language session.spec.ts changes: no other spec signs it in. */
+  readonly speaker: Someone;
 }
 
 /** Which of the world's people. */
-export type Who = "owner" | "member" | "auditor";
+export type Who = "owner" | "member" | "auditor" | "speaker";
 
 /** The file of the world, beside the compose test's person. */
 const worldFile = (): string => join(dirname(setting("NORTFOX_E2E_PERSON")), "world.json");
