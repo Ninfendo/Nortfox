@@ -23,7 +23,7 @@ import { useQuery } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import { ANOTHER_IN_COMPANY, COMPANY_B, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, SIGNED_OUT, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
 import { renderSession, seenCaches, shownStatus } from "../../test/session-probe.tsx";
-import { useChoose } from "../companies/choose.ts";
+import { useChoose } from "../companies/choose.tsx";
 import { useSession, type SessionApi } from "./session.tsx";
 import { TAB_CHANNEL } from "./tabs.ts";
 
@@ -56,7 +56,7 @@ let choose: ((companyId: string) => void) | undefined;
 /** Gives the test the session's API, and a choice of company as the picker and the switcher make it. */
 function Grab() {
   api = useSession();
-  choose = useChoose(api.chose).choose;
+  choose = useChoose("picker", api.chose).choose;
   return null;
 }
 

@@ -25,7 +25,9 @@
 // route, a record's too, and the popover gives focus back to its own
 // button. The frame keeps the switcher's choice, so a switch that fails
 // after the popover or the sheet closed shows its failure once the
-// switcher opens again, with its key for "Försök igen". Whether the
+// switcher opens again, with its key for "Försök igen"; when the server
+// took an earlier choice of another company, the frame that the move
+// brings shows the later choice's failure so (choose.tsx). Whether the
 // sidebar is collapsed to its icons is the person's choice, which the
 // router keeps across a switch. When it is collapsed, each entry's label
 // shows as a tooltip (app-shell.md). A failed logout shows under the top
@@ -62,7 +64,7 @@ import { appPath, GoTo, useGo } from "../app/go.tsx";
 import { LogoutFailure, useLogout } from "../app/logout.tsx";
 import { NotAllowed } from "../app/not-allowed.tsx";
 import { keyOf, ME_QUERY_KEY, useSession } from "../app/session.tsx";
-import { useChoose } from "../companies/choose.ts";
+import { useChoose } from "../companies/choose.tsx";
 import { CompanySwitcher } from "../companies/switcher.tsx";
 import { StartPage } from "../start/start-page.tsx";
 import { texts } from "../texts.ts";
@@ -144,9 +146,9 @@ export default function Frame({ session, moved, sidebar, menu = MENU, pages = PA
     },
     [current, go, chose, key],
   );
-  // The switcher's choice lives here, beside the popover and the sheet that hold its lists: a choice that ends after
-  // they closed keeps its failure and its key.
-  const switching = useChoose(onChosen);
+  // The switcher's choice shows in this frame, beside the popover and the sheet that hold its lists: a choice that ends
+  // after they closed keeps its failure and its key. The tab keeps it above the routes (choose.tsx).
+  const switching = useChoose("switcher", onChosen);
   if (moved && current?.namesRecord === true) {
     return <GoTo to="/" replace />;
   }

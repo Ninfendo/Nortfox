@@ -13,7 +13,9 @@
 // a restart of the server, starts the list again and keeps its rows, once.
 // A row shows the initials, the name, the organisation
 // number and "Systemadministratör" where the person has an admin level
-// (D7). Up and Down move between the rows, Enter chooses: selectCompany with
+// (D7). Up and Down move between the rows, which are one Tab stop, followed
+// by the row's menu; the stop stays on the row with focus when Senaste
+// comes after Alla företag or grows after a leave. Enter chooses: selectCompany with
 // a key, whose answer the session takes as it is, and the page lands on
 // Startsida, with no second render of the picker. A failure of a row shows
 // under the row that the person used alone. The search takes at most the
@@ -25,7 +27,7 @@
 // another row while it ran. Who is signed in and the logout show in every
 // state.
 
-import type { Company, Session } from "@nortfox/client";
+import type { Company, CompanyChoice, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
 import { initialsOf } from "@nortfox/ui";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -521,6 +523,66 @@ describe("the company picker's page", () => {
     await userEvent.tab({ shift: true });
     await userEvent.keyboard("{ArrowUp}{ArrowUp}");
     await expect.element(search()).toHaveFocus();
+  });
+
+  it("keeps the row with focus as the Tab stop when Senaste comes after Alla företag, so Tab goes on to its menu (login.md, section 5)", async () => {
+    const recent = deferred<{ companies: CompanyChoice[] }>();
+    const { client, listRecentCompanies } = pickerClient([COMPANY, COMPANY_B]);
+    listRecentCompanies.mockImplementation(() => recent.promise);
+    await renderApp(client, "/companies");
+    await expect.element(search()).toHaveFocus();
+    // Alla företag has answered, and Senaste has not.
+    await expect.element(rowOf(COMPANY_B.name)).toBeVisible();
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+    await expect.element(rowOf(COMPANY_B.name)).toHaveFocus();
+    recent.resolve({ companies: [choiceOf(COMPANY)] });
+    await expect.element(page.getByRole("heading", { name: t("companies.recent") })).toBeVisible();
+    // The rows of Alla företag moved down, and the Tab stop moved with the row that has focus.
+    const rows = page.getByRole("listitem").getByRole("button", { name: /^T/ });
+    expect(rows.elements().map((row) => row.tabIndex)).toEqual([-1, -1, 0]);
+    await expect.element(rowOf(COMPANY_B.name)).toHaveFocus();
+    await userEvent.tab();
+    await expect.element(page.getByRole("button", { name: t("companies.row-menu", { company: COMPANY_B.name }) })).toHaveFocus();
+  });
+
+  it("keeps the row with focus as the Tab stop when Senaste grows after a leave", async () => {
+    const [ONE, TWO, THREE] = madeUpCompanies(3) as [Company, Company, Company];
+    let member = [COMPANY, COMPANY_B, ONE, TWO, THREE];
+    // The person's last four choices: Senaste shows the first three of them where the person is still a member.
+    const chosen = [COMPANY, ONE, TWO, THREE];
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION),
+      listCompanies: () => Promise.resolve(companiesPage(member)),
+      listRecentCompanies: () => Promise.resolve({ companies: chosen.filter((company) => member.includes(company)).slice(0, 3).map((company) => choiceOf(company)) }),
+      leaveCompany: (input) => {
+        member = member.filter((company) => company.id !== input.companyId);
+        return Promise.resolve();
+      },
+    });
+    await renderApp(client, "/companies");
+    const all = page.getByRole("region", { name: t("companies.all") });
+    await expect.element(all.getByRole("button", { name: new RegExp(`^${THREE.name}`) })).toBeVisible();
+    await expect.element(page.getByRole("region", { name: t("companies.recent") }).getByRole("button", { name: new RegExp(`^${TWO.name}`) })).toBeVisible();
+    // Down to Alla företag's first row, Lambda, then Tab to its menu, and "Koppla bort användaren".
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}");
+    await expect.element(all.getByRole("button", { name: new RegExp(`^${COMPANY.name}`) })).toHaveFocus();
+    await userEvent.tab();
+    await all.getByRole("button", { name: t("companies.row-menu", { company: COMPANY.name }) }).click();
+    await page.getByRole("menuitem", { name: t("companies.leave") }).click();
+    // Senaste grows from two rows to three, ONE, TWO and THREE, and the row with focus, in Alla företag, moves down.
+    await expect.poll(() => page.getByRole("region", { name: t("companies.recent") }).getByRole("listitem").elements().length).toBe(3);
+    const focused = document.activeElement;
+    if (!(focused instanceof HTMLButtonElement) || !all.element().contains(focused)) {
+      throw new Error("No row of Alla företag has focus.");
+    }
+    const rows = page.getByRole("listitem").getByRole("button", { name: /^T/ }).elements();
+    expect(rows.filter((row) => row.tabIndex === 0)).toEqual([focused]);
+    // Tab goes on to the menu of the row with focus.
+    await userEvent.tab();
+    const menu = document.activeElement;
+    expect(menu).not.toBe(focused);
+    expect(menu?.getAttribute("aria-label")?.startsWith(t("companies.row-menu", { company: "" }))).toBe(true);
+    expect(focused.closest("li")?.contains(menu)).toBe(true);
   });
 
   it("chooses with Enter: selectCompany with a key, the session takes its answer, and the page lands on Startsida", async () => {

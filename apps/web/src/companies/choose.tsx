@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Choosing a company (plan 2.5): selectCompany with a key, whose answer is
+// the session in the new company. The session takes it as it is, so the
+// cache of the old company goes, with no second getSession (session.tsx).
+// One choice at a time in a list. While it runs, the session reads nothing:
+// its answer would be older than the choice, and news that comes meanwhile
+// is read once the choice has ended (D41). A choice that starts while
+// another runs, from the switcher opened again, wins: the earlier one's
+// answer is dropped, and the session is read once both have ended, so the
+// tab shows the company that the server took last. When the server took
+// the earlier one, the other tabs hear of it too, and read the session. An
+// answer that comes after the tab's own logout, or after the session
+// ended, is dropped: the page stays on the login page, and no tab hears of
+// it. A choice that failed keeps its key, so "Försök igen", or the same
+// row again, sends the same key and gets the first answer (D18). While a
+// company's choice runs, its key is in flight, and no list chooses that
+// company again: the server would refuse a second request with the key.
+// The tab keeps the choice that started last of each kind of list, the
+// switcher's and the picker page's, above the routes, which the router
+// keys by the person and the company (ChoicesProvider). A choice shows in
+// the mount of the list that made it: the frame holds the switcher's, so a
+// choice that ends after its popover closed keeps its failure and its key
+// for the popover's next opening. When the server took the earlier of two
+// choices, of another company, the session read after both moves the tab
+// there, and the frame or the picker's page mounts anew: that mount shows
+// the later choice's failure, and "Försök igen" sends its key. Any other
+// move of the tab leaves it behind, as a new frame leaves the old one's.
+
+import type { Session } from "@nortfox/client";
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { failureOf, keyedWrite, type Failure, type KeyedWrite } from "../api/call.ts";
+import { useClient } from "../api/client.ts";
+import { keyOf, useSession } from "../app/session.tsx";
+import { texts } from "../texts.ts";
+
+/** The page's own words for a refusal of a row's action, by its code: "Du har inte längre tillgång till företaget." for company-not-available (login.md, section 5); undefined for the server's text. */
+export function refusalTextOf(code: string): string | undefined {
+  return code === "company-not-available" ? texts.t("companies.not-available") : undefined;
+}
+
+/** The choice in flight or the one that failed, by its company. */
+export interface Choice {
+  readonly companyId: string;
+  /** Where in its list the person made the choice, such as the picker's row by its key: its failure shows there. */
+  readonly at?: string | undefined;
+  readonly failure?: Failure;
+}
+
+/**
+ * A list that chooses, such as one opening of the switcher's popover: one
+ * choice at a time from it. `chosen` runs when the list's choice succeeded
+ * and the session takes its answer, just before it does.
+ */
+export interface ChoiceList {
+  readonly chosen: () => void;
+}
+
+/** The choice that started last, and the way to choose. */
+export interface Chooser {
+  readonly choice: Choice | undefined;
+  /** Chooses a company from a list, the page's one list when none is given, at a place in it such as a row; says whether the choice started. */
+  readonly choose: (companyId: string, list?: ChoiceList, at?: string) => boolean;
+}
+
+/** The kinds of list that choose a company: the switcher's, in the frame, and the picker's page. */
+export type ChooserName = "switcher" | "picker";
+
+const NAMES: readonly ChooserName[] = ["switcher", "picker"];
+
+/** The choice of a kind of list that started last, as the tab keeps it. */
+interface Kept {
+  readonly choice: Choice;
+  /** Its call with its key, which "Försök igen" sends again. */
+  readonly keyed: KeyedWrite<Session>;
+  /** Its place among the tab's choices: a later choice has a higher number. */
+  readonly number: number;
+  /** The mount of the list that shows it. */
+  readonly owner: object;
+  /** The person and the company of each earlier choice that the server took after this one started, whose answer the tab dropped. */
+  readonly moves: readonly string[];
+  /** Whether the tab moved to one of them: the next mount of a list of its kind takes the choice over. */
+  readonly carried: boolean;
+}
+
+type KeptChoices = Readonly<Record<ChooserName, Kept | undefined>>;
+
+interface TabChoices {
+  readonly kept: KeptChoices;
+  /** The number of a choice that starts. */
+  readonly next: () => number;
+  /** Keeps the choice that started last of a kind of list. */
+  readonly keep: (name: ChooserName, kept: Kept) => void;
+  /** Changes the kind's kept choice while it is the choice of this number: only the state of the choice that started last shows. */
+  readonly change: (name: ChooserName, number: number, change: (kept: Kept) => Kept | undefined) => void;
+  /** The server took the choice of this number, whose answer the tab dropped: the read after it may move the tab to `key`. */
+  readonly moved: (number: number, key: string) => void;
+}
+
+const ChoicesContext = createContext<TabChoices | undefined>(undefined);
+
+/** Each kind of list's kept choice that `which` names, through `update`. */
+function eachKept(kept: KeptChoices, which: (one: Kept) => boolean, update: (one: Kept) => Kept): KeptChoices {
+  const next: Record<ChooserName, Kept | undefined> = { ...kept };
+  for (const name of NAMES) {
+    const one = kept[name];
+    if (one !== undefined && which(one)) {
+      next[name] = update(one);
+    }
+  }
+  return next;
+}
+
+/**
+ * The tab's choices of a company, above the routes. On each move of the
+ * tab to another person or company, a kept choice is carried only when an
+ * earlier choice that the server took brought the move.
+ */
+export function ChoicesProvider({ children }: { readonly children: ReactNode }) {
+  const { state } = useSession();
+  const here = state.status === "signed-in" ? keyOf(state.session) : "";
+  const [kept, setKept] = useState<KeptChoices>({ switcher: undefined, picker: undefined });
+  // React renders again at once with the new state, before the lists render.
+  const [seen, setSeen] = useState(here);
+  if (seen !== here) {
+    setSeen(here);
+    setKept((was) =>
+      eachKept(
+        was,
+        () => true,
+        (one) => ({ ...one, moves: [], carried: one.moves.includes(here) }),
+      ),
+    );
+  }
+  const count = useRef(0);
+  const next = useCallback(() => {
+    count.current += 1;
+    return count.current;
+  }, []);
+  const keep = useCallback((name: ChooserName, one: Kept) => {
+    setKept((was) => ({ ...was, [name]: one }));
+  }, []);
+  const change = useCallback((name: ChooserName, number: number, update: (one: Kept) => Kept | undefined) => {
+    setKept((was) => {
+      const one = was[name];
+      return one?.number === number ? { ...was, [name]: update(one) } : was;
+    });
+  }, []);
+  const moved = useCallback((number: number, key: string) => {
+    // The choices that started after it: the read may show one of them in the company that it moves the tab to.
+    setKept((was) =>
+      eachKept(
+        was,
+        (one) => one.number > number,
+        (one) => ({ ...one, moves: [...one.moves, key] }),
+      ),
+    );
+  }, []);
+  const value = useMemo(() => ({ kept, next, keep, change, moved }), [kept, next, keep, change, moved]);
+  return <ChoicesContext value={value}>{children}</ChoicesContext>;
+}
+
+/**
+ * Chooses a company from a list of the kind `name`; `onChosen` gets the
+ * session that selectCompany answered. `choose` says whether the choice
+ * started: none starts while another of the same list runs, or while the
+ * company's own choice runs. `choice` is the choice that started last in
+ * this mount of the list, or the one the tab carried to it, and its failure.
+ */
+export function useChoose(name: ChooserName, onChosen: (session: Session) => void): Chooser {
+  const client = useClient();
+  const { choosing } = useSession();
+  const tab = useContext(ChoicesContext);
+  if (tab === undefined) {
+    throw new Error("useChoose needs a ChoicesProvider.");
+  }
+  const { next, keep, change, moved } = tab;
+  const kept = tab.kept[name];
+  // This mount of the list.
+  const [owner] = useState(() => ({}));
+  const shown = kept !== undefined && (kept.owner === owner || kept.carried) ? kept.choice : undefined;
+  // The lists whose choice runs, and the companies whose choice runs.
+  const lists = useRef(new Set<ChoiceList | undefined>());
+  const companies = useRef(new Set<string>());
+  const writes = useRef(new Map<string, KeyedWrite<Session>>());
+  // The tab's own earlier choice moved it here: this mount takes the choice over, with its key for "Försök igen".
+  useLayoutEffect(() => {
+    if (kept?.carried === true) {
+      writes.current.set(kept.choice.companyId, kept.keyed);
+      change(name, kept.number, (was) => ({ ...was, owner, carried: false }));
+    }
+  }, [kept, change, name, owner]);
+  const choose = useCallback(
+    (companyId: string, list?: ChoiceList, at?: string): boolean => {
+      if (lists.current.has(list) || companies.current.has(companyId)) {
+        return false;
+      }
+      lists.current.add(list);
+      companies.current.add(companyId);
+      const number = next();
+      const write = writes.current.get(companyId) ?? keyedWrite((options) => client.selectCompany({ companyId }, options));
+      writes.current.set(companyId, write);
+      keep(name, { choice: { companyId, at }, keyed: write, number, owner, moves: [], carried: false });
+      const started = choosing();
+      const end = () => {
+        lists.current.delete(list);
+        companies.current.delete(companyId);
+      };
+      write.run().then(
+        (session) => {
+          end();
+          writes.current.delete(companyId);
+          change(name, number, () => undefined);
+          if (started.current()) {
+            list?.chosen();
+            onChosen(session);
+          } else {
+            moved(number, keyOf(session));
+          }
+          started.done(true);
+        },
+        (error: unknown) => {
+          end();
+          change(name, number, (was) => ({ ...was, choice: { ...was.choice, failure: failureOf(error) } }));
+          started.done(false);
+        },
+      );
+      return true;
+    },
+    [client, onChosen, choosing, next, keep, change, moved, name, owner],
+  );
+  return { choice: shown, choose };
+}

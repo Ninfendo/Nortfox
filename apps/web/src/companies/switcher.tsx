@@ -10,7 +10,9 @@
 // "Alla företag", with the count line when there are more; with one, the
 // matches, up to 12; where the room is short, the list scrolls between the
 // search and the foot. The current company has a check. Up and Down move,
-// and the list scrolls to keep the active row in view; Enter switches.
+// and the list scrolls to keep the active row in view; Enter switches. The
+// active row is kept by its list and its company, so it stays the same row
+// when Senaste comes after Alla företag and the rows below move.
 // During the search's pause Up, Down and Enter reach no row of the last
 // query: they send the search at once, and reach its rows once they have
 // come. Esc closes and gives focus back to the button, and "Alla företag"
@@ -21,7 +23,8 @@
 // with a key; the frame takes the session it answers. The frame keeps the
 // choice: a switch that fails after the popover closed, or after the sheet
 // closed, shows its failure once the popover opens again, and "Försök
-// igen" sends the same key. Each opening is a list of its own, which
+// igen" sends the same key. So does the frame that a move to an earlier
+// choice's company brings (choose.tsx). Each opening is a list of its own, which
 // chooses one company at a time. When the sidebar is
 // collapsed to its icons, the button shows the initials alone, and keeps
 // the name and the number for a screen reader.
@@ -32,7 +35,7 @@ import { CheckIcon, ChevronsUpDown } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type Ref, type RefObject } from "react";
 import { Link } from "react-router";
 import { texts } from "../texts.ts";
-import { refusalTextOf, type Chooser, type ChoiceList } from "./choose.ts";
+import { refusalTextOf, type Chooser, type ChoiceList } from "./choose.tsx";
 import { CompanyName } from "./company-name.tsx";
 import { ListFailure, listFailureOf, queryProblemOf } from "./list-failure.tsx";
 import { POPOVER_ROWS, SEARCH_MAX_LENGTH, useCompanyPages, useRecentCompanies, useSearch } from "./lists.ts";
@@ -83,6 +86,17 @@ export function CompanySwitcher({ company, choice, choose, buttonRef }: CompanyS
   );
 }
 
+/** A row of the popover: its key, "recent:" or "all:" and the company's id, and its company. */
+interface Option {
+  readonly key: string;
+  readonly choice: CompanyChoice;
+}
+
+/** The rows of a list, keyed by the list and the company. */
+function optionsOf(list: "recent" | "all", choices: readonly CompanyChoice[]): readonly Option[] {
+  return choices.map((choice) => ({ key: `${list}:${choice.company.id}`, choice }));
+}
+
 interface ListsProps extends Chooser {
   readonly company: Company;
   /** Closes the popover, once its choice succeeded. */
@@ -99,21 +113,29 @@ function Lists({ company, choice, choose, close, search }: ListsProps) {
   const pages = useCompanyPages(query, POPOVER_ROWS);
   // This opening of the popover: one choice at a time from it.
   const list = useMemo<ChoiceList>(() => ({ chosen: close }), [close]);
-  const [active, setActive] = useState(-1);
+  // The active row, by its key: when Senaste comes after Alla företag, the
+  // rows of Alla företag move down, and the active row moves with them.
+  const [active, setActive] = useState<string | undefined>(undefined);
   const listFailure = listFailureOf(recent, pages, searching);
   const queryProblem = queryProblemOf(listFailure);
   // While a failure stands in place of the lists, no row shows: the keys reach none, and no count line shows.
   const shown = listFailure === undefined;
-  const recentChoices: readonly CompanyChoice[] = searching || !shown ? [] : (recent.data ?? []);
+  const recentRows = optionsOf("recent", searching || !shown ? [] : (recent.data ?? []));
   const first = shown ? pages.data?.pages[0] : undefined;
-  const allChoices = first?.items ?? [];
-  const options = [...recentChoices, ...allChoices];
-  const optionId = (index: number) => `${id}-option-${String(index)}`;
+  const allRows = optionsOf("all", first?.items ?? []);
+  const options = [...recentRows, ...allRows];
+  const at = options.findIndex((option) => option.key === active);
+  const activeOption = options[at];
+  const optionId = (key: string) => `${id}-option-${key}`;
+  const activeId = activeOption === undefined ? undefined : optionId(activeOption.key);
   // The browser scrolls to no row that aria-activedescendant names, so the
-  // switcher does: the row that Enter would choose stays in view.
+  // switcher does: the row that Enter would choose stays in view, also when
+  // the rows before it move.
   useEffect(() => {
-    document.getElementById(`${id}-option-${String(active)}`)?.scrollIntoView({ block: "nearest" });
-  }, [id, active]);
+    if (activeId !== undefined) {
+      document.getElementById(activeId)?.scrollIntoView({ block: "nearest" });
+    }
+  }, [activeId, at]);
   const onKey = (event: KeyboardEvent<HTMLInputElement>) => {
     if (["ArrowDown", "ArrowUp", "Enter"].includes(event.key) && typed !== query) {
       // The rows shown are the last query's: the new query goes at once, and the keys reach its rows once they have come.
@@ -121,48 +143,44 @@ function Lists({ company, choice, choose, close, search }: ListsProps) {
       flush();
     } else if (event.key === "ArrowDown" && options.length > 0) {
       event.preventDefault();
-      setActive((index) => Math.min(index + 1, options.length - 1));
+      setActive(options[Math.min(at + 1, options.length - 1)]?.key);
     } else if (event.key === "ArrowUp" && options.length > 0) {
       event.preventDefault();
-      setActive((index) => Math.max(index - 1, 0));
-    } else if (event.key === "Enter") {
-      const picked = options[active];
-      if (picked !== undefined) {
-        event.preventDefault();
-        choose(picked.company.id, list);
-      }
+      setActive(options[Math.max(at - 1, 0)]?.key);
+    } else if (event.key === "Enter" && activeOption !== undefined) {
+      event.preventDefault();
+      choose(activeOption.choice.company.id, list);
     }
   };
-  const rows = (choices: readonly CompanyChoice[], offset: number) =>
-    choices.map((one, place) => {
-        const index = offset + place;
-        const current = one.company.id === company.id;
-        return (
-          <div
-            key={`${String(offset)}:${one.company.id}`}
-            id={optionId(index)}
-            role="option"
-            aria-selected={index === active}
-            aria-checked={current}
-            onClick={() => {
-              choose(one.company.id, list);
-            }}
-            onPointerMove={() => {
-              setActive(index);
-            }}
-            className="flex cursor-default items-center gap-2 rounded-md p-2 aria-selected:bg-accent aria-selected:text-accent-foreground"
-          >
-            <CompanyName choice={one} />
-            {current && <CheckIcon aria-hidden className="size-4 shrink-0" />}
-          </div>
-        );
-      });
-  const group = (name: string, title: string, choices: readonly CompanyChoice[], offset: number) => (
+  const rows = (shownRows: readonly Option[]) =>
+    shownRows.map(({ key, choice: one }) => {
+      const current = one.company.id === company.id;
+      return (
+        <div
+          key={key}
+          id={optionId(key)}
+          role="option"
+          aria-selected={key === active}
+          aria-checked={current}
+          onClick={() => {
+            choose(one.company.id, list);
+          }}
+          onPointerMove={() => {
+            setActive(key);
+          }}
+          className="flex cursor-default items-center gap-2 rounded-md p-2 aria-selected:bg-accent aria-selected:text-accent-foreground"
+        >
+          <CompanyName choice={one} />
+          {current && <CheckIcon aria-hidden className="size-4 shrink-0" />}
+        </div>
+      );
+    });
+  const group = (name: string, title: string, shownRows: readonly Option[]) => (
     <div role="group" aria-labelledby={`${id}-${name}`} className="flex flex-col">
       <div id={`${id}-${name}`} role="presentation" className="px-2 py-1 text-xs font-medium text-muted-foreground">
         {title}
       </div>
-      {rows(choices, offset)}
+      {rows(shownRows)}
     </div>
   );
   const total = first?.total;
@@ -175,7 +193,7 @@ function Lists({ company, choice, choose, close, search }: ListsProps) {
         aria-expanded={shown}
         aria-controls={shown ? `${id}-list` : undefined}
         aria-autocomplete="list"
-        aria-activedescendant={active >= 0 && active < options.length ? optionId(active) : undefined}
+        aria-activedescendant={activeId}
         aria-label={t("companies.search")}
         aria-invalid={queryProblem !== undefined}
         aria-describedby={queryProblem === undefined ? undefined : `${id}-error`}
@@ -184,7 +202,7 @@ function Lists({ company, choice, choose, close, search }: ListsProps) {
         maxLength={SEARCH_MAX_LENGTH}
         onChange={(event) => {
           setTyped(event.target.value);
-          setActive(-1);
+          setActive(undefined);
         }}
         onKeyDown={onKey}
         className="h-9 w-full min-w-0 shrink-0 rounded-md border border-input bg-transparent px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring aria-invalid:border-destructive"
@@ -202,14 +220,14 @@ function Lists({ company, choice, choose, close, search }: ListsProps) {
         />
       ) : (
         <div id={`${id}-list`} role="listbox" aria-label={t("companies.switch")} className="flex max-h-[60svh] min-h-0 flex-col gap-1 overflow-y-auto">
-          {recentChoices.length > 0 && group("recent", t("companies.recent"), recentChoices, 0)}
-          {searching ? rows(allChoices, 0) : allChoices.length > 0 && group("all", t("companies.all"), allChoices, recentChoices.length)}
+          {recentRows.length > 0 && group("recent", t("companies.recent"), recentRows)}
+          {searching ? rows(allRows) : allRows.length > 0 && group("all", t("companies.all"), allRows)}
         </div>
       )}
       {searching && total === 0 && <p className="px-2 text-sm">{t("companies.no-match", { text: query })}</p>}
-      {total !== undefined && total > allChoices.length && (
+      {total !== undefined && total > allRows.length && (
         <p className="px-2 text-xs text-muted-foreground">
-          {searching ? t("companies.count", { shown: allChoices.length, total }) : t("companies.count-search-more", { shown: allChoices.length, total })}
+          {searching ? t("companies.count", { shown: allRows.length, total }) : t("companies.count-search-more", { shown: allRows.length, total })}
         </p>
       )}
       {choice?.failure !== undefined && (

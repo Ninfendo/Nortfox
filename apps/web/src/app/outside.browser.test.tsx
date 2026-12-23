@@ -71,7 +71,7 @@ describe("the frame of the pages outside the app", () => {
     [687, 639],
     [688, 640],
     [1280, 640],
-  ])("keeps 24 px on each side of the company picker's card of 640 px at %i px, where it is %i px wide (login.md, section 1)", async (width, cardWidth) => {
+  ])("keeps at least 24 px on each side of the company picker's card, at most 640 px wide, at %i px, where it is %i px wide (login.md, section 1)", async (width, cardWidth) => {
     await page.viewport(width, 800);
     await render(
       <OutsidePage wide>

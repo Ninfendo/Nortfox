@@ -9,7 +9,9 @@
 // sends the search at once, and moves once its rows have come. A new query
 // that takes away the row with focus gives focus back to the search field.
 // The rows are one Tab stop: Up and Down move between them, Enter
-// chooses, and each row's menu follows its row in the Tab order. "Senaste"
+// chooses, and each row's menu follows its row in the Tab order. The stop
+// stays on the row the person moved to when rows come before it, as when
+// Senaste comes after Alla företag or grows after a leave. "Senaste"
 // hides while a search runs. "Alla företag" loads more as the page scrolls,
 // and starts again from its first page, keeping its rows, when the server
 // refuses a cursor (lists.ts). Its heading row carries the count line while
@@ -20,7 +22,9 @@
 // the new company.
 // What went wrong with a row's action shows under the row the person used
 // alone, though the company may stand in both lists, and it is the failure
-// of the last action the person took there. A second choice while one
+// of the last action the person took there; the page that a move to an
+// earlier choice's company brings shows the later choice's failure under
+// its row (choose.tsx). A second choice while one
 // runs starts nothing and hides no failure, and so does a second leave; a
 // choice and a leave may run at once, each failure under its own row. A
 // leave takes the row away, and the focus of its menu with it: focus goes
@@ -43,7 +47,7 @@ import { LogoutButton } from "../app/logout.tsx";
 import { OutsidePage } from "../app/outside.tsx";
 import { useSession } from "../app/session.tsx";
 import { texts } from "../texts.ts";
-import { refusalTextOf, useChoose } from "./choose.ts";
+import { refusalTextOf, useChoose } from "./choose.tsx";
 import { CompanyName } from "./company-name.tsx";
 import { RowMenu, useLeave } from "./leave.tsx";
 import { ListFailure, listFailureOf, queryProblemOf } from "./list-failure.tsx";
@@ -57,12 +61,12 @@ interface Row {
 }
 
 /**
- * The rows the person used: the one whose choice started last, the one
- * whose leave started last, and which of the two started last. A click
- * that starts nothing, while another choice or leave runs, moves none.
+ * The row whose leave started last, and which started last, a choice or a
+ * leave. The row whose choice started last is the choice's own (choose.tsx).
+ * A click that starts nothing, while another choice or leave runs, moves
+ * neither.
  */
 interface Acted {
-  readonly choose?: string;
   readonly leave?: string;
   readonly last: "choose" | "leave";
 }
@@ -121,7 +125,7 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
     },
     [go, chose],
   );
-  const { choice, choose } = useChoose(onChosen);
+  const { choice, choose } = useChoose("picker", onChosen);
   // The session is read after each leave (leave.tsx): when the leave ended it, the login page follows.
   const onLeft = useCallback(
     (company: CompanySummary) => {
@@ -132,7 +136,7 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
     [cache],
   );
   const { departure, leave } = useLeave(onLeft);
-  // The rows the person used: a company can stand in both lists, and the failure of an action shows under its row alone.
+  // The row the person left from: a company can stand in both lists, and the failure of an action shows under its row alone.
   const [acted, setActed] = useState<Acted | undefined>(undefined);
   const searchId = useId();
 
@@ -146,15 +150,20 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
   // The total less the rows that the person has left meanwhile, until the lists are read again.
   const total = first === undefined ? undefined : first.total - (loaded - allChoices.length);
 
-  const [active, setActive] = useState(0);
+  // The rows' one Tab stop: the row that the person moved to, by its key,
+  // so it stays the stop when rows come before it, as when Senaste comes
+  // after Alla företag or grows after a leave; and its index, for when
+  // that row has gone.
+  const [active, setActive] = useState<{ readonly key: string | undefined; readonly index: number }>({ key: undefined, index: 0 });
   const rowButtons = useRef<(HTMLButtonElement | null)[]>([]);
   const searchRef = useRef<HTMLInputElement>(null);
   /** Moves to a row: each caller gives the index of a row that is there. */
   const focusRow = (index: number) => {
-    setActive(index);
+    setActive({ key: rows[index]?.key, index });
     rowButtons.current[index]?.focus();
   };
-  const current = Math.min(active, Math.max(rows.length - 1, 0));
+  const found = rows.findIndex((row) => row.key === active.key);
+  const current = found >= 0 ? found : Math.min(active.index, Math.max(rows.length - 1, 0));
   // The index of the row whose leave the person chose last, until that leave has taken the row away.
   const leftFrom = useRef<number | undefined>(undefined);
   const lastRow = rows.length - 1;
@@ -246,16 +255,16 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
       {shown.map((row, place) => {
         const index = offset + place;
         const { company } = row.choice;
-        const choseHere = acted?.choose === row.key;
+        const choseHere = choice?.at === row.key;
         const leftHere = acted?.leave === row.key;
         // The row's last action: a choice and a leave of the same row show the failure of the one that started last.
         const used = choseHere && leftHere ? acted.last : choseHere ? "choose" : leftHere ? "leave" : undefined;
-        const chosen = choseHere && choice?.companyId === company.id ? choice : undefined;
+        const chosen = choseHere ? choice : undefined;
         const departed = leftHere && departure?.companyId === company.id ? departure : undefined;
         const failure = used === "choose" ? chosen?.failure : used === "leave" ? departed?.failure : undefined;
         const startChoice = () => {
-          if (choose(company.id)) {
-            setActed((was) => ({ ...was, choose: row.key, last: "choose" }));
+          if (choose(company.id, undefined, row.key)) {
+            setActed((was) => ({ ...was, last: "choose" }));
           }
         };
         const startLeave = () => {
@@ -274,7 +283,7 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
                 }}
                 tabIndex={index === current ? 0 : -1}
                 onFocus={() => {
-                  setActive(index);
+                  setActive({ key: row.key, index });
                 }}
                 onKeyDown={onRowKey(index)}
                 onClick={startChoice}

@@ -10,7 +10,8 @@
 // företag", with the count line when there are more; with one, the matches,
 // up to 12. The current company has a check, and the count line shows only
 // while there are more rows than it shows. Up and Down move, and the active
-// row stays in view; Enter switches. During the search's pause Up, Down and
+// row stays in view, and stays the same row when Senaste comes after Alla
+// företag; Enter switches. During the search's pause Up, Down and
 // Enter send the search at once and reach no row of the last query. Esc
 // closes and gives focus back to the switcher, and "Alla företag" at its
 // foot opens the picker's page. The
@@ -20,20 +21,24 @@
 // the keys reach no row and no count line shows. A switch that fails after
 // Esc closed the popover shows its failure once the popover opens again,
 // with the same key for "Försök igen"; while a company's choice runs, the
-// popover opened again chooses it no second time. The switch itself, its
+// popover opened again chooses it no second time. useChoose needs the
+// provider that keeps the choices above the routes. The switch itself, its
 // cache, its route and the focus after it, is switch.browser.test.tsx's.
 
-import type { Company, Session } from "@nortfox/client";
+import type { Company, RecentCompanies, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
 import { initialsOf } from "@nortfox/ui";
+import { Component, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { MemoryRouter, useLocation } from "react-router";
+import { render } from "vitest-browser-react";
 import { COMPANY, COMPANY_B, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, choiceOf, companiesPage, deferred, fakeClient, madeUpCompanies, refusal } from "../../test/fake-client.ts";
 import { holdSearchWait } from "../../test/search-wait.ts";
 import { renderSession } from "../../test/session-probe.tsx";
-import { useSession } from "../app/session.tsx";
-import { useChoose } from "./choose.ts";
+import { ClientContext } from "../api/client.ts";
+import { SessionProvider, useSession } from "../app/session.tsx";
+import { useChoose } from "./choose.tsx";
 import { SEARCH_MAX_LENGTH } from "./lists.ts";
 import { CompanySwitcher } from "./switcher.tsx";
 
@@ -50,7 +55,7 @@ function Shown({ onChosen }: { readonly onChosen: (session: Session) => void }) 
   const { state } = useSession();
   const location = useLocation();
   // The frame keeps the switcher's choice (frame.tsx).
-  const { choice, choose } = useChoose(onChosen);
+  const { choice, choose } = useChoose("switcher", onChosen);
   here = location.pathname;
   return state.status === "signed-in" && state.session.company !== undefined ? <CompanySwitcher company={state.session.company} choice={choice} choose={choose} /> : null;
 }
@@ -171,6 +176,37 @@ describe("the company switcher", () => {
     expect(selectCompany.mock.calls[0]?.[0]).toEqual({ companyId: COMPANY_B.id });
     expect(selectCompany.mock.calls[0]?.[1]).toMatchObject({ idempotencyKey: expect.stringMatching(UUID) as string });
     await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
+  });
+
+  it.each([1, 2])("keeps the row that Down made active when %i rows of Senaste come after Alla företag, and Enter switches to it", async (count) => {
+    const [ONE] = madeUpCompanies(1) as [Company];
+    const recent = deferred<RecentCompanies>();
+    const selectCompany = vi.fn<(input: { readonly companyId: string }) => Promise<Session>>(() => Promise.resolve(SESSION_IN_B));
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION_IN_COMPANY),
+      listCompanies: () => Promise.resolve(companiesPage([COMPANY, COMPANY_B, ONE])),
+      listRecentCompanies: () => recent.promise,
+      selectCompany,
+    });
+    await renderSession(
+      client,
+      <MemoryRouter initialEntries={["/"]}>
+        <Shown onChosen={() => undefined} />
+      </MemoryRouter>,
+    );
+    await open();
+    // Alla företag has answered, and Senaste has not.
+    await expect.element(option(ONE.name)).toBeVisible();
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+    await expect.element(search()).toHaveAttribute("aria-activedescendant", option(COMPANY_B.name).element().id);
+    recent.resolve({ companies: [COMPANY, ONE].slice(0, count).map((company) => choiceOf(company)) });
+    await expect.element(page.getByRole("group", { name: t("companies.recent") })).toBeVisible();
+    // The rows of Alla företag moved down, and the active row moved with them.
+    await expect.element(search()).toHaveAttribute("aria-activedescendant", option(COMPANY_B.name).element().id);
+    expect(page.getByRole("option").elements().filter((row) => row.getAttribute("aria-selected") === "true")).toEqual([option(COMPANY_B.name).element()]);
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => selectCompany.mock.calls.length).toBe(1);
+    expect(selectCompany.mock.calls[0]?.[0]).toEqual({ companyId: COMPANY_B.id });
   });
 
   it.each([
@@ -528,5 +564,37 @@ describe("the company switcher", () => {
     expect(keys).toHaveLength(1);
     answer.resolve({ ...SESSION, company: COMPANY_B });
     await expect.poll(() => onChosen.mock.calls.length).toBe(1);
+  });
+});
+
+/** Shows the message of an error that its children throw while they render. */
+class Caught extends Component<{ readonly children: ReactNode }, { readonly error?: string }> {
+  override state: { readonly error?: string } = {};
+  static getDerivedStateFromError(error: unknown) {
+    return { error: error instanceof Error ? error.message : "" };
+  }
+  override render() {
+    return this.state.error === undefined ? this.props.children : <output data-error={this.state.error} />;
+  }
+}
+
+describe("useChoose", () => {
+  it("needs a ChoicesProvider, which keeps the choices above the routes", async () => {
+    function Lost() {
+      useChoose("switcher", () => undefined);
+      return null;
+    }
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const client = fakeClient({ getSession: () => Promise.resolve(SESSION_IN_COMPANY) });
+    const shown = await render(
+      <ClientContext value={client}>
+        <SessionProvider>
+          <Caught>
+            <Lost />
+          </Caught>
+        </SessionProvider>
+      </ClientContext>,
+    );
+    expect(shown.container.querySelector("output[data-error]")?.getAttribute("data-error")).toBe("useChoose needs a ChoicesProvider.");
   });
 });
