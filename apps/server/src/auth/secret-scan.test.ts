@@ -116,6 +116,17 @@ describe("the scan of a database row", () => {
     expect(holds(row({ details: { typed: "axb(c, x, z, 2 and 7" } }))).toBe(false);
   });
 
+  // V8 compiles no pattern of alternatives where one is longer than 32,767
+  // characters, and the sign-in apps keep every password that a test sends,
+  // of any length.
+  it("finds a secret longer than a pattern may hold, beside others", () => {
+    const holds = holdsSecretOf({ passwords: ["x".repeat(40_000), "y".repeat(40_000), "kort-lösenord"] });
+    expect(holds(row({ details: { typed: "X".repeat(40_000) } }))).toBe(true);
+    expect(holds(row({ details: { typed: "Y".repeat(40_000) } }))).toBe(true);
+    expect(holds(row({ details: { typed: "kort-lösenord" } }))).toBe(true);
+    expect(holds(row({ details: { typed: "x".repeat(39_999) } }))).toBe(false);
+  });
+
   it("finds each of many secrets of every kind, row after row, with one finder, and none in a row that holds none", () => {
     const passwords = Array.from({ length: 200 }, (_, index) => `lösen-${String(index)}-${randomBytes(6).toString("hex")}`);
     const totpSecrets = Array.from({ length: 50 }, () => newTotpSecret());

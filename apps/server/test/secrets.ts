@@ -676,17 +676,25 @@ function withoutTransactionIds(row: string, ids: TransactionIds): string {
 }
 
 /**
+ * The longest needle that holdsAnyOf puts in its pattern. V8 compiles no
+ * pattern of alternatives where one is longer than 32,767 characters, and
+ * the sign-in apps keep every password that a test sends, of any length.
+ */
+const LONGEST_IN_PATTERN = 1000;
+
+/**
  * Whether a text holds any of `needles`, each as it is, as includes does: an
- * empty needle is in every text, and with no needle no text holds one. All
- * the needles are one pattern, so a text is read once for them all.
+ * empty needle is in every text, and with no needle no text holds one. The
+ * needles are one pattern, so a text is read once for them all; a needle
+ * longer than LONGEST_IN_PATTERN is looked for alone.
  */
 function holdsAnyOf(needles: readonly string[]): (text: string) => boolean {
-  if (needles.length === 0) {
-    return () => false;
-  }
+  const distinct = [...new Set(needles)];
+  const long = distinct.filter((needle) => needle.length > LONGEST_IN_PATTERN);
+  const short = distinct.filter((needle) => needle.length <= LONGEST_IN_PATTERN);
   // No flag: a pattern with g or y would start the next text where the last match ended.
-  const pattern = new RegExp([...new Set(needles)].map((needle) => needle.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")).join("|"));
-  return (text) => pattern.test(text);
+  const pattern = short.length === 0 ? undefined : new RegExp(short.map((needle) => needle.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")).join("|"));
+  return (text) => pattern?.test(text) === true || long.some((needle) => text.includes(needle));
 }
 
 /**
