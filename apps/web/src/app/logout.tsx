@@ -6,9 +6,9 @@
 // call (slice 2c). "Försök igen" sends the same key. A 401 means the session
 // had ended already, so the page shows the login page too. The company
 // picker's page shows this button in every state, with its failure above it
-// (login.md, section 5). Until slice 2d's part 4b brings the user menu, the
-// frame's top bar shows the button too, and the frame shows its failure
-// under the top bar, which has no room for it.
+// (login.md, section 5). The frame's user menu has the logout as an entry,
+// and the frame shows its failure at the top of the content area. While
+// the browser is offline, the button says "Kräver anslutning".
 
 import { Button } from "@nortfox/ui";
 import { useState } from "react";

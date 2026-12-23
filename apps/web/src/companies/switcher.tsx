@@ -27,7 +27,9 @@
 // choice's company brings (choose.tsx). Each opening is a list of its own, which
 // chooses one company at a time. When the sidebar is
 // collapsed to its icons, the button shows the initials alone, and keeps
-// the name and the number for a screen reader.
+// the name and the number for a screen reader. While the lists load, a
+// skeleton shows after 300 ms. While the browser is offline, each row says
+// "Kräver anslutning" and chooses nothing.
 
 import type { Company, CompanyChoice } from "@nortfox/client";
 import { FieldError, initialsOf, Popover, PopoverContent, PopoverTrigger } from "@nortfox/ui";

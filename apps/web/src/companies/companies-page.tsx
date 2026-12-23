@@ -36,7 +36,10 @@
 // A person with no company sees the empty state, and focus that the search
 // field had goes to the page's heading. After a leave during a search with
 // no match left, the whole list's total decides between the empty state and
-// the search's "Inget företag matchar".
+// the search's "Inget företag matchar". While the lists load, a skeleton
+// shows after 300 ms, and a thin line while they are read again. While the
+// browser is offline, a bar at the top says so, as on the login page, and
+// the rows, the leave and the logout say "Kräver anslutning".
 
 import type { CompanyChoice, CompanySummary, Session } from "@nortfox/client";
 import { FieldError, Input } from "@nortfox/ui";

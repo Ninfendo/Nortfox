@@ -30,8 +30,14 @@
 // brings shows the later choice's failure so (choose.tsx). Whether the
 // sidebar is collapsed to its icons is the person's choice, which the
 // router keeps across a switch. When it is collapsed, each entry's label
-// shows as a tooltip (app-shell.md). A failed logout shows under the top
-// bar.
+// shows as a tooltip (app-shell.md). The user menu stands at the bottom
+// of the sidebar (user-menu.tsx), and Kortkommandon around the frame
+// (shortcuts.tsx), with the keys of the current entry. At the top of the
+// content area: the confirmation of Språk, in one polite status, then a
+// failed logout or Språk, and a failure of the permissions' read, a 403
+// in the you-may-not look. Offline, one bar under the top bar (rules.md,
+// section 5). While the permissions load, the menu shows a skeleton after
+// 300 ms (loading.tsx).
 
 import type { Company, Session } from "@nortfox/client";
 import type { TextKey, Translator } from "@nortfox/i18n";
