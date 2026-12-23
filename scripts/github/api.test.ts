@@ -12,10 +12,15 @@ afterEach(async () => {
   }
 });
 
-async function fake(routes: Parameters<typeof startFakeGitHub>[0]): Promise<FakeGitHub> {
-  const server = await startFakeGitHub(routes);
+async function fake(...args: Parameters<typeof startFakeGitHub>): Promise<FakeGitHub> {
+  const server = await startFakeGitHub(...args);
   servers.push(server);
   return server;
+}
+
+/** Blocks the event loop for `ms` milliseconds, as spawnSync does while git runs. */
+function blockEventLoop(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
 describe("createGitHub", () => {
@@ -77,6 +82,48 @@ describe("createGitHub", () => {
   it("fails when the connection fails", async () => {
     const github = createGitHub({ token: "t", apiUrl: "http://127.0.0.1:1" });
     await expect(github.get("/x")).rejects.toThrow();
+  });
+
+  // The names check runs git with spawnSync between two reads of the PR, and
+  // git can take longer than the server keeps an idle connection open. A
+  // read on that old connection meets the server's late close: ECONNRESET
+  // (#187). Node's server closes the connection a second after its
+  // keepAliveTimeout, and Node's agent keeps one for later only when the
+  // server announces at least 2 seconds. So the server here keeps one for 2
+  // seconds, and the event loop is blocked for 3.5.
+  it("reads again after the event loop was blocked for longer than the server keeps an idle connection open (#187)", async () => {
+    const server = await fake({ "GET /one": { body: { a: 1 } } }, { keepAliveTimeout: 2_000 });
+    const github = createGitHub({ token: "t", apiUrl: server.url });
+    await expect(github.get("/one")).resolves.toEqual({ a: 1 });
+    blockEventLoop(3_500);
+    await expect(github.get("/one")).resolves.toEqual({ a: 1 });
+    expect(server.requests).toEqual(["GET /one", "GET /one"]);
+  });
+
+  it("never follows a redirect", async () => {
+    const server = await fake({ "GET /moved": { status: 302, headers: { location: "{base}/one" } }, "GET /one": { body: {} } });
+    await expect(createGitHub({ token: "t", apiUrl: server.url }).get("/moved")).rejects.toThrow("GitHub answered 302 to GET /moved.");
+    expect(server.requests).toEqual(["GET /moved"]);
+  });
+
+  it("keeps the token and its header out of the message of every failure", async () => {
+    const token = "t0ken-for-the-message-test";
+    const server = await fake({ "GET /boom": { status: 502 } });
+    const failures = [
+      () => createGitHub({ token, apiUrl: server.url }).get("/boom"),
+      () => createGitHub({ token, apiUrl: server.url }).get("/none"),
+      () => createGitHub({ token, apiUrl: "http://127.0.0.1:1" }).get("/x"),
+    ];
+    for (const failure of failures) {
+      const error: unknown = await failure().then(
+        () => undefined,
+        (caught: unknown) => caught,
+      );
+      expect(error).toBeInstanceOf(Error);
+      const message = (error as Error).message;
+      expect(message).not.toContain(token);
+      expect(message).not.toMatch(/bearer|authorization/i);
+    }
   });
 });
 
