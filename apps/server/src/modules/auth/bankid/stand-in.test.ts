@@ -253,4 +253,63 @@ describe("the stand-in", { timeout: 60_000 }, () => {
     // The next request is answered as usual again.
     expect((await send("auth", { endUserIp: "192.0.2.10" })).status).toBe(200);
   });
+
+  it("holds its answer to the next request, made when the request came, until the test releases it", async () => {
+    const orderRef = ((await send("auth", { endUserIp: "192.0.2.10" })).body as { orderRef: string }).orderRef;
+    stand.complete(orderRef, "19900101-2385", "198.51.100.9");
+    const held = stand.holdNext();
+    const collected = send("collect", { orderRef });
+    await held.reached;
+    // The order ended when the request came: a further collect is refused at once, while the first answer waits.
+    expect(await send("collect", { orderRef })).toMatchObject({ status: 400, body: { errorCode: "invalidParameters" } });
+    held.release();
+    expect(await collected).toMatchObject({ status: 200, body: { orderRef, status: "complete" } });
+    // A refusal is held the same way.
+    const refusing = stand.holdNext();
+    const refused = send("collect", { orderRef });
+    await refusing.reached;
+    refusing.release();
+    expect(await refused).toMatchObject({ status: 400, body: { errorCode: "invalidParameters" } });
+  });
+
+  it("adds an unknown field to each answer of a start and a collect, and to the completion data, when it is made to", async () => {
+    const other = await standIn({ unknownFields: true });
+    try {
+      const at = (path: string, body: unknown): Promise<Answer> =>
+        new Promise((resolve, reject) => {
+          const text = JSON.stringify(body);
+          const outgoing = request(
+            new URL(path, other.endpoint.baseUrl),
+            {
+              method: "POST",
+              agent: false,
+              ca: [other.serverRoot],
+              pfx: other.client.pfx,
+              passphrase: other.client.passphrase,
+              headers: { "content-type": "application/json", "content-length": Buffer.byteLength(text) },
+            },
+            (incoming) => {
+              const chunks: Buffer[] = [];
+              incoming.on("data", (chunk: Buffer) => chunks.push(chunk));
+              incoming.on("end", () => {
+                resolve({ status: incoming.statusCode ?? 0, contentType: incoming.headers["content-type"], body: JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown });
+              });
+            },
+          );
+          outgoing.on("error", reject);
+          outgoing.end(text);
+        });
+      const started = (await at("auth", { endUserIp: "192.0.2.10" })).body as Readonly<Record<string, string>>;
+      expect(started).toHaveProperty("futureField");
+      const orderRef = started["orderRef"] ?? "";
+      expect((await at("collect", { orderRef })).body).toEqual({ orderRef, status: "pending", hintCode: "outstandingTransaction", futureField: expect.any(String) as unknown });
+      other.complete(orderRef, "19900101-2385", "198.51.100.9");
+      expect((await at("collect", { orderRef })).body).toMatchObject({
+        futureField: expect.any(String) as unknown,
+        completionData: { futureField: expect.any(String) as unknown, user: { futureField: expect.any(String) as unknown }, device: { futureField: expect.any(String) as unknown } },
+      });
+    } finally {
+      await other.close();
+    }
+  });
 });

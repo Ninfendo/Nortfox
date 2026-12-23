@@ -63,6 +63,8 @@ describe("refusalAnswer", () => {
 
   it.each<[string, Refusal]>([
     ["a busy server", { kind: "server-busy", retryAfterSeconds: 1 }],
+    ["BankID's failure, which no route of the compatible API reaches", { kind: "bankid-failed" }],
+    ["BankID's maintenance, which no route of the compatible API reaches", { kind: "bankid-unavailable", retryAfterSeconds: 5 }],
     ["a rule's refusal whose code the route does not name", { kind: "rule", refusal: { code: "company-not-available", detail: message("problem.sign-in-failed") } }],
     ["a rule's code that only the prototype of the route's refusals holds", { kind: "rule", refusal: { code: "toString", detail: message("problem.sign-in-failed") } }],
     ["a field problem whose pointer the route does not map", { kind: "invalid", problems: [fieldIssue("unknown-parameter", "/foo", { value: "bar" })] }],

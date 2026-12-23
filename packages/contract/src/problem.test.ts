@@ -61,8 +61,21 @@ const TOKEN_REFUSALS = ["api-token-not-found", "authorization-request-invalid", 
 /** The refusals of a change of the person's own login data, of a password reset link and of a recovery code. */
 const PROFILE_REFUSALS = ["verification-required", "verification-failed", "personal-identity-number-set", "reset-link-invalid", "recovery-failed"] as const;
 
-/** The refusals of BankID: no provider set up, a personnummer that no identity has, a verification in a session from another sign-in or of a change that only the password approves, and a session from a BankID login that would give out another credential. */
-const BANKID_REFUSALS = ["bankid-not-configured", "bankid-unknown-person", "bankid-login-required", "password-verification-required", "bankid-session-not-allowed"] as const;
+/**
+ * The refusals of BankID: no provider set up, a personnummer that no
+ * identity has, a verification in a session from another sign-in or of a
+ * change that only the password approves, a session from a BankID login that
+ * would give out another credential, and BankID's order for the personnummer
+ * that is already in progress (slice 2f).
+ */
+const BANKID_REFUSALS = [
+  "bankid-not-configured",
+  "bankid-unknown-person",
+  "bankid-login-required",
+  "password-verification-required",
+  "bankid-session-not-allowed",
+  "bankid-already-in-progress",
+] as const;
 
 /**
  * The refusals of OIDC's links: a provider that the install does not set up,
@@ -320,7 +333,7 @@ describe("the problem codes", () => {
   it("are stable kebab-case, each with its status", () => {
     for (const [code, status] of Object.entries(PROBLEM_CODES)) {
       expect(code).toMatch(/^[a-z]+(-[a-z]+)*$/);
-      expect([400, 401, 403, 404, 405, 409, 413, 415, 422, 429, 500, 503]).toContain(status);
+      expect([400, 401, 403, 404, 405, 409, 413, 415, 422, 429, 500, 502, 503]).toContain(status);
     }
     for (const code of FIELD_PROBLEM_CODES) {
       expect(code).toMatch(/^[a-z]+(-[a-z]+)*$/);
@@ -405,7 +418,12 @@ describe("the problem codes", () => {
       "bankid-login-required": 422,
       "password-verification-required": 422,
       "bankid-session-not-allowed": 422,
+      "bankid-already-in-progress": 422,
     });
+  });
+
+  it("list BankID's failure at 502 and its maintenance at 503 (slice 2f)", () => {
+    expect(PROBLEM_CODES).toMatchObject({ "bankid-failed": 502, "bankid-unavailable": 503 });
   });
 
   it("list the refusals of OIDC's links, each at 422", () => {

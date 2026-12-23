@@ -8,7 +8,9 @@
 // same operations, decision 12), the API description at
 // /openapi.json, and problem details for an unknown path and for an error
 // the server did not expect. The operations that run before sign-in and the
-// OAuth routes share one limit per address (api/rate-limit.ts). createApp
+// OAuth routes share one limit per address (api/rate-limit.ts), but for the
+// BankID sign-in's collect and cancel with a login cookie: they count in the
+// bucket of their cookie, beside a looser one of the address. createApp
 // checks what it is given: the registry guard runs on the registry, each
 // operation must have exactly one handler, each compatible route must call
 // an operation of the registry that names a scope, and each allowed origin
@@ -41,7 +43,7 @@ import type { Handler } from "./api/operation.ts";
 import { mountMcp } from "./api/mcp.ts";
 import { mountOAuth } from "./api/oauth.ts";
 import { languageOf, notFound, problemResponse, serverFailed, type Reporter } from "./api/problem.ts";
-import { RequestLimiter, addressLimit } from "./api/rate-limit.ts";
+import { addressLimit, requestLimiters } from "./api/rate-limit.ts";
 import { reportSafely } from "./api/report.ts";
 import { mountV1, type V1Env } from "./api/v1.ts";
 import type { InstallKey } from "./auth/install-key.ts";
@@ -265,7 +267,7 @@ export function createApp(options: AppOptions): ServerApp {
     afterAnswer,
     allowedOrigins: allowedOrigins(options.allowedOrigins ?? []),
     trustProxy,
-    limit: addressLimit(new RequestLimiter(now), trustProxy),
+    limit: addressLimit(requestLimiters(now), trustProxy),
   };
   const callbacks = { publicOrigin: options.publicOrigin, limit: deps.limit };
   mountV1(hono, handlers, deps, [loginFormRoute(callbacks)]);

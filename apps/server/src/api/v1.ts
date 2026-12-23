@@ -5,8 +5,10 @@
 // caller before it reads anything:
 //
 // 1. for an operation that runs before sign-in, the limit of the request's
-//    address (rate-limit.ts): 429 too-many-requests when its bucket is
-//    empty, before anything else of the request is read. Then the
+//    address, or for the BankID sign-in's collect and cancel of its login
+//    cookie beside a looser one of its address (rate-limit.ts): 429
+//    too-many-requests when a bucket is empty, before anything else of the
+//    request is read. Then the
 //    cross-site check (auth/origin.ts), from the headers alone: a write with
 //    the session cookie and no bearer token needs the install's own Origin,
 //    and an operation that runs before sign-in refuses any other Origin. A
@@ -314,7 +316,9 @@ export function refusalAnswer(operation: Operation, refusal: Refusal, headers: H
 
 /**
  * The chain's first step: for an operation that runs before sign-in, the
- * limit of the request's address; then whether another site may have
+ * limit of the request's address, or for the BankID sign-in's collect and
+ * cancel of its login cookie beside a looser one of its address
+ * (rate-limit.ts); then whether another site may have
  * started the request, then who acts, and whether they may call the
  * operation. Nothing of the request but its headers is read. A public
  * operation reads nothing of anyone's, so neither check touches it.
@@ -323,7 +327,7 @@ function authorizeRequest(operation: Operation, deps: V1Deps): MiddlewareHandler
   const isPublic = operation["x-nortfox"].permission === PUBLIC;
   const limited = operation["x-nortfox"].permission === NONE;
   return async (c, next) => {
-    const over = limited ? deps.limit(c.req.raw, c.env) : undefined;
+    const over = limited ? deps.limit(c.req.raw, c.env, operation.operationId) : undefined;
     if (over !== undefined) {
       return problemResponse(over);
     }

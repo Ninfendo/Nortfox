@@ -26,6 +26,8 @@ import { TEST_INSTALL_KEY, appPool, appPoolHolding, appPoolRewriting, problemIn,
 import {
   BANKID_PACE_MS,
   bankIdSignIn,
+  cancelLogin,
+  cancelVerification,
   collectLogin,
   collectVerification,
   confirmLogin,
@@ -35,6 +37,7 @@ import {
   startVerification,
   startedLogin,
   turnOnBankId,
+  type BankIdOrderAnswer,
   type FakeBankId,
   type StartedLogin,
 } from "../../../test/bankid.ts";
@@ -592,7 +595,7 @@ describe("the BankID sign-in", () => {
   });
 
   describe("with no provider set up", () => {
-    it("refuses each of the five BankID operations with bankid-not-configured, and writes nothing", async () => {
+    it("refuses each of the seven BankID operations with bankid-not-configured, both cancels among them, and writes nothing", async () => {
       const none = signInApp(pool.database, { clock: server.clock, bankId: "none" });
       const person = await addSignInIdentity(owner);
       people.push(person);
@@ -606,12 +609,48 @@ describe("the BankID sign-in", () => {
         await confirmLogin(none, order, person.password, login),
         await startVerification(none, session, "updateMe", { name: "Alva Ny" }),
         await collectVerification(none, session, order),
+        await cancelLogin(none, order, login),
+        await cancelVerification(none, session, order),
       ];
       for (const answer of answers) {
         expect(await problemIn(answer)).toEqual(NOT_CONFIGURED);
         expect(setCookiesOf(answer)).toEqual({});
       }
       expect(await signInRows()).toBe(before);
+    });
+
+    // An install whose provider went while orders were live: each refusal comes before any write, so the orders stay as they were.
+    it("refuses each of the seven for live orders that an app with a provider started on the same database, and changes none of them", async () => {
+      const none = signInApp(pool.database, { clock: server.clock, bankId: "none" });
+      const person = await bankIdPerson();
+      const session = await bankIdSignIn(server, fake, person);
+      const login = await startedLogin(server);
+      const verification = await jsonOf<BankIdOrderAnswer>(await startVerification(server, session, "updateMe", { name: "Alva Ny" }), 201);
+      fake.hint(login, "userSign");
+      fake.hint(verification, "userSign");
+      // The pace would let a collect ask, and a claim write.
+      server.clock.advance(BANKID_PACE_MS);
+      const collects = fake.collects;
+      const before = await signInRows();
+      const answers = [
+        await startLogin(none, {}, { cookies: { login: login.login } }),
+        await collectLogin(none, login.orderId, login.login),
+        await confirmLogin(none, login.orderId, person.password, login.login),
+        await startVerification(none, session, "updateMe", { name: "Alva Ny" }),
+        await collectVerification(none, session, verification.orderId),
+        await cancelLogin(none, login.orderId, login.login),
+        await cancelVerification(none, session, verification.orderId),
+      ];
+      for (const answer of answers) {
+        expect(await problemIn(answer)).toEqual(NOT_CONFIGURED);
+        expect(setCookiesOf(answer)).toEqual({});
+      }
+      expect(await signInRows()).toBe(before);
+      for (const order of [login, verification]) {
+        expect(await orderRow(order.orderId)).toMatchObject({ status: "pending" });
+        expect(fake.orderOf(order).cancelled).toBe(false);
+      }
+      expect(fake.collects).toBe(collects);
     });
   });
 
@@ -637,9 +676,16 @@ describe("the BankID sign-in", () => {
       const text = JSON.stringify(error) + String((error as Error).stack) + String((error as Error).cause);
       expect(text.includes(digits) || text.includes(person.personalIdentityNumber)).toBe(false);
     }
-    // The order still works once the provider answers.
+    // An error of no source of BankID's is NortFox's own (slice 2f, part 3b): the order failed with the own-error mark, so a later
+    // collect answers 500 again, asks the provider nothing, and reports a notice of its own, not the provider's error.
+    expect(await orderRow(order.orderId)).toMatchObject({ status: "failed", identity_id: null, used: false });
+    const collects = fake.collects;
     server.clock.advance(BANKID_PACE_MS);
-    expect((await collectLogin(server, order.orderId, order.login)).status).toBe(200);
+    expect((await collectLogin(server, order.orderId, order.login)).status).toBe(500);
+    expect(fake.collects).toBe(collects);
+    expect(server.reports.slice(reports + 2).map((error) => (error instanceof Error ? error.message : String(error)))).toEqual([
+      "A BankID order that failed on an error of NortFox's own at an earlier collect was collected again.",
+    ]);
     server.reports.splice(reports);
   });
 

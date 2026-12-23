@@ -15,15 +15,24 @@
 // done, and comes back in a collect's body. A collect asks the provider at
 // most once every two seconds per order (access.claim_bankid_collect; plan
 // F23): one that may not ask answers pending with the hint code that the
-// order kept, BankID's last, and the QR data of its own second.
+// order kept, BankID's last, and the QR data of its own second. A claim holds
+// the order for its whole ask and the write of its answer: its lease ends at
+// the claim's time plus a second, the provider's time-out and ten seconds for
+// the write, the ask starts within that second or not at all, and the note of
+// a pending answer sets the last ask back to the answer's time (0020). A hint
+// code that the order cannot keep, of another
+// form or a pending order's code for a failed one, is left out of the answer
+// too, and reported (issue section 6).
 
-import { BANKID_RETURN_URL_MAX, fieldIssue, type BankIdKind, type BankIdOrder, type FieldIssue } from "@nortfox/contract";
+import { BANKID_RETURN_URL_MAX, HINT_CODE_FORM, fieldIssue, type BankIdKind, type BankIdOrder, type FieldIssue } from "@nortfox/contract";
 import type { Later, RuleRefusal } from "../../../api/operation.ts";
+import { reportLater } from "./errors.ts";
 import type { InstallKey } from "../../../auth/install-key.ts";
 import { open, seal } from "../../../auth/secret-box.ts";
 import { newToken, tokenHash } from "../../../auth/tokens.ts";
 import { checkDeviceAddress, normalisedAddress } from "./address.ts";
 import { qrData, type BankIdStarted } from "./provider.ts";
+import { REQUEST_TIMEOUT_MS } from "./relying-party.ts";
 import { message } from "@nortfox/i18n";
 
 /** An order works this long from the provider's answer to its start: as long as the login cookie (auth/cookies.ts). The provider ends a pending order sooner by itself. */
@@ -39,13 +48,16 @@ export const BANKID_NOT_CONFIGURED: RuleRefusal = {
  * The address that a start sends BankID as endUserIp: the person's own, as
  * the request gives it (api/rate-limit.ts, clientAddress). A request with
  * none, which a server on Node never gives, is the server's fault: a throw
- * before the provider, so 500 and a report.
+ * before the provider, so 500 and a report. A socket's link-local IPv6
+ * address can carry its zone, %eth0, which names the server's own interface
+ * and is no part of the person's address: BankID gets the address without
+ * it, as the order seals it.
  */
 export function startAddress(ipAddress: string | undefined): string {
   if (ipAddress === undefined) {
     throw new Error("A BankID order starts only with the address of the person's request, and this request has none.");
   }
-  return ipAddress;
+  return ipAddress.replace(/%.*$/s, "");
 }
 
 /** The row an order's QR start secret is sealed for: the provider's order reference. */
@@ -86,16 +98,80 @@ export function freshQrData(installKey: InstallKey, order: QrSource, at: Date): 
   return qrData(order.qr_start_token, secret.toString("utf8"), (at.getTime() - order.started_at.getTime()) / 1000);
 }
 
-/** The form of a hint code that an order keeps, as access.bankid_orders holds it: letters, 1 to 64. */
-const KEPT_HINT_CODE = /^[A-Za-z]{1,64}$/;
+/**
+ * How long after its claim's time a collect may still start its ask of the
+ * provider: a second. The claim's write can wait for a connection of the
+ * database's pool, and a collect whose claim waited longer asks nothing, so
+ * the ask's time-out always ends in time to leave the answer's write its
+ * share of the lease.
+ */
+export const BANKID_ASK_START_MS = 1000;
 
 /**
- * BankID's hint code as the order keeps it, for the collects that do not
- * ask BankID and for every later collect of a failed order: none for a code
- * of another form, which the table refuses.
+ * How long a claim's lease holds the order after the provider's time-out, for
+ * NortFox's own write of the answer: as long as the time-out itself. A
+ * complete or a failed answer has no note: its write moves the order out of
+ * pending, and BankID answers such an order once. So a second collect may not
+ * ask while that write waits for the database, or BankID would answer it
+ * invalidParameters, and the order would fail on NortFox's own error.
  */
-export function keptHintCode(hintCode: string): string | null {
-  return KEPT_HINT_CODE.test(hintCode) ? hintCode : null;
+export const BANKID_ANSWER_WRITE_MS = 10_000;
+
+/**
+ * How long a collect's claim holds the order while it asks the provider and
+ * writes the answer: the second its ask may wait to start, the provider's own
+ * time-out (relying-party.ts), and the answer's write, so no second collect
+ * asks before the first has written its answer or has failed. The note of a
+ * pending answer sets the last ask back to the answer's time, and the write
+ * of any other answer moves the order out of pending, so only a lease that
+ * nothing follows, as after a crash, lasts to its end.
+ */
+export const BANKID_ASK_LEASE_MS = BANKID_ASK_START_MS + REQUEST_TIMEOUT_MS + BANKID_ANSWER_WRITE_MS;
+
+/** The end of the lease of a claim at `at`. */
+export function leaseEnd(at: Date): Date {
+  return new Date(at.getTime() + BANKID_ASK_LEASE_MS);
+}
+
+/** Whether the ask of a claim at `claimed` may start at `now`: within BANKID_ASK_START_MS of the claim, so its time-out ends BANKID_ANSWER_WRITE_MS before the lease. */
+export function askStartsInTime(claimed: Date, now: Date): boolean {
+  return now.getTime() - claimed.getTime() <= BANKID_ASK_START_MS;
+}
+
+/**
+ * BankID's pending codes, which no failed order keeps (0019's
+ * bankid_orders_failed_code lists them with their source): those of BankID's
+ * Collect page and of the status table of issue #153's section 9.
+ */
+const PENDING_CODES: ReadonlySet<string> = new Set([
+  "outstandingTransaction",
+  "noClient",
+  "started",
+  "userSign",
+  "processing",
+  "userMrtd",
+  "userFace",
+  "userStepUp",
+  "userCallConfirm",
+]);
+
+/** What the server reports of a hint code that it leaves out: never the code. */
+const ODD_HINT_CODE = "BankID gave a hint code that NortFox does not keep: of another form than letters, 1 to 64, or a pending order's code for a failed order. The answer leaves it out.";
+
+/**
+ * BankID's hint code of a pending or a failed answer as the order keeps it,
+ * and as the answer gives it: letters, 1 to 64, as the contract's hintCode
+ * and the table's bankid_orders_hint_code_form hold it; and for a failed
+ * order none of BankID's pending codes, as bankid_orders_failed_code holds
+ * it. Any other code is left out, and reported once after the answer,
+ * without the code.
+ */
+export function keptHintCode(hintCode: string, status: "pending" | "failed", later: Later): string | null {
+  if (HINT_CODE_FORM.test(hintCode) && !(status === "failed" && PENDING_CODES.has(hintCode))) {
+    return hintCode;
+  }
+  reportLater(later, new Error(ODD_HINT_CODE));
+  return null;
 }
 
 /** What a pending answer of a collect gives, of a sign-in and a verification alike. */

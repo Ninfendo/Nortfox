@@ -1193,18 +1193,19 @@ describe("a change of login data", () => {
     /**
      * T12's seventeen operations that need a browser session, though they do
      * not serve it: those that change login data, and four that tell of the
-     * person's other companies or start a new way in; and slice 2e's two that
-     * answer with a client's secret.
+     * person's other companies or start a new way in; slice 2e's two that
+     * answer with a client's secret; and slice 2f's cancel of a BankID
+     * verification.
      */
-    const SESSION_ONLY = ["createApiToken", "listRecentCompanies", "listMyActivity", "startOidcLink", ...LOGIN_DATA_OPERATIONS, "createClient", "rotateClientSecret"];
+    const SESSION_ONLY = ["createApiToken", "listRecentCompanies", "listMyActivity", "startOidcLink", ...LOGIN_DATA_OPERATIONS, "createClient", "rotateClientSecret", "cancelBankIdVerification"];
 
-    it("covers the registry's nineteen operations that need a browser session", () => {
+    it("covers the registry's twenty operations that need a browser session", () => {
       expect([...SESSION_ONLY].sort()).toEqual(
         REGISTRY.filter((operation) => operation["x-nortfox"].session === "only")
           .map((operation) => operation.operationId)
           .sort(),
       );
-      expect(SESSION_ONLY).toHaveLength(19);
+      expect(SESSION_ONLY).toHaveLength(20);
     });
 
     it.each(SESSION_ONLY.map((id) => [id] as const))("%s refuses an API token with every scope, and an MCP token with every scope, with session-required, and changes nothing", async (id) => {

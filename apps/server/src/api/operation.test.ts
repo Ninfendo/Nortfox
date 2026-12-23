@@ -30,6 +30,8 @@ import { requestHash } from "./idempotency.ts";
 import {
   authorize,
   companyNotAvailable,
+  bankIdFailed,
+  bankIdUnavailable,
   credentialEnded,
   handleData,
   handleList,
@@ -912,6 +914,18 @@ describe("runOperation for an operation that runs before sign-in", () => {
       expect(() => tooManyAttempts(seconds)).toThrow("The seconds to wait are a whole number of at least 1.");
     }
     expect(tooManyAttempts(1)).toEqual({ ok: false, refusal: { kind: "too-many-attempts", retryAfterSeconds: 1 } });
+  });
+
+  it("passes on BankID's failure and BankID's maintenance with its whole seconds to wait, at least one (slice 2f)", async () => {
+    const { database } = recordingDatabase();
+    expect(await runOperation(recording(() => Promise.resolve(bankIdFailed())).handler, signingIn(undefined), runnerDeps(database))).toEqual({ ok: false, refusal: { kind: "bankid-failed" } });
+    expect(await runOperation(recording(() => Promise.resolve(bankIdUnavailable(5))).handler, signingIn(undefined), runnerDeps(database))).toEqual({
+      ok: false,
+      refusal: { kind: "bankid-unavailable", retryAfterSeconds: 5 },
+    });
+    for (const seconds of [0, -1, 1.5, Number.NaN]) {
+      expect(() => bankIdUnavailable(seconds)).toThrow("The seconds to wait are a whole number of at least 1.");
+    }
   });
 
   it("answers a password wrapper whose queue is full with server-busy and its seconds to wait", async () => {
