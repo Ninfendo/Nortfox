@@ -4,7 +4,9 @@
 // docs/design/app-shell.md, Company switcher): the current company's
 // initials, name and organisation number. It opens a popover, 300 px wide
 // and never wider than the screen less 32 px (D54), with focus in its
-// search. Without a search it shows "Senaste" and up to 12 rows of "Alla
+// search; on a short screen its search, its count line and its foot stay
+// in view, and the list scrolls between them. Without a search it shows
+// "Senaste" and up to 12 rows of "Alla
 // företag", with the count line when there are more; with one, the matches,
 // up to 12. The current company has a check, and the count line shows only
 // while there are more rows than it shows. Up and Down move, and the active
@@ -214,6 +216,29 @@ describe("the company switcher", () => {
     expect(selectCompany.mock.calls[0]?.[0]).toEqual({ companyId: COMPANY.id });
   });
 
+  it("switches to no row of the last query with Enter alone while the search pauses, though the pointer made one active", async () => {
+    const onChosen = vi.fn();
+    const { listCompanies, selectCompany } = await renderSwitcher([COMPANY, COMPANY_B], [COMPANY_B], onChosen);
+    await open();
+    await expect.element(page.getByRole("group", { name: t("companies.recent") })).toBeVisible();
+    const wait = holdSearchWait();
+    listCompanies.mockClear();
+    await search().fill("Lambda");
+    // The pointer on Senaste's row, which "Lambda" does not match, makes it active.
+    const recentRow = page.getByRole("group", { name: t("companies.recent") }).getByRole("option");
+    await recentRow.hover();
+    await expect.element(search()).toHaveAttribute("aria-activedescendant", recentRow.element().id);
+    await expect.element(search()).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(selectCompany).not.toHaveBeenCalled();
+    expect(onChosen).not.toHaveBeenCalled();
+    expect(wait.waiting()).toBe(0);
+    await expect.poll(() => listCompanies.mock.calls.at(-1)?.[0]).toEqual({ query: "Lambda", limit: 12 });
+    await expect.element(option(COMPANY.name)).toBeVisible();
+    expect(selectCompany).not.toHaveBeenCalled();
+  });
+
   it("switches nothing with Enter before a row is chosen", async () => {
     const { selectCompany } = await renderSwitcher([COMPANY, COMPANY_B]);
     await open();
@@ -258,6 +283,29 @@ describe("the company switcher", () => {
     expect(box.width).toBeLessThanOrEqual(320 - 32);
     expect(box.left).toBeGreaterThanOrEqual(0);
     expect(box.right).toBeLessThanOrEqual(320);
+  });
+
+  it.each([
+    [568, 320],
+    [320, 256],
+  ])("keeps its search, its count line and Alla företag on a screen of %i x %i px, and the list scrolls between them", async (width, height) => {
+    await page.viewport(width, height);
+    await renderSwitcher([COMPANY, ...madeUpCompanies(13)], [...madeUpCompanies(2, 50), COMPANY_B]);
+    await open();
+    await expect.poll(() => page.getByRole("option").elements().length).toBe(15);
+    const count = page.getByText(t("companies.count-search-more", { shown: 12, total: 14 }));
+    const all = page.getByRole("dialog").getByRole("link", { name: t("companies.all") });
+    for (const shown of [search(), count, all]) {
+      const box = shown.element().getBoundingClientRect();
+      expect(box.top).toBeGreaterThanOrEqual(0);
+      expect(box.bottom).toBeLessThanOrEqual(height);
+      expect(box.height).toBeGreaterThan(0);
+      expect(shown.element().contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2))).toBe(true);
+    }
+    // The search keeps its own height, and the list scrolls in the room that is left.
+    expect(search().element().getBoundingClientRect().height).toBe(36);
+    const list = page.getByRole("listbox").element();
+    expect(list.scrollHeight).toBeGreaterThan(list.clientHeight);
   });
 
   it("shows the server-failed look when the lists cannot be read, and Försök igen reads them again", async () => {

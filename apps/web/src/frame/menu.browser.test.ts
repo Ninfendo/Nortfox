@@ -3,7 +3,8 @@
 // The menu's definitions (plan 2.6, D27): each entry names the operation
 // its screen opens with, or none when it needs only a sign-in, and reads
 // that operation's permission from the client's operation map, never from
-// openapi.json. A group holds entries, and shows when one of them does.
+// openapi.json. A group holds entries, and shows when one of them does,
+// with only those that the session may open.
 
 import { OPERATION_MAP, type OperationId } from "@nortfox/client/operation-map";
 import { sv } from "@nortfox/i18n";
@@ -42,5 +43,20 @@ describe("the menu", () => {
     ];
     expect(shownItems(items, []).map((item) => item.id)).toEqual(["x", "open"]);
     expect(shownItems(items, ["users:read"]).map((item) => item.id)).toEqual(["x", "users", "group", "open"]);
+  });
+
+  it("keeps in a group only the entries that the session may open", () => {
+    const mixed: MenuItem = {
+      id: "mixed",
+      label: "menu.settings",
+      entries: [
+        { ...entry("listUsers"), id: "needs-users", path: "/needs-users" },
+        { ...entry(null), id: "signed-in", path: "/signed-in" },
+      ],
+    };
+    const entriesShown = (permissions: readonly string[]) => entriesOf(shownItems([mixed], permissions)).map((one) => one.id);
+    expect(entriesShown([])).toEqual(["signed-in"]);
+    expect(entriesShown(["vouchers.view"])).toEqual(["signed-in"]);
+    expect(entriesShown(["users:read"])).toEqual(["needs-users", "signed-in"]);
   });
 });

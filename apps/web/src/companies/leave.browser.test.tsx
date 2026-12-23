@@ -7,7 +7,8 @@
 // that is there before the leave, also when the empty state follows. The last
 // system administrator's refusal shows the you-may-not look under the row
 // with the server's text, and the row stays. A row shows the failure of
-// the last action the person took there, a choice or a leave. After a leave
+// the last action the person took there, a choice or a leave; a second
+// leave while one runs starts nothing and hides no refusal. After a leave
 // with the keys, focus goes to the row now in its place, or the one before
 // it, or to the search field, or to the page's heading after the last
 // company; focus that the person moved meanwhile stays. Leaving the
@@ -334,6 +335,29 @@ describe("Koppla bort användaren", () => {
     expect(leaveCompany).toHaveBeenCalledTimes(1);
     answer();
     await expect.element(page.getByRole("status").getByText(t("companies.left", { company: COMPANY.name }))).toBeVisible();
+  });
+
+  it("shows a refused leave under its own row when the person chose to leave another company while it ran", async () => {
+    const detail = t("problem.last-system-administrator");
+    const answer = deferred<undefined>();
+    const leaveCompany = vi.fn(() => answer.promise);
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION),
+      listCompanies: () => Promise.resolve({ items: [choiceOf(COMPANY, "owner"), choiceOf(COMPANY_B)], total: 2 }),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+      leaveCompany,
+    });
+    await renderApp(client, "/companies");
+    await leave(COMPANY);
+    // The leave runs, so this one starts nothing.
+    await leave(COMPANY_B);
+    expect(leaveCompany).toHaveBeenCalledTimes(1);
+    answer.reject(refusal(422, "last-system-administrator", detail));
+    const look = page.getByRole("listitem").filter({ hasText: COMPANY.name }).getByRole("alert");
+    await expect.element(look).toHaveTextContent(detail);
+    expect(look.element().getAttribute("data-look")).toBe("not-allowed");
+    expect(page.getByRole("alert").elements()).toHaveLength(1);
+    await expect.element(rowOf(COMPANY.name)).toBeVisible();
   });
 
   it.each([

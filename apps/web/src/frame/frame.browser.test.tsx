@@ -21,27 +21,47 @@
 // the permission's label and that a system administrator of the company can
 // grant it, naming no person; nothing of its page renders and none of its
 // reads runs, neither then nor while the permissions load. A group shows
-// when one of its entries does.
+// when one of its entries does, with only the entries that the session
+// may open. A choice of the company that the frame shows, in the switcher,
+// on the picker's page or in another tab, reads the permissions again, and
+// nothing that needs one shows until they come; it moves no focus when the
+// frame next mounts. On a phone held sideways, in the sheet, the switcher
+// keeps its foot in view.
 
 import type { Me, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
 import { useQuery } from "@tanstack/react-query";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { COMPANY, SESSION_IN_COMPANY, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
+import { COMPANY, COMPANY_B, SESSION_IN_COMPANY, choiceOf, companiesPage, deferred, fakeClient, madeUpCompanies, meIn, refusal } from "../../test/fake-client.ts";
 import { setDefaultFontSize } from "../../test/font-size.ts";
 import { renderApp } from "../../test/render-app.tsx";
+import { TAB_CHANNEL } from "../app/tabs.ts";
 import { StartPage } from "../start/start-page.tsx";
 import type { MenuItem } from "./menu.ts";
 
 const { t } = translator("sv", sv);
 
-/** A test entry that needs listUsers's permission, users:read, and a group called Inställningar with an entry that needs only a sign-in. */
+/**
+ * A test entry that needs listUsers's permission, users:read, with a label
+ * of its own, and a group called Inställningar with an entry that needs
+ * only a sign-in and one that needs users:read too.
+ */
 const TEST_MENU: readonly MenuItem[] = [
   { id: "start", path: "/", label: "start.title", operation: null },
-  { id: "users", path: "/test/users", label: "permission.users:read", operation: "listUsers" },
-  { id: "settings", label: "menu.settings", entries: [{ id: "own", path: "/test/own", label: "companies.title", operation: null }] },
+  { id: "users", path: "/test/users", label: "companies.all", operation: "listUsers" },
+  {
+    id: "settings",
+    label: "menu.settings",
+    entries: [
+      { id: "own", path: "/test/own", label: "companies.title", operation: null },
+      { id: "users-in-group", path: "/test/users-in-group", label: "companies.recent", operation: "listUsers" },
+    ],
+  },
 ];
+
+/** The test entry's label, which is not the label of its permission. */
+const USERS_LABEL = t("companies.all");
 
 /** Each read of the test entry's page. */
 const usersReads: string[] = [];
@@ -67,6 +87,31 @@ async function renderFrame(path: string, permissions: readonly string[], session
   usersReads.length = 0;
   const client = fakeClient({ getSession: () => Promise.resolve(session), getMe: () => Promise.resolve(meIn(session, permissions)) });
   return renderApp(client, path, { menu: TEST_MENU, pages: TEST_PAGES });
+}
+
+/**
+ * A client in COMPANY whose getMe answers `before` until the server takes
+ * the permissions anew, as it does at each choice of a company
+ * (select-company.ts): at selectCompany, or at takeAnew() for another tab's.
+ */
+function rechoiceClient(before: readonly string[], after: readonly string[]) {
+  usersReads.length = 0;
+  let anew = false;
+  const takeAnew = () => {
+    anew = true;
+  };
+  const getMe = vi.fn<() => Promise<Me>>(() => Promise.resolve(meIn(SESSION_IN_COMPANY, anew ? after : before)));
+  const client = fakeClient({
+    getSession: () => Promise.resolve(SESSION_IN_COMPANY),
+    getMe,
+    listCompanies: () => Promise.resolve(companiesPage([COMPANY, COMPANY_B])),
+    listRecentCompanies: () => Promise.resolve({ companies: [] }),
+    selectCompany: () => {
+      takeAnew();
+      return Promise.resolve(SESSION_IN_COMPANY);
+    },
+  });
+  return { client, getMe, takeAnew };
 }
 
 const toggle = (name: string) => page.getByRole("button", { name, exact: true });
@@ -308,16 +353,18 @@ describe("the frame", () => {
   it("hides an entry whose permission the session lacks, and shows it to one that has it (I23)", async () => {
     const without = await renderFrame("/", []);
     await expect.element(menu().getByRole("link", { name: t("start.title") })).toBeVisible();
-    expect(menu().getByRole("link", { name: t("permission.users:read") }).elements()).toEqual([]);
+    expect(menu().getByRole("link", { name: USERS_LABEL }).elements()).toEqual([]);
     await without.shown.unmount();
     await renderFrame("/", ["users:read"]);
-    await expect.element(menu().getByRole("link", { name: t("permission.users:read") })).toBeVisible();
+    await expect.element(menu().getByRole("link", { name: USERS_LABEL })).toBeVisible();
   });
 
   it("shows the you-may-not look at the address of an entry whose permission the session lacks, with no person named (I23, D44)", async () => {
     const app = await renderFrame("/test/users", ["vouchers.view"]);
     const look = page.getByRole("main");
-    await expect.element(look.getByText(t("not-allowed.page", { page: t("permission.users:read") }))).toBeVisible();
+    // The page by its entry's label, and what it needs by the permission's own label, which differs from it.
+    expect(USERS_LABEL).not.toBe(t("permission.users:read"));
+    await expect.element(look.getByText(t("not-allowed.page", { page: USERS_LABEL }))).toBeVisible();
     await expect.element(look.getByText(t("not-allowed.needs", { permission: t("permission.users:read") }))).toBeVisible();
     expect(look.element().querySelector("[data-look=not-allowed]")).not.toBeNull();
     expect(look.getByRole("button").elements()).toEqual([]);
@@ -333,7 +380,7 @@ describe("the frame", () => {
 
   it("shows the page of an entry whose permission the session has", async () => {
     await renderFrame("/test/users", ["users:read"]);
-    await expect.element(page.getByRole("heading", { level: 1, name: t("permission.users:read") })).toBeVisible();
+    await expect.element(page.getByRole("heading", { level: 1, name: USERS_LABEL })).toBeVisible();
     await expect.element(page.getByTestId("users-page")).toBeVisible();
     expect(document.querySelector("[data-look=not-allowed]")).toBeNull();
     await expect.poll(() => usersReads).toEqual(["listUsers"]);
@@ -346,6 +393,138 @@ describe("the frame", () => {
     const group = menu().getByRole("group", { name: t("menu.settings") });
     await expect.element(group).toBeVisible();
     await expect.element(group.getByRole("link", { name: t("companies.title") })).toBeVisible();
+  });
+
+  it("keeps in a group only the entries that the session may open (plan 2.6, I23)", async () => {
+    const without = await renderFrame("/", ["vouchers.view"]);
+    const group = menu().getByRole("group", { name: t("menu.settings") });
+    await expect.element(group.getByRole("link", { name: t("companies.title") })).toBeVisible();
+    expect(group.getByRole("link").elements().map((link) => link.textContent)).toEqual([t("companies.title")]);
+    await without.shown.unmount();
+    await renderFrame("/", ["users:read"]);
+    await expect.element(group.getByRole("link", { name: t("companies.recent") })).toBeVisible();
+    expect(group.getByRole("link").elements().map((link) => link.textContent)).toEqual([t("companies.title"), t("companies.recent")]);
+  });
+
+  it.each([
+    ["in the switcher", "loses", ["users:read"], []],
+    ["in the switcher", "gains", [], ["users:read"]],
+    ["in another tab", "loses", ["users:read"], []],
+    ["in another tab", "gains", [], ["users:read"]],
+  ] as const)(
+    "reads the permissions again when the current company is chosen again %s, and the member who %s users:read sees it at once (plan 2.6)",
+    async (where, _change, before, after) => {
+      const { client, getMe, takeAnew } = rechoiceClient(before, after);
+      await renderApp(client, "/test/users", { menu: TEST_MENU, pages: TEST_PAGES });
+      const allowed = before.length > 0;
+      if (allowed) {
+        await expect.element(page.getByTestId("users-page")).toBeVisible();
+      } else {
+        await expect.poll(() => document.querySelector("[data-look=not-allowed]")).not.toBeNull();
+      }
+      const reads = getMe.mock.calls.length;
+      let other: BroadcastChannel | undefined;
+      if (where === "in the switcher") {
+        await switcher().click();
+        await page.getByRole("option", { name: new RegExp(`^${COMPANY.name}`) }).click();
+      } else {
+        // Another tab chose the company that this tab shows: the server took the permissions anew.
+        takeAnew();
+        other = new BroadcastChannel(TAB_CHANNEL);
+        other.postMessage({ news: "company" });
+      }
+      await expect.poll(() => getMe.mock.calls.length).toBe(reads + 1);
+      if (allowed) {
+        await expect.poll(() => document.querySelector("[data-look=not-allowed]")).not.toBeNull();
+        expect(usersPage()).toBeNull();
+        expect(menu().getByRole("link", { name: USERS_LABEL }).elements()).toEqual([]);
+      } else {
+        await expect.element(page.getByTestId("users-page")).toBeVisible();
+        expect(document.querySelector("[data-look=not-allowed]")).toBeNull();
+        await expect.element(menu().getByRole("link", { name: USERS_LABEL })).toBeVisible();
+      }
+      other?.close();
+    },
+  );
+
+  it("shows nothing of an entry that needs a permission while the permissions are read again after the current company is chosen again", async () => {
+    const { client, getMe } = rechoiceClient(["users:read"], ["users:read"]);
+    await renderApp(client, "/test/users", { menu: TEST_MENU, pages: TEST_PAGES });
+    await expect.element(page.getByTestId("users-page")).toBeVisible();
+    const me = deferred<Me>();
+    getMe.mockImplementation(() => me.promise);
+    await switcher().click();
+    await page.getByRole("option", { name: new RegExp(`^${COMPANY.name}`) }).click();
+    await expect.poll(() => usersPage()).toBeNull();
+    expect(menu().getByRole("link", { name: USERS_LABEL }).elements()).toEqual([]);
+    expect(document.querySelector("[data-look=not-allowed]")).toBeNull();
+    me.resolve(meIn(SESSION_IN_COMPANY, ["users:read"]));
+    await expect.element(page.getByTestId("users-page")).toBeVisible();
+  });
+
+  it("shows none of the old permissions when the current company is chosen again on the picker's page", async () => {
+    const { client, getMe } = rechoiceClient(["users:read"], []);
+    const app = await renderApp(client, "/", { menu: TEST_MENU, pages: TEST_PAGES });
+    await expect.element(menu().getByRole("link", { name: USERS_LABEL })).toBeVisible();
+    await switcher().click();
+    await page.getByRole("dialog").getByRole("link", { name: t("companies.all") }).click();
+    await expect.poll(() => app.location()).toBe("/companies");
+    const me = deferred<Me>();
+    getMe.mockImplementation(() => me.promise);
+    await page.getByRole("button", { name: new RegExp(`^${COMPANY.name}`) }).click();
+    await expect.poll(() => app.location()).toBe("/");
+    await expect.element(menu().getByRole("link", { name: t("start.title") })).toBeVisible();
+    // The new frame shows no entry of the permissions that the server took away at the choice, while it reads them.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(menu().getByRole("link", { name: USERS_LABEL }).elements()).toEqual([]);
+    me.resolve(meIn(SESSION_IN_COMPANY, []));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(menu().getByRole("link", { name: USERS_LABEL }).elements()).toEqual([]);
+  });
+
+  it("puts focus nowhere when the frame next shows in the company that the switcher chose again", async () => {
+    const { client } = rechoiceClient([], []);
+    const app = await renderApp(client, "/", { menu: TEST_MENU, pages: TEST_PAGES });
+    await expect.element(page.getByRole("heading", { level: 1, name: t("start.title") })).toBeVisible();
+    // The current company, chosen again: the frame stays, and the popover gives focus back to its button.
+    await switcher().click();
+    await page.getByRole("option", { name: new RegExp(`^${COMPANY.name}`) }).click();
+    await expect.element(switcher()).toHaveFocus();
+    // The picker's page, and the same company there: a new frame, which the tab's own switch did not make.
+    await switcher().click();
+    await page.getByRole("dialog").getByRole("link", { name: t("companies.all") }).click();
+    await expect.poll(() => app.location()).toBe("/companies");
+    await page.getByRole("button", { name: new RegExp(`^${COMPANY.name}`) }).click();
+    await expect.poll(() => app.location()).toBe("/");
+    await expect.element(switcher()).toBeVisible();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("keeps the switcher's search, count line and Alla företag on a phone held sideways, 568 x 320 px, in the sheet", async () => {
+    await page.viewport(568, 320);
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION_IN_COMPANY),
+      getMe: () => Promise.resolve(meIn(SESSION_IN_COMPANY, [])),
+      listCompanies: (input) => Promise.resolve(companiesPage([COMPANY, ...madeUpCompanies(20)].slice(0, input?.limit ?? 100), 21)),
+      listRecentCompanies: () => Promise.resolve({ companies: [choiceOf(COMPANY_B), ...madeUpCompanies(2, 50).map((one) => choiceOf(one))] }),
+    });
+    await renderApp(client, "/", { menu: TEST_MENU, pages: TEST_PAGES });
+    await toggle(t("frame.open-menu")).click();
+    await page.getByRole("dialog", { name: t("frame.menu") }).getByRole("button", { name: new RegExp(`^${COMPANY.name}`) }).click();
+    const popover = page.getByRole("dialog", { name: t("companies.switch") });
+    await expect.poll(() => popover.getByRole("option").elements().length).toBe(15);
+    const shown = [
+      popover.getByRole("combobox", { name: t("companies.search") }),
+      popover.getByText(t("companies.count-search-more", { shown: 12, total: 21 })),
+      popover.getByRole("link", { name: t("companies.all") }),
+    ];
+    for (const one of shown) {
+      const box = one.element().getBoundingClientRect();
+      expect(box.top).toBeGreaterThanOrEqual(0);
+      expect(box.bottom).toBeLessThanOrEqual(320);
+      expect(one.element().contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2))).toBe(true);
+    }
   });
 
   it("hides a group none of whose entries shows", async () => {
@@ -370,7 +549,7 @@ describe("the frame", () => {
     const me = deferred<Me>();
     const client = fakeClient({ getSession: () => Promise.resolve(SESSION_IN_COMPANY), getMe: () => me.promise });
     await renderApp(client, "/test/users", { menu: TEST_MENU, pages: TEST_PAGES });
-    await expect.element(page.getByRole("heading", { level: 1, name: t("permission.users:read") })).toBeVisible();
+    await expect.element(page.getByRole("heading", { level: 1, name: USERS_LABEL })).toBeVisible();
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(document.querySelector("[data-look=not-allowed]")).toBeNull();
     expect(usersPage()).toBeNull();
@@ -391,6 +570,6 @@ describe("the frame", () => {
     await expect.element(page.getByRole("alert").getByText(t("frame.me-failed"))).toBeVisible();
     fail = false;
     await page.getByRole("button", { name: t("outside.retry") }).click();
-    await expect.element(menu().getByRole("link", { name: t("permission.users:read") })).toBeVisible();
+    await expect.element(menu().getByRole("link", { name: USERS_LABEL })).toBeVisible();
   });
 });

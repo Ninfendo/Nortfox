@@ -18,12 +18,15 @@
 // the new company.
 // What went wrong with a row's action shows under the row the person used
 // alone, though the company may stand in both lists, and it is the failure
-// of the last action the person took there. A leave takes the row away,
-// and the focus of its menu with it: focus goes to the row now in its
-// place, or the one before it, or to the search field, or, after the last
-// company, to the page's heading. A failure of the lists stands in their
+// of the last action the person took there. A second choice while one
+// runs starts nothing and hides no failure, and so does a second leave; a
+// choice and a leave may run at once, each failure under its own row. A
+// leave takes the row away, and the focus of its menu with it: focus goes
+// to the row now in its place, or the one before it, or to the search
+// field, or, after the last company, to the page's heading. A failure of the lists stands in their
 // place, and the search stays; a failure of "Senaste" counts only while it
-// shows. A person with no company sees the empty state.
+// shows. A person with no company sees the empty state, and focus that
+// the search field had goes to the page's heading.
 
 import type { CompanyChoice, CompanySummary, Session } from "@nortfox/client";
 import { FieldError, Input } from "@nortfox/ui";
@@ -47,10 +50,15 @@ interface Row {
   readonly choice: CompanyChoice;
 }
 
-/** The row the person used last, and what for: a choice of its company, or a leave. */
+/**
+ * The rows the person used: the one whose choice started last, the one
+ * whose leave started last, and which of the two started last. A click
+ * that starts nothing, while another choice or leave runs, moves none.
+ */
 interface Acted {
-  readonly row: string;
-  readonly action: "choose" | "leave";
+  readonly choose?: string;
+  readonly leave?: string;
+  readonly last: "choose" | "leave";
 }
 
 export default function CompaniesPage({ session }: { readonly session: Session }) {
@@ -121,7 +129,7 @@ function Picker({ session, heading }: { readonly session: Session; readonly head
     [session.company?.id, loggedOut, cache],
   );
   const { departure, leave } = useLeave(onLeft);
-  // The row the person used last: a company can stand in both lists, and the failure of that action shows under that row alone.
+  // The rows the person used: a company can stand in both lists, and the failure of an action shows under its row alone.
   const [acted, setActed] = useState<Acted | undefined>(undefined);
   const searchId = useId();
 
@@ -184,6 +192,14 @@ function Picker({ session, heading }: { readonly session: Session; readonly head
   const listFailure = listFailureOf(recent, pages, searching);
   const queryProblem = queryProblemOf(listFailure);
   const empty = listFailure === undefined && !searching && total === 0;
+  // The empty state takes the search field away, which had focus while the
+  // lists loaded: focus goes to the page's heading. Focus that the person
+  // put elsewhere stays there.
+  useEffect(() => {
+    if (empty && document.activeElement === document.body) {
+      heading.current?.focus();
+    }
+  }, [empty]);
 
   const onSearchKey = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key !== "ArrowDown") {
@@ -216,15 +232,22 @@ function Picker({ session, heading }: { readonly session: Session; readonly head
       {shown.map((row, place) => {
         const index = offset + place;
         const { company } = row.choice;
-        const used = acted?.row === row.key ? acted.action : undefined;
-        const chosen = choice?.companyId === company.id ? choice : undefined;
-        const departed = departure?.companyId === company.id ? departure : undefined;
+        const choseHere = acted?.choose === row.key;
+        const leftHere = acted?.leave === row.key;
+        // The row's last action: a choice and a leave of the same row show the failure of the one that started last.
+        const used = choseHere && leftHere ? acted.last : choseHere ? "choose" : leftHere ? "leave" : undefined;
+        const chosen = choseHere && choice?.companyId === company.id ? choice : undefined;
+        const departed = leftHere && departure?.companyId === company.id ? departure : undefined;
         const failure = used === "choose" ? chosen?.failure : used === "leave" ? departed?.failure : undefined;
-        const retry = () => {
-          if (used === "choose") {
-            choose(company.id);
-          } else {
-            leave(company);
+        const startChoice = () => {
+          if (choose(company.id)) {
+            setActed((was) => ({ ...was, choose: row.key, last: "choose" }));
+          }
+        };
+        const startLeave = () => {
+          if (leave(company)) {
+            leftFrom.current = index;
+            setActed((was) => ({ ...was, leave: row.key, last: "leave" }));
           }
         };
         return (
@@ -240,11 +263,8 @@ function Picker({ session, heading }: { readonly session: Session; readonly head
                   setActive(index);
                 }}
                 onKeyDown={onRowKey(index)}
-                onClick={() => {
-                  setActed({ row: row.key, action: "choose" });
-                  choose(company.id);
-                }}
-                aria-busy={used === "choose" && chosen !== undefined && chosen.failure === undefined ? true : undefined}
+                onClick={startChoice}
+                aria-busy={chosen !== undefined && chosen.failure === undefined ? true : undefined}
                 className="flex min-w-0 flex-1 items-center gap-3 rounded-md p-2 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <CompanyName choice={row.choice} />
@@ -252,11 +272,7 @@ function Picker({ session, heading }: { readonly session: Session; readonly head
               <RowMenu
                 company={company}
                 tabIndex={index === current ? 0 : -1}
-                onLeave={() => {
-                  setActed({ row: row.key, action: "leave" });
-                  leftFrom.current = index;
-                  leave(company);
-                }}
+                onLeave={startLeave}
               />
             </div>
             {failure !== undefined && (
@@ -264,7 +280,7 @@ function Picker({ session, heading }: { readonly session: Session; readonly head
                 failure={failure}
                 failedText={used === "choose" ? t("companies.choose-failed") : t("companies.leave-failed")}
                 refusalText={refusalTextOf}
-                onRetry={retry}
+                onRetry={used === "choose" ? startChoice : startLeave}
               />
             )}
           </li>

@@ -6,22 +6,25 @@
 // title and the place for slice 3r; the content area scrolls on its own.
 // Under 768 px the sidebar is a sheet over the page, a modal dialog whose
 // focus starts on the company switcher, and choosing an item closes it
-// (D54). The permissions are getMe's, read once the company is chosen: an
-// entry the session lacks is hidden, and its address shows the you-may-not
-// look (D44). The current entry is the one whose address matches, as the
-// routes match it: with a trailing slash or in another letter case too. A
-// switch takes the session that selectCompany answers; the route stays, but
-// one that names a record of the old company lands on Startsida (D54), in
-// one move with the new session, so that route never renders in the new
-// company. A change of company that another tab's news or a read on the
-// tab's return brings lands there too, before that route renders (the
-// router's `moved`). The router keys the frame by the person and the
-// company, so a switch leaves nothing of the old company in it. After the
-// tab's own switch, focus goes to the new frame's company switcher, or to
-// the toggle when the switcher is in the closed sheet; a switch heard from
-// another tab moves no focus. When the sidebar is collapsed to its icons,
-// each entry's label shows as a tooltip (app-shell.md). A failed logout
-// shows under the top bar.
+// (D54). The permissions are getMe's, read once the company is chosen, and
+// again at each later choice, of the company it shows too, the tab's own
+// or another tab's (session.tsx): an entry the session lacks is hidden,
+// and its address shows the you-may-not look (D44). The current entry is
+// the one whose address matches, as the routes match it: with a trailing
+// slash or in another letter case too. A switch takes the session that
+// selectCompany answers; the route stays, but one that names a record of
+// the old company lands on Startsida (D54), in one move with the new
+// session, so that route never renders in the new company. A change of
+// company that another tab's news or a read on the tab's return brings
+// lands there too, before that route renders (the router's `moved`). The
+// router keys the frame by the person and the company, so a switch leaves
+// nothing of the old company in it. After the tab's own switch, focus goes
+// to the new frame's company switcher, or to the toggle when the switcher
+// is in the closed sheet; a switch heard from another tab moves no focus.
+// A choice of the company that the frame shows keeps the frame, and the
+// popover gives focus back to its own button. When the sidebar is
+// collapsed to its icons, each entry's label shows as a tooltip
+// (app-shell.md). A failed logout shows under the top bar.
 
 import type { Company, Session } from "@nortfox/client";
 import type { TextKey } from "@nortfox/i18n";
@@ -53,7 +56,7 @@ import { ServerFailed } from "../app/failure.tsx";
 import { appPath, GoTo, useGo } from "../app/go.tsx";
 import { LogoutFailure, useLogout } from "../app/logout.tsx";
 import { NotAllowed } from "../app/not-allowed.tsx";
-import { keyOf, useSession } from "../app/session.tsx";
+import { keyOf, ME_QUERY_KEY, useSession } from "../app/session.tsx";
 import { CompanySwitcher } from "../companies/switcher.tsx";
 import { StartPage } from "../start/start-page.tsx";
 import { texts } from "../texts.ts";
@@ -99,7 +102,7 @@ export default function Frame({ session, moved, menu = MENU, pages = PAGES, plac
   const { chose } = useSession();
   const { pathname } = useLocation();
   const logout = useLogout();
-  const me = useQuery({ queryKey: ["me"], queryFn: ({ signal }) => call((options) => client.getMe(options), { signal }) });
+  const me = useQuery({ queryKey: ME_QUERY_KEY, queryFn: ({ signal }) => call((options) => client.getMe(options), { signal }) });
   const permissions = me.data?.permissions ?? [];
   const entries = entriesOf(menu);
   const current = entries.find((entry) => matchPath({ path: entry.path, end: true }, pathname) !== null);
@@ -123,11 +126,14 @@ export default function Frame({ session, moved, menu = MENU, pages = PAGES, plac
         if (current?.namesRecord === true) {
           go("/");
         }
-        switchedTo = keyOf(chosen);
+        // A choice of the company that the frame shows keeps this frame, and the popover gives focus back to its button.
+        if (keyOf(chosen) !== key) {
+          switchedTo = keyOf(chosen);
+        }
         chose(chosen);
       });
     },
-    [current, go, chose],
+    [current, go, chose, key],
   );
   if (moved && current?.namesRecord === true) {
     return <GoTo to="/" replace />;

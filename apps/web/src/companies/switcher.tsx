@@ -4,10 +4,12 @@
 // plan 2.5; docs/design/app-shell.md, Company switcher). Its button shows
 // the current company's initials on the menu's primary colour, its name and
 // its organisation number. It opens a popover, 300 px wide and never wider
-// than the screen less 32 px (D54), with focus in its search, which works
+// than the screen less 32 px (D54), nor taller than the room that the
+// screen leaves it, with focus in its search, which works
 // as the picker's does. Without a search: "Senaste" and up to 12 rows of
 // "Alla företag", with the count line when there are more; with one, the
-// matches, up to 12. The current company has a check. Up and Down move,
+// matches, up to 12; where the room is short, the list scrolls between the
+// search and the foot. The current company has a check. Up and Down move,
 // and the list scrolls to keep the active row in view; Enter switches.
 // During the search's pause Up, Down and Enter reach no row of the last
 // query: they send the search at once, and reach its rows once they have
@@ -75,7 +77,7 @@ export function CompanySwitcher({ company, onChosen, buttonRef }: CompanySwitche
         align="start"
         initialFocus={search}
         aria-label={texts.t("companies.switch")}
-        className="w-[300px] max-w-[calc(100vw-2rem)] gap-2 p-2"
+        className="flex max-h-(--available-height) w-[300px] max-w-[calc(100vw-2rem)] flex-col gap-2 overflow-y-auto p-2"
       >
         <Lists company={company} onChosen={chosen} search={search} />
       </PopoverContent>
@@ -179,7 +181,7 @@ function Lists({ company, onChosen, search }: { readonly company: Company; reado
           setActive(-1);
         }}
         onKeyDown={onKey}
-        className="h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring aria-invalid:border-destructive"
+        className="h-9 w-full min-w-0 shrink-0 rounded-md border border-input bg-transparent px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring aria-invalid:border-destructive"
       />
       <FieldError id={`${id}-error`} className="px-2">
         {queryProblem}
@@ -193,7 +195,7 @@ function Lists({ company, onChosen, search }: { readonly company: Company; reado
           }}
         />
       ) : (
-        <div id={`${id}-list`} role="listbox" aria-label={t("companies.switch")} className="flex max-h-[60svh] flex-col gap-1 overflow-y-auto">
+        <div id={`${id}-list`} role="listbox" aria-label={t("companies.switch")} className="flex max-h-[60svh] min-h-0 flex-col gap-1 overflow-y-auto">
           {recentChoices.length > 0 && group("recent", t("companies.recent"), recentChoices, 0)}
           {searching ? rows(allChoices, 0) : allChoices.length > 0 && group("all", t("companies.all"), allChoices, recentChoices.length)}
         </div>

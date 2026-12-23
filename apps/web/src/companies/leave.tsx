@@ -21,16 +21,20 @@ export interface Departure {
   readonly failure?: Failure;
 }
 
-/** Leaves a company; `onLeft` gets the company once the server has ended the membership. */
-export function useLeave(onLeft: (company: CompanySummary) => void): { readonly departure: Departure | undefined; readonly leave: (company: CompanySummary) => void } {
+/**
+ * Leaves a company; `onLeft` gets the company once the server has ended
+ * the membership. `leave` says whether the leave started: none starts while
+ * another runs.
+ */
+export function useLeave(onLeft: (company: CompanySummary) => void): { readonly departure: Departure | undefined; readonly leave: (company: CompanySummary) => boolean } {
   const client = useClient();
   const [departure, setDeparture] = useState<Departure | undefined>(undefined);
   const busy = useRef(false);
   const writes = useRef(new Map<string, KeyedWrite<void>>());
   const leave = useCallback(
-    (company: CompanySummary) => {
+    (company: CompanySummary): boolean => {
       if (busy.current) {
-        return;
+        return false;
       }
       busy.current = true;
       const write = writes.current.get(company.id) ?? keyedWrite((options) => client.leaveCompany({ companyId: company.id }, options));
@@ -48,6 +52,7 @@ export function useLeave(onLeft: (company: CompanySummary) => void): { readonly 
           setDeparture({ companyId: company.id, failure: failureOf(error) });
         },
       );
+      return true;
     },
     [client, onLeft],
   );

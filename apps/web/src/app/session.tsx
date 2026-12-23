@@ -17,6 +17,10 @@
 // after the tab's own logout or the end of its session. Of two choices that
 // run at once, from the switcher opened again, the later wins: the earlier
 // one's answer is dropped, and the session is read once both have ended.
+// The other tabs hear of each choice that succeeds, a dropped answer's
+// too, so each reads the session. A choice of the company that the page
+// shows keeps its key and its cache, but the server took the permissions
+// anew: getMe's answer goes, and the frame reads it again (plan 2.6).
 
 import type { Session } from "@nortfox/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -62,10 +66,12 @@ export interface Choosing {
   readonly current: () => boolean;
   /**
    * Ends the choice, after chose() or a failure, or once its answer is
-   * dropped. When a later choice started meanwhile, the session is read
-   * once all the tab's choices have ended.
+   * dropped; `took` says whether the server took it, that is whether the
+   * call succeeded. When a later choice started meanwhile, the session is
+   * read once all the tab's choices have ended, and a choice that the
+   * server took is told to the other tabs, though its answer is dropped.
    */
-  readonly done: () => void;
+  readonly done: (took: boolean) => void;
 }
 
 const SessionContext = createContext<SessionApi | undefined>(undefined);
@@ -87,6 +93,27 @@ export function keyOf(session: Session): string {
 /** Which cache the page uses: one for each person and company, and one while no one is signed in. */
 function cacheKeyOf(state: SessionState): string {
   return state.status === "signed-in" ? keyOf(state.session) : "";
+}
+
+/** The key of getMe's answer in the cache: the person, the company and the session's permissions there (plan 2.6). */
+export const ME_QUERY_KEY = ["me"] as const;
+
+/** The cache that the page shows, and its key. */
+interface Shown {
+  readonly key: string;
+  readonly cache: QueryClient;
+}
+
+/**
+ * The server takes the permissions anew at each choice of a company, the
+ * company that the page shows too (select-company.ts). Such a choice keeps
+ * the key and the cache, so getMe's answer goes, and is read again: the
+ * frame shows nothing that needs a permission until the new answer comes.
+ */
+function takePermissionsAnew(shown: Shown | undefined, session: Session): void {
+  if (shown?.key === keyOf(session)) {
+    void shown.cache.resetQueries({ queryKey: ME_QUERY_KEY });
+  }
 }
 
 /** A cache of the server's data, kept in memory only. A tab re-reads the session before it refetches (D41). */
@@ -116,6 +143,8 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
   const reading = useRef(0);
   const choices = useRef(0);
   const again = useRef<Why | undefined>(undefined);
+  // The cache that the page shows, as last rendered: a choice that keeps its key reads the permissions again there.
+  const shown = useRef<Shown | undefined>(undefined);
   const reads = useMemo(() => {
     /**
      * Reads the session. A failure but a 401 shows the server-failed look,
@@ -138,6 +167,10 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
         queue(why);
       } else if (sets.current === at.sets && next !== undefined) {
         setState(next);
+        // News is a choice, a sign-in or a logout, the tab's own choices among them: a choice may have kept the key.
+        if (why === "news" && next.status === "signed-in") {
+          takePermissionsAnew(shown.current, next.session);
+        }
       }
       readAgain();
     };
@@ -209,6 +242,7 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
   const chose = useCallback((session: Session) => {
     sets.current += 1;
     setState({ status: "signed-in", session });
+    takePermissionsAnew(shown.current, session);
     tabs.current?.tell("company");
   }, []);
   const choosing = useCallback((): Choosing => {
@@ -217,11 +251,16 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
     const at = { starts: starts.current, ends: ends.current };
     return {
       current: () => starts.current === at.starts && ends.current === at.ends,
-      done: () => {
+      done: (took) => {
         choices.current -= 1;
         // A later choice started while this one ran: the session is read
         // once both have ended, since the server may have taken either last.
+        // When the server took this one, the other tabs hear of it, as of
+        // every choice that succeeds, and each reads the session.
         if (starts.current !== at.starts && ends.current === at.ends) {
+          if (took) {
+            tabs.current?.tell("company");
+          }
           reads.queue("news");
         }
         reads.readAgain();
@@ -238,12 +277,12 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
   // The key names the person and the company, so each gets a cache of its
   // own, which goes when the key changes or the page ends.
   const cache = useMemo(newCache, [key]);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    shown.current = { key, cache };
+    return () => {
       cache.clear();
-    },
-    [cache],
-  );
+    };
+  }, [key, cache]);
   const api = useMemo(() => ({ state, read, ended, signedIn, chose, choosing, loggedOut }), [state, read, ended, signedIn, chose, choosing, loggedOut]);
   return (
     <SessionContext value={api}>

@@ -9,7 +9,7 @@ import { Component, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
-import { NO_METHODS, SESSION_IN_COMPANY, SIGNED_OUT, fakeClient } from "../../test/fake-client.ts";
+import { NO_METHODS, SESSION_IN_COMPANY, SIGNED_OUT, fakeClient, meIn } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { renderSession, seenCaches, shownStatus } from "../../test/session-probe.tsx";
 import { call } from "../api/call.ts";
@@ -45,12 +45,18 @@ const callAfterTheEnd = () => call(() => Promise.reject(SIGNED_OUT())).catch(() 
 describe("a 401 during use", () => {
   it("shows the login page (I29)", async () => {
     let signedIn = true;
+    const getMe = vi.fn(() => Promise.resolve(meIn(SESSION_IN_COMPANY, [])));
     const client = fakeClient({
       getSession: () => (signedIn ? Promise.resolve(SESSION_IN_COMPANY) : Promise.reject(SIGNED_OUT())),
       getLoginMethods: () => Promise.resolve(NO_METHODS),
+      getMe,
     });
     const app = await renderApp(client, "/");
     await expect.element(page.getByRole("heading", { name: t("start.title") })).toBeVisible();
+    // The frame has read the permissions, and shows no failure before the 401.
+    await expect.poll(() => getMe.mock.calls.length).toBe(1);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(page.getByRole("alert").elements()).toEqual([]);
     signedIn = false;
     await callAfterTheEnd();
     await expect.element(page.getByRole("button", { name: t("login.submit") })).toBeVisible();

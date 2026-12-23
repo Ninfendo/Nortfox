@@ -9,7 +9,7 @@
 import { sv, translator } from "@nortfox/i18n";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
-import { NO_METHODS, SESSION_IN_COMPANY, SIGNED_OUT, fakeClient, refusal } from "../../test/fake-client.ts";
+import { NO_METHODS, SESSION_IN_COMPANY, SIGNED_OUT, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { renderSession, seenCaches, shownStatus } from "../../test/session-probe.tsx";
 import { LogoutButton } from "./logout.tsx";
@@ -29,12 +29,19 @@ describe("the logout", () => {
       signedIn = false;
       return Promise.resolve();
     });
+    const getMe = vi.fn(() => Promise.resolve(meIn(SESSION_IN_COMPANY, [])));
     const client = fakeClient({
       getSession: () => (signedIn ? Promise.resolve(SESSION_IN_COMPANY) : Promise.reject(SIGNED_OUT())),
       getLoginMethods: () => Promise.resolve(NO_METHODS),
+      getMe,
       logout,
     });
     const app = await renderApp(client, "/");
+    // The frame has read the permissions, and shows no failure while the logout is tested.
+    await expect.element(page.getByRole("heading", { name: t("start.title") })).toBeVisible();
+    await expect.poll(() => getMe.mock.calls.length).toBe(1);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(page.getByRole("alert").elements()).toEqual([]);
     await page.getByRole("button", { name: t("session.logout") }).click();
     await expect.element(page.getByRole("button", { name: t("login.submit") })).toBeVisible();
     expect(app.location()).toBe("/login");

@@ -17,7 +17,10 @@
 // under the row that the person used alone. The search takes at most the
 // 200 characters that listCompanies takes, and a failure of the lists
 // keeps it: a refusal shows the server's text, on the field when its
-// pointer is the query. A failure of Senaste hides no search's matches. Who is signed in and the logout show in every
+// pointer is the query. A failure of Senaste hides no search's matches.
+// The empty state puts focus on the heading when the search field had it.
+// A failed choice or leave shows under its own row, also after a click on
+// another row while it ran. Who is signed in and the logout show in every
 // state.
 
 import type { Company, Session } from "@nortfox/client";
@@ -288,6 +291,39 @@ describe("the company picker's page", () => {
     await expect.element(page.getByText(`${SESSION.user.name}, ${SESSION.user.email}`)).toBeVisible();
     await expect.element(page.getByRole("button", { name: t("session.logout") })).toBeVisible();
     expect(search().elements()).toEqual([]);
+    // The search field had focus while the lists loaded, and went with the empty state: focus goes to the heading.
+    await expect.element(page.getByRole("heading", { level: 1, name: t("companies.title") })).toHaveFocus();
+  });
+
+  it("gives focus to the heading when the empty state comes while the search field has focus", async () => {
+    const lists = deferred<ReturnType<typeof companiesPage>>();
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION),
+      listCompanies: () => lists.promise,
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+    });
+    await renderApp(client, "/companies");
+    await expect.element(search()).toHaveFocus();
+    lists.resolve(companiesPage([]));
+    await expect.element(page.getByText(t("companies.none"))).toBeVisible();
+    await expect.element(page.getByRole("heading", { level: 1, name: t("companies.title") })).toHaveFocus();
+  });
+
+  it("leaves focus that the person put elsewhere where it is when the empty state comes", async () => {
+    const lists = deferred<ReturnType<typeof companiesPage>>();
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION),
+      listCompanies: () => lists.promise,
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+    });
+    await renderApp(client, "/companies");
+    await expect.element(search()).toHaveFocus();
+    const logout = page.getByRole("button", { name: t("session.logout") });
+    (logout.element() as HTMLElement).focus();
+    lists.resolve(companiesPage([]));
+    await expect.element(page.getByText(t("companies.none"))).toBeVisible();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await expect.element(logout).toHaveFocus();
   });
 
   it("is a page of its own, with no frame (I18)", async () => {
@@ -402,6 +438,51 @@ describe("the company picker's page", () => {
     expect(selectCompany).toHaveBeenCalledTimes(1);
     answer.resolve(SESSION_IN_COMPANY);
     await expect.poll(() => app.location()).toBe("/");
+  });
+
+  it("shows a failed choice under its own row when the person clicked another row while it ran", async () => {
+    const answer = deferred<Session>();
+    const selectCompany = vi.fn(() => answer.promise);
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION),
+      listCompanies: () => Promise.resolve(companiesPage([COMPANY, COMPANY_B])),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+      selectCompany,
+    });
+    await renderApp(client, "/companies");
+    await rowOf(COMPANY.name).click();
+    // The choice runs, so this click starts nothing.
+    await rowOf(COMPANY_B.name).click();
+    expect(selectCompany).toHaveBeenCalledTimes(1);
+    await expect.element(rowOf(COMPANY.name)).toHaveAttribute("aria-busy", "true");
+    answer.reject(refusal(422, "company-not-available", t("problem.company-not-available", { field: "companyId" }), { pointer: "/companyId" }));
+    const item = page.getByRole("listitem").filter({ hasText: COMPANY.name });
+    await expect.element(item.getByRole("alert")).toHaveTextContent(t("companies.not-available"));
+    expect(page.getByRole("alert").elements()).toHaveLength(1);
+  });
+
+  it("shows a failed choice under its own row when the person left another company while it ran", async () => {
+    const answer = deferred<Session>();
+    let member = [COMPANY, COMPANY_B];
+    const client = fakeClient({
+      getSession: () => Promise.resolve(SESSION),
+      listCompanies: () => Promise.resolve(companiesPage(member)),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+      selectCompany: () => answer.promise,
+      leaveCompany: (input) => {
+        member = member.filter((company) => company.id !== input.companyId);
+        return Promise.resolve();
+      },
+    });
+    await renderApp(client, "/companies");
+    await rowOf(COMPANY.name).click();
+    await page.getByRole("button", { name: t("companies.row-menu", { company: COMPANY_B.name }) }).click();
+    await page.getByRole("menuitem", { name: t("companies.leave") }).click();
+    await expect.poll(() => rowOf(COMPANY_B.name).elements().length).toBe(0);
+    answer.reject(refusal(422, "company-not-available", t("problem.company-not-available", { field: "companyId" }), { pointer: "/companyId" }));
+    const item = page.getByRole("listitem").filter({ hasText: COMPANY.name });
+    await expect.element(item.getByRole("alert")).toHaveTextContent(t("companies.not-available"));
+    expect(page.getByRole("alert").elements()).toHaveLength(1);
   });
 
   it("shows the login page when the choice finds the session ended", async () => {

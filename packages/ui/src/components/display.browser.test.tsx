@@ -128,10 +128,12 @@ describe("Initials", () => {
     expect(screen.container.querySelector("[data-slot=avatar]")?.getAttribute("data-size")).toBe("default");
   });
 
-  // Firefox has Intl.Segmenter only from 125, and the build's target goes
-  // back to Firefox 114 (#169). The company picker and the switcher show
-  // initials on the first pages after the sign-in, so the module loads, and
-  // the initials are the same, in a browser that lacks it.
+  // Firefox has Intl.Segmenter only from 125. The build's target, Firefox
+  // 128 and later (deploy/README.md, The browsers), has it, but Vite's
+  // default target before #169 went back to Firefox 114. The company picker
+  // and the switcher show initials on the first pages after the sign-in, so
+  // the module loads, and the initials are the same, in a browser older
+  // than the target that lacks it.
   describe("in a browser with no Intl.Segmenter", () => {
     let putBack: (() => void) | undefined;
     afterEach(() => {

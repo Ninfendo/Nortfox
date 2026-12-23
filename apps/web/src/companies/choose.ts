@@ -7,8 +7,9 @@
 // its answer would be older than the choice, and news that comes meanwhile
 // is read once the choice has ended (D41). A choice that starts while
 // another runs, from the switcher opened again, wins: the earlier one's
-// answer is dropped, no tab hears of it, and the session is read once both
-// have ended, so the tab shows the company that the server took last. An
+// answer is dropped, and the session is read once both have ended, so the
+// tab shows the company that the server took last. When the server took
+// the earlier one, the other tabs hear of it too, and read the session. An
 // answer that comes after the tab's own logout, or after the session
 // ended, is dropped: the page stays on the login page, and no tab hears of
 // it. A choice that failed keeps
@@ -33,17 +34,21 @@ export interface Choice {
   readonly failure?: Failure;
 }
 
-/** Chooses a company; `onChosen` gets the session that selectCompany answered. */
-export function useChoose(onChosen: (session: Session) => void): { readonly choice: Choice | undefined; readonly choose: (companyId: string) => void } {
+/**
+ * Chooses a company; `onChosen` gets the session that selectCompany
+ * answered. `choose` says whether the choice started: none starts while
+ * another of the list's runs.
+ */
+export function useChoose(onChosen: (session: Session) => void): { readonly choice: Choice | undefined; readonly choose: (companyId: string) => boolean } {
   const client = useClient();
   const { choosing } = useSession();
   const [choice, setChoice] = useState<Choice | undefined>(undefined);
   const busy = useRef(false);
   const writes = useRef(new Map<string, KeyedWrite<Session>>());
   const choose = useCallback(
-    (companyId: string) => {
+    (companyId: string): boolean => {
       if (busy.current) {
-        return;
+        return false;
       }
       busy.current = true;
       const write = writes.current.get(companyId) ?? keyedWrite((options) => client.selectCompany({ companyId }, options));
@@ -58,14 +63,15 @@ export function useChoose(onChosen: (session: Session) => void): { readonly choi
           if (started.current()) {
             onChosen(session);
           }
-          started.done();
+          started.done(true);
         },
         (error: unknown) => {
           busy.current = false;
           setChoice({ companyId, failure: failureOf(error) });
-          started.done();
+          started.done(false);
         },
       );
+      return true;
     },
     [client, onChosen, choosing],
   );
