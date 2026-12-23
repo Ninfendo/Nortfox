@@ -52,6 +52,12 @@ describe("BankID's errors in openapi.json", () => {
     expect(LISTED.get("collectBankIdVerification")).not.toHaveProperty("503");
   });
 
+  it("names the login cookie's bucket in the 429 of the sign-in's collect and cancel, beside the address's", () => {
+    for (const id of ["collectBankIdLogin", "cancelBankIdLogin"]) {
+      expect(LISTED.get(id)?.["429"]?.description, id).toMatch(/one address.*one login cookie/);
+    }
+  });
+
   it("marks exactly the two starts and the two collects, each with its own mark", () => {
     const marked = REGISTRY.filter((operation) => operation["x-nortfox"].bankId !== undefined).map((operation) => [operation.operationId, operation["x-nortfox"].bankId]);
     expect(marked).toEqual([

@@ -83,6 +83,7 @@ export const en = {
   "problem.answer-shown-once": "The first answer to this idempotency key held a secret, which is shown only once. answer gives the rest of it, such as the id of what it made. If the secret is lost, end what it made and send the request again with a new key.",
   "problem.too-many-attempts": "Too many failed attempts. Wait the seconds that Retry-After gives before the next one.",
   "problem.too-many-requests": "Too many requests from this address. Wait the seconds that Retry-After gives before the next one.",
+  "problem.too-many-requests.login-cookie": "Too many requests for this browser's BankID sign-in. Wait the seconds that Retry-After gives before the next one.",
   "problem.server-busy": "The server checks as many passwords as it can at once. Send the request again after the seconds that Retry-After gives.",
   "problem.internal-error": "The server failed. The answer holds nothing of the error. The server has logged it under the error's id, errorId.",
   "problem.sign-in-failed": "The sign-in failed: the identifier or the password is wrong.",

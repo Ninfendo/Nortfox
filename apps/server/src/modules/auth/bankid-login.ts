@@ -29,28 +29,35 @@
 //   that is unknown, used, past its end or another browser's gets 422
 //   sign-in-failed, and fails nothing. A nonce in the body that is not the
 //   order's, any nonce for an order for another device among them, fails the
-//   order, with the same 422; an order at the password step fails by the
-//   sign-in's cancel, its one way out (the owner's question 8, default B). A pending order asks the provider, with no
+//   order, with the same 422, by the sign-in's cancel, the one way out of the
+//   password step (the owner's question 8, default B): under the order's lock,
+//   whatever its status is by then, pending, held or at the step, and with no
+//   call to BankID. A pending order asks the provider, with no
 //   transaction open, once the pace lets it: two seconds after the order last
 //   asked, which the start counts as, a collect claims the right to ask in a
 //   transaction of its own (access.claim_bankid_collect), so of two at once
-//   one asks. The claim holds the order for its whole ask, until the
-//   provider's time-out has passed, and the note of the answer sets the last
-//   ask back to the answer's time (the lease, 0020). A collect that may not
-//   ask answers pending, with the hint code that the order kept, and for
+//   one asks. The claim holds the order for its whole ask, until a second and
+//   the provider's time-out have passed, and the note of the answer sets the
+//   last ask back to the answer's time (the lease, 0020). The ask starts
+//   within that second of the claim's time, or not at all, so its time-out
+//   ends by the lease. A collect that does not ask answers pending, with the
+//   hint code that the order kept, and for
 //   another device the QR data of its own second. Pending gives BankID's hint
 //   code, which the order keeps, and for another device fresh QR data; failed
 //   fails the order, which keeps BankID's failed code for every later
 //   collect. An order that NortFox failed keeps none, and a code that the
 //   order cannot keep is left out of the answer and reported
 //   (bankid/orders.ts). When NortFox failed the order while this collect
-//   asked, such as on a wrong nonce, the collect answers the order as it is.
+//   asked, such as on a wrong nonce, the collect answers the order as it is
+//   for BankID's pending, failed and maintenance answers.
 //   The provider's error answers by the table of bankid/errors.ts: BankID's
 //   failure fails the order, asks BankID's cancel and gets 502
 //   bankid-failed; BankID's maintenance answers pending with the kept code,
 //   and the third in a row fails the order as BankID's failure does; an error
 //   of NortFox's own fails the order with the own-error mark and answers 500,
-//   reported once, and each later collect of it answers 500 again.
+//   reported once, and each later collect of it answers 500 again. On an
+//   order that NortFox failed meanwhile, BankID's failure still answers 502,
+//   and asks no cancel, and an error of NortFox's own 500, with no mark.
 //   Complete: an order for this device first checks the device's address
 //   (bankid/address.ts): BankID saw it at another address than the order's
 //   public start address of the same family, and the order fails, with 422
@@ -119,6 +126,7 @@ import {
   BANKID_NOT_CONFIGURED,
   BANKID_ORDER_MS,
   DEFAULT_RETURN_PATHS,
+  askStartsInTime,
   devicePasses,
   keptHintCode,
   leaseEnd,
@@ -406,12 +414,10 @@ export const collectBankIdLoginHandler = handleNone(collectBankIdLogin, async (c
   }
   const { nonce } = body;
   if (nonce !== undefined && !nonceMatches(order.nonce_hash, nonce)) {
-    if (order.status === "password-step") {
-      // The one way out of the password step is the sign-in's cancel (0019): the order fails, keeping no number and no identity.
-      await database.write({ channel }, async (tx) => commit(await cancelOrder(tx, "login", tokenHash(params.orderId), tokenHash(login), at)));
-    } else {
-      await failOrder(call, order, at);
-    }
+    // The sign-in's cancel (0019), the one way out of the password step, fails the order under its lock, whatever its status is by now:
+    // pending, held, or at the password step, where a collect at the same time may have taken it since it was read. It keeps no number
+    // and no identity, and BankID's cancel is asked for none of them.
+    await database.write({ channel }, async (tx) => commit(await cancelOrder(tx, "login", tokenHash(params.orderId), tokenHash(login), at)));
     return refused(ORDER_FAILED);
   }
   const answerOf = async (completed: Completed): Promise<Answer<BankIdLoginStatus>> => {
@@ -437,9 +443,11 @@ export const collectBankIdLoginHandler = handleNone(collectBankIdLogin, async (c
     return settledAnswer(order);
   }
   // The pace: a collect asks the provider two seconds after the order last asked, and one that may not answers from the order as it is.
-  // The claim holds the order until its ask has its answer, or the provider's time-out has passed (the lease).
-  const lease = leaseEnd(at);
-  if (!(await claimAsk(call, order, at, lease))) {
+  // The claim holds the order until its ask has its answer, or the provider's time-out has passed (the lease). The ask starts within a
+  // second of the claim's time, or not at all, so its time-out ends by the lease, however long the claim waited for the database.
+  const claimed = call.now();
+  const lease = leaseEnd(claimed);
+  if (!(await claimAsk(call, order, claimed, lease)) || !askStartsInTime(claimed, call.now())) {
     return ok(pendingAnswer(services.installKey, order, order.hint_code, at));
   }
   let collected: BankIdCollected;
@@ -489,7 +497,9 @@ async function failedAtBankId(call: NoneCall, provider: BankIdProvider, order: L
  * a row fails the order as BankID's failure does, with BankID's cancel and
  * 502. An error of NortFox's own fails the order with the own-error mark, and
  * is thrown on, so the surface answers 500 and reports it once. An order that
- * NortFox failed meanwhile answers as it is (`asItIs`).
+ * NortFox failed meanwhile answers as it is (`asItIs`) on BankID's
+ * maintenance; BankID's failure still answers 502, with no cancel, and an
+ * error of NortFox's own 500, with no mark.
  */
 async function collectFailed(
   call: NoneCall,

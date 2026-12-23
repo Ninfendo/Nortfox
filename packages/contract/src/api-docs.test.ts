@@ -364,6 +364,33 @@ describe("the pace of a BankID collect", () => {
       expect(String(schema.shape.hintCode.description)).toContain(FIRST_ASK);
     }
   });
+
+  // Slice 2f's part 3b: the claim holds the order for its whole ask (the lease), and the ask starts within a second of the claim, so its time-out ends by the lease.
+  it("says that the ask starts within a second of its claim, and that the lease ends 11 seconds after the claim, in docs/api.md", () => {
+    expect(pace).not.toContain("it counts the ask as lasting the provider's time-out, 10 seconds, until BankID's answer comes");
+    expect(pace).toContain("A collect whose claim waited longer than a second for the database asks BankID nothing");
+    expect(pace).toContain("11 seconds after the claim");
+  });
+});
+
+// Slice 2f's part 3b: BankID's errors at a collect. When NortFox failed the
+// order while a collect asked BankID, only BankID's pending, failed and
+// maintenance answers give the order as it is; BankID's failure still answers
+// 502 and an error of NortFox's own 500, by the table. And the 429 of the
+// BankID sign-in's collect and cancel can come from the login cookie's bucket.
+describe("BankID's errors and limits in docs/api.md", () => {
+  const errors = LINES.find((line) => line.startsWith("502 `bankid-failed` is final")) ?? "";
+  const tooMany = LINES.find((line) => line.startsWith("| 429 | `too-many-requests` |")) ?? "";
+
+  it("answers the order as it is, when NortFox failed it meanwhile, only for BankID's pending, failed and maintenance answers", () => {
+    expect(errors).not.toContain("A collect that asked BankID answers the order as it is when NortFox failed it meanwhile, such as by a cancel or a wrong nonce: `failed`");
+    expect(errors).toContain("BankID's pending, failed or maintenance answer");
+    expect(errors).toContain("BankID's failure still answers 502 `bankid-failed`, and an error of NortFox's own 500 `internal-error`");
+  });
+
+  it("names the login cookie's bucket in the row of 429 too-many-requests", () => {
+    expect(tooMany).toContain("login cookie");
+  });
 });
 
 // An MCP client can make a company: createCompany has a scope, so a

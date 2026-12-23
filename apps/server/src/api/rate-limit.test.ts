@@ -11,6 +11,7 @@
 // proxy stands in front of it (deploy/README.md). Every address is from the
 // ranges kept for documentation (RFC 5737 and RFC 3849).
 
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { TEST_PUBLIC_ORIGIN, bearer, buildTestApp, principalOf, testResolver } from "../../test/api.ts";
 import { SHAPES_REGISTRY, fakeDatabase, shapeLog, shapesHandlers, type ShapeLog } from "../../test/shapes.ts";
@@ -24,8 +25,10 @@ import {
   MAX_BUCKETS,
   REQUEST_LIMIT,
   RequestLimiter,
+  addressLimit,
   bucketOf,
   clientAddress,
+  requestLimiters,
 } from "./rate-limit.ts";
 
 /** A clock that a test moves by hand. */
@@ -173,6 +176,38 @@ describe("the bucket of a login cookie (slice 2f, the owner's answer 8)", () => 
     keeping.take("b");
     expect(keeping.size).toBe(2);
   });
+
+  // The server's own buckets (requestLimiters), as app.ts makes them: no answer shows the key or the idle drop, so the test reads the limiters.
+  it("keeps the server's bucket of a login cookie by the cookie's SHA-256, never the cookie, and lets it go after 10 idle minutes, while the address's buckets stay", () => {
+    const clock = handClock();
+    const limiters = requestLimiters(clock.now);
+    const limit = addressLimit(limiters, false);
+    const login = `nfl_${"A".repeat(43)}`;
+    const request = new Request("http://localhost/v1/auth/bankid/order/collect", { headers: { cookie: `__Host-nortfox-login=${login}` } });
+    for (let count = 0; count < 20; count += 1) {
+      expect(limit(request, socket("192.0.2.1"), "collectBankIdLogin")).toBeUndefined();
+    }
+    expect(limit(request, socket("192.0.2.1"), "collectBankIdLogin")?.status).toBe(429);
+    expect(limiters.loginCookie.size).toBe(1);
+    // The one bucket is the hash's, and empty; the cookie in clear has none, so its take finds a full one.
+    expect(limiters.loginCookie.take(createHash("sha256").update(login, "utf8").digest("base64url"))).toEqual({ ok: false, retryAfterSeconds: 1 });
+    expect(limiters.loginCookie.take(login)).toEqual({ ok: true });
+    // The idle drop, on a new set of the server's buckets.
+    const fresh = requestLimiters(clock.now);
+    fresh.loginCookie.take("idle");
+    fresh.address.take("192.0.2.1");
+    fresh.loginCookieAddress.take("192.0.2.1");
+    clock.advance(LOGIN_COOKIE_IDLE_MS - 1);
+    fresh.loginCookie.take("used");
+    expect(fresh.loginCookie.size).toBe(2);
+    clock.advance(1);
+    fresh.loginCookie.take("other");
+    expect(fresh.loginCookie.size).toBe(2);
+    fresh.address.take("192.0.2.2");
+    fresh.loginCookieAddress.take("192.0.2.2");
+    expect(fresh.address.size).toBe(2);
+    expect(fresh.loginCookieAddress.size).toBe(2);
+  });
 });
 
 describe("bucketOf", () => {
@@ -271,7 +306,11 @@ describe("the limit in the app", () => {
     return Promise.resolve(limited.app.hono.request("/v1/oauth/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", ...headers }, body: "" }, bindings));
   }
 
-  async function expectLimited(response: Response): Promise<void> {
+  /** The detail of a 429 that the address's bucket gives, and the one that a login cookie's bucket gives. */
+  const ADDRESS_DETAIL = "För många begäranden från den här adressen. Vänta så många sekunder som Retry-After anger innan nästa.";
+  const COOKIE_DETAIL = "För många begäranden för den här webbläsarens BankID-inloggning. Vänta så många sekunder som Retry-After anger innan nästa.";
+
+  async function expectLimited(response: Response, detail = ADDRESS_DETAIL): Promise<void> {
     expect(response.status).toBe(429);
     expect(response.headers.get("retry-after")).toBe("1");
     expect(response.headers.get("cache-control")).toBe("no-store");
@@ -279,7 +318,7 @@ describe("the limit in the app", () => {
       type: "about:blank",
       title: "Too Many Requests",
       status: 429,
-      detail: "För många begäranden från den här adressen. Vänta så många sekunder som Retry-After anger innan nästa.",
+      detail,
       code: "too-many-requests",
     });
   }
@@ -415,8 +454,9 @@ describe("the limit in the app", () => {
         expect((await withCookie(app, "collect", "192.0.2.1", loginOf("A"))).status).toBe(422);
         expect((await withCookie(app, "cancel", "192.0.2.1", loginOf("A"))).status).toBe(422);
       }
-      await expectLimited(await withCookie(app, "collect", "192.0.2.1", loginOf("A")));
-      await expectLimited(await withCookie(app, "cancel", "192.0.2.1", loginOf("A")));
+      // The cookie's bucket refused them, not the address's: the detail names the browser's BankID sign-in.
+      await expectLimited(await withCookie(app, "collect", "192.0.2.1", loginOf("A")), COOKIE_DETAIL);
+      await expectLimited(await withCookie(app, "cancel", "192.0.2.1", loginOf("A")), COOKIE_DETAIL);
       // Another cookie behind the same address has its own bucket, and the address's bucket of 20 is whole.
       expect((await withCookie(app, "collect", "192.0.2.1", loginOf("B"))).status).toBe(422);
       for (let count = 0; count < 20; count += 1) {

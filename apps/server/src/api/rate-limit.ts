@@ -33,11 +33,12 @@
 // once and one more a second, so one person's page that collects once a
 // second never runs dry. Beside it they count in a looser bucket per
 // address, 300 at once and 10 more a second, so a client that makes new
-// cookies cannot pass it. Both figures are provisional. A call with no login
-// cookie counts in the address's bucket of 20, as before, and so do the
-// start and the password step, so a client makes cookies at most one a
-// second. A cookie's bucket that no request used for the order's 10 minutes
-// is let go.
+// cookies cannot pass it. Both figures are provisional. The 429 of the
+// cookie's bucket names the browser's BankID sign-in, not the address. A call
+// with no login cookie counts in the address's bucket of 20, as before, and
+// so do the start and the password step, so a client makes cookies at most
+// one a second. A cookie's bucket that no request used for the order's 10
+// minutes is let go.
 
 import { createHash } from "node:crypto";
 import { isIP, isIPv4, isIPv6 } from "node:net";
@@ -226,13 +227,19 @@ function countedCookie(request: Request, operationId: string | undefined): strin
 
 /**
  * Takes one request from the login cookie's bucket, and then from the looser
- * bucket of its address. A request that its cookie's bucket refuses takes
- * nothing from the address's, so one cookie over its limit takes no turn
- * from the others behind the address.
+ * bucket of its address, and gives the answer 429 when one is empty: the
+ * cookie's names the browser's BankID sign-in, the address's the address. A
+ * request that its cookie's bucket refuses takes nothing from the address's,
+ * so one cookie over its limit takes no turn from the others behind the
+ * address.
  */
-function takeForCookie(limiters: RequestLimiters, login: string, address: string): Taken {
+function limitForCookie(limiters: RequestLimiters, login: string, address: string): ProblemAnswer | undefined {
   const own = limiters.loginCookie.take(createHash("sha256").update(login, "utf8").digest("base64url"));
-  return own.ok ? limiters.loginCookieAddress.take(address) : own;
+  if (!own.ok) {
+    return tooManyRequests(own.retryAfterSeconds, "login-cookie");
+  }
+  const shared = limiters.loginCookieAddress.take(address);
+  return shared.ok ? undefined : tooManyRequests(shared.retryAfterSeconds);
 }
 
 /** The limit of each address and each login cookie, on `limiters`' buckets, reading X-Forwarded-For only with `trustProxy`. */
@@ -243,7 +250,10 @@ export function addressLimit(limiters: RequestLimiters, trustProxy: boolean): Ad
       return undefined;
     }
     const login = countedCookie(request, operationId);
-    const taken = login === undefined ? limiters.address.take(bucketOf(address)) : takeForCookie(limiters, login, bucketOf(address));
+    if (login !== undefined) {
+      return limitForCookie(limiters, login, bucketOf(address));
+    }
+    const taken = limiters.address.take(bucketOf(address));
     return taken.ok ? undefined : tooManyRequests(taken.retryAfterSeconds);
   };
 }

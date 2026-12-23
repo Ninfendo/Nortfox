@@ -213,9 +213,14 @@ export function problemResponse(answer: ProblemAnswer): Response {
   return new Response(JSON.stringify(answer.body), { status: answer.status, headers: answer.headers });
 }
 
-/** The answer to a request over the limit of its address (rate-limit.ts), before anyone is known: in Swedish. */
-export function tooManyRequests(retryAfterSeconds: number): ProblemAnswer {
-  return answer(429, CODES.requests, message("problem.too-many-requests"), "sv", {}, retryAfter(retryAfterSeconds));
+/**
+ * The answer to a request over a limit of rate-limit.ts, before anyone is
+ * known: in Swedish. Its detail names the bucket that refused it: the
+ * address's, or the login cookie's of the BankID sign-in's collect and cancel.
+ */
+export function tooManyRequests(retryAfterSeconds: number, bucket: "address" | "login-cookie" = "address"): ProblemAnswer {
+  const detail = message(bucket === "address" ? "problem.too-many-requests" : "problem.too-many-requests.login-cookie");
+  return answer(429, CODES.requests, detail, "sv", {}, retryAfter(retryAfterSeconds));
 }
 
 /** The answer to a body that is not JSON, or not in UTF-8. */

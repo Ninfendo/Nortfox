@@ -10,8 +10,9 @@
 -- second would get invalidParameters, the order would fail on NortFox's own
 -- error, and the person's signature would be lost. So a claim now holds the
 -- order for its whole ask. It sets the last ask to the end of a lease, which
--- the server gives as the claim's time plus the provider's time-out, and the
--- note of the ask's answer sets it back to the time of that answer. A lease
+-- the server gives as the claim's time plus a second, in which the ask must
+-- start, and the provider's time-out; the note of the ask's answer sets it
+-- back to the time of that answer. A lease
 -- that no note follows, as after a crash before the note, ends by itself:
 -- the pace's two seconds then run from its end. So BankID is asked about an
 -- order at most once every two seconds, and never twice at once.

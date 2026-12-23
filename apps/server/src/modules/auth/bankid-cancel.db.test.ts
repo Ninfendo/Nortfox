@@ -309,6 +309,27 @@ describe("cancelling a BankID order", () => {
       expect(requestsOf("cancel", ending.started.orderRef)).toBe(0);
     });
 
+    it.each(["other-device", "this-device"] as const)("refuses another session's cancel of the person's verification order for %s, pending or held, and changes nothing", async (kind) => {
+      const who = await someone("a verification");
+      if (who.person === undefined) {
+        throw new Error("The verification's person is not known.");
+      }
+      const { from, answer, started, collect, number } = await startOf("a verification", kind, who, "203.0.113.88");
+      const otherSession = await bankIdSignIn(server, server.bankId, { ...who.person, personalIdentityNumber: number });
+      expect(await problemIn(await cancelVerification(standServer, otherSession, answer.orderId))).toEqual(ORDER_UNKNOWN);
+      expect(await orderRow(answer.orderId)).toMatchObject({ status: "pending" });
+      if (kind === "this-device") {
+        // Held: BankID signed it, and its nonce has not come.
+        stand.complete(started.orderRef, number, "::ffff:203.0.113.88");
+        moveTo(from, 2);
+        expect(await jsonOf(await collect())).toEqual({ status: "pending" });
+        expect(await orderRow(answer.orderId)).toMatchObject({ status: "signed", personal_identity_number: number });
+        expect(await problemIn(await cancelVerification(standServer, otherSession, answer.orderId))).toEqual(ORDER_UNKNOWN);
+        expect(await orderRow(answer.orderId)).toMatchObject({ status: "signed", personal_identity_number: number });
+      }
+      expect(requestsOf("cancel", started.orderRef)).toBe(0);
+    });
+
     it("refuses a sign-in's cancel from a browser with no login cookie, and changes nothing", async () => {
       const { answer, started } = await startOf("a sign-in");
       expect(await problemIn(await cancelLogin(standServer, answer.orderId, undefined))).toEqual(ORDER_FAILED);
@@ -443,11 +464,39 @@ describe("cancelling a BankID order", () => {
       expect((await confirmLogin(standServer, answer.orderId, person.password, login)).status).toBe(422);
       expect(await jsonOf(await collect({ nonce }))).toEqual({ status: "failed" });
     });
+
+    // The wrong nonce's collect read the order held, or pending for another device, and waits before its fail; meanwhile a collect of the same browser takes the order to the password step.
+    it.each(["this-device", "other-device"] as const)("fails the order of a first login for %s that another collect took to the password step while the wrong nonce's collect failed it", async (kind) => {
+      const person = await bankIdPerson(false);
+      const { from, answer, started, collect, login } = await startOf("a sign-in", kind, person, "203.0.113.99");
+      stand.complete(started.orderRef, person.personalIdentityNumber, "::ffff:203.0.113.99");
+      // For this device the right nonce takes the held order on; for another device a collect that asks BankID completes the pending one.
+      const right = kind === "this-device" ? { nonce: nonceIn(stand.orders.get(started.orderRef)?.start["returnUrl"]) } : {};
+      moveTo(from, 2);
+      if (kind === "this-device") {
+        expect(await jsonOf(await collect())).toEqual({ status: "pending" });
+        expect(await orderRow(answer.orderId)).toMatchObject({ status: "signed" });
+      }
+      const holding = appPoolHolding(db, 2, /access\.(fail_bankid_order|cancel_bankid_login)\(/);
+      const held = signInApp(holding.database, { clock, options: { bankId: relyingParty(stand.endpoint, stand.credentials) } });
+      try {
+        const wrong = collectLogin(held, answer.orderId, login, {}, { nonce: WRONG_NONCE });
+        await untilAtGate(holding.gate, wrong);
+        expect(await jsonOf(await collect(right))).toEqual({ status: "password-step" });
+        holding.gate.open();
+        expect(await problemIn(await wrong)).toEqual(ORDER_FAILED);
+      } finally {
+        await holding.pool.end();
+      }
+      expect(await orderRow(answer.orderId)).toMatchObject({ status: "failed", identity_id: null, personal_identity_number: null });
+      expect(requestsOf("cancel", started.orderRef)).toBe(0);
+      expect((await confirmLogin(standServer, answer.orderId, person.password, login)).status).toBe(422);
+    });
   });
 
   it("leaves no token in an answer or a report, and no secret in clear in the database", async () => {
     expect(standServer.providerStarts.length).toBeGreaterThan(0);
     expectNoTokensButIssuedFromSignInApps();
-    await expectNoSecretsAtRestFromSignInApps(db, { deviceAddresses: ["::ffff:203.0.113.91", "::ffff:203.0.113.95", "::ffff:203.0.113.99", "198.51.100.97"] });
+    await expectNoSecretsAtRestFromSignInApps(db, { deviceAddresses: ["::ffff:203.0.113.88", "::ffff:203.0.113.91", "::ffff:203.0.113.95", "::ffff:203.0.113.99", "198.51.100.97"] });
   });
 });

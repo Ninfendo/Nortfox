@@ -44,19 +44,23 @@
 //   same 422. A pending order asks the provider once the pace lets it: two
 //   seconds after the order last asked, the check claims the right to ask in
 //   a transaction of its own (access.claim_bankid_collect), so of two at
-//   once one asks; the claim holds the order for its whole ask, as a
-//   sign-in's does (the lease, 0020). A collect that may not ask answers
+//   once one asks; the claim holds the order for its whole ask, and the ask
+//   starts within a second of the claim's time or not at all, as a sign-in's
+//   does (the lease, 0020). A collect that does not ask answers
 //   pending, with the hint code that the order kept, and for another device
 //   the QR data of its own second. Pending gives BankID's hint code, which the
 //   order keeps, and for another device fresh QR data; failed fails the order,
 //   which keeps BankID's failed code for every later collect. A code that the
 //   order cannot keep is left out and reported, and when NortFox failed the
-//   order while this collect asked, the collect answers the order as it is.
+//   order while this collect asked, the collect answers the order as it is
+//   for BankID's pending, failed and maintenance answers.
 //   The provider's error answers by the table of auth/bankid/errors.ts, as a
 //   sign-in's does: 502 bankid-failed after BankID's cancel, pending while
 //   BankID is down for maintenance and 502 at the third time in a row, and
 //   500 for an error of NortFox's own, which marks the order, so each later
-//   collect answers 500 again. Complete: an order for
+//   collect answers 500 again. On an order that NortFox failed meanwhile,
+//   BankID's failure still answers 502, with no cancel, and an error of
+//   NortFox's own 500, with no mark. Complete: an order for
 //   this device first checks the device's address, as a sign-in's does, and
 //   fails with the same 422 when
 //   BankID saw the device at another address than its public start address
@@ -110,6 +114,7 @@ import {
   BANKID_NOT_CONFIGURED,
   BANKID_ORDER_MS,
   DEFAULT_RETURN_PATHS,
+  askStartsInTime,
   devicePasses,
   keptHintCode,
   leaseEnd,
@@ -384,7 +389,9 @@ async function failedAtBankId(call: CheckCall, provider: BankIdProvider, order: 
  * row fails the order as BankID's failure does, with BankID's cancel and 502.
  * An error of NortFox's own fails the order with the own-error mark, and is
  * thrown on, so the surface answers 500 and reports it once. An order that
- * NortFox failed meanwhile answers as it is.
+ * NortFox failed meanwhile answers as it is on BankID's maintenance; BankID's
+ * failure still answers 502, with no cancel, and an error of NortFox's own
+ * 500, with no mark.
  */
 async function collectFailed(
   call: CheckCall,
@@ -490,9 +497,11 @@ export const collectBankIdVerificationHandler = handlePerson<typeof collectBankI
         return ok({ settled: order });
       }
       // The pace: a collect asks the provider two seconds after the order last asked, and one that may not answers from the order as it is.
-      // The claim holds the order until its ask has its answer, or the provider's time-out has passed (the lease).
-      const lease = leaseEnd(at);
-      if (!(await claimInCheck(call, order, at, lease))) {
+      // The claim holds the order until its ask has its answer, or the provider's time-out has passed (the lease). The ask starts within a
+      // second of the claim's time, or not at all, so its time-out ends by the lease, however long the claim waited for the database.
+      const claimed = call.now();
+      const lease = leaseEnd(claimed);
+      if (!(await claimInCheck(call, order, claimed, lease)) || !askStartsInTime(claimed, call.now())) {
         return ok({ waiting: order });
       }
       let collected: BankIdCollected;

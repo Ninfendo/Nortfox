@@ -16,9 +16,10 @@
 // most once every two seconds per order (access.claim_bankid_collect; plan
 // F23): one that may not ask answers pending with the hint code that the
 // order kept, BankID's last, and the QR data of its own second. A claim holds
-// the order for its whole ask: its lease ends at the claim's time plus the
-// provider's time-out, and the note of the answer sets the last ask back to
-// the answer's time (0020). A hint code that the order cannot keep, of another
+// the order for its whole ask: its lease ends at the claim's time plus a
+// second and the provider's time-out, the ask starts within that second or
+// not at all, and the note of the answer sets the last ask back to the
+// answer's time (0020). A hint code that the order cannot keep, of another
 // form or a pending order's code for a failed one, is left out of the answer
 // too, and reported (issue section 6).
 
@@ -97,16 +98,30 @@ export function freshQrData(installKey: InstallKey, order: QrSource, at: Date): 
 }
 
 /**
- * How long a collect's claim holds the order while it asks the provider: the
- * provider's own time-out (relying-party.ts), so no second collect asks before
- * the first has its answer or has failed. The note of the answer sets the last
- * ask back to the answer's time.
+ * How long after its claim's time a collect may still start its ask of the
+ * provider: a second. The claim's write can wait for a connection of the
+ * database's pool, and a collect whose claim waited longer asks nothing, so
+ * the ask's time-out always ends by the lease.
  */
-export const BANKID_ASK_LEASE_MS = REQUEST_TIMEOUT_MS;
+export const BANKID_ASK_START_MS = 1000;
+
+/**
+ * How long a collect's claim holds the order while it asks the provider: the
+ * second its ask may wait to start, and the provider's own time-out
+ * (relying-party.ts), so no second collect asks before the first has its
+ * answer or has failed. The note of the answer sets the last ask back to the
+ * answer's time.
+ */
+export const BANKID_ASK_LEASE_MS = BANKID_ASK_START_MS + REQUEST_TIMEOUT_MS;
 
 /** The end of the lease of a claim at `at`. */
 export function leaseEnd(at: Date): Date {
   return new Date(at.getTime() + BANKID_ASK_LEASE_MS);
+}
+
+/** Whether the ask of a claim at `claimed` may start at `now`: within BANKID_ASK_START_MS of the claim, so its time-out ends by the lease. */
+export function askStartsInTime(claimed: Date, now: Date): boolean {
+  return now.getTime() - claimed.getTime() <= BANKID_ASK_START_MS;
 }
 
 /**

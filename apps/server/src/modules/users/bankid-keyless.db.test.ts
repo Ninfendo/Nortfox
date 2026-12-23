@@ -20,6 +20,7 @@ import { deleteIdentity } from "../../../test/identities.ts";
 import { expectNoTokensButIssuedFromSignInApps } from "../../../test/oauth.ts";
 import { addSignInIdentity, expectNoSecretsAtRestFromSignInApps, jsonOf, signInApp, testClock, writeAs, type SignInApp, type TestIdentity } from "../../../test/sign-in.ts";
 import { InstallKey } from "../../auth/install-key.ts";
+import { BANKID_ASK_LEASE_MS } from "../auth/bankid/orders.ts";
 import { tokenHash } from "../../auth/tokens.ts";
 
 describe("the keyless BankID verification", () => {
@@ -131,8 +132,9 @@ describe("the keyless BankID verification", () => {
     const row = await superuser.query<{ collected_at: Date; hint_code: string | null }>("SELECT collected_at, hint_code FROM access.bankid_orders WHERE token_hash = $1", [
       tokenHash(order.orderId),
     ]);
-    // The check's claim committed, with its lease of the provider's time-out; the run's note of the hint code rolled back.
-    expect(row.rows[0]).toEqual({ collected_at: new Date(claimedAt + 10_000), hint_code: null });
+    // The check's claim committed, with its lease of a second and the provider's time-out; the run's note of the hint code rolled back.
+    expect(BANKID_ASK_LEASE_MS).toBe(11_000);
+    expect(row.rows[0]).toEqual({ collected_at: new Date(claimedAt + BANKID_ASK_LEASE_MS), hint_code: null });
   });
 
   it("leaves no token in an answer or a report, and no secret in clear in the database", async () => {

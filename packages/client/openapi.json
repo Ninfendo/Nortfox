@@ -3416,7 +3416,7 @@
             }
           },
           "429": {
-            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "description": "Too many attempts, or too many requests from one address, or with one login cookie at the BankID sign-in: wait the seconds that Retry-After gives before the next one.",
             "headers": {
               "Retry-After": {
                 "description": "The whole seconds to wait before the next attempt.",
@@ -3582,7 +3582,7 @@
             }
           },
           "429": {
-            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "description": "Too many attempts, or too many requests from one address, or with one login cookie at the BankID sign-in: wait the seconds that Retry-After gives before the next one.",
             "headers": {
               "Retry-After": {
                 "description": "The whole seconds to wait before the next attempt.",
@@ -3733,7 +3733,7 @@
             }
           },
           "429": {
-            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "description": "Too many attempts, or too many requests from one address, or with one login cookie at the BankID sign-in: wait the seconds that Retry-After gives before the next one.",
             "headers": {
               "Retry-After": {
                 "description": "The whole seconds to wait before the next attempt.",
@@ -4297,7 +4297,7 @@
             }
           },
           "429": {
-            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "description": "Too many attempts, or too many requests from one address, or with one login cookie at the BankID sign-in: wait the seconds that Retry-After gives before the next one.",
             "headers": {
               "Retry-After": {
                 "description": "The whole seconds to wait before the next attempt.",
@@ -4500,7 +4500,7 @@
             }
           },
           "429": {
-            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "description": "Too many attempts, or too many requests from one address, or with one login cookie at the BankID sign-in: wait the seconds that Retry-After gives before the next one.",
             "headers": {
               "Retry-After": {
                 "description": "The whole seconds to wait before the next attempt.",
@@ -7399,7 +7399,7 @@
             }
           },
           "429": {
-            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "description": "Too many attempts, or too many requests from one address, or with one login cookie at the BankID sign-in: wait the seconds that Retry-After gives before the next one.",
             "headers": {
               "Retry-After": {
                 "description": "The whole seconds to wait before the next attempt.",
@@ -7584,7 +7584,7 @@
             }
           },
           "429": {
-            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "description": "Too many attempts, or too many requests from one address, or with one login cookie at the BankID sign-in: wait the seconds that Retry-After gives before the next one.",
             "headers": {
               "Retry-After": {
                 "description": "The whole seconds to wait before the next attempt.",
@@ -10076,7 +10076,7 @@
             }
           },
           "429": {
-            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "description": "Too many attempts, or too many requests from one address, or with one login cookie at the BankID sign-in: wait the seconds that Retry-After gives before the next one.",
             "headers": {
               "Retry-After": {
                 "description": "The whole seconds to wait before the next attempt.",
@@ -10276,7 +10276,7 @@
             }
           },
           "429": {
-            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "description": "Too many attempts, or too many requests from one address, or with one login cookie at the BankID sign-in: wait the seconds that Retry-After gives before the next one.",
             "headers": {
               "Retry-After": {
                 "description": "The whole seconds to wait before the next attempt.",
@@ -10480,7 +10480,7 @@
             }
           },
           "429": {
-            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "description": "Too many attempts, or too many requests from one address, or with one login cookie at the BankID sign-in: wait the seconds that Retry-After gives before the next one.",
             "headers": {
               "Retry-After": {
                 "description": "The whole seconds to wait before the next attempt.",
@@ -10686,7 +10686,7 @@
             }
           },
           "429": {
-            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "description": "Too many attempts, or too many requests from one address, or with one login cookie at the BankID sign-in: wait the seconds that Retry-After gives before the next one.",
             "headers": {
               "Retry-After": {
                 "description": "The whole seconds to wait before the next attempt.",
@@ -10885,7 +10885,7 @@
             }
           },
           "429": {
-            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "description": "Too many attempts, or too many requests from one address, or with one login cookie at the BankID sign-in: wait the seconds that Retry-After gives before the next one.",
             "headers": {
               "Retry-After": {
                 "description": "The whole seconds to wait before the next attempt.",
@@ -11073,7 +11073,7 @@
             }
           },
           "429": {
-            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "description": "Too many attempts, or too many requests from one address, or with one login cookie at the BankID sign-in: wait the seconds that Retry-After gives before the next one.",
             "headers": {
               "Retry-After": {
                 "description": "The whole seconds to wait before the next attempt.",
@@ -11279,7 +11279,7 @@
             }
           },
           "429": {
-            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "description": "Too many attempts, or too many requests from one address, or with one login cookie at the BankID sign-in: wait the seconds that Retry-After gives before the next one.",
             "headers": {
               "Retry-After": {
                 "description": "The whole seconds to wait before the next attempt.",
@@ -11449,7 +11449,7 @@
             }
           },
           "429": {
-            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "description": "Too many attempts, or too many requests from one address, or with one login cookie at the BankID sign-in: wait the seconds that Retry-After gives before the next one.",
             "headers": {
               "Retry-After": {
                 "description": "The whole seconds to wait before the next attempt.",
@@ -11596,7 +11596,7 @@
             }
           },
           "429": {
-            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "description": "Too many attempts, or too many requests from one address, or with one login cookie at the BankID sign-in: wait the seconds that Retry-After gives before the next one.",
             "headers": {
               "Retry-After": {
                 "description": "The whole seconds to wait before the next attempt.",
@@ -11746,7 +11746,7 @@
             }
           },
           "429": {
-            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "description": "Too many attempts, or too many requests from one address, or with one login cookie at the BankID sign-in: wait the seconds that Retry-After gives before the next one.",
             "headers": {
               "Retry-After": {
                 "description": "The whole seconds to wait before the next attempt.",
@@ -12529,7 +12529,7 @@
             }
           },
           "429": {
-            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "description": "Too many attempts, or too many requests from one address, or with one login cookie at the BankID sign-in: wait the seconds that Retry-After gives before the next one.",
             "headers": {
               "Retry-After": {
                 "description": "The whole seconds to wait before the next attempt.",
@@ -12704,7 +12704,7 @@
             }
           },
           "429": {
-            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "description": "Too many attempts, or too many requests from one address, or with one login cookie at the BankID sign-in: wait the seconds that Retry-After gives before the next one.",
             "headers": {
               "Retry-After": {
                 "description": "The whole seconds to wait before the next attempt.",
@@ -12831,7 +12831,7 @@
             }
           },
           "429": {
-            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "description": "Too many attempts, or too many requests from one address, or with one login cookie at the BankID sign-in: wait the seconds that Retry-After gives before the next one.",
             "headers": {
               "Retry-After": {
                 "description": "The whole seconds to wait before the next attempt.",
@@ -12989,7 +12989,7 @@
             }
           },
           "429": {
-            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "description": "Too many attempts, or too many requests from one address, or with one login cookie at the BankID sign-in: wait the seconds that Retry-After gives before the next one.",
             "headers": {
               "Retry-After": {
                 "description": "The whole seconds to wait before the next attempt.",
@@ -13125,7 +13125,7 @@
             }
           },
           "429": {
-            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "description": "Too many attempts, or too many requests from one address, or with one login cookie at the BankID sign-in: wait the seconds that Retry-After gives before the next one.",
             "headers": {
               "Retry-After": {
                 "description": "The whole seconds to wait before the next attempt.",
@@ -13297,7 +13297,7 @@
             }
           },
           "429": {
-            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "description": "Too many attempts, or too many requests from one address, or with one login cookie at the BankID sign-in: wait the seconds that Retry-After gives before the next one.",
             "headers": {
               "Retry-After": {
                 "description": "The whole seconds to wait before the next attempt.",
@@ -13668,7 +13668,7 @@
             }
           },
           "429": {
-            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "description": "Too many attempts, or too many requests from one address, or with one login cookie at the BankID sign-in: wait the seconds that Retry-After gives before the next one.",
             "headers": {
               "Retry-After": {
                 "description": "The whole seconds to wait before the next attempt.",
@@ -13875,7 +13875,7 @@
             }
           },
           "429": {
-            "description": "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+            "description": "Too many attempts, or too many requests from one address, or with one login cookie at the BankID sign-in: wait the seconds that Retry-After gives before the next one.",
             "headers": {
               "Retry-After": {
                 "description": "The whole seconds to wait before the next attempt.",
