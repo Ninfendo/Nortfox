@@ -181,19 +181,19 @@ NortFox's own page. An AI client asks to work in NortFox for its person, who app
 
 **Language.** Swedish before sign-in; after sign-in the person's language.
 
-**Scope labels:**
+**Scope labels**, as packages/i18n holds them (`scope.<name>`), one for each name of `SCOPES`:
 
 | Scope | Label | Scope | Label |
 |---|---|---|---|
-| `companyinformation` | Företagsuppgifter | `currency` | Valutor |
-| `profile` | Din profil | `supplier` | Leverantörer |
+| `companyinformation` | Företagsinformation | `currency` | Valutor |
+| `profile` | Profil | `supplier` | Leverantörer |
 | `companies` | Företag | `supplierinvoice` | Leverantörsfakturor |
 | `users` | Användare | `payment` | Betalningar |
-| `tokens` | API-nycklar och åtkomst | `connectfile` | Koppla filer |
+| `tokens` | API-token | `connectfile` | Koppla filer |
 | `bookkeeping` | Bokföring | `inbox` | Inkorg |
 | `settings` | Inställningar | `archive` | Arkiv |
 | `costcenter` | Kostnadsställen | `deletevoucher` | Radera verifikationer |
-| `project` | Projekt | | |
+| `project` | Projekt | `integrations` | Integrationer |
 
 ## 7. The invitation page (`/invitations/<token>`)
 
