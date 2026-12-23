@@ -151,10 +151,14 @@ const REQUEST_ID = "nfq_MadeUpRequestIdOfTheRouterTest_000000000001";
 const LINK_PAGES_READ = {
   getLoginMethods: () => Promise.resolve(NO_METHODS),
   getAuthorizationRequest: () => Promise.resolve({ clientName: "Testklienten Kassaboken", redirectHost: "127.0.0.1", scopes: ["profile" as const], companies: [] }),
+  getInvitation: () => Promise.resolve({ name: "Nora Vik", email: "nora.vik@example.org", expiresAt: "2026-12-30T10:00:00.000Z", companyName: COMPANY.name, inviterName: "Elsa Lind" }),
 };
 
 /** Each page of slice 2c's links, at an address with its query, and what shows it signed out and signed in. */
-const LINK_PAGES: readonly (readonly [string, string, string])[] = [[`/oauth/authorize?request=${REQUEST_ID}&error=sign-in-failed`, t("consent.sign-in-title"), t("consent.title")]];
+const LINK_PAGES: readonly (readonly [string, string, string])[] = [
+  [`/oauth/authorize?request=${REQUEST_ID}&error=sign-in-failed`, t("consent.sign-in-title"), t("consent.title")],
+  ["/invitations/nfi_MadeUpInvitationTokenOfTheRouterTest_000001?from=mail", t("invitation.title", { company: COMPANY.name }), t("invitation.title", { company: COMPANY.name })],
+];
 
 describe("the pages that slice 2c's links open (plan 2.17, part 6)", () => {
   it.each(LINK_PAGES)("keep %s with its query, signed out", async (at, signedOutHeading) => {

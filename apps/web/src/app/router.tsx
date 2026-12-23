@@ -17,13 +17,18 @@
 // The pages that slice 2c's links open stand before each state's catch-all,
 // signed out and signed in, so each keeps its address and its query, which
 // hold the request's id or the link's token (plan 2.17, part 6): the
-// consent page, /oauth/authorize. Each is a code-split file of its own.
-// Slice 2f adds its own routes before the catch-alls too.
+// consent page, /oauth/authorize, and the invitation page,
+// /invitations/<token>. Each is a code-split file of its own. Slice 2f adds
+// its own routes before the catch-alls too. Such a page may send the person
+// on, with a notice for the next page (landing.ts): the router keeps it in
+// memory, takes the person there as soon as the session's routes hold that
+// page, and drops it once the person leaves the page that gave it or the
+// page that shows it.
 // While the session is read, nothing shows. When it cannot be read, the
 // server-failed look shows, and its "Försök igen" is busy while the session
 // is read again: one read at a time (plan 2.9).
 
-import { Suspense, useState } from "react";
+import { Suspense, useCallback, useState } from "react";
 import { Route, Routes, useLocation } from "react-router";
 import { errorIdOf } from "../api/call.ts";
 import { LoginPage } from "../login/login-page.tsx";
@@ -32,6 +37,7 @@ import { texts } from "../texts.ts";
 import { lazyPage } from "./chunk-reload.tsx";
 import { ServerFailed } from "./failure.tsx";
 import { GoTo } from "./go.tsx";
+import type { Landing } from "./landing.ts";
 import { OutsidePage } from "./outside.tsx";
 import { keyOf, useSession } from "./session.tsx";
 
@@ -43,6 +49,7 @@ import { keyOf, useSession } from "./session.tsx";
  */
 const CompaniesPage = lazyPage(() => import("../companies/companies-page.tsx"));
 const ConsentPage = lazyPage(() => import("../oauth/consent-page.tsx"));
+const InvitationPage = lazyPage(() => import("../invitations/invitation-page.tsx"));
 const Frame = lazyPage(() => import("../frame/frame.tsx"));
 
 /**
@@ -61,6 +68,12 @@ interface SidebarChoice {
   readonly expanded: boolean;
 }
 
+/** A landing that a page gave: where it was given, and whether the person has come to its page. */
+interface Given extends Landing {
+  readonly at: string;
+  readonly landed: boolean;
+}
+
 /** The routes; a test may give the frame its own menu, pages and place (FrameProps). */
 export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
   const { state, read } = useSession();
@@ -69,6 +82,26 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
   // The frame goes with its company, but the person's choice of the sidebar stays: a switch reloads data, not the app.
   const [sidebar, setSidebar] = useState<SidebarChoice | undefined>(undefined);
   const [retrying, setRetrying] = useState(false);
+  // The next page that a page outside the app gave, with its notice, in memory only.
+  const [given, setGiven] = useState<Given | undefined>(undefined);
+  const land = useCallback(
+    (landing: Landing) => {
+      setGiven({ ...landing, at: pathname, landed: false });
+    },
+    [pathname],
+  );
+  // The login page is the signed-out routes', the picker the signed-in ones'.
+  const holds = (path: Landing["path"]) => (state.status === "signed-out" ? path === "/login" : state.status === "signed-in" && path === "/companies");
+  // React renders again at once with the new state, before the routes render.
+  if (given !== undefined) {
+    if (given.landed ? pathname !== given.path : pathname !== given.at && pathname !== given.path) {
+      setGiven(undefined);
+    } else if (!given.landed && pathname === given.path && holds(given.path)) {
+      setGiven({ ...given, landed: true });
+    }
+  }
+  const pending = given !== undefined && !given.landed && pathname !== given.path && holds(given.path) ? given.path : undefined;
+  const noticeOn = (path: Landing["path"]) => (given?.path === path && pathname === path ? given.notice : undefined);
   // A busy button takes no click, so the session is read once at a time.
   const retry = () => {
     setRetrying(true);
@@ -86,6 +119,9 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
         </OutsidePage>
       );
     case "signed-out":
+      if (pending !== undefined) {
+        return <GoTo to={pending} replace />;
+      }
       return (
         <Routes>
           <Route path="/login" element={<LoginPage />} />
@@ -94,6 +130,14 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
             element={
               <Suspense fallback={null}>
                 <ConsentPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="/invitations/:token"
+            element={
+              <Suspense fallback={null}>
+                <InvitationPage onLand={land} />
               </Suspense>
             }
           />
@@ -112,13 +156,16 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
       } else if (moved.at !== undefined && moved.at !== pathname) {
         setMoved({ key, at: undefined });
       }
+      if (pending !== undefined) {
+        return <GoTo to={pending} replace />;
+      }
       return (
         <Routes key={key}>
           <Route
             path="/companies"
             element={
               <Suspense fallback={null}>
-                <CompaniesPage session={session} />
+                <CompaniesPage session={session} notice={noticeOn("/companies")} />
               </Suspense>
             }
           />
@@ -127,6 +174,14 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
             element={
               <Suspense fallback={null}>
                 <ConsentPage session={session} />
+              </Suspense>
+            }
+          />
+          <Route
+            path="/invitations/:token"
+            element={
+              <Suspense fallback={null}>
+                <InvitationPage session={session} onLand={land} />
               </Suspense>
             }
           />

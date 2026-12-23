@@ -36,11 +36,16 @@
 // A person with no company sees the empty state, and focus that the search
 // field had goes to the page's heading. After a leave during a search with
 // no match left, the whole list's total decides between the empty state and
-// the search's "Inget företag matchar".
+// the search's "Inget företag matchar". After "Koppla ihop med befintligt
+// NortFox ID" on the invitation page, a notice under the heading says that
+// the person is now in the company (login.md, section 7); the router gives
+// it (router.tsx).
 
 import type { CompanyChoice, CompanySummary, Session } from "@nortfox/client";
+import type { Message } from "@nortfox/i18n";
 import { FieldError, Input } from "@nortfox/ui";
 import { useQueryClient } from "@tanstack/react-query";
+import { CircleCheck } from "lucide-react";
 import { startTransition, useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { useGo } from "../app/go.tsx";
 import { LogoutButton } from "../app/logout.tsx";
@@ -71,7 +76,7 @@ interface Acted {
   readonly last: "choose" | "leave";
 }
 
-export default function CompaniesPage({ session }: { readonly session: Session }) {
+export default function CompaniesPage({ session, notice }: { readonly session: Session; readonly notice?: Message | undefined }) {
   const { user } = session;
   const heading = useRef<HTMLHeadingElement>(null);
   return (
@@ -79,6 +84,12 @@ export default function CompaniesPage({ session }: { readonly session: Session }
       <h1 ref={heading} tabIndex={-1} className="text-2xl font-semibold outline-none">
         {texts.t("companies.title")}
       </h1>
+      {notice !== undefined && (
+        <p role="status" className="flex items-start gap-2 rounded-lg bg-ok-tint p-3 text-ok-ink">
+          <CircleCheck aria-hidden className="mt-0.5 size-4 shrink-0" />
+          <span>{texts.text(notice)}</span>
+        </p>
+      )}
       <p className="text-muted-foreground">
         {user.name}, {user.email}
       </p>
