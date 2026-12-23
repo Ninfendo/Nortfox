@@ -41,10 +41,19 @@ export interface GitHub {
   remove(path: string): Promise<void>;
 }
 
+/**
+ * Sends each request on a new connection (agent: false), and closes it after
+ * the answer. Node's global agent keeps a connection open for the next
+ * request. A check runs git with spawnSync between two requests, which blocks
+ * the event loop, and git can take longer than the server keeps an idle
+ * connection open. The next request then goes out on that connection just as
+ * the server's late timer closes it, and fails with ECONNRESET (#187). A check
+ * sends a few requests, so a new connection for each costs little.
+ */
 export const nodeTransport: Transport = (method, url, headers) =>
   new Promise((resolve, reject) => {
     const send = url.startsWith("http:") ? httpRequest : httpsRequest;
-    const outgoing = send(url, { method, headers }, (incoming) => {
+    const outgoing = send(url, { method, headers, agent: false }, (incoming) => {
       let body = "";
       incoming.setEncoding("utf8");
       incoming.on("data", (chunk: string) => {

@@ -20,11 +20,20 @@ export interface FakeGitHub {
   close(): Promise<void>;
 }
 
+export interface FakeOptions {
+  /**
+   * How long the server keeps an idle connection open, in milliseconds, as
+   * node:http's keepAliveTimeout. Node's default is 5 seconds. Node closes
+   * the connection one second later still (keepAliveTimeoutBuffer).
+   */
+  readonly keepAliveTimeout?: number;
+}
+
 /**
  * Routes are keyed "METHOD /path?query". An unknown route answers 404. In a
  * header value, "{base}" stands for the server's own address.
  */
-export async function startFakeGitHub(routes: Routes): Promise<FakeGitHub> {
+export async function startFakeGitHub(routes: Routes, options: FakeOptions = {}): Promise<FakeGitHub> {
   const requests: string[] = [];
   let base = "";
   const server: Server = createServer((request, response) => {
@@ -40,6 +49,9 @@ export async function startFakeGitHub(routes: Routes): Promise<FakeGitHub> {
     response.writeHead(answer.status ?? 200, headers);
     response.end(answer.body === undefined ? "" : JSON.stringify(answer.body));
   });
+  if (options.keepAliveTimeout !== undefined) {
+    server.keepAliveTimeout = options.keepAliveTimeout;
+  }
   await new Promise<void>((resolve) => {
     server.listen(0, "127.0.0.1", resolve);
   });
