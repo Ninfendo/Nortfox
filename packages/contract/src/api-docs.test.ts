@@ -225,7 +225,7 @@ function verificationKind(operation: Operation): "password" | "change" | undefin
 
 /** The ids of the registry's operations whose verification is of `kind`. */
 function verifiedBy(kind: "password" | "change"): string[] {
-  return REGISTRY.filter((operation) => verificationKind(operation as Operation) === kind).map((operation) => operation.operationId);
+  return REGISTRY.filter((operation) => verificationKind(operation) === kind).map((operation) => operation.operationId);
 }
 
 describe("docs/api.md's BankID verification", () => {
