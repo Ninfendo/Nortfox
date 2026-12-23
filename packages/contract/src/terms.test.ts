@@ -82,7 +82,7 @@ const SCHEMAS: Readonly<Record<string, readonly string[]>> = {
   OidcLink: ["provider", "name", "kind", "accountLabel", "linkedAt"],
   OidcLinkStart: ["location"],
   // Slice 2d, part 2: the appearance and the login methods.
-  AppearanceValues: ["style", "base", "accent", "chart", "mode", "radius", "menu", "menuAccent", "body", "heading", "density", "rowTint", "numberFormat"],
+  AppearanceValues: ["style", "base", "accent", "chart", "mode", "radius", "menu", "menuAccent", "body", "heading", "density", "rowTint", "numberFormat", "singleKeyShortcuts"],
   MyAppearance: ["source", "values"],
   AppearanceCatalogue: ["style", "base", "accent", "chart", "mode", "radius", "menu", "menuAccent", "body", "heading", "density", "rowTint", "numberFormat", "locks"],
   LoginMethods: ["bankId", "oidcProviders", "logos"],

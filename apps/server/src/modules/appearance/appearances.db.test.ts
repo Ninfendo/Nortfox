@@ -5,13 +5,16 @@
 // app reads and writes only the row of the transaction's person, under
 // forced row level security, and nothing with no person set. Each value is
 // a short id, so no CSS text can be stored, even by a bug of the server. It
-// keeps no history: a person's look is no company's data. The people are
-// made up.
+// keeps no history: a person's look is no company's data. A later
+// migration adds the one-key shortcuts switch, single_key_shortcuts, true by
+// default, so a row saved before it reads true (I32; plan 2.10 and 2.11).
+// The people are made up.
 
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { CHECK_VIOLATION, INSUFFICIENT_PRIVILEGE, expectError, freshDatabase, type TestDatabase } from "../../../test/database.ts";
+import { CHECK_VIOLATION, INSUFFICIENT_PRIVILEGE, emptyDatabase, expectError, freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { addIdentity, anonymously, asPerson } from "../../../test/identities.ts";
+import { migrate, readMigrations } from "../../db/migrate.ts";
 
 /** The value columns, in the table's order, and each one's value in the default look. */
 const VALUES = {
@@ -65,6 +68,7 @@ describe("access.appearances", () => {
       { name: "identity_id", type: "uuid", nullable: false },
       ...COLUMNS.map((name) => ({ name, type: "text", nullable: false })),
       { name: "updated_at", type: "timestamp with time zone", nullable: false },
+      { name: "single_key_shortcuts", type: "boolean", nullable: false },
     ]);
     await expectError(owner.query(INSERT, [bodil, ...values(), AT]), "23505");
   });
@@ -125,11 +129,64 @@ describe("access.appearances", () => {
     await owner.query("DELETE FROM access.appearances WHERE identity_id = $1", [alva]);
   });
 
+  it("keeps the one-key shortcuts switch, whose column's default is true, and lets the person turn their own off (I32)", async () => {
+    const found = await owner.query<{ fallback: string }>(
+      `SELECT pg_catalog.pg_get_expr(d.adbin, d.adrelid) AS fallback FROM pg_catalog.pg_attrdef AS d
+       JOIN pg_catalog.pg_attribute AS a ON a.attrelid = d.adrelid AND a.attnum = d.adnum
+       WHERE d.adrelid = 'access.appearances'::pg_catalog.regclass AND a.attname = 'single_key_shortcuts'`,
+    );
+    expect(found.rows).toEqual([{ fallback: "true" }]);
+    await asPerson(app, alva, () => app.query(INSERT, [alva, ...values(), AT]));
+    const shortcuts = async () => (await owner.query<{ on: boolean }>("SELECT single_key_shortcuts AS on FROM access.appearances WHERE identity_id = $1", [alva])).rows;
+    expect(await shortcuts()).toEqual([{ on: true }]);
+    await asPerson(app, alva, () => app.query("UPDATE access.appearances SET single_key_shortcuts = false WHERE identity_id = $1", [alva]));
+    expect(await shortcuts()).toEqual([{ on: false }]);
+    // No other person changes it.
+    await asPerson(app, bodil, async () => {
+      expect((await app.query("UPDATE access.appearances SET single_key_shortcuts = true WHERE identity_id = $1", [alva])).rowCount).toBe(0);
+    });
+    expect(await shortcuts()).toEqual([{ on: false }]);
+    await owner.query("DELETE FROM access.appearances WHERE identity_id = $1", [alva]);
+  });
+
+  it("keeps the person policies of the table as they were, with the owner's", async () => {
+    const found = await owner.query<{ name: string; command: string }>(
+      "SELECT policyname::text AS name, cmd::text AS command FROM pg_catalog.pg_policies WHERE schemaname = 'access' AND tablename = 'appearances' ORDER BY policyname",
+    );
+    expect(found.rows.filter((row) => row.name.startsWith("person_"))).toEqual([
+      { name: "person_delete", command: "DELETE" },
+      { name: "person_insert", command: "INSERT" },
+      { name: "person_select", command: "SELECT" },
+      { name: "person_update", command: "UPDATE" },
+    ]);
+    expect(found.rows).toHaveLength(5);
+  });
+
   it("writes no history: a person's look is no company's data", async () => {
     const before = await owner.query<{ count: number }>("SELECT count(*)::int AS count FROM audit.history");
     await asPerson(app, alva, () => app.query(INSERT, [alva, ...values({ mode: "dark" }), AT]));
     await asPerson(app, alva, () => app.query("UPDATE access.appearances SET mode = 'system' WHERE identity_id = $1", [alva]));
     await asPerson(app, alva, () => app.query("DELETE FROM access.appearances WHERE identity_id = $1", [alva]));
     expect((await owner.query<{ count: number }>("SELECT count(*)::int AS count FROM audit.history")).rows).toEqual(before.rows);
+  });
+});
+
+describe("access.appearances before the switch", () => {
+  it("gives a row saved before the migration that adds the one-key shortcuts switch the switch on (I32)", async () => {
+    const migrations = readMigrations();
+    const at = migrations.findIndex((migration) => migration.name.endsWith("_single_key_shortcuts.sql"));
+    expect(at).toBeGreaterThan(0);
+    const db = await emptyDatabase();
+    try {
+      const owner = await db.connect("owner");
+      await migrate(owner, migrations.slice(0, at));
+      const person = await addIdentity(owner, { name: "Cecilia Holm" });
+      await owner.query(INSERT, [person, ...Object.values(VALUES), AT]);
+      expect(await migrate(owner, migrations)).toEqual(migrations.slice(at).map((migration) => migration.name));
+      const found = await owner.query<{ on: boolean }>("SELECT single_key_shortcuts AS on FROM access.appearances WHERE identity_id = $1", [person]);
+      expect(found.rows).toEqual([{ on: true }]);
+    } finally {
+      await db.close();
+    }
   });
 });

@@ -97,10 +97,17 @@ describe("the catalogue's ids, in theming.md's order", () => {
       density: "compact",
       rowTint: "action",
       numberFormat: "browser",
+      singleKeyShortcuts: true,
     });
-    for (const [setting, value] of Object.entries(DEFAULT_APPEARANCE)) {
-      expect(isAppearanceValue(setting as keyof typeof APPEARANCE_SETTINGS, value)).toBe(true);
+    for (const setting of Object.keys(APPEARANCE_SETTINGS) as (keyof typeof APPEARANCE_SETTINGS)[]) {
+      expect(isAppearanceValue(setting, DEFAULT_APPEARANCE[setting])).toBe(true);
     }
+  });
+
+  it("holds the one-key shortcuts switch outside the settings of ids, on by default, as theming.md has it (plan 2.10)", () => {
+    expect(Object.keys(APPEARANCE_SETTINGS)).not.toContain("singleKeyShortcuts");
+    expect(DEFAULT_APPEARANCE.singleKeyShortcuts).toBe(true);
+    expect(theming).toContain(`"singleKeyShortcuts": true, //`);
   });
 
   it("tells a value of a setting from any other", () => {

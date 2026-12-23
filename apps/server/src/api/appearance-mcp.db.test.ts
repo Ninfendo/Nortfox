@@ -65,6 +65,17 @@ describe("the appearance and the login methods through MCP", () => {
     expect((await writeAs(server, company.session, "DELETE", "/v1/me/appearance", undefined)).status).toBe(204);
   });
 
+  it("saves the one-key shortcuts switch through the tool as REST does, and refuses a string for it at its pointer (I32)", async () => {
+    const values = { ...DEFAULT_APPEARANCE, singleKeyShortcuts: false };
+    expect(await callTool(withProfile, "updateMyAppearance", { ...values, idempotencyKey: randomUUID() })).toEqual({ isError: false, structured: { source: "own", values } });
+    expect(await rest("/v1/me/appearance")).toEqual({ source: "own", values });
+    const refused = await callTool(withProfile, "updateMyAppearance", { ...DEFAULT_APPEARANCE, singleKeyShortcuts: "false", idempotencyKey: randomUUID() });
+    expect(refused.isError).toBe(true);
+    expect(refused.structured).toMatchObject({ status: 400, code: "invalid-request", errors: [{ code: "invalid-type", pointer: "/singleKeyShortcuts" }] });
+    expect(await callTool(withProfile, "resetMyAppearance", { idempotencyKey: randomUUID() })).toEqual({ isError: false, structured: {} });
+    expect(await callTool(withProfile, "getMyAppearance")).toEqual({ isError: false, structured: { source: "company", values: DEFAULT_APPEARANCE } });
+  });
+
   it("refuses a value outside the catalogue through the tool as REST does, at its pointer", async () => {
     const refused = await callTool(withProfile, "updateMyAppearance", { ...DEFAULT_APPEARANCE, style: "red;}", idempotencyKey: randomUUID() });
     expect(refused.isError).toBe(true);

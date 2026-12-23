@@ -54,12 +54,17 @@ const APPEARANCE_FIELDS = {
       "Talformat: how amounts look on screen and how the amount input reads them. browser follows the browser's languages: the first that is Swedish or English decides, and the Swedish form holds with neither. " +
       "space-comma is the Swedish form, -1 234,50, and comma-point the English, -1,234.50. Files and exports keep their fixed formats.",
   }),
+  singleKeyShortcuts: z.boolean().meta({
+    description:
+      "Kortkommandon med en tangent: whether a shortcut of one character with no modifier, such as ?, works. true by default. Esc and the keys with Ctrl work either way. " +
+      "The person's own: no lock, no company layer, and the contrast check ignores it.",
+  }),
 } as const;
 
-/** The values of the appearance, one id per setting, in theming.md's order. */
+/** The values of the appearance, one id per setting in theming.md's order, and the one-key shortcuts switch. */
 export const AppearanceValues = z
   .strictObject(APPEARANCE_FIELDS)
-  .meta({ id: "AppearanceValues", description: "A person's appearance: one id of the catalogue for each setting. Never CSS." });
+  .meta({ id: "AppearanceValues", description: "A person's appearance: one id of the catalogue for each setting, and whether the one-key shortcuts work. Never CSS." });
 
 export type AppearanceValues = z.infer<typeof AppearanceValues>;
 

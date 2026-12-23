@@ -57,7 +57,19 @@ describe("the values of updateMyAppearance", () => {
     const withoutTalformat = Object.fromEntries(Object.entries(DEFAULT_APPEARANCE).filter(([setting]) => setting !== "numberFormat"));
     expect(problemsOf(withoutTalformat)).toEqual([{ code: "invalid-value", pointer: "/numberFormat" }]);
     expect(problemsOf({ ...DEFAULT_APPEARANCE, custom: { h: 250, l: 0.55 } })).toEqual([{ code: "unknown-field", pointer: "/custom" }]);
-    expect(problemsOf({ ...DEFAULT_APPEARANCE, singleKeyShortcuts: true })).toEqual([{ code: "unknown-field", pointer: "/singleKeyShortcuts" }]);
+  });
+
+  it("take the one-key shortcuts switch as a boolean only, which a save names too (plan 2.10, I32)", () => {
+    expect(problemsOf({ ...DEFAULT_APPEARANCE, singleKeyShortcuts: false })).toEqual([]);
+    expect(problemsOf({ ...DEFAULT_APPEARANCE, singleKeyShortcuts: true })).toEqual([]);
+    for (const bad of ["true", "false", 1, 0, null, "on"]) {
+      expect(problemsOf({ ...DEFAULT_APPEARANCE, singleKeyShortcuts: bad }), String(bad)).toEqual([{ code: "invalid-type", pointer: "/singleKeyShortcuts" }]);
+    }
+    const withoutSwitch = Object.fromEntries(Object.entries(DEFAULT_APPEARANCE).filter(([setting]) => setting !== "singleKeyShortcuts"));
+    expect(problemsOf(withoutSwitch)).toEqual([{ code: "missing-field", pointer: "/singleKeyShortcuts" }]);
+    const schema = jsonSchemaOf(AppearanceValues, "input") as { properties: Record<string, { type?: string }>; required: string[] };
+    expect(schema.properties["singleKeyShortcuts"]?.type).toBe("boolean");
+    expect(schema.required).toContain("singleKeyShortcuts");
   });
 
   it("list every allowed value in the schema that openapi.json and the MCP tool carry", () => {
@@ -65,7 +77,7 @@ describe("the values of updateMyAppearance", () => {
     for (const setting of SETTINGS) {
       expect(schema.properties[setting]?.enum, setting).toEqual([...APPEARANCE_SETTINGS[setting]]);
     }
-    expect(schema.required.toSorted()).toEqual(SETTINGS.toSorted());
+    expect(schema.required.toSorted()).toEqual([...SETTINGS, "singleKeyShortcuts"].toSorted());
     expect(schema.additionalProperties).toBe(false);
   });
 });

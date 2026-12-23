@@ -602,6 +602,7 @@ describe("createClient", () => {
       density: "compact",
       rowTint: "action",
       numberFormat: "comma-point",
+      singleKeyShortcuts: false,
     } as const;
     const methods = { bankId: false, oidcProviders: [{ id: "google", name: "Google", kind: "google" }] };
     const answers: Response[] = [
