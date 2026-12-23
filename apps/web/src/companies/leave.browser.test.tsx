@@ -399,17 +399,23 @@ describe("Koppla bort användaren", () => {
       });
       await leave(COMPANY);
       await rowOf(COMPANY_B.name).click();
+      /** The frame at Startsida: the address that the screen shows, and the page's heading, which the picker lacks. The frame's file loads first. */
+      const inFrame = async () => {
+        await expect.poll(() => app.location()).toBe("/");
+        await expect.element(page.getByRole("heading", { level: 1, name: t("start.title") })).toBeVisible();
+      };
       // The server took the choice of B before the leave of A, so the session lives on in B.
       if (first === "choice") {
         chosen.resolve(SESSION_IN_B);
-        await expect.element(page.getByRole("button", { name: new RegExp(`^${COMPANY_B.name}`) })).toBeVisible();
+        await inFrame();
         left.resolve(undefined);
       } else {
         left.resolve(undefined);
         await new Promise((resolve) => setTimeout(resolve, 100));
         chosen.resolve(SESSION_IN_B);
       }
-      await expect.element(page.getByRole("button", { name: new RegExp(`^${COMPANY_B.name}`) })).toBeVisible();
+      await inFrame();
+      // Nothing changes afterwards: the read after the leave finds the session in B.
       await new Promise((resolve) => setTimeout(resolve, 200));
       expect(app.location()).toBe("/");
       expect(page.getByRole("button", { name: t("login.submit") }).elements()).toEqual([]);
@@ -524,6 +530,43 @@ describe("Koppla bort användaren", () => {
     window.dispatchEvent(new Event("focus"));
     await expect.element(page.getByRole("button", { name: t("login.submit") })).toBeVisible();
     await expect.poll(() => heard).toEqual([{ news: "signed-out" }]);
+    other.close();
+  });
+
+  it("tells no tab of an end that another tab's news brings, once the read after a leave found the session alive", async () => {
+    let signedIn = true;
+    let member: readonly Company[] = [COMPANY, COMPANY_B];
+    const getSession = vi.fn(() => (signedIn ? Promise.resolve(SESSION_IN_COMPANY) : Promise.reject(SIGNED_OUT())));
+    const client = fakeClient({
+      getSession,
+      getLoginMethods: () => Promise.resolve(NO_METHODS),
+      listCompanies: () => Promise.resolve(companiesPage(member)),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+      leaveCompany: () => {
+        member = [COMPANY];
+        return Promise.resolve();
+      },
+    });
+    await renderApp(client, "/companies");
+    await expect.element(rowOf(COMPANY_B.name)).toBeVisible();
+    const other = new BroadcastChannel(TAB_CHANNEL);
+    const heard: unknown[] = [];
+    other.addEventListener("message", (event: MessageEvent<unknown>) => {
+      heard.push(event.data);
+    });
+    const reads = getSession.mock.calls.length;
+    // A leave of a company that the session does not work in: the read after it finds the session alive.
+    await leave(COMPANY_B);
+    await expect.element(page.getByRole("status").getByText(t("companies.left", { company: COMPANY_B.name }))).toBeVisible();
+    await expect.poll(() => getSession.mock.calls.length).toBeGreaterThan(reads);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    // Another tab logs out, and tells this one.
+    signedIn = false;
+    other.postMessage({ news: "signed-out" });
+    await expect.element(page.getByRole("button", { name: t("login.submit") })).toBeVisible();
+    // The end came from another tab, which told the others: this tab tells nothing, so two tabs never echo each other.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(heard).toEqual([]);
     other.close();
   });
 

@@ -3,10 +3,13 @@
 // The browser's other tabs (plan 2.1 and D41; issue #13, T1). The session is
 // the browser's, so a sign-in, a company choice and a logout in one tab
 // reach its other tabs at once: the tab tells them on a BroadcastChannel,
-// once its call has succeeded. That is no server call, and the news holds
-// no data: a tab that hears it reads the session from the server itself
-// (session.tsx). One channel serves the tab both ways, so a tab never hears
-// its own news.
+// once its call has succeeded. So does an end of the session that the read
+// after a leave finds, once: the leave may have ended it (D31). No other
+// 401 tells a tab. A tab that hears of an end passes it on only while a
+// leave of its own waits for that read, and then once, so two tabs never
+// echo each other. The news is no server call, and holds no data: a tab
+// that hears it reads the session from the server itself (session.tsx).
+// One channel serves the tab both ways, so a tab never hears its own news.
 
 /** What a tab tells the others. */
 export type TabNews = "signed-in" | "company" | "signed-out";

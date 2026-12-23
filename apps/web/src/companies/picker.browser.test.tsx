@@ -322,6 +322,78 @@ describe("the company picker's page", () => {
     watch.disconnect();
   });
 
+  it("keeps every row shown, and the focus on its row, while the list starts again after three pages, when the fourth page's cursor is refused (docs/api.md, Lists)", async () => {
+    const companies = madeUpCompanies(130);
+    const cursorInvalid = () =>
+      refusal(400, "invalid-request", "Made-up detail of invalid-request.", { errors: [{ code: "cursor-invalid", detail: "Made-up detail of cursor-invalid.", pointer: "/cursor" }] });
+    const held = deferred<ReturnType<typeof companiesPage>>();
+    let firstPages = 0;
+    // The pages before the restart, and after it: the server refuses the cursors that it made before.
+    const listCompanies = vi.fn((input: ListInput) => {
+      switch (input?.cursor) {
+        case undefined:
+          firstPages += 1;
+          return Promise.resolve(companiesPage(companies.slice(0, 40), 130, firstPages === 1 ? "old-2" : "new-2"));
+        case "old-2":
+          return Promise.resolve(companiesPage(companies.slice(40, 80), 130, "old-3"));
+        case "old-3":
+          return Promise.resolve(companiesPage(companies.slice(80, 120), 130, "old-4"));
+        case "new-2":
+          return held.promise;
+        case "new-3":
+          return Promise.resolve(companiesPage(companies.slice(80, 120), 130, "new-4"));
+        case "new-4":
+          return Promise.resolve(companiesPage(companies.slice(120), 130));
+        default:
+          return Promise.reject(cursorInvalid());
+      }
+    });
+    const client = fakeClient({ getSession: () => Promise.resolve(SESSION), listCompanies, listRecentCompanies: () => Promise.resolve({ companies: [] }) });
+    await renderApp(client, "/companies");
+    const all = page.getByRole("region", { name: t("companies.all") });
+    await expect.element(rowOf("Testbolaget Nummer 40 AB")).toBeInTheDocument();
+    rowOf("Testbolaget Nummer 40 AB").element().scrollIntoView();
+    await expect.element(rowOf("Testbolaget Nummer 80 AB")).toBeInTheDocument();
+    rowOf("Testbolaget Nummer 80 AB").element().scrollIntoView();
+    await expect.element(rowOf("Testbolaget Nummer 120 AB")).toBeInTheDocument();
+    const focused = rowOf("Testbolaget Nummer 100 AB").element();
+    focused.focus();
+    // The fewest rows that the list shows from now on, and every failure that shows.
+    let fewest = all.getByRole("listitem").elements().length;
+    const alerts: string[] = [];
+    const watch = new MutationObserver(() => {
+      fewest = Math.min(fewest, all.getByRole("listitem").elements().length);
+      alerts.push(...[...document.querySelectorAll("[role=alert]")].map((alert) => alert.textContent));
+    });
+    watch.observe(document.body, { childList: true, subtree: true, characterData: true });
+    expect(fewest).toBe(120);
+    rowOf("Testbolaget Nummer 120 AB").element().scrollIntoView();
+    // The fourth page's cursor is refused, and the list starts again: its second page is held.
+    await expect.poll(() => listCompanies.mock.calls.length).toBe(6);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(all.getByRole("listitem").elements()).toHaveLength(120);
+    expect(document.activeElement).toBe(focused);
+    held.resolve(companiesPage(companies.slice(40, 80), 130, "new-3"));
+    await expect.element(rowOf("Testbolaget Nummer 130 AB")).toBeInTheDocument();
+    expect(listCompanies.mock.calls.map(([input]) => input)).toEqual([
+      { limit: 40 },
+      { limit: 40, cursor: "old-2" },
+      { limit: 40, cursor: "old-3" },
+      { limit: 40, cursor: "old-4" },
+      { limit: 40 },
+      { limit: 40, cursor: "new-2" },
+      { limit: 40, cursor: "new-3" },
+      { limit: 40, cursor: "new-4" },
+    ]);
+    // The rows stayed, their nodes too, and so did the focus.
+    expect(fewest).toBe(120);
+    expect(rowOf("Testbolaget Nummer 100 AB").element()).toBe(focused);
+    expect(document.activeElement).toBe(focused);
+    expect(all.getByRole("listitem").elements()).toHaveLength(130);
+    expect(alerts).toEqual([]);
+    watch.disconnect();
+  });
+
   it("says that no company matches a search with no hits", async () => {
     const { client } = pickerClient([COMPANY]);
     await renderApp(client, "/companies");

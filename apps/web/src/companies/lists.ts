@@ -11,9 +11,11 @@
 // listCompanies, a page at a time through its cursor. When the server
 // refuses a cursor, as it does each cursor it made before it restarted,
 // the list starts again from its first page, as docs/api.md (Lists) says,
-// and the rows shown stay until the new pages come; when it refuses the
-// cursor of that new first page too, the refusal shows. Both lists are kept
-// in the session's cache, which holds one person's data only (D19).
+// and reads on through the new cursors until it holds as many rows as it
+// showed: the rows shown, and the row with focus, stay until the new rows
+// take their place. When the server refuses a cursor of those new pages
+// too, the refusal shows. Both lists are kept in the session's cache, which
+// holds one person's data only (D19).
 
 import type { CompanyChoice, Operations } from "@nortfox/client";
 import { useInfiniteQuery, useQuery, type InfiniteData } from "@tanstack/react-query";
@@ -116,13 +118,18 @@ export function useCompanyTotal(enabled: boolean) {
   });
 }
 
-/** A page of "Alla företag" as listCompanies answers it; `again` marks the first page of a list that started again. */
+/** A page of "Alla företag" as listCompanies answers it; `again` marks the pages that a list that started again read at once, given as one. */
 type CompanyPage = Awaited<ReturnType<Operations["listCompanies"]>> & { readonly again?: true };
 
-/** Where a next page starts: the cursor of the page before, and whether a refusal of that cursor may start the list again. */
+/**
+ * Where a next page starts: the cursor of the page before, whether a
+ * refusal of that cursor may start the list again, and how many rows the
+ * list shows, which a list that starts again reads at once.
+ */
 interface NextPage {
   readonly cursor: string;
   readonly mayStartAgain: boolean;
+  readonly shown: number;
 }
 
 /** Whether the server refused the cursor: one that it did not make for this list, or made before it restarted (docs/api.md). */
@@ -131,18 +138,26 @@ function cursorRefused(error: unknown): boolean {
   return failure.kind === "refused" && failure.problem.errors?.some((problem) => problem.code === "cursor-invalid") === true;
 }
 
+/** Where the pages that the person sees start: at the last page that the list started again with. */
+function lastStart(pages: readonly CompanyPage[]): number {
+  return pages.reduce((found, one, index) => (one.again === true ? index : found), 0);
+}
+
 /** The pages that the person sees: those from the last page that the list started again with. */
 function fromLastStart(data: InfiniteData<CompanyPage, NextPage | undefined>): InfiniteData<CompanyPage, NextPage | undefined> {
-  const start = data.pages.reduce((found, one, index) => (one.again === true ? index : found), 0);
+  const start = lastStart(data.pages);
   return start === 0 ? data : { pages: data.pages.slice(start), pageParams: data.pageParams.slice(start) };
 }
 
 /**
  * "Alla företag", or the matches of the query: `rows` at a time, the next
  * page through the cursor of the last. A cursor that the server refuses
- * starts the list again from its first page, once: the cursor of that new
- * first page may not start it again, so a server that refuses each cursor
- * gets its refusal shown, not an endless run of calls.
+ * starts the list again from its first page, once: the list reads on
+ * through the new cursors until it holds as many rows as it showed, and
+ * gives them as one page, which takes the place of the pages shown, so
+ * their rows keep their nodes. No cursor of those new pages may start the
+ * list again, so a server that refuses each cursor gets its refusal shown,
+ * not an endless run of calls.
  */
 export function useCompanyPages(query: string, rows: number) {
   const client = useClient();
@@ -157,14 +172,24 @@ export function useCompanyPages(query: string, rows: number) {
       try {
         return await read(pageParam.cursor);
       } catch (error) {
-        if (pageParam.mayStartAgain && cursorRefused(error)) {
-          return { ...(await read()), again: true };
+        if (!pageParam.mayStartAgain || !cursorRefused(error)) {
+          throw error;
         }
-        throw error;
       }
+      // The list starts again, and reads as many rows as it showed before it shows them.
+      let page = await read();
+      const items = [...page.items];
+      while (items.length < pageParam.shown && page.nextCursor !== undefined) {
+        page = await read(page.nextCursor);
+        items.push(...page.items);
+      }
+      return { ...page, items, again: true };
     },
     initialPageParam: undefined as NextPage | undefined,
-    getNextPageParam: (last): NextPage | undefined => (last.nextCursor === undefined ? undefined : { cursor: last.nextCursor, mayStartAgain: last.again !== true }),
+    getNextPageParam: (last, pages): NextPage | undefined =>
+      last.nextCursor === undefined
+        ? undefined
+        : { cursor: last.nextCursor, mayStartAgain: last.again !== true, shown: pages.slice(lastStart(pages)).reduce((sum, one) => sum + one.items.length, 0) },
     select: fromLastStart,
   });
 }

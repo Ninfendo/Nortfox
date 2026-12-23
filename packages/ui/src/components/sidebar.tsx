@@ -178,7 +178,7 @@ export function Sidebar({ side = "left", collapsible = "icon", label, className,
             const left = focused !== document.body && focused?.closest("[data-slot=sidebar]") === null;
             return left ? false : opener.current;
           }}
-          className={cn("w-[min(288px,85%)]! bg-sidebar p-0 text-sidebar-foreground", className)}
+          className={cn("w-[min(288px,85%)] bg-sidebar p-0 text-sidebar-foreground", className)}
         >
           <SheetTitle className="sr-only">{label}</SheetTitle>
           <div className="flex h-full w-full flex-col">{children}</div>

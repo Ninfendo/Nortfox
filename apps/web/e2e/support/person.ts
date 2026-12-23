@@ -2,11 +2,13 @@
 
 // The made-up person that the compose test set up (deploy/compose-test/
 // mcp-login.ts), from the file that run.sh names in NORTFOX_E2E_PERSON: the
-// e-mail address, the password, the TOTP secret and the step of the code
-// that the compose test used. And the six digits of that secret (RFC 6238),
-// as the person's authenticator app gives them. The server takes each step
-// of a secret once, so a sign-in takes a step that no sign-in has used
-// (people.ts, freshCode).
+// e-mail address, the password, the TOTP secret and the step of the last
+// code that a sign-in of this person used. mcp-login.ts writes the file
+// first; the suite's global setup (global-setup.ts) and people.ts's
+// remember write it again after each sign-in of theirs with a code. And
+// the six digits of that secret (RFC 6238), as the person's authenticator
+// app gives them. The server takes each step of a secret once, so a
+// sign-in takes a step that no sign-in has used (people.ts, freshCode).
 
 import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -16,7 +18,7 @@ export interface Person {
   readonly password: string;
   /** The TOTP secret, in base32, as the setup's otpauth URI held it. */
   readonly totpSecret: string;
-  /** The 30-second step of the code that the compose test's own sign-in used. */
+  /** The 30-second step of the last code that a sign-in of this person used: mcp-login.ts's, then the global setup's, then people.ts's remember. */
   readonly totpStepUsed: number;
 }
 
