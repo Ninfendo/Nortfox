@@ -56,15 +56,49 @@ export const sv = {
   "login.with-apple": "Logga in med Apple",
   "login.with-provider": "Logga in med {name}",
 
-  // After the sign-in, until slice 2d's part 4 brings the company picker and
-  // the frame: their headings, and the logout (login.md, section 5; issue
-  // #13, open point 8).
+  // After the sign-in: the pages' failures, the company picker's heading,
+  // Startsida, and the logout (login.md, section 5; issue #13, open point 8).
   "app.session-failed": "Servern svarade inte som väntat. Sidan kunde inte visas.",
   "app.page-failed": "Sidan kunde inte laddas.",
   "session.logout-failed": "Servern svarade inte som väntat. Du är fortfarande inloggad.",
   "companies.title": "Välj företag",
   "start.title": "Startsida",
   "session.logout": "Logga ut från NortFox",
+
+  // The company picker and the switcher (login.md, section 5; app-shell.md,
+  // Company switcher). "Sök namn eller organisationsnummer", "Senaste",
+  // "Alla företag", the count lines, "Systemadministratör", "Fler val för",
+  // "Koppla bort användaren" and the empty state are the design files'.
+  // "Byt företag" is the issue's term. The failures' texts are NortFox's own,
+  // provisional.
+  "companies.search": "Sök namn eller organisationsnummer",
+  "companies.recent": "Senaste",
+  "companies.all": "Alla företag",
+  "companies.count": "Visar {shown} av {total} företag.",
+  "companies.count-search-more": "Visar {shown} av {total} företag. Sök för att hitta fler.",
+  "companies.loading-more": "Hämtar fler företag.",
+  "companies.none": "Ditt NortFox ID har inte tillgång till något företag ännu.",
+  "companies.no-match": "Inget företag matchar ”{text}”.",
+  "companies.system-administrator": "Systemadministratör",
+  "companies.row-menu": "Fler val för {company}",
+  "companies.leave": "Koppla bort användaren",
+  "companies.left": "Du är bortkopplad från {company}.",
+  "companies.not-available": "Du har inte längre tillgång till företaget.",
+  "companies.switch": "Byt företag",
+  "companies.list-failed": "Servern svarade inte som väntat. Företagen kunde inte visas.",
+  "companies.choose-failed": "Servern svarade inte som väntat. Företaget valdes inte.",
+  "companies.leave-failed": "Servern svarade inte som väntat. Du är inte bortkopplad.",
+
+  // The frame (app-shell.md): the toggle under 768 px, the menu's group
+  // "Inställningar", which slice 2d's part 5 fills, and the you-may-not look
+  // of an address whose permission the person lacks (rules.md, section 5;
+  // plan D44). The you-may-not texts and the failure's text are NortFox's
+  // own, provisional.
+  "frame.open-menu": "Öppna menyn",
+  "menu.settings": "Inställningar",
+  "frame.me-failed": "Servern svarade inte som väntat. Menyn kunde inte visas.",
+  "not-allowed.page": "Du kan inte öppna {page}.",
+  "not-allowed.needs": "Det kräver behörigheten {permission}. En systemadministratör i företaget kan ge dig den.",
 
   // The display forms of docs/design/rules.md, section 1.
   "form.date-range": "{from} till {to}",

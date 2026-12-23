@@ -51,6 +51,11 @@ export default defineConfig({
         colourScheme: async ({ page }, scheme: "light" | "dark") => {
           await page.emulateMedia({ colorScheme: scheme });
         },
+        // The browser's default font size, as a person sets it in the browser's settings (apps/web/test/font-size.ts).
+        defaultFontSize: async ({ page }, pixels: number) => {
+          const session = await page.context().newCDPSession(page);
+          await session.send("Page.setFontSizes", { fontSizes: { standard: pixels } });
+        },
       },
     },
     coverage: {

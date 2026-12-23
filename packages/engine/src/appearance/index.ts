@@ -30,7 +30,7 @@ export {
   isAppearanceValue,
 } from "./catalogue.ts";
 export type { AppearanceSetting, AppearanceValues, BaseColour, Font, LockId, MenuColour, Mode, Style, ThemeColour } from "./catalogue.ts";
-export { CONTRAST_PAIRS, MARGIN, TRANSLUCENT_MENU_ALPHA } from "./contrast.ts";
+export { CONTRAST_PAIRS, MARGIN, SIDEBAR_SECONDARY_ALPHA, TRANSLUCENT_MENU_ALPHA } from "./contrast.ts";
 export type { ContrastPair, PairCheck, Tokens } from "./contrast.ts";
 export { NORTFOX_TOKENS, contrastFailures, resolveAppearance } from "./resolve.ts";
 export type { ContrastFailure, ModeName, ResolvedAppearance, ResolvedMode, ThemeData, ThemeModes } from "./resolve.ts";

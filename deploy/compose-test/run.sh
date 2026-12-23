@@ -45,7 +45,12 @@
 #   callback, as Apple sends it (slice 2d, part 3b);
 # - the browser suite, apps/web/e2e, with Playwright's Chromium against the
 #   same stack: it signs in on the login page as the person that
-#   mcp-login.ts set up, with a TOTP code, and logs out.
+#   mcp-login.ts set up, with a TOTP code, and logs out; it makes companies,
+#   invites other made-up people, whose links it reads from the mail sink,
+#   and drives the company picker, the frame, a switch and a second tab.
+#
+# The server sends its mail to a mail sink, Mailpit, in the stack
+# (compose.yaml, plan D40), whose web API this machine reads on 127.0.0.1.
 #
 # The containers, the volumes, the images it built and the secrets go when
 # the test ends, also when it fails. Run it with `pnpm compose:test`. It needs
@@ -61,7 +66,8 @@ export MSYS_NO_PATHCONV=1
 # The test sets every variable that the compose files read itself, so it unsets
 # each first: Compose takes a variable of the shell before one of --env-file.
 unset NORTFOX_REPO2_TYPE NORTFOX_REPO2_PATH NORTFOX_TEST_SECRETS NORTFOX_PUBLIC_ORIGIN NORTFOX_SITE_ADDRESS \
-  NORTFOX_HTTPS_PORT NORTFOX_HTTP_PORT NORTFOX_SMTP_URL NORTFOX_SMTP_PASSWORD_FILE NORTFOX_MAIL_FROM NORTFOX_TEST_LOGOS
+  NORTFOX_HTTPS_PORT NORTFOX_HTTP_PORT NORTFOX_SMTP_URL NORTFOX_SMTP_PASSWORD_FILE NORTFOX_MAIL_FROM NORTFOX_TEST_LOGOS \
+  NORTFOX_TEST_MAIL_PORT
 
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd -- "$here/../.." && pwd)
@@ -216,6 +222,10 @@ http_port=$(free_port)
 while [[ "$http_port" == "$https_port" ]]; do
   http_port=$(free_port)
 done
+mail_port=$(free_port)
+while [[ "$mail_port" == "$https_port" || "$mail_port" == "$http_port" ]]; do
+  mail_port=$(free_port)
+done
 origin="https://localhost:$https_port"
 cat > "$work/test.env" << EOF
 NORTFOX_TEST_SECRETS=$(native "$work/secrets")
@@ -226,6 +236,9 @@ NORTFOX_SITE_ADDRESS=localhost
 NORTFOX_HTTPS_PORT=$https_port
 NORTFOX_HTTP_PORT=$http_port
 NORTFOX_TEST_LOGOS=$(native "$work/logos")
+NORTFOX_SMTP_URL=smtp://mailpit:1025
+NORTFOX_MAIL_FROM=nortfox@example.org
+NORTFOX_TEST_MAIL_PORT=$mail_port
 EOF
 
 step "building and starting the stack as the project $project, with Caddy on $origin."
@@ -372,7 +385,7 @@ NORTFOX_COMPOSE_ORIGIN=$origin NORTFOX_TEST_LOGOS=$(native "$work/logos") node "
 # The server's limits started again with it, so the suite's sign-in has the
 # 20 requests of this machine's address.
 step "the browser suite against the stack."
-(cd "$root/apps/web" && NORTFOX_COMPOSE_ORIGIN=$origin NORTFOX_E2E_PERSON=$(native "$work/person.json") \
+(cd "$root/apps/web" && NORTFOX_COMPOSE_ORIGIN=$origin NORTFOX_E2E_PERSON=$(native "$work/person.json") NORTFOX_E2E_MAIL="http://127.0.0.1:$mail_port" \
   NODE_OPTIONS=--conditions=@nortfox/source pnpm exec playwright test --config e2e/playwright.config.ts)
 
 step "passed: the compatible API answers through Caddy, discovery, login and a tool call work through Caddy, Caddy's own answers carry the headers and its log no token and no client's address, the server refuses another install key, Caddy serves the web app and the logos, and the browser suite passes."

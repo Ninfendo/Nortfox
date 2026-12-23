@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// The browser suite's TOTP helper (person.ts), in Node (issue #160). A wrong
-// digit or a wrong step would show only as a failed sign-in at the end of a
-// compose run. totpCodeAt gives RFC 6238's SHA-1 test values, appendix B, cut
-// to the six digits that the server takes, and unusedTotpCode never gives
-// the step that the compose test used.
+// The browser suite's TOTP helpers (person.ts and people.ts), in Node
+// (issue #160). A wrong digit or a wrong step would show only as a failed
+// sign-in at the end of a compose run. totpCodeAt gives RFC 6238's SHA-1
+// test values, appendix B, cut to the six digits that the server takes, and
+// freshCode never gives a step that a sign-in used, nor one that the
+// server does not take yet.
 
-import { describe, expect, it } from "vitest";
-import { totpCodeAt, totpStep, unusedTotpCode, type Person } from "./person.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { freshCode } from "./people.ts";
+import { totpCodeAt, totpStep } from "./person.ts";
 
 /** RFC 6238's SHA-1 secret, the ASCII text 12345678901234567890, in base32. */
 const SECRET = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
@@ -41,19 +43,39 @@ describe("the six digits of a TOTP secret", () => {
 });
 
 describe("a code that no sign-in has used", () => {
-  /** The compose test's person, whose sign-in used `step`. */
-  const used = (step: number): Person => ({ email: "elsa.lind@example.org", password: "compose-testets-lösenord", totpSecret: SECRET, totpStepUsed: step });
+  /** A person of the suite whose last sign-in used `step`. */
+  const used = (step: number) => ({ totpSecret: SECRET, totpStepUsed: step });
 
-  /** A time inside a step. */
-  const at = (step: number): number => step * 30_000 + 12_000;
+  /** Sets the clock inside a step. */
+  const now = (step: number) => {
+    vi.useFakeTimers({ now: step * 30_000 + 12_000 });
+  };
 
-  it("is the code of now when now is past the used step", () => {
-    expect(unusedTotpCode(used(41_152_262), at(41_152_263))).toBe(totpCodeAt(SECRET, 41_152_263));
-    expect(unusedTotpCode(used(41_152_200), at(41_152_263))).toBe(totpCodeAt(SECRET, 41_152_263));
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
-  it("is the next step's code while now is still the used step", () => {
-    expect(unusedTotpCode(used(41_152_263), at(41_152_263))).toBe(totpCodeAt(SECRET, 41_152_264));
+  it("is the code of now when now is past the used step", async () => {
+    now(41_152_263);
+    expect(await freshCode(used(41_152_262))).toEqual({ code: totpCodeAt(SECRET, 41_152_263), step: 41_152_263 });
+    expect(await freshCode(used(41_152_200))).toEqual({ code: totpCodeAt(SECRET, 41_152_263), step: 41_152_263 });
+  });
+
+  it("is the next step's code while now is still the used step, which the server takes one step ahead", async () => {
+    now(41_152_263);
+    expect(await freshCode(used(41_152_263))).toEqual({ code: totpCodeAt(SECRET, 41_152_264), step: 41_152_264 });
     expect(totpCodeAt(SECRET, 41_152_264)).not.toBe(totpCodeAt(SECRET, 41_152_263));
+  });
+
+  it("waits until the server takes the step after the used one, when that is two steps ahead", async () => {
+    now(41_152_263);
+    let fresh: { readonly code: string; readonly step: number } | undefined;
+    void freshCode(used(41_152_264)).then((answer) => {
+      fresh = answer;
+    });
+    await vi.advanceTimersByTimeAsync(17_000);
+    expect(fresh).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(fresh).toEqual({ code: totpCodeAt(SECRET, 41_152_265), step: 41_152_265 });
   });
 });

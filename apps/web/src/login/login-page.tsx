@@ -42,7 +42,7 @@ export function oidcRefusalText(code: string | null): string | undefined {
 export function LoginPage() {
   const { t } = texts;
   const client = useClient();
-  const { read } = useSession();
+  const { signedIn } = useSession();
   const { online, recheck } = useOnline();
   const [params] = useSearchParams();
   const [methods, setMethods] = useState<LoginMethods | undefined>(undefined);
@@ -71,7 +71,7 @@ export function LoginPage() {
           </p>
         </>
       )}
-      <LoginForm refusal={oidcRefusalText(params.get("error"))} online={online} onSignedIn={read} onOffline={recheck} />
+      <LoginForm refusal={oidcRefusalText(params.get("error"))} online={online} onSignedIn={signedIn} onOffline={recheck} />
     </OutsidePage>
   );
 }
