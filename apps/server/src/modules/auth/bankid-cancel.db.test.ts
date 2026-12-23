@@ -309,6 +309,13 @@ describe("cancelling a BankID order", () => {
       expect(requestsOf("cancel", ending.started.orderRef)).toBe(0);
     });
 
+    it("refuses a sign-in's cancel from a browser with no login cookie, and changes nothing", async () => {
+      const { answer, started } = await startOf("a sign-in");
+      expect(await problemIn(await cancelLogin(standServer, answer.orderId, undefined))).toEqual(ORDER_FAILED);
+      expect(await orderRow(answer.orderId)).toMatchObject({ status: "pending" });
+      expect(requestsOf("cancel", started.orderRef)).toBe(0);
+    });
+
     it.each(WAYS)("is cancelled by a new start in the same browser or session: a pending order at NortFox and at BankID, a held one at NortFox alone: %s", async (way) => {
       const who = await someone(way);
       const pending = await startOf(way, "other-device", who);
