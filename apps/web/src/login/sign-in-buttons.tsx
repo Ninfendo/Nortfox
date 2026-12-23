@@ -9,7 +9,10 @@
 // it does not. An OIDC button sends the browser to the provider's start
 // through goToServer. BankID's own screen comes with its provider in slice
 // 2f, so until then its button starts nothing. While the browser is offline,
-// each needs a connection.
+// each needs a connection. On the consent page each OIDC start carries the
+// authorization request's id in startOidcLogin's query (plan D3), and
+// BankID is left out, since a session from a BankID login approves no
+// request (the owner's choice G). hasSignInButtons counts the same buttons.
 
 import type { LoginMethods } from "@nortfox/client";
 import type { Translator } from "@nortfox/i18n";
@@ -28,34 +31,42 @@ interface SignIn {
 /** The order of the brands' providers, before the install's own. */
 const BRAND_ORDER = ["google", "microsoft", "apple"] as const;
 
+/** Which buttons a page offers beside the methods': BankID's or not, and the authorization request's id that each OIDC start carries. */
+export interface SignInOptions {
+  /** Whether BankID's button shows when the install has BankID: not on the consent page. Slice 2f's pages leave it out too. */
+  readonly withBankId?: boolean | undefined;
+  /** The id of the MCP client's authorization request, on the consent page. */
+  readonly requestId?: string | undefined;
+}
+
 /** The buttons of the methods, in their order. */
-function signInsOf(methods: LoginMethods, { t }: Translator): SignIn[] {
+function signInsOf(methods: LoginMethods, { t }: Translator, { withBankId = true, requestId }: SignInOptions): SignIn[] {
   const titles = { google: t("login.with-google"), microsoft: t("login.with-microsoft"), apple: t("login.with-apple") };
   const providers = methods.oidcProviders.map((provider) => ({
     key: `oidc:${provider.id}`,
     order: provider.kind === "oidc" ? BRAND_ORDER.length : BRAND_ORDER.indexOf(provider.kind),
     ...(provider.kind === "oidc" ? { label: t("login.with-provider", { name: provider.name }) } : { brand: provider.kind, label: titles[provider.kind] }),
     start: () => {
-      goToServer("startOidcLogin", { provider: provider.id });
+      goToServer("startOidcLogin", { provider: provider.id }, { authorizationRequestId: requestId });
     },
   }));
-  const bankId: SignIn[] = methods.bankId ? [{ key: "bankid", brand: "bankid", label: t("login.with-bankid"), start: () => undefined }] : [];
+  const bankId: SignIn[] = methods.bankId && withBankId ? [{ key: "bankid", brand: "bankid", label: t("login.with-bankid"), start: () => undefined }] : [];
   // A copy, sorted in place. It is kept from before #169, when the build's target lacked Array.prototype.toSorted.
   return [...bankId, ...[...providers].sort((a, b) => a.order - b.order)];
 }
 
-export interface SignInButtonsProps {
+export interface SignInButtonsProps extends SignInOptions {
   readonly methods: LoginMethods;
   readonly online: boolean;
   /** The screen's texts: Swedish before sign-in (D8). */
   readonly texts?: Translator;
 }
 
-export function SignInButtons({ methods, online, texts = swedish }: SignInButtonsProps) {
+export function SignInButtons({ methods, online, texts = swedish, ...options }: SignInButtonsProps) {
   const reason = online ? undefined : texts.t("outside.needs-connection");
   return (
     <div className="flex flex-col gap-3">
-      {signInsOf(methods, texts).map((signIn) => (
+      {signInsOf(methods, texts, options).map((signIn) => (
         <SignInButton
           key={signIn.key}
           brand={signIn.brand}
@@ -69,7 +80,7 @@ export function SignInButtons({ methods, online, texts = swedish }: SignInButton
   );
 }
 
-/** Whether the methods give any button. */
-export function hasSignInButtons(methods: LoginMethods): boolean {
-  return methods.bankId || methods.oidcProviders.length > 0;
+/** Whether the methods give any button, with the same options as SignInButtons: BankID alone gives none where it is left out. */
+export function hasSignInButtons(methods: LoginMethods, { withBankId = true }: Pick<SignInOptions, "withBankId"> = {}): boolean {
+  return (methods.bankId && withBankId) || methods.oidcProviders.length > 0;
 }

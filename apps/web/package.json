@@ -19,10 +19,12 @@
     "lucide-react": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
-    "react-router": "catalog:"
+    "react-router": "catalog:",
+    "uqr": "catalog:"
   },
   "devDependencies": {
     "@axe-core/playwright": "catalog:",
+    "@modelcontextprotocol/client": "catalog:",
     "@playwright/test": "catalog:",
     "@tailwindcss/vite": "catalog:",
     "@types/node": "catalog:",

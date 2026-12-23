@@ -14,6 +14,11 @@
 // only (app-shell.md: a switch reloads data, not the app). An address that
 // the session's routes lack goes to the session's start, through go.tsx,
 // which takes a path of the app only.
+// The pages that slice 2c's links open stand before each state's catch-all,
+// signed out and signed in, so each keeps its address and its query, which
+// hold the request's id or the link's token (plan 2.17, part 6): the
+// consent page, /oauth/authorize. Each is a code-split file of its own.
+// Slice 2f adds its own routes before the catch-alls too.
 // While the session is read, nothing shows. When it cannot be read, the
 // server-failed look shows, and its "Försök igen" is busy while the session
 // is read again: one read at a time (plan 2.9).
@@ -37,6 +42,7 @@ import { keyOf, useSession } from "./session.tsx";
  * switcher load after the sign-in.
  */
 const CompaniesPage = lazyPage(() => import("../companies/companies-page.tsx"));
+const ConsentPage = lazyPage(() => import("../oauth/consent-page.tsx"));
 const Frame = lazyPage(() => import("../frame/frame.tsx"));
 
 /**
@@ -83,6 +89,14 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
       return (
         <Routes>
           <Route path="/login" element={<LoginPage />} />
+          <Route
+            path="/oauth/authorize"
+            element={
+              <Suspense fallback={null}>
+                <ConsentPage />
+              </Suspense>
+            }
+          />
           <Route path="*" element={<GoTo to="/login" replace />} />
         </Routes>
       );
@@ -105,6 +119,14 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
             element={
               <Suspense fallback={null}>
                 <CompaniesPage session={session} />
+              </Suspense>
+            }
+          />
+          <Route
+            path="/oauth/authorize"
+            element={
+              <Suspense fallback={null}>
+                <ConsentPage session={session} />
               </Suspense>
             }
           />

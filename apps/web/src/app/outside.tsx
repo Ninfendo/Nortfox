@@ -7,12 +7,12 @@
 // own width, min-[600px], and leaves sm to packages/ui's components. The
 // company picker's column is 640 px wide, with gutters of 24 px from 600
 // px, so it is narrower than 640 px where the screen is under 688 px
-// (login.md, section 1).
+// (login.md, section 1). The consent page's column is 520 px.
 
 import type { ReactNode } from "react";
 import { texts } from "../texts.ts";
 
-export function OutsidePage({ children, wide = false }: { readonly children: ReactNode; readonly wide?: boolean }) {
+export function OutsidePage({ children, wide = false, consent = false }: { readonly children: ReactNode; readonly wide?: boolean; readonly consent?: boolean }) {
   const { t } = texts;
   return (
     <div className="min-h-svh bg-background text-foreground">
@@ -26,7 +26,7 @@ export function OutsidePage({ children, wide = false }: { readonly children: Rea
       <main
         id="content"
         tabIndex={-1}
-        className={`mx-auto w-full px-4 py-6 outline-none ${wide ? "min-[600px]:max-w-[min(640px,calc(100%-48px))]" : "min-[600px]:max-w-[400px]"} min-[600px]:px-0`}
+        className={`mx-auto w-full px-4 py-6 outline-none ${wide ? "min-[600px]:max-w-[min(640px,calc(100%-48px))]" : consent ? "min-[600px]:max-w-[520px]" : "min-[600px]:max-w-[400px]"} min-[600px]:px-0`}
       >
         <div className="flex flex-col gap-4 min-[600px]:rounded-xl min-[600px]:border min-[600px]:border-border min-[600px]:bg-card min-[600px]:p-8">{children}</div>
       </main>

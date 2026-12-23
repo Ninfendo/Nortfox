@@ -1,0 +1,518 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The consent page for an MCP client, /oauth/authorize?request=<id> (issue
+// #13, W1 and W2; plan 2.17, D3 and D42; docs/design/screens/login.md,
+// section 6). The page reads the request's id from its address into
+// memory each time it shows, so after a sign-in, a logout, and an OIDC
+// sign-in that comes back to the page, it reads it again; the id goes to no
+// storage, no history state and no log. An id of another form, and none,
+// get the start-again text at once and go to no call.
+//
+// Signed out, the page signs the person in on its own form, the login
+// page's, with every sign-in button but BankID's: a session from a BankID
+// login approves no request (the owner's choice G). Each sign-in carries
+// the id: the password in loginWithPassword's body, each OIDC start in
+// startOidcLogin's query (D3). A refused OIDC sign-in comes back here with
+// its code in error, and the form shows that code's text; the request still
+// works.
+//
+// Signed in, the page reads the request with getAuthorizationRequest and
+// shows who is signed in with the way to log out, the client's name, the
+// host it sends the browser back to, the scopes it asks for, each with its
+// label and all kept, and the person's companies, none chosen, even when
+// there is one. Approve and Deny act only once the gate of D42 is open
+// (gate.ts). Each takes a key, and "Försök igen" sends the same key. The
+// answer's redirectTo is a secret shown once: the browser goes there at
+// once through leaveFor, and the page keeps it nowhere. A request that no
+// longer works, 422 authorization-request-invalid and 409
+// answer-shown-once, gets the start-again text. A session from a BankID
+// login gets its refusal in the page's own words, before any click when the
+// session says that it is one, with "Logga in med lösenord", which logs out
+// and shows the page's form for the same request; the logout keeps the
+// login cookie, so the password sign-in that follows still approves.
+//
+// For slice 2e's part 4a, which composes its compatible consent from these
+// parts: the page's default export and its props (ConsentPageProps),
+// isRequestId (request-id.ts), SignedInAs (shared/signed-in-as.tsx),
+// SCOPE_LABELS (scope-labels.ts), useGate (gate.ts), and the parts below,
+// ConsentClient, ScopeChoice, CompanyChoice, ConsentButtons and BankIdOffer.
+
+import type { AuthorizationRequest, CompanySummary, LoginMethods, Scope, Session } from "@nortfox/client";
+import { Button, Checkbox, FieldError, FieldLabel, Input, RadioGroup, RadioGroupItem } from "@nortfox/ui";
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
+import { useSearchParams } from "react-router";
+import { call, failureOf, keyedWrite, type Failure, type KeyedWrite } from "../api/call.ts";
+import { useClient } from "../api/client.ts";
+import { leaveFor } from "../api/navigate.ts";
+import { useLogout } from "../app/logout.tsx";
+import { NotAllowed } from "../app/not-allowed.tsx";
+import { useOnline } from "../app/online.ts";
+import { OutsidePage } from "../app/outside.tsx";
+import { useSession } from "../app/session.tsx";
+import { LoginForm, type FormMessage } from "../login/login-form.tsx";
+import { oidcRefusalText } from "../login/login-page.tsx";
+import { SignInButtons, hasSignInButtons } from "../login/sign-in-buttons.tsx";
+import { OfflineBar, PageMessage, actionMessage } from "../shared/page-message.tsx";
+import { SignedInAs } from "../shared/signed-in-as.tsx";
+import { texts } from "../texts.ts";
+import { useGate } from "./gate.ts";
+import { isRequestId } from "./request-id.ts";
+import { SCOPE_LABELS } from "./scope-labels.ts";
+
+/** With more companies than this, a filter stands above the list (login.md, section 6). */
+export const FILTER_FROM = 9;
+
+export interface ConsentPageProps {
+  /** The browser's session, or none: signed out, the page signs the person in on its own form. */
+  readonly session?: Session | undefined;
+}
+
+export default function ConsentPage({ session }: ConsentPageProps) {
+  const [params] = useSearchParams();
+  // Read once as the page shows, into memory: the address keeps them, so the page reads them again when it shows again.
+  const [requestId] = useState(() => {
+    const id = params.get("request");
+    return isRequestId(id) ? id : undefined;
+  });
+  const [refusal] = useState(() => oidcRefusalText(params.get("error")));
+  if (requestId === undefined) {
+    return <RequestGone />;
+  }
+  return session === undefined ? <SignInForRequest requestId={requestId} refusal={refusal} /> : <RequestOfSession session={session} requestId={requestId} />;
+}
+
+/** The heading of the page, which takes focus when the page shows, never "Godkänn" (login.md, section 6). */
+function Heading({ text }: { readonly text: string }) {
+  const own = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    own.current?.focus();
+  }, []);
+  return (
+    <h1 ref={own} tabIndex={-1} className="text-2xl font-semibold outline-none">
+      {text}
+    </h1>
+  );
+}
+
+/** The start-again text: the request does not work, or the address holds none. */
+function RequestGone() {
+  const { t } = texts;
+  return (
+    <OutsidePage consent>
+      <Heading text={t("consent.title")} />
+      <p>{t("consent.request-invalid")}</p>
+    </OutsidePage>
+  );
+}
+
+/** Signed out: the page's own login form, with every sign-in button but BankID's, each carrying the request's id (D3). */
+function SignInForRequest({ requestId, refusal }: { readonly requestId: string; readonly refusal: string | undefined }) {
+  const { t } = texts;
+  const client = useClient();
+  const { signedIn } = useSession();
+  const { online, recheck } = useOnline();
+  const [methods, setMethods] = useState<LoginMethods | undefined>(undefined);
+  useEffect(() => {
+    const controller = new AbortController();
+    call((options) => client.getLoginMethods(options), { signal: controller.signal }).then(setMethods, () => undefined);
+    return () => {
+      controller.abort();
+    };
+  }, [client]);
+  return (
+    <OutsidePage consent>
+      <OfflineBar online={online} />
+      <h1 className="text-2xl font-semibold">{t("consent.sign-in-title")}</h1>
+      <p>{t("consent.sign-in-intro")}</p>
+      {methods !== undefined && hasSignInButtons(methods, { withBankId: false }) && (
+        <>
+          <SignInButtons methods={methods} online={online} withBankId={false} requestId={requestId} />
+          <p className="flex items-center gap-3 text-sm text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
+            {t("login.or")}
+          </p>
+        </>
+      )}
+      <LoginForm refusal={refusal} online={online} onSignedIn={signedIn} onOffline={recheck} requestId={requestId} links />
+    </OutsidePage>
+  );
+}
+
+/** The request as the page reads it. */
+type Read = { readonly status: "loading" } | { readonly status: "shown"; readonly request: AuthorizationRequest } | { readonly status: "failed"; readonly failure: Failure } | { readonly status: "gone" };
+
+/** Whether a failure says that the request no longer works: start again from the program. */
+function isGone(failure: Failure): boolean {
+  return failure.kind === "refused" && (failure.problem.code === "authorization-request-invalid" || failure.problem.code === "answer-shown-once");
+}
+
+/** Signed in: the request, or the BankID session's refusal before any click. */
+function RequestOfSession({ session, requestId }: { readonly session: Session; readonly requestId: string }) {
+  const { t } = texts;
+  const client = useClient();
+  const [read, setRead] = useState<Read>({ status: "loading" });
+  const [tries, setTries] = useState(0);
+  const bankId = session.method === "bankid";
+  useEffect(() => {
+    if (bankId) {
+      return undefined;
+    }
+    const controller = new AbortController();
+    call((options) => client.getAuthorizationRequest({ requestId }, options), { signal: controller.signal }).then(
+      (request) => {
+        setRead({ status: "shown", request });
+      },
+      (error: unknown) => {
+        if (!controller.signal.aborted) {
+          const failure = failureOf(error);
+          setRead(isGone(failure) ? { status: "gone" } : { status: "failed", failure });
+        }
+      },
+    );
+    return () => {
+      controller.abort();
+    };
+  }, [client, requestId, tries, bankId]);
+  if (bankId) {
+    return (
+      <OutsidePage consent>
+        <Heading text={t("consent.title")} />
+        <SignedInAs user={session.user} />
+        <BankIdOffer />
+      </OutsidePage>
+    );
+  }
+  switch (read.status) {
+    case "loading":
+      return null;
+    case "gone":
+      return <RequestGone />;
+    case "failed": {
+      const message = actionMessage(read.failure, t("consent.not-read"));
+      return (
+        <OutsidePage consent>
+          <Heading text={t("consent.title")} />
+          {message !== undefined && (
+            <PageMessage
+              message={message}
+              onRetry={() => {
+                setRead({ status: "loading" });
+                setTries(tries + 1);
+              }}
+            />
+          )}
+        </OutsidePage>
+      );
+    }
+    case "shown":
+      return <Consent session={session} requestId={requestId} request={read.request} />;
+  }
+}
+
+/** "Logga in med lösenord": a session from a BankID login approves no request, and a logout shows the page's form for the same request. */
+export function BankIdOffer() {
+  const { t } = texts;
+  const logout = useLogout();
+  return (
+    <NotAllowed alert>
+      <p>{t("consent.bankid-session")}</p>
+      <Button type="button" variant="outline" className="mt-2 h-10 self-start" busy={logout.busy} onClick={() => void logout.run()}>
+        {t("consent.sign-in-with-password")}
+      </Button>
+    </NotAllowed>
+  );
+}
+
+/** The client: its name as it registered itself, the host it sends the browser back to, in bold, and that its name is its own. */
+export function ConsentClient({ request }: { readonly request: Pick<AuthorizationRequest, "clientName" | "redirectHost"> }) {
+  const { t } = texts;
+  return (
+    <div className="flex flex-col gap-1">
+      <p className="text-lg font-semibold break-words">
+        <bdi>{request.clientName}</bdi>
+      </p>
+      <p>
+        {t("consent.sends-back-to")} <strong className="break-all">{request.redirectHost}</strong>
+      </p>
+      <p className="text-sm text-muted-foreground">{t("consent.client-named-itself")}</p>
+    </div>
+  );
+}
+
+/** The scopes asked, each a checkbox with its label, and what is wrong with the choice. */
+export function ScopeChoice({
+  scopes,
+  kept,
+  onKeptChange,
+  error,
+}: {
+  readonly scopes: readonly Scope[];
+  readonly kept: readonly Scope[];
+  readonly onKeptChange: (kept: readonly Scope[]) => void;
+  readonly error: string | undefined;
+}) {
+  const { t } = texts;
+  const errorId = useId();
+  return (
+    <fieldset className="flex flex-col gap-2" aria-describedby={error === undefined ? undefined : errorId}>
+      <legend className="mb-2 font-medium">{t("consent.scopes")}</legend>
+      {scopes.map((scope) => (
+        <label key={scope} className="flex items-center gap-3">
+          <Checkbox
+            checked={kept.includes(scope)}
+            onCheckedChange={(checked) => {
+              onKeptChange(scopes.filter((one) => (one === scope ? checked : kept.includes(one))));
+            }}
+          />
+          {texts.text(SCOPE_LABELS[scope])}
+        </label>
+      ))}
+      <FieldError id={errorId}>{error}</FieldError>
+    </fieldset>
+  );
+}
+
+/** The person's companies, a radio list with none chosen; with more than eight, a filter above a list that scrolls in its box. */
+export function CompanyChoice({
+  companies,
+  chosen,
+  onChoose,
+  error,
+  list,
+}: {
+  readonly companies: readonly CompanySummary[];
+  readonly chosen: string | undefined;
+  readonly onChoose: (companyId: string) => void;
+  readonly error: string | undefined;
+  /** The list's element, which takes focus when a company is missing. */
+  readonly list: RefObject<HTMLDivElement | null>;
+}) {
+  const { t } = texts;
+  const legendId = useId();
+  const filterId = useId();
+  const errorId = useId();
+  const [filter, setFilter] = useState("");
+  // The name in any letter case, or the organisation number with or without its hyphen.
+  const query = filter.trim().toLocaleLowerCase("sv");
+  const number = query.replace(/-/gu, "");
+  const shown = companies.filter(({ name, organizationNumber }) => name.toLocaleLowerCase("sv").includes(query) || (number !== "" && organizationNumber.replace(/-/gu, "").includes(number)));
+  return (
+    <div className="flex flex-col gap-2">
+      <p id={legendId} className="font-medium">
+        {t("consent.companies")}
+      </p>
+      {companies.length >= FILTER_FROM && (
+        <div className="flex flex-col gap-1">
+          <FieldLabel htmlFor={filterId}>{t("consent.filter")}</FieldLabel>
+          <Input
+            id={filterId}
+            type="search"
+            className="h-10"
+            value={filter}
+            onChange={(event) => {
+              setFilter(event.target.value);
+            }}
+          />
+        </div>
+      )}
+      {shown.length === 0 && <p className="text-muted-foreground">{t("consent.no-filter-match")}</p>}
+      <RadioGroup
+        ref={list}
+        aria-labelledby={legendId}
+        aria-invalid={error === undefined ? undefined : true}
+        aria-describedby={error === undefined ? undefined : errorId}
+        className="flex max-h-[264px] flex-col gap-1 overflow-y-auto"
+        value={chosen ?? null}
+        onValueChange={(value) => {
+          onChoose(String(value));
+        }}
+      >
+        {shown.map((company) => (
+          <label key={company.id} className="flex min-h-10 items-center gap-3 rounded-md px-1">
+            <RadioGroupItem value={company.id} />
+            <span className="flex min-w-0 flex-col">
+              <span className="truncate">{company.name}</span>
+              <span className="text-sm text-muted-foreground tabular-nums">{company.organizationNumber}</span>
+            </span>
+          </label>
+        ))}
+      </RadioGroup>
+      <FieldError id={errorId}>{error}</FieldError>
+    </div>
+  );
+}
+
+/** "Avböj" (outline) and "Godkänn" (primary), side by side and right-aligned from 600 px, stacked under it (login.md, section 1). */
+export function ConsentButtons({
+  running,
+  online,
+  onDeny,
+  onApprove,
+}: {
+  readonly running: "approve" | "deny" | undefined;
+  readonly online: boolean;
+  readonly onDeny: () => void;
+  /** None when the person has no company: "Avböj" alone. */
+  readonly onApprove?: (() => void) | undefined;
+}) {
+  const { t } = texts;
+  const reason = online ? undefined : t("outside.needs-connection");
+  return (
+    <div className="flex flex-col gap-3 min-[600px]:flex-row min-[600px]:justify-end">
+      <Button type="button" variant="outline" className="h-10" busy={running === "deny"} disabledReason={reason} onClick={onDeny}>
+        {t("consent.deny")}
+      </Button>
+      {onApprove !== undefined && (
+        <Button type="button" className="h-10" busy={running === "approve"} disabledReason={reason} onClick={onApprove}>
+          {t("consent.approve")}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** What went wrong with the person's choice, at its place. */
+interface ChoiceErrors {
+  readonly scopes?: string;
+  readonly company?: string;
+}
+
+/** The last action's failure, with the write that "Försök igen" sends again. */
+interface ActionFailure {
+  readonly message: FormMessage;
+  readonly action: "approve" | "deny";
+  readonly sending: KeyedWrite<{ readonly redirectTo: string }>;
+}
+
+/** The request read: who is signed in, the client, the scopes, the companies and the buttons. */
+function Consent({ session, requestId, request }: { readonly session: Session; readonly requestId: string; readonly request: AuthorizationRequest }) {
+  const { t } = texts;
+  const client = useClient();
+  const { online, recheck } = useOnline();
+  const gateOpen = useGate();
+  const list = useRef<HTMLDivElement>(null);
+  const [kept, setKept] = useState<readonly Scope[]>(request.scopes);
+  const [chosen, setChosen] = useState<string | undefined>(undefined);
+  const [errors, setErrors] = useState<ChoiceErrors>({});
+  const [running, setRunning] = useState<"approve" | "deny" | undefined>(undefined);
+  const [failure, setFailure] = useState<ActionFailure | undefined>(undefined);
+  const [outcome, setOutcome] = useState<"gone" | "bankid" | "sent-back" | undefined>(undefined);
+
+  const send = async (action: "approve" | "deny", sending: KeyedWrite<{ readonly redirectTo: string }>) => {
+    setRunning(action);
+    setFailure(undefined);
+    setErrors({});
+    try {
+      const { redirectTo } = await sending.run();
+      // The answer is a secret shown once: the browser goes there at once, and the page keeps it nowhere.
+      leaveFor(redirectTo);
+      setOutcome("sent-back");
+    } catch (error) {
+      const failed = failureOf(error);
+      const code = failed.kind === "refused" ? failed.problem.code : undefined;
+      if (isGone(failed)) {
+        setOutcome("gone");
+      } else if (code === "bankid-session-not-allowed") {
+        setOutcome("bankid");
+      } else if (code === "company-not-available") {
+        setErrors({ company: t("consent.company-not-available") });
+      } else if (code === "scope-not-requested") {
+        setErrors({ scopes: t("consent.scope-not-requested") });
+      } else {
+        if (failed.kind === "offline") {
+          recheck();
+        }
+        const message = actionMessage(failed, action === "approve" ? t("consent.not-approved") : t("consent.not-denied"));
+        setFailure(message === undefined ? undefined : { message, action, sending });
+      }
+    } finally {
+      setRunning(undefined);
+    }
+  };
+
+  const approve = () => {
+    if (running !== undefined || !gateOpen()) {
+      return;
+    }
+    const missing: ChoiceErrors = {
+      ...(chosen === undefined ? { company: t("consent.choose-company") } : {}),
+      ...(kept.length === 0 ? { scopes: t("consent.keep-one-scope") } : {}),
+    };
+    if (chosen === undefined || kept.length === 0) {
+      setErrors(missing);
+      setFailure(undefined);
+      if (chosen === undefined) {
+        list.current?.querySelector<HTMLElement>("[role=radio]")?.focus();
+      }
+      return;
+    }
+    const scopes = [...kept];
+    void send(
+      "approve",
+      keyedWrite((options) => client.approveAuthorizationRequest({ requestId, companyId: chosen, scopes }, options)),
+    );
+  };
+
+  const deny = () => {
+    if (running !== undefined || !gateOpen()) {
+      return;
+    }
+    void send(
+      "deny",
+      keyedWrite((options) => client.denyAuthorizationRequest({ requestId }, options)),
+    );
+  };
+
+  if (outcome === "gone") {
+    return <RequestGone />;
+  }
+  if (outcome === "sent-back") {
+    return (
+      <OutsidePage consent>
+        <p role="status">{t("consent.leaving", { host: request.redirectHost })}</p>
+      </OutsidePage>
+    );
+  }
+  const noCompany = request.companies.length === 0;
+  return (
+    <OutsidePage consent>
+      <OfflineBar online={online} />
+      <Heading text={t("consent.title")} />
+      <SignedInAs user={session.user} />
+      <ConsentClient request={request} />
+      {outcome === "bankid" ? (
+        <BankIdOffer />
+      ) : (
+        <>
+          {noCompany ? (
+            <p>{t("consent.no-company")}</p>
+          ) : (
+            <>
+              <ScopeChoice scopes={request.scopes} kept={kept} onKeptChange={setKept} error={errors.scopes} />
+              <CompanyChoice
+                companies={request.companies}
+                chosen={chosen}
+                onChoose={(companyId) => {
+                  setChosen(companyId);
+                  setErrors((now) => (now.scopes === undefined ? {} : { scopes: now.scopes }));
+                }}
+                error={errors.company}
+                list={list}
+              />
+            </>
+          )}
+          {failure !== undefined && (
+            <PageMessage
+              message={failure.message}
+              disabledReason={online ? undefined : t("outside.needs-connection")}
+              onRetry={() => {
+                // The message goes as the call starts, so no second click comes while it runs.
+                void send(failure.action, failure.sending);
+              }}
+            />
+          )}
+          <ConsentButtons running={running} online={online} onDeny={deny} onApprove={noCompany ? undefined : approve} />
+        </>
+      )}
+    </OutsidePage>
+  );
+}

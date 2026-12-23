@@ -12,11 +12,17 @@
 // "Logga in" is busy from the call until the page has read the session that
 // the sign-in gave, so a second click sends no used challenge and makes no
 // second session. The consent and invitation pages of slice 2d's part 6 use
-// this form too.
+// this form too. On the consent page each password attempt carries the
+// authorization request's id in loginWithPassword's body, so the sign-in
+// names the MCP client, a failed one too (plan D3); the TOTP step sends only
+// the challenge and the code, since the challenge keeps the id. The login
+// page and the consent page show the links "Glömt ditt lösenord?" and
+// "Använd återställningskod" under the password step (login.md, section 3).
 
 import { Button, Field, FieldError, FieldLabel, Input } from "@nortfox/ui";
 import { CircleAlert, Clock, Eye, EyeOff } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode, type SubmitEvent } from "react";
+import { Link } from "react-router";
 import { call, failureOf, type Failure } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
 import { ServerFailed } from "../app/failure.tsx";
@@ -61,9 +67,17 @@ export interface LoginFormProps {
   readonly onSignedIn: () => Promise<void>;
   /** A call failed while the browser says it is offline. */
   readonly onOffline: () => void;
+  /**
+   * The id of the MCP client's authorization request, on the consent page:
+   * each password attempt sends it as authorizationRequestId (plan D3).
+   * Slice 2f's BankID sign-in reads it too.
+   */
+  readonly requestId?: string | undefined;
+  /** Whether the password step shows the links to the reset request and the recovery screen under "Logga in". */
+  readonly links?: boolean | undefined;
 }
 
-export function LoginForm({ refusal, online, onSignedIn, onOffline }: LoginFormProps) {
+export function LoginForm({ refusal, online, onSignedIn, onOffline, requestId, links = false }: LoginFormProps) {
   const { t } = texts;
   const client = useClient();
   const id = useId();
@@ -107,7 +121,7 @@ export function LoginForm({ refusal, online, onSignedIn, onOffline }: LoginFormP
     setBusy(true);
     try {
       if (step.name === "password") {
-        const answer = await call((options) => client.loginWithPassword({ identifier: values.identifier, password: values.password }, options));
+        const answer = await call((options) => client.loginWithPassword({ identifier: values.identifier, password: values.password, ...(requestId === undefined ? {} : { authorizationRequestId: requestId }) }, options));
         // totp-required comes with its challenge; signed-in, on a known device, with none.
         if (answer.challenge !== undefined) {
           setStep({ name: "code", challenge: answer.challenge });
@@ -246,6 +260,16 @@ export function LoginForm({ refusal, online, onSignedIn, onOffline }: LoginFormP
         <Button type="button" variant="link" onClick={back}>
           {t("login.back")}
         </Button>
+      )}
+      {step.name === "password" && links && (
+        <p className="flex flex-col items-start gap-2">
+          <Link to="/login/forgot" className="text-[var(--link)] underline-offset-4 hover:underline">
+            {t("login.forgot")}
+          </Link>
+          <Link to="/login/recovery" className="text-[var(--link)] underline-offset-4 hover:underline">
+            {t("login.use-recovery-code")}
+          </Link>
+        </p>
       )}
     </form>
   );
