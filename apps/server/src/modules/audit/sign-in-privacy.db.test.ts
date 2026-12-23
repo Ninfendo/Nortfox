@@ -50,7 +50,7 @@ import type { Client as McpClient } from "@modelcontextprotocol/client";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appPool, callTool, mcpClient, postToolCall, type AppPool } from "../../../test/api.ts";
-import { BANKID_NUMBERS, bankIdSignIn, collectLogin, freeNumber, someFreeNumber, startedLogin, turnOnBankId, verifiedOrder } from "../../../test/bankid.ts";
+import { BANKID_PACE_MS, BANKID_NUMBERS, bankIdSignIn, collectLogin, freeNumber, someFreeNumber, startedLogin, turnOnBankId, verifiedOrder } from "../../../test/bankid.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { deleteIdentity, someEmail } from "../../../test/identities.ts";
 import { TestIdentityProvider } from "../../../test/identity-provider.ts";
@@ -485,6 +485,7 @@ describe("no operation answers another person's personnummer or sign-in address"
         numbered.push({ identity: other.id });
         const order = await startedLogin(server);
         server.bankId.complete(order, number);
+        server.clock.advance(BANKID_PACE_MS);
         expect(await jsonOf(await collectLogin(server, order.orderId, order.login))).toEqual({ status: "password-step" });
         logins.set(order.orderId, order.login);
         return { orderId: order.orderId, password: other.password };

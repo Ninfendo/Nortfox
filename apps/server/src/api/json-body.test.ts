@@ -93,22 +93,58 @@ const BYTE_ORDER_MARK = String.fromCharCode(0xfeff);
 /** The problem of /v1 to a body that is not JSON in UTF-8. */
 const MALFORMED = { type: "about:blank", title: "Bad Request", status: 400, detail: "Innehållet är inte giltig JSON i UTF-8.", code: "malformed-json" };
 
+/** /v1's problem for a body over 1 MiB. */
+const TOO_LARGE_V1 = { type: "about:blank", title: "Content Too Large", status: 413, detail: "Innehållet är större än 1 MiB.", code: "payload-too-large" };
+
+/** /mcp's JSON-RPC error for a body over 1 MiB. */
+const TOO_LARGE_MCP = { jsonrpc: "2.0", error: { code: -32000, message: "Payload Too Large: Request body must not exceed 1048576 bytes" }, id: null };
+
+/** The headers of a body that says it is one byte over 1 MiB. */
+const OVER_BY_LENGTH = { "content-length": String(BODY_LIMIT + 1) };
+
+/** A body one byte over 1 MiB, of JSON's whitespace. Sent as text, it has no Content-Length. */
+const OVER = " ".repeat(BODY_LIMIT + 1);
+
+/** `text` padded to exactly 1 MiB with `pad`, which is JSON's whitespace. */
+function exactlyOneMiB(text: string, pad: string): string {
+  const body = text.padEnd(BODY_LIMIT, pad);
+  expect(Buffer.byteLength(body, "utf8")).toBe(BODY_LIMIT);
+  return body;
+}
+
 describe("the answers of /v1's and /mcp's JSON reader", () => {
-  it("refuses a body over 1 MiB with 413, by its Content-Length and as it comes, and reads one of exactly 1 MiB", async () => {
-    const TOO_LARGE_V1 = { type: "about:blank", title: "Content Too Large", status: 413, detail: "Innehållet är större än 1 MiB.", code: "payload-too-large" };
-    const TOO_LARGE_MCP = { jsonrpc: "2.0", error: { code: -32000, message: "Payload Too Large: Request body must not exceed 1048576 bytes" }, id: null };
-    const over = " ".repeat(BODY_LIMIT + 1);
-    const counted = await postV1("{}", { ...writeHeaders("writer", randomUUID()), "content-length": String(BODY_LIMIT + 1) });
-    expect([counted.status, await problemIn(counted)]).toEqual([413, TOO_LARGE_V1]);
-    const streamed = await postV1(over);
-    expect([streamed.status, await problemIn(streamed)]).toEqual([413, TOO_LARGE_V1]);
-    const countedMcp = await postMcp("{}", { ...CALL_HEADERS, "content-length": String(BODY_LIMIT + 1) });
-    expect([countedMcp.status, await countedMcp.json()]).toEqual([413, TOO_LARGE_MCP]);
-    const streamedMcp = await postMcp(over);
-    expect([streamedMcp.status, await streamedMcp.json()]).toEqual([413, TOO_LARGE_MCP]);
-    // A body of exactly 1 MiB is read: an unknown field, padded with JSON's whitespace.
-    expect(unknownPointers(await problemIn(await postV1('{"x":0}'.padEnd(BODY_LIMIT, " "))))).toEqual(["/x"]);
-    expect(unknownPointers(await structuredIn(await postMcp(callText('{"x":0}').padEnd(BODY_LIMIT, "\n"))))).toEqual(["/x"]);
+  // One request a test (#193). Each request builds its own test app, which
+  // costs 0.1 to 1.2 seconds on a loaded machine, coverage or not. The
+  // request itself costs 2 to 112 ms. Six of them in one test ran past
+  // Vitest's 5 seconds under load.
+  describe("a body over 1 MiB, and one of exactly 1 MiB", () => {
+    it("/v1 refuses a body whose Content-Length is over 1 MiB with 413", async () => {
+      const counted = await postV1("{}", { ...writeHeaders("writer", randomUUID()), ...OVER_BY_LENGTH });
+      expect([counted.status, await problemIn(counted)]).toEqual([413, TOO_LARGE_V1]);
+    });
+
+    it("/v1 refuses a body over 1 MiB with 413 as it comes, when no Content-Length says so", async () => {
+      const streamed = await postV1(OVER);
+      expect([streamed.status, await problemIn(streamed)]).toEqual([413, TOO_LARGE_V1]);
+    });
+
+    it("/v1 reads a body of exactly 1 MiB: an unknown field, padded with JSON's whitespace", async () => {
+      expect(unknownPointers(await problemIn(await postV1(exactlyOneMiB('{"x":0}', " "))))).toEqual(["/x"]);
+    });
+
+    it("/mcp refuses a body whose Content-Length is over 1 MiB with 413", async () => {
+      const countedMcp = await postMcp("{}", { ...CALL_HEADERS, ...OVER_BY_LENGTH });
+      expect([countedMcp.status, await countedMcp.json()]).toEqual([413, TOO_LARGE_MCP]);
+    });
+
+    it("/mcp refuses a body over 1 MiB with 413 as it comes, when no Content-Length says so", async () => {
+      const streamedMcp = await postMcp(OVER);
+      expect([streamedMcp.status, await streamedMcp.json()]).toEqual([413, TOO_LARGE_MCP]);
+    });
+
+    it("/mcp reads a body of exactly 1 MiB: an unknown argument, padded with JSON's whitespace", async () => {
+      expect(unknownPointers(await structuredIn(await postMcp(exactlyOneMiB(callText('{"x":0}'), "\n"))))).toEqual(["/x"]);
+    });
   });
 
   it.each([

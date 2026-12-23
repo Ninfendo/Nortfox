@@ -12,7 +12,8 @@
 // with approveAuthorizationRequest, whose redirect
 // back to the MCP client carries the code, denyAuthorizationRequest,
 // whose redirect carries the client's state, and startBankIdVerification,
-// whose answer carries the BankID order's id. The scan of the database at the
+// whose answer carries the BankID order's id, with the fake provider and with
+// the stand-in of BankID's relying party API. The scan of the database at the
 // end finds no token anywhere, the stored answers and the
 // behandlingshistorik included.
 
@@ -20,7 +21,8 @@ import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { appPool, callTool, mcpClient, type AppPool, type ProblemBody } from "../../test/api.ts";
-import { bankIdSignIn, collectVerification, startVerification, turnOnBankId } from "../../test/bankid.ts";
+import { BANKID_PACE_MS, bankIdSignIn, collectVerification, startVerification, turnOnBankId } from "../../test/bankid.ts";
+import { standIn } from "../../test/bankid-stand-in.ts";
 import { freshDatabase, type TestDatabase } from "../../test/database.ts";
 import { PERSONAL_IDENTITY_NUMBERS } from "../../test/identities.ts";
 import { approveRequest, authorizeOverHttp, denyRequest, exchangeCode, expectNoTokensButIssuedFromSignInApps, mcpLogin, redirectParams, registerOverHttp, someVerifier, tokensOf } from "../../test/oauth.ts";
@@ -38,6 +40,7 @@ import {
   type SignInApp,
 } from "../../test/sign-in.ts";
 import { tokenHash } from "../auth/tokens.ts";
+import { relyingParty } from "../modules/auth/bankid/relying-party.ts";
 import { clientBody, sendSecretWrite } from "../../test/clients.ts";
 
 /** What createApiToken answers: the token's facts, and the token, shown once. */
@@ -211,7 +214,8 @@ describe("a write whose answer holds a secret", () => {
     expect(server.bankId.orders.size).toBe(orders);
     expect((await superuser.query("SELECT 1 FROM access.bankid_orders WHERE purpose = 'verification'")).rowCount).toBe(1);
     expect(tokensIn(await keptPersonAnswers("start-once"))).toEqual([]);
-    // A pending collect gives fresh QR data once: its key keeps the status and the hint code alone.
+    // A pending collect gives fresh QR data once: its key keeps the status and the hint code alone. It asks BankID two seconds after the start (slice 2f).
+    server.clock.advance(BANKID_PACE_MS);
     const pending = await jsonOf<{ status: string; hintCode: string; qrData: string }>(await collectVerification(server, bankIdSession, first.orderId, "collect-once"));
     expect(pending).toMatchObject({ status: "pending", hintCode: "outstandingTransaction" });
     expect(pending.qrData).toContain(started.qrStartToken);
@@ -219,6 +223,45 @@ describe("a write whose answer holds a secret", () => {
     const repeated = await jsonOf(await collectVerification(server, bankIdSession, first.orderId, "collect-once"), 409);
     expect(repeated).toEqual(shownOnceWith({ status: "pending", hintCode: "outstandingTransaction" }));
     expect(JSON.stringify(await keptPersonAnswers("collect-once"))).not.toContain(started.qrStartToken);
+  });
+
+  // The stand-in of BankID's relying party API gives the QR start secret over mutual TLS, as BankID does (slice 2f, part 3a; PL4 and PL9).
+  it("keeps the answers of a BankID verification through the stand-in without the QR data, and no answer, kept answer or row holds the stand-in's QR start secret", async () => {
+    const stand = await standIn();
+    try {
+      const person = await addSignInIdentity(owner, { personalIdentityNumber: PERSONAL_IDENTITY_NUMBERS[1] });
+      await turnOnBankId(owner, person.id);
+      const bankIdSession = await bankIdSignIn(server, server.bankId, { ...person, personalIdentityNumber: PERSONAL_IDENTITY_NUMBERS[1] });
+      const standServer = signInApp(pool.database, { clock: server.clock, options: { bankId: relyingParty(stand.endpoint, stand.credentials) } });
+      const first = await jsonOf<{ orderId: string; kind: string; qrData: string }>(
+        await startVerification(standServer, bankIdSession, "updateMe", { name: "Alva Stand" }, "stand-start-once"),
+        201,
+      );
+      const [started] = standServer.providerStarts;
+      if (started === undefined) {
+        throw new Error("The stand-in answered no start.");
+      }
+      expect(first.qrData).toContain(started.qrStartToken);
+      expect(await keptPersonAnswers("stand-start-once")).toEqual([{ kind: "other-device" }]);
+      server.clock.advance(BANKID_PACE_MS);
+      const pending = await jsonOf<{ status: string; hintCode: string; qrData: string }>(await collectVerification(standServer, bankIdSession, first.orderId, "stand-collect-once"));
+      expect(pending).toMatchObject({ status: "pending", hintCode: "outstandingTransaction" });
+      expect(pending.qrData).toContain(started.qrStartToken);
+      expect(await keptPersonAnswers("stand-collect-once")).toEqual([{ status: "pending", hintCode: "outstandingTransaction" }]);
+      const secretHex = Buffer.from(started.qrStartSecret, "utf8").toString("hex");
+      for (const kept of [await keptPersonAnswers("stand-start-once"), await keptPersonAnswers("stand-collect-once")]) {
+        expect(JSON.stringify(kept)).not.toContain(started.qrStartSecret);
+        expect(JSON.stringify(kept)).not.toContain(started.qrStartToken);
+      }
+      for (const body of standServer.bodies) {
+        expect(body).not.toContain(started.qrStartSecret);
+        expect(body.toLowerCase()).not.toContain(secretHex);
+      }
+      // The file's last scan reads the stand-in's QR start secret in every row too, as the sign-in app kept it.
+      expect(standServer.providerStarts.map((each) => each.qrStartSecret)).toEqual([started.qrStartSecret]);
+    } finally {
+      await stand.close();
+    }
   });
 
   // A compatible client's secret (slice 2e, L17): registering a client and giving it a new secret answer with it, once.

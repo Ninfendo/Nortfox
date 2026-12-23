@@ -131,7 +131,7 @@ function ShadowPortalProbe() {
   return (
     <div
       ref={(host) => {
-        if (host !== null && host.shadowRoot === null) {
+        if (host?.shadowRoot === null) {
           setRoot(host.attachShadow({ mode: "open" }));
         }
       }}

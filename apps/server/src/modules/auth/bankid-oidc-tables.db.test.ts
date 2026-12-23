@@ -219,6 +219,10 @@ describe("the tables of BankID and OIDC", () => {
         column("nonce_hash", "bytea", true),
         column("start_address", "bytea", true),
         column("unknown_person", "boolean"),
+        column("collected_at", TIME),
+        column("hint_code", "text", true),
+        column("maintenance_count", "smallint"),
+        column("failed_on_own_error", "boolean"),
       ]);
       expect(await columnsOf("access.oidc_requests")).toEqual([
         column("id", UUID),
@@ -449,6 +453,8 @@ describe("the tables of BankID and OIDC", () => {
       readonly nonce_hash: Buffer | null;
       readonly start_address: Buffer | null;
       readonly unknown_person: boolean;
+      readonly hint_code: string | null;
+      readonly failed_on_own_error: boolean;
     }
 
     function loginOrder(hash: Buffer, binding: Buffer, at = T0): Promise<LoginOrderRow[]> {
@@ -500,6 +506,8 @@ describe("the tables of BankID and OIDC", () => {
         nonce_hash: null,
         start_address: null,
         unknown_person: false,
+        hint_code: null,
+        failed_on_own_error: false,
       };
       expect(await loginOrder(hash, binding, later(T0, 1))).toEqual([row]);
       // None by a wrong hash, by another browser's cookie, or from its end on.
@@ -565,6 +573,7 @@ describe("the tables of BankID and OIDC", () => {
           qr_start_token: randomUUID(),
           qr_start_secret: someQrSecret(),
           started_at: T0,
+          collected_at: T0,
           expires_at: later(T0, 10),
           ...values,
         };
@@ -791,7 +800,7 @@ describe("the tables of BankID and OIDC", () => {
       }
 
       function fail(client: Client, person: string | null, order: string, at = later(T0, 1)): Promise<boolean | undefined> {
-        const sql = "SELECT access.fail_bankid_order($1, $2) AS failed";
+        const sql = "SELECT access.fail_bankid_order($1, NULL, false, $2) AS failed";
         const rows = person === null ? anonymously<{ failed: boolean }>(client, sql, [order, at]) : asThePerson<{ failed: boolean }>(client, person, sql, [order, at]);
         return first(rows).then((row) => row?.failed);
       }

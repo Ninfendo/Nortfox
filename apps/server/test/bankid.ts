@@ -5,7 +5,9 @@
 // The fake keeps its orders in memory, by their order reference, and never
 // reaches a BankID service: an order stays pending until the test calls
 // complete, with the personnummer that signs and the address that BankID saw
-// on the device, or fail, with a hint code. A test names an order by its
+// on the device, or fail, with a hint code. As BankID does, it answers no
+// further collect of an order that it answered failed or complete, but with
+// invalidParameters (400). A test names an order by its
 // reference, by a start's answer (the qrStartToken in its qrData, else its
 // autoStartToken), or not at all, for the last start. The fake keeps what
 // each start asked, the kind, the return URL and the text for the BankID app
@@ -22,6 +24,9 @@
 // never refills on the tests' frozen clock. A start names its kind, an order
 // for another device unless the test names one, since both starts need it;
 // and a collect sends a body, {} or the nonce, as the web app does (slice 2f).
+// A collect asks the provider only two seconds after the order last asked it,
+// and the start counts as the first ask (slice 2f, part 3a): so a helper that
+// expects the provider's answer moves the test clock on by that pace first.
 
 import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
@@ -49,6 +54,8 @@ export interface FakeOrder {
   /** The hint code a pending order answers with. */
   hintCode: string;
   cancelled: boolean;
+  /** Whether a collect has answered the order failed or complete: BankID answers no further collect of it. */
+  ended: boolean;
 }
 
 export class FakeBankId implements BankIdProvider {
@@ -104,7 +111,7 @@ export class FakeBankId implements BankIdProvider {
   start(order: BankIdStart): Promise<BankIdStarted> {
     return this.#answer(() => {
       const started: BankIdStarted = { orderRef: randomUUID(), autoStartToken: randomUUID(), qrStartToken: randomUUID(), qrStartSecret: randomUUID() };
-      this.orders.set(started.orderRef, { start: { ...order }, started, state: { status: "pending" }, hintCode: "outstandingTransaction", cancelled: false });
+      this.orders.set(started.orderRef, { start: { ...order }, started, state: { status: "pending" }, hintCode: "outstandingTransaction", cancelled: false, ended: false });
       return started;
     });
   }
@@ -113,13 +120,19 @@ export class FakeBankId implements BankIdProvider {
     return this.#answer((): BankIdCollected => {
       this.collects += 1;
       const order = this.#order(orderRef);
+      // As BankID's Collect and Errors pages say: an order that a collect answered failed or complete cannot be collected again.
+      if (order.ended) {
+        throw new RelyingPartyError("invalidParameters", 400);
+      }
       const { state } = order;
       switch (state.status) {
         case "pending":
           return { status: "pending", hintCode: order.hintCode };
         case "failed":
+          order.ended = true;
           return { status: "failed", hintCode: state.hintCode };
         case "complete":
+          order.ended = true;
           return { status: "complete", personalIdentityNumber: state.personalIdentityNumber, deviceIpAddress: state.deviceIpAddress };
       }
     });
@@ -193,6 +206,9 @@ export class FakeBankId implements BankIdProvider {
     this.#failNext = new RelyingPartyError(code, status);
   }
 }
+
+/** How long an order waits after it last asked the provider before a collect asks again, as access.claim_bankid_collect holds it: BankID's two seconds. */
+export const BANKID_PACE_MS = 2000;
 
 /** The last of the made-up start addresses. */
 let startAddresses = 0;
@@ -273,8 +289,9 @@ export function sessionCookieOf(response: Response): string {
 
 /**
  * Signs `person` in with BankID through `fake`, as the web app does: a start,
- * the person's signature in the BankID app, a collect, and the password step
- * when the person's BankID is not on yet. Gives the session.
+ * the person's signature in the BankID app, a collect once the pace lets it
+ * ask, and the password step when the person's BankID is not on yet. Gives
+ * the session.
  */
 export async function bankIdSignIn(server: SignInApp, fake: FakeBankId, person: TestIdentity, browser: Browser = {}): Promise<string> {
   if (person.personalIdentityNumber === undefined) {
@@ -282,6 +299,7 @@ export async function bankIdSignIn(server: SignInApp, fake: FakeBankId, person: 
   }
   const order = await startedLogin(server, {}, browser);
   fake.complete(order, person.personalIdentityNumber);
+  server.clock.advance(BANKID_PACE_MS);
   const collected = await collectLogin(server, order.orderId, order.login, browser);
   const text = await collected.clone().text();
   if (collected.status === 200 && (JSON.parse(text) as { status?: unknown }).status === "password-step") {
@@ -368,8 +386,8 @@ export function collectVerification(server: SignInApp, session: string, orderId:
 /**
  * A BankID verification of `operation` and `change` for the person of
  * `session`, a session from a BankID login: started, signed by `number` in
- * the fake's BankID app, and collected as the web app does. Gives the order's
- * id and what the collect answered.
+ * the fake's BankID app, and collected as the web app does, once the pace
+ * lets the collect ask. Gives the order's id and what the collect answered.
  */
 export async function verifiedOrder(
   server: SignInApp,
@@ -381,5 +399,6 @@ export async function verifiedOrder(
 ): Promise<{ readonly orderId: string; readonly collected: Readonly<Record<string, unknown>> }> {
   const started = await jsonOf<BankIdOrderAnswer>(await startVerification(server, session, operation, change), 201);
   fake.complete(started, number);
+  server.clock.advance(BANKID_PACE_MS);
   return { orderId: started.orderId, collected: await jsonOf(await collectVerification(server, session, started.orderId)) };
 }

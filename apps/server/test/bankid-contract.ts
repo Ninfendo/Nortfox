@@ -9,10 +9,11 @@
 // its hint code; a failed collect gives its hint code; a complete collect
 // gives the personnummer as YYYYMMDD-NNNN and the device's address; a cancel
 // ends a pending order; and an error becomes a BankIdProviderError through
-// guardedBankId with BankID's code and status, and nothing of its details.
-// Part 3a of slice 2f adds a seventh: a further collect of an order already
-// answered failed or complete gives invalidParameters. Every value is made
-// up, and the personnummer is one of the fixture guard's list.
+// guardedBankId with BankID's code and status, and nothing of its details;
+// and, since part 3a of slice 2f, a further collect of an order already
+// answered failed or complete gives invalidParameters 400, as BankID's does.
+// Every value is made up, and the personnummer is one of the fixture guard's
+// list.
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BankIdProviderError, guardedBankId, type BankIdProvider, type BankIdStart } from "../src/modules/auth/bankid/provider.ts";
@@ -113,6 +114,27 @@ export function providerContract(name: string, make: () => Promise<ContractSubje
         expect(seen).not.toContain("nf-contract-secret");
         expect(seen).not.toContain(NUMBER);
         expect(seen).not.toContain(NUMBER.replace("-", ""));
+      }
+    });
+
+    // BankID's Collect page: a failed order's orderRef must not be collected again; its Errors page: an order cannot be collected twice.
+    it("a further collect of an order already answered failed or complete gives invalidParameters 400", async () => {
+      const guarded = guardedBankId(subject.provider);
+      const failed = await subject.provider.start(START);
+      subject.drive.fail(failed.orderRef, "userCancel");
+      expect(await subject.provider.collect(failed.orderRef)).toEqual({ status: "failed", hintCode: "userCancel" });
+      const complete = await subject.provider.start({ ...START, personalIdentityNumber: NUMBER });
+      subject.drive.complete(complete.orderRef, NUMBER, "203.0.113.46");
+      expect(await subject.provider.collect(complete.orderRef)).toEqual({ status: "complete", personalIdentityNumber: NUMBER, deviceIpAddress: "203.0.113.46" });
+      for (const orderRef of [failed.orderRef, complete.orderRef]) {
+        for (let again = 0; again < 2; again += 1) {
+          expect(await guarded.collect(orderRef).catch((caught: unknown) => caught)).toMatchObject({ call: "collect", source: "bankid", kind: "invalidParameters", status: 400 });
+        }
+      }
+      // A pending order is collected as often as it is asked.
+      const pending = await subject.provider.start(START);
+      for (let again = 0; again < 3; again += 1) {
+        expect(await subject.provider.collect(pending.orderRef)).toEqual({ status: "pending", hintCode: "outstandingTransaction" });
       }
     });
   });

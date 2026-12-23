@@ -41,7 +41,7 @@ import { someEmail } from "../../test/identities.ts";
 import { authorizeOverHttp, expectNoTokensButIssuedFromSignInApps, mcpLogin, registerOverHttp, someVerifier } from "../../test/oauth.ts";
 import { makeRecoveryCode, resetTokenFor } from "../../test/profile.ts";
 import { apiCompany } from "../../test/users.ts";
-import { collectLogin, freeNumber, someStartAddress, startedLogin, turnOnBankId } from "../../test/bankid.ts";
+import { BANKID_PACE_MS, collectLogin, freeNumber, someStartAddress, startedLogin, turnOnBankId } from "../../test/bankid.ts";
 import { TestIdentityProvider } from "../../test/identity-provider.ts";
 import { expectSignedIn, oidcLoginOf } from "../../test/oidc.ts";
 import { expectNoSecretsInAnswers, expectNoTokens } from "../../test/secrets.ts";
@@ -253,6 +253,7 @@ describe("the session operations on /mcp", () => {
       const { person, number } = await bankIdPerson(false);
       const order = await startedLogin(server);
       server.bankId.complete(order, number);
+      server.clock.advance(BANKID_PACE_MS);
       expect(await jsonOf(await collectLogin(server, order.orderId, order.login))).toEqual({ status: "password-step" });
       logins.set(order.orderId, order.login);
       confirmedPasswords.push(person.password);
