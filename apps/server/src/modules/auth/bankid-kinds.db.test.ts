@@ -25,6 +25,7 @@ import type { Client } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { appPool, appPoolHolding, problemIn, type AppPool, type ProblemBody } from "../../../test/api.ts";
 import {
+  BANKID_PACE_MS,
   bankIdSignIn,
   collectLogin,
   collectVerification,
@@ -366,6 +367,7 @@ describe("the two kinds of BankID order", () => {
       expect(standStarted.at(-1)?.autoStartToken).toBe(thisAnswer["autoStartToken"]);
       // A pending collect gives QR data only for another device.
       const login = setCookiesOf(thisDevice)["__Host-nortfox-login"]?.value;
+      standServer.clock.advance(BANKID_PACE_MS);
       expect(await jsonOf(await collectLogin(standServer, String(thisAnswer["orderId"]), login))).toEqual({ status: "pending", hintCode: "outstandingTransaction" });
       const otherLogin = setCookiesOf(other)["__Host-nortfox-login"]?.value;
       expect(Object.keys(await jsonOf(await collectLogin(standServer, String(otherAnswer["orderId"]), otherLogin))).sort()).toEqual(["hintCode", "qrData", "status"]);
@@ -379,6 +381,7 @@ describe("the two kinds of BankID order", () => {
           201,
         );
         expect(Object.keys(started).sort()).toEqual(fields);
+        standServer.clock.advance(BANKID_PACE_MS);
         expect(Object.keys(await jsonOf(await collectVerification(standServer, session, String(started["orderId"])))).sort()).toEqual(pending);
       }
     });
@@ -431,8 +434,10 @@ describe("the two kinds of BankID order", () => {
       const order = await standLogin("other-device", "203.0.113.20");
       expect(await jsonOf(await collectLogin(standServer, order.orderId, order.login))).toMatchObject({ status: "pending" });
       stand.hint(await refOf(order.orderId), "userSign");
+      standServer.clock.advance(BANKID_PACE_MS);
       expect(await jsonOf(await collectLogin(standServer, order.orderId, order.login))).toMatchObject({ status: "pending", hintCode: "userSign" });
       await standComplete(order.orderId, person.personalIdentityNumber, "198.51.100.120");
+      standServer.clock.advance(BANKID_PACE_MS);
       const complete = await collectLogin(standServer, order.orderId, order.login);
       expect(await jsonOf(complete.clone())).toEqual({ status: "complete" });
       sessionCookieOf(complete);
@@ -461,6 +466,7 @@ describe("the two kinds of BankID order", () => {
       const order = await standLogin("this-device", "203.0.113.28");
       const nonce = await standNonce(order.orderId);
       await standComplete(order.orderId, person.personalIdentityNumber, "203.0.113.28");
+      standServer.clock.advance(BANKID_PACE_MS);
       expect(await jsonOf(await collectLogin(standServer, order.orderId, order.login))).toEqual({ status: "pending" });
       expect(await orderRow(order.orderId)).toMatchObject({ status: "signed", identity_id: person.id, personal_identity_number: person.personalIdentityNumber });
       expect(await problemIn(await collectLogin(standServer, order.orderId, order.login, {}, { nonce: `nfn_${randomBytes(32).toString("base64url")}` }))).toEqual(
@@ -482,6 +488,7 @@ describe("the two kinds of BankID order", () => {
       expect(await problemIn(await collectLogin(standServer, order.orderId, other.login, {}, { nonce }))).toEqual(ORDER_FAILED);
       expect(await problemIn(await collectLogin(standServer, order.orderId, undefined, {}, { nonce }))).toEqual(ORDER_FAILED);
       expect(await orderRow(order.orderId)).toMatchObject({ status: "pending" });
+      standServer.clock.advance(BANKID_PACE_MS);
       const complete = await collectLogin(standServer, order.orderId, order.login, {}, { nonce });
       expect(await jsonOf(complete.clone())).toEqual({ status: "complete" });
       expect(await sessionsOf(person.id)).toEqual(["bankid"]);
@@ -525,6 +532,7 @@ describe("the two kinds of BankID order", () => {
         const nonce = await standNonce(order.orderId);
         await standComplete(order.orderId, person.personalIdentityNumber, device);
         const reports = standServer.reports.length;
+        standServer.clock.advance(BANKID_PACE_MS);
         expect(await problemIn(await collectLogin(standServer, order.orderId, order.login, {}, { nonce }))).toEqual(ORDER_FAILED);
         expect(await orderRow(order.orderId)).toMatchObject({ status: "failed", identity_id: null, personal_identity_number: null, unknown_person: false });
         expect(await reportsSince(standServer, reports)).toEqual([]);
@@ -532,6 +540,7 @@ describe("the two kinds of BankID order", () => {
         // Without the nonce the same refusal comes, at the collect that finds the order complete at BankID.
         const second = await standLogin("this-device", start);
         await standComplete(second.orderId, person.personalIdentityNumber, device);
+        standServer.clock.advance(BANKID_PACE_MS);
         expect(await problemIn(await collectLogin(standServer, second.orderId, second.login))).toEqual(ORDER_FAILED);
         expect(await orderRow(second.orderId)).toMatchObject({ status: "failed" });
       },
@@ -547,6 +556,7 @@ describe("the two kinds of BankID order", () => {
       const nonce = await standNonce(order.orderId);
       await standComplete(order.orderId, person.personalIdentityNumber, device);
       const reports = standServer.reports.length;
+      standServer.clock.advance(BANKID_PACE_MS);
       const complete = await collectLogin(standServer, order.orderId, order.login, {}, { nonce });
       expect(await jsonOf(complete.clone())).toEqual({ status: "complete" });
       await standServer.app.afterAnswer.idle();
@@ -562,6 +572,7 @@ describe("the two kinds of BankID order", () => {
       const nonce = await standNonce(order.orderId);
       await standComplete(order.orderId, person.personalIdentityNumber, "198.51.100.9");
       const reports = standServer.reports.length;
+      standServer.clock.advance(BANKID_PACE_MS);
       expect(await jsonOf(await collectLogin(standServer, order.orderId, order.login, {}, { nonce }))).toEqual({ status: "complete" });
       expect(await reportsSince(standServer, reports)).toEqual([skipped("family")]);
     });
@@ -572,6 +583,7 @@ describe("the two kinds of BankID order", () => {
       const nonce = await standNonce(order.orderId);
       await standComplete(order.orderId, person.personalIdentityNumber, "2001:db8:0:1::9");
       const reports = standServer.reports.length;
+      standServer.clock.advance(BANKID_PACE_MS);
       expect(await jsonOf(await collectLogin(standServer, order.orderId, order.login, {}, { nonce }))).toEqual({ status: "complete" });
       expect(await reportsSince(standServer, reports)).toEqual([]);
       expect(await sessionsOf(person.id)).toEqual(["bankid"]);
@@ -582,6 +594,7 @@ describe("the two kinds of BankID order", () => {
       const order = await standLogin("this-device", "203.0.113.24");
       const nonce = await standNonce(order.orderId);
       await standComplete(order.orderId, person.personalIdentityNumber, "203.0.113.24");
+      standServer.clock.advance(BANKID_PACE_MS);
       for (let collect = 0; collect < 3; collect += 1) {
         const held = await collectLogin(standServer, order.orderId, order.login);
         expect(await jsonOf(held.clone())).toEqual({ status: "pending" });
@@ -606,11 +619,14 @@ describe("the two kinds of BankID order", () => {
       const person = await bankIdPerson();
       const order = await standLogin("this-device", "203.0.113.25");
       const nonce = await standNonce(order.orderId);
+      standServer.clock.advance(BANKID_PACE_MS);
       expect(await jsonOf(await collectLogin(standServer, order.orderId, order.login, {}, { nonce }))).toEqual({ status: "pending", hintCode: "outstandingTransaction" });
       stand.hint(await refOf(order.orderId), "userSign");
+      standServer.clock.advance(BANKID_PACE_MS);
       expect(await jsonOf(await collectLogin(standServer, order.orderId, order.login, {}, { nonce }))).toEqual({ status: "pending", hintCode: "userSign" });
       expect(await orderRow(order.orderId)).toMatchObject({ status: "pending" });
       await standComplete(order.orderId, person.personalIdentityNumber, "203.0.113.25");
+      standServer.clock.advance(BANKID_PACE_MS);
       expect(await jsonOf(await collectLogin(standServer, order.orderId, order.login, {}, { nonce }))).toEqual({ status: "complete" });
       expect(await standCollects(order.orderId)).toBe(3);
       expect(await sessionsOf(person.id)).toEqual(["bankid"]);
@@ -621,6 +637,7 @@ describe("the two kinds of BankID order", () => {
       const order = await standLogin("this-device", "203.0.113.26");
       const nonce = await standNonce(order.orderId);
       await standComplete(order.orderId, person.personalIdentityNumber, "203.0.113.26");
+      standServer.clock.advance(BANKID_PACE_MS);
       expect(await jsonOf(await collectLogin(standServer, order.orderId, order.login))).toEqual({ status: "pending" });
       expect(await jsonOf(await collectLogin(standServer, order.orderId, order.login, {}, { nonce }))).toEqual({ status: "password-step" });
       expect(await jsonOf(await collectLogin(standServer, order.orderId, order.login, {}, { nonce }))).toEqual({ status: "password-step" });
@@ -661,6 +678,7 @@ describe("the two kinds of BankID order", () => {
       });
       const bodies = standServer.bodies.length;
       const reports = standServer.reports.length;
+      standServer.clock.advance(BANKID_PACE_MS);
       expect(await jsonOf(await collectLogin(standServer, order.orderId, order.login, {}, { nonce }))).toEqual({ status: "complete" });
       await standServer.app.afterAnswer.idle();
       expectNoSecretsInAnswers(standServer.bodies.slice(bodies), standServer.reports.slice(reports), { passwords: Object.values(made) });
@@ -675,6 +693,7 @@ describe("the two kinds of BankID order", () => {
         const order = await standLogin("this-device", "203.0.113.30");
         const nonce = await standNonce(order.orderId);
         await standComplete(order.orderId, person.personalIdentityNumber, device);
+        standServer.clock.advance(BANKID_PACE_MS);
         expect(await problemIn(await collectLogin(standServer, order.orderId, order.login, {}, { nonce }))).toEqual(ORDER_FAILED);
       }
       await standServer.app.afterAnswer.idle();
@@ -694,6 +713,7 @@ describe("the two kinds of BankID order", () => {
       const nonce = await standNonce(order.orderId);
       await standComplete(order.orderId, person.personalIdentityNumber, device);
       // The collect comes from the start's address, which the sign-in's entries hold by design.
+      standServer.clock.advance(BANKID_PACE_MS);
       expect(await jsonOf(await collectLogin(standServer, order.orderId, order.login, { ipAddress: start }, { nonce }))).toEqual({ status: "complete" });
       await standServer.app.afterAnswer.idle();
       expect(standServer.reports.slice(reports)).toEqual([]);
@@ -705,6 +725,7 @@ describe("the two kinds of BankID order", () => {
       const number = await freeNumber(owner);
       const other = await standLogin("other-device", "203.0.113.40");
       await standComplete(other.orderId, number, "198.51.100.140");
+      standServer.clock.advance(BANKID_PACE_MS);
       expect(await problemIn(await collectLogin(standServer, other.orderId, other.login))).toEqual(UNKNOWN_PERSON);
       expect(await orderRow(other.orderId)).toMatchObject({ status: "failed", identity_id: null, personal_identity_number: null, unknown_person: false });
       expect(await jsonOf(await collectLogin(standServer, other.orderId, other.login))).toEqual({ status: "failed" });
@@ -712,6 +733,7 @@ describe("the two kinds of BankID order", () => {
       const nonce = await standNonce(thisDevice.orderId);
       await standComplete(thisDevice.orderId, number, "203.0.113.41");
       // Held, with the mark and neither the number nor an identity, and nothing about the person.
+      standServer.clock.advance(BANKID_PACE_MS);
       expect(await jsonOf(await collectLogin(standServer, thisDevice.orderId, thisDevice.login))).toEqual({ status: "pending" });
       expect(await orderRow(thisDevice.orderId)).toMatchObject({ status: "signed", identity_id: null, personal_identity_number: null, unknown_person: true });
       expect(await problemIn(await collectLogin(standServer, thisDevice.orderId, thisDevice.login, {}, { nonce }))).toEqual(UNKNOWN_PERSON);
@@ -727,12 +749,16 @@ describe("the two kinds of BankID order", () => {
       const other = signInApp(pool.database, { clock: server.clock, options: { bankId: fake, installKey: otherKey } });
       const order = await startedLogin(server, { kind: "this-device" }, { ipAddress: "203.0.113.54" });
       fake.complete(order, person.personalIdentityNumber, "::ffff:203.0.113.54");
+      server.clock.advance(BANKID_PACE_MS);
       expect((await collectLogin(other, order.orderId, order.login, {}, { nonce: nonceOf(fake, order) })).status).toBe(500);
       expect(messagesOf(other.reports)).toEqual(["A BankID order's start address does not open with the install secret of key id 10. Its sealed form names key id 9."]);
       expectNoSecretsInAnswers(other.bodies, other.reports, { deviceAddresses: ["203.0.113.54", "::ffff:203.0.113.54"] });
       other.reports.splice(0);
-      // The install's own key opens it, and the order completes.
-      expect(await jsonOf(await collectLogin(server, order.orderId, order.login, {}, { nonce: nonceOf(fake, order) }))).toEqual({ status: "complete" });
+      // The install's own key opens a start address: BankID answered that order complete once, so another order shows it (slice 2f, part 3a).
+      const own = await startedLogin(server, { kind: "this-device" }, { ipAddress: "203.0.113.55" });
+      fake.complete(own, person.personalIdentityNumber, "::ffff:203.0.113.55");
+      server.clock.advance(BANKID_PACE_MS);
+      expect(await jsonOf(await collectLogin(server, own.orderId, own.login, {}, { nonce: nonceOf(fake, own) }))).toEqual({ status: "complete" });
     });
 
     it("of two collects with the nonce at once of a held order, one gets the session, and the other finds the order used (O4)", async () => {
@@ -740,6 +766,7 @@ describe("the two kinds of BankID order", () => {
       const order = await startedLogin(server, { kind: "this-device" }, { ipAddress: "203.0.113.51" });
       const nonce = nonceOf(fake, order);
       fake.complete(order, person.personalIdentityNumber, "::ffff:203.0.113.51");
+      server.clock.advance(BANKID_PACE_MS);
       expect(await jsonOf(await collectLogin(server, order.orderId, order.login))).toEqual({ status: "pending" });
       const holding = appPoolHolding(db, 2, /use_signed_bankid_login/);
       const collector = signInApp(holding.database, { clock: server.clock, options: { bankId: fake } });
@@ -755,15 +782,17 @@ describe("the two kinds of BankID order", () => {
       }
     });
 
-    it("of two collects at once of an order for this device that BankID completed, the one with the nonce gets the session also when the other held the order first", async () => {
+    // Since part 3a's pace, the other collect may not ask BankID, which answers a completed order once: it answers pending.
+    it("of two collects at once of an order for this device that BankID completed, the one with the nonce gets the session, and the other, which may not ask, answers pending", async () => {
       const person = await bankIdPerson();
       const order = await startedLogin(server, { kind: "this-device" }, { ipAddress: "203.0.113.52" });
       const nonce = nonceOf(fake, order);
       fake.complete(order, person.personalIdentityNumber, "::ffff:203.0.113.52");
-      // The collect with the nonce asks the provider, and then waits before it completes the order, so the one without holds it first.
+      // The collect with the nonce asks the provider, and then waits before it completes the order.
       const holding = appPoolHolding(db, 2, /complete_bankid_login/);
       const collector = signInApp(holding.database, { clock: server.clock, options: { bankId: fake } });
       try {
+        server.clock.advance(BANKID_PACE_MS);
         const late = collectLogin(collector, order.orderId, order.login, {}, { nonce });
         await holding.gate.reached;
         expect(await jsonOf(await collectLogin(server, order.orderId, order.login))).toEqual({ status: "pending" });
@@ -782,6 +811,7 @@ describe("the two kinds of BankID order", () => {
       const order = await startedLogin(server, { kind: "this-device" }, { ipAddress: "203.0.113.50" });
       const nonce = nonceOf(fake, order);
       fake.complete(order, person.personalIdentityNumber, "::ffff:203.0.113.50");
+      server.clock.advance(BANKID_PACE_MS);
       expect(await jsonOf(await collectLogin(server, order.orderId, order.login))).toEqual({ status: "pending" });
       expect(await orderRow(order.orderId)).toMatchObject({ status: "signed", identity_id: person.id });
       await deleteIdentity(app, person.id);

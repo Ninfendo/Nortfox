@@ -21,7 +21,7 @@ import { SCOPES } from "@nortfox/contract";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appPool, appPoolHolding, appPoolRewriting, untilAtGate, type AppPool, type ProblemBody } from "../../../test/api.ts";
-import { bankIdSignIn, collectLogin, confirmLogin, freeNumber, startedLogin, turnOnBankId } from "../../../test/bankid.ts";
+import { BANKID_PACE_MS, bankIdSignIn, collectLogin, confirmLogin, freeNumber, startedLogin, turnOnBankId } from "../../../test/bankid.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { deleteIdentity } from "../../../test/identities.ts";
 import { addCompanyWithOwner } from "../../../test/ledger.ts";
@@ -498,22 +498,26 @@ describe("the person's step of the MCP login", () => {
       const order = await startedLogin(server, { authorizationRequestId: request.request }, browser);
       expect(order.login).toBe(request.binding);
       server.bankId.complete(order, number);
+      server.clock.advance(BANKID_PACE_MS);
       expect((await collectLogin(server, order.orderId, order.login)).status).toBe(200);
       // A person at the first BankID login: the session at the password step.
       const firstNumber = await freeNumber(owner);
       const first = await addSignInIdentity(owner, { personalIdentityNumber: firstNumber });
       const firstOrder = await startedLogin(server, { authorizationRequestId: request.request }, browser);
       server.bankId.complete(firstOrder, firstNumber);
+      server.clock.advance(BANKID_PACE_MS);
       expect(await jsonOf(await collectLogin(server, firstOrder.orderId, firstOrder.login))).toEqual({ status: "password-step" });
       expect((await confirmLogin(server, firstOrder.orderId, "fel-lösenord-vid-steget", firstOrder.login)).status).toBe(422);
       expect((await confirmLogin(server, firstOrder.orderId, first.password, firstOrder.login)).status).toBe(204);
       // No id, or a browser with no cookie of the request: the web app.
       const plain = await startedLogin(server, {}, browser);
       server.bankId.complete(plain, number);
+      server.clock.advance(BANKID_PACE_MS);
       expect((await collectLogin(server, plain.orderId, plain.login)).status).toBe(200);
       const elsewhere = await startedLogin(server, { authorizationRequestId: request.request });
       expect(elsewhere.login).not.toBe(request.binding);
       server.bankId.complete(elsewhere, number);
+      server.clock.advance(BANKID_PACE_MS);
       expect((await collectLogin(server, elsewhere.orderId, elsewhere.login)).status).toBe(200);
       await server.app.afterAnswer.idle();
       expect((await signInsOf(person)).map(applicationOf)).toEqual([client, { application: "web" }, { application: "web" }]);

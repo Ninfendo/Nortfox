@@ -325,8 +325,8 @@ describe("the purge of expired login rows", () => {
     /** Adds a BankID login order as the owner, and gives its id. */
     function loginOrder(start: Date, end: Date, values: { readonly request?: string | null; readonly used?: Date | null } = {}): Promise<string> {
       return insert(
-        `INSERT INTO access.bankid_orders (token_hash, purpose, binding_hash, oauth_request_id, kind, order_ref, qr_start_token, qr_start_secret, started_at, expires_at)
-         VALUES ($1, 'login', $2, $3, 'other-device', $4, $5, $6, $7, $8)`,
+        `INSERT INTO access.bankid_orders (token_hash, purpose, binding_hash, oauth_request_id, kind, order_ref, qr_start_token, qr_start_secret, started_at, collected_at, expires_at)
+         VALUES ($1, 'login', $2, $3, 'other-device', $4, $5, $6, $7, $7, $8)`,
         [tokenHash(), tokenHash(), values.request ?? null, randomUUID(), randomUUID(), sealedOf(66), start, end],
       );
     }
@@ -345,8 +345,8 @@ describe("the purge of expired login rows", () => {
       const soonOrder = await loginOrder(T0, later(T0, 10));
       const longOrder = await loginOrder(T0, later(T0, 30));
       const verification = await insert(
-        `INSERT INTO access.bankid_orders (token_hash, purpose, identity_id, operation, change_hash, binding_hash, kind, order_ref, qr_start_token, qr_start_secret, started_at, expires_at)
-         VALUES ($1, 'verification', $2, 'deleteMe', $3, $3, 'other-device', $4, $5, $6, $7, $8)`,
+        `INSERT INTO access.bankid_orders (token_hash, purpose, identity_id, operation, change_hash, binding_hash, kind, order_ref, qr_start_token, qr_start_secret, started_at, collected_at, expires_at)
+         VALUES ($1, 'verification', $2, 'deleteMe', $3, $3, 'other-device', $4, $5, $6, $7, $7, $8)`,
         [tokenHash(), person, randomBytes(32), randomUUID(), randomUUID(), sealedOf(66), T0, later(T0, 10)],
       );
       await owner.query("UPDATE access.bankid_orders SET status = 'complete', personal_identity_number = $2, used_at = $3 WHERE id = $1", [
@@ -372,8 +372,8 @@ describe("the purge of expired login rows", () => {
       const person = await addIdentity(owner);
       const thisDevice = (purpose: "login" | "verification", address: Buffer): Promise<string> =>
         insert(
-          `INSERT INTO access.bankid_orders (token_hash, purpose, identity_id, operation, change_hash, binding_hash, kind, nonce_hash, start_address, order_ref, qr_start_token, qr_start_secret, started_at, expires_at)
-           VALUES ($1, $2, $3, $4, $5, $6, 'this-device', $7, $8, $9, $10, $11, $12, $13)`,
+          `INSERT INTO access.bankid_orders (token_hash, purpose, identity_id, operation, change_hash, binding_hash, kind, nonce_hash, start_address, order_ref, qr_start_token, qr_start_secret, started_at, collected_at, expires_at)
+           VALUES ($1, $2, $3, $4, $5, $6, 'this-device', $7, $8, $9, $10, $11, $12, $12, $13)`,
           [
             tokenHash(),
             purpose,
@@ -414,8 +414,8 @@ describe("the purge of expired login rows", () => {
         ]);
         await oidcRequest(T0, later(T0, 10), { person, session: randomUUID() });
         await insert(
-          `INSERT INTO access.bankid_orders (token_hash, purpose, identity_id, operation, change_hash, binding_hash, kind, order_ref, qr_start_token, qr_start_secret, started_at, expires_at)
-           VALUES ($1, 'verification', $2, 'deleteMe', $3, $3, 'other-device', $4, $5, $6, $7, $8)`,
+          `INSERT INTO access.bankid_orders (token_hash, purpose, identity_id, operation, change_hash, binding_hash, kind, order_ref, qr_start_token, qr_start_secret, started_at, collected_at, expires_at)
+           VALUES ($1, 'verification', $2, 'deleteMe', $3, $3, 'other-device', $4, $5, $6, $7, $7, $8)`,
           [tokenHash(), person, randomBytes(32), randomUUID(), randomUUID(), sealedOf(66), T0, later(T0, 10)],
         );
       }

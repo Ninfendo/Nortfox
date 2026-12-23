@@ -135,4 +135,17 @@ describe("qrData", () => {
     expect(qrData("token-1", "secret-1", -2)).toBe(`bankid.token-1.0.${code("0")}`);
     expect(qrData("token-1", "secret-1", 3)).not.toContain("secret-1");
   });
+
+  // BankID's example of the QR code's data, its three lines word for word, from BankID's page on the QR code for
+  // relying parties (https://developers.bankid.com/how-to-guides/qr-code), read on 2026-12-04: a made-up token and
+  // secret of BankID's own, and the data at 0, 1 and 2 seconds.
+  it("gives BankID's example, its three lines word for word (PL4)", () => {
+    const qrStartToken = "67df3917-fa0d-44e5-b327-edcc928297f8";
+    const qrStartSecret = "d28db9a7-4cde-429e-a983-359be676944c";
+    expect([0, 1, 2].map((seconds) => qrData(qrStartToken, qrStartSecret, seconds))).toEqual([
+      "bankid.67df3917-fa0d-44e5-b327-edcc928297f8.0.dc69358e712458a66a7525beef148ae8526b1c71610eff2c16cdffb4cdac9bf8",
+      "bankid.67df3917-fa0d-44e5-b327-edcc928297f8.1.949d559bf23403952a94d103e67743126381eda00f0b3cbddbf7c96b1adcbce2",
+      "bankid.67df3917-fa0d-44e5-b327-edcc928297f8.2.a9e5ec59cb4eee4ef4117150abc58fad7a85439a6a96ccbecc3668b41795b3f3",
+    ]);
+  });
 });

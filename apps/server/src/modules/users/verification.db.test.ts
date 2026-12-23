@@ -33,6 +33,7 @@ import type { Client } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { appPool, appPoolHolding, callTool, mcpClient, problemIn, type AppPool, type ProblemBody } from "../../../test/api.ts";
 import {
+  BANKID_PACE_MS,
   collectVerification,
   freeNumber,
   giveNumber,
@@ -721,6 +722,7 @@ describe("a change of login data", () => {
         const pending = await started(session, each.operation, each.change);
         const failing = await started(session, each.operation, each.change);
         server.bankId.fail(failing, "userCancel");
+        server.clock.advance(BANKID_PACE_MS);
         expect(await jsonOf(await collectVerification(server, session, failing.orderId))).toEqual({ status: "failed", hintCode: "userCancel" });
         const otherOperation = each.operation === "deleteMe" ? { operation: "updateMe", change: { name: "Alva Bankid" } } : { operation: "deleteMe", change: { confirmation: true } };
         const forOtherOperation = await verifiedOrder(server, server.bankId, session, number, otherOperation.operation, otherOperation.change);
@@ -778,6 +780,7 @@ describe("a change of login data", () => {
       expect(pending).toMatchObject({ status: "pending", hintCode: "outstandingTransaction" });
       expect(pending.qrData).toMatch(/^bankid\.[0-9a-f-]{36}\.2\.[0-9a-f]{64}$/);
       server.bankId.complete(order, number);
+      server.clock.advance(BANKID_PACE_MS);
       expect(await jsonOf(await collectVerification(server, session, order.orderId))).toEqual({ status: "complete" });
       // A complete order stays complete, and asks the provider nothing more.
       const collects = server.bankId.collects;
@@ -794,24 +797,31 @@ describe("a change of login data", () => {
       const { session } = await bankIdSigned();
       const order = await started(session, "updateMe", { name: "Alva Avbruten" });
       server.bankId.fail(order, "expiredTransaction");
+      server.clock.advance(BANKID_PACE_MS);
       expect(await jsonOf(await collectVerification(server, session, order.orderId))).toEqual({ status: "failed", hintCode: "expiredTransaction" });
       const collects = server.bankId.collects;
-      expect(await jsonOf(await collectVerification(server, session, order.orderId))).toEqual({ status: "failed" });
+      // A later collect gives the failed order's hint code, which it kept (slice 2f), and asks the provider nothing more.
+      server.clock.advance(BANKID_PACE_MS);
+      expect(await jsonOf(await collectVerification(server, session, order.orderId))).toEqual({ status: "failed", hintCode: "expiredTransaction" });
       expect(server.bankId.collects).toBe(collects);
     });
 
-    it("answers a collect whose order a collect at the same time completed first complete too, and completes it once", async () => {
+    // Since slice 2f's pace, of two collects at the same time only one asks the provider, which answers a complete order once:
+    // the other may not ask, and answers pending. The race of two moves of one order is the table's (bankid-oidc-tables.db.test.ts).
+    it("answers pending to a collect at the same time as the one that completes the order, which may not ask, and completes the order once", async () => {
       const { number, session } = await bankIdSigned();
       const order = await started(session, "updateMe", { name: "Alva Samtidig" });
       server.bankId.complete(order, number);
-      // The first collect asks the provider, and then waits before it completes the order, so the second completes it first.
+      // The first collect asks the provider, and then waits before it completes the order.
       const collecting = appPoolHolding(db, 2, /complete_bankid_verification/);
       const collector = signInApp(collecting.database, { clock: server.clock, options: { bankId: server.bankId } });
+      server.clock.advance(BANKID_PACE_MS);
       const late = collectVerification(collector, session, order.orderId);
       await collecting.gate.reached;
-      expect(await jsonOf(await collectVerification(server, session, order.orderId))).toEqual({ status: "complete" });
+      expect(await jsonOf(await collectVerification(server, session, order.orderId))).toMatchObject({ status: "pending" });
       collecting.gate.open();
       expect(await jsonOf(await late)).toEqual({ status: "complete" });
+      expect(await jsonOf(await collectVerification(server, session, order.orderId))).toEqual({ status: "complete" });
       await collecting.pool.end();
       expect((await superuser.query<{ status: string; personal_identity_number: string }>("SELECT status, personal_identity_number FROM access.bankid_orders WHERE token_hash = $1", [tokenHash(order.orderId)])).rows).toEqual([
         { status: "complete", personal_identity_number: number },
@@ -824,6 +834,7 @@ describe("a change of login data", () => {
       server.bankId.complete(order, first.number);
       const collecting = appPoolHolding(db, 2, /complete_bankid_verification/);
       const collector = signInApp(collecting.database, { clock: server.clock, options: { bankId: server.bankId } });
+      server.clock.advance(BANKID_PACE_MS);
       const late = collectVerification(collector, first.session, order.orderId);
       await collecting.gate.reached;
       await deleteIdentity(app, first.person.id);
@@ -856,6 +867,7 @@ describe("a change of login data", () => {
       const { person, session } = await bankIdSigned();
       const order = await started(session, "updateMe", { name: "Alva Fel" });
       server.bankId.complete(order, await freeNumber(owner));
+      server.clock.advance(BANKID_PACE_MS);
       expect(await jsonOf(await collectVerification(server, session, order.orderId))).toEqual({ status: "failed" });
       expect(await jsonOf(await profile.updateMe(server, session, { name: "Alva Fel", verification: { bankIdOrderId: order.orderId } }), 422)).toEqual(FAILED);
       expect((await superuser.query<{ name: string }>("SELECT name FROM access.identities WHERE id = $1", [person.id])).rows).toEqual([{ name: "Alva Berg" }]);

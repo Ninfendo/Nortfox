@@ -8,7 +8,10 @@
 // names none. It must fail on every PKCE verifier that the file made or
 // that a sign-in app sent, also when the test names none. It must fail on a
 // token of any kind in clear, on a BankID auto-start token anywhere, and on a
-// QR start token outside its order's own row. It must fail on an OIDC
+// QR start token outside its order's own row, of the fake provider and of
+// one that a test gives a sign-in app, such as the relying party provider
+// against the stand-in, with that provider's QR start secrets too (slice 2f,
+// part 3a). It must fail on an OIDC
 // provider's authorization code, ID token and access token, and on a code
 // that a test sent the callback itself, in a row; and so must the scan of
 // answers, reports and mails. And it must take no
@@ -24,6 +27,7 @@ import { freshDatabase, type TestDatabase } from "../../test/database.ts";
 import { TestIdentityProvider } from "../../test/identity-provider.ts";
 import { addCompanyWithOwner } from "../../test/ledger.ts";
 import { startLogin } from "../../test/bankid.ts";
+import { standIn } from "../../test/bankid-stand-in.ts";
 import { anonymously, later, tokenHash } from "../../test/identities.ts";
 import { approve, openRequest, registerClient, someVerifier } from "../../test/oauth.ts";
 import { backAt, callbackOidc, expectRefusedTo, startOidc } from "../../test/oidc.ts";
@@ -43,6 +47,7 @@ import {
   wrongCodeOf,
 } from "../../test/sign-in.ts";
 import { emailCodeMail } from "../mail/texts.ts";
+import { relyingParty } from "../modules/auth/bankid/relying-party.ts";
 import { OidcProviders } from "../modules/auth/oidc.ts";
 import { newToken } from "./tokens.ts";
 import { base32Encode, newTotpSecret, otpauthUri } from "./totp.ts";
@@ -146,6 +151,41 @@ describe("the scan of the database after sign-ins", () => {
     }
     await owner.query("UPDATE access.identities SET name = 'Signe Ek' WHERE id = $1", [person.id]);
     await expectNoSecretsAtRestFromSignInApps(db);
+  });
+
+  it("fails on a QR start secret, an auto-start token or a QR start token of a provider that a test gave a sign-in app, the stand-in's, in a row, a report or an answer, though the test names none", async () => {
+    const stand = await standIn();
+    try {
+      const server = signInApp(pool.database, { options: { bankId: relyingParty(stand.endpoint, stand.credentials) } });
+      expect((await startLogin(server, { kind: "this-device" })).status).toBe(200);
+      expect((await startLogin(server)).status).toBe(200);
+      const [thisDevice, otherDevice] = server.providerStarts;
+      if (thisDevice === undefined || otherDevice === undefined) {
+        throw new Error("The stand-in answered no start.");
+      }
+      const person = await addSignInIdentity(owner);
+      // The answers give the auto-start token and the QR data, and the orders' own rows keep their QR start tokens: no hit.
+      await expectNoSecretsAtRestFromSignInApps(db);
+      expectNoSecretsFromSignInApps();
+      for (const leak of [thisDevice.qrStartSecret, otherDevice.qrStartSecret, thisDevice.autoStartToken, otherDevice.qrStartToken]) {
+        await owner.query("UPDATE access.identities SET name = $2 WHERE id = $1", [person.id, leak]);
+        await expect(expectNoSecretsAtRestFromSignInApps(db)).rejects.toThrow("The database holds a token or a secret in clear.");
+      }
+      await owner.query("UPDATE access.identities SET name = 'Signe Ek' WHERE id = $1", [person.id]);
+      await expectNoSecretsAtRestFromSignInApps(db);
+      // An answer or a report that holds a QR start secret or an auto-start token where none belongs.
+      for (const leak of [thisDevice.qrStartSecret, otherDevice.autoStartToken]) {
+        server.reports.push(new Error(`made up: ${leak}`));
+        expect(expectNoSecretsFromSignInApps).toThrow();
+        server.reports.pop();
+        server.bodies.push(JSON.stringify({ status: "failed", note: leak }));
+        expect(expectNoSecretsFromSignInApps).toThrow();
+        server.bodies.pop();
+      }
+      expectNoSecretsFromSignInApps();
+    } finally {
+      await stand.close();
+    }
   });
 
   it("fails on an OIDC provider's code, ID token or access token, and on a code that a test sent the callback, in a row, a report, an answer or a mail, though the test names none", async () => {
