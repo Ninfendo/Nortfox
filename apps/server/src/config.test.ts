@@ -318,6 +318,28 @@ describe("the BankID provider", () => {
     }
   });
 
+  it("reads the BankID certificate from the disk as bytes, and its passphrase as text, by default", { timeout: 60_000 }, () => {
+    const client = testCertificates().client();
+    const folder = mkdtempSync(join(tmpdir(), "nortfox-config-"));
+    try {
+      const paths = { key: join(folder, "install-key"), certificate: join(folder, "bankid-certificate.p12"), passphrase: join(folder, "bankid-passphrase") };
+      writeFileSync(paths.key, `12\n${SECRET}\n`, { mode: 0o600 });
+      writeFileSync(paths.certificate, client.pfx, { mode: 0o600 });
+      writeFileSync(paths.passphrase, `${client.passphrase}\n`, { mode: 0o600 });
+      const config = serverConfig({
+        ...ENV,
+        NORTFOX_SECRET_KEY_FILE: paths.key,
+        NORTFOX_BANKID_ENVIRONMENT: "production",
+        NORTFOX_BANKID_CERTIFICATE_FILE: paths.certificate,
+        NORTFOX_BANKID_PASSPHRASE_FILE: paths.passphrase,
+      });
+      expect(config.bankId).toBeDefined();
+      expect(config.bankIdCertificateEnd?.getTime()).toBeGreaterThan(Date.now());
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
   it("with the three settings the install has the provider, and the end of its certificate", { timeout: 60_000 }, () => {
     const { text, bytes } = bankIdFiles();
     const config = serverConfig({ ...ENV, ...BANKID }, text, undefined, bytes);
