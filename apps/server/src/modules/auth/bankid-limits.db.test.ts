@@ -9,7 +9,9 @@
 //   logout and 2 hours, with the test clock (item 1). That getSession gives
 //   that idle time, and 2d's warning before it, are part 7's.
 // - R2: in such a session a BankID verification approves the name, the
-//   mobile number, an unlink and the deletion (item 2). Every other change
+//   mobile number, an unlink and the deletion (item 2), and an order that
+//   the person cancelled (cancelBankIdVerification) approves none of them,
+//   once BankID's cancel has ended it. Every other change
 //   refuses it with the code and at the pointer of item 2, and nothing
 //   changes: 422 password-verification-required from startBankIdVerification
 //   at /change/email for a new e-mail address, else at /operation, and from
@@ -29,7 +31,7 @@ import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { appPool, type AppPool, type ProblemBody } from "../../../test/api.ts";
-import { freeNumber, giveNumber, startVerification, turnOnBankId } from "../../../test/bankid.ts";
+import { cancelVerification, freeNumber, giveNumber, startVerification, turnOnBankId } from "../../../test/bankid.ts";
 import { standInApp, standInSignIn, standInVerifiedOrder, type StandInApp } from "../../../test/bankid-stand-in-app.ts";
 import { clientBody, makeClient, sendSecretWrite } from "../../../test/clients.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
@@ -228,6 +230,25 @@ describe("the owner's decided points, through the real provider", () => {
       const deletion = await standInVerifiedOrder(bankId, session, number, "deleteMe", { confirmation: true });
       expect((await profile.deleteMe(bankId.server, session, { confirmation: true, verification: { bankIdOrderId: deletion.orderId } })).status).toBe(204);
       expect((await superuser.query<{ status: string }>("SELECT status FROM access.identities WHERE id = $1", [person.id])).rows).toEqual([{ status: "deleted" }]);
+    });
+
+    it("approves nothing with an order that the person cancelled: the cancel ends it at BankID through the real provider, and the change gets 422 verification-failed", async () => {
+      const { person, session } = await bankIdSigned();
+      for (const [operation, change, send] of [
+        ["updateMe", { name: "Alva Avbruten" }, (bankIdOrderId: string) => profile.updateMe(bankId.server, session, { name: "Alva Avbruten", verification: { bankIdOrderId } })],
+        ["deleteMe", { confirmation: true }, (bankIdOrderId: string) => profile.deleteMe(bankId.server, session, { confirmation: true, verification: { bankIdOrderId } })],
+      ] as const) {
+        bankId.server.clock.advance(MINUTE);
+        const order = await jsonOf<{ orderId: string }>(await startVerification(bankId.server, session, operation, change), 201);
+        const orderRef = bankId.lastOrderRef();
+        expect((await cancelVerification(bankId.server, session, order.orderId)).status).toBe(204);
+        expect(bankId.stand.requests.filter((request) => request.path.endsWith("/cancel") && (request.body as { orderRef?: unknown }).orderRef === orderRef)).toHaveLength(1);
+        expect(bankId.stand.orders.get(orderRef)?.state).toEqual({ status: "failed", hintCode: "userCancel" });
+        const before = await loginRows(person.id);
+        expect(await jsonOf(await send(order.orderId), 422)).toMatchObject({ code: "verification-failed", pointer: "/verification" });
+        expect(await loginRows(person.id)).toBe(before);
+      }
+      expect((await superuser.query<{ status: string }>("SELECT status FROM access.identities WHERE id = $1", [person.id])).rows).toEqual([{ status: "active" }]);
     });
 
     it.each([

@@ -35,8 +35,11 @@
 // The passphrase and the certificate's bytes live only in the secure
 // contexts: nothing here keeps them. The provider that relyingPartyProvider
 // gives is unguarded, and app.ts guards it once, as it guards every
-// provider. The leaf's end date is read once, at start, from a secure
-// context of the PKCS#12 through a TLS socket with no connection. Within the
+// provider. It keeps relying-party.ts's time-out of a call,
+// REQUEST_TIMEOUT_MS, which the lease of a collect's ask counts on
+// (orders.ts, BANKID_ASK_LEASE_MS): no setting changes it. The leaf's end
+// date is read once, at start, from a secure context of the PKCS#12 through
+// a TLS socket with no connection. Within the
 // 30 days before that end, and after it, the server logs a warning at start
 // and once a day (the owner's answer 12, and his yes of 2026-12-06 to the
 // warning after the end): startCertificateWatch, whose daily timer keeps no

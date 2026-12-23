@@ -8,13 +8,14 @@
 // lifetimes, the limit of each
 // address, the challenge of /mcp, the limits on guessing, the lifetimes
 // and forms of the person's reset link, e-mail code and recovery code, and
-// BankID's: that an install's BankID settings give it its provider, and that
-// the texts in the BankID app stand in their own paragraph alone, with a
-// verification's in the person's language. This test reads those places of
+// BankID's: that an install's BankID settings give it its provider, how many
+// BankID operations refuse without one, and that the texts in the BankID app
+// stand in their own paragraph alone, with a verification's in the person's
+// language. This test reads those places of
 // the text and holds them to the code, so a change of either changes both.
 
 import { readFileSync } from "node:fs";
-import { ChangeVerification, Verification } from "@nortfox/contract";
+import { ChangeVerification, REGISTRY, Verification } from "@nortfox/contract";
 import { sv } from "@nortfox/i18n";
 import { en } from "@nortfox/i18n/en";
 import { describe, expect, it } from "vitest";
@@ -236,6 +237,19 @@ describe("docs/api.md's BankID", () => {
     for (const line of LINES) {
       expect(line, "docs/api.md says that no install has a BankID provider until a slice ships one.").not.toMatch(/none has until|no provider ships|until a real provider|before slice 2f|until slice 2f/i);
     }
+  });
+
+  it("counts, among the operations that refuse with no provider, every BankID operation of the registry, both cancels among them", () => {
+    // Each BankID operation's description says how it answers an install with no provider.
+    const bankIdOperations = REGISTRY.filter((operation) => operation.operationId.includes("BankId"));
+    expect(bankIdOperations.map((operation) => operation.operationId)).toEqual(expect.arrayContaining(["cancelBankIdLogin", "cancelBankIdVerification"]));
+    for (const operation of bankIdOperations) {
+      expect(operation.description, operation.operationId).toContain("With no BankID provider set up for the install, it gets 422 bankid-not-configured.");
+    }
+    const refusing = REGISTRY.filter((operation) => operation.description.includes("it gets 422 bankid-not-configured"));
+    expect(refusing).toEqual(bankIdOperations);
+    const bankId = section("### BankID")[1] ?? "";
+    expect(bankId).toContain(`with none of them the install has no provider, each of the ${countWord(bankIdOperations.length).toLowerCase()} BankID operations gets 422 \`bankid-not-configured\`, and nothing is written.`);
   });
 
   it("gives the texts in the BankID app in their own paragraph alone, with a verification's in the person's language", () => {

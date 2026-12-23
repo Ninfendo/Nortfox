@@ -22,8 +22,13 @@ import { SECOND, jsonOf, signInApp, type Browser, type SignInApp, type TestClock
 
 /**
  * How long a test waits before a collect that must ask BankID: BankID's two
- * seconds between two asks of one order (issue section 4), which part 3a's
- * pace keeps. Until then a collect always asks, and the wait changes nothing.
+ * seconds between two asks of one order (issue section 4), which the pace
+ * keeps from the start's answer. Each helper below asks BankID about its
+ * order once, and the stand-in has completed it by then, so the answer's
+ * write ends the claim's lease (orders.ts, BANKID_ASK_LEASE_MS) and no later
+ * ask waits for it. A helper's start in a browser or session with an earlier
+ * pending order cancels that order at BankID first; the new order's two
+ * seconds still count from its own start's answer.
  */
 const BANKID_ASK_WAIT_MS = 2 * SECOND;
 

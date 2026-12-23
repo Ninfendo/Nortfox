@@ -13,9 +13,10 @@
 // - useRecoveryCode takes no BankID order in place of the recovery code.
 // - acceptInvitation and completeSetup take no BankID order.
 // - A BankID sign-in never sets or renews the known-device cookie, which
-//   only a TOTP step sets: not at its collect, not at the first BankID
-//   login's password step, and the known device's last TOTP step stays as
-//   it was.
+//   only a TOTP step sets: not at its start, its collect, the first BankID
+//   login's password step or its cancel (cancelBankIdLogin, of a pending
+//   order and of one at the password step), and the known device's last TOTP
+//   step stays as it was.
 //
 // That no reset page, recovery screen or invitation page offers BankID is
 // part 5's browser test. The people are made up, each personnummer is one of
@@ -24,7 +25,7 @@
 import type { Client } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { appPool, type AppPool } from "../../../test/api.ts";
-import { collectLogin, confirmLogin, freeNumber, startedLogin, turnOnBankId } from "../../../test/bankid.ts";
+import { collectLogin, confirmLogin, freeNumber, startLogin, startedLogin, turnOnBankId, type BankIdOrderAnswer } from "../../../test/bankid.ts";
 import { standInApp, standInSignIn, standInVerifiedOrder, type StandInApp } from "../../../test/bankid-stand-in-app.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { deleteIdentity } from "../../../test/identities.ts";
@@ -40,6 +41,7 @@ import {
   jsonOf,
   passwordStep,
   postAsBrowser,
+  sendAsBrowser,
   setCookiesOf,
   signIn,
   signInApp,
@@ -264,6 +266,33 @@ describe("the doors that BankID keeps shut, through the real provider", () => {
       expect(set["__Host-nortfox-session"]).toBeDefined();
       expect(set["__Host-nortfox-device"]).toBeUndefined();
       expect((await superuser.query("SELECT 1 FROM access.known_devices WHERE identity_id = $1", [person.id])).rowCount).toBe(0);
+    });
+
+    it("nor do the sign-in's start and its cancel, of a pending order and of one at the password step, in the browser that holds the device cookie", async () => {
+      const person = await bankIdPerson(false);
+      const { device } = await signIn(bankId.server, person);
+      const known = async (): Promise<unknown[]> =>
+        (await superuser.query<Readonly<Record<string, unknown>>>("SELECT device_hash, last_totp_at, created_at FROM access.known_devices WHERE identity_id = $1 ORDER BY id", [person.id])).rows;
+      const before = await known();
+      expect(before).toHaveLength(1);
+      bankId.server.clock.advance(MINUTE);
+      const pending = await startLogin(bankId.server, {}, { cookies: { device } });
+      const set = setCookiesOf(pending);
+      expect(Object.keys(set)).toEqual(["__Host-nortfox-login"]);
+      const login = set["__Host-nortfox-login"]?.value ?? "";
+      const order = await jsonOf<BankIdOrderAnswer>(pending);
+      const cancelled = await sendAsBrowser(bankId.server, "POST", `/v1/auth/bankid/${order.orderId}/cancel`, { cookies: { login, device } });
+      expect(cancelled.status).toBe(204);
+      expect(setCookiesOf(cancelled)).toEqual({});
+      // The cancel of an order at the first login's password step.
+      const step = await startedLogin(bankId.server, {}, { cookies: { login, device } });
+      bankId.stand.complete(bankId.lastOrderRef(), person.personalIdentityNumber, bankId.nextDeviceAddress());
+      bankId.server.clock.advance(2 * SECOND);
+      expect(await jsonOf(await postAsBrowser(bankId.server, `/v1/auth/bankid/${step.orderId}/collect`, {}, { cookies: { login, device } }))).toEqual({ status: "password-step" });
+      const ended = await sendAsBrowser(bankId.server, "POST", `/v1/auth/bankid/${step.orderId}/cancel`, { cookies: { login, device } });
+      expect(ended.status).toBe(204);
+      expect(setCookiesOf(ended)).toEqual({});
+      expect(await known()).toEqual(before);
     });
   });
 

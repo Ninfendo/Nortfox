@@ -357,15 +357,15 @@ describe("the BankID provider", () => {
     },
   );
 
-  it("no setting selects the fake or the stand-in, and no setting sets BankID's address or root: the server reads BankID's four settings and the gone one, and no other", { timeout: 60_000 }, () => {
+  it("no setting selects the fake or the stand-in, and no setting sets BankID's address, its root or the time-out of a call, which a collect's lease counts on: the server reads BankID's four settings and the gone one, and no other", { timeout: 60_000 }, () => {
     const elsewhere = Object.fromEntries(
-      ["NORTFOX_BANKID", "NORTFOX_BANKID_FAKE", "BANKID_PROVIDER", "NORTFOX_TEST_BANKID", "NORTFOX_BANKID_URL", "NORTFOX_BANKID_BASE_URL", "NORTFOX_BANKID_ROOT", "NORTFOX_BANKID_CA_FILE", "NORTFOX_BANKID_STAND_IN"].map(
-        (name) => [name, name.endsWith("URL") ? "https://127.0.0.1:8443/rp/v6.0/" : "fake"],
+      ["NORTFOX_BANKID", "NORTFOX_BANKID_FAKE", "BANKID_PROVIDER", "NORTFOX_TEST_BANKID", "NORTFOX_BANKID_URL", "NORTFOX_BANKID_BASE_URL", "NORTFOX_BANKID_ROOT", "NORTFOX_BANKID_CA_FILE", "NORTFOX_BANKID_STAND_IN", "NORTFOX_BANKID_TIMEOUT_MS"].map(
+        (name) => [name, name.endsWith("URL") ? "https://127.0.0.1:8443/rp/v6.0/" : name.endsWith("_MS") ? "60000" : "fake"],
       ),
     );
     // With none of the three, none of the others gives a provider.
     expect(serverConfig({ ...ENV, ...elsewhere }, files(`7\n${SECRET}\n`)).bankId).toBeUndefined();
-    // With the three, the server reads only BankID's own settings: none of the others can point it at another service or another root.
+    // With the three, the server reads only BankID's own settings: none of the others can point it at another service or another root, or change the time-out of a call (relying-party.ts, REQUEST_TIMEOUT_MS), which the lease of a collect's ask counts on (orders.ts, BANKID_ASK_LEASE_MS).
     const read: string[] = [];
     const settings: Readonly<Record<string, string | undefined>> = { ...ENV, ...BANKID, ...elsewhere };
     const recording = new Proxy(settings, {

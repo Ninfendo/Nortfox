@@ -11,8 +11,12 @@
 // the daily warning of the certificate's end, and a whole sign-in and a
 // verification against the stand-in of BankID's relying party API, whose
 // client certificate and passphrase the real provider holds. The stand-in
-// answers an error whose details hold a personnummer and a made-up secret,
-// and neither reaches a report or an answer. The certificate, the key and
+// answers errors whose details hold a personnummer and a made-up secret, at
+// a start, a collect and a cancel of a sign-in and of a verification, by
+// each answer of BankID's error table (bankid/errors.ts): 422, 502, 503 and
+// 500 at a start, 502 and pending at a collect, the own-error mark's 500
+// again, and a cancel's error, which is reported and never answered. Neither
+// reaches a report, an answer or the log. The certificate, the key and
 // the passphrase are the stand-in's, made at test time; the people are made
 // up, each personnummer is one of the fixture guard's list, and each address
 // is of the documentation ranges.
@@ -20,17 +24,28 @@
 import { inspect } from "node:util";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { appPool, type AppPool } from "../../../test/api.ts";
-import { collectLogin, freeNumber, startLogin, startedLogin } from "../../../test/bankid.ts";
+import { appPool, problemIn, type AppPool } from "../../../test/api.ts";
+import {
+  cancelLogin,
+  cancelVerification,
+  collectLogin,
+  collectVerification,
+  freeNumber,
+  startLogin,
+  startVerification,
+  startedLogin,
+  type BankIdOrderAnswer,
+} from "../../../test/bankid.ts";
 import { testCertificates } from "../../../test/bankid-certificates.ts";
 import { standInApp, standInSignIn, standInVerifiedOrder, type StandInApp } from "../../../test/bankid-stand-in-app.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { expectNoBankIdTokensInAnswers, expectNoSecretsInAnswers } from "../../../test/secrets.ts";
 import { profile } from "../../../test/profile.ts";
 import { holdsPartOf, reachable } from "../../../test/reachable.ts";
-import { SECOND, addSignInIdentity, expectNoSecretsAtRestFromSignInApps, expectNoTokensFromSignInApps, testClock, type TestIdentity } from "../../../test/sign-in.ts";
+import { SECOND, addSignInIdentity, expectNoSecretsAtRestFromSignInApps, expectNoTokensFromSignInApps, jsonOf, testClock, type TestIdentity } from "../../../test/sign-in.ts";
 import { errorReport } from "../../api/report.ts";
 import { serverConfig } from "../../config.ts";
+import { BANKID_RETRY_AFTER_SECONDS, ownErrorAgain } from "./bankid/errors.ts";
 import { BankIdProviderError } from "./bankid/provider.ts";
 import { startCertificateWatch } from "./bankid/settings.ts";
 
@@ -173,40 +188,138 @@ describe("the BankID certificate's passphrase and key, and a provider's error (P
     await expectNoSecretsAtRestFromSignInApps(db, { ...bankId.secrets(), passwords: [...secretForms, person.password] });
   });
 
-  it("a provider's error reaches a report and an answer only as its code and status: the stand-in's details reach neither", async () => {
-    const details = `Ogiltigt personnummer ${detailsNumber} (${detailsNumber.replace("-", "")}) och hemligheten ${DETAILS_SECRET}`;
-    const bodies = bankId.server.bodies.length;
-    const reports = bankId.server.reports.length;
-    // At a start: BankID refuses the order's parameters.
-    bankId.stand.answerNext(400, { errorCode: "invalidParameters", details });
-    // An own error of NortFox's request: 500, whatever part 3b makes of the other codes.
-    expect((await startLogin(bankId.server)).status).toBe(500);
-    // At a collect: BankID fails inside.
-    const order = await startedLogin(bankId.server);
-    bankId.stand.answerNext(500, { errorCode: "internalError", details });
-    bankId.server.clock.advance(2 * SECOND);
-    const collected = await collectLogin(bankId.server, order.orderId, order.login);
-    expect(collected.status).toBeGreaterThanOrEqual(500);
-    await bankId.server.app.afterAnswer.idle();
-    const answers = bankId.server.bodies.slice(bodies);
-    const reported = bankId.server.reports.slice(reports);
-    expect(reported.length).toBeGreaterThanOrEqual(2);
-    const providerErrors = reported.filter((error): error is BankIdProviderError => error instanceof BankIdProviderError);
-    expect(providerErrors.map((error) => `${error.call} ${error.source} ${error.kind} ${String(error.status)}`)).toEqual(
-      expect.arrayContaining(["start bankid invalidParameters 400", "collect bankid internalError 500"]),
-    );
-    for (const text of [...answers, ...reported.map((error) => errorReport(error)), logged.join("\n")]) {
-      expect(text).not.toContain(DETAILS_SECRET);
-      expect(text).not.toContain(detailsNumber);
-      expect(text).not.toContain(detailsNumber.replace("-", ""));
-      expect(text).not.toContain("Ogiltigt personnummer");
+  /** BankID's error answer of `errorCode`, whose details hold a personnummer and a made-up secret, which no report, answer or log line may hold. */
+  function withDetails(errorCode: string): { readonly errorCode: string; readonly details: string } {
+    return { errorCode, details: `Ogiltigt personnummer ${detailsNumber} (${detailsNumber.replace("-", "")}) och hemligheten ${DETAILS_SECRET}` };
+  }
+
+  /** An order of a sign-in or of a verification: its id, and for a sign-in the browser's login cookie. */
+  interface Order {
+    readonly orderId: string;
+    readonly login?: string | undefined;
+  }
+
+  /** How a test starts, collects and cancels the orders of a sign-in or of a verification, through the stand-in. */
+  interface Way {
+    /** A start in a new browser, or in the session: none of them has a pending order then. */
+    readonly start: () => Promise<Response>;
+    readonly started: () => Promise<Order>;
+    /** A start in the same browser or session as `order`, which cancels it first. */
+    readonly startAfter: (order: Order) => Promise<Response>;
+    /** The status of a start's answer. */
+    readonly startStatus: number;
+    readonly collect: (order: Order) => Promise<Response>;
+    readonly cancel: (order: Order) => Promise<Response>;
+  }
+
+  /** The way of a sign-in, or of a verification in a new person's BankID session from the stand-in. */
+  async function wayOf(name: "a sign-in" | "a verification"): Promise<Way> {
+    if (name === "a sign-in") {
+      return {
+        start: () => startLogin(bankId.server),
+        started: () => startedLogin(bankId.server),
+        startAfter: (order) => startLogin(bankId.server, {}, { cookies: order.login === undefined ? {} : { login: order.login } }),
+        startStatus: 200,
+        collect: (order) => collectLogin(bankId.server, order.orderId, order.login),
+        cancel: (order) => cancelLogin(bankId.server, order.orderId, order.login),
+      };
     }
-    // Each report names the call, the code and the status, and nothing else of BankID's answer.
-    for (const error of providerErrors) {
-      expect(error.message).toMatch(/^The BankID provider's (?:start|collect|cancel) failed: [A-Za-z0-9-]+ \(bankid\), status \d{3}\.$/);
-      expect(error.cause).toBeUndefined();
-    }
-  });
+    const personalIdentityNumber = await freeNumber(owner);
+    const person = await addSignInIdentity(owner, { personalIdentityNumber });
+    people.push(person);
+    const session = await standInSignIn(bankId, { ...person, personalIdentityNumber });
+    const start = (): Promise<Response> => startVerification(bankId.server, session, "updateMe", { name: "Alva Felsvar" });
+    return {
+      start,
+      started: async () => jsonOf<BankIdOrderAnswer>(await start(), 201),
+      startAfter: start,
+      startStatus: 201,
+      collect: (order) => collectVerification(bankId.server, session, order.orderId),
+      cancel: (order) => cancelVerification(bankId.server, session, order.orderId),
+    };
+  }
+
+  // Each answer of BankID's error table (bankid/errors.ts, plan 2.14), as part 3b built it.
+  it.each(["a sign-in", "a verification"] as const)(
+    "a provider's error reaches a report and an answer only as its code and status, at a start, a collect and a cancel by each answer of BankID's error table: the stand-in's details reach neither: %s",
+    async (name) => {
+      const way = await wayOf(name);
+      const bodies = bankId.server.bodies.length;
+      const reports = bankId.server.reports.length;
+      // At a start: BankID's alreadyInProgress 422, its failure 502, its maintenance 503 with Retry-After, and NortFox's own error 500.
+      bankId.stand.answerNext(400, withDetails("alreadyInProgress"));
+      expect(await problemIn(await way.start())).toMatchObject({ status: 422, code: "bankid-already-in-progress" });
+      bankId.stand.answerNext(408, withDetails("requestTimeout"));
+      expect(await problemIn(await way.start())).toMatchObject({ status: 502, code: "bankid-failed" });
+      bankId.stand.answerNext(503, withDetails("maintenance"));
+      const unavailable = await way.start();
+      expect(unavailable.headers.get("retry-after")).toBe(String(BANKID_RETRY_AFTER_SECONDS));
+      expect(await problemIn(unavailable)).toMatchObject({ status: 503, code: "bankid-unavailable" });
+      bankId.stand.answerNext(400, withDetails("invalidParameters"));
+      expect(await problemIn(await way.start())).toMatchObject({ status: 500, code: "internal-error" });
+      // At a collect that asks BankID: BankID's failure 502, which fails the order and asks BankID's cancel.
+      const failing = await way.started();
+      bankId.stand.answerNext(500, withDetails("internalError"));
+      bankId.server.clock.advance(2 * SECOND);
+      expect(await problemIn(await way.collect(failing))).toMatchObject({ status: 502, code: "bankid-failed" });
+      // BankID's maintenance: pending twice, and the third in a row fails the order with 502.
+      const resting = await way.started();
+      for (const answer of ["pending", "pending", "bankid-failed"]) {
+        bankId.stand.answerNext(503, withDetails("maintenance"));
+        bankId.server.clock.advance(2 * SECOND);
+        const collected = await way.collect(resting);
+        if (answer === "pending") {
+          // The order kept no hint code: BankID gave none yet.
+          const pending = await jsonOf<Readonly<Record<string, unknown>>>(collected);
+          expect(pending).toMatchObject({ status: "pending", qrData: expect.stringMatching(/^bankid\./) as unknown });
+          expect(pending).not.toHaveProperty("hintCode");
+        } else {
+          expect(await problemIn(collected)).toMatchObject({ status: 502, code: "bankid-failed" });
+        }
+      }
+      // NortFox's own error 500, which marks the order: a later collect answers 500 again, with a notice of its own.
+      const broken = await way.started();
+      bankId.stand.answerNext(400, withDetails("invalidParameters"));
+      bankId.server.clock.advance(2 * SECOND);
+      expect(await problemIn(await way.collect(broken))).toMatchObject({ status: 500, code: "internal-error" });
+      bankId.server.clock.advance(2 * SECOND);
+      expect(await problemIn(await way.collect(broken))).toMatchObject({ status: 500, code: "internal-error" });
+      // An error of BankID's cancel, at the person's Avbryt and at a new start that cancels the earlier order: reported, never answered.
+      const cancelled = await way.started();
+      bankId.stand.answerNext(500, withDetails("internalError"));
+      expect((await way.cancel(cancelled)).status).toBe(204);
+      const earlier = await way.started();
+      bankId.stand.answerNext(408, withDetails("requestTimeout"));
+      expect((await way.startAfter(earlier)).status).toBe(way.startStatus);
+      await bankId.server.app.afterAnswer.idle();
+      const answers = bankId.server.bodies.slice(bodies);
+      const reported = bankId.server.reports.slice(reports);
+      const providerErrors = reported.filter((error): error is BankIdProviderError => error instanceof BankIdProviderError);
+      // BankID's alreadyInProgress at a start and its maintenance are not reported; every other error is, once.
+      expect(providerErrors.map((error) => `${error.call} ${error.source} ${error.kind} ${String(error.status)}`).sort()).toEqual(
+        [
+          "start bankid requestTimeout 408",
+          "start bankid invalidParameters 400",
+          "collect bankid internalError 500",
+          "collect bankid invalidParameters 400",
+          "cancel bankid internalError 500",
+          "cancel bankid requestTimeout 408",
+        ].sort(),
+      );
+      expect(reported.filter((error) => !(error instanceof BankIdProviderError)).map((error) => (error instanceof Error ? error.message : String(error)))).toEqual([ownErrorAgain().message]);
+      for (const text of [...answers, ...reported.map((error) => errorReport(error)), logged.join("\n")]) {
+        expect(text).not.toContain(DETAILS_SECRET);
+        expect(text).not.toContain(detailsNumber);
+        expect(text).not.toContain(detailsNumber.replace("-", ""));
+        expect(text).not.toContain("Ogiltigt personnummer");
+      }
+      // Each report names the call, the code and the status, and nothing else of BankID's answer.
+      for (const error of providerErrors) {
+        expect(error.message).toMatch(/^The BankID provider's (?:start|collect|cancel) failed: [A-Za-z0-9-]+ \(bankid\), status \d{3}\.$/);
+        expect(error.cause).toBeUndefined();
+      }
+    },
+  );
 
   it("no answer, report or row holds a token or a secret of the stand-in", async () => {
     expectNoTokensFromSignInApps();

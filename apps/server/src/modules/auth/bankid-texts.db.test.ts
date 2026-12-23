@@ -10,13 +10,16 @@
 // both starts the text goes as base64 of UTF-8, with userVisibleDataFormat
 // plaintext: the stand-in refuses a text that is not base64, and decodes it
 // as UTF-8, so its record holds å, ä and ö only when the provider encoded
-// UTF-8. The people are made up, each personnummer is one of the fixture
+// UTF-8. A new start in the same browser or session cancels the earlier
+// order at BankID first (slice 2f, part 3b), and then sends its own text;
+// a start that BankID refuses sent it too. The people are made up, each
+// personnummer is one of the fixture
 // guard's list, and each address is of the documentation ranges.
 
 import type { Client } from "pg";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { appPool, type AppPool } from "../../../test/api.ts";
-import { freeNumber, startVerification, startedLogin, turnOnBankId, type BankIdOrderAnswer } from "../../../test/bankid.ts";
+import { freeNumber, startLogin, startVerification, startedLogin, turnOnBankId, type BankIdOrderAnswer } from "../../../test/bankid.ts";
 import { lastAuthOf, standInApp, standInSignIn, type StandInApp } from "../../../test/bankid-stand-in-app.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { deleteIdentity } from "../../../test/identities.ts";
@@ -75,6 +78,29 @@ describe("the text in the BankID app, through the real provider (R6, S3)", () =>
     expect(sentText()).toEqual({ text: "Logga in på NortFox", format: "plaintext" });
   });
 
+  /** The calls that reached the stand-in since request `from`: each one's path's last part and its order reference, or its text for the BankID app. */
+  function callsSince(from: number): string[] {
+    return bankId.stand.requests.slice(from).map((request) => {
+      const body = request.body as Readonly<Record<string, unknown>>;
+      const call = request.path.split("/").at(-1) ?? "";
+      return call === "auth" ? `auth ${String(body["userVisibleData"])} ${String(body["userVisibleDataFormat"])}` : `${call} ${String(body["orderRef"])}`;
+    });
+  }
+
+  it("a new start in the same browser cancels the earlier order at BankID first, and then sends the login's text; so does a start that BankID refuses", async () => {
+    const earlier = await startedLogin(bankId.server);
+    const earlierRef = bankId.lastOrderRef();
+    const from = bankId.stand.requests.length;
+    await startedLogin(bankId.server, { kind: "this-device" }, { cookies: { login: earlier.login } });
+    expect(callsSince(from)).toEqual([`cancel ${earlierRef}`, "auth Logga in på NortFox plaintext"]);
+    // BankID's maintenance at a start: the start that it refused sent the text too, and the next start sends it again.
+    const refused = bankId.stand.requests.length;
+    bankId.stand.answerNext(503, { errorCode: "maintenance", details: "Made up." });
+    expect((await startLogin(bankId.server)).status).toBe(503);
+    await startedLogin(bankId.server);
+    expect(callsSince(refused)).toEqual(["auth Logga in på NortFox plaintext", "auth Logga in på NortFox plaintext"]);
+  });
+
   it("the login's text is in Swedish also for a person whose language is English, who signs in with it", async () => {
     const person = await bankIdPerson("en");
     const before = bankId.stand.requests.length;
@@ -116,9 +142,14 @@ describe("the text in the BankID app, through the real provider (R6, S3)", () =>
         ["unlinkOidc", { provider: "google" }, "unlink"],
         ["deleteMe", { confirmation: true }, "deletion"],
       ];
+      let earlierRef: string | undefined;
       for (const [operation, change, text] of changes) {
+        const from = bankId.stand.requests.length;
         await jsonOf<BankIdOrderAnswer>(await startVerification(bankId.server, session, operation, change), 201);
         expect(sentText(), `${operation} ${JSON.stringify(change)}`).toEqual({ text: TEXTS[language][text], format: "plaintext" });
+        // Each start after the first cancels the session's earlier order at BankID first, and then sends its own text.
+        expect(callsSince(from)).toEqual([...(earlierRef === undefined ? [] : [`cancel ${earlierRef}`]), `auth ${TEXTS[language][text]} plaintext`]);
+        earlierRef = bankId.lastOrderRef();
         // The order is for the person's own number, as 12 digits.
         expect(lastAuthOf(bankId.stand)["requirement"]).toEqual({ personalNumber: person.personalIdentityNumber.replace("-", "") });
       }
