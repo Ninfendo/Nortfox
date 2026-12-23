@@ -350,6 +350,14 @@ describe("Koppla ihop med befintligt NortFox ID (W3)", () => {
 describe("a link that does not work (W3)", () => {
   it.each([
     ["when the page reads it", { getInvitation: () => Promise.reject(refusal(422, "invitation-link-invalid", "Made-up detail of invitation-link-invalid.")) }, undefined],
+    [
+      "for a token of another form, which the server refuses at /token",
+      {
+        getInvitation: () =>
+          Promise.reject(refusal(400, "invalid-request", "Made-up detail of invitation-link-invalid.", { errors: [{ code: "pattern", detail: "Made-up detail of invitation-link-invalid.", pointer: "/token" }] })),
+      },
+      undefined,
+    ],
     ["when a new identity accepts", { acceptInvitation: () => Promise.reject(refusal(422, "invitation-link-invalid", "Made-up detail of invitation-link-invalid.")) }, "new"],
     ["when a sign-in on the page accepts", { acceptInvitation: () => Promise.reject(refusal(422, "invitation-link-invalid", "Made-up detail of invitation-link-invalid.")) }, "existing"],
   ] as const)("gets one text %s, whatever the cause", async (_when, methods, way) => {

@@ -27,7 +27,8 @@
 // shows on the page, and its "Försök igen" accepts again with the session
 // that the page made.
 //
-// invitation-link-invalid gets one text whatever its cause.
+// invitation-link-invalid gets one text whatever its cause, and so does a
+// token of another form.
 // already-member and email-taken come with no pointer, so they show as the
 // form's own message, with the server's text; a field problem of the new
 // identity shows on its field. The token, the challenge and the URI stay in
@@ -62,9 +63,13 @@ export interface InvitationPageProps {
 /** The invitation as the page reads it. */
 type Read = { readonly status: "loading" } | { readonly status: "shown"; readonly invitation: Invitation } | { readonly status: "failed"; readonly failure: Failure } | { readonly status: "gone" };
 
-/** Whether a failure says that the link does not work, whatever the cause. */
+/**
+ * Whether a failure says that the link does not work, whatever the cause:
+ * invitation-link-invalid, or a token of another form, which the server
+ * refuses as a field problem at /token, which no field of the page holds.
+ */
 function isGone(failure: Failure): boolean {
-  return failure.kind === "refused" && failure.problem.code === "invitation-link-invalid";
+  return failure.kind === "refused" && (failure.problem.code === "invitation-link-invalid" || (failure.problem.errors ?? []).some((problem) => problem.pointer === "/token"));
 }
 
 export default function InvitationPage({ session, onLand }: InvitationPageProps) {

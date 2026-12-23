@@ -248,6 +248,23 @@ describe("the code", () => {
   });
 });
 
+describe("the links under the form (login.md, section 3)", () => {
+  it("offer Glömt ditt lösenord? and Använd återställningskod after Logga in, in the password step and not in the code step", async () => {
+    await renderApp(loginClient({ loginWithPassword: () => Promise.resolve({ outcome: "totp-required", challenge: CHALLENGE }) }).client, "/login");
+    const forgot = page.getByRole("link", { name: t("login.forgot") });
+    const recovery = page.getByRole("link", { name: t("login.use-recovery-code") });
+    await expect.element(forgot).toHaveAttribute("href", "/login/forgot");
+    await expect.element(recovery).toHaveAttribute("href", "/login/recovery");
+    expect(submit().element().compareDocumentPosition(forgot.element()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(forgot.element().compareDocumentPosition(recovery.element()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await fillPassword();
+    await submit().click();
+    await expect.element(page.getByLabelText(t("login.code"))).toBeVisible();
+    expect(forgot.elements()).toEqual([]);
+    expect(recovery.elements()).toEqual([]);
+  });
+});
+
 describe("the refusals", () => {
   it("show 429 and 503 with the server's text, in the warning look", async () => {
     for (const [status, code, detail] of [

@@ -8,10 +8,14 @@
 // alone, with no error. A refused OIDC sign-in comes back here with its code
 // alone in error, and the form shows that code's text, which names no
 // provider (#132). After the sign-in, the page reads the session, and the
-// app shows the company picker's page.
+// app shows the company picker's page. Under the form, "Glömt ditt
+// lösenord?" opens the reset request and "Använd återställningskod" the
+// recovery screen (login.md, section 3). After a reset or a recovery, the
+// notice that the router gives the page shows above the form.
 
 import type { LoginMethods } from "@nortfox/client";
-import { WifiOff } from "lucide-react";
+import type { Message } from "@nortfox/i18n";
+import { CircleCheck, WifiOff } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 import { call } from "../api/call.ts";
@@ -39,7 +43,12 @@ export function oidcRefusalText(code: string | null): string | undefined {
   }
 }
 
-export function LoginPage() {
+export interface LoginPageProps {
+  /** A notice above the form, such as "Ditt lösenord är ändrat." after a reset (router.tsx). */
+  readonly notice?: Message | undefined;
+}
+
+export function LoginPage({ notice }: LoginPageProps) {
   const { t } = texts;
   const client = useClient();
   const { signedIn } = useSession();
@@ -63,6 +72,12 @@ export function LoginPage() {
           <span>{t("outside.offline")}</span>
         </p>
       )}
+      {notice !== undefined && (
+        <p role="status" className="flex items-start gap-2 rounded-lg bg-ok-tint p-3 text-ok-ink">
+          <CircleCheck aria-hidden className="mt-0.5 size-4 shrink-0" />
+          <span>{texts.text(notice)}</span>
+        </p>
+      )}
       {methods !== undefined && hasSignInButtons(methods) && (
         <>
           <SignInButtons methods={methods} online={online} />
@@ -71,7 +86,7 @@ export function LoginPage() {
           </p>
         </>
       )}
-      <LoginForm refusal={oidcRefusalText(params.get("error"))} online={online} onSignedIn={signedIn} onOffline={recheck} />
+      <LoginForm refusal={oidcRefusalText(params.get("error"))} online={online} onSignedIn={signedIn} onOffline={recheck} links />
     </OutsidePage>
   );
 }

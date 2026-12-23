@@ -158,6 +158,9 @@ const LINK_PAGES_READ = {
 const LINK_PAGES: readonly (readonly [string, string, string])[] = [
   [`/oauth/authorize?request=${REQUEST_ID}&error=sign-in-failed`, t("consent.sign-in-title"), t("consent.title")],
   ["/invitations/nfi_MadeUpInvitationTokenOfTheRouterTest_000001?from=mail", t("invitation.title", { company: COMPANY.name }), t("invitation.title", { company: COMPANY.name })],
+  ["/password-reset/nfp_MadeUpResetTokenOfTheRouterTest_0000000001?from=mail", t("reset.title"), t("reset.title")],
+  ["/login/forgot?from=login", t("forgot.title"), t("forgot.title")],
+  ["/login/recovery?from=login", t("recovery.title"), t("recovery.title")],
 ];
 
 describe("the pages that slice 2c's links open (plan 2.17, part 6)", () => {

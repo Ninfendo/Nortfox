@@ -5,9 +5,10 @@
 // 40 px tall, the help text under the field, and an inline error in its
 // place, with aria-invalid and the error as the field's description. The
 // password field has the show and hide toggle "Visa lösenord" with
-// aria-pressed, and a new password its hint. The invitation page, the reset
-// page and the recovery screen use them; slice 2g's G19 may move the login
-// form onto them.
+// aria-pressed, and a new password its hint. The one-time code field keeps
+// six digits and drops every other character, as typed or pasted. The
+// invitation page, the reset page and the recovery screen use them; slice
+// 2g's G19 may move the login form onto them.
 
 import { Button, Field, FieldDescription, FieldError, FieldLabel, Input } from "@nortfox/ui";
 import { Eye, EyeOff } from "lucide-react";
@@ -90,6 +91,23 @@ export function PasswordField(props: PasswordFieldProps) {
           {shown ? <EyeOff aria-hidden /> : <Eye aria-hidden />}
         </Button>
       }
+    />
+  );
+}
+
+export type CodeFieldProps = Omit<TextFieldProps, "type" | "inputMode" | "after" | "autoComplete" | "className" | "maxLength">;
+
+/** A one-time code of six digits: one field, every other character dropped, a pasted code taken whole (rules.md, section 3). */
+export function CodeField({ onChange, ...props }: CodeFieldProps) {
+  return (
+    <TextField
+      {...props}
+      autoComplete="one-time-code"
+      inputMode="numeric"
+      className="h-10 font-num tabular-nums tracking-wider"
+      onChange={(value) => {
+        onChange(value.replace(/\D/gu, "").slice(0, 6));
+      }}
     />
   );
 }

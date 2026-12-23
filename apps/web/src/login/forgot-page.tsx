@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The reset request, /login/forgot (issue #13, W4; plan 2.17;
+// docs/design/screens/login.md, section 8), which "Glömt ditt lösenord?" on
+// the login page opens. It asks for the e-mail address and calls
+// requestPasswordReset, which answers 202 at once for every address, also
+// on an install with no mail. So the form gives way to one text, "Kolla din
+// e-post", the same whatever the address, and never tells whether one
+// exists (rules.md, section 3). An address of a bad form gets 400 at
+// /email, on the field; 429 shows the server's text. The call runs before
+// sign-in and takes no key, so "Försök igen" after a failure is a new call.
+
+import { Button } from "@nortfox/ui";
+import { useEffect, useRef, useState, type SubmitEvent } from "react";
+import { Link } from "react-router";
+import { call, failureOf } from "../api/call.ts";
+import { useClient } from "../api/client.ts";
+import { useOnline } from "../app/online.ts";
+import { OutsidePage } from "../app/outside.tsx";
+import type { FormMessage } from "./login-form.tsx";
+import { TextField } from "../shared/fields.tsx";
+import { OfflineBar, PageMessage, actionMessage } from "../shared/page-message.tsx";
+import { texts } from "../texts.ts";
+
+/** The link back to the login page. */
+export function BackToLogin({ text }: { readonly text: string }) {
+  return (
+    <Link to="/login" className="self-start text-[var(--link)] underline-offset-4 hover:underline">
+      {text}
+    </Link>
+  );
+}
+
+export default function ForgotPage() {
+  const { t } = texts;
+  const client = useClient();
+  const { online, recheck } = useOnline();
+  const input = useRef<HTMLInputElement>(null);
+  const [email, setEmail] = useState("");
+  const [error, setError] = useState<string | undefined>(undefined);
+  const [shown, setShown] = useState<FormMessage | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState(false);
+  useEffect(() => {
+    input.current?.focus();
+  }, []);
+
+  const send = async () => {
+    setBusy(true);
+    setError(undefined);
+    setShown(undefined);
+    try {
+      await call((options) => client.requestPasswordReset({ email }, options));
+      setSent(true);
+    } catch (thrown) {
+      const failure = failureOf(thrown);
+      if (failure.kind === "offline") {
+        recheck();
+      }
+      const onField = failure.kind === "refused" ? failure.problem.errors?.find((problem) => problem.pointer === "/email") : undefined;
+      if (onField !== undefined) {
+        setError(onField.detail);
+        input.current?.focus();
+      } else {
+        setShown(actionMessage(failure, t("forgot.not-sent")));
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submit = (event: SubmitEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (email.trim() === "") {
+      setError(t("forgot.email-missing"));
+      setShown(undefined);
+      input.current?.focus();
+      return;
+    }
+    void send();
+  };
+
+  if (sent) {
+    return (
+      <OutsidePage>
+        <h1 className="text-2xl font-semibold">{t("forgot.check-title")}</h1>
+        <p role="status">{t("forgot.check-text")}</p>
+        <BackToLogin text={t("forgot.back")} />
+      </OutsidePage>
+    );
+  }
+  const reason = online ? undefined : t("outside.needs-connection");
+  return (
+    <OutsidePage>
+      <OfflineBar online={online} />
+      <h1 className="text-2xl font-semibold">{t("forgot.title")}</h1>
+      <p>{t("forgot.intro")}</p>
+      <form noValidate className="flex flex-col gap-4" onSubmit={submit}>
+        {shown !== undefined && <PageMessage message={shown} disabledReason={reason} onRetry={() => void send()} />}
+        <TextField label={t("forgot.email")} type="email" autoComplete="email" value={email} onChange={setEmail} error={error} inputRef={input} />
+        <Button type="submit" className="h-10 w-full" busy={busy} disabledReason={reason}>
+          {t("forgot.send")}
+        </Button>
+      </form>
+      <BackToLogin text={t("forgot.back")} />
+    </OutsidePage>
+  );
+}

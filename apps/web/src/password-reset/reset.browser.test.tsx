@@ -1,0 +1,352 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// "Glömt ditt lösenord?" and the reset page (issue #13, W4; plan 2.17;
+// docs/design/screens/login.md, sections 3 and 8). The login page's link
+// opens the reset request, /login/forgot, which asks for the e-mail address
+// and answers the same for every address. The reset page,
+// /password-reset/<token>, sets a new password with the token of its
+// address and shows the login page with its notice; a bad password shows on
+// its field, and reset-link-invalid, whose pointer /token names no field,
+// as the page's one text. When the reset ended the browser's own session,
+// the login page follows with the notice; another person's session lives
+// on, and the page shows the notice in place. The token and the password
+// are kept nowhere. The addresses and the token are made up.
+
+import type { Operations, Session } from "@nortfox/client";
+import { sv, translator } from "@nortfox/i18n";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { page } from "vitest/browser";
+import { ANOTHER_IN_COMPANY, NO_METHODS, SESSION, SIGNED_OUT, companiesPage, fakeClient, refusal } from "../../test/fake-client.ts";
+import { expectNowhere } from "../../test/nowhere.ts";
+import { renderApp, renderAppInHistory } from "../../test/render-app.tsx";
+
+const { t } = translator("sv", sv);
+
+const TOKEN = "nfp_MadeUpResetTokenOfTheResetPageTest_00000001";
+const address = `/password-reset/${TOKEN}`;
+const NEW_PASSWORD = "elins nya lösenord i testet";
+const ERROR_ID = "0b6f3c2e-4d1a-4f8e-9c3b-2a1d0e9f8c7b";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+/** A browser with the session given, or none, and the operations of the pages and of the login page after them. */
+function resetClient(options: { readonly session?: Session | undefined } & Partial<Operations> = {}) {
+  const { session, ...rest } = options;
+  const browser: { session: Session | undefined } = { session };
+  const calls: string[] = [];
+  const seen = <T,>(name: string, answer: () => Promise<T>) => {
+    calls.push(name);
+    return answer();
+  };
+  const client = fakeClient({
+    getSession: () => seen("getSession", () => (browser.session === undefined ? Promise.reject(SIGNED_OUT()) : Promise.resolve(browser.session))),
+    getLoginMethods: () => seen("getLoginMethods", () => Promise.resolve(NO_METHODS)),
+    requestPasswordReset: () => seen("requestPasswordReset", () => Promise.resolve()),
+    resetPassword: () => seen("resetPassword", () => Promise.resolve()),
+    logout: () =>
+      seen("logout", () => {
+        browser.session = undefined;
+        return Promise.resolve();
+      }),
+    listCompanies: () => seen("listCompanies", () => Promise.resolve(companiesPage([]))),
+    listRecentCompanies: () => seen("listRecentCompanies", () => Promise.resolve({ companies: [] })),
+    ...rest,
+  });
+  return { client, calls, browser };
+}
+
+const emailField = () => page.getByLabelText(t("forgot.email"));
+const sendButton = () => page.getByRole("button", { name: t("forgot.send") });
+const newPassword = () => page.getByLabelText(t("reset.new-password"), { exact: true });
+const verifyButton = () => page.getByRole("button", { name: t("reset.verify") });
+const loginShown = () => page.getByLabelText(t("login.identifier"));
+const resetNotice = () => page.getByRole("status").getByText(t("reset.done"));
+
+describe("Glömt ditt lösenord? (W4)", () => {
+  it("opens the reset request from the login page's link, under the password step", async () => {
+    const app = await renderApp(resetClient().client, "/login");
+    await page.getByRole("link", { name: t("login.forgot") }).click();
+    await expect.element(page.getByRole("heading", { level: 1, name: t("forgot.title") })).toBeVisible();
+    await expect.element(page.getByText(t("forgot.intro"))).toBeVisible();
+    await expect.element(emailField()).toHaveFocus();
+    await expect.element(emailField()).toHaveAttribute("autocomplete", "email");
+    expect(app.location()).toBe("/login/forgot");
+  });
+
+  it("answers the same for every address: the address is sent, and one text follows, whatever it is", async () => {
+    const texts: string[] = [];
+    for (const email of ["elin@example.com", "nobody-of-the-install@example.org"]) {
+      const requestPasswordReset = vi.fn<Operations["requestPasswordReset"]>(() => Promise.resolve());
+      const app = await renderApp(resetClient({ requestPasswordReset }).client, "/login/forgot");
+      await emailField().fill(email);
+      await sendButton().click();
+      await expect.element(page.getByRole("heading", { level: 1, name: t("forgot.check-title") })).toBeVisible();
+      expect(requestPasswordReset.mock.calls[0]?.[0]).toEqual({ email });
+      texts.push(document.querySelector("main")?.textContent ?? "");
+      expect(emailField().elements()).toEqual([]);
+      await app.shown.unmount();
+    }
+    expect(texts[1]).toBe(texts[0]);
+    expect(texts[0]).toContain(t("forgot.check-text"));
+  });
+
+  it("shows an address of a bad form on the field, with the server's text, and an empty field's own text with no call", async () => {
+    const requestPasswordReset = vi.fn<Operations["requestPasswordReset"]>(() =>
+      Promise.reject(refusal(400, "invalid-request", "Made-up detail of invalid-request.", { errors: [{ code: "pattern", detail: "Made-up detail of a bad address.", pointer: "/email" }] })),
+    );
+    await renderApp(resetClient({ requestPasswordReset }).client, "/login/forgot");
+    await sendButton().click();
+    await expect.element(page.getByText(t("forgot.email-missing"))).toBeVisible();
+    expect(requestPasswordReset).not.toHaveBeenCalled();
+    await emailField().fill("not an address");
+    await sendButton().click();
+    await expect.element(page.getByText("Made-up detail of a bad address.")).toBeVisible();
+    await expect.element(emailField()).toHaveAttribute("aria-invalid", "true");
+    await expect.element(emailField()).toHaveFocus();
+  });
+
+  it("shows a 429 with the server's text, and when the server failed what did not happen, with Försök igen", async () => {
+    const requestPasswordReset = vi
+      .fn<Operations["requestPasswordReset"]>()
+      .mockRejectedValueOnce(refusal(429, "too-many-requests", "Made-up detail of too-many-requests."))
+      .mockRejectedValueOnce(refusal(500, "internal-error", "Made-up detail.", { errorId: ERROR_ID }))
+      .mockResolvedValueOnce(undefined);
+    await renderApp(resetClient({ requestPasswordReset }).client, "/login/forgot");
+    await emailField().fill("elin@example.com");
+    await sendButton().click();
+    const warning = page.getByRole("alert");
+    await expect.element(warning.getByText("Made-up detail of too-many-requests.")).toBeVisible();
+    await expect.element(warning).toHaveAttribute("data-look", "warning");
+    await sendButton().click();
+    await expect.element(page.getByRole("alert").getByText(t("outside.server-failed-then", { what: t("forgot.not-sent") }))).toBeVisible();
+    await page.getByRole("button", { name: t("outside.retry") }).click();
+    await expect.element(page.getByRole("heading", { level: 1, name: t("forgot.check-title") })).toBeVisible();
+    expect(requestPasswordReset).toHaveBeenCalledTimes(3);
+  });
+
+  it("goes back to the login page with Tillbaka, from the form and from the answer", async () => {
+    const app = await renderApp(resetClient().client, "/login/forgot");
+    await page.getByRole("link", { name: t("forgot.back") }).click();
+    await expect.element(loginShown()).toBeVisible();
+    expect(app.location()).toBe("/login");
+    await page.getByRole("link", { name: t("login.forgot") }).click();
+    await emailField().fill("elin@example.com");
+    await sendButton().click();
+    await page.getByRole("link", { name: t("forgot.back") }).click();
+    await expect.element(loginShown()).toBeVisible();
+  });
+
+  it("shows the bar when the request fails because the browser went offline", async () => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    await renderApp(
+      resetClient({
+        requestPasswordReset: () => {
+          online.mockReturnValue(false);
+          return Promise.reject(new TypeError("Failed to fetch"));
+        },
+      }).client,
+      "/login/forgot",
+    );
+    await emailField().fill("elin@example.com");
+    await sendButton().click();
+    await expect.element(page.getByText(t("outside.offline"))).toBeVisible();
+    await expect.element(sendButton()).toHaveAttribute("aria-disabled", "true");
+    expect(page.getByRole("alert").elements()).toEqual([]);
+  });
+});
+
+describe("the reset page (W4)", () => {
+  it("sets the new password with the token of its address, and shows the login page with its notice", async () => {
+    const resetPassword = vi.fn<Operations["resetPassword"]>(() => Promise.resolve());
+    const app = await renderApp(resetClient({ resetPassword }).client, address);
+    await expect.element(page.getByRole("heading", { level: 1, name: t("reset.title") })).toBeVisible();
+    await expect.element(newPassword()).toHaveFocus();
+    await expect.element(newPassword()).toHaveAttribute("autocomplete", "new-password");
+    await expect.element(page.getByText(t("invitation.password-hint"))).toBeVisible();
+    await newPassword().fill(NEW_PASSWORD);
+    await verifyButton().click();
+    await expect.element(resetNotice()).toBeVisible();
+    await expect.element(loginShown()).toBeVisible();
+    expect(app.location()).toBe("/login");
+    expect(resetPassword.mock.calls[0]?.[0]).toEqual({ token: TOKEN, newPassword: NEW_PASSWORD });
+  });
+
+  it("puts Tillbaka and Verifiera side by side from 600 px, Verifiera the one primary, and Tillbaka goes to the login page", async () => {
+    await page.viewport(800, 800);
+    try {
+      const app = await renderApp(resetClient().client, address);
+      const back = page.getByRole("link", { name: t("reset.back") });
+      await expect.element(back).toBeVisible();
+      expect(Math.round(back.element().getBoundingClientRect().top)).toBe(Math.round(verifyButton().element().getBoundingClientRect().top));
+      expect(back.element().getBoundingClientRect().left).toBeLessThan(verifyButton().element().getBoundingClientRect().left);
+      expect([...document.querySelectorAll(".cn-button-variant-default")].map((button) => button.textContent)).toEqual([t("reset.verify")]);
+      await back.click();
+      await expect.element(loginShown()).toBeVisible();
+      expect(app.location()).toBe("/login");
+    } finally {
+      await page.viewport(414, 896);
+    }
+  });
+
+  it("shows a bad password on its field, and an empty one's own text with no call", async () => {
+    const resetPassword = vi.fn<Operations["resetPassword"]>(() =>
+      Promise.reject(refusal(400, "invalid-request", "Made-up detail of invalid-request.", { errors: [{ code: "too-short", detail: "Made-up detail of a short password.", pointer: "/newPassword" }] })),
+    );
+    await renderApp(resetClient({ resetPassword }).client, address);
+    await verifyButton().click();
+    await expect.element(page.getByText(t("reset.password-missing"))).toBeVisible();
+    expect(resetPassword).not.toHaveBeenCalled();
+    await newPassword().fill("kort");
+    await verifyButton().click();
+    await expect.element(page.getByText("Made-up detail of a short password.")).toBeVisible();
+    await expect.element(newPassword()).toHaveAttribute("aria-invalid", "true");
+    await expect.element(newPassword()).toHaveFocus();
+  });
+
+  it("shows one page text for reset-link-invalid, whose pointer /token names no field, with Be om en ny länk", async () => {
+    const resetPassword = vi.fn<Operations["resetPassword"]>(() => Promise.reject(refusal(422, "reset-link-invalid", "Made-up detail of reset-link-invalid.", { pointer: "/token" })));
+    const app = await renderApp(resetClient({ resetPassword }).client, address);
+    await newPassword().fill(NEW_PASSWORD);
+    await verifyButton().click();
+    await expect.element(page.getByRole("alert").getByText(t("reset.link-invalid"))).toBeVisible();
+    expect(page.getByText("Made-up detail of reset-link-invalid.").elements()).toEqual([]);
+    expect(newPassword().elements()).toEqual([]);
+    await page.getByRole("link", { name: t("reset.ask-again") }).click();
+    await expect.element(emailField()).toBeVisible();
+    expect(app.location()).toBe("/login/forgot");
+  });
+
+  it("shows the same one text for a token of another form, which the server refuses at /token", async () => {
+    const resetPassword = vi.fn<Operations["resetPassword"]>(() =>
+      Promise.reject(refusal(400, "invalid-request", "Made-up detail of invalid-request.", { errors: [{ code: "pattern", detail: "Made-up detail of a bad token.", pointer: "/token" }] })),
+    );
+    await renderApp(resetClient({ resetPassword }).client, "/password-reset/nfp_kort");
+    await newPassword().fill(NEW_PASSWORD);
+    await verifyButton().click();
+    await expect.element(page.getByRole("alert").getByText(t("reset.link-invalid"))).toBeVisible();
+    expect(page.getByText("Made-up detail of a bad token.").elements()).toEqual([]);
+  });
+
+  it("shows what did not happen when the server failed, and Försök igen is a new call, which then gets the one text of a used link", async () => {
+    const resetPassword = vi
+      .fn<Operations["resetPassword"]>()
+      .mockRejectedValueOnce(refusal(500, "internal-error", "Made-up detail.", { errorId: ERROR_ID }))
+      .mockRejectedValueOnce(refusal(422, "reset-link-invalid", "Made-up detail of reset-link-invalid.", { pointer: "/token" }));
+    await renderApp(resetClient({ resetPassword }).client, address);
+    await newPassword().fill(NEW_PASSWORD);
+    await verifyButton().click();
+    await expect.element(page.getByRole("alert").getByText(t("outside.server-failed-then", { what: t("reset.not-changed") }))).toBeVisible();
+    await page.getByRole("button", { name: t("outside.retry") }).click();
+    await expect.element(page.getByText(t("reset.link-invalid"))).toBeVisible();
+    expect(resetPassword).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows a 429 with the server's text, in the warning look", async () => {
+    await renderApp(resetClient({ resetPassword: () => Promise.reject(refusal(429, "too-many-requests", "Made-up detail of too-many-requests.")) }).client, address);
+    await newPassword().fill(NEW_PASSWORD);
+    await verifyButton().click();
+    const warning = page.getByRole("alert");
+    await expect.element(warning.getByText("Made-up detail of too-many-requests.")).toBeVisible();
+    await expect.element(warning).toHaveAttribute("data-look", "warning");
+  });
+
+  it("shows the bar when the reset fails because the browser went offline, and Verifiera needs a connection", async () => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    await renderApp(
+      resetClient({
+        resetPassword: () => {
+          online.mockReturnValue(false);
+          return Promise.reject(new TypeError("Failed to fetch"));
+        },
+      }).client,
+      address,
+    );
+    await newPassword().fill(NEW_PASSWORD);
+    await verifyButton().click();
+    await expect.element(page.getByText(t("outside.offline"))).toBeVisible();
+    await expect.element(verifyButton()).toHaveAttribute("aria-disabled", "true");
+    expect(page.getByRole("alert").elements()).toEqual([]);
+  });
+
+  it("shows the login page with the notice when the reset ended this browser's own session, as the read of the session finds", async () => {
+    const resetPassword = vi.fn<Operations["resetPassword"]>();
+    const { client, browser, calls } = resetClient({ session: SESSION, resetPassword });
+    resetPassword.mockImplementation(() => {
+      // The new password ends every session of the person, this browser's too.
+      browser.session = undefined;
+      return Promise.resolve();
+    });
+    const app = await renderApp(client, address);
+    await newPassword().fill(NEW_PASSWORD);
+    await verifyButton().click();
+    await expect.element(resetNotice()).toBeVisible();
+    await expect.element(loginShown()).toBeVisible();
+    expect(app.location()).toBe("/login");
+    expect(calls.filter((call) => call === "getSession").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("with another person's session live, shows the notice in place, and Logga in logs that session out with a key, then shows the login page with it", async () => {
+    const logout = vi.fn<Operations["logout"]>();
+    const { client, browser } = resetClient({ session: ANOTHER_IN_COMPANY, logout });
+    logout.mockImplementation(() => {
+      browser.session = undefined;
+      return Promise.resolve();
+    });
+    const app = await renderApp(client, address);
+    await newPassword().fill(NEW_PASSWORD);
+    await verifyButton().click();
+    await expect.element(page.getByRole("status").getByText(t("reset.done"))).toBeVisible();
+    expect(app.location()).toBe(address);
+    expect(logout).not.toHaveBeenCalled();
+    await page.getByRole("button", { name: t("outside.sign-in-again") }).click();
+    await expect.element(loginShown()).toBeVisible();
+    await expect.element(resetNotice()).toBeVisible();
+    expect(logout.mock.calls[0]?.[0].idempotencyKey).toMatch(UUID);
+    expect(app.location()).toBe("/login");
+  });
+
+  it("keeps the login page's notice until the person leaves the login page", async () => {
+    await renderApp(resetClient().client, address);
+    await newPassword().fill(NEW_PASSWORD);
+    await verifyButton().click();
+    await expect.element(resetNotice()).toBeVisible();
+    await page.getByRole("link", { name: t("login.forgot") }).click();
+    await page.getByRole("link", { name: t("forgot.back") }).click();
+    await expect.element(loginShown()).toBeVisible();
+    expect(page.getByText(t("reset.done")).elements()).toEqual([]);
+  });
+
+  it("drops the notice when the person leaves the reset page before the login page shows", async () => {
+    const { client } = resetClient({ session: ANOTHER_IN_COMPANY });
+    await renderAppInHistory(client, address);
+    await newPassword().fill(NEW_PASSWORD);
+    await verifyButton().click();
+    await expect.element(page.getByRole("status").getByText(t("reset.done"))).toBeVisible();
+    // The person goes back to the picker of the session that lives on, and logs out from there.
+    history.pushState(null, "", "/companies");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await expect.element(page.getByRole("heading", { name: t("companies.title") })).toBeVisible();
+    await page.getByRole("button", { name: t("session.logout") }).click();
+    await expect.element(loginShown()).toBeVisible();
+    expect(page.getByText(t("reset.done")).elements()).toEqual([]);
+  });
+});
+
+describe("nothing kept (W4)", () => {
+  it("keeps the token and the new password in no storage and no history state, on the page and after it", async () => {
+    const app = await renderAppInHistory(resetClient().client, address);
+    await newPassword().fill(NEW_PASSWORD);
+    // While the page holds them, and after it: the landing takes the page's place in the history.
+    await expectNowhere(TOKEN);
+    await expectNowhere(NEW_PASSWORD);
+    await verifyButton().click();
+    await expect.element(resetNotice()).toBeVisible();
+    expect(app.location()).toBe("/login");
+    await expectNowhere(TOKEN);
+    await expectNowhere(NEW_PASSWORD);
+    await expectNowhere(t("reset.done"));
+  });
+});

@@ -1,0 +1,240 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The recovery screen, /login/recovery (issue #13, W5; plan 2.17;
+// docs/design/screens/login.md, section 9), which "Använd
+// återställningskod" on the login page opens. A signed-out person whose
+// NortFox ID has no personnummer changes the mobile number or the personal
+// e-mail address with the e-mail address and the recovery code, through
+// useRecoveryCode, one change per call. A new mobile number holds at once,
+// and the login page says so. A new e-mail address gets a code of six
+// digits mailed there: a second step on the same page takes it, in a second
+// call that repeats the address and the recovery code, which stay in the
+// page's memory between the calls, and then the login page says so.
+//
+// recovery-failed gets one text, for an unknown address and a wrong or used
+// code alike; a wrong mailed code, verification-failed at /emailCode, shows
+// on its field; email-taken and mail-not-configured show the server's text,
+// and 429 too-many-attempts too, in the warning look. A field problem shows
+// on its field. The recovery code is grouped XXXX-XXXX-...-XX when its field
+// is left, in any letter case, with or without hyphens. useRecoveryCode runs
+// with no actor, so it works with a session live too: then the page shows
+// its notice in place, with "Logga in", which logs that session out first.
+// The calls take no key, so "Försök igen" is a new call.
+
+import type { Session } from "@nortfox/client";
+import { message } from "@nortfox/i18n";
+import { Button, RadioGroup, RadioGroupItem } from "@nortfox/ui";
+import { useEffect, useId, useRef, useState, type RefObject, type SubmitEvent } from "react";
+import { call, failureOf, type Failure } from "../api/call.ts";
+import { useClient } from "../api/client.ts";
+import type { Land } from "../app/landing.ts";
+import { useOnline } from "../app/online.ts";
+import { OutsidePage } from "../app/outside.tsx";
+import { ChangedInPlace } from "../password-reset/reset-page.tsx";
+import { CodeField, TextField } from "../shared/fields.tsx";
+import { OfflineBar, PageMessage, actionMessage } from "../shared/page-message.tsx";
+import { texts } from "../texts.ts";
+import { BackToLogin } from "./forgot-page.tsx";
+import type { FormMessage } from "./login-form.tsx";
+
+export interface RecoveryPageProps {
+  /** The browser's session, or none. */
+  readonly session?: Session | undefined;
+  /** Sends the person on to the login page, with its notice (landing.ts). */
+  readonly onLand: Land;
+}
+
+/** The fields of the screen, by the pointer of useRecoveryCode's input that each holds. */
+type RecoveryField = "identifier" | "recoveryCode" | "mobile" | "email" | "emailCode";
+
+/** The recovery code's characters, in groups of four as the profile shows it, once it holds its 26; any other text as it is. */
+export function groupedRecoveryCode(text: string): string {
+  const plain = text.replace(/[\s-]/gu, "").toUpperCase();
+  return /^[A-Z2-7]{26}$/u.test(plain) ? plain.replace(/(.{4})(?=.)/gu, "$1-") : text;
+}
+
+export default function RecoveryPage({ session, onLand }: RecoveryPageProps) {
+  const { t } = texts;
+  const client = useClient();
+  const { online, recheck } = useOnline();
+  const groupLabel = useId();
+  const identifierInput = useRef<HTMLInputElement>(null);
+  const recoveryCodeInput = useRef<HTMLInputElement>(null);
+  const mobileInput = useRef<HTMLInputElement>(null);
+  const emailInput = useRef<HTMLInputElement>(null);
+  const emailCodeInput = useRef<HTMLInputElement>(null);
+  const inputs: Record<RecoveryField, RefObject<HTMLInputElement | null>> = {
+    identifier: identifierInput,
+    recoveryCode: recoveryCodeInput,
+    mobile: mobileInput,
+    email: emailInput,
+    emailCode: emailCodeInput,
+  };
+  const [values, setValues] = useState<Record<RecoveryField, string>>({ identifier: "", recoveryCode: "", mobile: "", email: "", emailCode: "" });
+  const [change, setChange] = useState<"mobile" | "email">("mobile");
+  const [step, setStep] = useState<"change" | "emailCode">("change");
+  const [errors, setErrors] = useState<Partial<Record<RecoveryField, string>>>({});
+  const [shown, setShown] = useState<FormMessage | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<string | undefined>(undefined);
+  // The step's first field takes focus when the step shows.
+  useEffect(() => {
+    (step === "change" ? identifierInput : emailCodeInput).current?.focus();
+  }, [step]);
+
+  const value = (field: RecoveryField) => ({
+    value: values[field],
+    error: errors[field],
+    inputRef: inputs[field],
+    onChange: (next: string) => {
+      setValues((now) => ({ ...now, [field]: next }));
+    },
+  });
+
+  /** Shows a failure: a field problem on its field, recovery-failed\x27s one text, the rest as the form\x27s message. */
+  const fail = (failure: Failure) => {
+    if (failure.kind === "offline") {
+      recheck();
+    }
+    const code = failure.kind === "refused" ? failure.problem.code : undefined;
+    const problems = failure.kind === "refused" ? (failure.problem.errors ?? []) : [];
+    const onFields: Partial<Record<RecoveryField, string>> = {};
+    for (const problem of problems) {
+      const field = FIELD_OF[problem.pointer];
+      if (field !== undefined) {
+        onFields[field] = problem.detail;
+      }
+    }
+    if (code === "verification-failed") {
+      onFields.emailCode = t("recovery.email-code-wrong");
+    }
+    const [first] = Object.keys(onFields) as RecoveryField[];
+    if (first !== undefined) {
+      setErrors(onFields);
+      inputs[first].current?.focus();
+      return;
+    }
+    setShown(code === "recovery-failed" ? { look: "refusal", text: t("recovery.failed") } : actionMessage(failure, t("recovery.not-changed")));
+  };
+
+  const send = async () => {
+    setBusy(true);
+    setErrors({});
+    setShown(undefined);
+    const { identifier, recoveryCode } = values;
+    const input = step === "emailCode" ? { identifier, recoveryCode, emailCode: values.emailCode } : change === "mobile" ? { identifier, recoveryCode, mobile: values.mobile } : { identifier, recoveryCode, email: values.email };
+    try {
+      await call((options) => client.useRecoveryCode(input, options));
+    } catch (thrown) {
+      fail(failureOf(thrown));
+      setBusy(false);
+      return;
+    }
+    setBusy(false);
+    if (step === "change" && change === "email") {
+      setStep("emailCode");
+      return;
+    }
+    const notice = step === "emailCode" ? message("recovery.email-done") : message("recovery.mobile-done");
+    onLand({ path: "/login", notice });
+    if (session !== undefined) {
+      setDone(texts.text(notice));
+    }
+  };
+
+  const submit = (event: SubmitEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const missing: Partial<Record<RecoveryField, string>> =
+      step === "emailCode"
+        ? values.emailCode.length === 6
+          ? {}
+          : { emailCode: t("recovery.email-code-missing") }
+        : {
+            ...(values.identifier.trim() === "" ? { identifier: t("recovery.email-missing") } : {}),
+            ...(values.recoveryCode.trim() === "" ? { recoveryCode: t("recovery.code-missing") } : {}),
+            ...(change === "mobile" && values.mobile.trim() === "" ? { mobile: t("recovery.new-mobile-missing") } : {}),
+            ...(change === "email" && values.email.trim() === "" ? { email: t("recovery.new-email-missing") } : {}),
+          };
+    const [first] = Object.keys(missing) as RecoveryField[];
+    if (first !== undefined) {
+      setErrors(missing);
+      setShown(undefined);
+      inputs[first].current?.focus();
+      return;
+    }
+    void send();
+  };
+
+  if (done !== undefined) {
+    return <ChangedInPlace text={done} />;
+  }
+  const reason = online ? undefined : t("outside.needs-connection");
+  return (
+    <OutsidePage>
+      <OfflineBar online={online} />
+      <h1 className="text-2xl font-semibold">{t("recovery.title")}</h1>
+      <form noValidate className="flex flex-col gap-4" onSubmit={submit}>
+        {shown !== undefined && <PageMessage message={shown} disabledReason={reason} onRetry={() => void send()} />}
+        {step === "change" ? (
+          <>
+            <p>{t("recovery.intro")}</p>
+            <p className="text-muted-foreground">{t("recovery.lost-app")}</p>
+            <TextField label={t("recovery.email")} type="email" autoComplete="email" {...value("identifier")} />
+            <TextField
+              label={t("recovery.code")}
+              autoComplete="off"
+              {...value("recoveryCode")}
+              onBlur={() => {
+                setValues((now) => ({ ...now, recoveryCode: groupedRecoveryCode(now.recoveryCode) }));
+              }}
+            />
+            <p id={groupLabel} className="font-medium">
+              {t("recovery.what")}
+            </p>
+            <RadioGroup
+              aria-labelledby={groupLabel}
+              className="flex flex-col gap-2"
+              value={change}
+              onValueChange={(chosen) => {
+                setChange(chosen === "email" ? "email" : "mobile");
+              }}
+            >
+              {(["mobile", "email"] as const).map((one) => (
+                <label key={one} className="flex min-h-10 items-center gap-3">
+                  <RadioGroupItem value={one} />
+                  <span>{one === "mobile" ? t("recovery.mobile") : t("recovery.personal-email")}</span>
+                </label>
+              ))}
+            </RadioGroup>
+            {change === "mobile" ? (
+              <TextField label={t("recovery.new-mobile")} type="tel" autoComplete="tel" inputMode="tel" {...value("mobile")} />
+            ) : (
+              <TextField label={t("recovery.new-email")} type="email" autoComplete="email" {...value("email")} />
+            )}
+            <Button type="submit" className="h-10 w-full" busy={busy} disabledReason={reason}>
+              {t("recovery.continue")}
+            </Button>
+          </>
+        ) : (
+          <>
+            <p>{t("recovery.code-sent", { address: values.email })}</p>
+            <CodeField label={t("recovery.email-code")} {...value("emailCode")} />
+            <Button type="submit" className="h-10 w-full" busy={busy} disabledReason={reason}>
+              {t("recovery.verify")}
+            </Button>
+          </>
+        )}
+      </form>
+      <BackToLogin text={t("recovery.back")} />
+    </OutsidePage>
+  );
+}
+
+/** The field of each pointer that a field problem of useRecoveryCode names. */
+const FIELD_OF: Readonly<Partial<Record<string, RecoveryField>>> = {
+  "/identifier": "identifier",
+  "/recoveryCode": "recoveryCode",
+  "/mobile": "mobile",
+  "/email": "email",
+  "/emailCode": "emailCode",
+};

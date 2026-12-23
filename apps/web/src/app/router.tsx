@@ -17,8 +17,10 @@
 // The pages that slice 2c's links open stand before each state's catch-all,
 // signed out and signed in, so each keeps its address and its query, which
 // hold the request's id or the link's token (plan 2.17, part 6): the
-// consent page, /oauth/authorize, and the invitation page,
-// /invitations/<token>. Each is a code-split file of its own. Slice 2f adds
+// consent page, /oauth/authorize, the invitation page,
+// /invitations/<token>, the reset page, /password-reset/<token>, the reset
+// request, /login/forgot, and the recovery screen, /login/recovery. Each is
+// a code-split file of its own. Slice 2f adds
 // its own routes before the catch-alls too. Such a page may send the person
 // on, with a notice for the next page (landing.ts): the router keeps it in
 // memory, takes the person there as soon as the session's routes hold that
@@ -50,6 +52,9 @@ import { keyOf, useSession } from "./session.tsx";
 const CompaniesPage = lazyPage(() => import("../companies/companies-page.tsx"));
 const ConsentPage = lazyPage(() => import("../oauth/consent-page.tsx"));
 const InvitationPage = lazyPage(() => import("../invitations/invitation-page.tsx"));
+const ResetPage = lazyPage(() => import("../password-reset/reset-page.tsx"));
+const ForgotPage = lazyPage(() => import("../login/forgot-page.tsx"));
+const RecoveryPage = lazyPage(() => import("../login/recovery-page.tsx"));
 const Frame = lazyPage(() => import("../frame/frame.tsx"));
 
 /**
@@ -124,7 +129,7 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
       }
       return (
         <Routes>
-          <Route path="/login" element={<LoginPage />} />
+          <Route path="/login" element={<LoginPage notice={noticeOn("/login")} />} />
           <Route
             path="/oauth/authorize"
             element={
@@ -138,6 +143,30 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
             element={
               <Suspense fallback={null}>
                 <InvitationPage onLand={land} />
+              </Suspense>
+            }
+          />
+          <Route
+            path="/password-reset/:token"
+            element={
+              <Suspense fallback={null}>
+                <ResetPage onLand={land} />
+              </Suspense>
+            }
+          />
+          <Route
+            path="/login/forgot"
+            element={
+              <Suspense fallback={null}>
+                <ForgotPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="/login/recovery"
+            element={
+              <Suspense fallback={null}>
+                <RecoveryPage onLand={land} />
               </Suspense>
             }
           />
@@ -182,6 +211,30 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
             element={
               <Suspense fallback={null}>
                 <InvitationPage session={session} onLand={land} />
+              </Suspense>
+            }
+          />
+          <Route
+            path="/password-reset/:token"
+            element={
+              <Suspense fallback={null}>
+                <ResetPage session={session} onLand={land} />
+              </Suspense>
+            }
+          />
+          <Route
+            path="/login/forgot"
+            element={
+              <Suspense fallback={null}>
+                <ForgotPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="/login/recovery"
+            element={
+              <Suspense fallback={null}>
+                <RecoveryPage session={session} onLand={land} />
               </Suspense>
             }
           />

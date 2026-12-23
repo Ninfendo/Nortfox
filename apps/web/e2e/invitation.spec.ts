@@ -104,11 +104,14 @@ test("a person with a NortFox ID joins another company with Koppla ihop, signing
   expect(others).toEqual([]);
 });
 
-test("gives a made-up token the one text of a link that does not work, with every request to the install's own origin (W3, I38)", async ({ page }) => {
+test("gives made-up tokens the one text of a link that does not work, with every request to the install's own origin (W3, I38)", async ({ page }) => {
   const others = othersOf(page);
   const requests: string[] = [];
   page.on("request", (request) => requests.push(request.url()));
-  expectCsp(await page.goto("/invitations/nfi_MadeUpTokenOfTheBrowserSuite_000000000001"));
+  // A token that no invitation has, and one of another form: one text for both.
+  expectCsp(await page.goto("/invitations/nfi_MadeUpTokenOfTheBrowserSuite_00000000000001"));
+  await expect(page.getByText(t("invitation.link-invalid"))).toBeVisible();
+  expectCsp(await page.goto("/invitations/nfi_kort"));
   await expect(page.getByText(t("invitation.link-invalid"))).toBeVisible();
   await page.waitForLoadState("networkidle");
   await expectNoAxeViolations(page);
