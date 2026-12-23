@@ -7,8 +7,8 @@
 // session, the permissions that a member and an administrator hold by being
 // one, the kinds of Kontoaktivitet with the facts each gives, and the
 // operations whose verification is the password alone, where a BankID order
-// gets 400, and the collect that alone gives a failed BankID order's hint
-// code. This test reads those places and holds them to the contract, so a new
+// gets 400, the hint code that a failed BankID order keeps, and what a
+// BankID collect answers at the pace. This test reads those places and holds them to the contract, so a new
 // operation, code, scope, permission, kind of event or fact changes
 // docs/api.md in the same change, and a stale row fails. The ledger's rules are not listed one by one
 // there: one row stands for them, and db/README.md lists every reason.
@@ -336,6 +336,32 @@ describe("the hint code of a failed BankID order", () => {
       expect(line).not.toContain("the server keeps none");
       expect(line).toContain(KEPT);
       expect(line).toContain(NONE);
+    }
+  });
+});
+
+// Since slice 2f's part 3a the server asks BankID at most once every two
+// seconds per order, and the start counts as the first ask (The pace). So of
+// two collects at once of a pending order only one asks, and the other
+// answers pending with the hint code that the order kept. BankID's answer to
+// the start has no hint code, so the order keeps none until a collect first
+// asks BankID, and the collects before it answer pending with none. The race
+// of two collects that bring the nonce of a held order is as before.
+describe("the pace of a BankID collect", () => {
+  const FIRST_ASK = "until a collect first asks BankID";
+  const login = LINES.find((line) => line.startsWith("2. `collectBankIdLogin` takes the order id")) ?? "";
+  const pace = LINES.find((line) => line.startsWith("**The pace.**")) ?? "";
+
+  it("answers pending to the other of two collects at once of a pending order, in docs/api.md", () => {
+    expect(login).not.toContain("Of two collects at once, one gets the session");
+    expect(login).toContain("The other answers `pending`, with the hint code that the order kept");
+    expect(login).toContain("Of two collects at once that bring the nonce of a held order");
+  });
+
+  it("gives no hint code before a collect first asks BankID, in docs/api.md and the hint code's field", () => {
+    expect(pace).toContain(FIRST_ASK);
+    for (const schema of [BankIdLoginStatus, BankIdVerificationStatus]) {
+      expect(String(schema.shape.hintCode.description)).toContain(FIRST_ASK);
     }
   });
 });

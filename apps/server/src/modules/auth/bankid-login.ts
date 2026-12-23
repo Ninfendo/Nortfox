@@ -55,7 +55,11 @@
 //   bankid and no second step, with its cookie and a sign-in in
 //   Kontoaktivitet. Otherwise the order waits at the password step, unused,
 //   and the answer says so; a collect of it again says so again, and asks the
-//   provider nothing. Of two collects at once, one gets the session, and the
+//   provider nothing. Of two collects at once of a pending order, only the
+//   one that asks gets the session or the password step, and the other
+//   answers pending from the order as it is (the pace, above); a later
+//   collect finds the order used, or at the step. Of two collects at once
+//   that bring the nonce of a held order, one gets the session, and the
 //   other finds the order used; or, at the first login, both answer the
 //   password step.
 // - confirmBankIdLogin is the first BankID login's password step (the

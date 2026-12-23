@@ -7,7 +7,8 @@
 // per order, as BankID asks. The start's answer counts as the first ask. A
 // collect claims the right to ask with one conditional update, so of two at
 // once one asks. A collect that may not ask answers pending with the order's
-// kept hint code and the QR data of its own second. A failed order answers
+// kept hint code, and for another device the QR data of its own second; an
+// order for this device gives the code alone. A failed order answers
 // BankID's failed code at every later collect, and none when NortFox failed
 // it. The QR seconds count from BankID's answer to the start, for a sign-in
 // and a verification alike. The cases run the relying party provider against
@@ -331,6 +332,22 @@ describe("the pace of a BankID order", () => {
         expect(await jsonOf(await collect({ nonce: right }))).toEqual({ status: "failed" });
       }
       expect(collectsOf(started.orderRef)).toBe(1);
+    });
+
+    // An order for this device gives no QR data, also from a collect that may not ask.
+    it.each(WAYS)("answers a collect of an order for this device that may not ask with the kept hint code alone: %s", async (way) => {
+      const { from, started, collect } = await startOf(way, standServer, "this-device");
+      stand.hint(started.orderRef, "userSign");
+      const seen: unknown[] = [];
+      for (const seconds of [2, 3, 3.9]) {
+        moveTo(from, seconds);
+        seen.push([seconds, await jsonOf(await collect()), collectsOf(started.orderRef)]);
+      }
+      expect(seen).toEqual([
+        [2, { status: "pending", hintCode: "userSign" }, 1],
+        [3, { status: "pending", hintCode: "userSign" }, 1],
+        [3.9, { status: "pending", hintCode: "userSign" }, 1],
+      ]);
     });
 
     it("answers a held order for this device pending with no hint code, though BankID's last pending code was kept", async () => {

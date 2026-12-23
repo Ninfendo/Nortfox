@@ -308,7 +308,8 @@ export const BankIdLoginStatus = z
       description:
         "BankID's hint code, which tells the screen what to show: such as outstandingTransaction or userSign while the order waits, " +
         "or userCancel or expiredTransaction once BankID has failed the order. The order keeps BankID's last code: a collect that comes within two seconds of the last ask of BankID gives it, " +
-        "and every later collect of a failed order gives BankID's failed code. An order that NortFox failed, such as on a wrong nonce, gives none, " +
+        "and every later collect of a failed order gives BankID's failed code. BankID's answer to the start has none, so the order keeps no code until a collect first asks BankID, two seconds after the start, " +
+        "and the collects before it give none. An order that NortFox failed, such as on a wrong nonce, gives none, " +
         "and neither does an order for this device that BankID has completed while its nonce has not come.",
     }),
     qrData: secret(z.string().meta({ description: "While an order for another device is pending: the data of BankID's animated QR code now." })).optional(),

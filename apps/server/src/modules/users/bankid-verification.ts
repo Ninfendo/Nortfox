@@ -57,8 +57,10 @@
 //   (access.use_signed_bankid_verification). A failed or complete order asks
 //   the provider nothing more, and a collect of a failed one answers failed
 //   with the code it kept: BankID's failed code, or none when NortFox failed
-//   the order. Of two collects at once, one asks, and both answer what the
-//   order became.
+//   the order. Of two collects at once of a pending order, only the one that
+//   asks answers what the order became, and the other answers pending from
+//   the order as it is (the pace, above). Of two collects at once that bring
+//   the nonce of a held order, one completes it, and both answer complete.
 //
 // The runner rolls the call's transaction back on every refusal (api/
 // operation.ts), so each write before a refusal of the collect runs in the

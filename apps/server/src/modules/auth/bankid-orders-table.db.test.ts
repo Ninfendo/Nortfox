@@ -34,6 +34,7 @@
 // orders. The people, the numbers and the sealed values are made up.
 
 import { randomBytes, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BANKID_NUMBERS } from "../../../test/bankid.ts";
@@ -1499,6 +1500,25 @@ describe("the two kinds of BankID order", () => {
         { signature: `access.use_signed_bankid_login(uuid,bytea,bytea,${TIME})`, app: true },
         { signature: `access.use_signed_bankid_verification(uuid,bytea,bytea,${TIME})`, app: true },
       ]);
+    });
+
+    // db/README.md's table of the lookup functions writes each as `access.name(arguments)`, by short names of its arguments.
+    it("is in db/README.md's table of the lookup functions, each that the app may call, with as many arguments as it takes", async () => {
+      const found = await owner.query<{ name: string; args: number }>(
+        `SELECT p.proname AS name, p.pronargs AS args
+         FROM pg_catalog.pg_proc AS p JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
+         WHERE n.nspname = 'access' AND p.proname ~ 'bankid' AND pg_catalog.has_function_privilege('nortfox_app', p.oid, 'EXECUTE')
+         ORDER BY 1`,
+      );
+      const readme = readFileSync(new URL("../../../../../db/README.md", import.meta.url), "utf8").split(/\r?\n/);
+      const listed = new Map<string, number>();
+      for (const row of readme.filter((line) => line.startsWith("| `access."))) {
+        for (const [, name = "", args = ""] of (row.split("|")[1] ?? "").matchAll(/`access\.([a-z_]+)\(([^)]*)\)`/g)) {
+          listed.set(name, args.trim() === "" ? 0 : args.split(",").length);
+        }
+      }
+      expect(found.rows.length).toBeGreaterThan(0);
+      expect(found.rows.map(({ name }) => [name, listed.get(name)])).toEqual(found.rows.map(({ name, args }) => [name, args]));
     });
   });
 });
