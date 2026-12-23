@@ -363,6 +363,26 @@ describe("the limit in the app", () => {
     });
   });
 
+  // A path segment that is the route's own parameter, as in /v1/invitations/:token, is one more text in the
+  // parameter's place, and the limit counts its request once. Hono 4's TrieRouter matched such a segment both as
+  // itself and as the parameter, so the route's steps before its last ran twice, and the limit counted the request
+  // twice: the 11th request got 429.
+  it.each([
+    ["GET", "/v1/invitations/:token", 400],
+    ["GET", "/v1/invitations/abc", 400],
+    ["POST", "/v1/auth/oidc/:provider/callback", 303],
+    ["POST", "/v1/auth/oidc/google/callback", 303],
+  ] as const)("gives %s %s 20 requests from one address, and the 21st 429", async (method, path, status) => {
+    const clock = handClock();
+    const app = buildTestApp({ database: fakeDatabase(), resolve: testResolver({}), allowedOrigins: [TEST_PUBLIC_ORIGIN], now: clock.now });
+    // The sign-in's form POST of a provider's answer (oidc-callbacks.ts), and a GET.
+    const init = method === "POST" ? { method, headers: { "content-type": "application/x-www-form-urlencoded" }, body: "code=c0de&state=s" } : {};
+    for (let count = 1; count <= 20; count += 1) {
+      expect((await app.hono.request(path, init, socket("192.0.2.1"))).status, `request ${String(count)}`).toBe(status);
+    }
+    await expectLimited(await app.hono.request(path, init, socket("192.0.2.1")));
+  });
+
   it("trusts no proxy by default", async () => {
     const limited = await limitedApp();
     expect((await signIn(limited, socket("192.0.2.1"), { "x-forwarded-for": "198.51.100.7" })).status).toBe(200);

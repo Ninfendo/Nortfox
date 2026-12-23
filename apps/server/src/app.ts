@@ -190,6 +190,23 @@ function systemClock(): Date {
 }
 
 /**
+ * What was thrown, from the error that reaches the app's own handler. Hono 5
+ * gives that handler a thrown value that is not an Error wrapped in a plain
+ * Error, whose cause is the value and whose message is the value when it is a
+ * string, and empty otherwise. The reporter gets the value as it was thrown,
+ * so the safe report names only its type, never a string's text
+ * (api/report.ts). Any other Error is reported as it is.
+ */
+function thrownValue(error: Error): unknown {
+  const wrapped =
+    Object.getPrototypeOf(error) === Error.prototype &&
+    Object.hasOwn(error, "cause") &&
+    !(error.cause instanceof Error) &&
+    error.message === (typeof error.cause === "string" ? error.cause : "");
+  return wrapped ? error.cause : error;
+}
+
+/**
  * The registry guard's problems, by registry and by the permissions it is
  * checked against. The guard is pure and walks every operation's schemas,
  * so each registry is checked once in a process: the tests build many apps
@@ -261,7 +278,8 @@ export function createApp(options: AppOptions): ServerApp {
   hono.get("/openapi.json", () => new Response(description, { headers: { "Content-Type": "application/json" } }));
   hono.notFound(() => problemResponse(notFound()));
   // An error that reaches the app's own handler: in the language of the person, once /v1 knows who acts, and in
-  // Swedish when it came before that, such as a resolver that failed.
-  hono.onError((error, c) => problemResponse(serverFailed(report, error, languageOf(c.get("principal")))));
+  // Swedish when it came before that, such as a resolver that failed. A thrown value that is not an Error comes here
+  // too, and is reported as it was thrown (thrownValue).
+  hono.onError((error, c) => problemResponse(serverFailed(report, thrownValue(error), languageOf(c.get("principal")))));
   return { hono, registry, afterAnswer };
 }
