@@ -517,3 +517,138 @@ export function approvalsProblems(text: string): string[] {
   }
   return problems;
 }
+
+// The test against BankID's test environment (slice 2f, part 4; issue
+// section 11; plan F33 and 2.18): .github/workflows/bankid-test.yml. It
+// reaches an outside service, so it runs on a schedule and on demand alone,
+// reads only contents, and no required check needs it. Its actions are
+// pinned as ci.yml pins them. It fetches BankID's public test certificate
+// over https alone, checks the zip's SHA-256 against a pin in the file
+// before it opens it, and takes the one .p12 into the runner's temporary
+// folder. It uses no secret: the certificate is public, and its passphrase,
+// which BankID publishes, is in the file with a note of its source. The
+// guard reads the text line by line, as above.
+
+/** What the BankID test workflow holds: its job, the zip, the file it takes, the passphrase's source, and the required checks that its job is none of. */
+export const BANKID_TEST = {
+  job: "bankid-test-environment",
+  zipUrl: "https://cdn.bankid.com/tools/FPTestcert5_20240703.zip",
+  p12: "FPTestcert5_20240610.p12",
+  passphraseSource: "https://developers.bankid.com/test-portal/test-information",
+  requiredChecks: ["CI OK", "Names", "Owner OK", "Outside approval", "Review OK"],
+} as const;
+
+/** An action as a workflow pins it: its name, a full commit SHA and its version in a comment. */
+const PIN = /^([\w.-]+\/[\w.-]+)@[0-9a-f]{40} # v\d+(?:\.\d+)*$/;
+
+/** The use of each action in a workflow, by its name, as its uses: lines give it. */
+function usesOf(text: string): string[] {
+  return text
+    .split(/\r?\n/)
+    .flatMap((line) => /^\s*(?:- )?uses:\s*(.*?)\s*$/.exec(line)?.[1] ?? [])
+    .filter((use) => use !== "");
+}
+
+/** The value of an env line `name: value` among a workflow's lines, its comment taken off. */
+function envValue(lines: readonly string[], name: string): string | undefined {
+  for (const line of lines) {
+    const value = new RegExp(`^\\s+${name}:\\s*(.*)$`).exec(withoutComment(line))?.[1];
+    if (value !== undefined) {
+      return value.trim();
+    }
+  }
+  return undefined;
+}
+
+/** What is wrong with the BankID test workflow, `text`, beside `ci`, the CI workflow; empty when nothing is. */
+export function bankIdTestProblems(text: string, ci: string): string[] {
+  const problems: string[] = [];
+  const all = text.split(/\r?\n/);
+  const content = all.filter(isContent);
+  const runs = runLines(all);
+
+  const triggers = [...children(block(text, "on") ?? []).keys()];
+  if (triggers.join(",") !== "schedule,workflow_dispatch") {
+    problems.push(`The BankID test workflow runs on a schedule and on demand alone: schedule and workflow_dispatch. It runs on ${triggers.length === 0 ? "nothing" : listed(triggers)}.`);
+  }
+  const crons = content.flatMap((line) => /^\s+- cron:\s*(.*)$/.exec(withoutComment(line))?.[1]?.trim() ?? []);
+  if (crons.length !== 1 || !/^"\d{1,2} \d{1,2} \* \* [0-6]"$/.test(crons[0] ?? "")) {
+    problems.push('The BankID test workflow\'s schedule is one cron line a week, such as "17 5 * * 1": a minute, an hour, * *, and a day of the week.');
+  }
+
+  const permissions = (block(text, "permissions") ?? []).filter(isContent).map((line) => withoutComment(line).trim());
+  if (permissions.join("\n") !== "contents: read") {
+    problems.push("The BankID test workflow's permissions are contents: read, and nothing else: it checks out the code and writes nothing.");
+  }
+  const jobs = children(block(text, "jobs") ?? []);
+  if ([...jobs.values()].some((lines) => lines.some((line) => /^ {4}permissions\s*:/.test(line)))) {
+    problems.push("No job of the BankID test workflow sets permissions: the workflow's contents: read holds for each.");
+  }
+  const names = [...jobs.entries()].map(([job, lines]) => ({ job, name: lines.map((line) => /^ {4}name:\s*(.*?)\s*$/.exec(withoutComment(line))?.[1]).find((found) => found !== undefined) }));
+  const [only] = names;
+  if (names.length !== 1 || only?.job !== BANKID_TEST.job || only.name !== BANKID_TEST.job) {
+    const found = names.map(({ job, name }) => (name === job || name === undefined ? job : `${job}, named ${name}`));
+    problems.push(
+      `The BankID test workflow has one job, ${BANKID_TEST.job}, named so, which is none of the required checks: ${listed(BANKID_TEST.requiredChecks)}. It has ${found.length === 0 ? "none" : listed(found)}.`,
+    );
+  }
+  const ciOk = /^ {2}ci-ok:\s*$/m.exec(ci);
+  const ciNeeds = ciOk === null ? undefined : /^ {4}needs:\s*\[([^\]]*)\]/m.exec(ci.slice(ciOk.index))?.[1];
+  if (ciNeeds?.split(",").some((need) => need.trim() === BANKID_TEST.job) === true) {
+    problems.push(`No required check needs the BankID test: CI OK's needs must not name ${BANKID_TEST.job}.`);
+  }
+
+  if (content.some((line) => /\bsecrets\b/i.test(withoutComment(line)))) {
+    problems.push("The BankID test workflow uses no secret: it fetches BankID's public test certificate and holds its published passphrase.");
+  }
+
+  const pinned = new Set(usesOf(ci).filter((use) => PIN.test(use)));
+  // The version comment is part of the pin, so the uses: lines keep their comments.
+  for (const use of usesOf(content.join("\n"))) {
+    if (!PIN.test(use) || !pinned.has(use)) {
+      problems.push(`The BankID test workflow uses "${use}". Each action is pinned to a full commit SHA with its version in a comment, as ci.yml pins the same action.`);
+    }
+  }
+  if (envValue(all, "persist-credentials") !== "false") {
+    problems.push("The BankID test workflow's checkout keeps no credentials: persist-credentials: false.");
+  }
+
+  if ([...runs.keys, ...runs.bodies].some((index) => all[index]?.includes("${{") === true)) {
+    problems.push("A run: step of the BankID test workflow holds an expression. Pass the value in through env instead.");
+  }
+  const script = [...runs.bodies].sort((a, b) => a - b).map((index) => (all[index] ?? "").trim());
+  const curl = script.find((line) => line.startsWith("curl "));
+  const fetches =
+    curl !== undefined &&
+    ["--fail", "--proto =https", "--proto-redir =https", "--tlsv1.2"].every((option) => ` ${curl} `.includes(` ${option} `)) &&
+    curl.endsWith('"$ZIP_URL"') &&
+    envValue(all, "ZIP_URL") === BANKID_TEST.zipUrl;
+  if (!fetches) {
+    problems.push(`The BankID test workflow fetches the zip with curl --fail --proto =https --proto-redir =https --tlsv1.2 from ZIP_URL, ${BANKID_TEST.zipUrl}.`);
+  }
+  const check = script.findIndex((line) => /^echo "\$\{ZIP_SHA256\} {2}\$zip" \| sha256sum --check --strict$/.test(line));
+  if (!/^[0-9a-f]{64}$/.test(envValue(all, "ZIP_SHA256") ?? "") || check === -1) {
+    problems.push("The BankID test workflow pins the zip's SHA-256 in ZIP_SHA256, 64 hexadecimal digits, and checks it with sha256sum --check --strict before it opens the zip.");
+  }
+  const unzips = script.map((line, index) => ({ line, index })).filter(({ line }) => /^unzip\b/.test(line));
+  const [unzip] = unzips;
+  if (unzips.length !== 1 || unzip?.line !== `unzip -q "$zip" ${BANKID_TEST.p12} -d "$RUNNER_TEMP"` || check === -1 || unzip.index < check) {
+    problems.push(`The BankID test workflow takes ${BANKID_TEST.p12} alone out of the zip, into $RUNNER_TEMP, after the hash check.`);
+  }
+  const passphrase = all.findIndex((line) => /^\s+TEST_PASSPHRASE:\s*\S/.test(line));
+  const note = all.slice(0, Math.max(passphrase, 0)).reverse();
+  const noteLines = note.slice(0, note.findIndex((line) => !line.trimStart().startsWith("#")));
+  if (passphrase === -1 || !noteLines.some((line) => line.includes(BANKID_TEST.passphraseSource))) {
+    problems.push(`The BankID test workflow holds BankID's published test passphrase in TEST_PASSPHRASE, with a note above it that names its source, ${BANKID_TEST.passphraseSource}.`);
+  }
+  const lastRun = [...runs.keys].sort((a, b) => b - a)[0];
+  if (
+    lastRun === undefined ||
+    (all[lastRun] ?? "").trim() !== "run: pnpm test:bankid-live" ||
+    envValue(all.slice(lastRun), "NORTFOX_BANKID_ENVIRONMENT") !== "test" ||
+    envValue(all.slice(lastRun), "NORTFOX_TEST_INSTALL") !== '"1"'
+  ) {
+    problems.push("The BankID test workflow's last step runs pnpm test:bankid-live with NORTFOX_BANKID_ENVIRONMENT test and NORTFOX_TEST_INSTALL 1.");
+  }
+  return problems;
+}
