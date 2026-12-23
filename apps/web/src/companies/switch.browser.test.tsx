@@ -23,7 +23,11 @@
 // took, a dropped answer's too, so they show that company as well. When
 // the server took the earlier one, of another company, the frame or the
 // picker's page that the move brings shows the later one's failure, with
-// its key; any other move, and a later frame, leaves it behind. The
+// its key; any other move, and a later frame, leaves it behind. So does a
+// logout, also when an earlier choice's answer comes after it. A move
+// while the later one still runs brings its key once it has failed:
+// meanwhile a choice of its company there takes a key of its own, and the
+// frame of that company shows no failure of it. The
 // browser suite checks the page, storage and the Cache API
 // through Caddy (e2e/switch.spec.ts).
 
@@ -39,6 +43,7 @@ import {
   ANOTHER_IN_COMPANY,
   COMPANY,
   COMPANY_B,
+  SESSION,
   SESSION_IN_B,
   SESSION_IN_COMPANY,
   choiceOf,
@@ -52,7 +57,7 @@ import {
 import { renderSession, seenCaches } from "../../test/session-probe.tsx";
 import { ClientContext } from "../api/client.ts";
 import { AppRoutes } from "../app/router.tsx";
-import { SessionProvider, useSession } from "../app/session.tsx";
+import { SessionProvider, useSession, type SessionApi } from "../app/session.tsx";
 import { TAB_CHANNEL } from "../app/tabs.ts";
 import type { MenuItem } from "../frame/menu.ts";
 
@@ -97,6 +102,14 @@ function Where() {
   return null;
 }
 
+/** The tab's session, as the page uses it: a test signs in through it, as the login page does. */
+let tab: SessionApi | undefined;
+
+function TabSession() {
+  tab = useSession();
+  return null;
+}
+
 /** A third made-up company of the person's. */
 const [COMPANY_C] = madeUpCompanies(1) as [Company];
 
@@ -124,12 +137,14 @@ async function renderSwitch(path: string, companies = [COMPANY, COMPANY_B]) {
     listCompanies: () => Promise.resolve(companiesPage(companies)),
     listRecentCompanies: () => Promise.resolve({ companies: [choiceOf(COMPANY_B)] }),
     selectCompany,
+    logout: () => Promise.resolve(),
   });
   await renderSession(
     client,
     <MemoryRouter initialEntries={[path]}>
       <AppRoutes frame={{ menu: MENU, pages: { start: <CompanyData />, kept: <CompanyData />, record: <RecordPage /> } }} />
       <Where />
+      <TabSession />
     </MemoryRouter>,
   );
   await expect.element(page.getByTestId("company-data")).toHaveTextContent(COMPANY.name);
@@ -562,27 +577,52 @@ describe("a switch of company", () => {
   });
 
   describe("shows the state of the choice that started last, of two that run at once", () => {
-    /** Holds each choice's answer: the server takes a choice as its answer goes, or refuses it with a 500. */
+    /** A held choice: the server takes it as its answer goes, or answers now a choice that it took earlier, or refuses it with a 500. */
+    interface Held {
+      readonly take: () => void;
+      readonly answer: () => void;
+      readonly fail: () => void;
+    }
+
+    /**
+     * Holds each choice's answer, by its company and in the order of the
+     * calls. As the server does (docs/api.md), a request whose key a running
+     * request holds gets 409 idempotency-key-in-use at once.
+     */
     async function renderHeld() {
       const { selectCompany, moveTo } = await renderSwitch("/", [COMPANY, COMPANY_B, COMPANY_C]);
-      const answers = new Map<string, { readonly take: () => void; readonly fail: () => void }>();
+      const answers = new Map<string, Held>();
+      const calls: Held[] = [];
       const keys: [string, string][] = [];
+      const running = new Set<string>();
       selectCompany.mockImplementation(({ companyId }, { idempotencyKey }) => {
         keys.push([companyId, idempotencyKey]);
+        if (running.has(idempotencyKey)) {
+          return Promise.reject(refusal(409, "idempotency-key-in-use", "Made-up detail of idempotency-key-in-use."));
+        }
+        running.add(idempotencyKey);
         const answer = deferred<Session>();
         const chosen: Session = { ...SESSION_IN_COMPANY, company: [COMPANY_B, COMPANY_C].find((company) => company.id === companyId) ?? COMPANY };
-        answers.set(companyId, {
+        const held: Held = {
           take: () => {
+            running.delete(idempotencyKey);
             moveTo(chosen);
             answer.resolve(chosen);
           },
+          answer: () => {
+            running.delete(idempotencyKey);
+            answer.resolve(chosen);
+          },
           fail: () => {
+            running.delete(idempotencyKey);
             answer.reject(refusal(500, "internal-error", t("problem.internal-error")));
           },
-        });
+        };
+        answers.set(companyId, held);
+        calls.push(held);
         return answer.promise;
       });
-      return { answers, keys, moveTo };
+      return { answers, calls, keys, moveTo };
     }
 
     const popover = () => page.getByRole("dialog", { name: t("companies.switch") });
@@ -743,6 +783,149 @@ describe("a switch of company", () => {
         expect(second?.[1]).not.toBe(first?.[1]);
       },
     );
+
+    it.each(["the person signs in again in this tab and chooses B on the picker's page", "another tab signs in and chooses B"] as const)(
+      "leaves a failed switch behind at the tab's own logout, though the earlier choice's answer comes after it, when %s",
+      async (how) => {
+        const { answers, keys, moveTo } = await renderHeld();
+        await chooseTwice(COMPANY_B);
+        answers.get(COMPANY_C.id)?.fail();
+        await expect.element(popover().getByRole("alert").getByText(t("companies.choose-failed"))).toBeVisible();
+        await userEvent.keyboard("{Escape}");
+        await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
+        // B's choice still runs when the person logs out.
+        await page.getByRole("banner").getByRole("button", { name: t("session.logout") }).click();
+        await expect.poll(() => here).toBe("/login");
+        if (how === "another tab signs in and chooses B") {
+          // This tab reads the session once B's choice has ended.
+          moveTo(SESSION_IN_B);
+          const other = new BroadcastChannel(TAB_CHANNEL);
+          other.postMessage({ news: "signed-in" });
+          other.postMessage({ news: "company" });
+          other.close();
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          answers.get(COMPANY_B.id)?.take();
+        } else {
+          moveTo(SESSION);
+          await tab?.signedIn();
+          await expect.poll(() => here).toBe("/companies");
+          // The server took B before the logout, and its answer comes now.
+          answers.get(COMPANY_B.id)?.answer();
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          await page.getByRole("region", { name: t("companies.all") }).getByRole("button", { name: new RegExp(`^${COMPANY_B.name}`) }).click();
+          await expect.poll(() => keys.length).toBe(3);
+          answers.get(COMPANY_B.id)?.take();
+        }
+        await expect.poll(() => here).toBe("/");
+        await expect.element(page.getByTestId("company-data")).toHaveTextContent(COMPANY_B.name);
+        await page.getByRole("button", { name: new RegExp(`^${COMPANY_B.name}`) }).click();
+        await expect.element(popover().getByRole("option", { name: new RegExp(`^${COMPANY_C.name}`) })).toBeVisible();
+        expect(popover().getByRole("alert").elements()).toEqual([]);
+        expect(popover().getByRole("button", { name: t("outside.retry") }).elements()).toEqual([]);
+        // A choice of C in the new session is a new request, with a new key.
+        await popover().getByRole("option", { name: new RegExp(`^${COMPANY_C.name}`) }).click();
+        await expect.poll(() => keys.filter(([company]) => company === COMPANY_C.id).length).toBe(2);
+        const [first, second] = keys.filter(([company]) => company === COMPANY_C.id);
+        expect(second?.[1]).not.toBe(first?.[1]);
+      },
+    );
+
+    it("leaves a failed switch of the next session behind when an answer from before the logout comes and another tab's news moves the tab to its company", async () => {
+      const { answers, keys, moveTo } = await renderHeld();
+      await page.getByRole("button", { name: new RegExp(`^${COMPANY.name}`) }).click();
+      await popover().getByRole("option", { name: new RegExp(`^${COMPANY_B.name}`) }).last().click();
+      await userEvent.keyboard("{Escape}");
+      await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
+      // B's choice still runs when the person logs out, and signs in again to A.
+      await page.getByRole("banner").getByRole("button", { name: t("session.logout") }).click();
+      await expect.poll(() => here).toBe("/login");
+      await tab?.signedIn();
+      await expect.element(page.getByTestId("company-data")).toHaveTextContent(COMPANY.name);
+      await page.getByRole("button", { name: new RegExp(`^${COMPANY.name}`) }).click();
+      await popover().getByRole("option", { name: new RegExp(`^${COMPANY_C.name}`) }).click();
+      answers.get(COMPANY_C.id)?.fail();
+      await expect.element(popover().getByRole("alert").getByText(t("companies.choose-failed"))).toBeVisible();
+      await userEvent.keyboard("{Escape}");
+      await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
+      // The server took B before the logout, and its answer comes now. Then another tab chooses B.
+      answers.get(COMPANY_B.id)?.answer();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      moveTo(SESSION_IN_B);
+      const other = new BroadcastChannel(TAB_CHANNEL);
+      other.postMessage({ news: "company" });
+      other.close();
+      await expect.element(page.getByTestId("company-data")).toHaveTextContent(COMPANY_B.name);
+      await page.getByRole("button", { name: new RegExp(`^${COMPANY_B.name}`) }).click();
+      await expect.element(popover().getByRole("option", { name: new RegExp(`^${COMPANY_C.name}`) })).toBeVisible();
+      expect(popover().getByRole("alert").elements()).toEqual([]);
+      expect(popover().getByRole("button", { name: t("outside.retry") }).elements()).toEqual([]);
+      expect(keys.map(([company]) => company)).toEqual([COMPANY_B.id, COMPANY_C.id]);
+    });
+
+    /**
+     * B, Esc and C from the switcher, then B again on the picker's page. The
+     * server takes the first B, whose answer is dropped, then the third,
+     * which moves the tab to B while C's choice still runs: the frame of B
+     * shows C's choice, and takes it over.
+     */
+    async function carryWhileRunning() {
+      const held = await renderHeld();
+      const { calls, keys } = held;
+      await chooseTwice(COMPANY_B);
+      await popover().getByRole("link", { name: t("companies.all") }).click();
+      await expect.poll(() => here).toBe("/companies");
+      await page.getByRole("region", { name: t("companies.all") }).getByRole("button", { name: new RegExp(`^${COMPANY_B.name}`) }).click();
+      expect(keys.map(([company]) => company)).toEqual([COMPANY_B.id, COMPANY_C.id, COMPANY_B.id]);
+      calls[0]?.take();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      calls[2]?.take();
+      await expect.poll(() => here).toBe("/");
+      await expect.element(page.getByTestId("company-data")).toHaveTextContent(COMPANY_B.name);
+      return held;
+    }
+
+    it.each([
+      ["the new choice of C fails, then the server takes the carried one", ["fail", "take"]],
+      ["the server takes the carried choice of C, then the new one fails", ["take", "fail"]],
+    ] as const)(
+      "sends C with a key of its own from the frame that a move brought while the carried choice of C still runs, and shows no failure of C in the frame of C: %s",
+      async (_case, order) => {
+        const { calls, keys } = await carryWhileRunning();
+        await page.getByRole("button", { name: new RegExp(`^${COMPANY_B.name}`) }).click();
+        await popover().getByRole("option", { name: new RegExp(`^${COMPANY_C.name}`) }).click();
+        await expect.poll(() => keys.length).toBe(4);
+        // The server would refuse the key of C's first choice, which still runs.
+        expect(keys[3]?.[0]).toBe(COMPANY_C.id);
+        expect(keys[3]?.[1]).not.toBe(keys[1]?.[1]);
+        for (const step of order) {
+          if (step === "fail") {
+            calls[3]?.fail();
+          } else {
+            calls[1]?.take();
+          }
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        // The server works in C, and so does the tab: its frame of C shows no failure of a choice of C.
+        await expect.element(page.getByTestId("company-data")).toHaveTextContent(COMPANY_C.name);
+        await page.getByRole("button", { name: new RegExp(`^${COMPANY_C.name}`) }).click();
+        await expect.element(popover().getByRole("option", { name: new RegExp(`^${COMPANY_B.name}`) }).last()).toBeVisible();
+        expect(popover().getByRole("alert").elements()).toEqual([]);
+        expect(popover().getByRole("button", { name: t("outside.retry") }).elements()).toEqual([]);
+      },
+    );
+
+    it("shows the carried choice's failure in the frame that a move brought while it still ran, and Försök igen sends its key", async () => {
+      const { calls, keys } = await carryWhileRunning();
+      calls[1]?.fail();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      await page.getByRole("button", { name: new RegExp(`^${COMPANY_B.name}`) }).click();
+      await expect.element(popover().getByRole("alert").getByText(t("companies.choose-failed"))).toBeVisible();
+      await popover().getByRole("button", { name: t("outside.retry") }).click();
+      await expect.poll(() => keys.length).toBe(4);
+      expect(keys[3]).toEqual(keys[1]);
+      calls[3]?.take();
+      await expect.element(page.getByTestId("company-data")).toHaveTextContent(COMPANY_C.name);
+    });
   });
 
   it("stays in B when a read of the session that began before the switch answers after it", async () => {

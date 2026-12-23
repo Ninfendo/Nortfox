@@ -24,8 +24,16 @@
 // for the popover's next opening. When the server took the earlier of two
 // choices, of another company, the session read after both moves the tab
 // there, and the frame or the picker's page mounts anew: that mount shows
-// the later choice's failure, and "Försök igen" sends its key. Any other
-// move of the tab leaves it behind, as a new frame leaves the old one's.
+// the later choice's failure, and "Försök igen" sends its key. When a
+// third choice brings the move while the later choice still runs, the new
+// mount takes its key over only once it has failed: meanwhile the key is
+// in flight, so a choice of its company from the new mount starts with a
+// key of its own. A later choice of the company that the move brings stays
+// with the old mount: the tab works in that company. Any other move of the
+// tab leaves it behind, as a new frame leaves the old one's. The tab's
+// move out of the session, at a logout, at the end of the session or to
+// the failed look, drops every kept choice, and an answer that a logout or
+// an end dropped moves none.
 
 import type { Session } from "@nortfox/client";
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -93,9 +101,11 @@ interface TabChoices {
   readonly keep: (name: ChooserName, kept: Kept) => void;
   /** Changes the kind's kept choice while it is the choice of this number: only the state of the choice that started last shows. */
   readonly change: (name: ChooserName, number: number, change: (kept: Kept) => Kept | undefined) => void;
-  /** The server took the choice of this number, whose answer the tab dropped: the read after it may move the tab to `key`. */
-  readonly moved: (number: number, key: string) => void;
+  /** The server took the choice of this number, whose answer the tab dropped since a later choice started: the read after them may move the tab to its session. */
+  readonly moved: (number: number, session: Session) => void;
 }
+
+const NONE: KeptChoices = { switcher: undefined, picker: undefined };
 
 const ChoicesContext = createContext<TabChoices | undefined>(undefined);
 
@@ -114,22 +124,25 @@ function eachKept(kept: KeptChoices, which: (one: Kept) => boolean, update: (one
 /**
  * The tab's choices of a company, above the routes. On each move of the
  * tab to another person or company, a kept choice is carried only when an
- * earlier choice that the server took brought the move.
+ * earlier choice that the server took brought the move. A move out of the
+ * session drops them all, as it drops the lists that showed them.
  */
 export function ChoicesProvider({ children }: { readonly children: ReactNode }) {
   const { state } = useSession();
   const here = state.status === "signed-in" ? keyOf(state.session) : "";
-  const [kept, setKept] = useState<KeptChoices>({ switcher: undefined, picker: undefined });
+  const [kept, setKept] = useState<KeptChoices>(NONE);
   // React renders again at once with the new state, before the lists render.
   const [seen, setSeen] = useState(here);
   if (seen !== here) {
     setSeen(here);
     setKept((was) =>
-      eachKept(
-        was,
-        () => true,
-        (one) => ({ ...one, moves: [], carried: one.moves.includes(here) }),
-      ),
+      here === ""
+        ? NONE
+        : eachKept(
+            was,
+            () => true,
+            (one) => ({ ...one, moves: [], carried: one.moves.includes(here) }),
+          ),
     );
   }
   const count = useRef(0);
@@ -146,12 +159,14 @@ export function ChoicesProvider({ children }: { readonly children: ReactNode }) 
       return one?.number === number ? { ...was, [name]: update(one) } : was;
     });
   }, []);
-  const moved = useCallback((number: number, key: string) => {
-    // The choices that started after it: the read may show one of them in the company that it moves the tab to.
+  const moved = useCallback((number: number, session: Session) => {
+    // The choices that started after it, of another company: the read may show one of them in the company that it moves
+    // the tab to. A choice of that company would show a failure where the tab works in it.
+    const key = keyOf(session);
     setKept((was) =>
       eachKept(
         was,
-        (one) => one.number > number,
+        (one) => one.number > number && one.choice.companyId !== session.company?.id,
         (one) => ({ ...one, moves: [...one.moves, key] }),
       ),
     );
@@ -183,11 +198,13 @@ export function useChoose(name: ChooserName, onChosen: (session: Session) => voi
   const lists = useRef(new Set<ChoiceList | undefined>());
   const companies = useRef(new Set<string>());
   const writes = useRef(new Map<string, KeyedWrite<Session>>());
-  // The tab's own earlier choice moved it here: this mount takes the choice over, with its key for "Försök igen".
+  // The tab's own earlier choice moved it here: this mount takes the choice over, and its key for "Försök igen" once it
+  // has failed. While it runs, its key is in flight, so a choice of its company from this mount takes a key of its own.
   useLayoutEffect(() => {
     if (kept?.carried === true) {
-      writes.current.set(kept.choice.companyId, kept.keyed);
       change(name, kept.number, (was) => ({ ...was, owner, carried: false }));
+    } else if (kept?.owner === owner && kept.choice.failure !== undefined) {
+      writes.current.set(kept.choice.companyId, kept.keyed);
     }
   }, [kept, change, name, owner]);
   const choose = useCallback(
@@ -214,8 +231,8 @@ export function useChoose(name: ChooserName, onChosen: (session: Session) => voi
           if (started.current()) {
             list?.chosen();
             onChosen(session);
-          } else {
-            moved(number, keyOf(session));
+          } else if (started.later()) {
+            moved(number, session);
           }
           started.done(true);
         },

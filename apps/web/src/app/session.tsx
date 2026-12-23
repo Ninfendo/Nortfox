@@ -76,6 +76,13 @@ export interface Choosing {
    */
   readonly current: () => boolean;
   /**
+   * Whether a later choice of the tab's started after this one, with no
+   * logout of its own and no end of the session since: then the session is
+   * read once all the tab's choices have ended. An answer that a logout or
+   * an end dropped moves the tab nowhere.
+   */
+  readonly later: () => boolean;
+  /**
    * Ends the choice, after chose() or a failure, or once its answer is
    * dropped; `took` says whether the server took it, that is whether the
    * call succeeded. When a later choice started meanwhile, the session is
@@ -276,15 +283,17 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
     starts.current += 1;
     choices.current += 1;
     const at = { starts: starts.current, ends: ends.current };
+    const later = () => starts.current !== at.starts && ends.current === at.ends;
     return {
       current: () => starts.current === at.starts && ends.current === at.ends,
+      later,
       done: (took) => {
         choices.current -= 1;
         // A later choice started while this one ran: the session is read
         // once both have ended, since the server may have taken either last.
         // When the server took this one, the other tabs hear of it, as of
         // every choice that succeeds, and each reads the session.
-        if (starts.current !== at.starts && ends.current === at.ends) {
+        if (later()) {
           if (took) {
             tabs.current?.tell("company");
           }
