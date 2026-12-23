@@ -334,6 +334,31 @@ describe("the pace of a BankID order", () => {
       expect(collectsOf(started.orderRef)).toBe(1);
     });
 
+    // The collect that fails the order answers from the order in memory, which still holds the code that the check read.
+    it.each([
+      ["for another device, collected with no nonce", "other-device"],
+      ["for this device, collected with its nonce", "this-device"],
+    ] as const)(
+      "answers a verification that another personnummer signed failed with no hint code, though BankID's last pending code was kept: an order %s",
+      async (_case, kind) => {
+        const { from, answer, started, collect } = await startOf("a verification", standServer, kind, undefined, "203.0.113.73");
+        const qr = kind === "other-device" ? { qrData: qrDataOf(started.qrStartToken, started.qrStartSecret, 2) } : {};
+        stand.hint(started.orderRef, "userSign");
+        moveTo(from, 2);
+        expect(await jsonOf(await collect())).toEqual({ status: "pending", hintCode: "userSign", ...qr });
+        expect(await paceOf(answer.orderId)).toMatchObject({ status: "pending", hint_code: "userSign" });
+        // BankID saw the device at the start address, written as an IPv4-mapped address, so only the personnummer fails the order.
+        stand.complete(started.orderRef, await freeNumber(owner), "::ffff:203.0.113.73");
+        const nonce = kind === "this-device" ? { nonce: nonceIn(stand.orders.get(started.orderRef)?.start["returnUrl"]) } : {};
+        moveTo(from, 4);
+        expect(await jsonOf(await collect(nonce))).toEqual({ status: "failed" });
+        expect(await paceOf(answer.orderId)).toMatchObject({ status: "failed", hint_code: null });
+        moveTo(from, 7);
+        expect(await jsonOf(await collect(nonce))).toEqual({ status: "failed" });
+        expect(collectsOf(started.orderRef)).toBe(2);
+      },
+    );
+
     // An order for this device gives no QR data, also from a collect that may not ask.
     it.each(WAYS)("answers a collect of an order for this device that may not ask with the kept hint code alone: %s", async (way) => {
       const { from, started, collect } = await startOf(way, standServer, "this-device");
@@ -432,6 +457,6 @@ describe("the pace of a BankID order", () => {
     // Every start through the stand-in is in the scans: its QR start secrets, auto-start tokens and QR start tokens.
     expect(standServer.providerStarts.length).toBeGreaterThan(0);
     expectNoTokensButIssuedFromSignInApps();
-    await expectNoSecretsAtRestFromSignInApps(db, { deviceAddresses: ["::ffff:203.0.113.71"] });
+    await expectNoSecretsAtRestFromSignInApps(db, { deviceAddresses: ["::ffff:203.0.113.71", "::ffff:203.0.113.73"] });
   });
 });
