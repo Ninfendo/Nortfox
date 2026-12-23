@@ -12,9 +12,10 @@
 import type { CompanySummary } from "@nortfox/client";
 import { Button, Menu, MenuContent, MenuItem, MenuTrigger } from "@nortfox/ui";
 import { Ellipsis } from "lucide-react";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useId, useRef, useState } from "react";
 import { failureOf, keyedWrite, type Failure, type KeyedWrite } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
+import { useOnline } from "../app/online.ts";
 import { useSession } from "../app/session.tsx";
 import { useTexts } from "../app/texts.tsx";
 
@@ -67,13 +68,22 @@ export function useLeave(onLeft: (company: CompanySummary) => void): { readonly 
 /** The row's menu at its far right, with "Koppla bort användaren". */
 export function RowMenu({ company, onLeave, tabIndex }: { readonly company: CompanySummary; readonly onLeave: () => void; readonly tabIndex: number }) {
   const { t } = useTexts();
+  const { online } = useOnline();
+  const reasonId = useId();
   return (
     <Menu>
       <MenuTrigger render={<Button type="button" variant="ghost" size="icon-sm" tabIndex={tabIndex} aria-label={t("companies.row-menu", { company: company.name })} />}>
         <Ellipsis aria-hidden />
       </MenuTrigger>
       <MenuContent align="end" className="w-auto min-w-48">
-        <MenuItem onClick={onLeave}>{t("companies.leave")}</MenuItem>
+        <MenuItem onClick={onLeave} disabled={!online} aria-describedby={online ? undefined : reasonId}>
+          {t("companies.leave")}
+        </MenuItem>
+        {!online && (
+          <span id={reasonId} hidden>
+            {t("outside.needs-connection")}
+          </span>
+        )}
       </MenuContent>
     </Menu>
   );

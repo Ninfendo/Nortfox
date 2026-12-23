@@ -41,7 +41,7 @@ export function RowFailure({ failure, failedText, refusalText = serversText, onR
         className={
           wait
             ? "flex items-start gap-2 rounded-lg bg-warning-tint p-3 text-warning-ink"
-            : "flex items-start gap-2 rounded-lg bg-[var(--destructive-tint)] p-3 text-[var(--destructive-ink)]"
+            : "flex items-start gap-2 rounded-lg bg-destructive-tint p-3 text-destructive-ink"
         }
       >
         {wait ? <Clock aria-hidden className="mt-0.5 size-4 shrink-0" /> : <CircleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />}

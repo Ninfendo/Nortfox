@@ -15,6 +15,7 @@ import { useState } from "react";
 import { errorIdOf, failureOf, keyedWrite, type Failure } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
 import { ServerFailed } from "./failure.tsx";
+import { useOnline } from "./online.ts";
 import { useSession } from "./session.tsx";
 import { useTexts } from "./texts.tsx";
 
@@ -49,8 +50,9 @@ export function useLogout(): Logout {
 /** "Logga ut från NortFox". */
 export function LogoutAction({ logout }: { readonly logout: Logout }) {
   const { t } = useTexts();
+  const { online } = useOnline();
   return (
-    <Button type="button" variant="outline" busy={logout.busy} onClick={() => void logout.run()}>
+    <Button type="button" variant="outline" busy={logout.busy} disabledReason={online ? undefined : t("outside.needs-connection")} onClick={() => void logout.run()}>
       {t("session.logout")}
     </Button>
   );

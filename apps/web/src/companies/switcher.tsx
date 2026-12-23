@@ -34,6 +34,8 @@ import { FieldError, initialsOf, Popover, PopoverContent, PopoverTrigger } from 
 import { CheckIcon, ChevronsUpDown } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type Ref, type RefObject } from "react";
 import { Link } from "react-router";
+import { Loading } from "../app/loading.tsx";
+import { useOnline } from "../app/online.ts";
 import { useTexts } from "../app/texts.tsx";
 import { refusalTextOf, type Chooser, type ChoiceList } from "./choose.tsx";
 import { CompanyName } from "./company-name.tsx";
@@ -108,7 +110,14 @@ interface ListsProps extends Chooser {
 function Lists({ company, choice, choose, close, search }: ListsProps) {
   const texts = useTexts();
   const { t } = texts;
+  const { online } = useOnline();
   const id = useId();
+  // While the browser is offline, a row says why it chooses nothing (rules.md, section 5).
+  const pick = (companyId: string) => {
+    if (online) {
+      choose(companyId, list);
+    }
+  };
   const { typed, setTyped, query, flush } = useSearch();
   const searching = query !== "";
   const recent = useRecentCompanies(!searching);
@@ -151,7 +160,7 @@ function Lists({ company, choice, choose, close, search }: ListsProps) {
       setActive(options[Math.max(at - 1, 0)]?.key);
     } else if (event.key === "Enter" && activeOption !== undefined) {
       event.preventDefault();
-      choose(activeOption.choice.company.id, list);
+      pick(activeOption.choice.company.id);
     }
   };
   const rows = (shownRows: readonly Option[]) =>
@@ -164,8 +173,10 @@ function Lists({ company, choice, choose, close, search }: ListsProps) {
           role="option"
           aria-selected={key === active}
           aria-checked={current}
+          aria-disabled={online ? undefined : true}
+          aria-describedby={online ? undefined : `${id}-offline`}
           onClick={() => {
-            choose(one.company.id, list);
+            pick(one.company.id);
           }}
           onPointerMove={() => {
             setActive(key);
@@ -221,7 +232,14 @@ function Lists({ company, choice, choose, close, search }: ListsProps) {
           }}
         />
       ) : (
-        <div id={`${id}-list`} role="listbox" aria-label={t("companies.switch")} className="flex max-h-[60svh] min-h-0 flex-col gap-1 overflow-y-auto">
+        <div
+          id={`${id}-list`}
+          role="listbox"
+          aria-label={t("companies.switch")}
+          aria-busy={pages.isPending || undefined}
+          className="flex max-h-[60svh] min-h-0 flex-col gap-1 overflow-y-auto"
+        >
+          {pages.isPending && <Loading />}
           {recentRows.length > 0 && group("recent", t("companies.recent"), recentRows)}
           {searching ? rows(allRows) : allRows.length > 0 && group("all", t("companies.all"), allRows)}
         </div>
@@ -241,6 +259,11 @@ function Lists({ company, choice, choose, close, search }: ListsProps) {
             choose(choice.companyId, list);
           }}
         />
+      )}
+      {!online && (
+        <span id={`${id}-offline`} hidden>
+          {t("outside.needs-connection")}
+        </span>
       )}
       <Link to="/companies" className="rounded-md p-2 text-sm font-medium hover:bg-accent">
         {t("companies.all")}

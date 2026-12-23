@@ -40,10 +40,13 @@
 
 import type { CompanyChoice, CompanySummary, Session } from "@nortfox/client";
 import { FieldError, Input } from "@nortfox/ui";
+import { WifiOff } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { startTransition, useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { useGo } from "../app/go.tsx";
+import { Loading, Refreshing } from "../app/loading.tsx";
 import { LogoutButton } from "../app/logout.tsx";
+import { useOnline } from "../app/online.ts";
 import { OutsidePage } from "../app/outside.tsx";
 import { useSession } from "../app/session.tsx";
 import { useTexts } from "../app/texts.tsx";
@@ -74,9 +77,16 @@ interface Acted {
 export default function CompaniesPage({ session }: { readonly session: Session }) {
   const { user } = session;
   const { t } = useTexts();
+  const { online } = useOnline();
   const heading = useRef<HTMLHeadingElement>(null);
   return (
     <OutsidePage wide>
+      {!online && (
+        <p role="status" data-look="offline" className="flex items-start gap-2 rounded-lg bg-warning-tint p-3 text-warning-ink">
+          <WifiOff aria-hidden className="mt-0.5 size-4 shrink-0" />
+          <span>{t("companies.offline")}</span>
+        </p>
+      )}
       <h1 ref={heading} tabIndex={-1} className="text-2xl font-semibold outline-none">
         {t("companies.title")}
       </h1>
@@ -92,6 +102,7 @@ export default function CompaniesPage({ session }: { readonly session: Session }
 function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | null> }) {
   const texts = useTexts();
   const { t } = texts;
+  const { online } = useOnline();
   const go = useGo();
   const cache = useQueryClient();
   const { chose } = useSession();
@@ -267,7 +278,8 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
         const departed = leftHere && departure?.companyId === company.id ? departure : undefined;
         const failure = used === "choose" ? chosen?.failure : used === "leave" ? departed?.failure : undefined;
         const startChoice = () => {
-          if (choose(company.id, undefined, row.key)) {
+          // While the browser is offline, the row says why it chooses nothing (rules.md, section 5).
+          if (online && choose(company.id, undefined, row.key)) {
             setActed((was) => ({ ...was, last: "choose" }));
           }
         };
@@ -292,6 +304,8 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
                 onKeyDown={onRowKey(index)}
                 onClick={startChoice}
                 aria-busy={chosen !== undefined && chosen.failure === undefined ? true : undefined}
+                aria-disabled={online ? undefined : true}
+                aria-describedby={online ? undefined : `${searchId}-offline`}
                 className="flex min-w-0 flex-1 items-center gap-3 rounded-md p-2 text-left hover:bg-muted"
               >
                 <CompanyName choice={row.choice} />
@@ -317,9 +331,13 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
   );
 
   const shownCount = allRows.length;
+  // The lists load: a skeleton once they have taken 300 ms, and a line while they are read again (rules.md, section 5).
+  const loading = listFailure === undefined && pages.isPending;
   const lists =
     listFailure === undefined ? (
       <>
+        <Refreshing active={pages.isRefetching} />
+        {loading && <Loading />}
         {recentRows.length > 0 && <Section title={t("companies.recent")}>{list("recent", recentRows, 0)}</Section>}
         {listed && (
           <Section
@@ -374,7 +392,12 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
       <p role="status" className="text-sm text-muted-foreground">
         {leftName !== undefined && t("companies.left", { company: leftName })}
       </p>
-      <div ref={rowsBox} className="contents">
+      {!online && (
+        <span id={`${searchId}-offline`} hidden>
+          {t("outside.needs-connection")}
+        </span>
+      )}
+      <div ref={rowsBox} aria-busy={loading || undefined} className="contents">
         {empty ? <p>{t("companies.none")}</p> : lists}
       </div>
     </div>

@@ -61,6 +61,7 @@ import { Link, matchPath, Route, Routes, useLocation } from "react-router";
 import { call, failureOf } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
 import { useAppearance } from "../app/appearance.ts";
+import { Loading } from "../app/loading.tsx";
 import { appPath, GoTo, useGo } from "../app/go.tsx";
 import { LogoutFailure, useLogout } from "../app/logout.tsx";
 import { NotAllowed } from "../app/not-allowed.tsx";
@@ -177,7 +178,7 @@ export default function Frame({ session, moved, sidebar, menu = MENU, pages = PA
         </SidebarHeader>
         <SidebarContent>
           <TooltipProvider>
-            <MenuNav items={shownItems(menu, permissions)} current={current} />
+            <MenuNav items={shownItems(menu, permissions)} current={current} loading={me.isPending} />
           </TooltipProvider>
         </SidebarContent>
         <SidebarFooter className="p-2">
@@ -242,11 +243,11 @@ function EntryPage({ entry, permissions, loaded, page }: { readonly entry: MenuE
 }
 
 /** The menu: its entries and groups, the current entry marked. Choosing an entry closes the sheet on a narrow screen. */
-function MenuNav({ items, current }: { readonly items: readonly MenuItem[]; readonly current: MenuEntry | undefined }) {
+function MenuNav({ items, current, loading }: { readonly items: readonly MenuItem[]; readonly current: MenuEntry | undefined; readonly loading: boolean }) {
   const texts = useTexts();
   const { t } = texts;
   return (
-    <nav aria-label={t("frame.menu")} className="flex flex-col">
+    <nav aria-label={t("frame.menu")} aria-busy={loading || undefined} className="flex flex-col">
       {items.map((item) =>
         isGroup(item) ? (
           <Group key={item.id} label={textOf(texts, item.label)}>
@@ -261,6 +262,11 @@ function MenuNav({ items, current }: { readonly items: readonly MenuItem[]; read
             </SidebarMenu>
           </SidebarGroup>
         ),
+      )}
+      {loading && (
+        <div className="px-2">
+          <Loading rows={2} />
+        </div>
       )}
     </nav>
   );

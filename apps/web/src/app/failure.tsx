@@ -6,7 +6,8 @@
 // again, "Försök igen" is busy: it keeps its label, gains a spinner and
 // aria-busy, and takes no click (plan 2.9). When the view cannot try again,
 // such as a form while the browser is offline, it is aria-disabled with the
-// reason, "Kräver anslutning" (docs/design/screens/login.md, section 1). "Försök igen" is the view's
+// reason, "Kräver anslutning" (docs/design/screens/login.md, section 1): so is
+// every one while the browser is offline (rules.md, section 5). "Försök igen" is the view's
 // primary where the look stands alone. In a form, which has its
 // own primary, such as the login page's "Logga in", it is an outline button
 // (one primary per view, rules.md section 7).
@@ -14,6 +15,7 @@
 import { Button } from "@nortfox/ui";
 import { ServerOff } from "lucide-react";
 import type { Ref } from "react";
+import { useOnline } from "./online.ts";
 import { useTexts } from "./texts.tsx";
 
 export interface ServerFailedProps {
@@ -34,14 +36,16 @@ export interface ServerFailedProps {
 
 export function ServerFailed({ text, errorId, onRetry, busy = false, disabledReason, inForm = false, ref }: ServerFailedProps) {
   const { t } = useTexts();
+  const { online } = useOnline();
+  const reason = disabledReason ?? (online ? undefined : t("outside.needs-connection"));
   return (
-    <div ref={ref} role="alert" tabIndex={-1} className="flex flex-col gap-3 rounded-lg bg-[var(--destructive-tint)] p-4 text-[var(--destructive-ink)]">
+    <div ref={ref} role="alert" tabIndex={-1} className="flex flex-col gap-3 rounded-lg bg-destructive-tint p-4 text-destructive-ink">
       <p className="flex items-start gap-2">
         <ServerOff aria-hidden className="mt-0.5 size-4 shrink-0" />
         <span>{text}</span>
       </p>
       <div className="flex flex-wrap gap-2">
-        <Button type="button" variant={inForm ? "outline" : "default"} busy={busy} disabledReason={disabledReason} onClick={onRetry}>
+        <Button type="button" variant={inForm ? "outline" : "default"} busy={busy} disabledReason={reason} onClick={onRetry}>
           {t("outside.retry")}
         </Button>
         {errorId !== undefined && (
