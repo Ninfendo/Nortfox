@@ -27,9 +27,9 @@ function testApp() {
   return { database, app: buildTestApp({ database, resolve: testResolver(TOKENS), report: () => undefined }) };
 }
 
-/** Posts `body` as it is to the test-only write on /v1. */
-async function postV1(body: string | Uint8Array, headers: Record<string, string> = writeHeaders("writer", randomUUID())): Promise<Response> {
-  return testApp().app.hono.request("/v1/test-vouchers", { method: "POST", headers, body });
+/** Posts `body` as it is to the test-only write on /v1, on `app` or on an app of its own. */
+async function postV1(body: string | Uint8Array, headers: Record<string, string> = writeHeaders("writer", randomUUID()), app = testApp().app): Promise<Response> {
+  return app.hono.request("/v1/test-vouchers", { method: "POST", headers, body });
 }
 
 /** The 2026-07-28 envelope of a tool call. */
@@ -54,9 +54,9 @@ function callText(args: string, id = "1"): string {
   return `{"jsonrpc":"2.0","id":${id},"method":"tools/call","params":{"name":"getHealth","arguments":${args},"_meta":${ENVELOPE}}}`;
 }
 
-/** Posts `body` as it is to /mcp. */
-async function postMcp(body: string | Uint8Array, headers: Record<string, string> = CALL_HEADERS): Promise<Response> {
-  return testApp().app.hono.request("/mcp", { method: "POST", headers, body });
+/** Posts `body` as it is to /mcp, on `app` or on an app of its own. */
+async function postMcp(body: string | Uint8Array, headers: Record<string, string> = CALL_HEADERS, app = testApp().app): Promise<Response> {
+  return app.hono.request("/mcp", { method: "POST", headers, body });
 }
 
 /** /v1's reader's value of `body`, which it must take. */
@@ -260,7 +260,11 @@ const PAIRS = [
 ] as const;
 
 describe("the keys of a body on /v1 and /mcp", () => {
+  // One test app for the test's eight requests (#198). A build of the test
+  // app costs 0.1 to 1 second on a loaded machine, and a request 4 to 107
+  // ms. Eight builds in one test ran past Vitest's 5 seconds under load.
   it("reads the two pairs of #164 in that order, in one realm, through /v1's reader and /mcp's, each key from its own text", async () => {
+    const { app } = testApp();
     for (const [before, beforeKeys, after, afterKeys] of PAIRS) {
       for (const [text, keys] of [
         [before, beforeKeys],
@@ -268,8 +272,8 @@ describe("the keys of a body on /v1 and /mcp", () => {
       ] as const) {
         const pointers = keys.map((key) => `/${key}`);
         expect(Object.keys((await readV1(text)) as object), text).toEqual(keys);
-        expect(unknownPointers(await problemIn(await postV1(text))), text).toEqual(pointers);
-        expect(unknownPointers(await structuredIn(await postMcp(callText(text)))), text).toEqual(pointers);
+        expect(unknownPointers(await problemIn(await postV1(text, writeHeaders("writer", randomUUID()), app))), text).toEqual(pointers);
+        expect(unknownPointers(await structuredIn(await postMcp(callText(text), CALL_HEADERS, app))), text).toEqual(pointers);
       }
     }
   });
