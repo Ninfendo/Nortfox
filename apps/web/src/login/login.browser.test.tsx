@@ -17,9 +17,10 @@ import type { LoginMethods, Operations, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { NO_METHODS, SESSION, SIGNED_OUT, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
+import { COMPANY, NO_METHODS, SESSION, SIGNED_OUT, companiesPage, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { leaving } from "../api/navigate.ts";
+import { TAB_CHANNEL } from "../app/tabs.ts";
 import { messageOf } from "./login-form.tsx";
 
 const { t } = translator("sv", sv);
@@ -76,12 +77,39 @@ describe("the password", () => {
         signIn();
         return Promise.resolve({ outcome: "signed-in" });
       },
+      listCompanies: () => Promise.resolve(companiesPage([COMPANY])),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
     });
     const app = await renderApp(client, "/login");
     await fillPassword();
     await userEvent.keyboard("{Enter}");
     await expect.element(page.getByRole("heading", { name: t("companies.title") })).toBeVisible();
     expect(app.location()).toBe("/companies");
+    // The picker shows the person's companies, and no failure.
+    await expect.element(page.getByRole("button", { name: new RegExp(`^${COMPANY.name}`) })).toBeVisible();
+    expect(page.getByRole("alert").elements()).toEqual([]);
+  });
+
+  it("tells the browser's other tabs of the sign-in (D41)", async () => {
+    const heard: unknown[] = [];
+    const other = new BroadcastChannel(TAB_CHANNEL);
+    other.addEventListener("message", (event: MessageEvent<unknown>) => {
+      heard.push(event.data);
+    });
+    const { client, signIn } = loginClient({
+      loginWithPassword: () => {
+        signIn();
+        return Promise.resolve({ outcome: "signed-in" });
+      },
+      listCompanies: () => Promise.resolve({ items: [], total: 0 }),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+    });
+    await renderApp(client, "/login");
+    await fillPassword();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("heading", { name: t("companies.title") })).toBeVisible();
+    await expect.poll(() => heard).toEqual([{ news: "signed-in" }]);
+    other.close();
   });
 
   it("says what is missing in each empty field, on the field, and sends nothing", async () => {
@@ -153,7 +181,12 @@ describe("the code", () => {
       signIn();
       return Promise.resolve();
     });
-    const { client, signIn } = loginClient({ loginWithPassword: () => Promise.resolve({ outcome: "totp-required", challenge: CHALLENGE }), verifyTotp });
+    const { client, signIn } = loginClient({
+      loginWithPassword: () => Promise.resolve({ outcome: "totp-required", challenge: CHALLENGE }),
+      verifyTotp,
+      listCompanies: () => Promise.resolve(companiesPage([COMPANY])),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+    });
     const app = await renderApp(client, "/login");
     await fillPassword();
     await submit().click();
@@ -168,6 +201,9 @@ describe("the code", () => {
     await expect.element(page.getByRole("heading", { name: t("companies.title") })).toBeVisible();
     expect(app.location()).toBe("/companies");
     expect(verifyTotp).toHaveBeenCalledWith({ challenge: CHALLENGE, code: "123456" }, expect.objectContaining({ signal: expect.any(AbortSignal) as AbortSignal }));
+    // The picker shows the person's companies, and no failure.
+    await expect.element(page.getByRole("button", { name: new RegExp(`^${COMPANY.name}`) })).toBeVisible();
+    expect(page.getByRole("alert").elements()).toEqual([]);
   });
 
   it("drops spaces and other characters from a pasted or typed code, and shows tabular digits with a little letter spacing (rules.md section 3)", async () => {
@@ -293,6 +329,9 @@ describe("the refusals", () => {
       getLoginMethods: () => Promise.resolve(NO_METHODS),
       loginWithPassword,
       verifyTotp,
+      // The company picker's lists, which the page shows after the sign-in.
+      listCompanies: () => Promise.resolve({ items: [], total: 0 }),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
     });
     const app = await renderApp(client, "/login");
     await fillPassword();

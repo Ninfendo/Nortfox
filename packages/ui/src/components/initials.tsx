@@ -18,13 +18,23 @@ export function initialsOf(name: string): string {
     .toLocaleUpperCase("sv");
 }
 
-const segmenter = new Intl.Segmenter("sv", { granularity: "grapheme" });
-
-/** The first letter of a word, as a reader sees it: one grapheme, whatever its code points. */
+/**
+ * The first letter of a word, as a reader sees it: one grapheme, whatever
+ * its code points. Every browser of the build's target has Intl.Segmenter:
+ * Chrome and Edge 111, Safari 16.4 and Firefox 128 and later
+ * (deploy/README.md, The browsers). The module still makes none as it
+ * loads, so the page loads in a browser older than the target too, such as
+ * Firefox 114 to 124, which Vite's default target took before #169. There
+ * the letter is the first code point with the combining marks after it,
+ * which is the grapheme of every letter that a name in Swedish or English
+ * holds.
+ */
 function firstLetter(word: string): string {
-  return [...segmenter.segment(word)]
+  if (!("Segmenter" in Intl)) {
+    return word.replace(/^(\P{M}\p{M}*).*$/su, "$1");
+  }
+  return Array.from(new Intl.Segmenter("sv", { granularity: "grapheme" }).segment(word), ({ segment }) => segment)
     .slice(0, 1)
-    .map(({ segment }) => segment)
     .join("");
 }
 

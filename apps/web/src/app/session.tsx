@@ -1,17 +1,38 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The browser's session (plan 2.1): the app reads it with getSession at
-// start, again after a sign-in, and when the person asks to try again. A 401
-// of any call ends it on the page (D32), and so does a logout. The data
-// cache is TanStack Query's, one cache for each person and company: a new
-// person or company, or the end of the session, drops the old cache, and
-// nothing of it is kept anywhere else (D19).
+// start, again after a sign-in, and when the person asks to try again. A
+// company choice gives the session in selectCompany's answer, which the page
+// takes as it is (plan 2.5). A 401 of any call ends it on the page (D32),
+// and so does a logout. The data cache is TanStack Query's, one cache for
+// each person and company: a new person or company, or the end of the
+// session, drops the old cache, and nothing of it is kept anywhere else
+// (D19). The session is the browser's, so a sign-in, a choice and a logout
+// reach the browser's other tabs (tabs.ts, D41). A tab that hears one, and
+// a tab that gains focus or becomes visible, reads the session again, and
+// shows the session's company, the picker or the login page. The tab hears
+// them from its start, while its first read runs and while the failed look
+// shows too. No news is lost, and no answer older than the tab's own change
+// of the session is taken: neither a read's nor a choice's that answers
+// after the tab's own logout or the end of its session. Of two choices that
+// run at once, from the switcher opened again, the later wins: the earlier
+// one's answer is dropped, and the session is read once both have ended.
+// The other tabs hear of each choice that succeeds, a dropped answer's
+// too, so each reads the session. A choice of the company that the page
+// shows keeps its key and its cache, but the server took the permissions
+// anew: getMe's answer goes, and the frame reads it again (plan 2.6).
+// After a leave the tab reads the session, once its choices that run have
+// ended: the server ended the session only if it worked in the company
+// left when the leave came (D31), and a choice of this tab's or another
+// tab's may have moved it first. A session that ended shows the login
+// page, and the other tabs hear "signed-out"; one that lives on stays.
 
 import type { Session } from "@nortfox/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { call, failureOf, onSignedOut, type Failure } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
+import { openTabs, type Tabs } from "./tabs.ts";
 
 export type SessionState =
   | { readonly status: "loading" }
@@ -25,6 +46,50 @@ export interface SessionApi {
   readonly read: () => Promise<void>;
   /** The session has ended: the page drops the cache and shows the login page. */
   readonly ended: () => void;
+  /** A sign-in succeeded: the page reads the session, and the other tabs hear of it. */
+  readonly signedIn: () => Promise<void>;
+  /** A company was chosen: the page takes the session that selectCompany answered, and the other tabs hear of it. */
+  readonly chose: (session: Session) => void;
+  /**
+   * A choice of company has started: a read's answer that comes meanwhile
+   * is dropped, and the session is read again once the choice has ended, as
+   * it is after news that comes meanwhile.
+   */
+  readonly choosing: () => Choosing;
+  /** The person logged out: the session has ended, and the other tabs hear of it. */
+  readonly loggedOut: () => void;
+  /**
+   * The server ended the person's membership of a company: the session is
+   * read, once the tab's choices that run have ended. When the leave ended
+   * it, the login page shows and the other tabs hear "signed-out".
+   */
+  readonly left: () => void;
+}
+
+/** A choice of company that the tab has started. */
+export interface Choosing {
+  /**
+   * Whether the session may take the choice's answer: no later choice of
+   * the tab's, no logout of its own and no end of the session came after
+   * the choice started. An answer after them is older than they are, and
+   * is dropped.
+   */
+  readonly current: () => boolean;
+  /**
+   * Whether a later choice of the tab's started after this one, with no
+   * logout of its own and no end of the session since: then the session is
+   * read once all the tab's choices have ended. An answer that a logout or
+   * an end dropped moves the tab nowhere.
+   */
+  readonly later: () => boolean;
+  /**
+   * Ends the choice, after chose() or a failure, or once its answer is
+   * dropped; `took` says whether the server took it, that is whether the
+   * call succeeded. When a later choice started meanwhile, the session is
+   * read once all the tab's choices have ended, and a choice that the
+   * server took is told to the other tabs, though its answer is dropped.
+   */
+  readonly done: (took: boolean) => void;
 }
 
 const SessionContext = createContext<SessionApi | undefined>(undefined);
@@ -38,9 +103,35 @@ export function useSession(): SessionApi {
   return api;
 }
 
+/** The session's person and company, which key its cache, its routes and its frame. */
+export function keyOf(session: Session): string {
+  return `${session.user.id}/${session.company?.id ?? ""}`;
+}
+
 /** Which cache the page uses: one for each person and company, and one while no one is signed in. */
 function cacheKeyOf(state: SessionState): string {
-  return state.status === "signed-in" ? `${state.session.user.id}/${state.session.company?.id ?? ""}` : "";
+  return state.status === "signed-in" ? keyOf(state.session) : "";
+}
+
+/** The key of getMe's answer in the cache: the person, the company and the session's permissions there (plan 2.6). */
+export const ME_QUERY_KEY = ["me"] as const;
+
+/** The cache that the page shows, and its key. */
+interface Shown {
+  readonly key: string;
+  readonly cache: QueryClient;
+}
+
+/**
+ * The server takes the permissions anew at each choice of a company, the
+ * company that the page shows too (select-company.ts). Such a choice keeps
+ * the key and the cache, so getMe's answer goes, and is read again: the
+ * frame shows nothing that needs a permission until the new answer comes.
+ */
+function takePermissionsAnew(shown: Shown | undefined, session: Session): void {
+  if (shown?.key === keyOf(session)) {
+    void shown.cache.resetQueries({ queryKey: ME_QUERY_KEY });
+  }
 }
 
 /** A cache of the server's data, kept in memory only. A tab re-reads the session before it refetches (D41). */
@@ -48,36 +139,191 @@ function newCache(): QueryClient {
   return new QueryClient({ defaultOptions: { queries: { refetchOnWindowFocus: false, retry: false } } });
 }
 
+/** Why the tab reads the session: its own read or another tab's news, the tab's return, or a leave of a company. */
+type Why = "news" | "back" | "left";
+
 export function SessionProvider({ children }: { readonly children: ReactNode }) {
   const client = useClient();
   const [state, setState] = useState<SessionState>({ status: "loading" });
-  const read = useCallback(async () => {
-    try {
-      const session = await call((options) => client.getSession(options));
-      setState({ status: "signed-in", session });
-    } catch (error) {
-      const failure = failureOf(error);
-      setState(failure.kind === "signed-out" ? { status: "signed-out" } : { status: "failed", failure });
-    }
+  // Each session that the tab sets itself: a read of its own, a choice's
+  // answer, a logout, the end of the session. A read's answer that comes
+  // after a later one is older than it, and is dropped.
+  const sets = useRef(0);
+  // Each choice of company that the tab starts. A read's answer that comes
+  // after a choice started is dropped too, and the session is read once
+  // more after the choice has ended, since the choice may have failed.
+  const starts = useRef(0);
+  // Each logout of the tab's own and each end of the session. A choice's
+  // answer that comes after one is dropped: the session it gives has ended.
+  const ends = useRef(0);
+  // The reads that run, the choices that run, and the read that news or a
+  // return asked for meanwhile.
+  const reading = useRef(0);
+  const choices = useRef(0);
+  const again = useRef<Why | undefined>(undefined);
+  // The leaves whose read has not yet found the session live or ended. A
+  // read that finds it ended tells the other tabs, since the leave may have
+  // ended it.
+  const leaves = useRef(0);
+  // The cache that the page shows, as last rendered: a choice that keeps its key reads the permissions again there.
+  const shown = useRef<Shown | undefined>(undefined);
+  // The tab's end of the channel to the other tabs.
+  const tabs = useRef<Tabs | undefined>(undefined);
+  const reads = useMemo(() => {
+    /**
+     * Reads the session. A failure but a 401 shows the server-failed look,
+     * whose new cache drops the old company's, since the session may have
+     * moved; a read on the tab's return or after a leave that fails keeps
+     * the page as it is, and the next call shows it.
+     */
+    const once = async (why: Why): Promise<void> => {
+      reading.current += 1;
+      const at = { sets: sets.current, starts: starts.current, leaves: leaves.current };
+      let next: SessionState | undefined;
+      try {
+        next = { status: "signed-in", session: await call((options) => client.getSession(options)) };
+      } catch (error) {
+        const failure = failureOf(error);
+        next = failure.kind === "signed-out" ? { status: "signed-out" } : why === "news" ? { status: "failed", failure } : undefined;
+      }
+      reading.current -= 1;
+      if (sets.current === at.sets && starts.current !== at.starts) {
+        queue(why);
+        readAgain();
+        return;
+      }
+      if (sets.current === at.sets && next !== undefined) {
+        setState(next);
+        // News is a choice, a sign-in or a logout, the tab's own choices among them: a choice may have kept the key.
+        if (why === "news" && next.status === "signed-in") {
+          takePermissionsAnew(shown.current, next.session);
+        }
+      }
+      // The leaves that came before this read have their answer, unless it
+      // failed: a session that ended is told to the other tabs, once.
+      if (next?.status === "signed-in" || next?.status === "signed-out") {
+        if (next.status === "signed-out" && at.leaves > 0) {
+          tabs.current?.tell("signed-out");
+        }
+        leaves.current -= at.leaves;
+      }
+      readAgain();
+    };
+    /** Keeps one more read for later. News wins over a return, so a failure of that read shows the failed look. */
+    const queue = (why: Why) => {
+      again.current = again.current === "news" ? "news" : why;
+    };
+    /** A read again, after another tab's news, when the tab comes back or after a leave: one at a time, and none while the tab's own choice runs. */
+    const run = (why: Why) => {
+      if (reading.current > 0 || choices.current > 0) {
+        queue(why);
+        return;
+      }
+      void once(why);
+    };
+    /** The read that news or a return asked for while a read or a choice ran. */
+    const readAgain = () => {
+      const why = again.current;
+      again.current = undefined;
+      if (why !== undefined) {
+        run(why);
+      }
+    };
+    return { once, queue, run, readAgain };
   }, [client]);
+  // The tab's own read: at start, after a sign-in, and when the person asks
+  // to try again. Its answer is newer than that of any read that runs.
+  const read = useCallback(async () => {
+    sets.current += 1;
+    await reads.once("news");
+  }, [reads]);
   const ended = useCallback(() => {
+    sets.current += 1;
+    ends.current += 1;
     setState({ status: "signed-out" });
   }, []);
   useEffect(() => {
     void read();
   }, [read]);
   useEffect(() => onSignedOut(ended), [ended]);
+  // Another tab's news and the tab's return, heard from the start. News or a
+  // return that comes while a read runs, the first read among them, or
+  // while the tab's own choice runs, brings one more read once it has ended,
+  // so no news is lost (D41).
+  useEffect(() => {
+    const opened = openTabs(() => {
+      reads.run("news");
+    });
+    tabs.current = opened;
+    const back = () => {
+      if (document.visibilityState === "visible") {
+        reads.run("back");
+      }
+    };
+    window.addEventListener("focus", back);
+    document.addEventListener("visibilitychange", back);
+    return () => {
+      opened.close();
+      tabs.current = undefined;
+      window.removeEventListener("focus", back);
+      document.removeEventListener("visibilitychange", back);
+    };
+  }, [reads]);
+  const signedIn = useCallback(async () => {
+    await read();
+    tabs.current?.tell("signed-in");
+  }, [read]);
+  const chose = useCallback((session: Session) => {
+    sets.current += 1;
+    setState({ status: "signed-in", session });
+    takePermissionsAnew(shown.current, session);
+    tabs.current?.tell("company");
+  }, []);
+  const choosing = useCallback((): Choosing => {
+    starts.current += 1;
+    choices.current += 1;
+    const at = { starts: starts.current, ends: ends.current };
+    const later = () => starts.current !== at.starts && ends.current === at.ends;
+    return {
+      current: () => starts.current === at.starts && ends.current === at.ends,
+      later,
+      done: (took) => {
+        choices.current -= 1;
+        // A later choice started while this one ran: the session is read
+        // once both have ended, since the server may have taken either last.
+        // When the server took this one, the other tabs hear of it, as of
+        // every choice that succeeds, and each reads the session.
+        if (later()) {
+          if (took) {
+            tabs.current?.tell("company");
+          }
+          reads.queue("news");
+        }
+        reads.readAgain();
+      },
+    };
+  }, [reads]);
+  const loggedOut = useCallback(() => {
+    sets.current += 1;
+    ends.current += 1;
+    setState({ status: "signed-out" });
+    tabs.current?.tell("signed-out");
+  }, []);
+  const left = useCallback(() => {
+    leaves.current += 1;
+    reads.run("left");
+  }, [reads]);
   const key = cacheKeyOf(state);
   // The key names the person and the company, so each gets a cache of its
   // own, which goes when the key changes or the page ends.
   const cache = useMemo(newCache, [key]);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    shown.current = { key, cache };
+    return () => {
       cache.clear();
-    },
-    [cache],
-  );
-  const api = useMemo(() => ({ state, read, ended }), [state, read, ended]);
+    };
+  }, [key, cache]);
+  const api = useMemo(() => ({ state, read, ended, signedIn, chose, choosing, loggedOut, left }), [state, read, ended, signedIn, chose, choosing, loggedOut, left]);
   return (
     <SessionContext value={api}>
       <QueryClientProvider client={cache}>{children}</QueryClientProvider>

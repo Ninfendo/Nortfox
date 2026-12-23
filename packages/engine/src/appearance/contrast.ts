@@ -223,6 +223,25 @@ export function adjustTokens(tokens: Tokens, glassMenu: boolean): Tokens {
   return result;
 }
 
+/**
+ * The share of the sidebar's foreground in its secondary text, such as an
+ * organisation number (docs/design/app-shell.md): 68 % over the sidebar.
+ * packages/ui's theme.css paints it as the CSS mix
+ * color-mix(in srgb, var(--sidebar-foreground) 68%, transparent).
+ */
+export const SIDEBAR_SECONDARY_ALPHA = 0.68;
+
+/**
+ * The ratio of the sidebar's secondary text to the sidebar, as painted: the
+ * foreground at 68 % over the sidebar, which a menu of glass paints at 70 %
+ * over the page. app-shell.md holds it to 4.5:1 in every menu colour.
+ */
+export function sidebarSecondaryRatio(tokens: Tokens, glassMenu: boolean): number {
+  const foreground = colourOf(tokens, "sidebar-foreground");
+  const back = painted(tokens, "sidebar", colourOf(tokens, "sidebar"), glassMenu);
+  return contrastRatio(blendOver({ ...foreground, alpha: foreground.alpha * SIDEBAR_SECONDARY_ALPHA }, back), back);
+}
+
 /** Every pair's ratio in `tokens`. A pair fails when its ratio, unrounded, is below its minimum. */
 export function checkPairs(tokens: Tokens, glassMenu: boolean): PairCheck[] {
   return CONTRAST_PAIRS.map(({ foreground, background, minimum }) => ({ foreground, background, minimum, ratio: pairRatio(tokens, { foreground, background }, glassMenu) }));

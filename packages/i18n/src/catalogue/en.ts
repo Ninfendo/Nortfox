@@ -51,13 +51,40 @@ export const en = {
   "login.with-apple": "Sign in with Apple",
   "login.with-provider": "Sign in with {name}",
 
-  // After the sign-in, until the company picker and the frame.
+  // After the sign-in: the pages' failures, the company picker's heading,
+  // the start page, and the logout.
   "app.session-failed": "The server did not answer as expected. The page could not be shown.",
   "app.page-failed": "The page could not be loaded.",
   "session.logout-failed": "The server did not answer as expected. You are still signed in.",
   "companies.title": "Choose a company",
   "start.title": "Start page",
   "session.logout": "Sign out of NortFox",
+
+  // The company picker and the switcher.
+  "companies.search": "Search name or organisation number",
+  "companies.recent": "Recent",
+  "companies.all": "All companies",
+  "companies.count": "Showing {shown} of {total} companies.",
+  "companies.count-search-more": "Showing {shown} of {total} companies. Search to find more.",
+  "companies.loading-more": "Loading more companies.",
+  "companies.none": "Your NortFox ID does not have access to any company yet.",
+  "companies.no-match": "No company matches “{text}”.",
+  "companies.system-administrator": "System administrator",
+  "companies.row-menu": "More options for {company}",
+  "companies.leave": "Disconnect the user",
+  "companies.left": "You are disconnected from {company}.",
+  "companies.not-available": "You no longer have access to the company.",
+  "companies.switch": "Switch company",
+  "companies.list-failed": "The server did not answer as expected. The companies could not be shown.",
+  "companies.choose-failed": "The server did not answer as expected. The company was not chosen.",
+  "companies.leave-failed": "The server did not answer as expected. You are not disconnected.",
+
+  // The frame.
+  "frame.open-menu": "Open the menu",
+  "menu.settings": "Settings",
+  "frame.me-failed": "The server did not answer as expected. The menu could not be shown.",
+  "not-allowed.page": "You cannot open {page}.",
+  "not-allowed.needs": "It needs the permission {permission}. A system administrator of the company can grant it to you.",
 
   // The display forms.
   "form.date-range": "{from} to {to}",

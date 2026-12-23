@@ -9,7 +9,7 @@
 
 import { sv, translator } from "@nortfox/i18n";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { SignInButton } from "./sign-in-button.tsx";
 import { BRANDS } from "./logo.tsx";
@@ -70,11 +70,19 @@ describe("SignInButton", () => {
       );
       const brand = page.getByRole("button", { name: t("login.with-microsoft") }).element();
       const own = page.getByRole("button", { name: t("login.with-google") }).element();
+      // The pointer may rest where an earlier test left it, over a button, whose hover colour is another.
+      await userEvent.unhover(page.getByRole("button", { name: t("login.with-microsoft") }));
+      await userEvent.unhover(page.getByRole("button", { name: t("login.with-google") }));
+      expect([brand.matches(":hover"), own.matches(":hover")]).toEqual([false, false]);
       for (const dark of [false, true]) {
         root.classList.toggle("dark", dark);
         // Let the buttons' transitions reach the mode's colours: the layout starts them, then each finishes.
+        // In a busy browser a transition may start after the first wait, or a later one take its place, which
+        // cancels the first: the check waits until none runs.
         own.getBoundingClientRect();
-        await Promise.all(document.getAnimations().map((animation) => animation.finished));
+        brand.getBoundingClientRect();
+        await Promise.all(document.getAnimations().map((animation) => animation.finished.catch(() => undefined)));
+        await expect.poll(() => document.getAnimations().length).toBe(0);
         expect(coloursOf(brand), `${props.brand}, dark ${String(dark)}`).toEqual(coloursOf(own));
       }
       // In dark mode NortFox's own button is not the brands' white.

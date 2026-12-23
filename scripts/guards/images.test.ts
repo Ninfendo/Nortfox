@@ -22,6 +22,12 @@ describe("the repository", () => {
     expect(dockerfiles).toEqual(["deploy/caddy/Dockerfile", "deploy/caddy/Dockerfile", "deploy/postgres/Dockerfile", "deploy/server/Dockerfile", "deploy/server/Dockerfile"]);
   });
 
+  it("pins the compose test's mail sink, Mailpit, by its digest (plan D40)", () => {
+    const uses = imagesIn("deploy/compose-test/compose.yaml", readFileSync(`${ROOT}/deploy/compose-test/compose.yaml`, "utf8"));
+    expect(uses.map((use) => use.image)).toEqual([expect.stringMatching(/^axllent\/mailpit:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$/) as string]);
+    expect(imageProblems(uses)).toEqual([]);
+  });
+
   it("builds every image of an install's compose file, and pins the bases of Caddy's image by their digests", () => {
     expect(imagesIn("deploy/compose.yaml", readFileSync(`${ROOT}/deploy/compose.yaml`, "utf8"))).toEqual([]);
     const uses = imagesIn("deploy/caddy/Dockerfile", readFileSync(`${ROOT}/deploy/caddy/Dockerfile`, "utf8"));
