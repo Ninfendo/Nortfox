@@ -268,6 +268,7 @@ export const PROBLEM_CODES = {
   "bankid-login-required": 422,
   "password-verification-required": 422,
   "bankid-session-not-allowed": 422,
+  "bankid-already-in-progress": 422,
   "oidc-not-configured": 422,
   "oidc-link-failed": 422,
   "oidc-account-taken": 422,
@@ -277,7 +278,9 @@ export const PROBLEM_CODES = {
   "too-many-attempts": 429,
   "too-many-requests": 429,
   "internal-error": 500,
+  "bankid-failed": 502,
   "server-busy": 503,
+  "bankid-unavailable": 503,
   ...(Object.fromEntries(LEDGER_RULES.map((code) => [code, 422])) as Record<(typeof LEDGER_RULES)[number], 422>),
 } as const;
 

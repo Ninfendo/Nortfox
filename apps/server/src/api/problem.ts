@@ -16,7 +16,7 @@
 // error's id, which the server's report of the error holds too (plan D17).
 // Every problem answer carries Cache-Control: no-store, as every /v1 answer
 // does. A refusal that may be sent again later, 429 and 503, carries
-// Retry-After in whole seconds.
+// Retry-After in whole seconds. BankID's failure is 502 bankid-failed, final.
 
 import { FIELD_TEXTS, type FieldIssue, type FieldProblem, type JsonValue, type Problem, type ProblemCode } from "@nortfox/contract";
 import { message, sv, translator, type Language, type Message, type TextKey, type Translator } from "@nortfox/i18n";
@@ -50,7 +50,7 @@ export interface ProblemAnswer {
 }
 
 /** The statuses of the problems the surfaces answer with. */
-type Status = 400 | 401 | 403 | 404 | 405 | 409 | 413 | 415 | 422 | 429 | 500 | 503;
+type Status = 400 | 401 | 403 | 404 | 405 | 409 | 413 | 415 | 422 | 429 | 500 | 502 | 503;
 
 /** The phrase of each status, from RFC 9110, and RFC 6585 for 429. */
 const TITLES: Readonly<Record<Status, string>> = {
@@ -65,6 +65,7 @@ const TITLES: Readonly<Record<Status, string>> = {
   422: "Unprocessable Content",
   429: "Too Many Requests",
   500: "Internal Server Error",
+  502: "Bad Gateway",
   503: "Service Unavailable",
 };
 
@@ -158,6 +159,8 @@ const CODES = {
   attempts: "too-many-attempts",
   requests: "too-many-requests",
   busy: "server-busy",
+  bankIdFailed: "bankid-failed",
+  bankIdUnavailable: "bankid-unavailable",
 } as const satisfies Record<string, ProblemCode>;
 
 /** The header of a refusal that the caller may send again later: its whole seconds. */
@@ -198,6 +201,10 @@ export function problemOf(refusal: Refusal, language: Language): ProblemAnswer {
       return answer(429, CODES.attempts, message("problem.too-many-attempts"), language, {}, retryAfter(refusal.retryAfterSeconds));
     case "server-busy":
       return answer(503, CODES.busy, message("problem.server-busy"), language, {}, retryAfter(refusal.retryAfterSeconds));
+    case "bankid-failed":
+      return answer(502, CODES.bankIdFailed, message("problem.bankid-failed"), language);
+    case "bankid-unavailable":
+      return answer(503, CODES.bankIdUnavailable, message("problem.bankid-unavailable"), language, {}, retryAfter(refusal.retryAfterSeconds));
   }
 }
 
@@ -206,9 +213,14 @@ export function problemResponse(answer: ProblemAnswer): Response {
   return new Response(JSON.stringify(answer.body), { status: answer.status, headers: answer.headers });
 }
 
-/** The answer to a request over the limit of its address (rate-limit.ts), before anyone is known: in Swedish. */
-export function tooManyRequests(retryAfterSeconds: number): ProblemAnswer {
-  return answer(429, CODES.requests, message("problem.too-many-requests"), "sv", {}, retryAfter(retryAfterSeconds));
+/**
+ * The answer to a request over a limit of rate-limit.ts, before anyone is
+ * known: in Swedish. Its detail names the bucket that refused it: the
+ * address's, or the login cookie's of the BankID sign-in's collect and cancel.
+ */
+export function tooManyRequests(retryAfterSeconds: number, bucket: "address" | "login-cookie" = "address"): ProblemAnswer {
+  const detail = message(bucket === "address" ? "problem.too-many-requests" : "problem.too-many-requests.login-cookie");
+  return answer(429, CODES.requests, detail, "sv", {}, retryAfter(retryAfterSeconds));
 }
 
 /** The answer to a body that is not JSON, or not in UTF-8. */

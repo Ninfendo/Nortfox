@@ -63,10 +63,14 @@ const BEARER_SCHEME_KEYS = new Set(["type", "scheme", "description"]);
  * of those but the permission that it does not know; the others only
  * document, for the server and MCP.
  */
-const NORTFOX_KEYS = new Set(["permission", "scope", "tool", "assistant", "writes", "list", "session", "company", "personalOutput", "secretOutput", "verifies"]);
+const NORTFOX_KEYS = new Set(["permission", "scope", "tool", "assistant", "writes", "list", "session", "company", "personalOutput", "secretOutput", "verifies", "bankId", "keyless"]);
 const SESSION_MARKS = [null, "flow", "only"] as const;
 /** What an operation checks of the person's before it runs, or nothing. */
 const VERIFIES_MARKS = [null, "password", "code"] as const;
+/** A BankID start or collect, which answers BankID's errors. */
+const BANKID_MARKS = ["start", "collect"] as const;
+/** A signed-in write that takes no idempotency key. */
+const KEYLESS_MARKS = [true] as const;
 const COMPANY_SOURCES = ["none", "credential", "current", "new"] as const;
 /** A scope's name: small letters a to z alone. */
 const SCOPE_NAME = /^[a-z]+$/;
@@ -297,6 +301,10 @@ interface Meta {
   readonly secretOutput?: readonly string[];
   /** What the operation checks of the person's before it runs. */
   readonly verifies?: (typeof VERIFIES_MARKS)[number];
+  /** A BankID start or collect. */
+  readonly bankId?: (typeof BANKID_MARKS)[number];
+  /** A signed-in write that takes no idempotency key. */
+  readonly keyless?: true;
 }
 
 /** One field of an operation's input that is not in its body: a path parameter or a query field. */
@@ -427,6 +435,8 @@ function metaOf(value: unknown, where: string): Meta {
   const personalOutput = pointersOf(meta["personalOutput"], `${where}.personalOutput`);
   const secretOutput = pointersOf(meta["secretOutput"], `${where}.secretOutput`);
   const verifies = oneOf(meta["verifies"], VERIFIES_MARKS, `${where}.verifies`);
+  const bankId = oneOf(meta["bankId"], BANKID_MARKS, `${where}.bankId`);
+  const keyless = oneOf(meta["keyless"], KEYLESS_MARKS, `${where}.keyless`);
   return {
     permission: text(meta["permission"], `${where}.permission`),
     ...(scope === undefined ? {} : { scope }),
@@ -435,6 +445,8 @@ function metaOf(value: unknown, where: string): Meta {
     ...(personalOutput === undefined ? {} : { personalOutput }),
     ...(secretOutput === undefined ? {} : { secretOutput }),
     ...(verifies === undefined ? {} : { verifies }),
+    ...(bankId === undefined ? {} : { bankId }),
+    ...(keyless === undefined ? {} : { keyless }),
   };
 }
 
@@ -675,6 +687,19 @@ function verifiesLine(meta: Meta): string | undefined {
   return meta.verifies === "code" ? "Checks a code of the person's first, counted: too many attempts get 429 `too-many-attempts` with `Retry-After`." : undefined;
 }
 
+/** The line of the doc comment that says how a BankID start or collect answers BankID's errors. */
+function bankIdLine(meta: Meta): string | undefined {
+  if (meta.bankId === "start") {
+    return "Asks BankID: its failure gets 502 `bankid-failed`, and its maintenance 503 `bankid-unavailable` with `Retry-After`.";
+  }
+  return meta.bankId === "collect" ? "Asks BankID: its failure, and its third maintenance answer in a row, fail the order with 502 `bankid-failed`." : undefined;
+}
+
+/** The line of the doc comment of a write that takes no idempotency key. */
+function keylessLine(meta: Meta): string | undefined {
+  return meta.keyless === true ? "Takes no idempotency key: a call that is sent again runs again." : undefined;
+}
+
 /** The pointers of a doc comment's line, each in backticks. */
 function pointerList(pointers: readonly string[]): string {
   return pointers.map((pointer) => `\`${pointer}\``).join(", ");
@@ -704,7 +729,7 @@ function operationDocs(operation: Operation): string[] {
   const { meta } = operation;
   const scope = typeof meta.scope === "string" ? `A token needs the scope \`${meta.scope}\`.` : undefined;
   const credential = operation.credentials.length === 0 ? undefined : `Credential: ${operation.credentials.join(", or ")}.`;
-  for (const line of [permissionLine(meta), scope, credential, sessionLine(meta), verifiesLine(meta), personalLine(meta), secretLine(operation)]) {
+  for (const line of [permissionLine(meta), scope, credential, sessionLine(meta), verifiesLine(meta), bankIdLine(meta), keylessLine(meta), personalLine(meta), secretLine(operation)]) {
     if (line !== undefined) {
       lines.push("", line);
     }

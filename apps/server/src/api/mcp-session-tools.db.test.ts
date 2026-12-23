@@ -299,6 +299,7 @@ describe("the session operations on /mcp", () => {
       "resetPassword",
       "startBankIdLogin",
       "collectBankIdLogin",
+      "cancelBankIdLogin",
       "confirmBankIdLogin",
       "startOidcLogin",
       "completeOidcLogin",
