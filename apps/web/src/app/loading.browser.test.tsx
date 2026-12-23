@@ -67,7 +67,7 @@ describe("the loading parts", () => {
     const companies = deferred<{ readonly items: readonly { readonly company: CompanySummary }[]; readonly total: number }>();
     await renderApp(fakeClient({ getSession: () => Promise.resolve(SESSION), listCompanies: () => companies.promise, listRecentCompanies: () => Promise.resolve({ companies: [] }) }), "/companies");
     await expect.element(page.getByRole("heading", { level: 1, name: t("companies.title") })).toBeVisible();
-    expect(skeletons()).toHaveLength(0);
+    // The page's file may take longer than 300 ms to come: the first test holds the 300 ms with a fake clock.
     await expect.poll(() => skeletons().length, { timeout: SKELETON_AFTER_MS + 2000 }).toBe(1);
     companies.resolve(companiesPage([COMPANY]));
     await expect.element(page.getByRole("button", { name: new RegExp(`^${COMPANY.name}`, "u") })).toBeVisible();

@@ -17,8 +17,13 @@ import { signIn, world } from "./support/people.ts";
 
 const { t } = translator("sv", sv);
 
-/** What axe finds on the page, by the tags of WCAG 2.2 AA, each as its rule and its nodes. */
+/**
+ * What axe finds on the page, by the tags of WCAG 2.2 AA, each as its rule
+ * and its nodes, once the page's animations have ended: a menu or a
+ * dialog fades in, and axe would read its colours half way.
+ */
 async function violations(page: Page): Promise<string[]> {
+  await page.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== "running" || animation.effect?.getTiming().iterations === Number.POSITIVE_INFINITY));
   const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
   return results.violations.map((violation) => `${violation.id}: ${violation.nodes.map((node) => node.target.join(" ")).join(", ")}`);
 }
