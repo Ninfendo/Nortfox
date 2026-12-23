@@ -23,7 +23,7 @@ import { Suspense, type ComponentType, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
-import { SESSION_IN_COMPANY, deferred, fakeClient } from "../../test/fake-client.ts";
+import { SESSION_IN_COMPANY, deferred, fakeClient, meIn } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { CHUNK_FLAG, ChunkGuard, LATER_UPGRADE_AFTER, MARK_HOLDS_FOR, chunkFailed, chunksLoaded, lazyPage, loadChunk, marking, pageLoad, reloading } from "./chunk-reload.tsx";
 
@@ -415,8 +415,12 @@ describe("a page in a code-split file", () => {
   it("keeps the mark of a reload while the session settles, so a chunk that fails after it shows the look, with no second reload", async () => {
     markedAgo(0);
     const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
-    await renderApp(fakeClient({ getSession: () => Promise.resolve(SESSION_IN_COMPANY) }), "/");
+    const getMe = vi.fn(() => Promise.resolve(meIn(SESSION_IN_COMPANY, [])));
+    await renderApp(fakeClient({ getSession: () => Promise.resolve(SESSION_IN_COMPANY), getMe }), "/");
     await expect.element(page.getByRole("heading", { name: t("start.title") })).toBeVisible();
+    await expect.poll(() => getMe.mock.calls.length).toBe(1);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(page.getByRole("alert").elements()).toEqual([]);
     expect(sessionStorage.getItem(CHUNK_FLAG)).not.toBeNull();
     failChunk();
     await expect.element(page.getByRole("alert").getByText(t("app.page-failed"))).toBeVisible();

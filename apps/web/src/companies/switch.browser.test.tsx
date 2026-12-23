@@ -43,6 +43,7 @@ import {
   ANOTHER_IN_COMPANY,
   COMPANY,
   COMPANY_B,
+  NO_METHODS,
   SESSION,
   SESSION_IN_B,
   SESSION_IN_COMPANY,
@@ -138,6 +139,7 @@ async function renderSwitch(path: string, companies = [COMPANY, COMPANY_B]) {
     listRecentCompanies: () => Promise.resolve({ companies: [choiceOf(COMPANY_B)] }),
     selectCompany,
     logout: () => Promise.resolve(),
+    getLoginMethods: () => Promise.resolve(NO_METHODS),
   });
   await renderSession(
     client,

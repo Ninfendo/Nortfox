@@ -1,15 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The web app's tests call a made-up client in place of the server: each
-// test gives the methods it expects. Any other method throws, which the
-// page shows as a failure, so a test that must see no failure checks that
-// no alert shows. A refusal is the client's own ApiError with made-up
-// problem details. The people and companies are made up, with test values
-// only.
+// test gives the methods it expects. A call of any other method throws, and
+// the test fails once it ends (test/setup.ts, #209), so no test passes
+// while the page shows the failure of a call that the test did not give. A
+// refusal is the client's own ApiError with made-up problem details. The
+// people and companies are made up, with test values only.
 
 import { ApiError, type Company, type CompanyChoice, type LoginMethods, type Me, type Operations, type Problem, type Session, type SysAdmin } from "@nortfox/client";
 
-/** A client whose methods are those given. A call of any other throws, which the page shows as a failure: a test that must see none checks that no alert shows. */
+/** The methods that the page called and the test's client lacks, since the last test ended. */
+const missingCalls: string[] = [];
+
+/** The methods that the page called and the test's client lacks; the list starts empty again. */
+export function takeMissingCalls(): readonly string[] {
+  return missingCalls.splice(0);
+}
+
+/** A client whose methods are those given. A call of any other throws, and the test fails when it ends (#209). */
 export function fakeClient(methods: Partial<Operations>): Operations {
   return new Proxy(methods, {
     get(target, name) {
@@ -17,6 +25,7 @@ export function fakeClient(methods: Partial<Operations>): Operations {
         return target[name as keyof Operations];
       }
       return () => {
+        missingCalls.push(String(name));
         throw new Error(`The test's client has no ${String(name)}.`);
       };
     },
