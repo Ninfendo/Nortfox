@@ -56,7 +56,7 @@ async function approveFor(page: Page, company: string): Promise<void> {
   await page.waitForURL(`${CLIENT_ORIGIN}/**`);
 }
 
-test("an MCP client's login through the consent page: a sign-in on the page, the company chosen, approved, and back to the client (W1, W2, I35, I38)", async ({ page, context }) => {
+test("Kontoaktivitet names the client: an MCP client's login through the consent page, a sign-in on the page after a wrong password, the company chosen, approved, and back to the client (W1, W2, I35, I38)", async ({ page, context }) => {
   const { owner, alfa } = world();
   const clientName = "Testklienten i webbsviten";
   const flow = await startAuthorization(clientName);

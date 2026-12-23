@@ -325,6 +325,28 @@ describe("signed in: the request (W1)", () => {
     await expect.element(companyRadio(COMPANY.name)).toHaveAttribute("aria-checked", "false");
   });
 
+  it("follows the keyboard path: Logga ut, the scopes, which Space toggles, the company list as one Tab stop, whose arrows choose, Avböj, Godkänn", async () => {
+    await renderApp(consentClient({ session: SESSION }).client, address());
+    await expectRequestShown();
+    await userEvent.tab();
+    await expect.element(page.getByRole("button", { name: t("session.logout") })).toHaveFocus();
+    await userEvent.tab();
+    await expect.element(scopeBox(t("scope.profile"))).toHaveFocus();
+    await userEvent.keyboard(" ");
+    await expect.element(scopeBox(t("scope.profile"))).toHaveAttribute("aria-checked", "false");
+    await userEvent.tab();
+    await userEvent.tab();
+    await expect.element(scopeBox(t("scope.bookkeeping"))).toHaveFocus();
+    await userEvent.tab();
+    await expect.element(companyRadio(COMPANY.name)).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(companyRadio(COMPANY_B.name)).toHaveAttribute("aria-checked", "true");
+    await userEvent.tab();
+    await expect.element(denyButton()).toHaveFocus();
+    await userEvent.tab();
+    await expect.element(approveButton()).toHaveFocus();
+  });
+
   it("puts focus on the heading, never on Godkänn", async () => {
     await renderApp(consentClient({ session: SESSION }).client, address());
     await expectRequestShown();

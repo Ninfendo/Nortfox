@@ -35,7 +35,8 @@
 // parts: the page's default export and its props (ConsentPageProps),
 // isRequestId (request-id.ts), SignedInAs (shared/signed-in-as.tsx),
 // SCOPE_LABELS (scope-labels.ts), useGate (gate.ts), and the parts below,
-// ConsentClient, ScopeChoice, CompanyChoice, ConsentButtons and BankIdOffer.
+// ConsentClient, ScopeChoice, CompanyChoice, ConsentButtons, BankIdOffer
+// and RequestGone, the start-again text.
 
 import type { AuthorizationRequest, CompanySummary, LoginMethods, Scope, Session } from "@nortfox/client";
 import { Button, Checkbox, FieldError, FieldLabel, Input, RadioGroup, RadioGroupItem } from "@nortfox/ui";
@@ -95,7 +96,7 @@ function Heading({ text }: { readonly text: string }) {
 }
 
 /** The start-again text: the request does not work, or the address holds none. */
-function RequestGone() {
+export function RequestGone() {
   const { t } = texts;
   return (
     <OutsidePage consent>

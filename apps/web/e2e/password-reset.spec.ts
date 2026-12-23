@@ -100,7 +100,8 @@ test("the recovery screen gives one text for a code that does not work, with eve
   expectCsp(await page.goto("/login/recovery"));
   await expect(page.getByRole("heading", { level: 1, name: t("recovery.title") })).toBeVisible();
   await expectNoAxeViolations(page);
-  await page.getByLabel(t("recovery.email")).fill(newAddress("ingen.alls"));
+  // "E-post" alone: "Personlig e-post" holds it too.
+  await page.getByLabel(t("recovery.email"), { exact: true }).fill(newAddress("ingen.alls"));
   await page.getByLabel(t("recovery.code")).fill("ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ");
   await page.getByLabel(t("recovery.new-mobile")).fill("070-174 06 07");
   await page.getByRole("button", { name: t("recovery.continue") }).click();
