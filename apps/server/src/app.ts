@@ -105,9 +105,10 @@ export interface AppOptions {
    */
   readonly mail?: InstallMail;
   /**
-   * The install's BankID provider. By default none, as every install has
-   * until a real provider ships (slice 2f), and the BankID operations refuse
-   * with bankid-not-configured. The tests pass their fake
+   * The install's BankID provider. By default none, as an install has
+   * without its three BankID settings (modules/auth/bankid/settings.ts,
+   * config.ts), and the BankID operations refuse with bankid-not-configured.
+   * The tests pass their fake or the real provider against the stand-in
    * (in apps/server/test), which no setting of an install selects.
    */
   readonly bankId?: BankIdProvider;

@@ -5,7 +5,9 @@
 // log, answer or table in clear, and a provider's error reaches a log or an
 // answer only as its error code and its HTTP status, never with the
 // provider's own text. The scans read the passphrase and the key's PEM text,
-// and find neither: through a start-up of the settings, a failed start-up,
+// and find neither: through a start-up of the settings, whose every value
+// that code can reach is read too, so no binary value holds the
+// certificate file's bytes (test/reachable.ts), a failed start-up,
 // the daily warning of the certificate's end, and a whole sign-in and a
 // verification against the stand-in of BankID's relying party API, whose
 // client certificate and passphrase the real provider holds. The stand-in
@@ -25,6 +27,7 @@ import { standInApp, standInSignIn, standInVerifiedOrder, type StandInApp } from
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { expectNoBankIdTokensInAnswers, expectNoSecretsInAnswers } from "../../../test/secrets.ts";
 import { profile } from "../../../test/profile.ts";
+import { holdsPartOf, reachable } from "../../../test/reachable.ts";
 import { SECOND, addSignInIdentity, expectNoSecretsAtRestFromSignInApps, expectNoTokensFromSignInApps, testClock, type TestIdentity } from "../../../test/sign-in.ts";
 import { errorReport } from "../../api/report.ts";
 import { serverConfig } from "../../config.ts";
@@ -68,6 +71,8 @@ describe("the BankID certificate's passphrase and key, and a provider's error (P
       ...body.split(/\s+/).filter((line) => line.length >= 16),
       bankId.stand.client.pfx.toString("hex"),
       bankId.stand.client.pfx.toString("base64"),
+      // inspect shows a Buffer as spaced hex, "<Buffer 30 82 ...>", cut at 50 bytes.
+      inspect(bankId.stand.client.pfx.subarray(0, 24)).slice("<Buffer ".length, -1),
     ];
     detailsNumber = await freeNumber(owner);
   });
@@ -120,6 +125,13 @@ describe("the BankID certificate's passphrase and key, and a provider's error (P
     const { env, text, bytes } = settingsOf(bankId.stand.client.passphrase);
     const config = serverConfig(env, text, undefined, bytes);
     expectNoKeyIn(inspect(config, { showHidden: true, depth: Infinity, getters: true }), "the settings");
+    // Each value that code can reach in the settings, hidden ones and those of getters too: no binary value holds the certificate file's bytes.
+    const reached = reachable(config);
+    expect(reached.texts).toContain("bankIdCertificateEnd");
+    for (const found of reached.bytes) {
+      expect(holdsPartOf(found, bankId.stand.client.pfx), "a binary value of the settings holds the certificate file's bytes").toBe(false);
+    }
+    expectNoKeyIn(reached.texts.join("\n"), "a text of the settings");
     // The stand-in's client certificate ends in 30 days, so the warning comes at once.
     const lines: string[] = [];
     const watch = startCertificateWatch({ endsAt: config.bankIdCertificateEnd ?? new Date(0), now: () => new Date(), log: (line) => lines.push(line) });

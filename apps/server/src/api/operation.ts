@@ -314,9 +314,9 @@ export interface Services {
   /**
    * The install's BankID provider, whose errors name nothing of the
    * provider's message (modules/auth/bankid/provider.ts, guardedBankId); or
-   * undefined when the install has none, as every install has until a real
-   * provider ships (slice 2f): every BankID operation then refuses with 422
-   * bankid-not-configured.
+   * undefined when the install has none, as an install has without its three
+   * BankID settings (modules/auth/bankid/settings.ts, config.ts): every
+   * BankID operation then refuses with 422 bankid-not-configured.
    */
   readonly bankId: BankIdProvider | undefined;
   /**

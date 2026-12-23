@@ -119,10 +119,11 @@ describe("the doors that BankID keeps shut, through the real provider", () => {
     return { person, session, orderId: order.orderId };
   }
 
-  /** The person's password hash, sessions and recovery codes: what a reset or a recovery would change. */
+  /** The person's password hash, sessions, recovery codes, known devices and BankID orders: what a reset or a recovery would change, or a refused call would use up. */
   async function accessRows(person: string): Promise<string> {
     const found = await superuser.query<{ rows: string }>(
       `SELECT pg_catalog.jsonb_build_array(
+         (SELECT pg_catalog.jsonb_agg(o ORDER BY o.id) FROM access.bankid_orders AS o WHERE o.identity_id = $1),
          (SELECT pg_catalog.jsonb_agg(p) FROM access.password_credentials AS p WHERE p.identity_id = $1),
          (SELECT pg_catalog.jsonb_agg(s ORDER BY s.id) FROM access.sessions AS s WHERE s.identity_id = $1),
          (SELECT pg_catalog.jsonb_agg(r ORDER BY r.id) FROM access.recovery_codes AS r WHERE r.identity_id = $1),
@@ -161,8 +162,8 @@ describe("the doors that BankID keeps shut, through the real provider", () => {
       expect(await accessRows(person.id)).toBe(before);
     });
 
-    it("useRecoveryCode takes no BankID order in place of the recovery code, and changes nothing", async () => {
-      const { person, orderId } = await withCompleteOrder();
+    it("useRecoveryCode takes no BankID order in place of the recovery code, changes nothing, and leaves the order for its own change", async () => {
+      const { person, session, orderId } = await withCompleteOrder();
       const before = await accessRows(person.id);
       expect(await fieldProblems(await signedOut.useRecoveryCode(bankId.server, { identifier: person.email, bankIdOrderId: orderId, mobile: "070-174 06 30" }))).toEqual([
         "missing-field /recoveryCode",
@@ -173,8 +174,8 @@ describe("the doors that BankID keeps shut, through the real provider", () => {
         "unknown-field /verification",
       ]);
       expect(await accessRows(person.id)).toBe(before);
-      // The order still works for its own change.
-      expect((await profile.updateMe(bankId.server, (await signIn(bankId.server, person)).session, { name: "Alva Dörr", verification: { password: person.password } })).status).toBe(200);
+      // The order still verifies its own change, in the session that started it.
+      expect((await profile.updateMe(bankId.server, session, { name: "Alva Dörr", verification: { bankIdOrderId: orderId } })).status).toBe(200);
     });
   });
 

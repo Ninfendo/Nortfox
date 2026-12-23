@@ -23,6 +23,7 @@ import { createSecureContext } from "node:tls";
 import { inspect, promisify } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { testCertificates, type Pkcs12 } from "../../../../test/bankid-certificates.ts";
+import { reachable } from "../../../../test/reachable.ts";
 import { CERTIFICATE_WARNING_DAYS, bankIdProviderOf, certificateNotice, leafEndOf, startCertificateWatch, type BankIdSetup } from "./settings.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -67,8 +68,13 @@ function expectNoSecretIn(text: string, pkcs12: Pkcs12): void {
   expect(text).not.toContain(pkcs12.passphrase);
   expect(text).not.toContain(pkcs12.passphrase.slice(0, 12));
   // An empty file holds nothing to find.
-  for (const form of pkcs12.pfx.length === 0 ? [] : (["base64", "hex", "latin1"] as const)) {
-    expect(text).not.toContain(pkcs12.pfx.subarray(0, 24).toString(form));
+  if (pkcs12.pfx.length === 0) {
+    return;
+  }
+  const start = pkcs12.pfx.subarray(0, 24);
+  // inspect shows a Buffer as spaced hex, "<Buffer 30 82 ...>".
+  for (const form of [start.toString("base64"), start.toString("hex"), start.toString("latin1"), inspect(start).slice("<Buffer ".length, -1)]) {
+    expect(text).not.toContain(form);
   }
 }
 
@@ -139,6 +145,13 @@ describe("the BankID settings", MAKING, () => {
     const seen = inspect(setup, { showHidden: true, depth: Infinity, getters: true });
     expect(seen).toContain("certificateEndsAt");
     expectNoSecretIn(seen, client);
+    // Each value that code can reach in the setup, hidden ones and those of getters too: no binary value at all, and no text of a secret.
+    const reached = reachable(setup);
+    expect(reached.texts).toEqual(expect.arrayContaining(["provider", "environment", "certificateEndsAt", "start", "collect", "cancel"]));
+    expect(reached.bytes).toEqual([]);
+    for (const text of reached.texts) {
+      expectNoSecretIn(text, client);
+    }
   });
 
   describe("the test environment (PL7, R4)", () => {
@@ -264,6 +277,7 @@ describe("the BankID settings", MAKING, () => {
 
     it("with two wrong settings at once, the first in the order of the checks gives the message", () => {
       const client = certificates.client();
+      // Each pair holds two wrong settings, so each pins one seam of the order: the check named first must come before the other.
       const pairs: readonly (readonly [Readonly<Record<string, string>>, string | undefined, string])[] = [
         // NORTFOX_BANKID_PROVIDER first, before the mark.
         [{ ...PRODUCTION, NORTFOX_BANKID_PROVIDER: "fake", NORTFOX_TEST_INSTALL: "yes" }, undefined, NEW_SETTINGS],
@@ -275,8 +289,14 @@ describe("the BankID settings", MAKING, () => {
           undefined,
           "BankID needs all three of NORTFOX_BANKID_ENVIRONMENT, NORTFOX_BANKID_CERTIFICATE_FILE and NORTFOX_BANKID_PASSPHRASE_FILE, or none of them. NORTFOX_BANKID_PASSPHRASE_FILE is not set.",
         ],
-        // The environment, before its files.
-        [{ ...PRODUCTION, NORTFOX_BANKID_ENVIRONMENT: "prod" }, undefined, `NORTFOX_BANKID_ENVIRONMENT must be test or production; "prod" is neither.`],
+        // One missing, before the test environment without the mark.
+        [
+          { NORTFOX_BANKID_ENVIRONMENT: "test", NORTFOX_BANKID_CERTIFICATE_FILE: CERTIFICATE },
+          undefined,
+          "BankID needs all three of NORTFOX_BANKID_ENVIRONMENT, NORTFOX_BANKID_CERTIFICATE_FILE and NORTFOX_BANKID_PASSPHRASE_FILE, or none of them. NORTFOX_BANKID_PASSPHRASE_FILE is not set.",
+        ],
+        // The environment, before its files: here an empty passphrase file.
+        [{ ...PRODUCTION, NORTFOX_BANKID_ENVIRONMENT: "prod" }, "", `NORTFOX_BANKID_ENVIRONMENT must be test or production; "prod" is neither.`],
         // The test environment without the mark, before its files.
         [{ ...PRODUCTION, NORTFOX_BANKID_ENVIRONMENT: "test" }, "", TEST_WITHOUT_MARK],
         // The passphrase file, before the certificate file.

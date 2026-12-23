@@ -2,10 +2,11 @@
 
 // getLoginMethods (issue #13, L1 and L2, the API's halves; plan D15): the
 // login page learns from it which methods the install has beside the
-// password. BankID shows only with a provider, which no install has until
-// slice 2f; each OIDC provider of the providers file comes in the file's
-// order with its id, its name and its kind, google, microsoft or apple for a
-// preset and oidc for a provider of the install's own, and nothing secret.
+// password. BankID shows only with a provider, which an install has once its
+// three BankID settings set one up; each OIDC provider of the providers file
+// comes in the file's order with its id, its name and its kind, google,
+// microsoft or apple for a preset and oidc for a provider of the install's
+// own, and nothing secret.
 // Anyone may call it, also before sign-in. The client ids, the secrets and the
 // key are made up.
 

@@ -977,7 +977,10 @@ describe("the CI workflow", () => {
 // reads only contents, pins each action as ci.yml does and the zip's SHA-256,
 // checks that hash before it opens the zip, fetches over https alone, uses no
 // secret, and that no required check needs. The pins come from ci.yml, so a
-// move of a pin there moves it here too.
+// move of a pin there moves it here too. Outside run: it keeps to the plain
+// YAML of the approval workflow, so a quoted key or a space before a colon
+// hides no trigger, scope or job. Its run: steps are read whole, the one-line
+// ones too: one fetch, one unzip, and every checkout without credentials.
 
 describe("the BankID test workflow", () => {
   const bankIdTest = readFileSync(new URL("../../.github/workflows/bankid-test.yml", import.meta.url), "utf8").replaceAll("\r\n", "\n");
@@ -1023,11 +1026,18 @@ describe("the BankID test workflow", () => {
   const SECRETS = "The BankID test workflow uses no secret: it fetches BankID's public test certificate and holds its published passphrase.";
   const PIN = (use: string): string =>
     `The BankID test workflow uses "${use}". Each action is pinned to a full commit SHA with its version in a comment, as ci.yml pins the same action.`;
-  const CREDENTIALS = "The BankID test workflow's checkout keeps no credentials: persist-credentials: false.";
+  const CREDENTIALS = "Each checkout of the BankID test workflow keeps no credentials: persist-credentials: false.";
+  const SHELL = "No step of the BankID test workflow sets its shell, and it has no defaults: each run: step runs in bash, whose lines the guard reads.";
+  const ANCHOR = "The workflow uses a YAML anchor or alias. They copy lines without the guard seeing them.";
+  const BACKSLASH = "The workflow holds a backslash outside run:. YAML reads it as an escape in a quoted text.";
   const EXPRESSION = "A run: step of the BankID test workflow holds an expression. Pass the value in through env instead.";
-  const FETCH = `The BankID test workflow fetches the zip with curl --fail --proto =https --proto-redir =https --tlsv1.2 from ZIP_URL, ${BANKID_TEST.zipUrl}.`;
+  const FETCH =
+    `The BankID test workflow fetches once, before the hash check: the zip, with curl --fail --proto =https --proto-redir =https --tlsv1.2 from ZIP_URL, ${BANKID_TEST.zipUrl}. ` +
+    "No other line of its run: steps names a tool that fetches.";
   const HASH = "The BankID test workflow pins the zip's SHA-256 in ZIP_SHA256, 64 hexadecimal digits, and checks it with sha256sum --check --strict before it opens the zip.";
-  const UNZIP = `The BankID test workflow takes ${BANKID_TEST.p12} alone out of the zip, into $RUNNER_TEMP, after the hash check.`;
+  const UNZIP =
+    `The BankID test workflow takes ${BANKID_TEST.p12} alone out of the zip, into $RUNNER_TEMP, after the hash check. ` +
+    "No other line of its run: steps names a tool that opens an archive.";
   const PASSPHRASE = `The BankID test workflow holds BankID's published test passphrase in TEST_PASSPHRASE, with a note above it that names its source, ${BANKID_TEST.passphraseSource}.`;
   const RUN = "The BankID test workflow's last step runs pnpm test:bankid-live with NORTFOX_BANKID_ENVIRONMENT test and NORTFOX_TEST_INSTALL 1.";
   /** The checkout pinned to another SHA than the workflows give it. */
@@ -1081,6 +1091,66 @@ describe("the BankID test workflow", () => {
     ["the test against production", "          NORTFOX_BANKID_ENVIRONMENT: test\n", "          NORTFOX_BANKID_ENVIRONMENT: production\n", RUN],
     ["a job named as a required check", "    name: bankid-test-environment\n", "    name: CI OK\n", JOB("bankid-test-environment, named CI OK")],
     ["a second job", "jobs:\n", "jobs:\n  other:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo other\n", JOB("other and bankid-test-environment")],
+    // Keys that YAML, and GitHub, read as the plain key, which a reader of one line at a time would miss.
+    ["a quoted push trigger", "  workflow_dispatch:\n", '  workflow_dispatch:\n  "push":\n    branches: [main]\n', PLAIN_LINE],
+    ["a trigger with a space before its colon", "  workflow_dispatch:\n", "  workflow_dispatch:\n  push :\n", PLAIN_LINE],
+    ["a quoted pull_request trigger", "  workflow_dispatch:\n", "  workflow_dispatch:\n  'pull_request':\n", PLAIN_LINE],
+    ["a job's own quoted permissions", "    timeout-minutes: 15\n", '    timeout-minutes: 15\n    "permissions":\n      contents: write\n', PLAIN_LINE],
+    ["a job's own quoted write-all", "    timeout-minutes: 15\n", "    timeout-minutes: 15\n    'permissions': write-all\n", PLAIN_LINE],
+    ["a quoted second job named as a required check", "jobs:\n", 'jobs:\n  "ci-ok":\n    name: CI OK\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo ok\n', PLAIN_LINE],
+    ["a { } form", "    timeout-minutes: 15\n", "    timeout-minutes: 15\n    env: {ZIP_URL: http://example.com/x.zip}\n", BRACKETS],
+    ["an anchor", '  TURBO_TELEMETRY_DISABLED: "1"\n', '  TURBO_TELEMETRY_DISABLED: &one "1"\n', ANCHOR],
+    ["a backslash", "name: BankID test environment\n", 'name: "BankID\\x20test environment"\n', BACKSLASH],
+    ["a line break that YAML reads", "# its own, once a week", "# its own,\u2028once a week", LINE_BREAK],
+    // Every run: value is read, the one-line ones too.
+    ["a one-line curl over http", "      - name: Install\n", '      - run: curl --output "$RUNNER_TEMP/x" http://example.com/x\n      - name: Install\n', FETCH],
+    ["a quoted one-line curl", "      - name: Install\n", "      - run: 'curl --fail --output x http://example.com/x'\n      - name: Install\n", FETCH],
+    [
+      "a second curl after the hash check",
+      '          echo "${ZIP_SHA256}  $zip" | sha256sum --check --strict\n',
+      '          echo "${ZIP_SHA256}  $zip" | sha256sum --check --strict\n          curl --fail --location --output "$RUNNER_TEMP/more.zip" http://cdn.example.com/more.zip\n',
+      FETCH,
+    ],
+    [
+      "the zip fetched again over the checked file",
+      '          echo "${ZIP_SHA256}  $zip" | sha256sum --check --strict\n',
+      '          echo "${ZIP_SHA256}  $zip" | sha256sum --check --strict\n          curl --fail --silent --show-error --location --proto =https --proto-redir =https --tlsv1.2 --output "$zip" "$ZIP_URL"\n',
+      FETCH,
+    ],
+    [
+      "the fetch after the hash check",
+      '          curl --fail --silent --show-error --location --proto =https --proto-redir =https --tlsv1.2 --output "$zip" "$ZIP_URL"\n          echo "${ZIP_SHA256}  $zip" | sha256sum --check --strict\n',
+      '          echo "${ZIP_SHA256}  $zip" | sha256sum --check --strict\n          curl --fail --silent --show-error --location --proto =https --proto-redir =https --tlsv1.2 --output "$zip" "$ZIP_URL"\n',
+      FETCH,
+    ],
+    ["a wget", '          unzip -q "$zip"', '          wget -q -O "$RUNNER_TEMP/more.zip" http://cdn.example.com/more.zip\n          unzip -q "$zip"', FETCH],
+    ["a one-line wget", "      - name: Install\n", "      - run: wget -q http://example.com/x\n      - name: Install\n", FETCH],
+    ["a fetch through bash's /dev/tcp", '          unzip -q "$zip"', '          exec 3<>/dev/tcp/example.com/80\n          unzip -q "$zip"', FETCH],
+    ["a second ZIP_URL", "    timeout-minutes: 15\n", "    timeout-minutes: 15\n    env:\n      ZIP_URL: https://cdn.bankid.com/tools/FPTestcert5_20240703.zip\n", FETCH],
+    ["a second ZIP_SHA256", "    timeout-minutes: 15\n", "    timeout-minutes: 15\n    env:\n      ZIP_SHA256: 62f3b661edce5095a692c083456dc20d72b1422e7b6682e55704fd61619ad4c2\n", HASH],
+    [
+      "a one-line unzip of every file",
+      "      - name: Start, collect and cancel",
+      '      - run: unzip -q "$RUNNER_TEMP/bankid-test-certificate.zip" -d "$RUNNER_TEMP"\n      - name: Start, collect and cancel',
+      UNZIP,
+    ],
+    ["another tool that opens the zip", '          printf ', '          bsdtar -xf "$zip" -C "$RUNNER_TEMP"\n          printf ', UNZIP],
+    ["a step that sets its shell", "        run: pnpm install --frozen-lockfile\n", "        run: pnpm install --frozen-lockfile\n        shell: python {0}\n", SHELL],
+    ["a shell for every step", "    timeout-minutes: 15\n", "    timeout-minutes: 15\n    defaults:\n      run:\n        shell: python {0}\n", SHELL],
+    // Every checkout keeps no credentials, not the first alone.
+    [
+      "a second checkout that keeps its credentials",
+      "      - name: Install\n",
+      `      - uses: ${pinned("actions/checkout")}\n        with:\n          persist-credentials: true\n      - name: Install\n`,
+      CREDENTIALS,
+    ],
+    ["a second checkout with no with:", "      - name: Install\n", `      - uses: ${pinned("actions/checkout")}\n      - name: Install\n`, CREDENTIALS],
+    [
+      "a second checkout whose with: gives other inputs",
+      "      - name: Install\n",
+      `      - uses: ${pinned("actions/checkout")}\n        with:\n          fetch-depth: 1\n      - name: Install\n`,
+      CREDENTIALS,
+    ],
   ])("fails %s", (_case, from, to, problem) => {
     expect(bankIdTestProblems(withChange(from, to), ciText)).toContain(problem);
   });
