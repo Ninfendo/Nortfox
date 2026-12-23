@@ -662,7 +662,7 @@ export function writeAs(
   method: "POST" | "PATCH" | "PUT" | "DELETE",
   path: string,
   body: unknown,
-  options: { readonly key?: string; readonly ipAddress?: string; readonly login?: string } = {},
+  options: { readonly key?: string | null; readonly ipAddress?: string; readonly login?: string } = {},
 ): Promise<Response> {
   return app.send(
     path,
@@ -671,7 +671,8 @@ export function writeAs(
       headers: {
         origin: TEST_ORIGIN,
         "content-type": "application/json",
-        "idempotency-key": options.key ?? randomUUID(),
+        // A keyless write (slice 2f) gets no key with null.
+        ...(options.key === null ? {} : { "idempotency-key": options.key ?? randomUUID() }),
         ...cookieHeader({ session, ...(options.login === undefined ? {} : { login: options.login }) }),
       },
       body: JSON.stringify(body),

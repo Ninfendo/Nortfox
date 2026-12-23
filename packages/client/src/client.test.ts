@@ -469,7 +469,7 @@ describe("createClient", () => {
     ]);
   });
 
-  it("sends each operation of BankID as its operation takes it: the sign-in's with no key, the verification's with one, each start with its kind and each collect with a body", async () => {
+  it("sends each operation of BankID as its operation takes it: the sign-in's with no key, the verification's start with one and its collect with none, each start with its kind and each collect with a body", async () => {
     const orderId = `nfb_${"B".repeat(43)}`;
     const nonce = `nfn_${"N".repeat(43)}`;
     const order = { orderId, kind: "other-device", qrData: "bankid.made-up.0.00" } as const;
@@ -496,7 +496,8 @@ describe("createClient", () => {
     await expect(
       client.startBankIdVerification({ operation: "deleteMe", change: { confirmation: true }, kind: "this-device", returnPath: "/me?flik=bankid" }, { idempotencyKey: "bankid-1" }),
     ).resolves.toEqual(thisDevice);
-    await expect(client.collectBankIdVerification({ orderId, nonce }, { idempotencyKey: "bankid-2" })).resolves.toEqual({ status: "complete" });
+    // The verification's collect takes no idempotency key (slice 2f, the keyless mark).
+    await expect(client.collectBankIdVerification({ orderId, nonce })).resolves.toEqual({ status: "complete" });
     const json = { accept: "application/json", "content-type": "application/json" };
     expect(calls).toEqual([
       ["https://nortfox.example/v1/auth/bankid", { method: "POST", headers: json, body: `{"authorizationRequestId":"${requestId}","kind":"other-device"}` }],
@@ -512,7 +513,7 @@ describe("createClient", () => {
       ],
       [
         `https://nortfox.example/v1/me/verifications/bankid/${orderId}/collect`,
-        { method: "POST", headers: { ...json, "idempotency-key": "bankid-2" }, body: `{"nonce":"${nonce}"}` },
+        { method: "POST", headers: json, body: `{"nonce":"${nonce}"}` },
       ],
     ]);
   });

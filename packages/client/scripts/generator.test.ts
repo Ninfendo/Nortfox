@@ -331,6 +331,7 @@ describe("generateClient", () => {
           "/v1/l": { post: { operationId: "confirmL", parameters: [keyHeader], responses: created, "x-nortfox": meta({ session: "only", writes: true, verifies: "code" }) } },
           "/v1/m": { post: { operationId: "startM", responses: created, "x-nortfox": meta({ permission: "none", session: "flow", writes: true, bankId: "start" }) } },
           "/v1/n": { post: { operationId: "collectN", responses: created, "x-nortfox": meta({ permission: "none", session: "flow", writes: true, bankId: "collect" }) } },
+          "/v1/o": { post: { operationId: "collectO", responses: created, "x-nortfox": meta({ session: "only", writes: true, keyless: true }) } },
         },
       ),
     );
@@ -353,6 +354,7 @@ describe("generateClient", () => {
     expect(source).toContain("   * Checks a code of the person's first, counted: too many attempts get 429 `too-many-attempts` with `Retry-After`.\n   */\n  confirmL(");
     expect(source).toContain("   * Asks BankID: its failure gets 502 `bankid-failed`, and its maintenance 503 `bankid-unavailable` with `Retry-After`.\n   */\n  startM(");
     expect(source).toContain("   * Asks BankID: its failure, and its third maintenance answer in a row, fail the order with 502 `bankid-failed`.\n   */\n  collectN(");
+    expect(source).toContain("   * Takes no idempotency key: a call that is sent again runs again.\n   */\n  collectO(");
   });
 
   it("writes a union, such as a nullable field, an enum of numbers and an enum that takes null", () => {
@@ -638,6 +640,10 @@ describe("generateClient", () => {
     [
       documentWith({}, { "/v1/x": getOperation({ type: "string" }, { "x-nortfox": { permission: "public", bankId: "begin" } }) }),
       'paths["/v1/x"].get.x-nortfox.bankId is "begin", which the generator does not support yet.',
+    ],
+    [
+      documentWith({}, { "/v1/x": getOperation({ type: "string" }, { "x-nortfox": { permission: "public", keyless: false } }) }),
+      'paths["/v1/x"].get.x-nortfox.keyless is false, which the generator does not support yet.',
     ],
     [
       documentWith({}, { "/v1/x": getOperation({ type: "string" }, { "x-nortfox": { permission: "public", scope: 7 } }) }),

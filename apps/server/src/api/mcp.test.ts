@@ -2190,9 +2190,9 @@ const BANKID_TOOLS = [
       properties: {
         orderId: { type: "string", pattern: BANKID_ORDER_PATTERN, description: "The order's id, which startBankIdVerification gave." },
         nonce: BANKID_NONCE,
-        idempotencyKey: SECRET_IDEMPOTENCY_KEY,
       },
-      required: ["orderId", "idempotencyKey"],
+      // The collect takes no idempotency key (slice 2f, the keyless mark).
+      required: ["orderId"],
       additionalProperties: false,
     },
     outputSchema: {

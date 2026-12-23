@@ -142,7 +142,7 @@ export interface OperationMeta {
   readonly tool: string;
   /** Whether the AI assistant may call it. Closed unless the entry opens it. */
   readonly assistant: boolean;
-  /** Whether it writes. A write takes an idempotency key, unless it runs before sign-in. */
+  /** Whether it writes. A write takes an idempotency key, unless it runs before sign-in or carries the keyless mark. */
   readonly writes: boolean;
   /** Whether it is a list: it takes limit and cursor, and answers a page. */
   readonly list: boolean;
@@ -166,6 +166,12 @@ export interface OperationMeta {
   readonly verifies: Verifies | null;
   /** For an operation that asks BankID and answers its errors: "start" or "collect" (BANKID_MARKS). Absent on every other operation. */
   readonly bankId?: BankIdMark;
+  /**
+   * For a signed-in write that takes no idempotency key: true (slice 2f, the
+   * owner's answer N4). The registry guard allows it only on the BankID
+   * verification's collect and cancel. Absent on every other operation.
+   */
+  readonly keyless?: true;
 }
 
 /** An object schema, for the path parameters, a query or a body. */
@@ -258,6 +264,8 @@ interface Texts {
   readonly verifies?: Verifies;
   /** Marks a BankID start or collect, which answers BankID's errors (BANKID_MARKS). None by default. */
   readonly bankId?: BankIdMark;
+  /** Marks a signed-in write that takes no idempotency key, which the registry guard allows only on the BankID verification's collect and cancel. None by default. */
+  readonly keyless?: true;
 }
 
 export interface OperationDefinition<
@@ -442,10 +450,10 @@ function forbiddenCauses(meta: OperationMeta, method: Method): string[] {
   ];
 }
 
-/** Whether a call of an operation takes an idempotency key: a write does, unless it runs before sign-in. */
+/** Whether a call of an operation takes an idempotency key: a write does, unless it runs before sign-in or carries the keyless mark. */
 export function takesIdempotencyKey(operation: Pick<Operation, "x-nortfox">): boolean {
-  const { writes, permission } = operation["x-nortfox"];
-  return writes && permission !== NONE;
+  const { writes, permission, keyless } = operation["x-nortfox"];
+  return writes && permission !== NONE && keyless !== true;
 }
 
 /**
@@ -580,6 +588,7 @@ function build<Query extends Shape | undefined, Body extends Shape | undefined, 
     secretOutput: answersNoBody(status) ? [] : secretPointers(output),
     verifies: definition.verifies ?? null,
     ...(definition.bankId === undefined ? {} : { bankId: definition.bankId }),
+    ...(definition.keyless === true ? { keyless: true } : {}),
   };
   const keyed = takesIdempotencyKey({ "x-nortfox": meta });
   if (keyed) {

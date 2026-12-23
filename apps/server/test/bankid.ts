@@ -378,9 +378,14 @@ export function startVerification(
   );
 }
 
-/** collectBankIdVerification, as the web app polls it with the browser's session, with the body {}, or the nonce once the test gives one. */
+/**
+ * collectBankIdVerification, as the web app polls it with the browser's
+ * session, with the body {}, or the nonce once the test gives one. It takes
+ * no idempotency key (slice 2f, the keyless mark), so none goes unless the
+ * test gives one, which the server ignores.
+ */
 export function collectVerification(server: SignInApp, session: string, orderId: string, key?: string, body: Readonly<Record<string, unknown>> = {}): Promise<Response> {
-  return writeAs(server, session, "POST", `/v1/me/verifications/bankid/${orderId}/collect`, body, key === undefined ? {} : { key });
+  return writeAs(server, session, "POST", `/v1/me/verifications/bankid/${orderId}/collect`, body, { key: key ?? null });
 }
 
 /**

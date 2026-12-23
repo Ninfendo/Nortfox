@@ -214,15 +214,19 @@ describe("a write whose answer holds a secret", () => {
     expect(server.bankId.orders.size).toBe(orders);
     expect((await superuser.query("SELECT 1 FROM access.bankid_orders WHERE purpose = 'verification'")).rowCount).toBe(1);
     expect(tokensIn(await keptPersonAnswers("start-once"))).toEqual([]);
-    // A pending collect gives fresh QR data once: its key keeps the status and the hint code alone. It asks BankID two seconds after the start (slice 2f).
+    // A pending collect gives fresh QR data. It asks BankID two seconds after the start (slice 2f). It takes no idempotency key (slice 2f,
+    // part 3b): a key sent with it is ignored, no answer of it is kept, and a repeat with the same key runs again, with the QR data of its own second.
     server.clock.advance(BANKID_PACE_MS);
     const pending = await jsonOf<{ status: string; hintCode: string; qrData: string }>(await collectVerification(server, bankIdSession, first.orderId, "collect-once"));
     expect(pending).toMatchObject({ status: "pending", hintCode: "outstandingTransaction" });
     expect(pending.qrData).toContain(started.qrStartToken);
-    expect(await keptPersonAnswers("collect-once")).toEqual([{ status: "pending", hintCode: "outstandingTransaction" }]);
-    const repeated = await jsonOf(await collectVerification(server, bankIdSession, first.orderId, "collect-once"), 409);
-    expect(repeated).toEqual(shownOnceWith({ status: "pending", hintCode: "outstandingTransaction" }));
-    expect(JSON.stringify(await keptPersonAnswers("collect-once"))).not.toContain(started.qrStartToken);
+    expect(await keptPersonAnswers("collect-once")).toEqual([]);
+    server.clock.advance(1000);
+    const repeated = await jsonOf<{ status: string; hintCode: string; qrData: string }>(await collectVerification(server, bankIdSession, first.orderId, "collect-once"));
+    expect(repeated).toMatchObject({ status: "pending", hintCode: "outstandingTransaction" });
+    expect(repeated.qrData).toContain(started.qrStartToken);
+    expect(repeated.qrData).not.toBe(pending.qrData);
+    expect(await keptPersonAnswers("collect-once")).toEqual([]);
   });
 
   // The stand-in of BankID's relying party API gives the QR start secret over mutual TLS, as BankID does (slice 2f, part 3a; PL4 and PL9).
@@ -247,7 +251,8 @@ describe("a write whose answer holds a secret", () => {
       const pending = await jsonOf<{ status: string; hintCode: string; qrData: string }>(await collectVerification(standServer, bankIdSession, first.orderId, "stand-collect-once"));
       expect(pending).toMatchObject({ status: "pending", hintCode: "outstandingTransaction" });
       expect(pending.qrData).toContain(started.qrStartToken);
-      expect(await keptPersonAnswers("stand-collect-once")).toEqual([{ status: "pending", hintCode: "outstandingTransaction" }]);
+      // The collect takes no idempotency key (slice 2f, part 3b), so no answer of it is kept.
+      expect(await keptPersonAnswers("stand-collect-once")).toEqual([]);
       const secretHex = Buffer.from(started.qrStartSecret, "utf8").toString("hex");
       for (const kept of [await keptPersonAnswers("stand-start-once"), await keptPersonAnswers("stand-collect-once")]) {
         expect(JSON.stringify(kept)).not.toContain(started.qrStartSecret);

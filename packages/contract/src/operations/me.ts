@@ -898,6 +898,7 @@ export const collectBankIdVerification = defineOperation({
     "A nonce that is not the order's, and a device that BankID saw at another address than the order's public start address of the same family, fail the order with 422 verification-failed. " +
     "A signature by another personnummer fails the order, with no hint code. An order that is unknown, used, past its 10 minutes, another person's or another session's gets 422 verification-failed. " +
     "While BankID is down for maintenance a collect answers pending, with the kept hint code; BankID's failure, and its third maintenance answer in a row, fail the order with 502 bankid-failed. " +
+    "It takes no idempotency key: a collect that is sent again runs again, and answers the order as it is. " +
     "With no BankID provider set up for the install, it gets 422 bankid-not-configured. " +
     SESSION_ONLY,
   params: z.strictObject({ orderId: z.string().regex(BANKID_ORDER_ID).meta({ description: "The order's id, which startBankIdVerification gave." }) }),
@@ -906,6 +907,7 @@ export const collectBankIdVerification = defineOperation({
   permission: "signed-in",
   session: "only",
   bankId: "collect",
+  keyless: true,
   tool: `Collects a BankID verification of a change of your login data. ${BROWSER_SESSION}`,
   writes: true,
 });

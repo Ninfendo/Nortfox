@@ -388,6 +388,65 @@ describe("registryProblems", () => {
     expect(problemsOf(changed(readThing, { "x-nortfox": "company:read" }))).toEqual([nothing]);
   });
 
+  describe("the keyless mark (slice 2f, the owner's answer N4)", () => {
+    /** A signed-in write of the browser's session with the keyless mark, by its id. */
+    function keylessWrite(id: string): Operation {
+      return defineOperation({
+        id,
+        method: "post",
+        path: `/v1/me/probes/${id.toLowerCase()}`,
+        tags: ["me"],
+        summary: "A probe",
+        description: "A probe.",
+        body: z.strictObject({}),
+        output: z.strictObject({ status: z.string() }),
+        permission: "signed-in",
+        session: "only",
+        tool: "A probe.",
+        writes: true,
+        keyless: true,
+      });
+    }
+
+    it("takes the mark on collectBankIdVerification and cancelBankIdVerification, signed-in writes that declare no key", () => {
+      const collect = keylessWrite("collectBankIdVerification");
+      expect(collect["x-nortfox"].keyless).toBe(true);
+      expect(collect.request.headers).toBeUndefined();
+      expect(problemsOf(collect, keylessWrite("cancelBankIdVerification"))).toEqual([]);
+    });
+
+    it("fails the mark on any other operation, also a signed-in write of the session", () => {
+      expect(problemsOf(keylessWrite("updateMe"))).toEqual(["updateMe has the keyless mark, which only collectBankIdVerification and cancelBankIdVerification have."]);
+      expect(problemsOf(withMeta(readThing, { keyless: true }))).toEqual(["getThing has the keyless mark, which only collectBankIdVerification and cancelBankIdVerification have."]);
+    });
+
+    it("fails the mark on one of the two that is no signed-in write, and a mark that is not true", () => {
+      expect(problemsOf(withMeta(keylessWrite("collectBankIdVerification"), { writes: false }))).toEqual([
+        "collectBankIdVerification has the keyless mark, which only a signed-in write has: a write that runs before sign-in takes no key anyway, and a read none.",
+      ]);
+      // A write without the mark takes a key, so the entry, which declares none, gets that problem too.
+      for (const keyless of [false, "true", null, undefined]) {
+        expect(problemsOf(withMeta(keylessWrite("collectBankIdVerification"), { keyless })), String(keyless)).toEqual([
+          `collectBankIdVerification has the keyless mark ${keyless === undefined ? "undefined" : JSON.stringify(keyless)}. It is true, or absent.`,
+          "collectBankIdVerification writes, but takes no required Idempotency-Key header.",
+        ]);
+      }
+    });
+
+    it("fails a keyless entry that declares the Idempotency-Key header, required or not", () => {
+      for (const headers of [bookThing.request.headers, z.object({ "Idempotency-Key": z.string().optional() })]) {
+        expect(problemsOf(withRequest(keylessWrite("collectBankIdVerification"), { headers }))).toEqual([
+          "collectBankIdVerification is keyless, so it takes no idempotency key, but it declares the Idempotency-Key header.",
+        ]);
+      }
+    });
+
+    it("still fails a signed-in write with neither the mark nor a required key", () => {
+      const unmarked = changed(keylessWrite("collectBankIdVerification"), { "x-nortfox": without(keylessWrite("collectBankIdVerification")["x-nortfox"], "keyless") });
+      expect(problemsOf(unmarked)).toEqual(["collectBankIdVerification writes, but takes no required Idempotency-Key header."]);
+    });
+  });
+
   describe("the marks of part 1", () => {
     it.each(["personal", "secret", "scopes", "Session", ""])("fails a mark the registry does not know: %j", (mark) => {
       expect(problemsOf(withMeta(readThing, { [mark]: null }))).toEqual([
