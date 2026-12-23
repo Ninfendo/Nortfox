@@ -365,11 +365,14 @@ describe("the pace of a BankID collect", () => {
     }
   });
 
-  // Slice 2f's part 3b: the claim holds the order for its whole ask (the lease), and the ask starts within a second of the claim, so its time-out ends by the lease.
-  it("says that the ask starts within a second of its claim, and that the lease ends 11 seconds after the claim, in docs/api.md", () => {
+  // Slice 2f's part 3b: the claim holds the order for its whole ask and the write of its answer (the lease), and the ask starts within a
+  // second of the claim, so its time-out ends 10 seconds before the lease.
+  it("says that the ask starts within a second of its claim, and that the lease ends 21 seconds after the claim, with 10 for the answer's write, in docs/api.md", () => {
     expect(pace).not.toContain("it counts the ask as lasting the provider's time-out, 10 seconds, until BankID's answer comes");
     expect(pace).toContain("A collect whose claim waited longer than a second for the database asks BankID nothing");
-    expect(pace).toContain("11 seconds after the claim");
+    expect(pace).not.toContain("11 seconds after the claim");
+    expect(pace).not.toContain("or a slow database, lets no second collect ask");
+    expect(pace).toContain("NortFox's own write of BankID's answer gets 10 seconds more, so the lease ends 21 seconds after the claim");
   });
 });
 

@@ -26,8 +26,12 @@
 // errorCode, or the code its HTTP status stands for (a RelyingPartyError).
 // transport: one of four fixed kinds, a failed connection, a time-out, a TLS
 // failure or an unreadable answer. other: any other error, whose kind is its
-// class name, which is never read as BankID's code. The runner answers it
-// with 500 and reports it (api/report.ts).
+// class name, which is never read as BankID's code. A start and a collect
+// answer it by the table of bankid/errors.ts: BankID's own errors with 422,
+// 502 or 503 at a start, and at a collect with 502, or pending while BankID
+// is down for maintenance; an error of NortFox's own is thrown on, so the
+// runner answers 500 and reports it once (api/report.ts). An error of a
+// cancel is reported, and never answered.
 
 import { createHmac } from "node:crypto";
 

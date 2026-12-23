@@ -9,13 +9,16 @@
 -- the first still waited, and BankID answers a completed order once: the
 -- second would get invalidParameters, the order would fail on NortFox's own
 -- error, and the person's signature would be lost. So a claim now holds the
--- order for its whole ask. It sets the last ask to the end of a lease, which
--- the server gives as the claim's time plus a second, in which the ask must
--- start, and the provider's time-out; the note of the ask's answer sets it
--- back to the time of that answer. A lease
--- that no note follows, as after a crash before the note, ends by itself:
--- the pace's two seconds then run from its end. So BankID is asked about an
--- order at most once every two seconds, and never twice at once.
+-- order for its whole ask and the write of its answer. It sets the last ask
+-- to the end of a lease, which the server gives as the claim's time plus a
+-- second, in which the ask must start, the provider's time-out, and as long
+-- again for NortFox's own write of the answer, which can wait for the
+-- database. The note of a pending answer sets it back to the time of that
+-- answer, and the write of a complete or a failed answer moves the order out
+-- of pending, so no claim comes after it. A lease that nothing follows, as
+-- after a crash before the note, ends by itself: the pace's two seconds then
+-- run from its end. So BankID is asked about an order at most once every two
+-- seconds, and never twice at once.
 --
 -- Both functions change their arguments, so each is dropped by its
 -- signature of 0019 and made again, with its grant.

@@ -14,10 +14,11 @@
 // a failed order, are left out of the answer and reported. A collect that
 // asked BankID answers its pending, failed and maintenance answers from the
 // order as it is when NortFox failed it meanwhile, and its error rows by the
-// table. A claim holds the order for its whole ask, so a slow answer of
-// BankID's lets no second collect ask (the lease, 0020); the ask starts within
-// a second of the claim or not at all, and a lease that no note follows ends
-// by itself. The people are made up, each personnummer is one
+// table. A claim holds the order for its whole ask and the write of its
+// answer, so a slow answer of BankID's, or a write of it that waits for the
+// database, lets no second collect ask (the lease, 0020); the ask starts
+// within a second of the claim or not at all, and a lease that no note
+// follows ends by itself. The people are made up, each personnummer is one
 // of the fixture guard's list, and each address is of the documentation
 // ranges.
 
@@ -649,7 +650,47 @@ describe("BankID's errors", () => {
       expect(requestsOf("collect", started.orderRef)).toBe(1);
     });
 
-    it.each(WAYS)("ends a lease that no note follows, as after a crash before the note, a second and the provider's time-out after its claim: then a collect asks again: %s", async (way) => {
+    // A complete answer has no note: its write moves the order out of pending. So the lease holds the order for that write too, ten seconds
+    // after the provider's time-out, and a second collect while it waits at the database asks BankID nothing.
+    it.each(WAYS)("lets no second collect ask while NortFox's write of BankID's late complete answer waits at the database, and the order completes with the person's signature: %s", async (way) => {
+      const { from, answer, started, collect, number } = await startOf(way);
+      stand.complete(started.orderRef, number, "198.51.100.86");
+      const holding = appPoolHolding(db, 2, way === "a sign-in" ? /access\.complete_bankid_login\(/ : /access\.complete_bankid_verification\(/);
+      const slow = signInApp(holding.database, { clock, options: { bankId: relyingParty(stand.endpoint, stand.credentials) } });
+      let first: Promise<Response> | undefined;
+      try {
+        moveTo(from, 2);
+        const held = stand.holdNext();
+        first = collect(slow);
+        await held.reached;
+        // BankID answers within its 10 seconds of an ask that started within the second after the claim, and the write waits at the database.
+        moveTo(from, 12.9);
+        held.release();
+        await untilAtGate(holding.gate, first);
+        // A lease of the ask alone would end at 13.0, and the pace's two seconds after it at 15.0. The write's ten seconds hold the order to 23.0.
+        for (const seconds of [15, 20, 24.999]) {
+          moveTo(from, seconds);
+          expect(await jsonOf(await collect()), String(seconds)).toMatchObject({ status: "pending" });
+          expect(requestsOf("collect", started.orderRef), String(seconds)).toBe(1);
+        }
+        holding.gate.open();
+        const done = await first;
+        expect(await jsonOf(done.clone())).toEqual({ status: "complete" });
+        if (way === "a sign-in") {
+          expect(setCookiesOf(done)).toHaveProperty("__Host-nortfox-session");
+        }
+      } finally {
+        holding.gate.open();
+        await first;
+        await holding.pool.end();
+      }
+      expect(await orderRow(answer.orderId)).toMatchObject({ status: "complete", failed_on_own_error: false });
+      expect(requestsOf("collect", started.orderRef)).toBe(1);
+      await slow.app.afterAnswer.idle();
+      expect(slow.reports).toEqual([]);
+    });
+
+    it.each(WAYS)("ends a lease that no note follows, as after a crash before the note, a second, the provider's time-out and the answer's write after its claim: then a collect asks again: %s", async (way) => {
       const { from, started, collect } = await startOf(way);
       const crashing = appPoolRewriting(db, 2, (text) => (text.includes("access.note_bankid_pending(") ? "SELECT access.no_note_here() AS count" : text));
       const crash = signInApp(crashing.database, { clock, options: { bankId: relyingParty(stand.endpoint, stand.credentials) } });
@@ -661,18 +702,19 @@ describe("BankID's errors", () => {
       } finally {
         await crashing.pool.end();
       }
-      // The claim at 2.0 holds the order for the second the ask may wait to start and the provider's 10 seconds, and the pace's two seconds run from its end.
-      for (const seconds of [4, 8, 12, 14.999]) {
+      // The claim at 2.0 holds the order for the second the ask may wait to start, the provider's 10 seconds and the answer's write of
+      // 10 seconds, to 23.0, and the pace's two seconds run from its end.
+      for (const seconds of [4, 8, 12, 15, 24.999]) {
         moveTo(from, seconds);
         expect(await jsonOf(await collect()), String(seconds)).toMatchObject({ status: "pending" });
         expect(requestsOf("collect", started.orderRef), String(seconds)).toBe(1);
       }
-      moveTo(from, 15);
+      moveTo(from, 25);
       expect(await jsonOf(await collect())).toMatchObject({ status: "pending", hintCode: "outstandingTransaction" });
       expect(requestsOf("collect", started.orderRef)).toBe(2);
     });
 
-    // The claim's time starts the lease. The ask may start only within a second of it, so the provider's 10 seconds end by the lease's end, however long the claim waited for the database.
+    // The claim's time starts the lease. The ask may start only within a second of it, so the provider's 10 seconds end 10 seconds before the lease's end, however long the claim waited for the database.
     it.each(cross(WAYS, [1, 1.001, 3]))("lets %s's collect whose claim waited %s seconds at the database ask BankID only within a second of the claim's time", async (way, waited) => {
       const { from, started, collect } = await startOf(way);
       const holding = appPoolHolding(db, 2, /access\.claim_bankid_collect\(/);
@@ -691,12 +733,12 @@ describe("BankID's errors", () => {
         expect(requestsOf("collect", started.orderRef)).toBe(1);
         return;
       }
-      // It asked BankID nothing. Its lease holds the order to 13.0, and the pace's two seconds run from its end.
+      // It asked BankID nothing. Its lease holds the order to 23.0, and the pace's two seconds run from its end.
       expect(requestsOf("collect", started.orderRef)).toBe(0);
-      moveTo(from, 14.999);
+      moveTo(from, 24.999);
       expect(await jsonOf(await collect())).toMatchObject({ status: "pending" });
       expect(requestsOf("collect", started.orderRef)).toBe(0);
-      moveTo(from, 15);
+      moveTo(from, 25);
       expect(await jsonOf(await collect())).toMatchObject({ status: "pending", hintCode: "outstandingTransaction" });
       expect(requestsOf("collect", started.orderRef)).toBe(1);
     });

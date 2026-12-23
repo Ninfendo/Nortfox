@@ -37,6 +37,7 @@ import {
   startVerification,
   startedLogin,
   turnOnBankId,
+  type BankIdOrderAnswer,
   type FakeBankId,
   type StartedLogin,
 } from "../../../test/bankid.ts";
@@ -616,6 +617,40 @@ describe("the BankID sign-in", () => {
         expect(setCookiesOf(answer)).toEqual({});
       }
       expect(await signInRows()).toBe(before);
+    });
+
+    // An install whose provider went while orders were live: each refusal comes before any write, so the orders stay as they were.
+    it("refuses each of the seven for live orders that an app with a provider started on the same database, and changes none of them", async () => {
+      const none = signInApp(pool.database, { clock: server.clock, bankId: "none" });
+      const person = await bankIdPerson();
+      const session = await bankIdSignIn(server, fake, person);
+      const login = await startedLogin(server);
+      const verification = await jsonOf<BankIdOrderAnswer>(await startVerification(server, session, "updateMe", { name: "Alva Ny" }), 201);
+      fake.hint(login, "userSign");
+      fake.hint(verification, "userSign");
+      // The pace would let a collect ask, and a claim write.
+      server.clock.advance(BANKID_PACE_MS);
+      const collects = fake.collects;
+      const before = await signInRows();
+      const answers = [
+        await startLogin(none, {}, { cookies: { login: login.login } }),
+        await collectLogin(none, login.orderId, login.login),
+        await confirmLogin(none, login.orderId, person.password, login.login),
+        await startVerification(none, session, "updateMe", { name: "Alva Ny" }),
+        await collectVerification(none, session, verification.orderId),
+        await cancelLogin(none, login.orderId, login.login),
+        await cancelVerification(none, session, verification.orderId),
+      ];
+      for (const answer of answers) {
+        expect(await problemIn(answer)).toEqual(NOT_CONFIGURED);
+        expect(setCookiesOf(answer)).toEqual({});
+      }
+      expect(await signInRows()).toBe(before);
+      for (const order of [login, verification]) {
+        expect(await orderRow(order.orderId)).toMatchObject({ status: "pending" });
+        expect(fake.orderOf(order).cancelled).toBe(false);
+      }
+      expect(fake.collects).toBe(collects);
     });
   });
 

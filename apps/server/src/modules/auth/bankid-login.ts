@@ -36,12 +36,13 @@
 //   transaction open, once the pace lets it: two seconds after the order last
 //   asked, which the start counts as, a collect claims the right to ask in a
 //   transaction of its own (access.claim_bankid_collect), so of two at once
-//   one asks. The claim holds the order for its whole ask, until a second and
-//   the provider's time-out have passed, and the note of the answer sets the
-//   last ask back to the answer's time (the lease, 0020). The ask starts
-//   within that second of the claim's time, or not at all, so its time-out
-//   ends by the lease. A collect that does not ask answers pending, with the
-//   hint code that the order kept, and for
+//   one asks. The claim holds the order for its whole ask and the write of
+//   its answer, until a second, the provider's time-out and ten seconds for
+//   the write have passed, and the note of a pending answer sets the last ask
+//   back to the answer's time (the lease, 0020). The ask starts within that
+//   second of the claim's time, or not at all, so its time-out ends ten
+//   seconds before the lease. A collect that does not ask answers pending,
+//   with the hint code that the order kept, and for
 //   another device the QR data of its own second. Pending gives BankID's hint
 //   code, which the order keeps, and for another device fresh QR data; failed
 //   fails the order, which keeps BankID's failed code for every later
@@ -443,8 +444,9 @@ export const collectBankIdLoginHandler = handleNone(collectBankIdLogin, async (c
     return settledAnswer(order);
   }
   // The pace: a collect asks the provider two seconds after the order last asked, and one that may not answers from the order as it is.
-  // The claim holds the order until its ask has its answer, or the provider's time-out has passed (the lease). The ask starts within a
-  // second of the claim's time, or not at all, so its time-out ends by the lease, however long the claim waited for the database.
+  // The claim holds the order until its ask's answer is written, or the provider's time-out and the write's ten seconds have passed (the
+  // lease). The ask starts within a second of the claim's time, or not at all, so its time-out ends ten seconds before the lease, however
+  // long the claim waited for the database.
   const claimed = call.now();
   const lease = leaseEnd(claimed);
   if (!(await claimAsk(call, order, claimed, lease)) || !askStartsInTime(claimed, call.now())) {

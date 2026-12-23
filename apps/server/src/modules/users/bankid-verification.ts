@@ -44,9 +44,10 @@
 //   same 422. A pending order asks the provider once the pace lets it: two
 //   seconds after the order last asked, the check claims the right to ask in
 //   a transaction of its own (access.claim_bankid_collect), so of two at
-//   once one asks; the claim holds the order for its whole ask, and the ask
-//   starts within a second of the claim's time or not at all, as a sign-in's
-//   does (the lease, 0020). A collect that does not ask answers
+//   once one asks; the claim holds the order for its whole ask and the write
+//   of its answer, and the ask starts within a second of the claim's time or
+//   not at all, as a sign-in's does (the lease, 0020). A collect that does
+//   not ask answers
 //   pending, with the hint code that the order kept, and for another device
 //   the QR data of its own second. Pending gives BankID's hint code, which the
 //   order keeps, and for another device fresh QR data; failed fails the order,
@@ -497,8 +498,9 @@ export const collectBankIdVerificationHandler = handlePerson<typeof collectBankI
         return ok({ settled: order });
       }
       // The pace: a collect asks the provider two seconds after the order last asked, and one that may not answers from the order as it is.
-      // The claim holds the order until its ask has its answer, or the provider's time-out has passed (the lease). The ask starts within a
-      // second of the claim's time, or not at all, so its time-out ends by the lease, however long the claim waited for the database.
+      // The claim holds the order until its ask's answer is written, or the provider's time-out and the write's ten seconds have passed
+      // (the lease): the run writes a complete answer. The ask starts within a second of the claim's time, or not at all, so its time-out
+      // ends ten seconds before the lease, however long the claim waited for the database.
       const claimed = call.now();
       const lease = leaseEnd(claimed);
       if (!(await claimInCheck(call, order, claimed, lease)) || !askStartsInTime(claimed, call.now())) {

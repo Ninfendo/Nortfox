@@ -16,10 +16,11 @@
 // most once every two seconds per order (access.claim_bankid_collect; plan
 // F23): one that may not ask answers pending with the hint code that the
 // order kept, BankID's last, and the QR data of its own second. A claim holds
-// the order for its whole ask: its lease ends at the claim's time plus a
-// second and the provider's time-out, the ask starts within that second or
-// not at all, and the note of the answer sets the last ask back to the
-// answer's time (0020). A hint code that the order cannot keep, of another
+// the order for its whole ask and the write of its answer: its lease ends at
+// the claim's time plus a second, the provider's time-out and ten seconds for
+// the write, the ask starts within that second or not at all, and the note of
+// a pending answer sets the last ask back to the answer's time (0020). A hint
+// code that the order cannot keep, of another
 // form or a pending order's code for a failed one, is left out of the answer
 // too, and reported (issue section 6).
 
@@ -101,25 +102,38 @@ export function freshQrData(installKey: InstallKey, order: QrSource, at: Date): 
  * How long after its claim's time a collect may still start its ask of the
  * provider: a second. The claim's write can wait for a connection of the
  * database's pool, and a collect whose claim waited longer asks nothing, so
- * the ask's time-out always ends by the lease.
+ * the ask's time-out always ends in time to leave the answer's write its
+ * share of the lease.
  */
 export const BANKID_ASK_START_MS = 1000;
 
 /**
- * How long a collect's claim holds the order while it asks the provider: the
- * second its ask may wait to start, and the provider's own time-out
- * (relying-party.ts), so no second collect asks before the first has its
- * answer or has failed. The note of the answer sets the last ask back to the
- * answer's time.
+ * How long a claim's lease holds the order after the provider's time-out, for
+ * NortFox's own write of the answer: as long as the time-out itself. A
+ * complete or a failed answer has no note: its write moves the order out of
+ * pending, and BankID answers such an order once. So a second collect may not
+ * ask while that write waits for the database, or BankID would answer it
+ * invalidParameters, and the order would fail on NortFox's own error.
  */
-export const BANKID_ASK_LEASE_MS = BANKID_ASK_START_MS + REQUEST_TIMEOUT_MS;
+export const BANKID_ANSWER_WRITE_MS = 10_000;
+
+/**
+ * How long a collect's claim holds the order while it asks the provider and
+ * writes the answer: the second its ask may wait to start, the provider's own
+ * time-out (relying-party.ts), and the answer's write, so no second collect
+ * asks before the first has written its answer or has failed. The note of a
+ * pending answer sets the last ask back to the answer's time, and the write
+ * of any other answer moves the order out of pending, so only a lease that
+ * nothing follows, as after a crash, lasts to its end.
+ */
+export const BANKID_ASK_LEASE_MS = BANKID_ASK_START_MS + REQUEST_TIMEOUT_MS + BANKID_ANSWER_WRITE_MS;
 
 /** The end of the lease of a claim at `at`. */
 export function leaseEnd(at: Date): Date {
   return new Date(at.getTime() + BANKID_ASK_LEASE_MS);
 }
 
-/** Whether the ask of a claim at `claimed` may start at `now`: within BANKID_ASK_START_MS of the claim, so its time-out ends by the lease. */
+/** Whether the ask of a claim at `claimed` may start at `now`: within BANKID_ASK_START_MS of the claim, so its time-out ends BANKID_ANSWER_WRITE_MS before the lease. */
 export function askStartsInTime(claimed: Date, now: Date): boolean {
   return now.getTime() - claimed.getTime() <= BANKID_ASK_START_MS;
 }

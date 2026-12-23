@@ -132,8 +132,8 @@ describe("the keyless BankID verification", () => {
     const row = await superuser.query<{ collected_at: Date; hint_code: string | null }>("SELECT collected_at, hint_code FROM access.bankid_orders WHERE token_hash = $1", [
       tokenHash(order.orderId),
     ]);
-    // The check's claim committed, with its lease of a second and the provider's time-out; the run's note of the hint code rolled back.
-    expect(BANKID_ASK_LEASE_MS).toBe(11_000);
+    // The check's claim committed, with its lease of a second, the provider's time-out and the answer's write; the run's note of the hint code rolled back.
+    expect(BANKID_ASK_LEASE_MS).toBe(21_000);
     expect(row.rows[0]).toEqual({ collected_at: new Date(claimedAt + BANKID_ASK_LEASE_MS), hint_code: null });
   });
 

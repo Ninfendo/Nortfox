@@ -153,6 +153,12 @@ describe("cancelling a BankID order", () => {
     return stand.requests.filter((request) => request.path.endsWith(`/${path}`) && (request.body as { orderRef?: unknown }).orderRef === orderRef).length;
   }
 
+  /** Which of BankID's calls a request to the stand-in's `path` is: a start, by auth or sign, a collect or a cancel. */
+  function callOf(path: string): string {
+    const call = path.split("/").at(-1) ?? "";
+    return call === "auth" || call === "sign" ? "start" : call;
+  }
+
   /** The order's status, its kept hint code, its identity and its personnummer, by NortFox's id of it. */
   async function orderRow(orderId: string): Promise<Readonly<Record<string, unknown>> | undefined> {
     const found = await superuser.query("SELECT status, hint_code, identity_id, personal_identity_number FROM access.bankid_orders WHERE token_hash = $1", [tokenHash(orderId)]);
@@ -340,14 +346,24 @@ describe("cancelling a BankID order", () => {
     it.each(WAYS)("is cancelled by a new start in the same browser or session: a pending order at NortFox and at BankID, a held one at NortFox alone: %s", async (way) => {
       const who = await someone(way);
       const pending = await startOf(way, "other-device", who);
+      const atHeld = stand.requests.length;
       const held = await startOf(way, "this-device", way === "a sign-in" ? { ...who, login: pending.login } : who, "203.0.113.95");
+      // The held order's start cancels the pending order at BankID before it asks BankID to start, so a verification never meets
+      // alreadyInProgress for its own earlier order.
+      expect(stand.requests.slice(atHeld).map((request) => [callOf(request.path), (request.body as { orderRef?: unknown }).orderRef])).toEqual([
+        ["cancel", pending.started.orderRef],
+        ["start", undefined],
+      ]);
       stand.complete(held.started.orderRef, held.number, "::ffff:203.0.113.95");
       moveTo(held.from, 2);
       expect(await jsonOf(await held.collect())).toEqual({ status: "pending" });
       expect(await orderRow(held.answer.orderId)).toMatchObject({ status: "signed" });
       // Another browser's order and another session's are not the new start's own.
       const others = await startOf(way, "other-device");
+      const atNext = stand.requests.length;
       const next = await startOf(way, "other-device", way === "a sign-in" ? { ...who, login: pending.login } : who);
+      // The next start cancels the held order at NortFox alone, and asks BankID only to start.
+      expect(stand.requests.slice(atNext).map((request) => callOf(request.path))).toEqual(["start"]);
       expect(await orderRow(pending.answer.orderId)).toMatchObject({ status: "failed", hint_code: null });
       expect(await orderRow(held.answer.orderId)).toMatchObject({ status: "failed", personal_identity_number: null });
       expect(await orderRow(others.answer.orderId)).toMatchObject({ status: "pending" });
