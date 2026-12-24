@@ -542,12 +542,21 @@ describe("Kortkommandon", () => {
     await page.viewport(1280, 800);
     const { client } = shortcutsClient();
     await frameAt("/", client);
-    const opener = page.getByRole("button", { name: t("frame.menu"), exact: true });
+    // Not the menu's toggle, which takes the focus of an opener that has gone.
+    const opener = userMenuButton();
     (opener.element() as HTMLElement).focus();
     await userEvent.keyboard("?");
     await expect.element(close()).toHaveFocus();
-    // Esc and ? in one go: the dialog still fades out, with the focus in it, when ? comes.
-    await userEvent.keyboard("{Escape}?");
+    // The dialog closes once its fade has ended: one that runs for a minute holds it there, however loaded the machine is.
+    const held = dialog().element().animate([{ opacity: 1 }, { opacity: 0.5 }], 60_000);
+    const closing = () => document.querySelector("[data-slot=dialog-content][data-closed]");
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(closing).not.toBeNull();
+    // It still has the focus when ? comes.
+    expect(closing()?.contains(document.activeElement)).toBe(true);
+    await userEvent.keyboard("?");
+    await expect.poll(closing).toBeNull();
+    held.cancel();
     await expect.element(close()).toHaveFocus();
     await userEvent.keyboard("{Escape}");
     await expect.element(dialog()).not.toBeInTheDocument();

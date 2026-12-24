@@ -258,6 +258,8 @@ function Lists({ company, choice, choose, close, search }: ListsProps) {
             role="listbox"
             aria-label={t("companies.switch")}
             aria-busy={(pages.isPending && !waits) || undefined}
+            // A list that scrolls would else be a Tab stop of the browser's own, where no key chooses a row: the search has the keys.
+            tabIndex={-1}
             className="flex max-h-[60svh] min-h-0 flex-col gap-1 overflow-y-auto"
           >
             {pages.isPending && !waits && <Loading />}

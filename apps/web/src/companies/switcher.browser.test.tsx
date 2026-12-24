@@ -5,10 +5,9 @@
 // initials, name and organisation number. It opens a popover, 300 px wide
 // and never wider than the screen less 32 px (D54), with focus in its
 // search; on a short screen its search, its count line and its foot stay
-// in view, and the list scrolls between them. Without a search it shows
-// "Senaste" and up to 12 rows of "Alla
-// företag", with the count line when there are more; with one, the matches,
-// up to 12. The current company has a check, and the count line shows only
+// in view, and the list scrolls between them, and is no Tab stop. Without a
+// search it shows "Senaste" and up to 12 rows of "Alla företag", with the
+// count line when there are more; with one, the matches, up to 12. The current company has a check, and the count line shows only
 // while there are more rows than it shows. Up and Down move, and the active
 // row stays in view, and stays the same row when Senaste comes after Alla
 // företag; Enter switches. During the search's pause Up, Down and
@@ -394,6 +393,19 @@ describe("the company switcher", () => {
     expect(search().element().getBoundingClientRect().height).toBe(36);
     const list = page.getByRole("listbox").element();
     expect(list.scrollHeight).toBeGreaterThan(list.clientHeight);
+  });
+
+  it("goes from its search to Alla företag with Tab, and back, past a list that scrolls, whose rows Up and Down reach (rules.md, section 9)", async () => {
+    await page.viewport(1280, 400);
+    await renderSwitcher([COMPANY, ...madeUpCompanies(13)], [COMPANY_B]);
+    await open();
+    await expect.poll(() => page.getByRole("option").elements().length).toBe(13);
+    const list = page.getByRole("listbox").element();
+    expect(list.scrollHeight).toBeGreaterThan(list.clientHeight);
+    await userEvent.tab();
+    await expect.element(page.getByRole("dialog").getByRole("link", { name: t("companies.all") })).toHaveFocus();
+    await userEvent.tab({ shift: true });
+    await expect.element(search()).toHaveFocus();
   });
 
   it("shows the server-failed look when the lists cannot be read, and Försök igen reads them again", async () => {
