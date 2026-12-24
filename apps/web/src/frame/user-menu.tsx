@@ -4,7 +4,8 @@
 // docs/design/app-shell.md, User menu; D7 and D54). Its button shows the
 // person's initials, name and current company, not the e-mail address;
 // collapsed to its icons, the initials alone, with the rest for a screen
-// reader. It opens upward as a menu, 272 px wide, with focus on its first
+// reader and as a tooltip while the menu is closed. It opens upward as a
+// menu, 272 px wide, with focus on its first
 // item at every open, a click's too: the header with the name, the company,
 // and "Systemadministratör" as a badge where the person is one there, which
 // getMe's membership tells, so no badge shows until it answers or when it
@@ -29,12 +30,30 @@
 
 import type { Me } from "@nortfox/client";
 import type { Language } from "@nortfox/i18n";
-import { Badge, initialsOf, Menu, MenuContent, MenuGroup, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuShortcut, MenuTrigger, Spinner, useSidebar } from "@nortfox/ui";
+import {
+  Badge,
+  initialsOf,
+  Menu,
+  MenuContent,
+  MenuGroup,
+  MenuItem,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuReason,
+  MenuSeparator,
+  MenuShortcut,
+  MenuTrigger,
+  Spinner,
+  Tooltip,
+  TooltipTrigger,
+  useSidebar,
+} from "@nortfox/ui";
 import { ChevronsUpDown, Keyboard, Languages, LogOut } from "lucide-react";
 import { useId, useRef, useState, type RefObject } from "react";
 import { useOnline } from "../app/online.ts";
 import type { LanguageChange, Logout } from "../app/person-actions.tsx";
 import { useTexts } from "../app/texts.tsx";
+import { NamesTip } from "../companies/names-tip.tsx";
 import type { SessionInCompany } from "./frame.tsx";
 import { useOpenShortcuts } from "./shortcuts.tsx";
 
@@ -51,7 +70,7 @@ export interface UserMenuProps {
 export function UserMenu({ session, me, language, logout, toggle }: UserMenuProps) {
   const { t } = useTexts();
   const { online } = useOnline();
-  const { openNarrow, setOpenNarrow } = useSidebar();
+  const { openNarrow, setOpenNarrow, state, narrow } = useSidebar();
   const openShortcuts = useOpenShortcuts();
   const button = useRef<HTMLButtonElement>(null);
   const first = useRef<HTMLDivElement>(null);
@@ -85,24 +104,31 @@ export function UserMenu({ session, me, language, logout, toggle }: UserMenuProp
         }
       }}
     >
-      <MenuTrigger
-        ref={button}
-        render={
-          <button
-            type="button"
-            className="flex w-full min-w-0 items-center gap-2 overflow-hidden rounded-md p-2 text-left outline-none group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0.5 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
-          />
-        }
-      >
-        <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-full bg-sidebar-accent text-xs font-medium text-sidebar-accent-foreground">
-          {initialsOf(user.name)}
-        </span>
-        <span className="flex min-w-0 flex-1 flex-col group-data-[collapsible=icon]:sr-only">
-          <span className="truncate text-sm font-medium">{user.name}</span>
-          <span className="truncate text-xs text-sidebar-secondary">{company.name}</span>
-        </span>
-        <ChevronsUpDown aria-hidden className="size-4 shrink-0 group-data-[collapsible=icon]:hidden" />
-      </MenuTrigger>
+      <Tooltip disabled={open || state === "expanded" || narrow}>
+        <MenuTrigger
+          ref={button}
+          render={
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  className="flex w-full min-w-0 items-center gap-2 overflow-hidden rounded-md p-2 text-left outline-none group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0.5 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+                />
+              }
+            />
+          }
+        >
+          <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-full bg-sidebar-accent text-xs font-medium text-sidebar-accent-foreground">
+            {initialsOf(user.name)}
+          </span>
+          <span className="flex min-w-0 flex-1 flex-col group-data-[collapsible=icon]:sr-only">
+            <span className="truncate text-sm font-medium">{user.name}</span>
+            <span className="truncate text-xs text-sidebar-secondary">{company.name}</span>
+          </span>
+          <ChevronsUpDown aria-hidden className="size-4 shrink-0 group-data-[collapsible=icon]:hidden" />
+        </MenuTrigger>
+        <NamesTip name={user.name} more={company.name} />
+      </Tooltip>
       <MenuContent
         side="top"
         align="start"
@@ -147,11 +173,7 @@ export function UserMenu({ session, me, language, logout, toggle }: UserMenuProp
               {(["sv", "en"] as const).map((one) => (
                 <MenuRadioItem key={one} value={one} closeOnClick disabled={reason !== undefined} aria-describedby={why} onClick={leaveSheet} className="pl-8">
                   <span className="flex-1">{name(one)}</span>
-                  {reason !== undefined && (
-                    <span aria-hidden className="mr-6 text-xs text-muted-foreground">
-                      {reason}
-                    </span>
-                  )}
+                  {reason !== undefined && <MenuReason className="mr-6">{reason}</MenuReason>}
                 </MenuRadioItem>
               ))}
             </MenuRadioGroup>
@@ -171,8 +193,6 @@ export function UserMenu({ session, me, language, logout, toggle }: UserMenuProp
           disabled={reason !== undefined || logout.busy}
           aria-busy={logout.busy || undefined}
           aria-describedby={why}
-          // An entry that runs is busy, not one that cannot be chosen: it keeps its full look.
-          className={logout.busy ? "data-disabled:opacity-100" : undefined}
           onClick={() => {
             leaveSheet();
             void logout.run();
@@ -180,11 +200,7 @@ export function UserMenu({ session, me, language, logout, toggle }: UserMenuProp
         >
           {logout.busy ? <Spinner /> : <LogOut aria-hidden />}
           <span className="flex-1">{t("session.logout")}</span>
-          {reason !== undefined && (
-            <span aria-hidden className="text-xs text-muted-foreground">
-              {reason}
-            </span>
-          )}
+          {reason !== undefined && <MenuReason>{reason}</MenuReason>}
         </MenuItem>
         {reason !== undefined && (
           <span id={reasonId} hidden>

@@ -11,7 +11,7 @@
 // runs, its row's menu button is busy, with a spinner in place of its icon.
 
 import type { CompanySummary } from "@nortfox/client";
-import { Button, Menu, MenuContent, MenuItem, MenuTrigger } from "@nortfox/ui";
+import { Button, Menu, MenuContent, MenuItem, MenuReason, MenuTrigger } from "@nortfox/ui";
 import { Ellipsis } from "lucide-react";
 import { useCallback, useId, useRef, useState } from "react";
 import { failureAfter, failureOf, keyedWrite, type Failure, type KeyedWrite } from "../api/call.ts";
@@ -89,11 +89,7 @@ export function RowMenu({ company, onLeave, running, tabIndex }: RowMenuProps) {
       <MenuContent align="end" className="w-auto min-w-48">
         <MenuItem onClick={onLeave} disabled={!online} aria-describedby={online ? undefined : reasonId}>
           <span className="flex-1">{t("companies.leave")}</span>
-          {!online && (
-            <span aria-hidden className="ml-4 text-xs text-muted-foreground">
-              {t("outside.needs-connection")}
-            </span>
-          )}
+          {!online && <MenuReason className="ml-4">{t("outside.needs-connection")}</MenuReason>}
         </MenuItem>
         {!online && (
           <span id={reasonId} hidden>

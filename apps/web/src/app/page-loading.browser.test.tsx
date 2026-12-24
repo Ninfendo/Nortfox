@@ -6,9 +6,10 @@
 // which stays from the one wait to the next, and no text. While the browser
 // is offline, a page whose file has not come says "Kräver anslutning"
 // there, and is not busy, in the person's language. A page that loads later
-// waits 300 ms of its own. The page keeps a file once it has come, so one
-// test here holds the company picker's file, and two hold the frame's. The
-// people and companies are made up.
+// waits 300 ms of its own. So does a page that a move inside the app goes to
+// (page-moves.browser.test.tsx has the other way). The page keeps a file
+// once it has come, so one test here holds the company picker's file, and
+// three hold the frame's. The people and companies are made up.
 
 import type { Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
@@ -88,6 +89,24 @@ describe("a page that loads", () => {
     file.resolve(await files.companies());
     await expect.element(page.getByRole("heading", { level: 1, name: t("companies.title") })).toBeVisible();
     expect(area()).toBeNull();
+  });
+
+  it("shows itself when the person chooses the company that the session works in on the picker's page, while the frame's file comes: busy at once, and a skeleton after 300 ms", async () => {
+    pageFiles.frame = () => frameFile.promise;
+    const app = await renderApp(
+      fakeClient({
+        getSession: () => Promise.resolve(SESSION_IN_COMPANY),
+        listCompanies: () => Promise.resolve(companiesPage([COMPANY])),
+        listRecentCompanies: () => Promise.resolve({ companies: [] }),
+        selectCompany: () => Promise.resolve(SESSION_IN_COMPANY),
+      }),
+      "/companies",
+    );
+    await page.getByRole("button", { name: new RegExp(`^${COMPANY.name}`, "u") }).click();
+    await expect.poll(area).not.toBeNull();
+    expect(app.location()).toBe("/");
+    expect(page.getByRole("heading", { name: t("companies.title") }).elements()).toEqual([]);
+    await expect.poll(skeleton, { timeout: SKELETON_AFTER_MS + 2000 }).not.toBeNull();
   });
 
   it("says that the frame's file needs the connection in English to a person whose language is English (I26)", async () => {

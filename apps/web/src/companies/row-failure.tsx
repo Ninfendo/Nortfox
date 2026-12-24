@@ -3,7 +3,8 @@
 // What went wrong with a row's action, under the row (login.md, section 5;
 // rules.md, section 5): a refusal in its own words or the server's, a 429
 // and a 503 in the warning look (plan 2.1), the you-may-not look for a 403
-// and for the last system administrator's refusal (D31), and the
+// and for the last system administrator's refusal (D31), with the label of
+// a permission that is missing and who can grant it (D44), and the
 // server-failed look with "Försök igen" for the rest. A 401 shows nothing
 // here: the login page follows. Nor does a call that failed because the
 // browser went offline: the offline bar says so (rules.md, section 5). The
@@ -12,7 +13,7 @@
 // failure the same way (list-failure.tsx).
 
 import type { Problem } from "@nortfox/client";
-import type { Translator } from "@nortfox/i18n";
+import { sv, type TextKey, type Translator } from "@nortfox/i18n";
 import { CircleAlert, Clock } from "lucide-react";
 import { errorIdOf, type Failure } from "../api/call.ts";
 import { ServerFailed } from "../app/failure.tsx";
@@ -39,13 +40,24 @@ const serversText = (): undefined => undefined;
 /** The server's text of a refusal, in the session's language. */
 const detailIn = (texts: Translator, { code, detail }: Problem) => serverTextIn(texts, `problem.${code}`, detail);
 
+/**
+ * What a refusal says that the person may not do this: for a permission
+ * that is missing, its label and who can grant it, since the server's text
+ * names it as the API does. Else the server's text, also for a permission
+ * that this page's catalogue has no label of, as after an upgrade.
+ */
+function notAllowedIn(texts: Translator, problem: Problem): string {
+  const label = `permission.${problem.permission ?? ""}`;
+  return problem.code === "permission-missing" && label in sv ? texts.t("not-allowed.needs", { permission: texts.text({ key: label as TextKey }) }) : detailIn(texts, problem);
+}
+
 export function RowFailure({ failure, failedText, refusalText = serversText, onRetry, inForm, busy }: RowFailureProps) {
   const texts = useTexts();
   if (failure.kind === "signed-out" || failure.kind === "offline") {
     return null;
   }
   if (failure.kind === "not-allowed" || (failure.kind === "refused" && failure.problem.code === "last-system-administrator")) {
-    return <NotAllowed alert>{detailIn(texts, failure.problem)}</NotAllowed>;
+    return <NotAllowed alert>{notAllowedIn(texts, failure.problem)}</NotAllowed>;
   }
   if (failure.kind === "refused") {
     const wait = failure.status === 429 || failure.status === 503;

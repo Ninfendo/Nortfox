@@ -8,7 +8,7 @@ Pages: `/login` (with BankID), `/companies`, `/oauth/authorize`, `/invitations/<
 
 ## 1. What holds for every page
 
-- **Standalone.** No app frame. The default look: Nova, Neutral, Inter with headings inherited, compact, with the mode System: each page follows the browser's dark setting, light or dark, and changes with it, with no reload. Both modes are checked for AA. The owner chose this on 2026-12-05.
+- **Standalone.** No app frame. The default look: Nova, Neutral, Inter with headings inherited, compact, with the mode System: each page follows the browser's dark setting, light or dark, and changes with it, with no reload. The owner chose this on 2026-12-05. Both modes hold AA's pairs in [../theming.md](../theming.md#aa-adjustments). One gap is known: in dark mode a field's border is 2.76:1 on the card and on a popover, under the 3:1 of [README.md](../README.md) rule 5, since `input` is adjusted against `background` alone.
 - **Swedish** until the person has signed in. No language control for now.
 - **Layout.** The word `NortFox` centred at the top (text, not a link). Below it one column:
 

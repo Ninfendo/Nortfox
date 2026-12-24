@@ -13,7 +13,7 @@ import { sv, translator } from "@nortfox/i18n";
 import { afterEach, describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import { setColourScheme } from "../../test/colour-scheme.ts";
-import { textContrast } from "../../test/contrast.ts";
+import { motionEnded, textContrast } from "../../test/contrast.ts";
 import { NO_METHODS, SESSION, SESSION_IN_COMPANY, SIGNED_OUT, fakeClient, refusal } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { chooseInUserMenu } from "../../test/user-menu.ts";
@@ -35,6 +35,7 @@ async function lookIn(scheme: "light" | "dark") {
 async function contrastsOf(text: string): Promise<(readonly [string, number])[]> {
   const look = page.getByRole("alert").filter({ hasText: text });
   await expect.element(look.getByRole("button", { name: t("outside.copy-error-id") })).toBeVisible();
+  await motionEnded();
   return [...look.element().querySelectorAll("button, p > span")].map((node) => [node.textContent, textContrast(node)] as const);
 }
 

@@ -17,8 +17,12 @@
 // While the session is read, while the texts of a person who has just
 // signed in come, and while a page's file comes, the page shows nothing for
 // 300 ms and then a skeleton (loading.tsx; rules.md, section 5), or "Kräver
-// anslutning" while the browser is offline and the page's file has not
-// come. When the session cannot be read, the server-failed look shows, and
+// anslutning" while the browser is offline and the texts or the page's file
+// have not come. So it does after a move inside the app too, which leaves
+// the old page at once: the company picker's page and the frame each have a
+// Suspense of their own, by its key, since React would keep one that both
+// had on the old page until the file came, and the click would seem to do
+// nothing. When the session cannot be read, the server-failed look shows, and
 // its "Försök igen" is busy while the session is read again: one read at a
 // time (plan 2.9). When the browser's going offline kept it from being read,
 // the offline bar shows instead, and the session is read again once the
@@ -53,7 +57,7 @@ export const pageFiles = {
 const CompaniesPage = lazyPage(() => pageFiles.companies());
 const Frame = lazyPage(() => pageFiles.frame());
 
-/** A page whose file has not come: while the browser is offline it comes once the browser is online again (chunk-reload.tsx). */
+/** A page whose file, or whose person's texts, have not come: while the browser is offline they come once the browser is online again (chunk-reload.tsx). The words are in the language that the page showed last. */
 function FileLoading() {
   const { t } = useTexts();
   const { online } = useOnline();
@@ -115,9 +119,12 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
       setRetrying(false);
     });
   };
-  // While the session is read, and while the catalogue of a person who has just signed in loads, no text shows (texts.tsx).
-  if (state.status === "loading" || !textsReady) {
+  if (state.status === "loading") {
     return <PageLoading />;
+  }
+  // While the catalogue of a person who has just signed in loads, no text of a page shows (texts.tsx).
+  if (!textsReady) {
+    return <FileLoading />;
   }
   switch (state.status) {
     case "failed":
@@ -152,7 +159,7 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
           <Route
             path="/companies"
             element={
-              <Suspense fallback={<FileLoading />}>
+              <Suspense key="companies" fallback={<FileLoading />}>
                 <CompaniesPage session={session} />
               </Suspense>
             }
@@ -163,7 +170,7 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
             <Route
               path="*"
               element={
-                <Suspense fallback={<FileLoading />}>
+                <Suspense key="frame" fallback={<FileLoading />}>
                   <Frame
                     session={{ ...session, company }}
                     moved={moved.at === pathname}

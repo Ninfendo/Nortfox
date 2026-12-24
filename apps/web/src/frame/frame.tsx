@@ -30,7 +30,8 @@
 // brings shows the later choice's failure so (choose.tsx). Whether the
 // sidebar is collapsed to its icons is the person's choice, which the
 // router keeps across a switch. When it is collapsed, each entry's label
-// shows as a tooltip (app-shell.md). The user menu stands at the bottom
+// shows as a tooltip, and so do the names on the switcher's and the user
+// menu's buttons (app-shell.md). The user menu stands at the bottom
 // of the sidebar (user-menu.tsx), and Kortkommandon around the frame
 // (shortcuts.tsx), with the keys of the current entry. At the top of the
 // content area: the confirmation of Språk, in one polite status, then a
@@ -40,7 +41,8 @@
 // "Försök igen" runs, its look stays, busy (read-failure.ts). Offline, one
 // bar under the top bar, and a call that failed because the browser went
 // offline shows nothing beyond it (rules.md, section 5). While the
-// permissions load, the menu shows a skeleton after 300 ms (loading.tsx).
+// permissions load, the menu shows a skeleton after 300 ms (loading.tsx),
+// or "Kräver anslutning" while their first read waits for the connection.
 
 import type { Company, Session } from "@nortfox/client";
 import type { TextKey, Translator } from "@nortfox/i18n";
@@ -186,17 +188,17 @@ export default function Frame({ session, moved, sidebar, menu = MENU, pages = PA
         {t("outside.skip")}
       </a>
       <Sidebar label={t("frame.menu")}>
-        <SidebarHeader className="p-2">
-          <CompanySwitcher company={session.company} choice={switching.choice} choose={switching.choose} buttonRef={switcherButton} />
-        </SidebarHeader>
-        <SidebarContent>
-          <TooltipProvider>
-            <MenuNav items={shownItems(menu, permissions)} current={current} loading={me.isPending} />
-          </TooltipProvider>
-        </SidebarContent>
-        <SidebarFooter className="p-2">
-          <UserMenu session={session} me={me.data} language={language} logout={logout} toggle={toggle} />
-        </SidebarFooter>
+        <TooltipProvider>
+          <SidebarHeader className="p-2">
+            <CompanySwitcher company={session.company} choice={switching.choice} choose={switching.choose} buttonRef={switcherButton} />
+          </SidebarHeader>
+          <SidebarContent>
+            <MenuNav items={shownItems(menu, permissions)} current={current} loading={me.isPending && !meFailure.waits} waits={meFailure.waits} />
+          </SidebarContent>
+          <SidebarFooter className="p-2">
+            <UserMenu session={session} me={me.data} language={language} logout={logout} toggle={toggle} />
+          </SidebarFooter>
+        </TooltipProvider>
       </Sidebar>
       <SidebarInset className="h-svh min-w-0">
         <TopBar title={title} place={place} toggleRef={toggle} />
@@ -252,8 +254,17 @@ function EntryPage({ entry, permissions, loaded, page }: { readonly entry: MenuE
   );
 }
 
+interface MenuNavProps {
+  readonly items: readonly MenuItem[];
+  readonly current: MenuEntry | undefined;
+  /** Whether the permissions load, which tell which entries show. */
+  readonly loading: boolean;
+  /** Whether their first read waits for the connection. */
+  readonly waits: boolean;
+}
+
 /** The menu: its entries and groups, the current entry marked. Choosing an entry closes the sheet on a narrow screen. */
-function MenuNav({ items, current, loading }: { readonly items: readonly MenuItem[]; readonly current: MenuEntry | undefined; readonly loading: boolean }) {
+function MenuNav({ items, current, loading, waits }: MenuNavProps) {
   const texts = useTexts();
   const { t } = texts;
   return (
@@ -278,7 +289,26 @@ function MenuNav({ items, current, loading }: { readonly items: readonly MenuIte
           <Loading rows={2} />
         </div>
       )}
+      {waits && <MenuWaits />}
     </nav>
+  );
+}
+
+/** "Kräver anslutning" where the entries that need a permission would come: while the sidebar is collapsed to its icons, an icon, with the words as its tooltip. */
+function MenuWaits() {
+  const { t } = useTexts();
+  const { state, narrow } = useSidebar();
+  const words = t("outside.needs-connection");
+  return (
+    <Tooltip disabled={state === "expanded" || narrow}>
+      <TooltipTrigger
+        render={<p role="status" className="mx-2 flex items-center px-2 py-1 text-sm text-sidebar-secondary group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0" />}
+      >
+        <WifiOff aria-hidden className="hidden size-4 shrink-0 group-data-[collapsible=icon]:block" />
+        <span className="group-data-[collapsible=icon]:sr-only">{words}</span>
+      </TooltipTrigger>
+      <TooltipContent side="right">{words}</TooltipContent>
+    </Tooltip>
   );
 }
 

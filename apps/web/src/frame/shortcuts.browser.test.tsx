@@ -343,11 +343,10 @@ describe("Kortkommandon", () => {
     // In the dialog, Försök igen stays an outline button.
     expect(look.getByRole("button", { name: t("outside.retry") }).element().classList.contains("cn-button-variant-outline")).toBe(true);
     await first.unmount();
-    const detail = "Made-up detail of permission-missing.";
-    failure = refusal(403, "permission-missing", detail);
+    failure = refusal(403, "permission-missing", "Made-up detail of permission-missing.", { permission: "users:read" });
     await frameAt("/", client);
     await chooseInUserMenu(t("user-menu.shortcuts"));
-    await expect.element(dialog().getByRole("alert").getByText(detail)).toBeVisible();
+    await expect.element(dialog().getByRole("alert").getByText(t("not-allowed.needs", { permission: t("permission.users:read") }))).toBeVisible();
     expect(dialog().getByRole("button", { name: t("outside.retry") }).elements()).toEqual([]);
   });
 
@@ -471,6 +470,23 @@ describe("Kortkommandon", () => {
     await expect.poll(() => updateMyAppearance.mock.calls.length).toBe(2);
     expect(updateMyAppearance.mock.calls[1]?.[0]).toEqual(DEFAULT_APPEARANCE);
     expect(updateMyAppearance.mock.calls[1]?.[1].idempotencyKey).not.toBe(updateMyAppearance.mock.calls[0]?.[1].idempotencyKey);
+  });
+
+  it("saves the person's other values as they were, not the default ones, since the save replaces them all (D33)", async () => {
+    await page.viewport(1280, 800);
+    const own: AppearanceValues = { ...DEFAULT_APPEARANCE, style: "lyra", mode: "dark", density: "standard", numberFormat: "comma-point" };
+    for (const key of ["style", "mode", "density", "numberFormat"] as const) {
+      expect(own[key]).not.toBe(DEFAULT_APPEARANCE[key]);
+    }
+    const { client, updateMyAppearance } = shortcutsClient(() => Promise.resolve({ source: "own", values: own }));
+    await frameAt("/", client);
+    const wait = holdSaveWait();
+    await chooseInUserMenu(t("user-menu.shortcuts"));
+    await singleKey().click();
+    wait.end();
+    await expect.poll(() => updateMyAppearance.mock.calls.length).toBe(1);
+    expect(updateMyAppearance.mock.calls[0]?.[0]).toEqual({ ...own, singleKeyShortcuts: false });
+    await expect.element(dialog().getByRole("status")).toHaveTextContent(t("appearance.saved"));
   });
 
   it("saves with the page's own wait, once it has run", async () => {

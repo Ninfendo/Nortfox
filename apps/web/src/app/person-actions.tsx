@@ -20,7 +20,9 @@
 // a logout among them, drops it all: a failure or a language that comes
 // after one changes nothing. A logout that succeeds then still ends the
 // browser's session, whoever's it is, since its answer clears the cookie
-// that the tabs share. A session that could not be read is no change of the
+// that the tabs share. A logout that gets a 401 found the session ended, as
+// when the answer of the try before it was lost: the other tabs hear of it
+// as of one that succeeds (D41). A session that could not be read is no change of the
 // person: what runs then goes on, and what ends then shows once the session
 // is read again.
 // The language: a choice saves it with updateMe and a key, which "Försök
@@ -191,9 +193,12 @@ export function PersonActionsProvider({ children }: { readonly children: ReactNo
         await keyed.run();
         loggedOut();
       } catch (error) {
-        // A new person came meanwhile: the logout was another's.
-        if (logoutNow.current.running === keyed) {
-          setLogout({ running: undefined, failed: { at: shownAt.current, failure: failureAfter(logoutNow.current.failed?.failure, failureOf(error)), keyed } });
+        const failure = failureOf(error);
+        if (failure.kind === "signed-out") {
+          loggedOut();
+        } else if (logoutNow.current.running === keyed) {
+          // Else a new person came meanwhile: the logout was another's.
+          setLogout({ running: undefined, failed: { at: shownAt.current, failure: failureAfter(logoutNow.current.failed?.failure, failure), keyed } });
         }
       }
     };

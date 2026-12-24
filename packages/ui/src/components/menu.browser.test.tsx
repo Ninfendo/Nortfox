@@ -4,7 +4,7 @@ import { sv, translator } from "@nortfox/i18n";
 import { describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
-import { Menu, MenuContent, MenuGroup, MenuItem, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuShortcut, MenuTrigger } from "./menu.tsx";
+import { Menu, MenuContent, MenuGroup, MenuItem, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuReason, MenuSeparator, MenuShortcut, MenuTrigger } from "./menu.tsx";
 
 // The texts come from the catalogue, as a screen's do. A test needs some
 // text, not a particular one, so each is a key whose text suits its part.
@@ -111,18 +111,25 @@ describe("Menu", () => {
     await expect.poll(() => [style.outlineStyle, style.outlineWidth, style.outlineOffset]).toEqual(["solid", "2px", "2px"]);
   });
 
-  it("shows that ring in full on an item that cannot be chosen now, which is dimmed only while it has no focus", async () => {
+  it("shows that ring, and the reason, in full on an item that cannot be chosen now, with focus and without: only its other parts are dimmed (rules.md, section 4)", async () => {
     await render(
       <Menu>
         <MenuTrigger>{OPEN}</MenuTrigger>
         <MenuContent>
           <MenuItem>{REMOVE}</MenuItem>
-          <MenuItem disabled>{BOOK}</MenuItem>
+          <MenuItem disabled>
+            {BOOK}
+            <MenuReason>{GROUP}</MenuReason>
+          </MenuItem>
           <MenuRadioGroup value="alter">
             <MenuRadioItem value="alter" disabled>
               {ALTER}
+              <MenuReason>{GROUP}</MenuReason>
             </MenuRadioItem>
           </MenuRadioGroup>
+          <MenuItem disabled aria-busy>
+            {OPEN}
+          </MenuItem>
         </MenuContent>
       </Menu>,
     );
@@ -131,12 +138,19 @@ describe("Menu", () => {
     await expect.element(page.getByRole("menuitem", { name: REMOVE })).toHaveFocus();
     await userEvent.keyboard("{ArrowDown}");
     const items = [page.getByRole("menuitem", { name: BOOK }), page.getByRole("menuitemradio", { name: ALTER })];
+    /** Each part of an item that shows a text or an icon, and how opaque the item and the part are. */
+    const parts = (item: Element) => [...item.childNodes].map((part) => (part instanceof Element ? `${part.textContent}: ${getComputedStyle(part).opacity} of ${getComputedStyle(item).opacity}` : "a bare text"));
     for (const [place, item] of items.entries()) {
       await expect.element(item).toHaveFocus();
-      await expect.poll(() => items.map((one) => getComputedStyle(one.element()).opacity)).toEqual(place === 0 ? ["1", "0.5"] : ["0.5", "1"]);
       const style = getComputedStyle(item.element());
       expect([style.outlineStyle, style.outlineWidth]).toEqual(["solid", "2px"]);
+      expect(parts(page.getByRole("menuitem", { name: BOOK }).element()), `with focus on item ${String(place)}`).toEqual([`${BOOK}: 0.5 of 1`, `${GROUP}: 1 of 1`]);
+      expect(parts(page.getByRole("menuitemradio", { name: ALTER }).element()), `with focus on item ${String(place)}`).toEqual([": 0.5 of 1", `${ALTER}: 0.5 of 1`, `${GROUP}: 1 of 1`]);
       await userEvent.keyboard("{ArrowDown}");
     }
+    // The reason is no part of the item's name: a screen reader reads it as the description that the caller gives.
+    await expect.element(page.getByRole("menuitem", { name: BOOK })).toHaveAccessibleName(BOOK);
+    // An item whose action runs is busy, not one that cannot be chosen: nothing of it is dimmed.
+    expect(parts(page.getByRole("menuitem", { name: OPEN }).element())).toEqual([`${OPEN}: 1 of 1`]);
   });
 });

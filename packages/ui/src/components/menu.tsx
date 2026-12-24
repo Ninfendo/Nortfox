@@ -3,7 +3,7 @@
 
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { CheckIcon } from "lucide-react";
-import type { ComponentProps } from "react";
+import { Children, type ComponentProps, type ReactNode } from "react";
 import { cn, type WithClassName } from "../cn.ts";
 
 /** A menu of actions, such as a row's menu and the user menu. Esc closes it, and focus goes back to its trigger. */
@@ -55,10 +55,24 @@ export function MenuLabel({ className, ...props }: WithClassName<MenuPrimitive.G
   return <MenuPrimitive.GroupLabel data-slot="dropdown-menu-label" {...props} className={cn("cn-dropdown-menu-label", className)} />;
 }
 
-/** An action of the menu. One that cannot be chosen now still takes the arrow keys' focus, and shows in full then, so its ring and its reason keep their contrast. */
+/**
+ * An item that cannot be chosen now: its label, its icon and its key are
+ * dimmed, not the item, so its focus ring, which the arrow keys still bring,
+ * and its MenuReason keep their contrast. An item whose action runs is busy
+ * (aria-busy), and dims nothing.
+ */
+const DIMMED = "data-disabled:not-aria-busy:*:not-data-[slot=dropdown-menu-reason]:opacity-50";
+
+/** The parts of an item, each a bare text in an element of its own, which can be dimmed. */
+function partsOf(children: ReactNode): ReactNode {
+  return Children.map(children, (child) => (typeof child === "string" ? <span>{child}</span> : child));
+}
+
+/** An action of the menu. */
 export function MenuItem({
   className,
   variant = "default",
+  children,
   ...props
 }: WithClassName<MenuPrimitive.Item.Props> & { readonly variant?: "default" | "destructive" | undefined }) {
   return (
@@ -67,9 +81,25 @@ export function MenuItem({
       data-variant={variant}
       {...props}
       className={cn(
-        "cn-dropdown-menu-item group/dropdown-menu-item relative flex cursor-default items-center select-none data-disabled:pointer-events-none data-disabled:opacity-50 data-disabled:focus-visible:opacity-100 [&_svg]:pointer-events-none [&_svg]:shrink-0",
+        "cn-dropdown-menu-item group/dropdown-menu-item relative flex cursor-default items-center select-none data-disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0",
+        DIMMED,
         className,
       )}
+    >
+      {partsOf(children)}
+    </MenuPrimitive.Item>
+  );
+}
+
+/** Why an item cannot be chosen now, beside its label and in full. A screen reader reads it as the item's description, which the caller gives. */
+export function MenuReason({ className, ...props }: ComponentProps<"span">) {
+  return (
+    <span
+      data-slot="dropdown-menu-reason"
+      aria-hidden
+      {...props}
+      // On the item that has focus, the fill behind it is darker: the item's own text colour holds there.
+      className={cn("text-xs text-muted-foreground [:focus>&]:text-accent-foreground", className)}
     />
   );
 }
@@ -86,7 +116,8 @@ export function MenuRadioItem({ className, children, ...props }: WithClassName<M
       data-slot="dropdown-menu-radio-item"
       {...props}
       className={cn(
-        "cn-dropdown-menu-radio-item relative flex cursor-default items-center select-none data-disabled:pointer-events-none data-disabled:opacity-50 data-disabled:focus-visible:opacity-100 [&_svg]:pointer-events-none [&_svg]:shrink-0",
+        "cn-dropdown-menu-radio-item relative flex cursor-default items-center select-none data-disabled:pointer-events-none [&_svg]:pointer-events-none [&_svg]:shrink-0",
+        DIMMED,
         className,
       )}
     >
@@ -95,7 +126,7 @@ export function MenuRadioItem({ className, children, ...props }: WithClassName<M
           <CheckIcon aria-hidden />
         </MenuPrimitive.RadioItemIndicator>
       </span>
-      {children}
+      {partsOf(children)}
     </MenuPrimitive.RadioItem>
   );
 }

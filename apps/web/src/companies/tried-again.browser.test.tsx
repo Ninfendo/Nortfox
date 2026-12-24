@@ -5,7 +5,8 @@
 // a choice or a leave runs, the control that started it is busy, with a
 // spinner. While "Försök igen" sends a failed one again, or reads failed
 // lists again, the look stays, busy, with the focus on its button; so it
-// does when that try fails too, also because the browser went offline. When
+// does when that try fails too, also because the browser went offline. The
+// look of a failed search goes with it, when the next search runs. When
 // the lists come, the focus goes on to the search field. The thin line of
 // lists that are read again moves no row. The people and companies are made
 // up.
@@ -174,6 +175,27 @@ describe("Försök igen in the lists of companies", () => {
     await expect.element(rowIn(place)).toBeVisible();
     await expect.element(look).not.toBeInTheDocument();
     await expect.element(page.getByRole(place === "the switcher" ? "combobox" : "searchbox", { name: t("companies.search") })).toHaveFocus();
+  });
+});
+
+describe("a search that failed", () => {
+  it.each(PLACES)("takes its look with it in %s: the next search shows none while it runs", async (place) => {
+    const next = deferred<ReturnType<typeof companiesPage>>();
+    const listCompanies = vi.fn((input?: { readonly query?: string | undefined }) =>
+      input?.query === undefined ? Promise.resolve(companiesPage([COMPANY, COMPANY_B])) : input.query === "aa" ? Promise.reject(FAILED()) : next.promise,
+    );
+    await openLists(place, { listCompanies });
+    await expect.element(rowIn(place)).toBeVisible();
+    const search = page.getByRole(place === "the switcher" ? "combobox" : "searchbox", { name: t("companies.search") });
+    await search.fill("aa");
+    const look = page.getByRole("alert").filter({ hasText: t("companies.list-failed") });
+    await expect.element(look).toBeVisible();
+    await search.fill("aab");
+    await expect.poll(() => listCompanies.mock.calls.some(([input]) => input?.query === "aab")).toBe(true);
+    await expect.element(look).not.toBeInTheDocument();
+    next.resolve(companiesPage([COMPANY_B]));
+    await expect.element(rowIn(place)).toBeVisible();
+    expect(page.getByRole("alert").elements()).toEqual([]);
   });
 });
 

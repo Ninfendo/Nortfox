@@ -4,9 +4,9 @@
 // holds, whatever answers later. A choice of company whose answer holds the
 // person as they were before the change moves the company alone, and the
 // session is read then; so does a retried choice whose key gives its first
-// answer again (D18). A refusal that stays on the screen, or in the
-// switcher's closed popover, follows the language, also the server's own
-// text. And the change's confirmation shows in one place: the frame's, or
+// answer again (D18). A refusal that stays on the screen, on a search field,
+// or in the switcher's closed popover, follows the language, also the
+// server's own text. And the change's confirmation shows in one place: the frame's, or
 // the company picker's page. The people and the companies are made up.
 
 import type { Operations, Profile, Session } from "@nortfox/client";
@@ -174,13 +174,36 @@ describe("a refusal that stays on the screen while the language changes", () => 
     expect(document.body.textContent).not.toContain(t("problem.idempotency-key-in-use"));
   });
 
-  it("shows a refused permission in the new language, with the permission that it names", async () => {
+  it("shows a refused permission in the new language, with the permission's label", async () => {
     const permission = "users:read";
-    const { next } = await appOf(SESSION_IN_COMPANY, "/", { getMe: () => Promise.reject(refusal(403, "permission-missing", t("problem.permission-missing", { permission }))) });
-    await expect.element(page.getByRole("alert")).toHaveTextContent(t("problem.permission-missing", { permission }));
+    const { next } = await appOf(SESSION_IN_COMPANY, "/", { getMe: () => Promise.reject(refusal(403, "permission-missing", t("problem.permission-missing", { permission }), { permission })) });
+    await expect.element(page.getByRole("alert")).toHaveTextContent(t("not-allowed.needs", { permission: t("permission.users:read") }));
     next(() => Promise.resolve(inEnglish(SESSION_IN_COMPANY)));
     window.dispatchEvent(new Event("focus"));
-    await expect.element(page.getByRole("alert")).toHaveTextContent(english("problem.permission-missing", { permission }));
+    await expect.element(page.getByRole("alert")).toHaveTextContent(english("not-allowed.needs", { permission: english("permission.users:read") }));
+  });
+
+  it.each(["the company picker", "the switcher"] as const)("shows the server's text of a refused search in the new language, on the search field of %s", async (place) => {
+    /** The server's text of a query that it refuses, in a language. */
+    const refused = (texts: typeof t) => texts("field.not-valid", { field: texts("field.subject", { pointer: "/query" }) });
+    const session = place === "the switcher" ? SESSION_IN_COMPANY : SESSION;
+    const { next } = await appOf(session, place === "the switcher" ? "/" : "/companies", {
+      listCompanies: (input) =>
+        input?.query === undefined
+          ? Promise.resolve(companiesPage([COMPANY, COMPANY_B]))
+          : Promise.reject(refusal(400, "invalid-request", t("problem.invalid-request"), { errors: [{ code: "invalid-value", pointer: "/query", detail: refused(t) }] })),
+    });
+    if (place === "the switcher") {
+      await page.getByRole("button", { name: starting(COMPANY.name) }).click();
+    }
+    const search = (name: string) => page.getByRole(place === "the switcher" ? "combobox" : "searchbox", { name });
+    await search(t("companies.search")).fill("Lambda");
+    await expect.element(search(t("companies.search"))).toHaveAccessibleDescription(refused(t));
+    next(() => Promise.resolve(inEnglish(session)));
+    window.dispatchEvent(new Event("focus"));
+    await expect.element(search(english("companies.search"))).toHaveAccessibleDescription(refused(english));
+    await expect.element(page.getByText(refused(english))).toBeVisible();
+    expect(document.body.textContent).not.toContain(refused(t));
   });
 });
 

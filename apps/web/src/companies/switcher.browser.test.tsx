@@ -27,12 +27,13 @@
 
 import type { Company, RecentCompanies, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
-import { initialsOf } from "@nortfox/ui";
+import { initialsOf, SidebarProvider } from "@nortfox/ui";
 import { Component, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { MemoryRouter, useLocation } from "react-router";
 import { render } from "vitest-browser-react";
+import { setColourScheme } from "../../test/colour-scheme.ts";
 import { COMPANY, COMPANY_B, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, choiceOf, companiesPage, deferred, fakeClient, madeUpCompanies, refusal } from "../../test/fake-client.ts";
 import { setForcedColours } from "../../test/forced-colours.ts";
 import { holdSearchWait } from "../../test/search-wait.ts";
@@ -58,7 +59,11 @@ function Shown({ onChosen }: { readonly onChosen: (session: Session) => void }) 
   // The frame keeps the switcher's choice (frame.tsx).
   const { choice, choose } = useChoose("switcher", onChosen);
   here = location.pathname;
-  return state.status === "signed-in" && state.session.company !== undefined ? <CompanySwitcher company={state.session.company} choice={choice} choose={choose} /> : null;
+  return state.status === "signed-in" && state.session.company !== undefined ? (
+    <SidebarProvider className="contents">
+      <CompanySwitcher company={state.session.company} choice={choice} choose={choose} />
+    </SidebarProvider>
+  ) : null;
 }
 
 /** The switcher of a person with the given companies, in a session that works in COMPANY. */
@@ -132,6 +137,30 @@ describe("the company switcher", () => {
       expect([style.outlineStyle, style.outlineWidth, style.boxShadow]).toEqual(["solid", "2px", "none"]);
     } finally {
       await setForcedColours("none");
+    }
+  });
+
+  it.each(["light", "dark"] as const)("marks the row that Enter chooses with an outline in a %s contrast theme, which takes the row's own colours away", async (scheme) => {
+    await setColourScheme(scheme);
+    await setForcedColours("active");
+    try {
+      await renderSwitcher([COMPANY, COMPANY_B]);
+      await open();
+      await expect.element(option(COMPANY_B.name)).toBeVisible();
+      await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+      await expect.element(option(COMPANY_B.name)).toHaveAttribute("aria-selected", "true");
+      const outlineOf = (name: string) => {
+        const { outlineStyle, outlineWidth, outlineOffset } = getComputedStyle(option(name).element());
+        return [outlineStyle, outlineWidth, outlineOffset];
+      };
+      // Inside the row, so the list that scrolls cuts none of it.
+      expect(outlineOf(COMPANY_B.name)).toEqual(["solid", "2px", "-2px"]);
+      expect(outlineOf(COMPANY.name)[0]).toBe("none");
+      await setForcedColours("none");
+      await expect.poll(() => outlineOf(COMPANY_B.name)[0]).toBe("none");
+    } finally {
+      await setForcedColours("none");
+      await setColourScheme("light");
     }
   });
 

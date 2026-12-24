@@ -7,7 +7,9 @@
 // logout, Swedish again. A read of the session that fails is no logout: its
 // look keeps the person's language. English comes in a file of its own, loaded once
 // through loadChunk: while it loads, the page shows nothing, so no page
-// shows two languages, and a file that fails reloads the page once. The
+// shows two languages, and a file that fails reloads the page once. While
+// the browser is offline, the page says "Kräver anslutning", in the language
+// it had, and the file is loaded again once the browser is online. The
 // people and companies are made up.
 
 import type { Session } from "@nortfox/client";
@@ -16,9 +18,11 @@ import { en } from "@nortfox/i18n/en";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { COMPANY, MY_APPEARANCE, NO_METHODS, SESSION, SESSION_IN_COMPANY, SIGNED_OUT, companiesPage, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
+import { goOffline, goOnline } from "../../test/online.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { chooseInUserMenu } from "../../test/user-menu.ts";
 import { pageLoad, reloading } from "./chunk-reload.tsx";
+import { SKELETON_AFTER_MS } from "./loading.tsx";
 import { TAB_CHANNEL } from "./tabs.ts";
 import { englishFile } from "./texts.tsx";
 
@@ -32,6 +36,7 @@ const load = englishFile.load;
 
 afterEach(async () => {
   vi.restoreAllMocks();
+  window.dispatchEvent(new Event("online"));
   englishFile.load = load;
   document.documentElement.lang = "sv";
   await page.viewport(1280, 800);
@@ -61,6 +66,36 @@ describe("the screens' texts", () => {
     await expect.poll(() => reload.mock.calls.length).toBe(1);
     expect(document.body.textContent).not.toContain(t("companies.title"));
     sessionStorage.clear();
+  });
+
+  // Before any test loads the English file too: the second load never ends here.
+  it("say Kräver anslutning while the English file waits for the connection, in the one language that the page has, and the file is loaded again once the browser is online", async () => {
+    const loads = vi.fn((): ReturnType<typeof load> => {
+      if (navigator.onLine) {
+        return new Promise(() => undefined);
+      }
+      window.dispatchEvent(new Event("vite:preloadError", { cancelable: true }));
+      return Promise.resolve(undefined as unknown as { readonly en: typeof en });
+    });
+    englishFile.load = loads;
+    const session = deferred<Session>();
+    await renderApp(fakeClient({ getSession: () => session.promise }), "/companies");
+    // The browser goes offline as the session answers, before the texts have come.
+    goOffline();
+    session.resolve(inEnglish(SESSION));
+    await expect.poll(() => loads.mock.calls.length).toBe(1);
+    const area = () => document.querySelector("[data-slot=page-loading]");
+    const place = page.getByText(t("outside.needs-connection"));
+    await expect.element(place).toBeVisible();
+    expect(area()?.contains(place.element())).toBe(true);
+    expect(area()?.getAttribute("aria-busy")).toBe("false");
+    expect(document.querySelector("[data-slot=loading]")).toBeNull();
+    expect(document.documentElement.lang).toBe("sv");
+    expect(document.body.textContent).not.toContain(english.t("outside.needs-connection"));
+    goOnline();
+    await expect.poll(() => loads.mock.calls.length).toBe(2);
+    await expect.poll(() => document.querySelector("[data-slot=page-loading][aria-busy=true] [data-slot=loading]"), { timeout: SKELETON_AFTER_MS + 2000 }).not.toBeNull();
+    expect(place.elements()).toEqual([]);
   });
 
   it("are the person's once signed in: English from its own file, with lang en, and nothing shown until it has come (D45)", async () => {

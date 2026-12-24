@@ -2,7 +2,8 @@
 
 // The three failure looks (issue #13, I30; S2's frame half; plan 2.9;
 // docs/design/rules.md, section 5). In the frame: a 403 shows the
-// you-may-not look, with what is needed and no retry; a 500 the
+// you-may-not look, with the label of the permission that is needed, that a
+// system administrator can grant it, and no retry; a 500 the
 // server-failed look, with "Försök igen" and "Kopiera fel-ID", which copies
 // the answer's error id; a timeout the same look with no error id; offline
 // one bar under the top bar, in the warning look with wifi-off, and every
@@ -10,7 +11,8 @@
 // it, beside the action or as a button's tooltip, and sends nothing;
 // a call that the browser's going offline failed shows the bar alone, never
 // the server-failed look, and lists that it would have read again keep
-// their rows; where a read has given nothing yet, "Kräver anslutning" stands
+// their rows; where a read has given nothing yet, the permissions that the
+// menu needs among them, "Kräver anslutning" stands
 // in its place, not a skeleton that never ends; a session that could not be
 // read so shows the offline bar, and is read again once the browser is
 // online; a refusal whose pointer names a field on the screen shows on that
@@ -68,12 +70,14 @@ afterEach(async () => {
 });
 
 describe("the failures in the frame (I30)", () => {
-  it("shows the you-may-not look for a 403: what is needed, and no retry", async () => {
+  it("shows the you-may-not look for a 403: the permission's label, who can grant it, and no retry (D44)", async () => {
     await page.viewport(1280, 800);
-    const detail = "Made-up detail of permission-missing: the permission users:read.";
-    await renderApp(frameClient(() => Promise.reject(refusal(403, "permission-missing", detail))), "/");
-    const look = page.getByRole("alert").filter({ hasText: detail });
+    const permission = "users:read";
+    await renderApp(frameClient(() => Promise.reject(refusal(403, "permission-missing", t("problem.permission-missing", { permission }), { permission }))), "/");
+    const look = page.getByRole("alert").filter({ hasText: t("not-allowed.needs", { permission: t("permission.users:read") }) });
     await expect.element(look).toBeVisible();
+    // The permission's name in the API is no word of the screen's.
+    expect(look.element().textContent).not.toContain(permission);
     expect(look.element().getAttribute("data-look")).toBe("not-allowed");
     expect(content()?.contains(look.element())).toBe(true);
     expect(page.getByRole("button", { name: t("outside.retry") }).elements()).toEqual([]);
@@ -115,14 +119,18 @@ describe("the failures in the frame (I30)", () => {
     await expect.element(page.getByRole("option", { name: new RegExp(`^${COMPANY_B.name}`, "u") })).toBeVisible();
     await userEvent.keyboard("{Escape}");
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    // A screen reader reads the text that comes into a status that stood there, empty, before it.
+    const header = document.querySelector("header");
+    const status = header?.nextElementSibling;
+    expect([status?.getAttribute("role"), status?.textContent]).toEqual(["status", ""]);
     goOffline();
     const bar = page.getByText(t("frame.offline"));
     await expect.element(bar).toBeVisible();
+    expect(status?.contains(bar.element())).toBe(true);
     const look = bar.element().closest("[data-look=offline]");
     expect(look).not.toBeNull();
     expect(look?.querySelector("svg")).not.toBeNull();
     // Directly under the top bar, the whole width of the content.
-    const header = document.querySelector("header");
     expect(look?.getBoundingClientRect().top).toBe(header?.getBoundingClientRect().bottom);
     expect(look?.getBoundingClientRect().width).toBe(header?.getBoundingClientRect().width);
     expect(content()?.contains(look ?? null)).toBe(false);
@@ -405,6 +413,57 @@ describe("a call that fails because the browser went offline while it ran", () =
     goOnline();
     await expect.poll(() => rows.elements().length).toBe(3);
   });
+
+  it.each(["waits for the connection", "is dropped by the network"] as const)(
+    "says Kräver anslutning in the menu, with no skeleton and nothing busy, when the first read of the permissions %s, and reads them once the browser is online",
+    async (how) => {
+      await page.viewport(1280, 800);
+      const session = deferred<Session>();
+      let me = deferred<Me>();
+      const getMe = vi.fn(() => me.promise);
+      await renderApp(frameClient(getMe, { getSession: () => session.promise }), "/");
+      if (how === "waits for the connection") {
+        // The data cache holds the frame's reads back, as it does when a frame comes just as the browser goes offline.
+        goOffline();
+        session.resolve(SESSION_IN_COMPANY);
+      } else {
+        session.resolve(SESSION_IN_COMPANY);
+        await expect.poll(() => getMe.mock.calls.length).toBe(1);
+        goOffline();
+        me.reject(dropped());
+        me = deferred();
+      }
+      const calls = how === "waits for the connection" ? 0 : 1;
+      const nav = page.getByRole("navigation", { name: t("frame.menu") });
+      await expect.element(nav.getByRole("status")).toHaveTextContent(t("outside.needs-connection"));
+      await expect.element(nav.getByText(t("outside.needs-connection"))).toBeVisible();
+      await new Promise((resolve) => setTimeout(resolve, SKELETON_AFTER_MS + 100));
+      expect(nav.element().getAttribute("aria-busy")).toBeNull();
+      expect(nav.element().querySelector("[data-slot=loading]")).toBeNull();
+      expect(getMe).toHaveBeenCalledTimes(calls);
+      // The entry that needs no permission stays.
+      await expect.element(nav.getByRole("link", { name: t("start.title") })).toBeVisible();
+      // Collapsed to its icons, the sidebar has room for an icon, and the words show as its tooltip, as the entries' do.
+      await page.getByRole("button", { name: t("frame.menu"), exact: true }).click();
+      await expect.poll(() => document.querySelector("[data-slot=sidebar-container]")?.getBoundingClientRect().width).toBe(56);
+      const words = nav.getByText(t("outside.needs-connection"));
+      await expect.poll(() => words.element().getBoundingClientRect().width).toBe(1);
+      const icon = nav.getByRole("status").element().querySelector("svg");
+      expect(icon?.checkVisibility()).toBe(true);
+      const drawn = icon?.getBoundingClientRect();
+      expect(drawn?.left).toBeGreaterThanOrEqual(0);
+      expect(drawn?.right).toBeLessThanOrEqual(56);
+      await nav.getByRole("status").hover();
+      await expect.poll(() => document.querySelector("[data-slot=tooltip-content]")?.textContent).toBe(t("outside.needs-connection"));
+      goOnline();
+      await expect.poll(() => getMe.mock.calls.length).toBe(calls + 1);
+      await expect.element(nav.getByRole("status")).not.toBeInTheDocument();
+      await expect.element(nav).toHaveAttribute("aria-busy", "true");
+      me.resolve(meIn(SESSION_IN_COMPANY, []));
+      await expect.element(nav).not.toHaveAttribute("aria-busy");
+      expect(page.getByRole("alert").elements()).toEqual([]);
+    },
+  );
 
   it("says Kräver anslutning where Kortkommandon's switch goes, and reads it again once the browser is online, with a skeleton meanwhile", async () => {
     await page.viewport(1280, 800);

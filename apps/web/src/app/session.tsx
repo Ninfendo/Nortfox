@@ -66,7 +66,7 @@ export interface SessionApi {
    * it is after news that comes meanwhile.
    */
   readonly choosing: () => Choosing;
-  /** The person logged out: the session has ended, and the other tabs hear of it. */
+  /** The person logged out, or chose to and the session had ended: the login page shows, and the other tabs hear of it. */
   readonly loggedOut: () => void;
   /**
    * The server ended the person's membership of a company: the session is

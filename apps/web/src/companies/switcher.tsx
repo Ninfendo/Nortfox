@@ -19,7 +19,8 @@
 // at its foot opens the picker's page. A failure of the lists stands in their
 // place, and the search stays; a failure of "Senaste" counts only while it
 // shows, so not during a search. While the failure shows, no row and no
-// count line show, and the keys reach no row. A switch calls selectCompany
+// count line show, and the keys reach no row. The active row has a fill,
+// and in a contrast theme an outline. A switch calls selectCompany
 // with a key, and its row is busy with a spinner while it runs; the frame
 // takes the session it answers. The frame keeps the
 // choice: a switch that fails after the popover closed, or after the sheet
@@ -28,7 +29,8 @@
 // choice's company brings (choose.tsx). Each opening is a list of its own, which
 // chooses one company at a time. When the sidebar is
 // collapsed to its icons, the button shows the initials alone, and keeps
-// the name and the number for a screen reader. While the lists load, a
+// the name and the number for a screen reader and as a tooltip while the
+// popover is closed. While the lists load, a
 // skeleton shows after 300 ms; each opening reads them again, and the rows
 // it showed stay where they are, with the thin line above them (rules.md,
 // section 5). While the browser is offline, each row and "Alla företag" say
@@ -38,7 +40,7 @@
 // it has no row at all (list-failure.tsx).
 
 import type { Company, CompanyChoice } from "@nortfox/client";
-import { FieldError, initialsOf, Popover, PopoverContent, PopoverTrigger, Spinner } from "@nortfox/ui";
+import { FieldError, initialsOf, Popover, PopoverContent, PopoverTrigger, Spinner, Tooltip, TooltipTrigger, useSidebar } from "@nortfox/ui";
 import { CheckIcon, ChevronsUpDown } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type Ref, type RefObject } from "react";
 import { Link } from "react-router";
@@ -49,6 +51,7 @@ import { refusalTextOf, type Chooser, type ChoiceList } from "./choose.tsx";
 import { CompanyName } from "./company-name.tsx";
 import { ListFailure, ListsOffline, queryProblemOf, useListReads } from "./list-failure.tsx";
 import { POPOVER_ROWS, SEARCH_MAX_LENGTH, useCompanyPages, useRecentCompanies, useSearch } from "./lists.ts";
+import { NamesTip } from "./names-tip.tsx";
 import { RowFailure } from "./row-failure.tsx";
 
 export interface CompanySwitcherProps extends Chooser {
@@ -60,6 +63,7 @@ export interface CompanySwitcherProps extends Chooser {
 
 export function CompanySwitcher({ company, choice, choose, buttonRef }: CompanySwitcherProps) {
   const { t } = useTexts();
+  const { state, narrow } = useSidebar();
   const [open, setOpen] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const close = useCallback(() => {
@@ -67,24 +71,31 @@ export function CompanySwitcher({ company, choice, choose, buttonRef }: CompanyS
   }, []);
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger
-        ref={buttonRef}
-        render={
-          <button
-            type="button"
-            className="flex w-full min-w-0 items-center gap-2 overflow-hidden rounded-md p-2 text-left outline-none group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0.5 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
-          />
-        }
-      >
-        <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-md bg-sidebar-primary text-xs font-medium text-sidebar-primary-foreground">
-          {initialsOf(company.name)}
-        </span>
-        <span className="flex min-w-0 flex-1 flex-col group-data-[collapsible=icon]:sr-only">
-          <span className="truncate text-sm font-medium">{company.name}</span>
-          <span className="truncate text-xs text-sidebar-secondary">{company.organizationNumber}</span>
-        </span>
-        <ChevronsUpDown aria-hidden className="size-4 shrink-0 group-data-[collapsible=icon]:hidden" />
-      </PopoverTrigger>
+      <Tooltip disabled={open || state === "expanded" || narrow}>
+        <PopoverTrigger
+          ref={buttonRef}
+          render={
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  className="flex w-full min-w-0 items-center gap-2 overflow-hidden rounded-md p-2 text-left outline-none group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0.5 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+                />
+              }
+            />
+          }
+        >
+          <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-md bg-sidebar-primary text-xs font-medium text-sidebar-primary-foreground">
+            {initialsOf(company.name)}
+          </span>
+          <span className="flex min-w-0 flex-1 flex-col group-data-[collapsible=icon]:sr-only">
+            <span className="truncate text-sm font-medium">{company.name}</span>
+            <span className="truncate text-xs text-sidebar-secondary">{company.organizationNumber}</span>
+          </span>
+          <ChevronsUpDown aria-hidden className="size-4 shrink-0 group-data-[collapsible=icon]:hidden" />
+        </PopoverTrigger>
+        <NamesTip name={company.name} more={company.organizationNumber} />
+      </Tooltip>
       <PopoverContent
         align="start"
         initialFocus={search}
@@ -196,7 +207,8 @@ function Lists({ company, choice, choose, close, search }: ListsProps) {
           onPointerMove={() => {
             setActive(key);
           }}
-          className="flex cursor-default items-center gap-2 rounded-md p-2 aria-selected:bg-accent aria-selected:text-accent-foreground"
+          // A contrast theme takes the fill away. Focus stays in the search, so the active row has no ring of its own there.
+          className="flex cursor-default items-center gap-2 rounded-md p-2 aria-selected:bg-accent aria-selected:text-accent-foreground forced-colors:aria-selected:outline-2 forced-colors:aria-selected:-outline-offset-2 forced-colors:aria-selected:outline-[Highlight]"
         >
           <CompanyName choice={one} reason={reason} />
           {running && <Spinner />}

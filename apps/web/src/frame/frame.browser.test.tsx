@@ -10,7 +10,8 @@
 // the scrim or an item gives focus back to the toggle, also where a click
 // gave the toggle no focus, as in Safari and in Firefox on macOS. From 768 px
 // the toggle "Meny" collapses the sidebar to its icons: each entry's label
-// shows as a tooltip, and the company switcher stays inside the sidebar.
+// shows as a tooltip, and so do the names on the company switcher's and the
+// user menu's buttons, which stay inside the sidebar.
 // The sidebar and the padding follow 768 px with a larger default font
 // too, where Tailwind's md, 48rem, would move.
 // The current entry is found as the routes match an address, with a
@@ -36,6 +37,7 @@ import { useQuery } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { COMPANY, COMPANY_B, MY_APPEARANCE, SESSION, SESSION_IN_COMPANY, choiceOf, companiesPage, deferred, fakeClient, madeUpCompanies, meIn, refusal } from "../../test/fake-client.ts";
+import { motionEnded } from "../../test/contrast.ts";
 import { setDefaultFontSize } from "../../test/font-size.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { coveredOrHidden } from "../../test/seen.ts";
@@ -280,6 +282,46 @@ describe("the frame", () => {
     await expect.poll(() => document.querySelector("[data-slot=sidebar-container]")?.getBoundingClientRect().width).toBe(56);
     await start.hover();
     await expect.poll(() => document.querySelector("[data-slot=tooltip-content]")?.textContent).toBe(t("start.title"));
+  });
+
+  it.each([
+    ["the company switcher", () => page.getByRole("button", { name: new RegExp(`^${COMPANY.name}`, "u") }), "dialog", [COMPANY.name, COMPANY.organizationNumber]],
+    ["the user menu", () => userMenuButton(), "menu", [SESSION.user.name, COMPANY.name]],
+  ] as const)("shows the names of %s's button as a tooltip when the sidebar is collapsed to its icons, and none beside the names or while it is open (app-shell.md)", async (_which, control, opens, names) => {
+    await page.viewport(1280, 800);
+    const tooltip = () => document.querySelector("[data-slot=tooltip-content]");
+    await renderApp(rechoiceClient([], []).client, "/");
+    await expect.element(control()).toBeVisible();
+    await control().hover();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(tooltip()).toBeNull();
+    await toggle(t("frame.menu")).click();
+    await expect.poll(() => document.querySelector("[data-slot=sidebar-container]")?.getBoundingClientRect().width).toBe(56);
+    await control().hover();
+    await expect.poll(() => [...(tooltip()?.querySelectorAll("span") ?? [])].map((line) => line.textContent)).toEqual(names);
+    // Beside the button, not over it, once it has come to rest.
+    await motionEnded();
+    expect(tooltip()?.getBoundingClientRect().left).toBeGreaterThanOrEqual(control().element().getBoundingClientRect().right);
+    expect(tooltip()?.getBoundingClientRect().right).toBeLessThanOrEqual(1280);
+    // What the button opens names the same: no tooltip stands beside it.
+    await control().click();
+    await expect.element(page.getByRole(opens)).toBeVisible();
+    await expect.poll(tooltip).toBeNull();
+    // Also when the pointer leaves the button and comes back to it.
+    await page.getByRole(opens).hover();
+    await control().hover({ force: true });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(tooltip()).toBeNull();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(page.getByRole(opens)).not.toBeInTheDocument();
+    // In the sheet the names always show, also after the sidebar was collapsed.
+    await page.viewport(767, 800);
+    await toggle(t("frame.open-menu")).click();
+    await expect.element(control()).toBeVisible();
+    await expect.poll(tooltip).toBeNull();
+    await control().hover();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(tooltip()).toBeNull();
   });
 
   it.each([360, 1280])("shows a failed logout of the user menu in full at the top of the content area at %i px, and Försök igen sends it again", async (width) => {

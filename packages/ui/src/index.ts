@@ -40,7 +40,7 @@ export {
 export { Alert, AlertAction, AlertDescription, AlertTitle, Badge, badgeVariants, ScrollArea, ScrollBar, Separator, Skeleton } from "./components/display.tsx";
 export { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet, Input, Label } from "./components/field.tsx";
 export { Initials, initialsOf } from "./components/initials.tsx";
-export { Menu, MenuContent, MenuGroup, MenuItem, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuShortcut, MenuTrigger } from "./components/menu.tsx";
+export { Menu, MenuContent, MenuGroup, MenuItem, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuReason, MenuSeparator, MenuShortcut, MenuTrigger } from "./components/menu.tsx";
 export {
   Popover,
   PopoverContent,

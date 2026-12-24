@@ -9,7 +9,7 @@ import { sv, translator } from "@nortfox/i18n";
 import { afterEach, describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import { setColourScheme } from "../../test/colour-scheme.ts";
-import { textContrast } from "../../test/contrast.ts";
+import { motionEnded, textContrast } from "../../test/contrast.ts";
 import { COMPANY, MY_APPEARANCE, SESSION_IN_COMPANY, companiesPage, fakeClient, meIn } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
 
@@ -47,7 +47,7 @@ describe("the hint of an empty search", () => {
     const search = page.getByPlaceholder(t("companies.search"));
     await expect.element(search).toBeVisible();
     // The popover's fade from nothing has ended.
-    await expect.poll(() => document.getAnimations().filter((one) => one.playState === "running").length).toBe(0);
+    await motionEnded();
     expect(textContrast(search.element(), "::placeholder")).toBeGreaterThanOrEqual(4.5);
   });
 });

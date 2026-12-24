@@ -97,12 +97,15 @@ describe("the user menu", () => {
     // The header, the first of the menu's parts, holds these alone: no e-mail address, as on the button (D54).
     expect(menu.element().firstElementChild?.textContent).toBe(`${SESSION.user.name}${COMPANY.name}${t("companies.system-administrator")}`);
     expect(menu.element().textContent).not.toContain(SESSION.user.email);
-    const items = menu.getByRole("menuitem").elements();
-    expect(items.map((item) => item.textContent)).toEqual([`${t("user-menu.language")}${t("language.sv")}`, `${t("user-menu.shortcuts")}${t("shortcuts.key.help")}`, t("session.logout")]);
-    // A separator before the logout, and none of part 5's or slice 2g's entries yet.
-    const separators = menu.getByRole("separator").elements();
-    expect(separators.length).toBeGreaterThan(0);
-    expect(separators.at(-1)?.compareDocumentPosition(items.at(-1) as Element)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    // A separator under the header and one before the logout, and none of part 5's or slice 2g's entries yet.
+    const parts = [...menu.element().querySelectorAll("[role=separator], [role=menuitem]")];
+    expect(parts.map((part) => (part.getAttribute("role") === "separator" ? "a separator" : part.textContent))).toEqual([
+      "a separator",
+      `${t("user-menu.language")}${t("language.sv")}`,
+      `${t("user-menu.shortcuts")}${t("shortcuts.key.help")}`,
+      "a separator",
+      t("session.logout"),
+    ]);
     await userEvent.keyboard("{Escape}");
     await expect.element(userMenuButton()).toHaveFocus();
   });
@@ -297,10 +300,15 @@ describe("the user menu", () => {
     const out = page.getByRole("menuitem", { name: t("session.logout") });
     await expect.element(out).toHaveAccessibleDescription(t("outside.needs-connection"));
     await expect.element(out).toHaveAttribute("aria-disabled", "true");
+    // The words show beside the entry too, not only to a screen reader.
+    await expect.element(out.getByText(t("outside.needs-connection"))).toBeVisible();
     await page.getByRole("menuitem", { name: starting(t("user-menu.language")) }).click();
     const englishItem = page.getByRole("menuitemradio", { name: t("language.en") });
-    await expect.element(englishItem).toHaveAccessibleDescription(t("outside.needs-connection"));
-    await expect.element(englishItem).toHaveAttribute("aria-disabled", "true");
+    for (const item of [page.getByRole("menuitemradio", { name: t("language.sv") }), englishItem]) {
+      await expect.element(item).toHaveAccessibleDescription(t("outside.needs-connection"));
+      await expect.element(item).toHaveAttribute("aria-disabled", "true");
+      await expect.element(item.getByText(t("outside.needs-connection"))).toBeVisible();
+    }
     await englishItem.click({ force: true });
     await out.click({ force: true });
     await new Promise((resolve) => setTimeout(resolve, 100));
