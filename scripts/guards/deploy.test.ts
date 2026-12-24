@@ -379,6 +379,10 @@ describe("the compose file's server and Caddy", () => {
     "so Caddy does not start without the install's host name.";
   /** The server's environment, which follows its build. */
   const SERVER_BUILD = "      dockerfile: deploy/server/Dockerfile\n    environment:\n";
+  /** The problem of a BankID setting that the compose file gives a value of its own, or leaves out. */
+  const BANKID_SETTING = (name: string): string =>
+    `deploy/compose.yaml: services.server.environment.${name} must be \${${name}:-}: the install's deploy/.env sets it or leaves it unset, ` +
+    "and the compose file gives it no value of its own, so no install gets BankID's test environment or the test-install mark by default.";
 
   it.each([
     [
@@ -414,6 +418,18 @@ describe("the compose file's server and Caddy", () => {
       '      NORTFOX_TRUST_PROXY: "0"\n',
       'deploy/compose.yaml: services.server.environment.NORTFOX_TRUST_PROXY must be "1": Caddy stands in front of the server, ' +
         "so the server reads each request's address from the hop that Caddy adds to X-Forwarded-For.",
+    ],
+    ["a fixed BankID environment", "${NORTFOX_BANKID_ENVIRONMENT:-}", "test", BANKID_SETTING("NORTFOX_BANKID_ENVIRONMENT")],
+    ["a default for the BankID environment", "${NORTFOX_BANKID_ENVIRONMENT:-}", "${NORTFOX_BANKID_ENVIRONMENT:-test}", BANKID_SETTING("NORTFOX_BANKID_ENVIRONMENT")],
+    ["a fixed BankID certificate file", "${NORTFOX_BANKID_CERTIFICATE_FILE:-}", "/run/secrets/bankid-certificate", BANKID_SETTING("NORTFOX_BANKID_CERTIFICATE_FILE")],
+    ["no line for the BankID passphrase file", "      NORTFOX_BANKID_PASSPHRASE_FILE: ${NORTFOX_BANKID_PASSPHRASE_FILE:-}\n", "", BANKID_SETTING("NORTFOX_BANKID_PASSPHRASE_FILE")],
+    ["a fixed test-install mark", "${NORTFOX_TEST_INSTALL:-}", '"1"', BANKID_SETTING("NORTFOX_TEST_INSTALL")],
+    ["a default for the test-install mark", "${NORTFOX_TEST_INSTALL:-}", "${NORTFOX_TEST_INSTALL:-1}", BANKID_SETTING("NORTFOX_TEST_INSTALL")],
+    [
+      "the gone NORTFOX_BANKID_PROVIDER",
+      "      NORTFOX_TEST_INSTALL: ${NORTFOX_TEST_INSTALL:-}\n",
+      "      NORTFOX_TEST_INSTALL: ${NORTFOX_TEST_INSTALL:-}\n      NORTFOX_BANKID_PROVIDER: ${NORTFOX_BANKID_PROVIDER:-}\n",
+      "deploy/compose.yaml: services.server.environment sets NORTFOX_BANKID_PROVIDER, which is gone: the server does not start with it. BankID's settings are NORTFOX_BANKID_ENVIRONMENT, NORTFOX_BANKID_CERTIFICATE_FILE and NORTFOX_BANKID_PASSPHRASE_FILE.",
     ],
     ["the server with the owner's password as a secret", "      - app-password\n      - install-key\n", "      - app-password\n      - install-key\n      - owner-password\n", SERVER_SECRETS],
     ["the server without the install secret", "      - app-password\n      - install-key\n", "      - app-password\n", SERVER_SECRETS],

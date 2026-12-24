@@ -6,13 +6,18 @@
 // guard pins beside the registry, there and in decision 3, the fields that
 // Apple's form POST checks, the MCP login's
 // lifetimes, the limit of each
-// address, the challenge of /mcp, the limits on guessing, and the lifetimes
-// and forms of the person's reset link, e-mail code and recovery code. This
-// test reads those places of the text and holds them to the code, so a
-// change of either changes both.
+// address, the challenge of /mcp, the limits on guessing, the lifetimes
+// and forms of the person's reset link, e-mail code and recovery code, and
+// BankID's: that an install's BankID settings give it its provider, how many
+// BankID operations refuse without one, and that the texts in the BankID app
+// stand in their own paragraph alone, with a verification's in the person's
+// language. This test reads those places of
+// the text and holds them to the code, so a change of either changes both.
 
 import { readFileSync } from "node:fs";
-import { ChangeVerification, Verification } from "@nortfox/contract";
+import { ChangeVerification, REGISTRY, Verification } from "@nortfox/contract";
+import { sv } from "@nortfox/i18n";
+import { en } from "@nortfox/i18n/en";
 import { describe, expect, it } from "vitest";
 import { TOKEN_LETTERS } from "../auth/tokens.ts";
 import { EMAIL_CODE_MINUTES, RESET_LINK_MINUTES, RESET_PAGE, RESET_PASSWORD } from "../mail/texts.ts";
@@ -220,5 +225,45 @@ describe("docs/api.md's MCP", () => {
     expect(who).toContain(`\`WWW-Authenticate: ${mcpChallenge("<origin>")}\``);
     expect(who).toContain('with `error="invalid_token"` in the challenge');
     expect(mcpChallenge("<origin>", "invalid_token")).toBe(`${mcpChallenge("<origin>")}, error="invalid_token"`);
+  });
+});
+
+describe("docs/api.md's BankID", () => {
+  it("says that an install has a BankID provider once its BankID settings set one up, and nowhere that none has one", () => {
+    const methods = lineStarting(section("## Signing in"), "The login page learns the methods from `getLoginMethods`");
+    expect(methods).toContain("`bankId`, whether the install has a BankID provider, which it has once its BankID settings set one up (BankID, below);");
+    const bankId = section("### BankID")[1] ?? "";
+    expect(bankId).toContain("once the install has set up BankID with its settings ([deploy/README.md](../deploy/README.md))");
+    for (const line of LINES) {
+      expect(line, "docs/api.md says that no install has a BankID provider until a slice ships one.").not.toMatch(/none has until|no provider ships|until a real provider|before slice 2f|until slice 2f/i);
+    }
+  });
+
+  it("counts, among the operations that refuse with no provider, every BankID operation of the registry, both cancels among them", () => {
+    // Each BankID operation's description says how it answers an install with no provider.
+    const bankIdOperations = REGISTRY.filter((operation) => operation.operationId.includes("BankId"));
+    expect(bankIdOperations.map((operation) => operation.operationId)).toEqual(expect.arrayContaining(["cancelBankIdLogin", "cancelBankIdVerification"]));
+    for (const operation of bankIdOperations) {
+      expect(operation.description, operation.operationId).toContain("With no BankID provider set up for the install, it gets 422 bankid-not-configured.");
+    }
+    const refusing = REGISTRY.filter((operation) => operation.description.includes("it gets 422 bankid-not-configured"));
+    expect(refusing).toEqual(bankIdOperations);
+    const bankId = section("### BankID")[1] ?? "";
+    expect(bankId).toContain(`with none of them the install has no provider, each of the ${countWord(bankIdOperations.length).toLowerCase()} BankID operations gets 422 \`bankid-not-configured\`, and nothing is written.`);
+  });
+
+  it("gives the texts in the BankID app in their own paragraph alone, with a verification's in the person's language", () => {
+    // A catalogue's value is a text, or the forms of a plural; the app's texts are texts.
+    const catalogues: readonly Readonly<Record<string, unknown>>[] = [sv, en];
+    const texts = catalogues.flatMap((catalogue) => Object.entries(catalogue).flatMap(([key, text]) => (key.startsWith("bankid.app-text.") && typeof text === "string" ? [text] : [])));
+    expect(texts).toHaveLength(14);
+    const own = lineStarting(section("### BankID"), "**The text in the BankID app.**");
+    expect(own).toContain("A verification's is in the person's language");
+    expect(own).toContain(`A sign-in's is "${sv["bankid.app-text.login"]}", in Swedish`);
+    for (const line of LINES.filter((each) => each !== own)) {
+      for (const text of texts) {
+        expect(line.includes(text), `docs/api.md gives the BankID app's text "${text}" outside "The text in the BankID app".`).toBe(false);
+      }
+    }
   });
 });

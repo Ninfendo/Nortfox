@@ -10,7 +10,7 @@
 // a change here that lowers it fails there. Every error goes to the safe
 // report (api/report.ts). The install's mail goes through its SMTP server,
 // when it has one set up (mail/smtp.ts), its BankID sign-ins through its
-// BankID provider, when it has one (none ships yet: config.ts), and its OIDC
+// BankID provider, when its settings set one up (config.ts), and its OIDC
 // sign-ins through the providers of its providers file, with openid-client's
 // own fetch and https alone (modules/auth/oidc.ts).
 

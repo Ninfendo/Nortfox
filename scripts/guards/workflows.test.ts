@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { createTestRepo, FAKE_LIST, FAKE_WORDS, type TestRepo } from "../testing/repo.ts";
-import { actionPins, APPROVAL_EVENT_TYPES, approvalsProblems, block, children, listOf } from "./workflows.ts";
+import { actionPins, APPROVAL_EVENT_TYPES, BANKID_TEST, approvalsProblems, bankIdTestProblems, block, children, listOf } from "./workflows.ts";
 
 const approvals = readFileSync(new URL("../../.github/workflows/approvals.yml", import.meta.url), "utf8");
 const ci = readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8").replaceAll("\r\n", "\n");
@@ -969,5 +969,209 @@ describe("the CI workflow", () => {
     expect(script(workflow, "One")).toBe("echo one\n\necho two");
     expect(() => script(workflow, "Two")).toThrow('The step "Two" has no "run: |".');
     expect(() => step(workflow, "Three")).toThrow('No step is named "Three".');
+  });
+});
+
+// The test against BankID's test environment (slice 2f, part 4; issue
+// section 11; PL6): a workflow of its own, on a schedule and on demand, that
+// reads only contents, pins each action as ci.yml does and the zip's SHA-256,
+// checks that hash before it opens the zip, fetches over https alone, uses no
+// secret, and that no required check needs. The pins come from ci.yml, so a
+// move of a pin there moves it here too. Outside run: it keeps to the plain
+// YAML of the approval workflow, so a quoted key or a space before a colon
+// hides no trigger, scope or job. Its run: steps are read whole, the one-line
+// ones too: one fetch, one unzip, and every checkout without credentials.
+
+describe("the BankID test workflow", () => {
+  const bankIdTest = readFileSync(new URL("../../.github/workflows/bankid-test.yml", import.meta.url), "utf8").replaceAll("\r\n", "\n");
+  const ciText = readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8").replaceAll("\r\n", "\n");
+
+  /** The workflow with one text replaced; the replaced text must be there. */
+  function withChange(from: string, to: string): string {
+    expect(bankIdTest).toContain(from);
+    return bankIdTest.replace(from, to);
+  }
+
+  /** The use of `action` in ci.yml, "name@SHA # version", as the BankID workflow must give it too. */
+  function ciUse(action: string): string {
+    const use = new RegExp(`uses: (${action.replace("/", "\\/")}@[0-9a-f]{40} # v[0-9.]+)$`, "m").exec(ciText)?.[1];
+    if (use === undefined) {
+      throw new Error(`ci.yml does not use ${action}.`);
+    }
+    return use;
+  }
+
+  it("the BankID test workflow runs on a schedule and on demand, reads only contents, pins its actions and the zip's hash, uses no secret, and no required check needs it", () => {
+    expect(bankIdTestProblems(bankIdTest, ciText)).toEqual([]);
+    expect([...children(block(bankIdTest, "on") ?? []).keys()]).toEqual(["schedule", "workflow_dispatch"]);
+    expect(bankIdTest).toContain('    - cron: "17 5 * * 1"\n');
+    expect((block(bankIdTest, "permissions") ?? []).filter((line) => line.trim() !== "" && !line.trimStart().startsWith("#"))).toEqual(["  contents: read # check out the code"]);
+    // The zip's hash, as the main session took it by hand from BankID's CDN on 2026-12-23.
+    expect(bankIdTest).toContain("          ZIP_SHA256: 62f3b661edce5095a692c083456dc20d72b1422e7b6682e55704fd61619ad4c2\n");
+    expect(bankIdTest).toContain(`          ZIP_URL: ${BANKID_TEST.zipUrl}\n`);
+    for (const action of ["actions/checkout", "pnpm/action-setup", "actions/setup-node"]) {
+      expect(bankIdTest).toContain(`uses: ${ciUse(action)}\n`);
+    }
+    expect(bankIdTest).not.toMatch(/\bsecrets\b/i);
+    // CI OK needs every CI job, and none of this workflow.
+    const needs = /^ {4}needs: \[([^\]]*)\]$/m.exec(ciText.slice(ciText.indexOf("\n  ci-ok:\n")))?.[1]?.split(",").map((need) => need.trim());
+    expect(needs).toEqual(["build", "browser", "workflows", "backup", "compose"]);
+    expect(BANKID_TEST.requiredChecks).toEqual(["CI OK", "Names", "Owner OK", "Outside approval", "Review OK"]);
+  });
+
+  const TRIGGERS = (on: string): string => `The BankID test workflow runs on a schedule and on demand alone: schedule and workflow_dispatch. It runs on ${on}.`;
+  const SCHEDULE = 'The BankID test workflow\'s schedule is one cron line a week, such as "17 5 * * 1": a minute, an hour, * *, and a day of the week.';
+  const PERMISSIONS = "The BankID test workflow's permissions are contents: read, and nothing else: it checks out the code and writes nothing.";
+  const JOB_PERMISSIONS = "No job of the BankID test workflow sets permissions: the workflow's contents: read holds for each.";
+  const SECRETS = "The BankID test workflow uses no secret: it fetches BankID's public test certificate and holds its published passphrase.";
+  const PIN = (use: string): string =>
+    `The BankID test workflow uses "${use}". Each action is pinned to a full commit SHA with its version in a comment, as ci.yml pins the same action.`;
+  const CREDENTIALS = "Each checkout of the BankID test workflow keeps no credentials: persist-credentials: false.";
+  const SHELL = "No step of the BankID test workflow sets its shell, and it has no defaults: each run: step runs in bash, whose lines the guard reads.";
+  const ANCHOR = "The workflow uses a YAML anchor or alias. They copy lines without the guard seeing them.";
+  const BACKSLASH = "The workflow holds a backslash outside run:. YAML reads it as an escape in a quoted text.";
+  const EXPRESSION = "A run: step of the BankID test workflow holds an expression. Pass the value in through env instead.";
+  const FETCH =
+    `The BankID test workflow fetches once, before the hash check: the zip, with curl --fail --proto =https --proto-redir =https --tlsv1.2 from ZIP_URL, ${BANKID_TEST.zipUrl}. ` +
+    "No other line of its run: steps names a tool that fetches.";
+  const HASH = "The BankID test workflow pins the zip's SHA-256 in ZIP_SHA256, 64 hexadecimal digits, and checks it with sha256sum --check --strict before it opens the zip.";
+  const UNZIP =
+    `The BankID test workflow takes ${BANKID_TEST.p12} alone out of the zip, into $RUNNER_TEMP, after the hash check. ` +
+    "No other line of its run: steps names a tool that opens an archive.";
+  const PASSPHRASE = `The BankID test workflow holds BankID's published test passphrase in TEST_PASSPHRASE, with a note above it that names its source, ${BANKID_TEST.passphraseSource}.`;
+  const RUN = "The BankID test workflow's last step runs pnpm test:bankid-live with NORTFOX_BANKID_ENVIRONMENT test and NORTFOX_TEST_INSTALL 1.";
+  /** The checkout pinned to another SHA than the workflows give it. */
+  const OTHER_CHECKOUT = `actions/checkout@${otherSha(pinOf("actions/checkout").sha)} # ${pinOf("actions/checkout").version}`;
+  const JOB = (found: string): string =>
+    `The BankID test workflow has one job, bankid-test-environment, named so, which is none of the required checks: CI OK, Names, Owner OK, Outside approval and Review OK. It has ${found}.`;
+
+  it.each([
+    ["a push trigger", "  workflow_dispatch:\n", "  workflow_dispatch:\n  push:\n    branches: [main]\n", TRIGGERS("schedule, workflow_dispatch and push")],
+    ["a pull_request trigger", "  workflow_dispatch:\n", "  workflow_dispatch:\n  pull_request:\n", TRIGGERS("schedule, workflow_dispatch and pull_request")],
+    ["no demand", "  workflow_dispatch:\n", "", TRIGGERS("schedule")],
+    ["no schedule", '  schedule:\n    - cron: "17 5 * * 1"\n', "", TRIGGERS("workflow_dispatch")],
+    ["a schedule of every minute", '    - cron: "17 5 * * 1"\n', '    - cron: "* * * * *"\n', SCHEDULE],
+    ["a schedule of every day", '    - cron: "17 5 * * 1"\n', '    - cron: "17 5 * * *"\n', SCHEDULE],
+    ["two schedules", '    - cron: "17 5 * * 1"\n', '    - cron: "17 5 * * 1"\n    - cron: "17 5 * * 4"\n', SCHEDULE],
+    ["a write scope", "  contents: read # check out the code\n", "  contents: write\n", PERMISSIONS],
+    ["a second scope", "  contents: read # check out the code\n", "  contents: read # check out the code\n  id-token: write\n", PERMISSIONS],
+    ["no permissions", "permissions:\n  contents: read # check out the code\n", "", PERMISSIONS],
+    ["a job's own permissions", "    timeout-minutes: 15\n", "    timeout-minutes: 15\n    permissions:\n      contents: read\n", JOB_PERMISSIONS],
+    ["a secret in an env", "          TEST_PASSPHRASE: qwerty123\n", "          TEST_PASSPHRASE: ${{ secrets.BANKID_PASSPHRASE }}\n", SECRETS],
+    ["the secrets of the caller", "    timeout-minutes: 15\n", "    timeout-minutes: 15\n    secrets: inherit\n", SECRETS],
+    ["a checkout at a tag", pinned("actions/checkout"), `actions/checkout@${pinOf("actions/checkout").version}`, PIN(`actions/checkout@${pinOf("actions/checkout").version}`)],
+    [
+      "a checkout pinned to another SHA than ci.yml's",
+      pinned("actions/checkout"),
+      OTHER_CHECKOUT,
+      PIN(OTHER_CHECKOUT),
+    ],
+    ["a pin without its version", pinned("pnpm/action-setup"), pinned("pnpm/action-setup").replace(/ # .*$/, ""), PIN(pinned("pnpm/action-setup").replace(/ # .*$/, ""))],
+    ["an action that ci.yml does not use", "      - name: Install\n", "      - uses: someone/fetch-bankid@0123456789012345678901234567890123456789 # v1.0.0\n      - name: Install\n", PIN("someone/fetch-bankid@0123456789012345678901234567890123456789 # v1.0.0")],
+    ["a checkout that keeps its credentials", "          persist-credentials: false\n", "          persist-credentials: true\n", CREDENTIALS],
+    ["an expression in a run: step", '"$ZIP_URL"\n', '"${{ env.ZIP_URL }}"\n', EXPRESSION],
+    ["a fetch over http too", " --proto =https --proto-redir =https", " --proto-redir =https", FETCH],
+    ["a redirect to http", " --proto-redir =https", "", FETCH],
+    ["a fetch over an older TLS", " --tlsv1.2", "", FETCH],
+    ["a fetch that takes an error page", "curl --fail ", "curl ", FETCH],
+    ["another zip", "          ZIP_URL: https://cdn.bankid.com/tools/FPTestcert5_20240703.zip\n", "          ZIP_URL: https://cdn.example.com/FPTestcert5_20240703.zip\n", FETCH],
+    ["no hash check", '          echo "${ZIP_SHA256}  $zip" | sha256sum --check --strict\n', "", HASH],
+    ["a hash of another form", "62f3b661edce5095a692c083456dc20d72b1422e7b6682e55704fd61619ad4c2", "62f3b661edce5095", HASH],
+    [
+      "the zip opened before its hash is checked",
+      '          echo "${ZIP_SHA256}  $zip" | sha256sum --check --strict\n          unzip -q "$zip" FPTestcert5_20240610.p12 -d "$RUNNER_TEMP"\n',
+      '          unzip -q "$zip" FPTestcert5_20240610.p12 -d "$RUNNER_TEMP"\n          echo "${ZIP_SHA256}  $zip" | sha256sum --check --strict\n',
+      UNZIP,
+    ],
+    ["every file of the zip", 'unzip -q "$zip" FPTestcert5_20240610.p12 -d "$RUNNER_TEMP"', 'unzip -q "$zip" -d "$RUNNER_TEMP"', UNZIP],
+    ["the legacy file", 'unzip -q "$zip" FPTestcert5_20240610.p12 -d "$RUNNER_TEMP"', 'unzip -q "$zip" FPTestcert5_20240610-legacy.pfx.pfx -d "$RUNNER_TEMP"', UNZIP],
+    ["the files in the workspace", 'unzip -q "$zip" FPTestcert5_20240610.p12 -d "$RUNNER_TEMP"', 'unzip -q "$zip" FPTestcert5_20240610.p12 -d .', UNZIP],
+    ["the passphrase without its source", "          # (https://developers.bankid.com/test-portal/test-information). It\n", "          # It\n", PASSPHRASE],
+    ["no test", "        run: pnpm test:bankid-live\n", "        run: pnpm test\n", RUN],
+    ["the test against production", "          NORTFOX_BANKID_ENVIRONMENT: test\n", "          NORTFOX_BANKID_ENVIRONMENT: production\n", RUN],
+    ["a job named as a required check", "    name: bankid-test-environment\n", "    name: CI OK\n", JOB("bankid-test-environment, named CI OK")],
+    ["a second job", "jobs:\n", "jobs:\n  other:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo other\n", JOB("other and bankid-test-environment")],
+    // Keys that YAML, and GitHub, read as the plain key, which a reader of one line at a time would miss.
+    ["a quoted push trigger", "  workflow_dispatch:\n", '  workflow_dispatch:\n  "push":\n    branches: [main]\n', PLAIN_LINE],
+    ["a trigger with a space before its colon", "  workflow_dispatch:\n", "  workflow_dispatch:\n  push :\n", PLAIN_LINE],
+    ["a quoted pull_request trigger", "  workflow_dispatch:\n", "  workflow_dispatch:\n  'pull_request':\n", PLAIN_LINE],
+    ["a job's own quoted permissions", "    timeout-minutes: 15\n", '    timeout-minutes: 15\n    "permissions":\n      contents: write\n', PLAIN_LINE],
+    ["a job's own quoted write-all", "    timeout-minutes: 15\n", "    timeout-minutes: 15\n    'permissions': write-all\n", PLAIN_LINE],
+    ["a quoted second job named as a required check", "jobs:\n", 'jobs:\n  "ci-ok":\n    name: CI OK\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo ok\n', PLAIN_LINE],
+    ["a { } form", "    timeout-minutes: 15\n", "    timeout-minutes: 15\n    env: {ZIP_URL: http://example.com/x.zip}\n", BRACKETS],
+    ["an anchor", '  TURBO_TELEMETRY_DISABLED: "1"\n', '  TURBO_TELEMETRY_DISABLED: &one "1"\n', ANCHOR],
+    ["a backslash", "name: BankID test environment\n", 'name: "BankID\\x20test environment"\n', BACKSLASH],
+    ["a line break that YAML reads", "# its own, once a week", "# its own,\u2028once a week", LINE_BREAK],
+    // Every run: value is read, the one-line ones too.
+    ["a one-line curl over http", "      - name: Install\n", '      - run: curl --output "$RUNNER_TEMP/x" http://example.com/x\n      - name: Install\n', FETCH],
+    ["a quoted one-line curl", "      - name: Install\n", "      - run: 'curl --fail --output x http://example.com/x'\n      - name: Install\n", FETCH],
+    [
+      "a second curl after the hash check",
+      '          echo "${ZIP_SHA256}  $zip" | sha256sum --check --strict\n',
+      '          echo "${ZIP_SHA256}  $zip" | sha256sum --check --strict\n          curl --fail --location --output "$RUNNER_TEMP/more.zip" http://cdn.example.com/more.zip\n',
+      FETCH,
+    ],
+    [
+      "the zip fetched again over the checked file",
+      '          echo "${ZIP_SHA256}  $zip" | sha256sum --check --strict\n',
+      '          echo "${ZIP_SHA256}  $zip" | sha256sum --check --strict\n          curl --fail --silent --show-error --location --proto =https --proto-redir =https --tlsv1.2 --output "$zip" "$ZIP_URL"\n',
+      FETCH,
+    ],
+    [
+      "the fetch after the hash check",
+      '          curl --fail --silent --show-error --location --proto =https --proto-redir =https --tlsv1.2 --output "$zip" "$ZIP_URL"\n          echo "${ZIP_SHA256}  $zip" | sha256sum --check --strict\n',
+      '          echo "${ZIP_SHA256}  $zip" | sha256sum --check --strict\n          curl --fail --silent --show-error --location --proto =https --proto-redir =https --tlsv1.2 --output "$zip" "$ZIP_URL"\n',
+      FETCH,
+    ],
+    ["a wget", '          unzip -q "$zip"', '          wget -q -O "$RUNNER_TEMP/more.zip" http://cdn.example.com/more.zip\n          unzip -q "$zip"', FETCH],
+    ["a one-line wget", "      - name: Install\n", "      - run: wget -q http://example.com/x\n      - name: Install\n", FETCH],
+    ["a fetch through bash's /dev/tcp", '          unzip -q "$zip"', '          exec 3<>/dev/tcp/example.com/80\n          unzip -q "$zip"', FETCH],
+    ["a second ZIP_URL", "    timeout-minutes: 15\n", "    timeout-minutes: 15\n    env:\n      ZIP_URL: https://cdn.bankid.com/tools/FPTestcert5_20240703.zip\n", FETCH],
+    ["a second ZIP_SHA256", "    timeout-minutes: 15\n", "    timeout-minutes: 15\n    env:\n      ZIP_SHA256: 62f3b661edce5095a692c083456dc20d72b1422e7b6682e55704fd61619ad4c2\n", HASH],
+    [
+      "a one-line unzip of every file",
+      "      - name: Start, collect and cancel",
+      '      - run: unzip -q "$RUNNER_TEMP/bankid-test-certificate.zip" -d "$RUNNER_TEMP"\n      - name: Start, collect and cancel',
+      UNZIP,
+    ],
+    ["another tool that opens the zip", '          printf ', '          bsdtar -xf "$zip" -C "$RUNNER_TEMP"\n          printf ', UNZIP],
+    ["a step that sets its shell", "        run: pnpm install --frozen-lockfile\n", "        run: pnpm install --frozen-lockfile\n        shell: python {0}\n", SHELL],
+    ["a shell for every step", "    timeout-minutes: 15\n", "    timeout-minutes: 15\n    defaults:\n      run:\n        shell: python {0}\n", SHELL],
+    // Every checkout keeps no credentials, not the first alone.
+    [
+      "a second checkout that keeps its credentials",
+      "      - name: Install\n",
+      `      - uses: ${pinned("actions/checkout")}\n        with:\n          persist-credentials: true\n      - name: Install\n`,
+      CREDENTIALS,
+    ],
+    ["a second checkout with no with:", "      - name: Install\n", `      - uses: ${pinned("actions/checkout")}\n      - name: Install\n`, CREDENTIALS],
+    [
+      "a second checkout whose with: gives other inputs",
+      "      - name: Install\n",
+      `      - uses: ${pinned("actions/checkout")}\n        with:\n          fetch-depth: 1\n      - name: Install\n`,
+      CREDENTIALS,
+    ],
+  ])("fails %s", (_case, from, to, problem) => {
+    expect(bankIdTestProblems(withChange(from, to), ciText)).toContain(problem);
+  });
+
+  it("gives each action the pin that ci.yml and approvals.yml give it, as the pin check of the three workflows reads them", () => {
+    const all = new Map([...WORKFLOWS, ["bankid-test.yml", bankIdTest]]);
+    expect(actionPins(all).problems).toEqual([]);
+    expect(actionPins(all).pins).toEqual(actionPins(WORKFLOWS).pins);
+    // A pin of its own here is a second pin of the action across the workflows.
+    const other = withChange(pinned("actions/checkout"), OTHER_CHECKOUT);
+    expect(actionPins(new Map([...WORKFLOWS, ["bankid-test.yml", other]])).problems).toHaveLength(1);
+  });
+
+  it("fails a CI OK that needs the BankID test, which then would hold every PR to an outside service", () => {
+    const needing = ciText.replace("needs: [build, browser, workflows, backup, compose]", "needs: [build, browser, workflows, backup, compose, bankid-test-environment]");
+    expect(needing).not.toBe(ciText);
+    expect(bankIdTestProblems(bankIdTest, needing)).toEqual(["No required check needs the BankID test: CI OK's needs must not name bankid-test-environment."]);
+  });
+
+  it("finds nothing more than each problem once, and reads a file with Windows line ends", () => {
+    expect(bankIdTestProblems(bankIdTest.replaceAll("\n", "\r\n"), ciText)).toEqual([]);
+    expect(new Set(bankIdTestProblems("name: Empty\n", ciText)).size).toBe(bankIdTestProblems("name: Empty\n", ciText).length);
   });
 });
