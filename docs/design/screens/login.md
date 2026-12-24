@@ -162,12 +162,12 @@ NortFox's own page. An AI client asks to work in NortFox for its person, who app
 1. Who is signed in, with `Logga ut från NortFox`, which logs out and shows the sign-in form for the same request.
 2. The client: its name as it registered itself, `Skickar dig tillbaka till {host}` with the host in bold, and `Programmet har valt sitt namn själv. Lita på adressen.`
 3. `Programmet ber om åtkomst till`: one checkbox per scope asked, all checked. At least one must stay: `Behåll minst en behörighet.`
-4. `Företag`: a radio list, none chosen, even with one company. With more than eight companies a `Filtrera företag` field above the list; the list scrolls inside a 264 px box. `Inget företag matchar filtret.`
+4. `Företag`: a radio list, none chosen, even with one company. With more than eight companies a `Filtrera företag` field above the list; the list scrolls inside a 264 px box. `Inget företag matchar filtret.` The filter never hides the chosen company, so the company that `Godkänn` sends is always in view.
 5. `Avböj` (outline) and `Godkänn` (primary).
 
 **The one-second gate.** The two buttons act only after the page has been visible for one second, has had focus for one second, and has seen a pointer move or a key press. A click before that does nothing and sends nothing. The buttons look normal during the gate.
 
-**Missing choices** explain on click: `Välj ett företag.` at the company list, focus there; `Behåll minst en behörighet.` at the scopes.
+**Missing choices** explain on click: `Välj ett företag.` at the company list, focus there, on the filter when it shows no company; `Behåll minst en behörighet.` at the scopes.
 
 **After the answer** the browser goes back to the client at once. Meanwhile one line: `Skickar dig tillbaka till {host}.`
 

@@ -9,9 +9,11 @@
 // "Koppla ihop med befintligt NortFox ID", signing in on the page, and the
 // picker then says so. A made-up token gets the one text of a link that
 // does not work. Every request of the pages goes to the install's own
-// origin, each document carries D23's CSP, and axe finds no violation in
-// light and in dark. The fixture fails each test on a request that the app
-// must not make, and on a violation of the CSP. The texts come from the
+// origin, and each document carries D23's CSP. No page keeps its token,
+// the password or the secret in its storage or history state, and none has
+// an IndexedDB database or a cache of the Cache API. Axe finds no violation
+// in light and in dark. The fixture fails each test on a request that the
+// app must not make, and on a violation of the CSP. The texts come from the
 // catalogue; the people are made up, at example.org.
 
 import { sv, translator } from "@nortfox/i18n";
@@ -70,6 +72,7 @@ test("an invited person makes a NortFox ID on the invitation page, signs in with
   const kept = await keptBy(page);
   expect(kept.text.includes(tokenOf(link))).toBe(false);
   expect(kept.text.includes(secret)).toBe(false);
+  expect(kept.text.includes(password)).toBe(false);
   expect(kept.databases).toEqual([]);
   expect(kept.caches).toEqual([]);
 
@@ -101,6 +104,9 @@ test("a person with a NortFox ID joins another company with Koppla ihop, signing
   await expectNoAxeViolations(page);
   const kept = await keptBy(page);
   expect(kept.text.includes(tokenOf(link))).toBe(false);
+  expect(kept.text.includes(ture.password)).toBe(false);
+  expect(kept.databases).toEqual([]);
+  expect(kept.caches).toEqual([]);
   expect(others).toEqual([]);
 });
 
@@ -109,12 +115,19 @@ test("gives made-up tokens the one text of a link that does not work, with every
   const requests: string[] = [];
   page.on("request", (request) => requests.push(request.url()));
   // A token that no invitation has, and one of another form: one text for both.
-  expectCsp(await page.goto("/invitations/nfi_MadeUpTokenOfTheBrowserSuite_00000000000001"));
-  await expect(page.getByText(t("invitation.link-invalid"))).toBeVisible();
-  expectCsp(await page.goto("/invitations/nfi_kort"));
-  await expect(page.getByText(t("invitation.link-invalid"))).toBeVisible();
+  const tokens = ["nfi_MadeUpTokenOfTheBrowserSuite_00000000000001", "nfi_kort"];
+  for (const token of tokens) {
+    expectCsp(await page.goto(`/invitations/${token}`));
+    await expect(page.getByText(t("invitation.link-invalid"))).toBeVisible();
+  }
   await page.waitForLoadState("networkidle");
   await expectNoAxeViolations(page);
+  const kept = await keptBy(page);
+  for (const token of tokens) {
+    expect(kept.text.includes(token)).toBe(false);
+  }
+  expect(kept.databases).toEqual([]);
+  expect(kept.caches).toEqual([]);
   expect(requests.length).toBeGreaterThan(3);
   expect(others).toEqual([]);
 });

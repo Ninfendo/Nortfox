@@ -30,6 +30,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 
 afterEach(() => {
   vi.restoreAllMocks();
+  // A test that took the browser offline gives it back: TanStack Query pauses its reads until it hears "online".
+  window.dispatchEvent(new Event("online"));
 });
 
 /** A browser with the session given, or none, and the operations of the pages and of the login page after them. */
@@ -313,6 +315,55 @@ describe("the reset page (W4)", () => {
     await expect.element(resetNotice()).toBeVisible();
     expect(logout.mock.calls[0]?.[0].idempotencyKey).toMatch(UUID);
     expect(app.location()).toBe("/login");
+  });
+
+  it("with another person's session live and the browser offline, shows the bar over the notice in place, and Logga in needs a connection, since it logs out first", async () => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    const logout = vi.fn<Operations["logout"]>();
+    const { client, browser } = resetClient({ session: ANOTHER_IN_COMPANY, logout });
+    logout.mockImplementation(() => {
+      browser.session = undefined;
+      return Promise.resolve();
+    });
+    await renderApp(client, address);
+    await newPassword().fill(NEW_PASSWORD);
+    await verifyButton().click();
+    await expect.element(page.getByRole("status").getByText(t("reset.done"))).toBeVisible();
+    online.mockReturnValue(false);
+    window.dispatchEvent(new Event("offline"));
+    await expect.element(page.getByText(t("outside.offline"))).toBeVisible();
+    const signIn = page.getByRole("button", { name: t("outside.sign-in-again") });
+    await expect.element(signIn).toHaveAttribute("aria-disabled", "true");
+    await expect.element(signIn).toHaveAccessibleDescription(t("outside.needs-connection"));
+    await signIn.click({ force: true });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(logout).not.toHaveBeenCalled();
+    // Back online, the bar goes, and Logga in logs out and shows the login page with the notice.
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event("online"));
+    await expect.element(signIn).not.toHaveAttribute("aria-disabled");
+    expect(page.getByText(t("outside.offline")).elements()).toEqual([]);
+    await signIn.click();
+    await expect.element(loginShown()).toBeVisible();
+    await expect.element(resetNotice()).toBeVisible();
+  });
+
+  it("with another person's session live, shows the bar, not the server's failure, when the logout fails as the browser goes offline", async () => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    const logout = vi.fn<Operations["logout"]>(() => {
+      online.mockReturnValue(false);
+      return Promise.reject(new TypeError("Failed to fetch"));
+    });
+    await renderApp(resetClient({ session: ANOTHER_IN_COMPANY, logout }).client, address);
+    await newPassword().fill(NEW_PASSWORD);
+    await verifyButton().click();
+    await page.getByRole("button", { name: t("outside.sign-in-again") }).click();
+    await expect.element(page.getByText(t("outside.offline"))).toBeVisible();
+    expect(logout).toHaveBeenCalledTimes(1);
+    expect(page.getByText(t("session.logout-failed")).elements()).toEqual([]);
+    expect(page.getByRole("alert").elements()).toEqual([]);
+    await expect.element(page.getByRole("status").getByText(t("reset.done"))).toBeVisible();
+    await expect.element(page.getByRole("button", { name: t("outside.sign-in-again") })).toHaveAttribute("aria-disabled", "true");
   });
 
   it("keeps the login page's notice until the person leaves the login page", async () => {

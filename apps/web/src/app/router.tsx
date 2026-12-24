@@ -28,7 +28,10 @@
 // page that shows it. A landing given before a read of the session waits
 // until the session has changed (landing.ts). The router keeps in memory
 // too the address whose OIDC refusal the consent page has shown, so it
-// shows once in a page load.
+// shows once in a page load, and a new NortFox ID's secret while the
+// invitation page's address shows it, so a change of the session, which
+// mounts the routes anew, does not drop it: it goes once the person leaves
+// that address.
 // While the session is read, nothing shows. When it cannot be read, the
 // server-failed look shows, and its "Försök igen" is busy while the session
 // is read again: one read at a time (plan 2.9).
@@ -98,6 +101,14 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
   }, [search]);
   // The next page that a page outside the app gave, with its notice, in memory only.
   const [given, setGiven] = useState<Given | undefined>(undefined);
+  // A new NortFox ID's secret and the address of the invitation page that shows it, in memory only.
+  const [secret, setSecret] = useState<{ readonly at: string; readonly uri: string } | undefined>(undefined);
+  const keepSecret = useCallback(
+    (uri: string) => {
+      setSecret({ at: pathname, uri });
+    },
+    [pathname],
+  );
   // The session as last shown, which a landing given after a sign-in waits to see change.
   const shownState = useRef(state);
   useEffect(() => {
@@ -112,6 +123,10 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
   // The login page is the signed-out routes', the picker the signed-in ones'.
   const holds = (path: Landing["path"]) => (state.status === "signed-out" ? path === "/login" : state.status === "signed-in" && path === "/companies");
   // React renders again at once with the new state, before the routes render.
+  if (secret !== undefined && pathname !== secret.at) {
+    setSecret(undefined);
+  }
+  const secretHere = secret?.at === pathname ? secret.uri : undefined;
   if (given !== undefined) {
     if (given.landed ? pathname !== given.path : pathname !== given.at && pathname !== given.path) {
       setGiven(undefined);
@@ -157,7 +172,7 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
             path="/invitations/:token"
             element={
               <Suspense fallback={null}>
-                <InvitationPage onLand={land} />
+                <InvitationPage onLand={land} secret={secretHere} onSecret={keepSecret} />
               </Suspense>
             }
           />
@@ -225,7 +240,7 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
             path="/invitations/:token"
             element={
               <Suspense fallback={null}>
-                <InvitationPage session={session} onLand={land} />
+                <InvitationPage session={session} onLand={land} secret={secretHere} onSecret={keepSecret} />
               </Suspense>
             }
           />

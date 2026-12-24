@@ -18,6 +18,11 @@
 // the challenge and the code, since the challenge keeps the id. The login
 // page and the consent page show the links "Glömt ditt lösenord?" and
 // "Använd återställningskod" under the password step (login.md, section 3).
+// The form takes focus to its first field as it mounts, but on the
+// invitation page, where it shows when a radio is chosen and focus stays on
+// the radio (login.md, section 7). A page whose own call follows the
+// sign-in, as the invitation page's acceptance does, can keep "Logga in"
+// busy while that call runs again, so no second sign-in starts meanwhile.
 
 import { Button, Field, FieldError, FieldLabel, Input } from "@nortfox/ui";
 import { CircleAlert, Clock, Eye, EyeOff } from "lucide-react";
@@ -56,8 +61,8 @@ type FieldName = "identifier" | "password" | "code";
 
 type Step = { readonly name: "password" } | { readonly name: "code"; readonly challenge: string };
 
-/** Where focus goes next. */
-type Focus = FieldName | "message";
+/** Where focus goes next; none until something moves it, when the form takes no focus as it mounts. */
+type Focus = FieldName | "message" | undefined;
 
 export interface LoginFormProps {
   /** The text of a refusal that came back to the page by its code, shown when the form shows. */
@@ -75,9 +80,13 @@ export interface LoginFormProps {
   readonly requestId?: string | undefined;
   /** Whether the password step shows the links to the reset request and the recovery screen under "Logga in". */
   readonly links?: boolean | undefined;
+  /** Whether the form takes focus as it mounts, to its first field or to the refusal it shows; true by default. */
+  readonly takesFocus?: boolean | undefined;
+  /** The page's own call after the sign-in runs again: "Logga in" is busy, and takes no click and no Enter. */
+  readonly busy?: boolean | undefined;
 }
 
-export function LoginForm({ refusal, online, onSignedIn, onOffline, requestId, links = false }: LoginFormProps) {
+export function LoginForm({ refusal, online, onSignedIn, onOffline, requestId, links = false, takesFocus = true, busy: pageBusy = false }: LoginFormProps) {
   const { t } = texts;
   const client = useClient();
   const id = useId();
@@ -87,11 +96,13 @@ export function LoginForm({ refusal, online, onSignedIn, onOffline, requestId, l
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<Partial<Record<FieldName, string>>>({});
   const [message, setMessage] = useState<FormMessage | undefined>(refusal === undefined ? undefined : { look: "refusal", text: refusal });
-  const [focus, setFocus] = useState<{ readonly on: Focus }>({ on: refusal === undefined ? "identifier" : "message" });
-  const targets = useRef<Partial<Record<Focus, HTMLElement | null>>>({});
+  const [focus, setFocus] = useState<{ readonly on: Focus }>({ on: takesFocus ? (refusal === undefined ? "identifier" : "message") : undefined });
+  const targets = useRef<Partial<Record<FieldName | "message", HTMLElement | null>>>({});
 
   useEffect(() => {
-    targets.current[focus.on]?.focus();
+    if (focus.on !== undefined) {
+      targets.current[focus.on]?.focus();
+    }
   }, [focus]);
 
   const fields: readonly FieldName[] = step.name === "password" ? ["identifier", "password"] : ["code"];
@@ -253,7 +264,7 @@ export function LoginForm({ refusal, online, onSignedIn, onOffline, requestId, l
           {field("code", t("login.code"), { autoComplete: "one-time-code", inputMode: "numeric" })}
         </>
       )}
-      <Button type="submit" className="h-10 w-full" busy={busy} disabledReason={reason}>
+      <Button type="submit" className="h-10 w-full" busy={busy || pageBusy} disabledReason={reason}>
         {t("login.submit")}
       </Button>
       {step.name === "code" && (

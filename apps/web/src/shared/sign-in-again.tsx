@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// "Logga in" at the foot of a page outside the app whose next page is the
+// login page: the new NortFox ID's secret on the invitation page, and the
+// notice of a reset or a recovery shown in place (login.md, sections 7 to
+// 9). With another person's session live, it logs that session out first,
+// with a key, since the signed-in routes have no login page, and the failed
+// logout shows above it, with "Försök igen" on the same key. That logout
+// needs a connection: offline, the button is aria-disabled with "Kräver
+// anslutning", and a logout that failed offline shows the page's bar, which
+// the page puts at its top, never the server-failed look
+// (outside-logout.tsx). With no session, it needs no call.
+
+import { Button } from "@nortfox/ui";
+import { texts } from "../texts.ts";
+import { OutsideLogoutFailure, useOutsideLogout } from "./outside-logout.tsx";
+
+export interface SignInAgainProps {
+  /** Whether a session is live, which the button logs out first. */
+  readonly logsOut: boolean;
+  /** Whether the browser is online, as the page's bar reads it. */
+  readonly online: boolean;
+  /** The logout failed while the browser says it is offline: the page reads it again, and shows its bar. */
+  readonly onOffline: () => void;
+  /** What the click does before the logout, such as giving the router the login page as the next page. */
+  readonly onClick?: (() => void) | undefined;
+}
+
+export function SignInAgain({ logsOut, online, onOffline, onClick }: SignInAgainProps) {
+  const { logout, disabledReason } = useOutsideLogout(online, onOffline);
+  return (
+    <>
+      <OutsideLogoutFailure logout={logout} />
+      <Button
+        type="button"
+        className="h-10 w-full"
+        busy={logout.busy}
+        disabledReason={logsOut ? disabledReason : undefined}
+        onClick={() => {
+          onClick?.();
+          if (logsOut) {
+            void logout.run();
+          }
+        }}
+      >
+        {texts.t("outside.sign-in-again")}
+      </Button>
+    </>
+  );
+}

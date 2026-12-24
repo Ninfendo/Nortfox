@@ -22,27 +22,34 @@
 // shows who is signed in with the way to log out, the client's name, the
 // host it sends the browser back to, the scopes it asks for, each with its
 // label and all kept, and the person's companies, none chosen, even when
-// there is one. Approve and Deny act only once the gate of D42 is open
-// (gate.ts). Each takes a key, and "Försök igen" of their failure sends
-// the same key, also only once the gate is open. The answer's redirectTo
-// is a secret shown once: the browser goes there at once through
-// leaveFor, and the page keeps it nowhere. A request that no
+// there is one. The client's name stays in its own box, whatever marks it
+// stacks on its letters, so it never covers the page's own words. A filter
+// never hides the chosen company. Approve and Deny act only once the gate
+// of D42 is open (gate.ts). Each takes a key, and "Försök igen" of their
+// failure sends the same key, also only once the gate is open. The
+// answer's redirectTo is a secret shown once: the browser goes there at
+// once through leaveFor, and the page keeps it nowhere. A request that no
 // longer works, 422 authorization-request-invalid and 409
-// answer-shown-once, gets the start-again text. A session from a BankID
-// login gets its refusal in the page's own words, before any click when the
-// session says that it is one, with "Logga in med lösenord", which logs out
-// and shows the page's form for the same request; the logout keeps the
-// login cookie, so the password sign-in that follows still approves. When
-// approve's refusal brings it, it takes the buttons' place and focus moves
-// to it; a failed logout shows above it. A request that cannot be read
-// offline shows the page's bar, and is read again once the browser is back.
+// answer-shown-once, gets the start-again text in the refusal's look; focus
+// moves to it when an action brought it, approve, deny or "Försök igen" of
+// the read, and stays on the heading as the page loads. A session from a
+// BankID login gets its refusal in the page's own words, before any click
+// when the session says that it is one, with "Logga in med lösenord", which
+// logs out and shows the page's form for the same request; the logout keeps
+// the login cookie, so the password sign-in that follows still approves.
+// When approve's refusal brings it, it takes the buttons' place and focus
+// moves to it; a failed logout shows above it. A request that cannot be
+// read offline shows the page's bar, and is read again once the browser is
+// back. Offline, every logout of the page needs a connection, and one that
+// failed offline shows the bar.
 //
 // For slice 2e's part 4a, which composes its compatible consent from these
 // parts: the page's default export and its props (ConsentPageProps),
 // isRequestId (request-id.ts), SignedInAs (shared/signed-in-as.tsx),
 // SCOPE_LABELS (scope-labels.ts), useGate (gate.ts), and the parts below,
-// ConsentClient, ScopeChoice, CompanyChoice, ConsentButtons, BankIdOffer
-// (BankIdOfferProps) and RequestGone, the start-again text.
+// ConsentClient, ScopeChoice, CompanyChoice with focusCompanyChoice,
+// ConsentButtons, BankIdOffer (BankIdOfferProps) and RequestGone
+// (RequestGoneProps), the start-again text.
 
 import type { AuthorizationRequest, CompanySummary, LoginMethods, Scope, Session } from "@nortfox/client";
 import { Button, Checkbox, FieldError, FieldLabel, Input, RadioGroup, RadioGroupItem } from "@nortfox/ui";
@@ -51,7 +58,6 @@ import { useSearchParams } from "react-router";
 import { call, failureOf, keyedWrite, type Failure, type KeyedWrite } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
 import { leaveFor } from "../api/navigate.ts";
-import { LogoutFailure, useLogout } from "../app/logout.tsx";
 import { NotAllowed } from "../app/not-allowed.tsx";
 import { useOnline } from "../app/online.ts";
 import { OutsidePage } from "../app/outside.tsx";
@@ -59,7 +65,8 @@ import { useSession } from "../app/session.tsx";
 import { LoginForm, type FormMessage } from "../login/login-form.tsx";
 import { oidcRefusalText } from "../login/login-page.tsx";
 import { SignInButtons, hasSignInButtons } from "../login/sign-in-buttons.tsx";
-import { OfflineBar, PageMessage, actionMessage } from "../shared/page-message.tsx";
+import { OutsideLogoutFailure, useOutsideLogout } from "../shared/outside-logout.tsx";
+import { OfflineBar, PageMessage, PageRefusal, actionMessage } from "../shared/page-message.tsx";
 import { SignedInAs } from "../shared/signed-in-as.tsx";
 import { texts } from "../texts.ts";
 import { useGate } from "./gate.ts";
@@ -99,12 +106,14 @@ export default function ConsentPage({ session, refusalShown = false, onRefusalSh
   return session === undefined ? <SignInForRequest requestId={requestId} refusal={refusal} /> : <RequestOfSession session={session} requestId={requestId} />;
 }
 
-/** The heading of the page, which takes focus when the page shows, never "Godkänn" (login.md, section 6). */
-function Heading({ text }: { readonly text: string }) {
+/** The heading of the page, which takes focus when the page shows, never "Godkänn" (login.md, section 6), unless a refusal that an action brought takes it. */
+function Heading({ text, takesFocus = true }: { readonly text: string; readonly takesFocus?: boolean }) {
   const own = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
-    own.current?.focus();
-  }, []);
+    if (takesFocus) {
+      own.current?.focus();
+    }
+  }, [takesFocus]);
   return (
     <h1 ref={own} tabIndex={-1} className="text-2xl font-semibold outline-none">
       {text}
@@ -112,13 +121,18 @@ function Heading({ text }: { readonly text: string }) {
   );
 }
 
-/** The start-again text: the request does not work, or the address holds none. */
-export function RequestGone() {
+export interface RequestGoneProps {
+  /** Whether an action brought it, approve, deny or "Försök igen" of the read: then focus moves to the text; as the page loads, the heading has it. */
+  readonly takesFocus?: boolean | undefined;
+}
+
+/** The start-again text, in the refusal's look: the request does not work, or the address holds none (login.md, sections 1 and 6). */
+export function RequestGone({ takesFocus = false }: RequestGoneProps) {
   const { t } = texts;
   return (
     <OutsidePage consent>
-      <Heading text={t("consent.title")} />
-      <p>{t("consent.request-invalid")}</p>
+      <Heading text={t("consent.title")} takesFocus={!takesFocus} />
+      <PageRefusal text={t("consent.request-invalid")} takesFocus={takesFocus} />
     </OutsidePage>
   );
 }
@@ -170,6 +184,8 @@ function RequestOfSession({ session, requestId }: { readonly session: Session; r
   const { online, recheck } = useOnline();
   const [read, setRead] = useState<Read>({ status: "loading" });
   const [tries, setTries] = useState(0);
+  // Whether the read runs again by the person's "Försök igen": a request gone then takes focus to its text.
+  const [retried, setRetried] = useState(false);
   const bankId = session.method === "bankid";
   useEffect(() => {
     if (bankId) {
@@ -198,13 +214,15 @@ function RequestOfSession({ session, requestId }: { readonly session: Session; r
   if (online && read.status === "failed" && read.failure.kind === "offline") {
     setRead({ status: "loading" });
     setTries(tries + 1);
+    setRetried(false);
   }
   if (bankId) {
     return (
       <OutsidePage consent>
+        <OfflineBar online={online} />
         <Heading text={t("consent.title")} />
-        <SignedInAs user={session.user} />
-        <BankIdOffer />
+        <SignedInAs user={session.user} online={online} onOffline={recheck} />
+        <BankIdOffer online={online} onOffline={recheck} />
       </OutsidePage>
     );
   }
@@ -212,14 +230,14 @@ function RequestOfSession({ session, requestId }: { readonly session: Session; r
     case "loading":
       return null;
     case "gone":
-      return <RequestGone />;
+      return <RequestGone takesFocus={retried} />;
     case "failed": {
       const message = actionMessage(read.failure, t("consent.not-read"));
       return (
         <OutsidePage consent>
           <OfflineBar online={online} />
           <Heading text={t("consent.title")} />
-          <SignedInAs user={session.user} />
+          <SignedInAs user={session.user} online={online} onOffline={recheck} />
           {message !== undefined && (
             <PageMessage
               message={message}
@@ -227,6 +245,7 @@ function RequestOfSession({ session, requestId }: { readonly session: Session; r
               onRetry={() => {
                 setRead({ status: "loading" });
                 setTries(tries + 1);
+                setRetried(true);
               }}
             />
           )}
@@ -241,17 +260,22 @@ function RequestOfSession({ session, requestId }: { readonly session: Session; r
 export interface BankIdOfferProps {
   /** Whether focus moves to the refusal as it shows: when approve's refusal brought it in place of the buttons, not when the page loads with it. */
   readonly takesFocus?: boolean | undefined;
+  /** Whether the browser is online, as the page's bar reads it: offline, the logout needs a connection. */
+  readonly online: boolean;
+  /** The logout failed while the browser says it is offline: the page reads it again, and shows its bar. */
+  readonly onOffline: () => void;
 }
 
 /**
  * "Logga in med lösenord": a session from a BankID login approves no
  * request, and a logout shows the page's form for the same request. A
  * failed logout shows above the refusal, and its "Försök igen" sends the
- * same key.
+ * same key; offline, the logout needs a connection, and one that failed
+ * offline shows the page's bar (shared/outside-logout.tsx).
  */
-export function BankIdOffer({ takesFocus = false }: BankIdOfferProps) {
+export function BankIdOffer({ takesFocus = false, online, onOffline }: BankIdOfferProps) {
   const { t } = texts;
-  const logout = useLogout();
+  const { logout, disabledReason } = useOutsideLogout(online, onOffline);
   const own = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (takesFocus) {
@@ -260,10 +284,10 @@ export function BankIdOffer({ takesFocus = false }: BankIdOfferProps) {
   }, [takesFocus]);
   return (
     <>
-      <LogoutFailure logout={logout} />
+      <OutsideLogoutFailure logout={logout} />
       <NotAllowed ref={own} alert>
         <p>{t("consent.bankid-session")}</p>
-        <Button type="button" variant="outline" className="mt-2 h-10 self-start" busy={logout.busy} onClick={() => void logout.run()}>
+        <Button type="button" variant="outline" className="mt-2 h-10 self-start" busy={logout.busy} disabledReason={disabledReason} onClick={() => void logout.run()}>
           {t("consent.sign-in-with-password")}
         </Button>
       </NotAllowed>
@@ -271,12 +295,18 @@ export function BankIdOffer({ takesFocus = false }: BankIdOfferProps) {
   );
 }
 
-/** The client: its name as it registered itself, the host it sends the browser back to, in bold, and that its name is its own. */
+/**
+ * The client: its name as it registered itself, the host it sends the
+ * browser back to, in bold, and that its name is its own. The name's box
+ * clips what it paints, so marks stacked on its letters never cover the
+ * page's own words; bdi keeps its direction to itself, and it breaks onto
+ * more lines rather than run out at the side.
+ */
 export function ConsentClient({ request }: { readonly request: Pick<AuthorizationRequest, "clientName" | "redirectHost"> }) {
   const { t } = texts;
   return (
     <div className="flex flex-col gap-1">
-      <p className="text-lg font-semibold break-words">
+      <p className="overflow-hidden text-lg font-semibold break-words">
         <bdi>{request.clientName}</bdi>
       </p>
       <p>
@@ -320,7 +350,12 @@ export function ScopeChoice({
   );
 }
 
-/** The person's companies, a radio list with none chosen; with more than eight, a filter above a list that scrolls in its box. */
+/**
+ * The person's companies, a radio list with none chosen; with more than
+ * eight, a filter above a list that scrolls in its box. The filter never
+ * hides the chosen company, so what "Godkänn" sends is always in view, and
+ * checked.
+ */
 export function CompanyChoice({
   companies,
   chosen,
@@ -332,7 +367,7 @@ export function CompanyChoice({
   readonly chosen: string | undefined;
   readonly onChoose: (companyId: string) => void;
   readonly error: string | undefined;
-  /** The list's element, which takes focus when a company is missing. */
+  /** The choice's element: when a company is missing, focus goes to its first company, or to the filter when it shows none (focusCompanyChoice). */
   readonly list: RefObject<HTMLDivElement | null>;
 }) {
   const { t } = texts;
@@ -343,9 +378,10 @@ export function CompanyChoice({
   // The name in any letter case, or the organisation number with or without its hyphen.
   const query = filter.trim().toLocaleLowerCase("sv");
   const number = query.replace(/-/gu, "");
-  const shown = companies.filter(({ name, organizationNumber }) => name.toLocaleLowerCase("sv").includes(query) || (number !== "" && organizationNumber.replace(/-/gu, "").includes(number)));
+  const matches = ({ name, organizationNumber }: CompanySummary) => name.toLocaleLowerCase("sv").includes(query) || (number !== "" && organizationNumber.replace(/-/gu, "").includes(number));
+  const shown = companies.filter((company) => company.id === chosen || matches(company));
   return (
-    <div className="flex flex-col gap-2">
+    <div ref={list} className="flex flex-col gap-2">
       <p id={legendId} className="font-medium">
         {t("consent.companies")}
       </p>
@@ -363,9 +399,8 @@ export function CompanyChoice({
           />
         </div>
       )}
-      {shown.length === 0 && <p className="text-muted-foreground">{t("consent.no-filter-match")}</p>}
+      {!companies.some(matches) && <p className="text-muted-foreground">{t("consent.no-filter-match")}</p>}
       <RadioGroup
-        ref={list}
         aria-labelledby={legendId}
         aria-invalid={error === undefined ? undefined : true}
         aria-describedby={error === undefined ? undefined : errorId}
@@ -388,6 +423,11 @@ export function CompanyChoice({
       <FieldError id={errorId}>{error}</FieldError>
     </div>
   );
+}
+
+/** Focus where a company is missing: the choice's first company, or its filter when the filter shows none (login.md, section 6). */
+export function focusCompanyChoice(choice: HTMLElement | null): void {
+  (choice?.querySelector<HTMLElement>("[role=radio]") ?? choice?.querySelector<HTMLElement>("input[type=search]"))?.focus();
 }
 
 /** "Avböj" (outline) and "Godkänn" (primary), side by side and right-aligned from 600 px, stacked under it (login.md, section 1). */
@@ -490,7 +530,7 @@ function Consent({ session, requestId, request }: { readonly session: Session; r
       setErrors(missing);
       setFailure(undefined);
       if (chosen === undefined) {
-        list.current?.querySelector<HTMLElement>("[role=radio]")?.focus();
+        focusCompanyChoice(list.current);
       }
       return;
     }
@@ -512,7 +552,7 @@ function Consent({ session, requestId, request }: { readonly session: Session; r
   };
 
   if (outcome === "gone") {
-    return <RequestGone />;
+    return <RequestGone takesFocus />;
   }
   if (outcome === "sent-back") {
     return (
@@ -526,10 +566,10 @@ function Consent({ session, requestId, request }: { readonly session: Session; r
     <OutsidePage consent>
       <OfflineBar online={online} />
       <Heading text={t("consent.title")} />
-      <SignedInAs user={session.user} />
+      <SignedInAs user={session.user} online={online} onOffline={recheck} />
       <ConsentClient request={request} />
       {outcome === "bankid" ? (
-        <BankIdOffer takesFocus />
+        <BankIdOffer takesFocus online={online} onOffline={recheck} />
       ) : (
         <>
           {noCompany ? (

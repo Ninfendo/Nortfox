@@ -9,7 +9,9 @@
 // request answers the same for an address that no one has, a made-up token
 // gets the reset page's one text, and the recovery screen gives one text
 // for a code that does not work. Every request of the pages goes to the
-// install's own origin, each document carries D23's CSP, and axe finds no
+// install's own origin, and each document carries D23's CSP. No page keeps
+// its token, its password or its code in its storage or history state, and
+// none has an IndexedDB database or a cache of the Cache API. Axe finds no
 // violation in light and in dark. The fixture fails each test on a request
 // that the app must not make, and on a violation of the CSP. The texts come
 // from the catalogue; the people are made up, at example.org.
@@ -72,6 +74,8 @@ test("a reset through the mail sink sets a new password, which then signs in (W4
   const kept = await keptBy(page);
   expect(kept.text.includes(tokenOf(link))).toBe(false);
   expect(kept.text.includes(newPassword)).toBe(false);
+  expect(kept.databases).toEqual([]);
+  expect(kept.caches).toEqual([]);
 
   // The new password signs in; the reset forgot every device, so the sign-in takes a code.
   await signInHere(page, { ...maja, password: newPassword }, () => expect(page.getByRole("heading", { name: t("companies.title") })).toBeVisible());
@@ -82,11 +86,17 @@ test("the reset request answers the same for an address that no one has, and a m
   const others = othersOf(page);
   expectCsp(await page.goto("/login/forgot"));
   await askForLink(page, newAddress("ingen.alls"));
-  expectCsp(await page.goto("/password-reset/nfp_MadeUpResetTokenOfTheBrowserSuite_000000001"));
+  const token = "nfp_MadeUpResetTokenOfTheBrowserSuite_000000001";
+  expectCsp(await page.goto(`/password-reset/${token}`));
   await page.getByLabel(t("reset.new-password"), { exact: true }).fill("ett nytt lösenord som ingen får");
   await page.getByRole("button", { name: t("reset.verify") }).click();
   await expect(page.getByText(t("reset.link-invalid"))).toBeVisible();
   await expectNoAxeViolations(page);
+  const kept = await keptBy(page);
+  expect(kept.text.includes(token)).toBe(false);
+  expect(kept.text.includes("ett nytt lösenord som ingen får")).toBe(false);
+  expect(kept.databases).toEqual([]);
+  expect(kept.caches).toEqual([]);
   await page.getByRole("link", { name: t("reset.ask-again") }).click();
   await expect(page).toHaveURL(/\/login\/forgot$/u);
   expect(others).toEqual([]);
@@ -101,11 +111,20 @@ test("the recovery screen gives one text for a code that does not work, with eve
   await expect(page.getByRole("heading", { level: 1, name: t("recovery.title") })).toBeVisible();
   await expectNoAxeViolations(page);
   // "E-post" alone: "Personlig e-post" holds it too.
-  await page.getByLabel(t("recovery.email"), { exact: true }).fill(newAddress("ingen.alls"));
-  await page.getByLabel(t("recovery.code")).fill("ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ");
+  const email = newAddress("ingen.alls");
+  const code = "ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ";
+  await page.getByLabel(t("recovery.email"), { exact: true }).fill(email);
+  await page.getByLabel(t("recovery.code")).fill(code);
   await page.getByLabel(t("recovery.new-mobile")).fill("070-174 06 07");
   await page.getByRole("button", { name: t("recovery.continue") }).click();
   await expect(page.getByRole("alert").getByText(t("recovery.failed"))).toBeVisible();
   await expectNoAxeViolations(page);
+  // Nothing of the screen keeps the recovery code, with its hyphens or without, or the address.
+  const kept = await keptBy(page);
+  expect(kept.text.includes(code)).toBe(false);
+  expect(kept.text.includes(code.replace(/-/gu, ""))).toBe(false);
+  expect(kept.text.includes(email)).toBe(false);
+  expect(kept.databases).toEqual([]);
+  expect(kept.caches).toEqual([]);
   expect(others).toEqual([]);
 });

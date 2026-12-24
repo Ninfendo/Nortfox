@@ -13,8 +13,13 @@
 // qr-code.tsx) and as text in groups of four, with "Kopiera"; then "Logga
 // in" leads to the login page. With another person's session live, "Logga
 // in" logs that session out first, since the signed-in routes have no login
-// page. acceptInvitation takes no key, so a lost answer cannot be read
-// again: "Försök igen" is a new call, which then gets the dead link's text.
+// page (shared/sign-in-again.tsx); offline, that logout needs a connection.
+// The router keeps the secret in memory while its address shows (secret,
+// onSecret): a change of the session, such as another tab's logout or
+// sign-in, mounts the page anew, and the page shows the secret again from
+// there, not the used link. acceptInvitation takes no key, so a lost answer
+// cannot be read again: "Försök igen" is a new call, which then gets the
+// dead link's text.
 //
 // "Koppla ihop med befintligt NortFox ID" signs the person in on the page,
 // with the password and the code only: another sign-in would leave the page
@@ -25,7 +30,9 @@
 // token and its step. Then the company picker shows "Du är nu med i
 // {företag}." (landing.ts). A failure of the acceptance after the sign-in
 // shows on the page, and its "Försök igen" accepts again with the session
-// that the page made.
+// that the page made; "Logga in" is busy meanwhile, so no second sign-in
+// starts. The form takes no focus as it shows: focus stays on the radio,
+// whose arrows move between the two ways (login.md, section 7).
 //
 // invitation-link-invalid gets one text whatever its cause, and so does a
 // token of another form, under the page's heading: "Inbjudan" when the
@@ -43,12 +50,11 @@
 import type { Invitation, Session } from "@nortfox/client";
 import { message } from "@nortfox/i18n";
 import { Button, RadioGroup, RadioGroupItem } from "@nortfox/ui";
-import { useEffect, useId, useRef, useState, type SubmitEvent } from "react";
+import { useEffect, useId, useRef, useState, type ReactElement, type SubmitEvent } from "react";
 import { useParams } from "react-router";
 import { call, failureOf, type Failure } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
 import type { Land } from "../app/landing.ts";
-import { LogoutFailure, useLogout } from "../app/logout.tsx";
 import { useOnline } from "../app/online.ts";
 import { OutsidePage } from "../app/outside.tsx";
 import { useSession } from "../app/session.tsx";
@@ -57,6 +63,7 @@ import { PasswordField, TextField } from "../shared/fields.tsx";
 import { FocusedHeading } from "../shared/focused-heading.tsx";
 import { OfflineBar, PageMessage, PageRefusal, actionMessage } from "../shared/page-message.tsx";
 import { QrCode } from "../shared/qr-code.tsx";
+import { SignInAgain } from "../shared/sign-in-again.tsx";
 import { SignedInAs } from "../shared/signed-in-as.tsx";
 import { texts } from "../texts.ts";
 
@@ -65,6 +72,10 @@ export interface InvitationPageProps {
   readonly session?: Session | undefined;
   /** Sends the person on to the next page, with its notice (landing.ts). */
   readonly onLand: Land;
+  /** The new NortFox ID's otpauth URI while its address shows, which the router keeps in memory: the page shows it in place of the invitation. */
+  readonly secret?: string | undefined;
+  /** The page shows a new NortFox ID's secret: the router keeps it in memory until the person leaves the address. */
+  readonly onSecret: (uri: string) => void;
 }
 
 /** The invitation as the page reads it. */
@@ -79,7 +90,13 @@ function isGone(failure: Failure): boolean {
   return failure.kind === "refused" && (failure.problem.code === "invitation-link-invalid" || (failure.problem.errors ?? []).some((problem) => problem.pointer === "/token"));
 }
 
-export default function InvitationPage({ session, onLand }: InvitationPageProps) {
+export default function InvitationPage({ session, onLand, secret, onSecret }: InvitationPageProps): ReactElement {
+  // A change of the session mounts the page anew: the secret that it showed stays, and the used link is not read again.
+  return secret === undefined ? <InvitationRead session={session} onLand={onLand} onSecret={onSecret} /> : <SecretShownOnce uri={secret} signedIn={session !== undefined} onLand={onLand} />;
+}
+
+/** The invitation, read with the token of the address. */
+function InvitationRead({ session, onLand, onSecret }: Omit<InvitationPageProps, "secret">) {
   const { t } = texts;
   const client = useClient();
   const params = useParams();
@@ -139,7 +156,7 @@ export default function InvitationPage({ session, onLand }: InvitationPageProps)
       );
     }
     case "shown":
-      return <Invited session={session} token={token} invitation={read.invitation} onLand={onLand} />;
+      return <Invited session={session} token={token} invitation={read.invitation} onLand={onLand} onSecret={onSecret} />;
   }
 }
 
@@ -159,20 +176,28 @@ function LinkGone({ company }: { readonly company?: string | undefined }) {
 }
 
 /** The invitation read: its facts, who is signed in, and the two ways to join. */
-function Invited({ session, token, invitation, onLand }: { readonly session: Session | undefined; readonly token: string; readonly invitation: Invitation; readonly onLand: Land }) {
+function Invited({
+  session,
+  token,
+  invitation,
+  onLand,
+  onSecret,
+}: {
+  readonly session: Session | undefined;
+  readonly token: string;
+  readonly invitation: Invitation;
+  readonly onLand: Land;
+  readonly onSecret: (uri: string) => void;
+}) {
   const { t } = texts;
   const { online, recheck } = useOnline();
   const groupLabel = useId();
   const [way, setWay] = useState<"new" | "existing" | undefined>(undefined);
-  const [secret, setSecret] = useState<string | undefined>(undefined);
   const [gone, setGone] = useState(false);
   // Once the page's own sign-in succeeded, the browser's session is that one, which the page has not read: it names no one.
   const [signedInHere, setSignedInHere] = useState(false);
   if (gone) {
     return <LinkGone company={invitation.companyName} />;
-  }
-  if (secret !== undefined) {
-    return <SecretShownOnce uri={secret} signedIn={session !== undefined} onLand={onLand} />;
   }
   return (
     <OutsidePage>
@@ -180,7 +205,7 @@ function Invited({ session, token, invitation, onLand }: { readonly session: Ses
       <FocusedHeading level={1} text={t("invitation.title", { company: invitation.companyName })} />
       <p>{t("invitation.invited-by", { inviter: invitation.inviterName, company: invitation.companyName })}</p>
       <p className="text-muted-foreground">{t("invitation.sent-to", { name: invitation.name, email: invitation.email })}</p>
-      {session !== undefined && !signedInHere && <SignedInAs user={session.user} />}
+      {session !== undefined && !signedInHere && <SignedInAs user={session.user} online={online} onOffline={recheck} />}
       <p id={groupLabel} className="font-medium">
         {t("invitation.how")}
       </p>
@@ -199,7 +224,7 @@ function Invited({ session, token, invitation, onLand }: { readonly session: Ses
           </label>
         ))}
       </RadioGroup>
-      {way === "new" && <NewIdentity token={token} invitation={invitation} online={online} onOffline={recheck} onCreated={setSecret} onGone={setGone} />}
+      {way === "new" && <NewIdentity token={token} invitation={invitation} online={online} onOffline={recheck} onCreated={onSecret} onGone={setGone} />}
       {way === "existing" && (
         <ExistingIdentity
           token={token}
@@ -352,10 +377,11 @@ function keyOf(uri: string): { readonly key: string; readonly grouped: string } 
 /** The new NortFox ID's TOTP secret, shown once: the QR code, the key, "Kopiera", and then "Logga in". */
 function SecretShownOnce({ uri, signedIn, onLand }: { readonly uri: string; readonly signedIn: boolean; readonly onLand: Land }) {
   const { t } = texts;
-  const logout = useLogout();
+  const { online, recheck } = useOnline();
   const { key, grouped } = keyOf(uri);
   return (
     <OutsidePage>
+      <OfflineBar online={online} />
       <h1 className="text-2xl font-semibold">{t("invitation.created")}</h1>
       <FocusedHeading level={2} text={t("invitation.add-to-app")} />
       <QrCode text={uri} label={t("invitation.qr-code")} />
@@ -371,21 +397,15 @@ function SecretShownOnce({ uri, signedIn, onLand }: { readonly uri: string; read
         </>
       )}
       <p>{t("invitation.shown-once")}</p>
-      <LogoutFailure logout={logout} />
-      <Button
-        type="button"
-        className="h-10 w-full"
-        busy={logout.busy}
+      <SignInAgain
+        logsOut={signedIn}
+        online={online}
+        onOffline={recheck}
         onClick={() => {
           // The login page is the signed-out routes': with another person's session live, it goes first (plan 2.17).
           onLand({ path: "/login" });
-          if (signedIn) {
-            void logout.run();
-          }
         }}
-      >
-        {t("outside.sign-in-again")}
-      </Button>
+      />
     </OutsidePage>
   );
 }
@@ -413,6 +433,8 @@ function ExistingIdentity({
   const client = useClient();
   const { signedIn } = useSession();
   const [shown, setShown] = useState<FormMessage | undefined>(undefined);
+  // One acceptance at a time: "Logga in" is busy, and takes no click and no Enter, while "Försök igen" accepts again, and stays so once it has accepted, until the page goes; "Försök igen" goes as the acceptance starts.
+  const [accepting, setAccepting] = useState(false);
 
   /**
    * Accepts with the session that the page's sign-in made, and only then
@@ -421,11 +443,13 @@ function ExistingIdentity({
    * shows.
    */
   const accept = async () => {
+    setAccepting(true);
     onSignedInHere();
     setShown(undefined);
     try {
       await call((options) => client.acceptInvitation({ token }, options));
     } catch (error) {
+      setAccepting(false);
       const failure = failureOf(error);
       if (isGone(failure)) {
         onGone(true);
@@ -444,7 +468,7 @@ function ExistingIdentity({
   return (
     <div className="flex flex-col gap-4">
       {shown !== undefined && <PageMessage message={shown} disabledReason={online ? undefined : t("outside.needs-connection")} onRetry={() => void accept()} />}
-      <LoginForm online={online} onSignedIn={accept} onOffline={onOffline} />
+      <LoginForm online={online} onSignedIn={accept} onOffline={onOffline} takesFocus={false} busy={accepting} />
     </div>
   );
 }

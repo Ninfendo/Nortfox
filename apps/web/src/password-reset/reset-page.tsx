@@ -20,7 +20,8 @@
 // own, and the login page follows; another person's lives on, and the page
 // shows the notice in place, with "Logga in", which logs that session out
 // first, since the signed-in routes have no login page. Focus moves to the
-// notice, which takes the form's place.
+// notice, which takes the form's place. Offline, the page's bar shows over
+// the notice, and "Logga in" needs a connection (shared/sign-in-again.tsx).
 
 import type { Session } from "@nortfox/client";
 import { message } from "@nortfox/i18n";
@@ -31,13 +32,13 @@ import { Link, useParams } from "react-router";
 import { call, failureOf } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
 import type { Land } from "../app/landing.ts";
-import { LogoutFailure, useLogout } from "../app/logout.tsx";
 import { useOnline } from "../app/online.ts";
 import { OutsidePage } from "../app/outside.tsx";
 import { useSession } from "../app/session.tsx";
 import type { FormMessage } from "../login/login-form.tsx";
 import { PasswordField } from "../shared/fields.tsx";
 import { OfflineBar, PageMessage, PageRefusal, actionMessage } from "../shared/page-message.tsx";
+import { SignInAgain } from "../shared/sign-in-again.tsx";
 import { texts } from "../texts.ts";
 
 export interface ResetPageProps {
@@ -149,25 +150,24 @@ export default function ResetPage({ session, onLand }: ResetPageProps) {
  * The notice of a change made while another person's session lives on, in
  * place of the login page, which the signed-in routes do not have: "Logga
  * in" logs that session out with a key, and the login page follows with
- * the notice. Focus moves to the notice, which takes the form's place. The
- * recovery screen shows it too.
+ * the notice. Focus moves to the notice, which takes the form's place.
+ * Offline, the page's bar shows over it, and "Logga in" needs a
+ * connection. The recovery screen shows it too.
  */
 export function ChangedInPlace({ text }: { readonly text: string }) {
-  const logout = useLogout();
+  const { online, recheck } = useOnline();
   const own = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     own.current?.focus();
   }, []);
   return (
     <OutsidePage>
+      <OfflineBar online={online} />
       <p ref={own} role="status" tabIndex={-1} className="flex items-start gap-2 rounded-lg bg-ok-tint p-3 text-ok-ink">
         <CircleCheck aria-hidden className="mt-0.5 size-4 shrink-0" />
         <span>{text}</span>
       </p>
-      <LogoutFailure logout={logout} />
-      <Button type="button" className="h-10 w-full" busy={logout.busy} onClick={() => void logout.run()}>
-        {texts.t("outside.sign-in-again")}
-      </Button>
+      <SignInAgain logsOut online={online} onOffline={recheck} />
     </OutsidePage>
   );
 }

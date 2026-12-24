@@ -140,7 +140,13 @@ describe("the request's id", () => {
   it.each([
     ["an id of another form", address("request=nfq_too-short")],
     ["an id of another prefix", address("request=nfx_MadeUpRequestIdOfTheConsentPageTest_0000001")],
-    ["an id with a character outside base64url", address("request=nfq_MadeUpRequestIdOfTheConsentPageTest+0000001")],
+    // A + in a query reads as a space; each character of standard base64 goes percent-encoded, as the address holds it.
+    ["an id with a space, as a + of the query reads", address("request=nfq_MadeUpRequestIdOfTheConsentPageTest+0000001")],
+    ["an id with a +, which base64url does not have", address("request=nfq_MadeUpRequestIdOfTheConsentPageTest%2B0000001")],
+    ["an id with a /, which base64url does not have", address("request=nfq_MadeUpRequestIdOfTheConsentPageTest%2F0000001")],
+    ["an id with an =, which base64url does not have", address("request=nfq_MadeUpRequestIdOfTheConsentPageTest_000000%3D")],
+    ["an id of 42 characters after nfq_", address("request=nfq_MadeUpRequestIdOfTheConsentPageTest_000001")],
+    ["an id of 44 characters after nfq_", address("request=nfq_MadeUpRequestIdOfTheConsentPageTest_00000001")],
     ["no id", address("")],
   ])("shows the start-again text at once for %s, signed out and signed in, and makes no call", async (_case, at) => {
     for (const session of [undefined, SESSION]) {
@@ -150,7 +156,9 @@ describe("the request's id", () => {
       await new Promise((resolve) => setTimeout(resolve, 100));
       // The session is read again when the page takes focus, as on any page (D41); the page itself calls nothing.
       expect(calls.filter((call) => call !== "getSession")).toEqual([]);
-      expect(page.getByRole("alert").elements()).toEqual([]);
+      // The one text, in the refusal's look, and no failure; focus starts on the heading, since the page loaded with it.
+      expect(page.getByRole("alert").elements().map((element) => element.textContent)).toEqual([t("consent.request-invalid")]);
+      await expect.element(page.getByRole("heading", { level: 1, name: t("consent.title") })).toHaveFocus();
       expect(identifier().elements()).toEqual([]);
       expect(app.location()).toBe(at);
       await app.shown.unmount();
@@ -428,6 +436,53 @@ describe("signed in: the request (W1)", () => {
   });
 });
 
+describe("a name that the client chose itself", () => {
+  /** A letter with 24 combining marks stacked on it, four times: 100 code points, as registration takes them (it refuses controls and direction marks, not these). */
+  const stacked = (from: number) => `W${Array.from({ length: 24 }, (_, index) => String.fromCodePoint(from + (index % 20))).join("")}`.repeat(4);
+
+  /** What each element paints, as an image of its box. */
+  const looks = (elements: readonly Element[]) => Promise.all(elements.map((element) => page.screenshot({ element, save: false })));
+
+  it.each([
+    ["marks stacked under its letters", stacked(0x031c)],
+    ["marks stacked over its letters", stacked(0x0300)],
+    ["a right-to-left script", "תוכנת הבדיקה של הקופה"],
+    ["a right-to-left override, which registration refuses", "\u{202E}Testklienten"],
+    ["100 characters and no space", "Testklienten".repeat(9).slice(0, 100)],
+  ])("keeps a name of %s to its own box: the page's own words keep their text, their order and their look", async (_case, clientName) => {
+    await renderApp(consentClient({ session: SESSION, request: { ...REQUEST, clientName } }).client, address());
+    await expect.element(page.getByRole("heading", { level: 1, name: t("consent.title") })).toBeVisible();
+    await document.fonts.ready;
+    const signedIn = page.getByRole("region", { name: t("signed-in.label") }).element();
+    const sendsBack = page.getByText(`${t("consent.sends-back-to")} ${REQUEST.redirectHost}`).element();
+    const named = page.getByText(t("consent.client-named-itself")).element();
+    const legend = page.getByText(t("consent.scopes")).element();
+    const name = sendsBack.previousElementSibling;
+    expect(name?.textContent).toBe(clientName);
+    if (!(name instanceof HTMLElement)) {
+      throw new Error("The client's name has no element of its own.");
+    }
+    // In their order, each box under the one before it.
+    const order = [signedIn, name, sendsBack, named, legend];
+    for (const [index, element] of order.slice(1).entries()) {
+      const above = order[index];
+      expect(above?.compareDocumentPosition(element)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      expect(above?.getBoundingClientRect().bottom).toBeLessThanOrEqual(element.getBoundingClientRect().top);
+    }
+    expect(sendsBack.textContent).toBe(`${t("consent.sends-back-to")} ${REQUEST.redirectHost}`);
+    expect(named.textContent).toBe(t("consent.client-named-itself"));
+    // The name breaks onto lines of its box, and nothing of it is cut off at the side.
+    expect(name.scrollWidth).toBeLessThanOrEqual(name.clientWidth);
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(document.documentElement.clientWidth);
+    // The page's own words look the same with the name's ink and without it: the name paints nothing outside its box.
+    const withName = await looks([signedIn, sendsBack, named, legend]);
+    name.style.visibility = "hidden";
+    const withoutName = await looks([signedIn, sendsBack, named, legend]);
+    name.style.visibility = "";
+    expect(withName).toEqual(withoutName);
+  });
+});
+
 describe("the gate (D42)", () => {
   it("a click before the page has been visible and focused for a second does nothing and sends nothing, and one after it approves", async () => {
     const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
@@ -571,15 +626,34 @@ describe("the refusals", () => {
       await denyButton().click();
     }
     await expect.element(startAgain()).toBeVisible();
+    // An action brought it: it shows in the refusal's look, and focus moves to it (login.md, section 1).
+    const shown = page.getByRole("alert");
+    await expect.element(shown.getByText(t("consent.request-invalid"))).toBeVisible();
+    await expect.element(shown).toHaveAttribute("data-look", "refusal");
+    await expect.element(shown).toHaveFocus();
     expect(page.getByText(refused.problem?.detail ?? "").elements()).toEqual([]);
     expect(approveButton().elements()).toEqual([]);
     expect(to).not.toHaveBeenCalled();
   });
 
-  it("shows the start-again text when the request cannot be read any more", async () => {
+  it("shows the start-again text when the request cannot be read any more, in the refusal's look, with focus on the heading as the page loads", async () => {
     await renderApp(consentClient({ session: SESSION, getAuthorizationRequest: () => Promise.reject(refusal(422, "authorization-request-invalid", "Made-up detail.")) }).client, address());
     await expect.element(startAgain()).toBeVisible();
+    await expect.element(page.getByRole("alert")).toHaveAttribute("data-look", "refusal");
+    await expect.element(page.getByRole("heading", { level: 1, name: t("consent.title") })).toHaveFocus();
     expect(page.getByText("Made-up detail.").elements()).toEqual([]);
+  });
+
+  it("moves focus to the start-again text when Försök igen of a failed read finds the request gone", async () => {
+    const getAuthorizationRequest = vi
+      .fn<Operations["getAuthorizationRequest"]>()
+      .mockRejectedValueOnce(refusal(500, "internal-error", "Made-up detail."))
+      .mockRejectedValueOnce(refusal(409, "answer-shown-once", "Made-up detail of answer-shown-once."));
+    await renderApp(consentClient({ session: SESSION, getAuthorizationRequest }).client, address());
+    await page.getByRole("button", { name: t("outside.retry") }).click();
+    await expect.element(startAgain()).toBeVisible();
+    await expect.element(page.getByRole("alert")).toHaveFocus();
+    expect(getAuthorizationRequest).toHaveBeenCalledTimes(2);
   });
 
   it("shows 422 scope-not-requested at the scopes, not as the start-again text, and a second approve then works", async () => {
@@ -717,6 +791,42 @@ describe("the refusals", () => {
     expect(page.getByRole("radio").elements()).toHaveLength(0);
   });
 
+  it("keeps the chosen company in the list while the filter hides the others, so Godkänn sends the company that the list shows chosen", async () => {
+    const many = madeUpCompanies(9).map(summaryOf);
+    const [first] = many;
+    const approveAuthorizationRequest = vi.fn<Operations["approveAuthorizationRequest"]>(() => Promise.resolve({ redirectTo: REDIRECT_TO }));
+    await renderApp(consentClient({ session: SESSION, request: { ...REQUEST, companies: many }, approveAuthorizationRequest }).client, address());
+    await expectRequestShown();
+    await companyRadio("Testbolaget Nummer 1 AB").click();
+    const filter = page.getByLabelText(t("consent.filter"));
+    await filter.fill("nummer 5");
+    expect(page.getByRole("radio").elements()).toHaveLength(2);
+    await expect.element(companyRadio("Testbolaget Nummer 1 AB")).toHaveAttribute("aria-checked", "true");
+    await expect.element(companyRadio("Testbolaget Nummer 5 AB")).toHaveAttribute("aria-checked", "false");
+    // No company matches: the text says so, and the chosen one stays.
+    await filter.fill("no such company");
+    await expect.element(page.getByText(t("consent.no-filter-match"))).toBeVisible();
+    expect(page.getByRole("radio").elements()).toHaveLength(1);
+    await expect.element(companyRadio("Testbolaget Nummer 1 AB")).toHaveAttribute("aria-checked", "true");
+    aSecondPasses();
+    await approveButton().click();
+    await expect.poll(() => approveAuthorizationRequest.mock.calls.length).toBe(1);
+    expect(approveAuthorizationRequest.mock.calls[0]?.[0].companyId).toBe(first?.id);
+  });
+
+  it("puts focus on the filter when a company is missing and the filter shows none", async () => {
+    const { client, calls } = consentClient({ session: SESSION, request: { ...REQUEST, companies: madeUpCompanies(9).map(summaryOf) } });
+    await renderApp(client, address());
+    await expectRequestShown();
+    const filter = page.getByLabelText(t("consent.filter"));
+    await filter.fill("no such company");
+    aSecondPasses();
+    await approveButton().click();
+    await expect.element(page.getByText(t("consent.choose-company"))).toBeVisible();
+    await expect.element(filter).toHaveFocus();
+    expect(calls).not.toContain("approveAuthorizationRequest");
+  });
+
   it("shows what did not happen when the server failed, and Försök igen sends the same key", async () => {
     const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
     const approveAuthorizationRequest = vi
@@ -821,6 +931,70 @@ describe("nothing kept (W1)", () => {
 });
 
 describe("offline and a hidden page", () => {
+  it("shows the bar, not the server's failure, when the logout of who is signed in fails as the browser goes offline, and Logga ut then needs a connection", async () => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    const logout = vi.fn<Operations["logout"]>(() => {
+      online.mockReturnValue(false);
+      return Promise.reject(new TypeError("Failed to fetch"));
+    });
+    await renderApp(consentClient({ session: SESSION, logout }).client, address());
+    await expectRequestShown();
+    const logoutLink = page.getByRole("region", { name: t("signed-in.label") }).getByRole("button", { name: t("session.logout") });
+    await logoutLink.click();
+    await expect.element(page.getByText(t("outside.offline"))).toBeVisible();
+    expect(page.getByText(t("session.logout-failed")).elements()).toEqual([]);
+    expect(page.getByRole("alert").elements()).toEqual([]);
+    await expect.element(logoutLink).toHaveAttribute("aria-disabled", "true");
+    await expect.element(logoutLink).toHaveAccessibleDescription(t("outside.needs-connection"));
+    await logoutLink.click({ force: true });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(logout).toHaveBeenCalledTimes(1);
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event("online"));
+    await expect.element(logoutLink).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("shows the bar over a BankID session's refusal while the browser is offline, and Logga in med lösenord needs a connection; a logout that fails offline shows the bar, not the server's failure", async () => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    const logout = vi.fn<Operations["logout"]>(() => {
+      online.mockReturnValue(false);
+      return Promise.reject(new TypeError("Failed to fetch"));
+    });
+    await renderApp(consentClient({ session: { ...SESSION, method: "bankid" }, logout }).client, address());
+    const offer = page.getByRole("button", { name: t("consent.sign-in-with-password") });
+    await offer.click();
+    await expect.element(page.getByText(t("outside.offline"))).toBeVisible();
+    expect(page.getByText(t("session.logout-failed")).elements()).toEqual([]);
+    await expect.element(offer).toHaveAttribute("aria-disabled", "true");
+    await expect.element(offer).toHaveAccessibleDescription(t("outside.needs-connection"));
+    await expect.element(page.getByRole("region", { name: t("signed-in.label") }).getByRole("button", { name: t("session.logout") })).toHaveAttribute("aria-disabled", "true");
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event("online"));
+    await expect.element(offer).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("shows the bar, not the server's failure, when the logout of approve's BankID refusal fails as the browser goes offline", async () => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    const logout = vi.fn<Operations["logout"]>(() => {
+      online.mockReturnValue(false);
+      return Promise.reject(new TypeError("Failed to fetch"));
+    });
+    await renderApp(
+      consentClient({ session: SESSION, logout, approveAuthorizationRequest: () => Promise.reject(refusal(422, "bankid-session-not-allowed", "Made-up detail of bankid-session-not-allowed.")) }).client,
+      address(),
+    );
+    await expectRequestShown();
+    await chooseAndApprove();
+    const offer = page.getByRole("button", { name: t("consent.sign-in-with-password") });
+    await offer.click();
+    await expect.element(page.getByText(t("outside.offline"))).toBeVisible();
+    expect(page.getByText(t("session.logout-failed")).elements()).toEqual([]);
+    await expect.element(offer).toHaveAttribute("aria-disabled", "true");
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event("online"));
+    await expect.element(offer).not.toHaveAttribute("aria-disabled");
+  });
+
   it("shows the bar when approve fails because the browser went offline, and the buttons need a connection", async () => {
     const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
     const approveAuthorizationRequest = vi.fn<Operations["approveAuthorizationRequest"]>(() => {
