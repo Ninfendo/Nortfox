@@ -5,11 +5,13 @@
 // the consent page's or the invitation page's; the CSP that each of their
 // documents carries (D23); and axe in the browser's light and dark
 // settings (I35). A sign-in keeps the device cookie as people.ts's signIn
-// does, so a later sign-in of the same person on that device takes no code.
+// does, so a later sign-in of the same person on that device takes no code,
+// and it waits for the room of each step that the server limits (pace.ts).
 
 import AxeBuilder from "@axe-core/playwright";
 import { sv, translator } from "@nortfox/i18n";
 import { expect, type Page, type Response } from "@playwright/test";
+import { roomFor } from "./pace.ts";
 import { freshCode, remember, world, type Someone, type Who } from "./people.ts";
 import { DEVICE_COOKIE, origin } from "./stack.ts";
 
@@ -40,12 +42,14 @@ export async function bringDevice(page: Page, someone: Pick<Someone, "device">):
 export async function signInHere(page: Page, someone: Someone, done: () => Promise<void>, who?: Who): Promise<Someone> {
   await page.getByLabel(t("login.identifier")).fill(someone.email);
   await page.getByLabel(t("login.password"), { exact: true }).fill(someone.password);
+  await roomFor(1);
   const answered = page.waitForResponse((answer) => new URL(answer.url()).pathname === "/v1/auth/password");
   await page.getByRole("button", { name: t("login.submit") }).click();
   const answer = await answered;
   expect(answer.status(), "the password step's answer").toBe(200);
   const { outcome } = (await answer.json()) as { readonly outcome: string };
   if (outcome === "totp-required") {
+    await roomFor(1);
     const fresh = await freshCode(someone);
     await page.getByLabel(t("login.code")).fill(fresh.code);
     await page.getByRole("button", { name: t("login.submit") }).click();

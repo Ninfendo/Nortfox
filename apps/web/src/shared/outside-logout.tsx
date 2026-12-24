@@ -9,7 +9,9 @@
 // shows no server-failed look: the page reads the connection again, and its
 // bar says it. Who is signed in (signed-in-as.tsx), the consent page's
 // BankID refusal and "Logga in" after a change (sign-in-again.tsx) log out
-// through it.
+// through it. Where the view has a primary of its own, "Försök igen" is an
+// outline button (inForm): one primary per view (login.md, section 1). The
+// BankID refusal's view has no other, so there it is the primary.
 
 import { useEffect } from "react";
 import { LogoutFailure, useLogout, type Logout } from "../app/logout.tsx";
@@ -19,6 +21,11 @@ export interface OutsideLogout {
   readonly logout: Logout;
   /** "Kräver anslutning" while the browser is offline, for the button that logs out and for its failure's "Försök igen". */
   readonly disabledReason: string | undefined;
+}
+
+export interface OutsideLogoutFailureProps extends OutsideLogout {
+  /** Whether the view has a primary of its own, so "Försök igen" is not one. */
+  readonly inForm?: boolean | undefined;
 }
 
 /**
@@ -37,6 +44,6 @@ export function useOutsideLogout(online: boolean, onOffline: () => void): Outsid
 }
 
 /** The failed logout's look, above its button; none for a logout that failed offline, which the page's bar shows. */
-export function OutsideLogoutFailure({ logout, disabledReason }: OutsideLogout) {
-  return logout.failure?.kind === "offline" ? null : <LogoutFailure logout={logout} disabledReason={disabledReason} />;
+export function OutsideLogoutFailure({ logout, disabledReason, inForm }: OutsideLogoutFailureProps) {
+  return logout.failure?.kind === "offline" ? null : <LogoutFailure logout={logout} disabledReason={disabledReason} inForm={inForm} />;
 }

@@ -408,7 +408,7 @@ function NewIdentity({
   );
 }
 
-/** The key of an otpauth URI, in groups of four for a person who cannot scan; none when the URI holds none. */
+/** The key of an otpauth URI, in groups of four for a person who cannot scan, whose lines break at the spaces between them; none when the URI holds none. */
 function keyOf(uri: string): { readonly key: string; readonly grouped: string } {
   const key = new URLSearchParams(uri.slice(uri.indexOf("?") + 1)).get("secret") ?? "";
   return { key, grouped: key.replace(/(.{4})(?=.)/gu, "$1 ") };
@@ -429,7 +429,7 @@ function SecretShownOnce({ uri, logsOut, onLand }: { readonly uri: string; reado
         <>
           <div className="flex flex-col gap-1">
             <p className="font-medium">{t("invitation.key")}</p>
-            <p className="font-num break-all tabular-nums tracking-wider">{grouped}</p>
+            <p className="font-num tabular-nums tracking-wider">{grouped}</p>
           </div>
           <Button type="button" variant="outline" className="h-10 self-start" onClick={() => void navigator.clipboard.writeText(key)}>
             {t("invitation.copy")}

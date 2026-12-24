@@ -22,6 +22,7 @@ import { sv, translator } from "@nortfox/i18n";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./support/fixture.ts";
 import { CLIENT_ORIGIN, startAuthorization } from "./support/mcp.ts";
+import { roomFor } from "./support/pace.ts";
 import { bringDevice, expectCsp, expectNoAxeViolations, signInHere } from "./support/pages.ts";
 import { sessionOf, world } from "./support/people.ts";
 import { Jar, SESSION_COOKIE, origin } from "./support/stack.ts";
@@ -87,6 +88,7 @@ test("Kontoaktivitet names the client: an MCP client's login through the consent
   await expectNoAxeViolations(page);
   await page.getByLabel(t("login.identifier")).fill(owner.email);
   await page.getByLabel(t("login.password"), { exact: true }).fill(wrongPassword);
+  await roomFor(1);
   await page.getByRole("button", { name: t("login.submit") }).click();
   await expect(page.getByRole("alert")).toBeVisible();
   // The page's clock stands still from before the request's page shows until the click at once has had its answer.

@@ -8,7 +8,7 @@
 // address back when the test ends.
 
 import { sv, translator } from "@nortfox/i18n";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 import { page } from "vitest/browser";
 import { NO_METHODS, SIGNED_OUT, fakeClient } from "../test/fake-client.ts";
 import { expectNowhere, placesHolding } from "../test/nowhere.ts";
@@ -147,10 +147,17 @@ describe("expectNowhere (plan 2.17)", () => {
 
 describe("renderAppInHistory", () => {
   const signedOut = () => fakeClient({ getSession: () => Promise.reject(SIGNED_OUT()), getLoginMethods: () => Promise.resolve(NO_METHODS) });
-  let testPage = "";
 
-  it("renders the app on the real window.history, at the address given", async () => {
-    testPage = `${location.pathname}${location.search}`;
+  it("renders the app on the real window.history, at the address given, and puts the test page's own address and state back when the test ends", async () => {
+    const own = { kept: "the test page's own state" };
+    history.replaceState(own, "");
+    const testPage = `${location.pathname}${location.search}`;
+    // What a test asks for at its end runs in reverse order, so this check comes after renderAppInHistory's own clean-up.
+    onTestFinished(() => {
+      const back = { address: `${location.pathname}${location.search}`, state: history.state as unknown };
+      history.replaceState(null, "", testPage);
+      expect(back).toEqual({ address: testPage, state: own });
+    });
     const app = await renderAppInHistory(signedOut(), "/login?error=made-up-code");
     await expect.element(page.getByLabelText(t("login.identifier"))).toBeVisible();
     expect(`${location.pathname}${location.search}`).toBe("/login?error=made-up-code");
@@ -159,10 +166,5 @@ describe("renderAppInHistory", () => {
     history.pushState(null, "", "/no-such-page");
     window.dispatchEvent(new PopStateEvent("popstate"));
     await expect.poll(() => location.pathname).toBe("/login");
-  });
-
-  it("put the test page's own address back when the last test ended", () => {
-    expect(testPage).not.toBe("");
-    expect(`${location.pathname}${location.search}`).toBe(testPage);
   });
 });

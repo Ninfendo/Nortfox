@@ -24,7 +24,9 @@
 // text shows as the form's message, so no refusal goes unsaid. The recovery
 // code is grouped XXXX-XXXX-...-XX when its field
 // is left, in any letter case, with or without hyphens or spaces, and the
-// calls send it grouped, also when Enter sends the form from the field.
+// calls send it grouped, also when Enter sends the form from the field. A
+// text that is no such code, such as one with a character left out, gets
+// the page's own text on the field, and no call.
 // useRecoveryCode runs with no actor, so it works with a session live too:
 // then the page shows its notice in place, with "Logga in", which logs
 // that session out first. A change of the session leaves the page as it is
@@ -47,7 +49,7 @@ import type { Land } from "../app/landing.ts";
 import { useOnline } from "../app/online.ts";
 import { OutsidePage } from "../app/outside.tsx";
 import { ChangedInPlace } from "../password-reset/reset-page.tsx";
-import { CodeField, TextField } from "../shared/fields.tsx";
+import { CodeField, EmailField, TextField } from "../shared/fields.tsx";
 import { OfflineBar, PageMessage, actionMessage } from "../shared/page-message.tsx";
 import { texts } from "../texts.ts";
 import { BackToLogin } from "./forgot-page.tsx";
@@ -66,10 +68,15 @@ type RecoveryField = "identifier" | "recoveryCode" | "mobile" | "email" | "email
 /** The screen's step: the first, or the mailed code's, with what the first call sent, which the second call repeats. */
 type Step = { readonly name: "change" } | { readonly name: "emailCode"; readonly sent: { readonly identifier: string; readonly recoveryCode: string; readonly email: string } };
 
+/** The 26 characters of a recovery code, without the spaces and hyphens and in capitals; none for any other text. */
+function recoveryCodeOf(text: string): string | undefined {
+  const plain = text.replace(/[\s-]/gu, "").toUpperCase();
+  return /^[A-Z2-7]{26}$/u.test(plain) ? plain : undefined;
+}
+
 /** The recovery code's characters, in groups of four as the profile shows it, once it holds its 26; any other text as it is. */
 export function groupedRecoveryCode(text: string): string {
-  const plain = text.replace(/[\s-]/gu, "").toUpperCase();
-  return /^[A-Z2-7]{26}$/u.test(plain) ? plain.replace(/(.{4})(?=.)/gu, "$1-") : text;
+  return recoveryCodeOf(text)?.replace(/(.{4})(?=.)/gu, "$1-") ?? text;
 }
 
 export default function RecoveryPage({ onLand, notice }: RecoveryPageProps) {
@@ -147,8 +154,9 @@ export default function RecoveryPage({ onLand, notice }: RecoveryPageProps) {
     if (!again) {
       setShown(undefined);
     }
-    // The code as its field groups it, also when Enter sent the form before the field was left.
-    const { identifier, email } = values;
+    // The addresses with no space around them, and the code as its field groups it, also when Enter sent the form before the field was left.
+    const identifier = values.identifier.trim();
+    const email = values.email.trim();
     const recoveryCode = groupedRecoveryCode(values.recoveryCode);
     const input =
       step.name === "emailCode"
@@ -192,7 +200,7 @@ export default function RecoveryPage({ onLand, notice }: RecoveryPageProps) {
           : { emailCode: t("recovery.email-code-missing") }
         : {
             ...(values.identifier.trim() === "" ? { identifier: t("recovery.email-missing") } : {}),
-            ...(values.recoveryCode.trim() === "" ? { recoveryCode: t("recovery.code-missing") } : {}),
+            ...(values.recoveryCode.trim() === "" ? { recoveryCode: t("recovery.code-missing") } : recoveryCodeOf(values.recoveryCode) === undefined ? { recoveryCode: t("recovery.code-form") } : {}),
             ...(change === "mobile" && values.mobile.trim() === "" ? { mobile: t("recovery.new-mobile-missing") } : {}),
             ...(change === "email" && values.email.trim() === "" ? { email: t("recovery.new-email-missing") } : {}),
           };
@@ -220,7 +228,7 @@ export default function RecoveryPage({ onLand, notice }: RecoveryPageProps) {
           <>
             <p>{t("recovery.intro")}</p>
             <p className="text-muted-foreground">{t("recovery.lost-app")}</p>
-            <TextField label={t("recovery.email")} type="email" autoComplete="email" {...value("identifier")} />
+            <EmailField label={t("recovery.email")} {...value("identifier")} />
             <TextField
               label={t("recovery.code")}
               autoComplete="off"
@@ -251,7 +259,7 @@ export default function RecoveryPage({ onLand, notice }: RecoveryPageProps) {
             {change === "mobile" ? (
               <TextField label={t("recovery.new-mobile")} type="tel" autoComplete="tel" inputMode="tel" {...value("mobile")} />
             ) : (
-              <TextField label={t("recovery.new-email")} type="email" autoComplete="email" {...value("email")} />
+              <EmailField label={t("recovery.new-email")} {...value("email")} />
             )}
             <Button type="submit" className="h-10 w-full" busy={busy} disabledReason={reason}>
               {t("recovery.continue")}

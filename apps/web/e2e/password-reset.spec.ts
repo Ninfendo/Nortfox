@@ -22,6 +22,7 @@ import { sv, translator } from "@nortfox/i18n";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./support/fixture.ts";
 import { invite, joinWithNewIdentity, newAddress, ownerClient, tokenOf } from "./support/invite.ts";
+import { roomFor } from "./support/pace.ts";
 import { expectCsp, expectNoAxeViolations, signInHere } from "./support/pages.ts";
 import { world } from "./support/people.ts";
 import { mailedLink, origin } from "./support/stack.ts";
@@ -44,6 +45,7 @@ function othersOf(page: Page): string[] {
 /** Asks for a reset link on the reset request, and waits for its one answer. */
 async function askForLink(page: Page, email: string): Promise<void> {
   await page.getByLabel(t("forgot.email")).fill(email);
+  await roomFor(1);
   await page.getByRole("button", { name: t("forgot.send") }).click();
   await expect(page.getByRole("heading", { level: 1, name: t("forgot.check-title") })).toBeVisible();
   await expect(page.getByText(t("forgot.check-text"))).toBeVisible();
@@ -69,6 +71,7 @@ test("a reset through the mail sink sets a new password, which then signs in (W4
   await expectNoAxeViolations(page);
   const newPassword = "majas nya lösenord i webbsviten";
   await page.getByLabel(t("reset.new-password"), { exact: true }).fill(newPassword);
+  await roomFor(1);
   await page.getByRole("button", { name: t("reset.verify") }).click();
   await expect(page).toHaveURL(/\/login$/u);
   await expect(page.getByRole("status").getByText(t("reset.done"))).toBeVisible();
@@ -91,6 +94,7 @@ test("the reset request answers the same for an address that no one has, and a m
   const token = "nfp_MadeUpResetTokenOfTheBrowserSuite_000000001";
   expectCsp(await page.goto(`/password-reset/${token}`));
   await page.getByLabel(t("reset.new-password"), { exact: true }).fill("ett nytt lösenord som ingen får");
+  await roomFor(1);
   await page.getByRole("button", { name: t("reset.verify") }).click();
   await expect(page.getByText(t("reset.link-invalid"))).toBeVisible();
   await expectNoAxeViolations(page);
@@ -125,6 +129,7 @@ test("the recovery screen gives one text for a code that does not work, with eve
   await page.getByLabel(t("recovery.email"), { exact: true }).fill(email);
   await page.getByLabel(t("recovery.code")).fill(code);
   await page.getByLabel(t("recovery.new-mobile")).fill("070-174 06 07");
+  await roomFor(1);
   await page.getByRole("button", { name: t("recovery.continue") }).click();
   await expect(page.getByRole("alert").getByText(t("recovery.failed"))).toBeVisible();
   await expectNoAxeViolations(page);

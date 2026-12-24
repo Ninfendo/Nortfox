@@ -20,6 +20,7 @@ import { sv, translator } from "@nortfox/i18n";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./support/fixture.ts";
 import { invite, joinWithNewIdentity, newAddress, ownerClient, tokenOf } from "./support/invite.ts";
+import { roomFor } from "./support/pace.ts";
 import { expectCsp, expectNoAxeViolations, signInHere } from "./support/pages.ts";
 import { world } from "./support/people.ts";
 import { origin } from "./support/stack.ts";
@@ -39,6 +40,12 @@ function othersOf(page: Page): string[] {
   return others;
 }
 
+/** Opens an invitation's address, whose page reads the invitation, a request that the server limits (pace.ts). */
+async function openInvitation(page: Page, path: string): Promise<void> {
+  await roomFor(1);
+  expectCsp(await page.goto(path));
+}
+
 /** The address of a link of the install, as the page opens it. */
 const pathOf = (link: string) => new URL(link).pathname;
 
@@ -47,7 +54,7 @@ test("an invited person makes a NortFox ID on the invitation page, signs in with
   const email = newAddress("siv.holm");
   const link = await invite(await ownerClient(), alfa, "Siv Holm", email);
   const others = othersOf(page);
-  expectCsp(await page.goto(pathOf(link)));
+  await openInvitation(page, pathOf(link));
   await expect(page.getByRole("heading", { level: 1, name: t("invitation.title", { company: alfa.name }) })).toBeVisible();
   await expect(page.getByText(t("invitation.sent-to", { name: "Siv Holm", email }))).toBeVisible();
   await expectNoAxeViolations(page);
@@ -57,6 +64,7 @@ test("an invited person makes a NortFox ID on the invitation page, signs in with
   const password = "sivs lösenord i webbsviten";
   await page.getByLabel(t("invitation.password"), { exact: true }).fill(password);
   await expectNoAxeViolations(page);
+  await roomFor(1);
   await page.getByRole("button", { name: t("invitation.create") }).click();
   await expect(page.getByRole("heading", { level: 2, name: t("invitation.add-to-app") })).toBeFocused();
   const qr = page.getByRole("img", { name: t("invitation.qr-code") });
@@ -94,10 +102,12 @@ test("a person with a NortFox ID joins another company with Koppla ihop, signing
   const ture = await joinWithNewIdentity(await invite(owner, alfa, "Ture Berg", email), "Ture Berg", email, "tures lösenord i webbsviten");
   const link = await invite(owner, beta, "Ture Berg", email);
   const others = othersOf(page);
-  expectCsp(await page.goto(pathOf(link)));
+  await openInvitation(page, pathOf(link));
   await expect(page.getByRole("heading", { level: 1, name: t("invitation.title", { company: beta.name }) })).toBeVisible();
   await page.getByRole("radio", { name: t("invitation.existing-identity") }).click();
   await expectNoAxeViolations(page);
+  // The page accepts the invitation once the sign-in has gone through.
+  await roomFor(1);
   await signInHere(page, ture, () => expect(page.getByRole("status").getByText(t("invitation.joined", { company: beta.name }))).toBeVisible());
   await expect(page).toHaveURL(/\/companies$/u);
   const all = page.getByRole("region", { name: t("companies.all") });
@@ -119,7 +129,7 @@ test("gives made-up tokens the one text of a link that does not work, with every
   // A token that no invitation has, and one of another form: one text for both.
   const tokens = ["nfi_MadeUpTokenOfTheBrowserSuite_00000000000001", "nfi_kort"];
   for (const token of tokens) {
-    expectCsp(await page.goto(`/invitations/${token}`));
+    await openInvitation(page, `/invitations/${token}`);
     await expect(page.getByText(t("invitation.link-invalid"))).toBeVisible();
   }
   await page.waitForLoadState("networkidle");

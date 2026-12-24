@@ -22,7 +22,11 @@ import { groupedRecoveryCode } from "./recovery-page.tsx";
 
 const { t } = translator("sv", sv);
 
-const RECOVERY_CODE = "ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ";
+/** Letters and the digits 2 to 7, as the server's codes have. */
+const RECOVERY_CODE = "A2C4-E6G7-I3K5-M2O4-Q6S7-U3W5-Y2";
+const PLAIN_RECOVERY_CODE = RECOVERY_CODE.replaceAll("-", "");
+/** The code as a person may write it down. */
+const TYPED_RECOVERY_CODE = "a2c4 e6g7 i3k5 m2o4 q6s7 u3w5 y2";
 const NEW_MOBILE = "070-174 06 07";
 const NEW_EMAIL = "elin.ny@example.org";
 const ERROR_ID = "0b6f3c2e-4d1a-4f8e-9c3b-2a1d0e9f8c7b";
@@ -59,6 +63,8 @@ const continueButton = () => page.getByRole("button", { name: t("recovery.contin
 const verifyButton = () => page.getByRole("button", { name: t("recovery.verify") });
 const loginShown = () => page.getByLabelText(t("login.identifier"));
 const retryButton = () => page.getByRole("button", { name: t("outside.retry") });
+/** The text of each primary button that shows: one per view (rules.md, section 7). */
+const primaries = () => [...document.querySelectorAll(".cn-button-variant-default")].filter((button) => button.checkVisibility()).map((button) => button.textContent);
 
 async function fillStart(change: "mobile" | "email"): Promise<void> {
   await emailField().fill("elin@example.com");
@@ -349,6 +355,57 @@ describe("the recovery screen (W5)", () => {
     await expect.element(mobileField()).toHaveFocus();
   });
 
+  it.each([
+    ["with one character too few", "a2c4 e6g7 i3k5 m2o4 q6s7 u3w5 y"],
+    ["with one character too many", `${RECOVERY_CODE}A`],
+    ["with a digit that no code has", RECOVERY_CODE.replace("2", "1")],
+  ])("says what a recovery code holds on its field, with no call, for a code %s", async (_case, code) => {
+    const useRecoveryCode = vi.fn<Operations["useRecoveryCode"]>(() => Promise.resolve());
+    await renderApp(recoveryClient({ useRecoveryCode }).client, "/login/recovery");
+    await emailField().fill("elin@example.com");
+    await codeField().fill(code);
+    await mobileField().fill(NEW_MOBILE);
+    await continueButton().click();
+    await expect.element(codeField()).toHaveAccessibleDescription(t("recovery.code-form"));
+    await expect.element(codeField()).toHaveFocus();
+    // What the person wrote stays, to mend.
+    await expect.element(codeField()).toHaveValue(code);
+    expect(useRecoveryCode).not.toHaveBeenCalled();
+    await codeField().fill(RECOVERY_CODE);
+    await continueButton().click();
+    await expect.element(page.getByRole("status").getByText(t("recovery.mobile-done"))).toBeVisible();
+    expect(useRecoveryCode).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives both address fields the keyboard of an address, and no help that would change what is typed", async () => {
+    await renderApp(recoveryClient().client, "/login/recovery");
+    await page.getByRole("radio", { name: t("recovery.personal-email") }).click();
+    for (const field of [emailField(), newEmailField()]) {
+      await expect.element(field).toHaveAttribute("inputmode", "email");
+      await expect.element(field).toHaveAttribute("autocomplete", "email");
+      await expect.element(field).toHaveAttribute("autocapitalize", "none");
+      await expect.element(field).toHaveAttribute("spellcheck", "false");
+    }
+  });
+
+  it("sends both addresses as typed at a domain with å, ä or ö, which the server takes in Unicode alone, with no space around them", async () => {
+    const useRecoveryCode = vi.fn<Operations["useRecoveryCode"]>(() => Promise.resolve());
+    await renderApp(recoveryClient({ useRecoveryCode }).client, "/login/recovery");
+    await userEvent.type(emailField(), " elin@företaget.example ");
+    await codeField().fill(RECOVERY_CODE);
+    await page.getByRole("radio", { name: t("recovery.personal-email") }).click();
+    await userEvent.type(newEmailField(), " elin.ny@företaget.example ");
+    await continueButton().click();
+    await expect.element(page.getByText(t("recovery.code-sent", { address: "elin.ny@företaget.example" }))).toBeVisible();
+    await emailCodeField().fill("123456");
+    await verifyButton().click();
+    await expect.element(page.getByRole("status").getByText(t("recovery.email-done"))).toBeVisible();
+    expect(useRecoveryCode.mock.calls.map(([input]) => input)).toEqual([
+      { identifier: "elin@företaget.example", recoveryCode: RECOVERY_CODE, email: "elin.ny@företaget.example" },
+      { identifier: "elin@företaget.example", recoveryCode: RECOVERY_CODE, emailCode: "123456" },
+    ]);
+  });
+
   it("shows a refusal whose field problems name no field of the screen as the form's message", async () => {
     await renderApp(
       recoveryClient({
@@ -377,7 +434,7 @@ describe("the recovery screen (W5)", () => {
     await emailField().fill("elin@example.com");
     await page.getByRole("radio", { name: t("recovery.personal-email") }).click();
     await newEmailField().fill(NEW_EMAIL);
-    await codeField().fill("abcd efgh ijkl mnop qrst uvwx yz ");
+    await codeField().fill(`${TYPED_RECOVERY_CODE} `);
     await expect.element(codeField()).toHaveFocus();
     await userEvent.keyboard("{Enter}");
     await expect.element(emailCodeField()).toHaveFocus();
@@ -415,13 +472,13 @@ describe("the recovery screen (W5)", () => {
 
   it("groups the recovery code when its field is left, in any letter case, with or without hyphens", async () => {
     await renderApp(recoveryClient().client, "/login/recovery");
-    await codeField().fill("abcd efgh ijkl mnop qrst uvwx yz");
+    await codeField().fill(TYPED_RECOVERY_CODE);
     await emailField().click();
     await expect.element(codeField()).toHaveValue(RECOVERY_CODE);
     await codeField().fill("not a code");
     await emailField().click();
     await expect.element(codeField()).toHaveValue("not a code");
-    expect(groupedRecoveryCode("ABCDEFGHIJKLMNOPQRSTUVWXYZ")).toBe(RECOVERY_CODE);
+    expect(groupedRecoveryCode(PLAIN_RECOVERY_CODE)).toBe(RECOVERY_CODE);
     expect(groupedRecoveryCode("abcd-efgh")).toBe("abcd-efgh");
   });
 
@@ -539,6 +596,8 @@ describe("the recovery screen (W5)", () => {
     await fillStart("mobile");
     await page.getByRole("button", { name: t("outside.sign-in-again") }).click();
     await expect.element(page.getByRole("alert").getByText(t("session.logout-failed"))).toBeVisible();
+    // One primary per view (login.md, section 1): Försök igen is no second one beside Logga in.
+    expect(primaries()).toEqual([t("outside.sign-in-again")]);
     await page.getByRole("button", { name: t("outside.retry") }).click();
     await expect.element(loginShown()).toBeVisible();
     expect(logout.mock.calls[1]?.[0].idempotencyKey).toBe(logout.mock.calls[0]?.[0].idempotencyKey);
@@ -615,7 +674,7 @@ describe("nothing kept (W5)", () => {
     // Between the two calls the page holds the address and the recovery code, in memory only.
     await expect.element(emailCodeField()).toBeVisible();
     await expectNowhere(RECOVERY_CODE);
-    await expectNowhere("ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+    await expectNowhere(PLAIN_RECOVERY_CODE);
     await expectNowhere("elin@example.com");
     await expectNowhere(NEW_EMAIL);
     await emailCodeField().fill("123456");
@@ -624,12 +683,27 @@ describe("nothing kept (W5)", () => {
     await expect.element(page.getByText(t("recovery.email-done"))).toBeVisible();
     expect(app.location()).toBe("/login");
     await expectNowhere(RECOVERY_CODE);
-    await expectNowhere("ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+    await expectNowhere(PLAIN_RECOVERY_CODE);
     await expectNowhere("123456");
     await expectNowhere("elin@example.com");
     await expectNowhere(NEW_EMAIL);
     // The router holds the login page's notice as its message, by its key: neither the key nor the text is kept.
     await expectNowhere("recovery.email-done");
     await expectNowhere(t("recovery.email-done"));
+  });
+
+  it("keeps the recovery code, which still works, and the addresses in no storage and no history state after the first step's link Tillbaka", async () => {
+    const app = await renderAppInHistory(recoveryClient().client, "/login/recovery");
+    await emailField().fill("elin@example.com");
+    await codeField().fill(RECOVERY_CODE);
+    await page.getByRole("radio", { name: t("recovery.personal-email") }).click();
+    await newEmailField().fill(NEW_EMAIL);
+    await page.getByRole("link", { name: t("recovery.back") }).click();
+    await expect.element(loginShown()).toBeVisible();
+    expect(app.location()).toBe("/login");
+    await expectNowhere(RECOVERY_CODE);
+    await expectNowhere(PLAIN_RECOVERY_CODE);
+    await expectNowhere("elin@example.com");
+    await expectNowhere(NEW_EMAIL);
   });
 });

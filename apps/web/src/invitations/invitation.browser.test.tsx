@@ -123,6 +123,28 @@ async function signInHere(): Promise<void> {
   await signInButton().click();
 }
 
+/**
+ * A logout as the server keeps it (idempotency.ts): each person's key once.
+ * A repeat of the key gives the first answer and ends no session. The first
+ * call ends the session, and its answer is lost on the way.
+ */
+function logoutWhoseFirstAnswerIsLost(browser: () => { session: Session | undefined }) {
+  const kept = new Set<string>();
+  return vi.fn<Operations["logout"]>((options) => {
+    const session = browser().session;
+    if (session === undefined) {
+      return Promise.reject(SIGNED_OUT());
+    }
+    const key = `${session.user.id} ${options.idempotencyKey}`;
+    if (kept.has(key)) {
+      return Promise.resolve();
+    }
+    kept.add(key);
+    browser().session = undefined;
+    return kept.size === 1 ? Promise.reject(new TypeError("Failed to fetch")) : Promise.resolve();
+  });
+}
+
 /** The tab gains focus, and its read of the session has answered. */
 async function tabComesBack(calls: readonly string[]): Promise<void> {
   const reads = () => calls.filter((call) => call === "getSession").length;
@@ -134,6 +156,7 @@ async function tabComesBack(calls: readonly string[]): Promise<void> {
 
 const retryButton = () => page.getByRole("button", { name: t("outside.retry") });
 const whoIsSignedIn = () => page.getByRole("region", { name: t("signed-in.label") });
+const logoutFailed = () => page.getByText(t("session.logout-failed"));
 /** The text of each primary button that shows: one per view (rules.md, section 7). */
 const primaries = () => [...document.querySelectorAll(".cn-button-variant-default")].filter((button) => button.checkVisibility()).map((button) => button.textContent);
 
@@ -335,6 +358,29 @@ describe("Skapa ett nytt NortFox ID (W3)", () => {
     expect(page.getByRole("img", { name: t("invitation.qr-code") }).elements()).toEqual([]);
   });
 
+  it("breaks the key only between its groups of four, never inside one, at 360 px and at 1280 px (rules.md, section 3)", async () => {
+    await renderApp(invitationClient().client, address);
+    await createIdentity();
+    const key = page.getByText(GROUPED, { exact: true });
+    await expect.element(key).toBeVisible();
+    await document.fonts.ready;
+    const text = key.element().firstChild;
+    for (const width of [360, 1280]) {
+      await page.viewport(width, 800);
+      const lines = GROUPED.split(" ").map((group, index) => {
+        const range = document.createRange();
+        range.setStart(text as Text, index * 5);
+        range.setEnd(text as Text, index * 5 + 4);
+        expect(range.toString()).toBe(group);
+        return range.getClientRects().length;
+      });
+      expect(lines, `${String(width)} px`).toEqual(GROUPED.split(" ").map(() => 1));
+      // The key takes more than one line, or the check above would say nothing.
+      expect(key.element().getBoundingClientRect().height).toBeGreaterThan(1.9 * Number.parseFloat(getComputedStyle(key.element()).lineHeight));
+      expect(document.documentElement.scrollWidth, `${String(width)} px`).toBeLessThanOrEqual(document.documentElement.clientWidth);
+    }
+  });
+
   it("says what is missing on each empty field, on the field, and sends nothing", async () => {
     const { client, calls } = invitationClient();
     await renderApp(client, address);
@@ -446,10 +492,55 @@ describe("Skapa ett nytt NortFox ID (W3)", () => {
     await page.getByRole("button", { name: t("outside.sign-in-again") }).click();
     await expect.element(page.getByRole("alert").getByText(t("session.logout-failed"))).toBeVisible();
     await expect.element(page.getByRole("img", { name: t("invitation.qr-code") })).toBeVisible();
+    // One primary per view (login.md, section 1): Försök igen is no second one beside Logga in.
+    expect(primaries()).toEqual([t("outside.sign-in-again")]);
     await page.getByRole("button", { name: t("outside.retry") }).click();
     await expect.element(page.getByLabelText(t("login.identifier"))).toBeVisible();
     expect(logout.mock.calls[1]?.[0].idempotencyKey).toBe(logout.mock.calls[0]?.[0].idempotencyKey);
     expect(app.location()).toBe("/login");
+  });
+
+  it.each([
+    ["goes from Försök igen to Logga in", t("outside.retry"), t("outside.sign-in-again")],
+    ["stays on Kopiera", t("invitation.copy"), t("invitation.copy")],
+  ])("with another person's session live, shows that person's failed logout no longer on the secret's page once another tab has signed someone else in, and focus %s", async (_case, from, to) => {
+    const logout = vi.fn<Operations["logout"]>(() => Promise.reject(refusal(500, "internal-error", "Made-up detail.", { errorId: ERROR_ID })));
+    const { client, browser, calls } = invitationClient({ session: ANOTHER_IN_COMPANY, logout });
+    await renderApp(client, address);
+    await createIdentity();
+    await page.getByRole("button", { name: t("outside.sign-in-again") }).click();
+    await expect.element(logoutFailed()).toBeVisible();
+    (page.getByRole("button", { name: from }).element() as HTMLElement).focus();
+    browser.session = NORA;
+    await tabComesBack(calls);
+    await expect.element(page.getByRole("img", { name: t("invitation.qr-code") })).toBeVisible();
+    expect(logoutFailed().elements()).toEqual([]);
+    expect(retryButton().elements()).toEqual([]);
+    await expect.element(page.getByRole("button", { name: to })).toHaveFocus();
+  });
+
+  it("logs a new session of the same person out with a key of its own on the secret's page, when the answer of the first logout was lost: a repeat of the first key would end nothing", async () => {
+    const browser: { session: Session | undefined } = { session: ANOTHER_IN_COMPANY };
+    const logout = logoutWhoseFirstAnswerIsLost(() => browser);
+    const { client, calls } = invitationClient({
+      logout,
+      getSession: () => {
+        calls.push("getSession");
+        return browser.session === undefined ? Promise.reject(SIGNED_OUT()) : Promise.resolve(browser.session);
+      },
+    });
+    const app = await renderApp(client, address);
+    await createIdentity();
+    await page.getByRole("button", { name: t("outside.sign-in-again") }).click();
+    await expect.element(logoutFailed()).toBeVisible();
+    browser.session = { ...ANOTHER_IN_COMPANY };
+    await tabComesBack(calls);
+    await page.getByRole("button", { name: t("outside.sign-in-again") }).click();
+    await expect.element(page.getByLabelText(t("login.identifier"))).toBeVisible();
+    expect(app.location()).toBe("/login");
+    expect(browser.session).toBeUndefined();
+    expect(logout.mock.calls[1]?.[0].idempotencyKey).toMatch(UUID);
+    expect(logout.mock.calls[1]?.[0].idempotencyKey).not.toBe(logout.mock.calls[0]?.[0].idempotencyKey);
   });
 
   /** The page's own sign-in makes Nora's session, the acceptance with it fails, and she then makes a new NortFox ID. */
@@ -1681,14 +1772,74 @@ describe("the picker's notice, and offline", () => {
       return Promise.resolve();
     });
     await renderApp(client, address);
+    await newWay().click();
     await whoIsSignedIn().getByRole("button", { name: t("session.logout") }).click();
     await expect.element(whoIsSignedIn().getByRole("alert").getByText(t("session.logout-failed"))).toBeVisible();
     await expect.element(page.getByRole("button", { name: t("outside.copy-error-id") })).toBeVisible();
+    // One primary per view (login.md, section 1): Försök igen is no second one beside the form's.
+    expect(primaries()).toEqual([t("invitation.create")]);
     await retryButton().click();
     await expect.poll(() => whoIsSignedIn().elements()).toEqual([]);
     await expect.element(heading()).toBeVisible();
     expect(logout).toHaveBeenCalledTimes(2);
     expect(logout.mock.calls[1]?.[0].idempotencyKey).toBe(logout.mock.calls[0]?.[0].idempotencyKey);
+  });
+
+  it("shows a person's failed logout no longer once another tab has signed another person in, who never tried to log out, and that person's logout has a key of its own", async () => {
+    const logout = vi.fn<Operations["logout"]>().mockRejectedValueOnce(refusal(500, "internal-error", "Made-up detail.", { errorId: ERROR_ID }));
+    const { client, browser, calls } = invitationClient({ session: ANOTHER_IN_COMPANY, logout });
+    logout.mockImplementation(() => {
+      browser.session = undefined;
+      return Promise.resolve();
+    });
+    await renderApp(client, address);
+    await whoIsSignedIn().getByRole("button", { name: t("session.logout") }).click();
+    await expect.element(logoutFailed()).toBeVisible();
+    (retryButton().element() as HTMLElement).focus();
+    browser.session = NORA;
+    await tabComesBack(calls);
+    await expect.element(whoIsSignedIn().getByText(t("signed-in.as", { name: NORA.user.name }))).toBeVisible();
+    expect(logoutFailed().elements()).toEqual([]);
+    expect(retryButton().elements()).toEqual([]);
+    expect(page.getByRole("button", { name: t("outside.copy-error-id") }).elements()).toEqual([]);
+    await expect.element(heading()).toHaveFocus();
+    await whoIsSignedIn().getByRole("button", { name: t("session.logout") }).click();
+    await expect.poll(() => whoIsSignedIn().elements()).toEqual([]);
+    expect(logout.mock.calls[1]?.[0].idempotencyKey).toMatch(UUID);
+    expect(logout.mock.calls[1]?.[0].idempotencyKey).not.toBe(logout.mock.calls[0]?.[0].idempotencyKey);
+  });
+
+  it("keeps a failed logout while the same person is signed in, since it is still true", async () => {
+    const { client, browser, calls } = invitationClient({ session: ANOTHER_IN_COMPANY, logout: () => Promise.reject(refusal(500, "internal-error", "Made-up detail.")) });
+    await renderApp(client, address);
+    await whoIsSignedIn().getByRole("button", { name: t("session.logout") }).click();
+    await expect.element(logoutFailed()).toBeVisible();
+    browser.session = { ...ANOTHER_IN_COMPANY };
+    await tabComesBack(calls);
+    await expect.element(logoutFailed()).toBeVisible();
+    await expect.element(retryButton()).toBeVisible();
+  });
+
+  it("logs a new session of the same person out with a key of its own, when the answer of the first logout was lost: a repeat of the first key would end nothing", async () => {
+    const browser: { session: Session | undefined } = { session: ANOTHER_IN_COMPANY };
+    const logout = logoutWhoseFirstAnswerIsLost(() => browser);
+    const { client, calls } = invitationClient({
+      logout,
+      getSession: () => {
+        calls.push("getSession");
+        return browser.session === undefined ? Promise.reject(SIGNED_OUT()) : Promise.resolve(browser.session);
+      },
+    });
+    await renderApp(client, address);
+    await whoIsSignedIn().getByRole("button", { name: t("session.logout") }).click();
+    await expect.element(logoutFailed()).toBeVisible();
+    browser.session = { ...ANOTHER_IN_COMPANY };
+    await tabComesBack(calls);
+    await whoIsSignedIn().getByRole("button", { name: t("session.logout") }).click();
+    await expect.poll(() => whoIsSignedIn().elements()).toEqual([]);
+    expect(browser.session).toBeUndefined();
+    expect(logout.mock.calls[1]?.[0].idempotencyKey).toMatch(UUID);
+    expect(logout.mock.calls[1]?.[0].idempotencyKey).not.toBe(logout.mock.calls[0]?.[0].idempotencyKey);
   });
 
   it.each(["new", "existing"] as const)("gives the button of the %s identity the reason while the browser is offline, and it sends nothing, by a click or by Enter", async (way) => {

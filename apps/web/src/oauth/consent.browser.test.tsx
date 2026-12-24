@@ -131,6 +131,23 @@ function goOffline(): void {
   window.dispatchEvent(new Event("offline"));
 }
 
+/**
+ * What a click of a mouse that has not moved sends to the element under it:
+ * all of a click's events, and no pointermove, as on a page that opens
+ * under a pointer that stands still.
+ */
+function clickWithAStillPointer(element: Element): void {
+  const mouse = { bubbles: true, cancelable: true, composed: true, button: 0, detail: 1 };
+  const pointer = { ...mouse, pointerId: 1, pointerType: "mouse", isPrimary: true };
+  element.dispatchEvent(new PointerEvent("pointerover", pointer));
+  element.dispatchEvent(new MouseEvent("mouseover", mouse));
+  element.dispatchEvent(new PointerEvent("pointerdown", pointer));
+  element.dispatchEvent(new MouseEvent("mousedown", mouse));
+  element.dispatchEvent(new PointerEvent("pointerup", pointer));
+  element.dispatchEvent(new MouseEvent("mouseup", mouse));
+  element.dispatchEvent(new PointerEvent("click", pointer));
+}
+
 /** The whole text shows, with no part cut and no three dots. */
 function expectWhole(text: Element): void {
   expect(text.scrollWidth, text.textContent).toBeLessThanOrEqual(text.clientWidth);
@@ -492,6 +509,10 @@ describe("signed in: the request (W1)", () => {
     await expect.element(scopeGroup()).toHaveAccessibleDescription(t("consent.keep-one-scope"));
     expect(document.activeElement?.closest("[role=radiogroup]")).not.toBeNull();
     await companyRadio(COMPANY.name).click();
+    // The choice mends its own error at once, before any other click, and leaves the scopes'.
+    await expect.element(page.getByText(t("consent.choose-company"))).not.toBeInTheDocument();
+    await expect.element(companyList()).not.toHaveAttribute("aria-invalid");
+    await expect.element(page.getByText(t("consent.keep-one-scope"))).toBeVisible();
     await approveButton().click();
     await expect.element(page.getByText(t("consent.choose-company"))).not.toBeInTheDocument();
     await expect.element(page.getByText(t("consent.keep-one-scope"))).toBeVisible();
@@ -665,13 +686,16 @@ describe("the gate (D42)", () => {
     const { client, calls } = consentClient({ session: SESSION, request: { ...REQUEST, companies: [summaryOf(COMPANY)] } });
     await renderApp(client, address());
     await expectRequestShown();
-    // The click of a program, which moves no pointer and presses no key, as a page under another site's click may get.
+    // A program's click, and a person's with a pointer that stands still, as a page under another site's click gets it: its own pointerdown is no pointer move.
     aSecondPasses();
     (denyButton().element() as HTMLElement).click();
+    clickWithAStillPointer(denyButton().element());
+    clickWithAStillPointer(approveButton().element());
     await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(calls.filter((call) => call === "denyAuthorizationRequest")).toEqual([]);
+    expect(calls.filter((call) => call === "denyAuthorizationRequest" || call === "approveAuthorizationRequest")).toEqual([]);
+    expect(page.getByText(t("consent.choose-company")).elements()).toEqual([]);
     await userEvent.keyboard("{Shift}");
-    (denyButton().element() as HTMLElement).click();
+    clickWithAStillPointer(denyButton().element());
     await expect.poll(() => to.mock.calls).toEqual([[DENIED_TO]]);
   });
 
@@ -701,12 +725,15 @@ describe("the gate (D42)", () => {
     await userEvent.keyboard("{Shift}");
     goAndReturn();
     aSecondPasses();
-    // A program's click moves no pointer and presses no key.
+    // Neither a program's click nor one with a pointer that stands still moves a pointer or presses a key.
     (denyButton().element() as HTMLElement).click();
+    clickWithAStillPointer(denyButton().element());
+    clickWithAStillPointer(approveButton().element());
     await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(calls.filter((call) => call === "denyAuthorizationRequest")).toEqual([]);
+    expect(calls.filter((call) => call === "denyAuthorizationRequest" || call === "approveAuthorizationRequest")).toEqual([]);
+    expect(page.getByText(t("consent.choose-company")).elements()).toEqual([]);
     await userEvent.keyboard("{Shift}");
-    (denyButton().element() as HTMLElement).click();
+    clickWithAStillPointer(denyButton().element());
     await expect.poll(() => to.mock.calls).toEqual([[DENIED_TO]]);
   });
 
@@ -885,6 +912,8 @@ describe("the refusals", () => {
     await expect.element(look).toHaveAttribute("data-look", "not-allowed");
     // The refusal took the buttons' place: focus moves to it (login.md, section 1).
     await expect.element(look).toHaveFocus();
+    expect(approveButton().elements()).toEqual([]);
+    expect(denyButton().elements()).toEqual([]);
     expect(startAgain().elements()).toEqual([]);
     expect(page.getByText("Made-up detail of bankid-session-not-allowed.").elements()).toEqual([]);
     await look.getByRole("button", { name: t("consent.sign-in-with-password") }).click();
@@ -938,6 +967,19 @@ describe("the refusals", () => {
     await expect.element(page.getByRole("heading", { level: 1, name: t("consent.sign-in-title") })).toBeVisible();
     expect(logout).toHaveBeenCalledTimes(2);
     expect(logout.mock.calls[1]?.[0].idempotencyKey).toBe(logout.mock.calls[0]?.[0].idempotencyKey);
+  });
+
+  it.each([
+    ["Logga ut från NortFox, beside Godkänn: Försök igen is no second primary", SESSION, t("session.logout"), [t("consent.approve")]],
+    ["Logga in med lösenord, whose view has no other primary", { ...SESSION, method: "bankid" as const }, t("consent.sign-in-with-password"), [t("outside.retry")]],
+    ["Logga ut från NortFox beside the BankID refusal", { ...SESSION, method: "bankid" as const }, t("session.logout"), []],
+  ] as const)("keeps one primary at most in the view after a failed logout of %s (login.md, section 1)", async (_case, session, button, expected) => {
+    const logout = vi.fn<Operations["logout"]>(() => Promise.reject(refusal(500, "internal-error", "Made-up detail.")));
+    await renderApp(consentClient({ session, logout }).client, address());
+    await page.getByRole("button", { name: button }).click();
+    await expect.element(page.getByRole("alert").getByText(t("session.logout-failed"))).toBeVisible();
+    await expect.element(retryButton()).toBeVisible();
+    expect(primaries()).toEqual(expected);
   });
 
   it("shows the empty state to a person with no company, with Avböj alone", async () => {
@@ -1033,6 +1075,47 @@ describe("the refusals", () => {
     await expect.element(page.getByText(t("consent.choose-company"))).toBeVisible();
     await expect.element(filter).toHaveFocus();
     expect(calls).not.toContain("approveAuthorizationRequest");
+  });
+
+  it("finds a company by its name with a space typed at its end", async () => {
+    await renderApp(consentClient({ session: SESSION, request: { ...REQUEST, companies: madeUpCompanies(9).map(summaryOf) } }).client, address());
+    await expectRequestShown();
+    await page.getByLabelText(t("consent.filter")).fill("nummer 9 AB ");
+    await expect.element(companyRadio("Testbolaget Nummer 9 AB")).toBeVisible();
+    expect(page.getByRole("radio").elements()).toHaveLength(1);
+    expect(page.getByText(t("consent.no-filter-match")).elements()).toEqual([]);
+  });
+
+  it("takes a failed deny's message away when Godkänn then lacks a company: Välj ett företag. alone shows", async () => {
+    const denyAuthorizationRequest = vi.fn<Operations["denyAuthorizationRequest"]>(() => Promise.reject(refusal(500, "internal-error", "Made-up detail.")));
+    await renderApp(consentClient({ session: SESSION, denyAuthorizationRequest }).client, address());
+    await expectRequestShown();
+    aSecondPasses();
+    await denyButton().click();
+    await expect.element(page.getByRole("alert").getByText(serverFailed(t("consent.not-denied")))).toBeVisible();
+    await approveButton().click();
+    await expect.element(page.getByText(t("consent.choose-company"))).toBeVisible();
+    expect(page.getByText(serverFailed(t("consent.not-denied"))).elements()).toEqual([]);
+    expect(retryButton().elements()).toEqual([]);
+  });
+
+  it.each([
+    ["company-not-available", t("consent.company-not-available"), companyList],
+    ["scope-not-requested", t("consent.scope-not-requested"), scopeGroup],
+  ] as const)("takes a failed approve's message away when its Försök igen gets 422 %s: the choice's own text alone shows", async (code, text, choice) => {
+    const approveAuthorizationRequest = vi
+      .fn<Operations["approveAuthorizationRequest"]>()
+      .mockRejectedValueOnce(refusal(500, "internal-error", "Made-up detail."))
+      .mockRejectedValueOnce(refusal(422, code, `Made-up detail of ${code}.`));
+    await renderApp(consentClient({ session: SESSION, approveAuthorizationRequest }).client, address());
+    await expectRequestShown();
+    await chooseAndApprove();
+    await expect.element(page.getByRole("alert").getByText(serverFailed(t("consent.not-approved")))).toBeVisible();
+    await retryButton().click();
+    await expect.element(choice()).toHaveAccessibleDescription(text);
+    expect(approveAuthorizationRequest).toHaveBeenCalledTimes(2);
+    expect(page.getByText(serverFailed(t("consent.not-approved"))).elements()).toEqual([]);
+    expect(retryButton().elements()).toEqual([]);
   });
 
   it("shows what did not happen when the server failed, and Försök igen sends the same key", async () => {
@@ -1313,6 +1396,54 @@ describe("a narrow page", () => {
     }
   });
 
+  it("breaks a long host that the client sends the browser back to onto more lines at 360 px, with no sideways scroll", async () => {
+    const redirectHost = "inloggning.ekonomiforbundetsgemensammainloggningstjanst.example.org";
+    await page.viewport(360, 800);
+    await renderApp(consentClient({ session: SESSION, request: { ...REQUEST, redirectHost } }).client, address());
+    await expectRequestShown();
+    await document.fonts.ready;
+    const host = page.getByText(redirectHost, { exact: true }).element();
+    expect(host.getBoundingClientRect().right).toBeLessThanOrEqual(document.documentElement.clientWidth);
+    expect(host.getClientRects().length).toBeGreaterThan(1);
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(document.documentElement.clientWidth);
+  });
+
+  it.each([
+    ["of several words", "Ekonomiförbundets gemensamma inloggningstjänst"],
+    ["of 100 characters and no space", "Inloggningstjänsten".repeat(6).slice(0, 100)],
+  ])("shows the whole title of a sign-in button for a provider's name %s, at 360 px and at 1280 px, inside the button and with no sideways scroll", async (_case, name) => {
+    await renderApp(consentClient({ loginMethods: { bankId: false, oidcProviders: [{ id: "login-example", name, kind: "oidc" }], logos: [] } }).client, address());
+    const title = t("login.with-provider", { name });
+    await expect.element(page.getByRole("button", { name: title })).toBeVisible();
+    await document.fonts.ready;
+    for (const width of [360, 1280]) {
+      await page.viewport(width, 800);
+      const button = page.getByRole("button", { name: title }).element().getBoundingClientRect();
+      const text = page.getByText(title, { exact: true }).element().getBoundingClientRect();
+      expect(text.left, `${String(width)} px`).toBeGreaterThanOrEqual(button.left);
+      expect(text.right, `${String(width)} px`).toBeLessThanOrEqual(button.right);
+      expect(text.bottom, `${String(width)} px`).toBeLessThanOrEqual(button.bottom);
+      expect(document.documentElement.scrollWidth, `${String(width)} px`).toBeLessThanOrEqual(document.documentElement.clientWidth);
+    }
+  });
+
+  it("stacks Avböj and Godkänn at full width under 600 px, and puts them side by side at the right from 600 px (login.md, section 1)", async () => {
+    await page.viewport(599, 800);
+    await renderApp(consentClient({ session: SESSION }).client, address());
+    await expectRequestShown();
+    const boxes = () => [denyButton(), approveButton()].map((button) => button.element().getBoundingClientRect());
+    const column = () => approveButton().element().parentElement?.getBoundingClientRect();
+    const [deny, approve] = boxes();
+    expect(approve?.top).toBeGreaterThanOrEqual(deny?.bottom ?? Number.POSITIVE_INFINITY);
+    expect([deny?.width, approve?.width]).toEqual([column()?.width, column()?.width]);
+    await page.viewport(600, 800);
+    await expect.poll(() => boxes()[0]?.top).toBe(boxes()[1]?.top);
+    const [left, right] = boxes();
+    expect(right?.left).toBeGreaterThanOrEqual(left?.right ?? Number.POSITIVE_INFINITY);
+    expect(right?.right).toBe(column()?.right);
+    expect(left?.left).toBeGreaterThan(column()?.left ?? Number.POSITIVE_INFINITY);
+  });
+
   it("shows each company's whole name at 360 px, on more lines when it is long, with no row over another, so two that begin alike are told apart", async () => {
     const [first, second, ...others] = madeUpCompanies(9).map(summaryOf);
     if (first === undefined || second === undefined) {
@@ -1557,6 +1688,27 @@ describe("offline and a hidden page", () => {
     await expectRequestShown();
     expect(getAuthorizationRequest).toHaveBeenCalledTimes(2);
     expect(page.getByText(t("outside.offline")).elements()).toEqual([]);
+  });
+
+  it("keeps focus on the heading when the read that runs again by itself, once the browser is back, finds the request gone, also after an earlier Försök igen", async () => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    const getAuthorizationRequest = vi
+      .fn<Operations["getAuthorizationRequest"]>()
+      .mockRejectedValueOnce(refusal(500, "internal-error", "Made-up detail."))
+      .mockImplementationOnce(() => {
+        online.mockReturnValue(false);
+        return Promise.reject(new TypeError("Failed to fetch"));
+      })
+      .mockRejectedValueOnce(refusal(422, "authorization-request-invalid", "Made-up detail of authorization-request-invalid."));
+    await renderApp(consentClient({ session: SESSION, getAuthorizationRequest }).client, address());
+    await retryButton().click();
+    await expect.element(page.getByText(t("outside.offline"))).toBeVisible();
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event("online"));
+    await expect.element(startAgain()).toBeVisible();
+    expect(getAuthorizationRequest).toHaveBeenCalledTimes(3);
+    // The person did nothing that brought the text, so focus stays on the heading.
+    await expect.element(page.getByRole("heading", { level: 1, name: t("consent.title") })).toHaveFocus();
   });
 
   it("gives Försök igen of a failed read the reason while the browser is offline", async () => {

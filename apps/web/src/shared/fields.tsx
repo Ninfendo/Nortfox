@@ -9,8 +9,10 @@
 // six digits and drops every other character, as typed or pasted. No secret
 // is checked for spelling: a browser's checker may send the text it checks
 // to a server, so the password, the one-time code and the recovery code say
-// spellcheck="false". The invitation page, the reset page and the recovery
-// screen use them; slice 2g's G19 may move the login form onto them.
+// spellcheck="false". An e-mail address's field is a text field with an
+// address's keyboard (EmailField), never type="email". The invitation page,
+// the reset page and the recovery screen use them; slice 2g's G19 may move
+// the login form onto them.
 
 import { Button, Field, FieldDescription, FieldError, FieldLabel, Input } from "@nortfox/ui";
 import { Eye, EyeOff } from "lucide-react";
@@ -22,12 +24,15 @@ export interface TextFieldProps {
   readonly value: string;
   readonly onChange: (value: string) => void;
   readonly onBlur?: (() => void) | undefined;
-  readonly type?: "text" | "email" | "tel" | "password" | undefined;
+  /** Never "email": use EmailField, which keeps the address as typed. */
+  readonly type?: "text" | "tel" | "password" | undefined;
   readonly autoComplete?: string | undefined;
   readonly inputMode?: "numeric" | "email" | "tel" | undefined;
   readonly maxLength?: number | undefined;
-  /** False for a secret, which the browser's spell checker must not read; the browser's own choice by default. */
+  /** False for a secret, which the browser's spell checker must not read, and for an address; the browser's own choice by default. */
   readonly spellCheck?: false | undefined;
+  /** "none" for text whose first letter the browser must leave as typed; the browser's own choice by default. */
+  readonly autoCapitalize?: "none" | undefined;
   /** The help text under the field, which an error takes the place of. */
   readonly hint?: string | undefined;
   readonly error?: string | undefined;
@@ -37,7 +42,7 @@ export interface TextFieldProps {
   readonly after?: ReactNode;
 }
 
-export function TextField({ label, value, onChange, onBlur, type = "text", autoComplete, inputMode, maxLength, spellCheck, hint, error, inputRef, className = "h-10", after }: TextFieldProps) {
+export function TextField({ label, value, onChange, onBlur, type = "text", autoComplete, inputMode, maxLength, spellCheck, autoCapitalize, hint, error, inputRef, className = "h-10", after }: TextFieldProps) {
   const id = useId();
   const below = error ?? hint;
   return (
@@ -53,6 +58,7 @@ export function TextField({ label, value, onChange, onBlur, type = "text", autoC
           inputMode={inputMode}
           maxLength={maxLength}
           spellCheck={spellCheck}
+          autoCapitalize={autoCapitalize}
           value={value}
           aria-invalid={error !== undefined}
           aria-describedby={below === undefined ? undefined : `${id}-below`}
@@ -68,7 +74,20 @@ export function TextField({ label, value, onChange, onBlur, type = "text", autoC
   );
 }
 
-export type PasswordFieldProps = Omit<TextFieldProps, "type" | "inputMode" | "after" | "autoComplete" | "className" | "spellCheck"> & {
+export type EmailFieldProps = Omit<TextFieldProps, "type" | "inputMode" | "after" | "autoComplete" | "className" | "spellCheck" | "autoCapitalize">;
+
+/**
+ * An e-mail address, as the person types it. With type="email" Chromium
+ * gives the field's value with a domain of å, ä or ö as xn--..., which the
+ * server refuses (the contract's address.ts). That type also drops the
+ * spaces around the address, and a text field keeps them, so the page trims
+ * the address that it sends.
+ */
+export function EmailField(props: EmailFieldProps) {
+  return <TextField {...props} autoComplete="email" inputMode="email" autoCapitalize="none" spellCheck={false} />;
+}
+
+export type PasswordFieldProps = Omit<TextFieldProps, "type" | "inputMode" | "after" | "autoComplete" | "className" | "spellCheck" | "autoCapitalize"> & {
   /** current-password where the person gives the password, new-password where they choose one. */
   readonly autoComplete: "current-password" | "new-password";
 };
@@ -101,7 +120,7 @@ export function PasswordField(props: PasswordFieldProps) {
   );
 }
 
-export type CodeFieldProps = Omit<TextFieldProps, "type" | "inputMode" | "after" | "autoComplete" | "className" | "maxLength" | "spellCheck">;
+export type CodeFieldProps = Omit<TextFieldProps, "type" | "inputMode" | "after" | "autoComplete" | "className" | "maxLength" | "spellCheck" | "autoCapitalize">;
 
 /** A one-time code of six digits: one field, every other character dropped, a pasted code taken whole (rules.md, section 3). */
 export function CodeField({ onChange, ...props }: CodeFieldProps) {

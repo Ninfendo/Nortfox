@@ -20,7 +20,7 @@ import { useClient } from "../api/client.ts";
 import { useOnline } from "../app/online.ts";
 import { OutsidePage } from "../app/outside.tsx";
 import type { FormMessage } from "./login-form.tsx";
-import { TextField } from "../shared/fields.tsx";
+import { EmailField } from "../shared/fields.tsx";
 import { FocusedHeading } from "../shared/focused-heading.tsx";
 import { OfflineBar, PageMessage, actionMessage } from "../shared/page-message.tsx";
 import { texts } from "../texts.ts";
@@ -56,7 +56,7 @@ export default function ForgotPage() {
       setShown(undefined);
     }
     try {
-      await call((options) => client.requestPasswordReset({ email }, options));
+      await call((options) => client.requestPasswordReset({ email: email.trim() }, options));
       setSent(true);
     } catch (thrown) {
       const failure = failureOf(thrown);
@@ -105,7 +105,7 @@ export default function ForgotPage() {
       <p>{t("forgot.intro")}</p>
       <form noValidate className="flex flex-col gap-4" onSubmit={submit}>
         {shown !== undefined && <PageMessage message={shown} busy={busy} disabledReason={reason} onRetry={() => void send(true)} />}
-        <TextField label={t("forgot.email")} type="email" autoComplete="email" value={email} onChange={setEmail} error={error} inputRef={input} />
+        <EmailField label={t("forgot.email")} value={email} onChange={setEmail} error={error} inputRef={input} />
         <Button type="submit" className="h-10 w-full" busy={busy} disabledReason={reason}>
           {t("forgot.send")}
         </Button>

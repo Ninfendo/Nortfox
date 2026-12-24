@@ -9,7 +9,8 @@
 // 303's Location, the consent page's address, and its login cookie, which a
 // spec puts into the browser context. The client's redirect goes to this
 // machine, where nothing listens: a spec answers it with page.route and
-// hands its query to finishAuth. Everything is made up.
+// hands its query to finishAuth. The server limits the login's requests, so
+// each step waits for its room (pace.ts). Everything is made up.
 
 import { randomUUID } from "node:crypto";
 import {
@@ -21,6 +22,7 @@ import {
   type StoredOAuthTokens,
 } from "@modelcontextprotocol/client";
 import { expect, type BrowserContext } from "@playwright/test";
+import { roomFor } from "./pace.ts";
 import { Jar, origin } from "./stack.ts";
 
 /** Where the client says the browser comes back: this machine, where a spec answers it. */
@@ -100,6 +102,8 @@ export async function startAuthorization(clientName: string): Promise<Authorizat
   const mcp = new URL(`${origin()}/mcp`);
   const provider = new SuiteClientProvider(clientName);
   const transport = new StreamableHTTPClientTransport(mcp, { authProvider: provider });
+  // The SDK's client reads two metadata documents and registers itself, and then the authorization endpoint is asked.
+  await roomFor(4);
   const connected = await mcpClient()
     .connect(transport)
     .then(
@@ -127,6 +131,8 @@ export async function startAuthorization(clientName: string): Promise<Authorizat
       await context.addCookies([{ name: LOGIN_COOKIE, value: loginCookie, url: origin(), secure: true, httpOnly: true, sameSite: "Lax" }]);
     },
     finish: async (back) => {
+      // The two metadata documents again, and the token.
+      await roomFor(3);
       await transport.finishAuth(back.searchParams);
       const client = mcpClient();
       await client.connect(new StreamableHTTPClientTransport(mcp, { authProvider: provider }));

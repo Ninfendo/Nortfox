@@ -201,6 +201,7 @@ export const sv = {
   "recovery.email-missing": "Ange din e-postadress.",
   "recovery.code": "Återställningskod",
   "recovery.code-missing": "Ange återställningskoden.",
+  "recovery.code-form": "Ange återställningskodens 26 tecken: A till Z och 2 till 7.",
   "recovery.what": "Vad vill du ändra?",
   "recovery.mobile": "Mobilnummer",
   "recovery.personal-email": "Personlig e-post",

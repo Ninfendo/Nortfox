@@ -174,6 +174,7 @@ export const en = {
   "recovery.email-missing": "Enter your e-mail address.",
   "recovery.code": "Recovery code",
   "recovery.code-missing": "Enter the recovery code.",
+  "recovery.code-form": "Enter the 26 characters of the recovery code: A to Z and 2 to 7.",
   "recovery.what": "What do you want to change?",
   "recovery.mobile": "Mobile number",
   "recovery.personal-email": "Personal e-mail",

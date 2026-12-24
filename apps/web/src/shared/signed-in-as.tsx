@@ -5,7 +5,9 @@
 // e-mail address, and "Logga ut från NortFox" as a link-style button, before
 // any action of the page. The name and the address show whole, on more
 // lines when they are wider than their place. The logout takes a key, and
-// "Försök igen" of its failure sends the same key (app/logout.tsx); once it
+// "Försök igen" of its failure sends the same key (app/logout.tsx). That
+// button is an outline one, since the page has a primary of its own, and
+// the failure goes once another person is signed in. When the logout
 // succeeds the page shows its signed-out state, as the routes give it. It
 // needs a connection: the page gives its own, so offline the button and
 // "Försök igen" say "Kräver anslutning", and a logout that failed offline
@@ -32,7 +34,7 @@ export function SignedInAs({ user, online, onOffline }: SignedInAsProps) {
   const { logout, disabledReason } = useOutsideLogout(online, onOffline);
   return (
     <section aria-label={t("signed-in.label")} className="flex flex-col gap-3">
-      <OutsideLogoutFailure logout={logout} disabledReason={disabledReason} />
+      <OutsideLogoutFailure logout={logout} disabledReason={disabledReason} inForm />
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <Initials name={user.name} />
         <div className="flex min-w-0 flex-1 flex-col">

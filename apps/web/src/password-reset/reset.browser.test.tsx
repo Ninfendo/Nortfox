@@ -118,6 +118,10 @@ describe("Glömt ditt lösenord? (W4)", () => {
     await expect.element(page.getByText(t("forgot.intro"))).toBeVisible();
     await expect.element(emailField()).toHaveFocus();
     await expect.element(emailField()).toHaveAttribute("autocomplete", "email");
+    // The keyboard of an address, and no help that would change what is typed.
+    await expect.element(emailField()).toHaveAttribute("inputmode", "email");
+    await expect.element(emailField()).toHaveAttribute("autocapitalize", "none");
+    await expect.element(emailField()).toHaveAttribute("spellcheck", "false");
     expect(app.location()).toBe("/login/forgot");
   });
 
@@ -137,6 +141,15 @@ describe("Glömt ditt lösenord? (W4)", () => {
     }
     expect(texts[1]).toBe(texts[0]);
     expect(texts[0]).toContain(t("forgot.check-text"));
+  });
+
+  it("sends the address as typed at a domain with å, ä or ö, which the server takes in Unicode alone, with no space around it", async () => {
+    const requestPasswordReset = vi.fn<Operations["requestPasswordReset"]>(() => Promise.resolve());
+    await renderApp(resetClient({ requestPasswordReset }).client, "/login/forgot");
+    await userEvent.type(emailField(), " elin@företaget.example ");
+    await sendButton().click();
+    await expect.element(page.getByText(t("forgot.check-text"))).toBeVisible();
+    expect(requestPasswordReset.mock.calls.map(([input]) => input)).toEqual([{ email: "elin@företaget.example" }]);
   });
 
   it("shows an address of a bad form on the field, with the server's text, and an empty field's own text with no call", async () => {
@@ -442,6 +455,26 @@ describe("the reset page (W4)", () => {
     await expect.element(loginShown()).toBeVisible();
     expect(app.location()).toBe("/login");
     expect(calls.filter((call) => call === "getSession").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("keeps Verifiera busy while the page reads the session after the reset, so a second click sends the used token no second time", async () => {
+    const read = deferred<Session>();
+    const getSession = vi.fn<Operations["getSession"]>().mockResolvedValueOnce(SESSION).mockReturnValueOnce(read.promise).mockRejectedValue(SIGNED_OUT());
+    const resetPassword = vi.fn<Operations["resetPassword"]>().mockResolvedValueOnce(undefined).mockRejectedValue(refusal(422, "reset-link-invalid", "Made-up detail of reset-link-invalid."));
+    await renderApp(resetClient({ getSession, resetPassword }).client, address);
+    await newPassword().fill("elins nya lösenord i testet");
+    await verifyButton().click();
+    await expect.poll(() => getSession.mock.calls.length).toBe(2);
+    await expect.element(verifyButton()).toHaveAttribute("aria-busy", "true");
+    await verifyButton().click({ force: true });
+    await userEvent.keyboard("{Enter}");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(resetPassword).toHaveBeenCalledTimes(1);
+    expect(page.getByText(t("reset.link-invalid")).elements()).toEqual([]);
+    read.reject(SIGNED_OUT());
+    await expect.element(resetNotice()).toBeVisible();
+    await expect.element(loginShown()).toBeVisible();
+    expect(resetPassword).toHaveBeenCalledTimes(1);
   });
 
   it("with another person's session live, shows the notice in place, and Logga in logs that session out with a key, then shows the login page with it", async () => {
