@@ -292,6 +292,14 @@ describe("the BankID provider", () => {
   const SERVER = fileURLToPath(new URL("..", import.meta.url));
   /** The names of the fake provider and the stand-in of the tests: their files in apps/server/test, the fake's class and the stand-in's maker. */
   const FAKE_NAMES = /FakeBankId|test\/bankid|\bstandIn\b/;
+  /**
+   * The limit of the test that builds the server. The compiler is a process of
+   * its own, which reads 158 files, writes 154 and uses about 2 seconds of the
+   * CPU. The rest is waiting for the CPU and the disk: with the CPU at 95 to
+   * 100 %, eight compiles took 19 to 109 seconds, 64 in the mean, so 60
+   * seconds is too short (#201).
+   */
+  const BUILD_TIMEOUT = 300_000;
   /** The certificate and passphrase files of an install with BankID set up, as made-up paths. */
   const CERTIFICATE = "/run/secrets/bankid-certificate";
   const PASSPHRASE = "/run/secrets/bankid-passphrase";
@@ -424,7 +432,7 @@ describe("the BankID provider", () => {
     expect(tests.some((path) => /test\/bankid\.ts["']/.test(readFileSync(join(SERVER, "src", path), "utf8")))).toBe(true);
   });
 
-  it("the build that the server image copies holds no fake: it compiles apps/server/src alone, without its tests, and a build made now names no fake", async () => {
+  it("the build that the server image copies compiles apps/server/src alone, without its tests", () => {
     const build = JSON.parse(readFileSync(join(SERVER, "tsconfig.build.json"), "utf8").replace(/^\s*\/\/.*$/gm, "")) as {
       readonly compilerOptions: { readonly rootDir: string; readonly outDir: string };
       readonly include: readonly string[];
@@ -436,26 +444,27 @@ describe("the BankID provider", () => {
     const dockerfile = readFileSync(join(SERVER, "..", "..", "deploy", "server", "Dockerfile"), "utf8");
     expect(dockerfile).toContain("COPY --from=build /nortfox/apps/server/dist apps/server/dist");
     expect(dockerfile).not.toMatch(/apps\/server\/test/);
+  });
+
+  it("the build that the server image copies holds no fake: a build made now names no fake", { timeout: BUILD_TIMEOUT }, async () => {
     // The build of the sources as they are now, with the build's own configuration, into a folder of the test's: the same files as
     // apps/server/dist, also where no build ran before the tests, as in CI. pnpm typecheck and pnpm build check the types; this reads the output.
-    const out = mkdtempSync(join(tmpdir(), "nortfox-build-"));
+    // No type changes the output, so the compiler reads none but the sources' own (#201): every package's is package.d.ts, which holds none.
+    // It still follows each import of one file by another. So it reads 158 files, not 555, and its output is the same, byte for byte.
+    const folder = mkdtempSync(join(tmpdir(), "nortfox-build-"));
     try {
+      writeFileSync(join(folder, "package.d.ts"), "export {};\n");
+      writeFileSync(
+        join(folder, "tsconfig.json"),
+        JSON.stringify({
+          extends: join(SERVER, "tsconfig.build.json"),
+          compilerOptions: { outDir: "dist", noCheck: true, lib: ["es5"], types: [], paths: { "*": ["./package.d.ts"] }, declaration: false, declarationMap: false, sourceMap: false },
+        }),
+      );
       const typescript = createRequire(join(SERVER, "package.json")).resolve("typescript/package.json");
       const tsc = join(dirname(typescript), (JSON.parse(readFileSync(typescript, "utf8")) as { readonly bin: { readonly tsc: string } }).bin.tsc);
-      await promisify(execFile)(process.execPath, [
-        tsc,
-        "-p",
-        join(SERVER, "tsconfig.build.json"),
-        "--outDir",
-        out,
-        "--noCheck",
-        "--declaration",
-        "false",
-        "--declarationMap",
-        "false",
-        "--sourceMap",
-        "false",
-      ]);
+      await promisify(execFile)(process.execPath, [tsc, "-p", folder]);
+      const out = join(folder, "dist");
       const built = readdirSync(out, { recursive: true, encoding: "utf8" }).filter((path) => path.endsWith(".js"));
       expect(built).toContain("main.js");
       expect(built.length).toBeGreaterThan(50);
@@ -464,10 +473,9 @@ describe("the BankID provider", () => {
         expect(readFileSync(join(out, path), "utf8"), path).not.toMatch(FAKE_NAMES);
       }
     } finally {
-      rmSync(out, { recursive: true, force: true });
+      rmSync(folder, { recursive: true, force: true });
     }
-    // The compiler takes half a second alone, and longer while the other test files run beside it.
-  }, 60_000);
+  });
 });
 
 // The install's OIDC providers (plan 2.17; the owner's choice S): a JSON
