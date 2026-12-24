@@ -11,6 +11,7 @@ import { render } from "vitest-browser-react";
 import { ClientContext } from "../src/api/client.ts";
 import { SessionProvider, useSession } from "../src/app/session.tsx";
 import { TextsProvider } from "../src/app/texts.tsx";
+import { PersonActionsProvider } from "../src/app/person-actions.tsx";
 import { ChoicesProvider } from "../src/companies/choose.tsx";
 
 /** Each cache the probe saw, the first first. */
@@ -36,7 +37,9 @@ export async function renderSession(client: Operations, children?: ReactNode) {
       <SessionProvider>
         <TextsProvider>
           <Probe />
-          <ChoicesProvider>{children}</ChoicesProvider>
+          <ChoicesProvider>
+            <PersonActionsProvider>{children}</PersonActionsProvider>
+          </ChoicesProvider>
         </TextsProvider>
       </SessionProvider>
     </ClientContext>,

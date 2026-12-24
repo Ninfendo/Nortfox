@@ -58,11 +58,11 @@ export function LogoutAction({ logout }: { readonly logout: Logout }) {
   );
 }
 
-/** The server-failed look of a failed logout, with "Försök igen"; nothing for a 401, since the login page follows. */
+/** The server-failed look of a failed logout, with "Försök igen"; nothing for a 401, since the login page follows, nor offline, where the bar shows. */
 export function LogoutFailure({ logout }: { readonly logout: Logout }) {
   const { t } = useTexts();
   const { failure } = logout;
-  return failure !== undefined && failure.kind !== "signed-out" ? (
+  return failure !== undefined && failure.kind !== "signed-out" && failure.kind !== "offline" ? (
     <ServerFailed text={t("session.logout-failed")} errorId={errorIdOf(failure)} onRetry={() => void logout.run()} />
   ) : null;
 }

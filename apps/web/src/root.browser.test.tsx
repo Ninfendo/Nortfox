@@ -6,6 +6,8 @@
 // the company picker, follow the browser's dark setting. A dark scheme gives
 // the default look's dark tokens and the dark class, a light one its light
 // tokens, and a change of the scheme changes the look with no reload. The
+// page's color-scheme follows the mode, so the browser draws its own parts,
+// such as the scroll bars, in it. The
 // style is Nova and the font Inter alone in both. The frame shows the same
 // look until slice 2d's part 5 shows the person's values there.
 
@@ -39,6 +41,8 @@ async function expectLook(mode: "light" | "dark") {
     expect(root.style.getPropertyValue(name), name).toBe(value);
   }
   expect([...document.querySelectorAll("link[data-nortfox-font]")].map((link) => link.getAttribute("data-nortfox-font"))).toEqual(["inter"]);
+  // The browser draws its own parts, such as the scroll bars and a search field's clear button, in the look's mode.
+  expect(getComputedStyle(root).colorScheme).toBe(mode);
 }
 
 describe("the look at start (D55)", () => {

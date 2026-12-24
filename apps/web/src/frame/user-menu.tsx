@@ -4,98 +4,38 @@
 // docs/design/app-shell.md, User menu; D7 and D54). Its button shows the
 // person's initials, name and current company, not the e-mail address;
 // collapsed to its icons, the initials alone, with the rest for a screen
-// reader. It opens upward as a menu, 272 px wide: the header with the name,
-// the company, and "Systemadministratör" as a badge where the person is one
-// there, which getMe's membership tells, so no badge shows until it answers
-// or when it fails; then "Språk" with the current language, "Kortkommandon"
-// with ?, a separator, and "Logga ut från NortFox". "Utseende" comes with
-// slice 2d's part 5, and "Hantera NortFox ID" with slice 2g. "Språk" expands
-// two radio items in the same menu, Svenska and Engelska: choosing one
-// saves it at once with updateMe, loads its texts, changes the screen with
-// no reload, and closes the menu; the frame confirms it in a status, and
-// shows a failure at the top of its content area (frame.tsx). While a change
-// runs, the same language chosen again sends nothing more. The language is
-// the person's, in every company. Under 768 px the menu is in the sheet,
-// and choosing a language or the logout closes the sheet too, so the
-// confirmation or the failure at the top of the content area is seen, and
-// focus goes to the sheet's toggle, "Öppna menyn" (app-shell.md: choosing an
-// item closes it). While the browser is offline, Språk's items and the
-// logout say "Kräver anslutning" and send nothing. The button takes the
-// ring of the sidebar's other controls.
+// reader. It opens upward as a menu, 272 px wide, with focus on its first
+// item at every open, a click's too: the header with the name, the company,
+// and "Systemadministratör" as a badge where the person is one there, which
+// getMe's membership tells, so no badge shows until it answers or when it
+// fails; then "Språk" with the current language, "Kortkommandon" with ?, a
+// separator, and "Logga ut från NortFox". "Utseende" comes with slice 2d's
+// part 5, and "Hantera NortFox ID" with slice 2g. "Språk" expands two radio
+// items in the same menu, Svenska and Engelska: choosing one saves it at
+// once with updateMe, loads its texts, changes the screen with no reload,
+// and closes the menu; the frame confirms it in a status, and shows a
+// failure at the top of its content area (frame.tsx). While a change runs,
+// the menu shows the language chosen last, and the change waits for the one
+// that runs (person-actions.tsx, which keeps the language and the logout
+// above the routes). The language is the person's, in every company. Under
+// 768 px the menu is in the sheet, and choosing a language or the logout
+// closes the sheet too, so the confirmation or the failure at the top of the
+// content area is seen, and focus goes to the sheet's toggle, "Öppna menyn"
+// (app-shell.md: choosing an item closes it). While the browser is offline,
+// Språk's items and the logout say "Kräver anslutning" and send nothing. The
+// button takes the ring of the sidebar's other controls.
 
-import type { Me, Profile } from "@nortfox/client";
+import type { Me } from "@nortfox/client";
 import type { Language } from "@nortfox/i18n";
 import { Badge, initialsOf, Menu, MenuContent, MenuGroup, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuShortcut, MenuTrigger, useSidebar } from "@nortfox/ui";
 import { ChevronsUpDown, Keyboard, Languages, LogOut } from "lucide-react";
-import { useCallback, useId, useRef, useState, type RefObject } from "react";
-import { failureOf, keyedWrite, type Failure, type KeyedWrite } from "../api/call.ts";
-import { useClient } from "../api/client.ts";
+import { useId, useRef, useState, type RefObject } from "react";
 import type { Logout } from "../app/logout.tsx";
 import { useOnline } from "../app/online.ts";
-import { useSession } from "../app/session.tsx";
-import { textsOf, useTexts } from "../app/texts.tsx";
+import type { LanguageChange } from "../app/person-actions.tsx";
+import { useTexts } from "../app/texts.tsx";
 import type { SessionInCompany } from "./frame.tsx";
 import { useOpenShortcuts } from "./shortcuts.tsx";
-
-/** A change of the language that failed: why, and a way to send it again with its key. */
-export interface FailedChange {
-  readonly failure: Failure;
-  readonly retry: () => void;
-}
-
-/** A change of the language: its call, the change that failed, and the language it set last, which the frame confirms. */
-export interface LanguageChange {
-  readonly choose: (language: Language) => void;
-  readonly failed: FailedChange | undefined;
-  readonly confirmed: Language | undefined;
-}
-
-/**
- * The person's language, changed with updateMe and a key, which "Försök
- * igen" sends again. The new language's texts load before the session takes
- * the answer, so the screen changes in one update. Another tab takes it at
- * its next read of the session (D41).
- */
-export function useLanguageChange(): LanguageChange {
-  const client = useClient();
-  const { userChanged } = useSession();
-  const [failed, setFailed] = useState<FailedChange | undefined>(undefined);
-  const [confirmed, setConfirmed] = useState<Language | undefined>(undefined);
-  // The change that runs or failed, with its key, and whether its call runs.
-  const pending = useRef<{ readonly language: Language; readonly change: KeyedWrite<Profile>; running: boolean } | undefined>(undefined);
-  const run = useCallback(
-    async (language: Language) => {
-      const kept = pending.current?.language === language ? pending.current : { language, change: keyedWrite((options) => client.updateMe({ language }, options)), running: false };
-      // The same change runs: a second call would send its key while the first runs, which the server refuses.
-      if (kept.running) {
-        return;
-      }
-      pending.current = kept;
-      kept.running = true;
-      setFailed(undefined);
-      try {
-        const profile = await kept.change.run();
-        await textsOf(profile.user.language);
-        pending.current = undefined;
-        setFailed(undefined);
-        setConfirmed(profile.user.language);
-        userChanged(profile.user);
-      } catch (error) {
-        setFailed({ failure: failureOf(error), retry: () => void run(language) });
-      } finally {
-        kept.running = false;
-      }
-    },
-    [client, userChanged],
-  );
-  const choose = useCallback(
-    (language: Language) => {
-      void run(language);
-    },
-    [run],
-  );
-  return { choose, failed, confirmed };
-}
 
 export interface UserMenuProps {
   readonly session: SessionInCompany;
@@ -113,6 +53,7 @@ export function UserMenu({ session, me, language, logout, toggle }: UserMenuProp
   const { openNarrow, setOpenNarrow } = useSidebar();
   const openShortcuts = useOpenShortcuts();
   const button = useRef<HTMLButtonElement>(null);
+  const first = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   // Whether a choice closed the sheet as well as the menu: focus goes to the sheet's toggle then.
   const sheetClosed = useRef(false);
@@ -126,7 +67,8 @@ export function UserMenu({ session, me, language, logout, toggle }: UserMenuProp
   // Språk's two items show once Språk is activated, until the menu closes.
   const [languages, setLanguages] = useState(false);
   const { user, company } = session;
-  const current = user.language;
+  // The session's language, or the one chosen last while a change runs.
+  const current = language.chosen ?? user.language;
   const name = (shown: Language) => (shown === "sv" ? t("language.sv") : t("language.en"));
   const reason = online ? undefined : t("outside.needs-connection");
   const reasonId = useId();
@@ -163,6 +105,8 @@ export function UserMenu({ session, me, language, logout, toggle }: UserMenuProp
       <MenuContent
         side="top"
         align="start"
+        // Every open, a click's too, puts focus on the first item, Språk (app-shell.md).
+        initialFocus={() => first.current}
         finalFocus={() => {
           const closed = sheetClosed.current;
           sheetClosed.current = false;
@@ -178,6 +122,7 @@ export function UserMenu({ session, me, language, logout, toggle }: UserMenuProp
         <MenuSeparator />
         <MenuGroup>
           <MenuItem
+            ref={first}
             closeOnClick={false}
             aria-expanded={languages}
             onClick={() => {

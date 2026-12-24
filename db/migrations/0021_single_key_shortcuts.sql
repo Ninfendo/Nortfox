@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 --
--- 0020 the one-key shortcuts switch (slice 2d, part 4b). A person's
+-- 0021 the one-key shortcuts switch (slice 2d, part 4b). A person's
 -- appearance gains "Kortkommandon med en tangent": whether a shortcut of one
 -- character with no modifier, such as ?, works (docs/design/rules.md,
 -- section 9; WCAG 2.1.4). It is on by default, so a row that was saved

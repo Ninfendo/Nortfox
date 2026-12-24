@@ -102,6 +102,19 @@
   }
 
   /*
+   * The browser draws its own parts, such as the scroll bars and a search
+   * field's clear button, in the page's mode: light, or dark when the look
+   * puts the dark class on the root (D55).
+   */
+  :root {
+    color-scheme: light;
+  }
+
+  :root.dark {
+    color-scheme: dark;
+  }
+
+  /*
    * The focus ring (docs/design/rules.md, section 9; plan 2.15): whatever
    * has the keyboard's focus shows a 2 px outline in --ring, 2 px from its
    * edge, which the AA adjustment holds at 3:1 on the background. A

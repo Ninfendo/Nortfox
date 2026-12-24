@@ -7,16 +7,18 @@
 // the answer's error id; a timeout the same look with no error id; offline
 // one bar under the top bar, in the warning look with wifi-off, and every
 // action that needs the server says "Kräver anslutning" and sends nothing;
-// a refusal whose pointer names a field on the screen shows on that field.
+// a call that the browser's going offline failed shows the bar alone, never
+// the server-failed look; a refusal whose pointer names a field on the
+// screen shows on that field.
 // The company picker's page, outside the frame, keeps login.md's way: a bar
 // at the top, and the same reason on its actions. The people and companies
 // are made up.
 
-import type { Me, Operations } from "@nortfox/client";
+import type { Me, MyAppearance, Operations } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { COMPANY, COMPANY_B, MY_APPEARANCE, NO_METHODS, SESSION, SESSION_IN_COMPANY, choiceOf, companiesPage, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
+import { COMPANY, COMPANY_B, MY_APPEARANCE, NO_METHODS, SESSION, SESSION_IN_COMPANY, choiceOf, companiesPage, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { openUserMenu } from "../../test/user-menu.ts";
 import { CallFailed } from "../api/call.ts";
@@ -180,6 +182,69 @@ describe("the company picker's page while offline", () => {
     expect(selectCompany).not.toHaveBeenCalled();
     expect(leaveCompany).not.toHaveBeenCalled();
     expect(logout).not.toHaveBeenCalled();
+  });
+});
+
+describe("a call that fails because the browser went offline while it ran", () => {
+  /** The browser's own failure of a request that the network dropped. */
+  const dropped = () => new TypeError("Failed to fetch");
+
+  it.each(["Språk", "the logout", "the permissions' read", "Kortkommandon's read of the switch"] as const)(
+    "shows %s's failure as the bar alone, not the server-failed look (rules.md, section 5)",
+    async (what) => {
+      await page.viewport(1280, 800);
+      const held = deferred<never>();
+      const client = frameClient(() => (what === "the permissions' read" ? held.promise : Promise.resolve(meIn(SESSION_IN_COMPANY, []))), {
+        updateMe: () => held.promise,
+        logout: () => held.promise,
+        getMyAppearance: () => (what === "Kortkommandon's read of the switch" ? held.promise : Promise.resolve(MY_APPEARANCE)),
+      });
+      await renderApp(client, "/");
+      await expect.element(page.getByRole("heading", { level: 1, name: t("start.title") })).toBeVisible();
+      if (what === "Språk") {
+        await openUserMenu();
+        await page.getByRole("menuitem", { name: new RegExp(`^${t("user-menu.language")}`, "u") }).click();
+        await page.getByRole("menuitemradio", { name: t("language.en") }).click();
+      } else if (what === "the logout") {
+        await openUserMenu();
+        await page.getByRole("menuitem", { name: t("session.logout") }).click();
+      } else if (what === "Kortkommandon's read of the switch") {
+        await openUserMenu();
+        await page.getByRole("menuitem", { name: new RegExp(`^${t("user-menu.shortcuts")}`, "u") }).click();
+        await expect.element(page.getByRole("dialog", { name: t("shortcuts.title") })).toBeVisible();
+      }
+      await expect.poll(() => page.getByRole("menu").elements()).toEqual([]);
+      goOffline();
+      held.reject(dropped());
+      await expect.element(page.getByText(t("frame.offline"))).toBeVisible();
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(page.getByRole("alert").elements()).toEqual([]);
+      expect(document.querySelector(".lucide-server-off")).toBeNull();
+      expect(document.body.textContent).not.toContain(t("outside.retry"));
+    },
+  );
+
+  it("reads Kortkommandon's switch again once the browser is online, with a skeleton where the switch goes meanwhile", async () => {
+    await page.viewport(1280, 800);
+    let held = deferred<MyAppearance>();
+    const getMyAppearance = vi.fn(() => held.promise);
+    await renderApp(frameClient(() => Promise.resolve(meIn(SESSION_IN_COMPANY, [])), { getMyAppearance }), "/");
+    await openUserMenu();
+    await page.getByRole("menuitem", { name: new RegExp(`^${t("user-menu.shortcuts")}`, "u") }).click();
+    const dialog = page.getByRole("dialog", { name: t("shortcuts.title") });
+    await expect.element(dialog).toBeVisible();
+    goOffline();
+    held.reject(dropped());
+    await expect.element(page.getByText(t("frame.offline"))).toBeVisible();
+    await expect.poll(() => dialog.element().querySelector("[aria-busy=true]")).toBeNull();
+    held = deferred<MyAppearance>();
+    vi.restoreAllMocks();
+    window.dispatchEvent(new Event("online"));
+    await expect.poll(() => getMyAppearance.mock.calls.length).toBe(2);
+    await expect.poll(() => dialog.element().querySelector("[aria-busy=true] [data-slot=loading]")).not.toBeNull();
+    held.resolve(MY_APPEARANCE);
+    await expect.element(dialog.getByRole("switch", { name: t("shortcuts.single-key") })).toBeVisible();
+    expect(dialog.element().querySelector("[data-slot=loading]")).toBeNull();
   });
 });
 

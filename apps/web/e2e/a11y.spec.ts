@@ -14,6 +14,7 @@ import { sv, translator } from "@nortfox/i18n";
 import type { Page } from "@playwright/test";
 import { expect, test } from "./support/fixture.ts";
 import { chooseInUserMenu, startOf, userMenuButton } from "./support/frame.ts";
+import { motionEnded } from "./support/motion.ts";
 import { signIn, world } from "./support/people.ts";
 
 const { t } = translator("sv", sv);
@@ -24,7 +25,7 @@ const { t } = translator("sv", sv);
  * dialog fades in, and axe would read its colours half way.
  */
 async function violations(page: Page): Promise<string[]> {
-  await page.waitForFunction(() => document.getAnimations().every((animation) => animation.playState !== "running" || animation.effect?.getTiming().iterations === Number.POSITIVE_INFINITY));
+  await motionEnded(page);
   const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
   return results.violations.map((violation) => `${violation.id}: ${violation.nodes.map((node) => node.target.join(" ")).join(", ")}`);
 }

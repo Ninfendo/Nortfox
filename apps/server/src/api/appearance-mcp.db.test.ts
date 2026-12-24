@@ -69,6 +69,10 @@ describe("the appearance and the login methods through MCP", () => {
     const values = { ...DEFAULT_APPEARANCE, singleKeyShortcuts: false };
     expect(await callTool(withProfile, "updateMyAppearance", { ...values, idempotencyKey: randomUUID() })).toEqual({ isError: false, structured: { source: "own", values } });
     expect(await rest("/v1/me/appearance")).toEqual({ source: "own", values });
+    // A second save changes the saved row: the switch on again.
+    const on = { ...DEFAULT_APPEARANCE, singleKeyShortcuts: true };
+    expect(await callTool(withProfile, "updateMyAppearance", { ...on, idempotencyKey: randomUUID() })).toEqual({ isError: false, structured: { source: "own", values: on } });
+    expect(await rest("/v1/me/appearance")).toEqual({ source: "own", values: on });
     const refused = await callTool(withProfile, "updateMyAppearance", { ...DEFAULT_APPEARANCE, singleKeyShortcuts: "false", idempotencyKey: randomUUID() });
     expect(refused.isError).toBe(true);
     expect(refused.structured).toMatchObject({ status: 400, code: "invalid-request", errors: [{ code: "invalid-type", pointer: "/singleKeyShortcuts" }] });

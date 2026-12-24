@@ -4,12 +4,12 @@
 // with the mode system, so the login page and the company picker follow the
 // browser's dark setting (D8, D55), the client, the session, the
 // screens's texts in the session's language (texts.tsx), the guard of
-// code-split files, the tab's choices of a company, above the routes that
-// the router keys by the person and the company (choose.tsx), and the
-// routes. The guard is inside the texts, so its look is in the person's
-// language, and it hears a failed file while a catalogue loads. main.tsx
-// puts the root in the browser's router; a test, in a memory router with a
-// made-up client.
+// code-split files, the tab's choices of a company and the person's logout
+// and change of the language, above the routes that the router keys by the
+// person and the company (choose.tsx, person-actions.tsx), and the routes.
+// The guard is inside the texts, so its look is in the person's language,
+// and it hears a failed file while a catalogue loads. main.tsx puts the root
+// in the browser's router; a test, in a memory router with a made-up client.
 
 import type { Operations } from "@nortfox/client";
 import { DEFAULT_APPEARANCE } from "@nortfox/engine";
@@ -20,6 +20,7 @@ import { ChunkGuard } from "./app/chunk-reload.tsx";
 import { showAppearance } from "./app/look.ts";
 import { AppRoutes } from "./app/router.tsx";
 import type { FrameProps } from "./frame/frame.tsx";
+import { PersonActionsProvider } from "./app/person-actions.tsx";
 import { SessionProvider } from "./app/session.tsx";
 import { TextsProvider } from "./app/texts.tsx";
 import { ChoicesProvider } from "./companies/choose.tsx";
@@ -33,7 +34,9 @@ export function Root({ client = pageClient, frame = {} }: { readonly client?: Op
           <TextsProvider>
             <ChunkGuard>
               <ChoicesProvider>
-                <AppRoutes frame={frame} />
+                <PersonActionsProvider>
+                  <AppRoutes frame={frame} />
+                </PersonActionsProvider>
               </ChoicesProvider>
             </ChunkGuard>
           </TextsProvider>

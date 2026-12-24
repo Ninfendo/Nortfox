@@ -13,7 +13,11 @@
 // tab takes another tab's later save at its next read of the session, when
 // it gains focus or becomes visible (D33): the session's read brings a read
 // of the appearance (session.tsx). Such a read that fails keeps the values,
-// as the session's read on a return keeps the page. After a save,
+// as the session's read on a return keeps the page. A first read that
+// failed and is made again keeps its failure until it answers, so its
+// "Försök igen" stays, busy; but not one that failed because the browser went
+// offline, which has none: that read, made again once the browser is online,
+// is a first read again. After a save,
 // getMyAppearance gives the source own (plan 2.10). The values are the
 // person's own, in every company; the read sits in the cache of the company
 // that the frame shows, as getMyAppearance works there. A frame that goes
@@ -52,6 +56,8 @@ export interface Appearance {
   /** Why getMyAppearance failed before it gave any values, and a way to read it again. */
   readonly failure: Failure | undefined;
   readonly retry: () => void;
+  /** Whether the failed read is made again: the failure stays, and its "Försök igen" is busy, until the read answers. */
+  readonly retrying: boolean;
 }
 
 /** The person's appearance values, read with the session, and a way to change them. */
@@ -126,7 +132,17 @@ export function useAppearance(): Appearance {
     void read.refetch();
   }, [read]);
   const saved = read.data?.values;
+  // TanStack Query takes the error of a query with no data away while it reads again, so the failure is kept until
+  // the read answers: the look stays, with its "Försök igen" busy and its focus. Offline has no look here but the bar.
+  const [lastError, setLastError] = useState<unknown>(undefined);
+  if (read.isError && read.error !== lastError) {
+    setLastError(read.error);
+  } else if (read.isSuccess && lastError !== undefined) {
+    setLastError(undefined);
+  }
+  const lastFailure = lastError === undefined ? undefined : failureOf(lastError);
+  const retrying = read.isPending && read.isFetching && lastFailure !== undefined && lastFailure.kind !== "offline";
   // A read again that fails keeps the values that came before.
-  const failure = read.isError && saved === undefined ? failureOf(read.error) : undefined;
-  return { values: saved === undefined ? undefined : (changed ?? saved), change, status, failure, retry };
+  const failure = saved !== undefined ? undefined : read.isError || retrying ? lastFailure : undefined;
+  return { values: saved === undefined ? undefined : (changed ?? saved), change, status, failure, retry, retrying };
 }

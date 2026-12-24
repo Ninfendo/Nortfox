@@ -140,12 +140,19 @@ describe("a person's appearance", () => {
     expect(await read(session)).toEqual({ source: "company", values: DEFAULT_APPEARANCE });
   });
 
-  it("the shortcuts switch is read back and reset: on by default, off once saved so, and on after Återställ (I32)", async () => {
+  it("the shortcuts switch is read back and reset: on by default, off once saved so, on and off again on the saved row, and on after Återställ (I32)", async () => {
     const session = await signedIn();
     expect(await read(session)).toEqual({ source: "company", values: { ...DEFAULT_APPEARANCE, singleKeyShortcuts: true } });
     const off: AppearanceValues = { ...DEFAULT_APPEARANCE, singleKeyShortcuts: false };
     expect(await jsonOf(await save(session, off))).toEqual({ source: "own", values: off });
     expect(await read(session)).toEqual({ source: "own", values: off });
+    // The row exists now, so each later save changes it: the switch on again, then off with another value.
+    const on: AppearanceValues = { ...DEFAULT_APPEARANCE, singleKeyShortcuts: true };
+    expect(await jsonOf(await save(session, on))).toEqual({ source: "own", values: on });
+    expect(await read(session)).toEqual({ source: "own", values: on });
+    const offInDark: AppearanceValues = { ...DEFAULT_APPEARANCE, mode: "dark", singleKeyShortcuts: false };
+    expect(await jsonOf(await save(session, offInDark))).toEqual({ source: "own", values: offInDark });
+    expect(await read(session)).toEqual({ source: "own", values: offInDark });
     expect((await writeAs(server, session, "DELETE", PATH, undefined)).status).toBe(204);
     expect(await read(session)).toEqual({ source: "company", values: DEFAULT_APPEARANCE });
     expect(DEFAULT_APPEARANCE.singleKeyShortcuts).toBe(true);

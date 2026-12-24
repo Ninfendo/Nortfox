@@ -15,6 +15,13 @@ export function MenuTrigger(props: MenuPrimitive.Trigger.Props) {
   return <MenuPrimitive.Trigger data-slot="dropdown-menu-trigger" {...props} />;
 }
 
+/**
+ * The element that takes focus when the menu opens, or true for Base UI's
+ * way: the first item after a key, the menu itself after a pointer. Base
+ * UI's popup takes it, though its types leave it out.
+ */
+type InitialFocus = () => HTMLElement | boolean | null | undefined;
+
 export function MenuContent({
   align = "start",
   alignOffset = 0,
@@ -22,7 +29,8 @@ export function MenuContent({
   sideOffset = 4,
   className,
   ...props
-}: WithClassName<MenuPrimitive.Popup.Props> & Pick<MenuPrimitive.Positioner.Props, "align" | "alignOffset" | "side" | "sideOffset">) {
+}: WithClassName<MenuPrimitive.Popup.Props> &
+  Pick<MenuPrimitive.Positioner.Props, "align" | "alignOffset" | "side" | "sideOffset"> & { readonly initialFocus?: InitialFocus | undefined }) {
   return (
     <MenuPrimitive.Portal>
       <MenuPrimitive.Positioner className="isolate z-50 outline-none" align={align} alignOffset={alignOffset} side={side} sideOffset={sideOffset}>

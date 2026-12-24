@@ -5,8 +5,10 @@
 // and a 503 in the warning look (plan 2.1), the you-may-not look for a 403
 // and for the last system administrator's refusal (D31), and the
 // server-failed look with "Försök igen" for the rest. A 401 shows nothing
-// here: the login page follows. The lists of the picker and the switcher
-// show their failure the same way (list-failure.tsx).
+// here: the login page follows. Nor does a call that failed because the
+// browser went offline: the offline bar says so (rules.md, section 5). The
+// lists of the picker and the switcher show their failure the same way
+// (list-failure.tsx).
 
 import { CircleAlert, Clock } from "lucide-react";
 import { errorIdOf, type Failure } from "../api/call.ts";
@@ -22,13 +24,15 @@ export interface RowFailureProps {
   readonly onRetry: () => void;
   /** Whether the failure stands in a view with a primary of its own, such as a dialog, so "Försök igen" is an outline button (failure.tsx). */
   readonly inForm?: boolean | undefined;
+  /** Whether the view tries again, so "Försök igen" is busy (failure.tsx). */
+  readonly busy?: boolean | undefined;
 }
 
 /** No words of the screen's own for a refusal: the server's text shows. */
 const serversText = (): undefined => undefined;
 
-export function RowFailure({ failure, failedText, refusalText = serversText, onRetry, inForm }: RowFailureProps) {
-  if (failure.kind === "signed-out") {
+export function RowFailure({ failure, failedText, refusalText = serversText, onRetry, inForm, busy }: RowFailureProps) {
+  if (failure.kind === "signed-out" || failure.kind === "offline") {
     return null;
   }
   if (failure.kind === "not-allowed" || (failure.kind === "refused" && failure.problem.code === "last-system-administrator")) {
@@ -51,5 +55,5 @@ export function RowFailure({ failure, failedText, refusalText = serversText, onR
       </p>
     );
   }
-  return <ServerFailed text={failedText} errorId={errorIdOf(failure)} onRetry={onRetry} inForm={inForm} />;
+  return <ServerFailed text={failedText} errorId={errorIdOf(failure)} onRetry={onRetry} inForm={inForm} busy={busy} />;
 }

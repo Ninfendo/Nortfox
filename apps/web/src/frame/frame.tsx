@@ -34,10 +34,13 @@
 // of the sidebar (user-menu.tsx), and Kortkommandon around the frame
 // (shortcuts.tsx), with the keys of the current entry. At the top of the
 // content area: the confirmation of Språk, in one polite status, then a
-// failed logout or Språk, and a failure of the permissions' read, a 403
-// in the you-may-not look. Offline, one bar under the top bar (rules.md,
-// section 5). While the permissions load, the menu shows a skeleton after
-// 300 ms (loading.tsx).
+// failed logout or Språk, which the tab keeps above the routes, so one that
+// ends after a move shows in the frame that the move brings
+// (person-actions.tsx), and a failure of the permissions' read, a 403
+// in the you-may-not look. Offline, one bar under the top bar, and a call
+// that failed because the browser went offline shows nothing beyond it
+// (rules.md, section 5). While the permissions load, the menu shows a
+// skeleton after 300 ms (loading.tsx).
 
 import type { Company, Session } from "@nortfox/client";
 import type { TextKey, Translator } from "@nortfox/i18n";
@@ -69,9 +72,10 @@ import { useClient } from "../api/client.ts";
 import { useAppearance } from "../app/appearance.ts";
 import { Loading } from "../app/loading.tsx";
 import { appPath, GoTo, useGo } from "../app/go.tsx";
-import { LogoutFailure, useLogout } from "../app/logout.tsx";
+import { LogoutFailure } from "../app/logout.tsx";
 import { NotAllowed } from "../app/not-allowed.tsx";
 import { useOnline } from "../app/online.ts";
+import { usePersonActions } from "../app/person-actions.tsx";
 import { keyOf, ME_QUERY_KEY, useSession } from "../app/session.tsx";
 import { useTexts } from "../app/texts.tsx";
 import { useChoose } from "../companies/choose.tsx";
@@ -81,7 +85,7 @@ import { StartPage } from "../start/start-page.tsx";
 import { MENU, allows, entriesOf, isGroup, keysOf, permissionOf, shownItems, type MenuEntry, type MenuItem } from "./menu.ts";
 import { Shortcuts } from "./shortcuts.tsx";
 import { TopBar } from "./top-bar.tsx";
-import { UserMenu, useLanguageChange } from "./user-menu.tsx";
+import { UserMenu } from "./user-menu.tsx";
 
 /** The pages of the frame, by their menu entry's id. */
 const PAGES: Readonly<Record<string, ReactNode>> = { start: <StartPage /> };
@@ -124,8 +128,8 @@ export default function Frame({ session, moved, sidebar, menu = MENU, pages = PA
   const go = useGo();
   const { chose } = useSession();
   const { pathname } = useLocation();
-  const logout = useLogout();
-  const language = useLanguageChange();
+  // The logout and the language are the person's: kept above the routes, so a move to another company keeps a call that runs.
+  const { logout, language } = usePersonActions();
   const appearance = useAppearance();
   const { online } = useOnline();
   const me = useQuery({ queryKey: ME_QUERY_KEY, queryFn: ({ signal }) => call((options) => client.getMe(options), { signal }) });

@@ -6,8 +6,11 @@
 // current page serves, with focus on "Stäng"; Esc closes it, and focus goes
 // back to the opener. ? does nothing with Ctrl, Alt or Meta, in a field, on
 // a page that lists no ?, while the switch "Kortkommandon med en tangent" is
-// off, and until getMyAppearance has given the switch's value. A failed read
-// shows its kind, with "Kopiera fel-ID" for a 500's error id. The switch is
+// off, and until getMyAppearance has given the switch's value, whose place
+// is busy meanwhile, with a skeleton after 300 ms. A failed read shows its
+// kind, with "Kopiera fel-ID" for a 500's error id; "Försök igen" stays,
+// busy and focused, while it reads again, and the switch that comes takes
+// its focus. The switch is
 // on by default; a change works at once, and is saved through
 // updateMyAppearance with every value, 400 ms after the last change, with a
 // new key. A failed save says so under the switch, in theming.md's words,
@@ -183,6 +186,76 @@ describe("Kortkommandon", () => {
     getMyAppearance.mockImplementation(() => Promise.resolve(MY_APPEARANCE));
     await dialog().getByRole("button", { name: t("outside.retry") }).click();
     await expect.element(singleKey()).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("shows a skeleton where the switch goes once its read has run 300 ms, keeps Försök igen busy and focused while it reads again, and gives focus to the switch when it comes (rules.md, section 5)", async () => {
+    await page.viewport(1280, 800);
+    let appearance = deferred<MyAppearance>();
+    const getMyAppearance = vi.fn(() => appearance.promise);
+    const { client } = shortcutsClient(getMyAppearance);
+    await frameAt("/", client);
+    await chooseInUserMenu(t("user-menu.shortcuts"));
+    await expect.element(close()).toHaveFocus();
+    const place = () => dialog().element().querySelector("[aria-busy=true]");
+    // The switch's place loads: busy at once, and its skeleton only after 300 ms.
+    expect(place()).not.toBeNull();
+    expect(dialog().element().querySelector("[data-slot=loading]")).toBeNull();
+    await expect.poll(() => place()?.querySelector("[data-slot=loading]")).not.toBeNull();
+    appearance.reject(refusal(500, "internal-error", t("problem.internal-error")));
+    const look = dialog().getByRole("alert");
+    await expect.element(look.getByText(t("appearance.read-failed"))).toBeVisible();
+    expect(place()).toBeNull();
+    // Försök igen reads again: the look stays, and its button keeps its label and focus, busy until the read answers.
+    appearance = deferred<MyAppearance>();
+    const retry = look.getByRole("button", { name: t("outside.retry") });
+    await retry.click();
+    await expect.element(retry).toHaveAttribute("aria-busy", "true");
+    await expect.element(retry).toHaveFocus();
+    await pause(400);
+    await expect.element(look.getByText(t("appearance.read-failed"))).toBeVisible();
+    await expect.element(retry).toHaveFocus();
+    expect(dialog().element().querySelector("[data-slot=loading]")).toBeNull();
+    expect(getMyAppearance).toHaveBeenCalledTimes(2);
+    appearance.resolve(MY_APPEARANCE);
+    await expect.element(singleKey()).toHaveFocus();
+    expect(dialog().getByRole("alert").elements()).toEqual([]);
+  });
+
+  it("leaves focus where the person moved it while the read again ran, once the switch comes", async () => {
+    await page.viewport(1280, 800);
+    let appearance = deferred<MyAppearance>();
+    const { client } = shortcutsClient(() => appearance.promise);
+    await frameAt("/", client);
+    await chooseInUserMenu(t("user-menu.shortcuts"));
+    appearance.reject(refusal(500, "internal-error", t("problem.internal-error")));
+    const retry = dialog().getByRole("alert").getByRole("button", { name: t("outside.retry") });
+    await expect.element(retry).toBeVisible();
+    appearance = deferred<MyAppearance>();
+    await retry.click();
+    await expect.element(retry).toHaveAttribute("aria-busy", "true");
+    await userEvent.keyboard("{Tab}");
+    await expect.element(close()).toHaveFocus();
+    appearance.resolve(MY_APPEARANCE);
+    await expect.element(singleKey()).toBeVisible();
+    await expect.element(close()).toHaveFocus();
+  });
+
+  it("keeps the failure while a read again fails too, with Försök igen focused and no longer busy", async () => {
+    await page.viewport(1280, 800);
+    let appearance = deferred<MyAppearance>();
+    const { client } = shortcutsClient(() => appearance.promise);
+    await frameAt("/", client);
+    await chooseInUserMenu(t("user-menu.shortcuts"));
+    appearance.reject(refusal(500, "internal-error", t("problem.internal-error")));
+    const retry = dialog().getByRole("alert").getByRole("button", { name: t("outside.retry") });
+    await expect.element(retry).toBeVisible();
+    appearance = deferred<MyAppearance>();
+    await retry.click();
+    await expect.element(retry).toHaveAttribute("aria-busy", "true");
+    appearance.reject(refusal(500, "internal-error", t("problem.internal-error")));
+    await expect.poll(() => retry.element().getAttribute("aria-busy")).toBeNull();
+    await expect.element(retry).toHaveFocus();
+    await expect.element(dialog().getByRole("alert").getByText(t("appearance.read-failed"))).toBeVisible();
   });
 
   it("shows the kind of a failed read of the switch: Kopiera fel-ID copies the error id of a 500, and a 403 offers no Försök igen", async () => {
