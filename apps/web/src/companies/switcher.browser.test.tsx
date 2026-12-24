@@ -35,6 +35,7 @@ import { page, userEvent } from "vitest/browser";
 import { MemoryRouter, useLocation } from "react-router";
 import { render } from "vitest-browser-react";
 import { COMPANY, COMPANY_B, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, choiceOf, companiesPage, deferred, fakeClient, madeUpCompanies, refusal } from "../../test/fake-client.ts";
+import { setForcedColours } from "../../test/forced-colours.ts";
 import { holdSearchWait } from "../../test/search-wait.ts";
 import { renderSession } from "../../test/session-probe.tsx";
 import { ClientContext } from "../api/client.ts";
@@ -107,6 +108,32 @@ describe("the company switcher", () => {
     await expect.element(switcher()).toHaveTextContent(`${initialsOf(COMPANY.name)}${COMPANY.name}${COMPANY.organizationNumber}`);
     await open();
     await expect.element(page.getByRole("dialog", { name: t("companies.switch") })).toBeVisible();
+  });
+
+  it("breaks a long word of a search that matches nothing, so its popover never scrolls sideways", async () => {
+    await page.viewport(360, 740);
+    await renderSwitcher([COMPANY, COMPANY_B]);
+    await open();
+    const word = "fastighetsforvaltningsaktiebolagskoncernen".repeat(2);
+    await search().fill(word);
+    await expect.element(page.getByText(t("companies.no-match", { text: word }))).toBeVisible();
+    const popover = page.getByRole("dialog", { name: t("companies.switch") }).element();
+    expect(popover.scrollWidth).toBe(popover.clientWidth);
+    expect(document.documentElement.scrollWidth).toBe(360);
+  });
+
+  it("shows its focus with an outline in the system's own colour in a contrast theme, which drops the ring that a shadow draws (rules.md, section 9)", async () => {
+    await setForcedColours("active");
+    try {
+      await renderSwitcher([COMPANY, COMPANY_B]);
+      await expect.element(switcher()).toBeVisible();
+      await userEvent.tab();
+      await expect.element(switcher()).toHaveFocus();
+      const style = getComputedStyle(switcher().element());
+      expect([style.outlineStyle, style.outlineWidth, style.boxShadow]).toEqual(["solid", "2px", "none"]);
+    } finally {
+      await setForcedColours("none");
+    }
   });
 
   it("lists Senaste and 12 rows of Alla företag, with the count line, and a check on the current company", async () => {

@@ -14,9 +14,13 @@
 // only (app-shell.md: a switch reloads data, not the app). An address that
 // the session's routes lack goes to the session's start, through go.tsx,
 // which takes a path of the app only.
-// While the session is read, nothing shows. When it cannot be read, the
-// server-failed look shows, and its "Försök igen" is busy while the session
-// is read again: one read at a time (plan 2.9).
+// While the session is read, while the texts of a person who has just
+// signed in come, and while a page's file comes, the page shows nothing for
+// 300 ms and then a skeleton (loading.tsx; rules.md, section 5), or "Kräver
+// anslutning" while the browser is offline and the page's file has not
+// come. When the session cannot be read, the server-failed look shows, and
+// its "Försök igen" is busy while the session is read again: one read at a
+// time (plan 2.9).
 
 import { Suspense, useState } from "react";
 import { Route, Routes, useLocation } from "react-router";
@@ -26,6 +30,8 @@ import type { FrameProps } from "../frame/frame.tsx";
 import { lazyPage } from "./chunk-reload.tsx";
 import { ServerFailed } from "./failure.tsx";
 import { GoTo } from "./go.tsx";
+import { PageLoading } from "./loading.tsx";
+import { useOnline } from "./online.ts";
 import { OutsidePage } from "./outside.tsx";
 import { keyOf, useSession } from "./session.tsx";
 import { useTexts, useTextsReady } from "./texts.tsx";
@@ -34,10 +40,22 @@ import { useTexts, useTextsReady } from "./texts.tsx";
  * The company picker's page and the frame, each in a file of its own, so
  * the first file holds the login page and stays within its budget
  * (scripts/guards/web-dist-cli.ts): the picker's lists, its menus and the
- * switcher load after the sign-in.
+ * switcher load after the sign-in. A test replaces them, as it does
+ * `englishFile`.
  */
-const CompaniesPage = lazyPage(() => import("../companies/companies-page.tsx"));
-const Frame = lazyPage(() => import("../frame/frame.tsx"));
+export const pageFiles = {
+  companies: () => import("../companies/companies-page.tsx"),
+  frame: () => import("../frame/frame.tsx"),
+};
+const CompaniesPage = lazyPage(() => pageFiles.companies());
+const Frame = lazyPage(() => pageFiles.frame());
+
+/** A page whose file has not come: while the browser is offline it comes once the browser is online again (chunk-reload.tsx). */
+function FileLoading() {
+  const { t } = useTexts();
+  const { online } = useOnline();
+  return <PageLoading waitsFor={online ? undefined : t("outside.needs-connection")} />;
+}
 
 /**
  * The person and the company of the routes, and the address where they last
@@ -72,9 +90,9 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
       setRetrying(false);
     });
   };
-  // While the session is read, and while the catalogue of a person who has just signed in loads, nothing shows (texts.tsx).
+  // While the session is read, and while the catalogue of a person who has just signed in loads, no text shows (texts.tsx).
   if (state.status === "loading" || !textsReady) {
-    return null;
+    return <PageLoading />;
   }
   switch (state.status) {
     case "failed":
@@ -107,7 +125,7 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
           <Route
             path="/companies"
             element={
-              <Suspense fallback={null}>
+              <Suspense fallback={<FileLoading />}>
                 <CompaniesPage session={session} />
               </Suspense>
             }
@@ -118,7 +136,7 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
             <Route
               path="*"
               element={
-                <Suspense fallback={null}>
+                <Suspense fallback={<FileLoading />}>
                   <Frame
                     session={{ ...session, company }}
                     moved={moved.at === pathname}

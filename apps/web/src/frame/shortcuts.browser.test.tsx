@@ -13,25 +13,29 @@
 // its focus. The switch is
 // on by default; a change works at once, and is saved through
 // updateMyAppearance with every value, 400 ms after the last change, with a
-// new key. A failed save says so under the switch, in theming.md's words,
-// and the next change tries again. Another tab's save holds once the tab
-// gains focus again and the session has been read (D33, D41).
+// new key, one save at a time. A change holds in the frame of another
+// company too, whether it waits, is being saved or was saved there meanwhile
+// (appearance-changes.tsx). A failed save says so under the switch, in
+// theming.md's words, and the next change tries again. Another tab's save
+// holds once the tab gains focus again and the session has been read (D33,
+// D41).
 // Under 768 px, from the sheet and with ? while it is open, the sheet closes
 // and the dialog opens, and when it closes focus goes to "Öppna menyn". The
 // people and companies are made up.
 
-import type { AppearanceValues, MyAppearance } from "@nortfox/client";
+import type { AppearanceValues, MyAppearance, Session } from "@nortfox/client";
 import { DEFAULT_APPEARANCE } from "@nortfox/engine";
 import { sv, translator } from "@nortfox/i18n";
 import { Component, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
-import { MY_APPEARANCE, SESSION_IN_COMPANY, companiesPage, COMPANY, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
+import { ANOTHER_IN_COMPANY, MY_APPEARANCE, SESSION_IN_B, SESSION_IN_COMPANY, companiesPage, COMPANY, COMPANY_B, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { holdSaveWait } from "../../test/save-wait.ts";
 import { chooseInUserMenu, userMenuButton } from "../../test/user-menu.ts";
-import { SAVE_AFTER_MS } from "../app/appearance.ts";
+import { SAVE_AFTER_MS, useAppearanceChanges } from "../app/appearance-changes.tsx";
+import { TAB_CHANNEL } from "../app/tabs.ts";
 import { MENU, type MenuItem } from "./menu.ts";
 import { useOpenShortcuts } from "./shortcuts.tsx";
 
@@ -68,6 +72,68 @@ async function frameAt(path: string, client: ReturnType<typeof fakeClient>, menu
 }
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** A pattern of a company's name at the start of a button's, which shows more after it. */
+const startOfCompany = (name: string) => new RegExp(`^${name}`, "u");
+
+/** Turns the switch in Kortkommandon, and closes the dialog. */
+async function turnOff(): Promise<void> {
+  await chooseInUserMenu(t("user-menu.shortcuts"));
+  await singleKey().click();
+  await expect.element(singleKey()).toHaveAttribute("aria-checked", "false");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog()).not.toBeInTheDocument();
+}
+
+/** Presses ? where focus is in no field, and expects no dialog. */
+async function expectNoHelp(): Promise<void> {
+  document.body.focus();
+  await userEvent.keyboard("?");
+  await pause(100);
+  expect(dialog().elements()).toEqual([]);
+}
+
+/** Switches to COMPANY_B with the switcher. */
+async function switchToB(): Promise<void> {
+  await page.getByRole("button", { name: startOfCompany(COMPANY.name) }).click();
+  await page.getByRole("option", { name: startOfCompany(COMPANY_B.name) }).click();
+  await expect.element(page.getByRole("button", { name: startOfCompany(COMPANY_B.name) })).toBeVisible();
+}
+
+/** A client whose session moves: to COMPANY_B by the switcher, and to another session, or a failed read, by another tab's news. The server's values are the defaults until the test says that a save has committed. */
+function movingClient(save: Save) {
+  let session: () => Promise<Session> = () => Promise.resolve(SESSION_IN_COMPANY);
+  const updateMyAppearance = vi.fn<Save>(save);
+  const getMyAppearance = vi.fn(() => Promise.resolve(MY_APPEARANCE));
+  const tell = (next: () => Promise<Session>) => {
+    session = next;
+    const other = new BroadcastChannel(TAB_CHANNEL);
+    other.postMessage({ news: "company" });
+    other.close();
+  };
+  return {
+    updateMyAppearance,
+    getMyAppearance,
+    become: (next: Session) => {
+      tell(() => Promise.resolve(next));
+    },
+    fail: () => {
+      tell(() => Promise.reject(refusal(500, "internal-error", t("problem.internal-error"))));
+    },
+    client: fakeClient({
+      getSession: () => session(),
+      getMe: () => session().then((now) => meIn(now, [])),
+      getMyAppearance,
+      updateMyAppearance,
+      listCompanies: () => Promise.resolve(companiesPage([COMPANY, COMPANY_B])),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+      selectCompany: () => {
+        session = () => Promise.resolve(SESSION_IN_B);
+        return Promise.resolve(SESSION_IN_B);
+      },
+    }),
+  };
+}
 
 /** Shows the message of an error that its children throw. */
 class Caught extends Component<{ readonly children: ReactNode }, { readonly error?: string }> {
@@ -197,9 +263,8 @@ describe("Kortkommandon", () => {
     await chooseInUserMenu(t("user-menu.shortcuts"));
     await expect.element(close()).toHaveFocus();
     const place = () => dialog().element().querySelector("[aria-busy=true]");
-    // The switch's place loads: busy at once, and its skeleton only after 300 ms.
+    // The switch's place loads: busy at once. The skeleton's 300 ms are loading.browser.test.tsx's, with a fake clock.
     expect(place()).not.toBeNull();
-    expect(dialog().element().querySelector("[data-slot=loading]")).toBeNull();
     await expect.poll(() => place()?.querySelector("[data-slot=loading]")).not.toBeNull();
     appearance.reject(refusal(500, "internal-error", t("problem.internal-error")));
     const look = dialog().getByRole("alert");
@@ -381,7 +446,7 @@ describe("Kortkommandon", () => {
     await expect.element(singleKey()).toHaveAttribute("aria-checked", "false");
     await expect.element(dialog().getByRole("status")).toHaveTextContent(t("appearance.saving"));
     // Each change starts the wait of 400 ms again: one save waits, after the last change.
-    expect(wait.lengths()).toEqual([SAVE_AFTER_MS, SAVE_AFTER_MS, SAVE_AFTER_MS]);
+    expect(wait.lengths()).toEqual([400, 400, 400]);
     expect(wait.waiting()).toBe(1);
     expect(updateMyAppearance).not.toHaveBeenCalled();
     wait.end();
@@ -481,17 +546,151 @@ describe("Kortkommandon", () => {
     await expect.element(dialog()).toBeVisible();
   });
 
-  it("sends a change that waits for its 400 ms at once when the frame goes, so none is lost", async () => {
+  it("keeps a change that waits for its 400 ms when the tab goes to the company picker's page, and saves it from there, so none is lost", async () => {
     await page.viewport(1280, 800);
     const { client, updateMyAppearance } = shortcutsClient();
-    const shown = await frameAt("/", client);
+    await frameAt("/", client);
     const wait = holdSaveWait();
-    await chooseInUserMenu(t("user-menu.shortcuts"));
-    await singleKey().click();
+    await turnOff();
+    await page.getByRole("button", { name: startOfCompany(COMPANY.name) }).click();
+    await page.getByRole("link", { name: t("companies.all") }).click();
+    await expect.element(page.getByRole("heading", { level: 1, name: t("companies.title") })).toBeVisible();
     expect(wait.waiting()).toBe(1);
-    await shown.unmount();
+    expect(updateMyAppearance).not.toHaveBeenCalled();
+    wait.end();
     await expect.poll(() => updateMyAppearance.mock.calls.length).toBe(1);
     expect(updateMyAppearance.mock.calls[0]?.[0]).toEqual({ ...DEFAULT_APPEARANCE, singleKeyShortcuts: false });
+  });
+
+  it("holds the switch off in the frame of another company while its save runs, and once it has succeeded there, though that frame's read was answered before the save", async () => {
+    await page.viewport(1280, 800);
+    const save = deferred<MyAppearance>();
+    const { client, updateMyAppearance, getMyAppearance } = movingClient(() => save.promise);
+    await frameAt("/", client);
+    const wait = holdSaveWait();
+    await turnOff();
+    wait.end();
+    await expect.poll(() => updateMyAppearance.mock.calls.length).toBe(1);
+    await switchToB();
+    // The server answers the new frame's read with the values from before the save, which has not committed.
+    await expect.poll(() => getMyAppearance.mock.calls.length).toBe(2);
+    await expectNoHelp();
+    save.resolve({ source: "own", values: { ...DEFAULT_APPEARANCE, singleKeyShortcuts: false } });
+    await pause(100);
+    await expectNoHelp();
+    await chooseInUserMenu(t("user-menu.shortcuts"));
+    await expect.element(singleKey()).toHaveAttribute("aria-checked", "false");
+    await expect.element(dialog().getByRole("status")).toHaveTextContent(t("appearance.saved"));
+    expect(updateMyAppearance).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends one save at a time: the last change goes once the running save has ended, with a key of its own, so the last change is what the server holds", async () => {
+    await page.viewport(1280, 800);
+    const saves = [deferred<MyAppearance>(), deferred<MyAppearance>()];
+    let calls = 0;
+    const { client, updateMyAppearance } = shortcutsClient(undefined, () => {
+      calls += 1;
+      return saves[calls - 1]?.promise ?? Promise.reject(new Error("One save too many."));
+    });
+    await frameAt("/", client);
+    const wait = holdSaveWait();
+    await turnOff();
+    wait.end();
+    await expect.poll(() => calls).toBe(1);
+    await chooseInUserMenu(t("user-menu.shortcuts"));
+    await singleKey().click();
+    wait.end();
+    await pause(100);
+    // The first save runs: the second waits for it.
+    expect(calls).toBe(1);
+    await expect.element(dialog().getByRole("status")).toHaveTextContent(t("appearance.saving"));
+    saves[0]?.resolve({ source: "own", values: { ...DEFAULT_APPEARANCE, singleKeyShortcuts: false } });
+    await expect.poll(() => calls).toBe(2);
+    expect(updateMyAppearance.mock.calls[1]?.[0]).toEqual(DEFAULT_APPEARANCE);
+    expect(updateMyAppearance.mock.calls[1]?.[1].idempotencyKey).not.toBe(updateMyAppearance.mock.calls[0]?.[1].idempotencyKey);
+    await expect.element(dialog().getByRole("status")).toHaveTextContent(t("appearance.saving"));
+    saves[1]?.resolve({ source: "own", values: DEFAULT_APPEARANCE });
+    await expect.element(dialog().getByRole("status")).toHaveTextContent(t("appearance.saved"));
+    await expect.element(singleKey()).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("drops a change that waits, and what a running save answers, once another person has signed in: nothing of the last person's is sent for them", async () => {
+    await page.viewport(1280, 800);
+    const save = deferred<MyAppearance>();
+    const { client, updateMyAppearance, become } = movingClient(() => save.promise);
+    await frameAt("/", client);
+    const wait = holdSaveWait();
+    await turnOff();
+    wait.end();
+    await expect.poll(() => updateMyAppearance.mock.calls.length).toBe(1);
+    // One change more waits for the running save, and one for its 400 ms.
+    await chooseInUserMenu(t("user-menu.shortcuts"));
+    await singleKey().click();
+    wait.end();
+    await singleKey().click();
+    expect(wait.waiting()).toBe(1);
+    become(ANOTHER_IN_COMPANY);
+    await expect.element(userMenuButton(ANOTHER_IN_COMPANY.user.name)).toBeVisible();
+    expect(wait.waiting()).toBe(0);
+    save.resolve({ source: "own", values: { ...DEFAULT_APPEARANCE, singleKeyShortcuts: false } });
+    await pause(100);
+    expect(updateMyAppearance).toHaveBeenCalledTimes(1);
+    await chooseInUserMenu(t("user-menu.shortcuts"), ANOTHER_IN_COMPANY.user.name);
+    await expect.element(singleKey()).toHaveAttribute("aria-checked", "true");
+    await expect.element(dialog().getByRole("status")).toHaveTextContent("");
+  });
+
+  it("goes on with a change that waits while the session could not be read, which is no change of the person", async () => {
+    await page.viewport(1280, 800);
+    const { client, updateMyAppearance, fail, become } = movingClient((values) => Promise.resolve({ source: "own", values }));
+    await frameAt("/", client);
+    const wait = holdSaveWait();
+    await turnOff();
+    fail();
+    await expect.element(page.getByRole("alert").getByText(t("app.session-failed"))).toBeVisible();
+    expect(wait.waiting()).toBe(1);
+    // The next news brings a read that succeeds, and the same person's frame.
+    become(SESSION_IN_COMPANY);
+    await expect.element(page.getByRole("heading", { level: 1, name: t("start.title") })).toBeVisible();
+    await expectNoHelp();
+    wait.end();
+    await expect.poll(() => updateMyAppearance.mock.calls.length).toBe(1);
+  });
+
+  it("can be read to its end in a low window: Stäng scrolls into view at 640 x 360, as in a window of 1280 x 720 at 200 %", async () => {
+    await page.viewport(640, 360);
+    const { client } = shortcutsClient(() => Promise.reject(refusal(500, "internal-error", t("problem.internal-error"), { errorId: "0c0ffee0-0000-4000-8000-0000000000e5" })));
+    await frameAt("/", client);
+    await chooseInUserMenu(t("user-menu.shortcuts"));
+    await expect.element(dialog().getByRole("alert")).toBeVisible();
+    await expect.element(close()).toHaveFocus();
+    close().element().scrollIntoView({ block: "nearest" });
+    // The dialog's opening ends first: it zooms from 95 %.
+    await expect.poll(() => document.getAnimations().filter((one) => one.playState === "running").length).toBe(0);
+    const button = close().element().getBoundingClientRect();
+    expect(button.top).toBeGreaterThanOrEqual(0);
+    expect(button.bottom).toBeLessThanOrEqual(360);
+    const box = dialog().element();
+    expect(box.getBoundingClientRect().bottom).toBeLessThanOrEqual(360);
+    expect(box.scrollWidth).toBe(box.clientWidth);
+    // Its start is still there above it.
+    box.scrollTo({ top: 0 });
+    expect(dialog().getByRole("heading").element().getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
+  });
+
+  it("does nothing on ? while it is open, so Esc still gives focus back to what opened it", async () => {
+    await page.viewport(1280, 800);
+    const { client } = shortcutsClient();
+    await frameAt("/", client);
+    (userMenuButton().element() as HTMLElement).focus();
+    await userEvent.keyboard("?");
+    await expect.element(close()).toHaveFocus();
+    await userEvent.keyboard("?");
+    await pause(100);
+    expect(dialog().elements()).toHaveLength(1);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog()).not.toBeInTheDocument();
+    await expect.element(userMenuButton()).toHaveFocus();
   });
 
   it("keeps the status of the later change when an earlier save answers after it", async () => {
@@ -515,6 +714,20 @@ describe("Kortkommandon", () => {
     await expect.element(singleKey()).toHaveAttribute("aria-checked", "true");
     wait.end();
     await expect.element(dialog().getByRole("status")).toHaveTextContent(t("appearance.saved"));
+  });
+
+  it("needs an AppearanceChangesProvider for a change of the switch, which keeps it above the routes", async () => {
+    function Lost() {
+      useAppearanceChanges();
+      return null;
+    }
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const shown = await render(
+      <Caught>
+        <Lost />
+      </Caught>,
+    );
+    expect(shown.container.querySelector("output[data-error]")?.getAttribute("data-error")).toBe("useAppearanceChanges needs an AppearanceChangesProvider.");
   });
 
   it("needs the frame's Shortcuts to open Kortkommandon", async () => {

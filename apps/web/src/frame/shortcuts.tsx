@@ -3,13 +3,14 @@
 // Kortkommandon (issue #13, I32; plan 2.8; docs/design/app-shell.md,
 // Kortkommandon; rules.md, section 9; D29): a dialog, 440 px wide and 12 %
 // from the top, that lists the keys the current page serves, which its menu
-// entry names (menu.ts). It opens from the user menu, or with ? when focus is
-// in no field, the page lists ?, and the person's switch "Kortkommandon med
-// en tangent" is on. Focus starts on "Stäng"; Esc or "Stäng" closes it, and
-// focus goes back to the control that opened it: the user menu's button, or
-// what had focus when ? came. The switch at its bottom is one of the
-// appearance values (appearance.ts): it turns every one-key shortcut off at
-// once, and is saved like them, with the status line of theming.md under it.
+// entry names (menu.ts). In a low window it scrolls. It opens from the user
+// menu, or with ? when focus is in no field, the page lists ?, and the
+// person's switch "Kortkommandon med en tangent" is on. Focus starts on
+// "Stäng"; Esc or "Stäng" closes it, and focus goes back to the control
+// that opened it: the user menu's button, or what had focus when ? came.
+// The switch at its bottom is one of the appearance values (appearance.ts):
+// it turns every one-key shortcut off at once, and is saved like them, with
+// the status line of theming.md under it.
 // Until getMyAppearance has answered with the switch's value, no one-key
 // shortcut works, and the switch's place is busy, with a skeleton once the
 // read has run 300 ms; when the read fails, the dialog shows the failure's
@@ -123,7 +124,7 @@ export function Shortcuts({ page, keys, appearance, toggle, children }: Shortcut
           showCloseButton={false}
           initialFocus={close}
           finalFocus={() => back.current ?? true}
-          className="top-[12%] w-[440px] max-w-[calc(100%-2rem)] translate-y-0 sm:max-w-[calc(100%-2rem)]"
+          className="top-[12%] max-h-[calc(88svh-1rem)] w-[440px] max-w-[calc(100%-2rem)] translate-y-0 sm:max-w-[calc(100%-2rem)]"
         >
           <DialogHeader>
             <DialogTitle>{t("shortcuts.title")}</DialogTitle>

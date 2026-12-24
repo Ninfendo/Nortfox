@@ -26,7 +26,8 @@
 // The empty state puts focus on the heading when the search field had it.
 // A failed choice or leave shows under its own row, also after a click on
 // another row while it ran. Who is signed in and the logout show in every
-// state.
+// state, and a long address or a long word of a search breaks at 360 px,
+// so the page never scrolls sideways (I36).
 
 import type { Company, CompanyChoice, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
@@ -824,5 +825,26 @@ describe("the company picker's page", () => {
     await expect.element(page.getByRole("alert")).toHaveAttribute("data-look", look);
     await expect.element(search()).toHaveAttribute("aria-invalid", "false");
     expect(page.getByText(t("companies.list-failed")).elements()).toEqual([]);
+  });
+
+  it("never scrolls sideways at 360 px, for a person with a long e-mail address, a search that matches nothing on a long word, and the reason of its rows while offline (I36)", async () => {
+    await page.viewport(360, 740);
+    const email = "elisabet.fjallstrom@redovisningsbyran.example.com";
+    const { client } = pickerClient([COMPANY, COMPANY_B], [COMPANY_B], { ...SESSION, user: { ...SESSION.user, email } });
+    await renderApp(client, "/companies");
+    await expect.element(rowOf(COMPANY.name)).toBeVisible();
+    await expect.element(page.getByText(email, { exact: false })).toBeVisible();
+    expect(document.documentElement.scrollWidth).toBe(360);
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    window.dispatchEvent(new Event("offline"));
+    await expect.element(rowOf(COMPANY.name)).toHaveAttribute("aria-disabled", "true");
+    expect(document.documentElement.scrollWidth).toBe(360);
+    vi.restoreAllMocks();
+    window.dispatchEvent(new Event("online"));
+    const word = "fastighetsforvaltningsaktiebolagskoncernen";
+    await search().fill(word);
+    await expect.element(page.getByText(t("companies.no-match", { text: word }))).toBeVisible();
+    expect(document.documentElement.scrollWidth).toBe(360);
+    await page.viewport(1280, 800);
   });
 });

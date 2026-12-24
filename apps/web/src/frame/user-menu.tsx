@@ -17,7 +17,9 @@
 // failure at the top of its content area (frame.tsx). While a change runs,
 // the menu shows the language chosen last, and the change waits for the one
 // that runs (person-actions.tsx, which keeps the language and the logout
-// above the routes). The language is the person's, in every company. Under
+// above the routes). While the logout runs, its entry keeps its label, with a
+// spinner in place of its icon and aria-busy (rules.md, section 5), and
+// takes no click. The language is the person's, in every company. Under
 // 768 px the menu is in the sheet, and choosing a language or the logout
 // closes the sheet too, so the confirmation or the failure at the top of the
 // content area is seen, and focus goes to the sheet's toggle, "Öppna menyn"
@@ -27,12 +29,11 @@
 
 import type { Me } from "@nortfox/client";
 import type { Language } from "@nortfox/i18n";
-import { Badge, initialsOf, Menu, MenuContent, MenuGroup, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuShortcut, MenuTrigger, useSidebar } from "@nortfox/ui";
+import { Badge, initialsOf, Menu, MenuContent, MenuGroup, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuShortcut, MenuTrigger, Spinner, useSidebar } from "@nortfox/ui";
 import { ChevronsUpDown, Keyboard, Languages, LogOut } from "lucide-react";
 import { useId, useRef, useState, type RefObject } from "react";
-import type { Logout } from "../app/logout.tsx";
 import { useOnline } from "../app/online.ts";
-import type { LanguageChange } from "../app/person-actions.tsx";
+import type { LanguageChange, Logout } from "../app/person-actions.tsx";
 import { useTexts } from "../app/texts.tsx";
 import type { SessionInCompany } from "./frame.tsx";
 import { useOpenShortcuts } from "./shortcuts.tsx";
@@ -115,8 +116,8 @@ export function UserMenu({ session, me, language, logout, toggle }: UserMenuProp
         className="w-[272px] max-w-[calc(100vw-2rem)]"
       >
         <div className="flex flex-col gap-1 px-2 py-1.5 text-sm">
-          <span className="font-medium">{user.name}</span>
-          <span className="text-muted-foreground">{company.name}</span>
+          <span className="font-medium wrap-anywhere">{user.name}</span>
+          <span className="text-muted-foreground wrap-anywhere">{company.name}</span>
           {me?.membership?.adminLevel !== undefined && <Badge variant="secondary">{t("companies.system-administrator")}</Badge>}
         </div>
         <MenuSeparator />
@@ -167,13 +168,16 @@ export function UserMenu({ session, me, language, logout, toggle }: UserMenuProp
         <MenuSeparator />
         <MenuItem
           disabled={reason !== undefined || logout.busy}
+          aria-busy={logout.busy || undefined}
           aria-describedby={why}
+          // An entry that runs is busy, not one that cannot be chosen: it keeps its full look.
+          className={logout.busy ? "data-disabled:opacity-100" : undefined}
           onClick={() => {
             leaveSheet();
             void logout.run();
           }}
         >
-          <LogOut aria-hidden />
+          {logout.busy ? <Spinner /> : <LogOut aria-hidden />}
           <span className="flex-1">{t("session.logout")}</span>
           {reason !== undefined && (
             <span aria-hidden className="text-xs text-muted-foreground">

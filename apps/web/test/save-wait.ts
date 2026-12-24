@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The appearance's wait of 400 ms before a save, held by the test
-// (apps/web/src/app/appearance.ts): each change starts one, and the test
+// (apps/web/src/app/appearance-changes.tsx): each change starts one, and the test
 // ends them, so the changes that come before the save come before it,
 // however slow the machine.
 
 import { vi } from "vitest";
-import { saveWait } from "../src/app/appearance.ts";
+import { saveWait } from "../src/app/appearance-changes.tsx";
 
 /** Holds the waits before a save until the test ends them, and notes each one's length. */
 export function holdSaveWait(): { readonly waiting: () => number; readonly lengths: () => readonly number[]; readonly end: () => void } {

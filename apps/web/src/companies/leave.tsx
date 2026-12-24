@@ -77,7 +77,12 @@ export function RowMenu({ company, onLeave, tabIndex }: { readonly company: Comp
       </MenuTrigger>
       <MenuContent align="end" className="w-auto min-w-48">
         <MenuItem onClick={onLeave} disabled={!online} aria-describedby={online ? undefined : reasonId}>
-          {t("companies.leave")}
+          <span className="flex-1">{t("companies.leave")}</span>
+          {!online && (
+            <span aria-hidden className="ml-4 text-xs text-muted-foreground">
+              {t("outside.needs-connection")}
+            </span>
+          )}
         </MenuItem>
         {!online && (
           <span id={reasonId} hidden>

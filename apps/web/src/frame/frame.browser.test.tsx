@@ -359,7 +359,8 @@ describe("the frame", () => {
     await toggle(t("frame.open-menu")).click();
     await page.getByRole("dialog").getByRole("link", { name: t("companies.title") }).click();
     await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
-    expect(app.location()).toBe("/test/own");
+    // The move renders in a transition, which may come after the sheet has closed.
+    await expect.poll(() => app.location()).toBe("/test/own");
   });
 
   it("makes the sheet min(288px, 85%) wide: 288 px at 360 px, 85 % at 320 px (I36)", async () => {
@@ -622,5 +623,31 @@ describe("the frame", () => {
     fail = false;
     await page.getByRole("button", { name: t("outside.retry") }).click();
     await expect.element(menu().getByRole("link", { name: USERS_LABEL })).toBeVisible();
+  });
+
+  it("keeps the look of a failed read of the permissions while Försök igen runs, busy with its focus, and after it fails again (rules.md, section 5)", async () => {
+    let me = deferred<Me>();
+    const getMe = vi.fn(() => me.promise);
+    await renderApp(fakeClient({ getSession: () => Promise.resolve(SESSION_IN_COMPANY), getMe, getMyAppearance: () => Promise.resolve(MY_APPEARANCE) }), "/", { menu: TEST_MENU });
+    me.reject(refusal(500, "internal-error", t("problem.internal-error")));
+    const look = page.getByRole("alert").filter({ hasText: t("frame.me-failed") });
+    const retry = look.getByRole("button", { name: t("outside.retry") });
+    await expect.element(retry).toBeVisible();
+    me = deferred<Me>();
+    (retry.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(retry).toHaveAttribute("aria-busy", "true");
+    await expect.element(retry).toHaveTextContent(t("outside.retry"));
+    await expect.element(retry).toHaveFocus();
+    expect(getMe).toHaveBeenCalledTimes(2);
+    me.reject(refusal(500, "internal-error", t("problem.internal-error")));
+    await expect.poll(() => retry.element().getAttribute("aria-busy")).toBeNull();
+    await expect.element(look).toBeVisible();
+    await expect.element(retry).toHaveFocus();
+    me = deferred<Me>();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(retry).toHaveAttribute("aria-busy", "true");
+    me.resolve(meIn(SESSION_IN_COMPANY, []));
+    await expect.element(look).not.toBeInTheDocument();
   });
 });

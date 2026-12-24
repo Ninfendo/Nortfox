@@ -75,6 +75,7 @@ Opens a popover (300 px, never wider than the screen less 32 px):
 - A row shows initials, name, org. number and `Systemadministratör` where the person is one in that company. No other role. The current company has a check.
 - **Alla företag**: without a search, up to 12 rows, with the count line `Visar 12 av 312 företag. Sök för att hitta fler.` when there are more. With a search, the matches instead of Senaste and Alla företag, up to 12, with `Visar 12 av 40 företag.` when there are more.
 - Footer: `Alla företag`, which opens the company picker page ([screens/login.md](screens/login.md#5-the-company-picker-companies)). `Lägg till företag` is not shown; adding a company on screen comes in a later slice.
+- Offline, the rows and the footer are `aria-disabled` and show `Kräver anslutning` (rules.md, section 5): a switch and the company picker page need the server.
 - Up/Down moves, Enter switches, Esc closes and returns focus to the switcher.
 
 Switching company reloads data, not the app: route and filters are kept where they exist in the new company, otherwise the user lands on Startsida.

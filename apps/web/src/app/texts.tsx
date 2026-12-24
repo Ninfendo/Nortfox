@@ -8,11 +8,13 @@
 // file. The English one is a file of its own, loaded only for a person whose
 // language is English, through loadChunk, so a file that fails after an
 // upgrade reloads the page once (D46). No page shows two languages: until
-// the catalogue of a person who has just signed in has come, nothing shows,
+// the catalogue of a person who has just signed in has come, no text shows,
 // as while the session is read (router.tsx); a change of the language keeps
 // the texts shown until the new ones have come. <html lang> follows the
 // texts, and the direction stays ltr (D6). Another tab takes a change of
-// the language at its next read of the session (D41).
+// the language at its next read of the session (D41). A read of the session
+// that fails is no logout: its look keeps the language of the person whom
+// the page showed last, and is Swedish when it has shown none.
 
 import { sv, translator, type Catalogue, type Language, type Translator } from "@nortfox/i18n";
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
@@ -63,7 +65,7 @@ export function useTexts(): Translator {
   return useContext(TextsContext).texts;
 }
 
-/** Whether the texts are the session's: the routes show nothing until they are (router.tsx). */
+/** Whether the texts are the session's: the routes show no text until they are (router.tsx). */
 export function useTextsReady(): boolean {
   return useContext(TextsContext).ready;
 }
@@ -76,10 +78,12 @@ interface Shown {
 
 export function TextsProvider({ children }: { readonly children: ReactNode }) {
   const { state } = useSession();
+  const [shown, setShown] = useState<Shown>({ person: "", texts: SWEDISH });
   const session = state.status === "signed-in" ? state.session : undefined;
-  const person = session?.user.id ?? "";
-  const language: Language = session?.user.language ?? "sv";
-  const [shown, setShown] = useState<Shown>({ person, texts: SWEDISH });
+  // The session could not be read: the page keeps the last person's language.
+  const unknown = state.status === "failed";
+  const person = unknown ? shown.person : (session?.user.id ?? "");
+  const language: Language = unknown ? shown.texts.language : (session?.user.language ?? "sv");
   // Each catalogue that comes renders the texts again.
   const [, setCame] = useState(0);
   const now = loadedTexts(language);
@@ -95,7 +99,7 @@ export function TextsProvider({ children }: { readonly children: ReactNode }) {
       });
     }
   }, [language, now]);
-  // The same person keeps the texts shown while a new language loads; a new person sees nothing until theirs has come.
+  // The same person keeps the texts shown while a new language loads; a new person sees no text until theirs has come.
   const kept = shown.person === person ? shown.texts : undefined;
   const texts = now ?? kept;
   const value = useMemo<ShownTexts>(() => ({ texts: texts ?? shown.texts, ready: texts !== undefined }), [texts, shown.texts]);

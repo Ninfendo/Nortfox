@@ -34,13 +34,13 @@
 // of the sidebar (user-menu.tsx), and Kortkommandon around the frame
 // (shortcuts.tsx), with the keys of the current entry. At the top of the
 // content area: the confirmation of Språk, in one polite status, then a
-// failed logout or Språk, which the tab keeps above the routes, so one that
-// ends after a move shows in the frame that the move brings
-// (person-actions.tsx), and a failure of the permissions' read, a 403
-// in the you-may-not look. Offline, one bar under the top bar, and a call
-// that failed because the browser went offline shows nothing beyond it
-// (rules.md, section 5). While the permissions load, the menu shows a
-// skeleton after 300 ms (loading.tsx).
+// failed Språk or logout, which the tab keeps above the routes, so one that
+// ends after a move shows where the move goes (person-actions.tsx), and a
+// failure of the permissions' read, a 403 in the you-may-not look. While
+// "Försök igen" runs, its look stays, busy (read-failure.ts). Offline, one
+// bar under the top bar, and a call that failed because the browser went
+// offline shows nothing beyond it (rules.md, section 5). While the
+// permissions load, the menu shows a skeleton after 300 ms (loading.tsx).
 
 import type { Company, Session } from "@nortfox/client";
 import type { TextKey, Translator } from "@nortfox/i18n";
@@ -67,15 +67,17 @@ import { useQuery } from "@tanstack/react-query";
 import { Dot, House, WifiOff } from "lucide-react";
 import { startTransition, useCallback, useEffect, useId, useRef, type ReactNode } from "react";
 import { Link, matchPath, Route, Routes, useLocation } from "react-router";
-import { call, failureOf } from "../api/call.ts";
+import { call } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
 import { useAppearance } from "../app/appearance.ts";
+import { LanguageLooks } from "../app/language-looks.tsx";
 import { Loading } from "../app/loading.tsx";
 import { appPath, GoTo, useGo } from "../app/go.tsx";
 import { LogoutFailure } from "../app/logout.tsx";
 import { NotAllowed } from "../app/not-allowed.tsx";
 import { useOnline } from "../app/online.ts";
 import { usePersonActions } from "../app/person-actions.tsx";
+import { useReadFailure } from "../app/read-failure.ts";
 import { keyOf, ME_QUERY_KEY, useSession } from "../app/session.tsx";
 import { useTexts } from "../app/texts.tsx";
 import { useChoose } from "../companies/choose.tsx";
@@ -133,6 +135,7 @@ export default function Frame({ session, moved, sidebar, menu = MENU, pages = PA
   const appearance = useAppearance();
   const { online } = useOnline();
   const me = useQuery({ queryKey: ME_QUERY_KEY, queryFn: ({ signal }) => call((options) => client.getMe(options), { signal }) });
+  const meFailure = useReadFailure(me);
   const permissions = me.data?.permissions ?? [];
   const entries = entriesOf(menu);
   const current = entries.find((entry) => matchPath({ path: entry.path, end: true }, pathname) !== null);
@@ -206,16 +209,13 @@ export default function Frame({ session, moved, sidebar, menu = MENU, pages = PA
           )}
         </div>
         <main id="content" tabIndex={-1} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-6 outline-none max-[768px]:p-4">
-          <p role="status" className="text-sm empty:sr-only">
-            {language.confirmed === "sv" && t("user-menu.language-is-sv")}
-            {language.confirmed === "en" && t("user-menu.language-is-en")}
-          </p>
+          <LanguageLooks language={language} />
           <LogoutFailure logout={logout} />
-          {language.failed !== undefined && <RowFailure failure={language.failed.failure} failedText={t("user-menu.language-failed")} onRetry={language.failed.retry} />}
-          {me.isError && (
+          {meFailure.failure !== undefined && (
             <RowFailure
-              failure={failureOf(me.error)}
+              failure={meFailure.failure}
               failedText={t("frame.me-failed")}
+              busy={meFailure.retrying}
               onRetry={() => {
                 void me.refetch();
               }}

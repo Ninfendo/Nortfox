@@ -102,16 +102,14 @@
   }
 
   /*
-   * The browser draws its own parts, such as the scroll bars and a search
-   * field's clear button, in the page's mode: light, or dark when the look
-   * puts the dark class on the root (D55).
+   * Until the first look is on the page, the page is blank, and takes the
+   * browser's own light or dark: a dark browser shows no white page while
+   * the first script loads (D55). The look then sets its own mode here
+   * (theme/apply.ts), in which the browser draws its own parts, such as the
+   * scroll bars and a search field's clear button.
    */
   :root {
-    color-scheme: light;
-  }
-
-  :root.dark {
-    color-scheme: dark;
+    color-scheme: light dark;
   }
 
   /*
@@ -124,6 +122,19 @@
    */
   :focus-visible {
     outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+}
+
+/*
+ * The focus ring in a contrast theme, such as those of Windows: the browser
+ * drops shadows there, and with them the sidebar's rings, and a control
+ * without its outline would show no focus at all (docs/design/rules.md,
+ * section 9). The rule is outside the layers, so it wins over outline-none.
+ */
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid Highlight;
     outline-offset: 2px;
   }
 }

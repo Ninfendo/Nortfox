@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// The appearance's shapes (issue #13, I7's contract half; plan D11): every
-// value is an id of the engine's catalogue, so a value outside it, CSS text
-// among them, is refused with 400 invalid-value at its field's pointer, in
-// each field, Talformat's among them. An extra field is unknown-field, and a
-// missing one invalid-value, as for every enum of the contract: a save names
+// The appearance's shapes (issue #13, I7's contract half; plan D11): each
+// setting's value is an id of the engine's catalogue, so a value outside
+// it, CSS text among them, is refused with 400 invalid-value at its field's
+// pointer, in each field, Talformat's among them. The one-key shortcuts
+// switch is a boolean: another value is invalid-type. An extra field is
+// unknown-field. A setting left out is invalid-value, as for every enum of
+// the contract, and the switch left out is missing-field: a save names
 // every value. The shapes use no anyOf and no nullable field, which the
 // client's generator refuses.
 

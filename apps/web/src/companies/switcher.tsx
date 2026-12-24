@@ -30,8 +30,10 @@
 // the name and the number for a screen reader. While the lists load, a
 // skeleton shows after 300 ms; each opening reads them again, and the rows
 // it showed stay, with the thin line at the top (rules.md, section 5).
-// While the browser is offline, each row says
-// "Kräver anslutning" and chooses nothing.
+// While the browser is offline, each row and "Alla företag" say "Kräver
+// anslutning" and do nothing; a read that the network dropped keeps the
+// rows, and with no rows yet the same words stand in their place
+// (list-failure.tsx).
 
 import type { Company, CompanyChoice } from "@nortfox/client";
 import { FieldError, initialsOf, Popover, PopoverContent, PopoverTrigger } from "@nortfox/ui";
@@ -43,7 +45,7 @@ import { useOnline } from "../app/online.ts";
 import { useTexts } from "../app/texts.tsx";
 import { refusalTextOf, type Chooser, type ChoiceList } from "./choose.tsx";
 import { CompanyName } from "./company-name.tsx";
-import { ListFailure, listFailureOf, queryProblemOf } from "./list-failure.tsx";
+import { ListFailure, listFailureOf, ListsOffline, needsConnection, queryProblemOf } from "./list-failure.tsx";
 import { POPOVER_ROWS, SEARCH_MAX_LENGTH, useCompanyPages, useRecentCompanies, useSearch } from "./lists.ts";
 import { RowFailure } from "./row-failure.tsx";
 
@@ -116,7 +118,9 @@ function Lists({ company, choice, choose, close, search }: ListsProps) {
   const { t } = texts;
   const { online } = useOnline();
   const id = useId();
-  // While the browser is offline, a row says why it chooses nothing (rules.md, section 5).
+  // While the browser is offline, a row and the foot say why they do nothing (rules.md, section 5).
+  const reason = online ? undefined : t("outside.needs-connection");
+  const why = reason === undefined ? undefined : `${id}-offline`;
   const pick = (companyId: string) => {
     if (online) {
       choose(companyId, list);
@@ -133,6 +137,7 @@ function Lists({ company, choice, choose, close, search }: ListsProps) {
   const [active, setActive] = useState<string | undefined>(undefined);
   const listFailure = listFailureOf(recent, pages, searching);
   const queryProblem = queryProblemOf(listFailure);
+  const offline = needsConnection(pages);
   // While a failure stands in place of the lists, no row shows: the keys reach none, and no count line shows.
   const shown = listFailure === undefined;
   const recentRows = optionsOf("recent", searching || !shown ? [] : (recent.data ?? []));
@@ -177,8 +182,8 @@ function Lists({ company, choice, choose, close, search }: ListsProps) {
           role="option"
           aria-selected={key === active}
           aria-checked={current}
-          aria-disabled={online ? undefined : true}
-          aria-describedby={online ? undefined : `${id}-offline`}
+          aria-disabled={reason !== undefined || undefined}
+          aria-describedby={why}
           onClick={() => {
             pick(one.company.id);
           }}
@@ -187,7 +192,7 @@ function Lists({ company, choice, choose, close, search }: ListsProps) {
           }}
           className="flex cursor-default items-center gap-2 rounded-md p-2 aria-selected:bg-accent aria-selected:text-accent-foreground"
         >
-          <CompanyName choice={one} />
+          <CompanyName choice={one} reason={reason} />
           {current && <CheckIcon aria-hidden className="size-4 shrink-0" />}
         </div>
       );
@@ -240,16 +245,17 @@ function Lists({ company, choice, choose, close, search }: ListsProps) {
           id={`${id}-list`}
           role="listbox"
           aria-label={t("companies.switch")}
-          aria-busy={pages.isPending || undefined}
+          aria-busy={(pages.isPending && !offline) || undefined}
           className="flex max-h-[60svh] min-h-0 flex-col gap-1 overflow-y-auto"
         >
           <Refreshing active={pages.isRefetching || recent.isRefetching} />
-          {pages.isPending && <Loading />}
+          {pages.isPending && !offline && <Loading />}
+          {offline && <ListsOffline />}
           {recentRows.length > 0 && group("recent", t("companies.recent"), recentRows)}
           {searching ? rows(allRows) : allRows.length > 0 && group("all", t("companies.all"), allRows)}
         </div>
       )}
-      {searching && total === 0 && <p className="px-2 text-sm">{t("companies.no-match", { text: query })}</p>}
+      {searching && total === 0 && <p className="px-2 text-sm wrap-anywhere">{t("companies.no-match", { text: query })}</p>}
       {total !== undefined && total > allRows.length && (
         <p className="px-2 text-xs text-muted-foreground">
           {searching ? t("companies.count", { shown: allRows.length, total }) : t("companies.count-search-more", { shown: allRows.length, total })}
@@ -265,13 +271,28 @@ function Lists({ company, choice, choose, close, search }: ListsProps) {
           }}
         />
       )}
-      {!online && (
-        <span id={`${id}-offline`} hidden>
-          {t("outside.needs-connection")}
+      {reason !== undefined && (
+        <span id={why} hidden>
+          {reason}
         </span>
       )}
-      <Link to="/companies" className="rounded-md p-2 text-sm font-medium hover:bg-accent">
-        {t("companies.all")}
+      <Link
+        to="/companies"
+        aria-disabled={reason !== undefined || undefined}
+        aria-describedby={why}
+        onClick={(event) => {
+          if (reason !== undefined) {
+            event.preventDefault();
+          }
+        }}
+        className="flex items-center gap-2 rounded-md p-2 text-sm font-medium not-aria-disabled:hover:bg-accent"
+      >
+        <span className="flex-1">{t("companies.all")}</span>
+        {reason !== undefined && (
+          <span aria-hidden className="text-xs font-normal text-muted-foreground">
+            {reason}
+          </span>
+        )}
       </Link>
     </>
   );

@@ -39,7 +39,11 @@
 // the search's "Inget företag matchar". While the lists load, a skeleton
 // shows after 300 ms, and a thin line while they are read again. While the
 // browser is offline, a bar at the top says so, as on the login page, and
-// the rows, the leave and the logout say "Kräver anslutning".
+// the rows, the leave and the logout say "Kräver anslutning"; a read that the
+// network dropped keeps the rows (list-failure.tsx). A logout or a
+// change of the language that the person started in the frame, and that runs
+// when the tab comes here, ends here (person-actions.tsx): its failure, or
+// the change's confirmation, shows above the lists.
 
 import type { CompanyChoice, CompanySummary, Session } from "@nortfox/client";
 import { FieldError, Input } from "@nortfox/ui";
@@ -47,16 +51,18 @@ import { WifiOff } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { startTransition, useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { useGo } from "../app/go.tsx";
+import { LanguageLooks } from "../app/language-looks.tsx";
 import { Loading, Refreshing } from "../app/loading.tsx";
 import { LogoutButton } from "../app/logout.tsx";
 import { useOnline } from "../app/online.ts";
 import { OutsidePage } from "../app/outside.tsx";
+import { usePersonActions } from "../app/person-actions.tsx";
 import { useSession } from "../app/session.tsx";
 import { useTexts } from "../app/texts.tsx";
 import { refusalTextOf, useChoose } from "./choose.tsx";
 import { CompanyName } from "./company-name.tsx";
 import { RowMenu, useLeave } from "./leave.tsx";
-import { ListFailure, listFailureOf, queryProblemOf } from "./list-failure.tsx";
+import { ListFailure, listFailureOf, ListsOffline, needsConnection, queryProblemOf } from "./list-failure.tsx";
 import { PAGE_ROWS, SEARCH_MAX_LENGTH, useCompanyPages, useCompanyTotal, useRecentCompanies, useSearch } from "./lists.ts";
 import { RowFailure } from "./row-failure.tsx";
 
@@ -81,6 +87,8 @@ export default function CompaniesPage({ session }: { readonly session: Session }
   const { user } = session;
   const { t } = useTexts();
   const { online } = useOnline();
+  // "Språk" is in the frame's user menu, but a change that runs when the tab comes here ends here.
+  const { language } = usePersonActions();
   const heading = useRef<HTMLHeadingElement>(null);
   return (
     <OutsidePage wide>
@@ -93,9 +101,10 @@ export default function CompaniesPage({ session }: { readonly session: Session }
       <h1 ref={heading} tabIndex={-1} className="text-2xl font-semibold outline-none">
         {t("companies.title")}
       </h1>
-      <p className="text-muted-foreground">
+      <p className="text-muted-foreground wrap-anywhere">
         {user.name}, {user.email}
       </p>
+      <LanguageLooks language={language} />
       <LogoutButton />
       <Picker heading={heading} />
     </OutsidePage>
@@ -224,6 +233,8 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
 
   const listFailure = listFailureOf(recent, pages, searching);
   const queryProblem = queryProblemOf(listFailure);
+  const offline = needsConnection(pages);
+  const reason = online ? undefined : t("outside.needs-connection");
   // A search with no match after a leave may hide that the person has no
   // company left: the whole list's total decides, and until it answers the
   // page says neither. When it cannot be read, the search's line shows.
@@ -307,11 +318,11 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
                 onKeyDown={onRowKey(index)}
                 onClick={startChoice}
                 aria-busy={chosen !== undefined && chosen.failure === undefined ? true : undefined}
-                aria-disabled={online ? undefined : true}
-                aria-describedby={online ? undefined : `${searchId}-offline`}
-                className="flex min-w-0 flex-1 items-center gap-3 rounded-md p-2 text-left hover:bg-muted"
+                aria-disabled={reason !== undefined || undefined}
+                aria-describedby={reason === undefined ? undefined : `${searchId}-offline`}
+                className="flex min-w-0 flex-1 items-center gap-3 rounded-md p-2 text-left not-aria-disabled:hover:bg-muted"
               >
-                <CompanyName choice={row.choice} />
+                <CompanyName choice={row.choice} reason={reason} />
               </button>
               <RowMenu
                 company={company}
@@ -335,12 +346,13 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
 
   const shownCount = allRows.length;
   // The lists load: a skeleton once they have taken 300 ms, and a line while they are read again (rules.md, section 5).
-  const loading = listFailure === undefined && pages.isPending;
+  const loading = listFailure === undefined && pages.isPending && !offline;
   const lists =
     listFailure === undefined ? (
       <>
         <Refreshing active={pages.isRefetching || recent.isRefetching} />
         {loading && <Loading />}
+        {offline && <ListsOffline />}
         {recentRows.length > 0 && <Section title={t("companies.recent")}>{list("recent", recentRows, 0)}</Section>}
         {listed && (
           <Section
@@ -352,7 +364,7 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
               </p>
             }
           >
-            {noMatch ? <p>{t("companies.no-match", { text: query })}</p> : list("all", allRows, recentRows.length)}
+            {noMatch ? <p className="wrap-anywhere">{t("companies.no-match", { text: query })}</p> : list("all", allRows, recentRows.length)}
             <div ref={more} />
           </Section>
         )}
@@ -392,12 +404,12 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
           <FieldError id={`${searchId}-error`}>{queryProblem}</FieldError>
         </div>
       )}
-      <p role="status" className="text-sm text-muted-foreground">
+      <p role="status" className="text-sm text-muted-foreground wrap-anywhere">
         {leftName !== undefined && t("companies.left", { company: leftName })}
       </p>
-      {!online && (
+      {reason !== undefined && (
         <span id={`${searchId}-offline`} hidden>
-          {t("outside.needs-connection")}
+          {reason}
         </span>
       )}
       <div ref={rowsBox} aria-busy={loading || undefined} className="contents">

@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Utseende: a person's own appearance (issue #13, the theme switcher;
-// docs/design/theming.md; plan 2.10). The values are ids of the engine's
-// catalogue, never CSS, so each field's enum lists every value it takes and
-// anything else is refused at its pointer with 400 invalid-value. A save
-// checks the contrast pairs of theming.md after the AA adjustment, and a
-// pair that fails refuses the whole save with 422 contrast-too-low. The
-// values hold in every company. Talformat (numberFormat) is the person's own:
-// no lock and no company layer.
+// docs/design/theming.md; plan 2.10). Each setting's value is an id of the
+// engine's catalogue, never CSS, so its field's enum lists every value it
+// takes and anything else is refused at its pointer with 400 invalid-value.
+// The one-key shortcuts switch (singleKeyShortcuts) is no setting of the
+// catalogue but a boolean: another value is refused with invalid-type, and
+// a body that leaves it out with missing-field. A save checks the contrast
+// pairs of theming.md after the AA adjustment, and a pair that fails refuses
+// the whole save with 422 contrast-too-low. The values hold in every
+// company. Talformat (numberFormat) and the switch are the person's own: no
+// lock and no company layer.
 
 import {
   APPEARANCE_SETTINGS,

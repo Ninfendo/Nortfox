@@ -3,8 +3,9 @@
 
 import { Button as ButtonPrimitive } from "@base-ui/react/button";
 import { cva, type VariantProps } from "class-variance-authority";
-import { useId } from "react";
+import { useCallback, useId, useState } from "react";
 import { cn } from "../cn.ts";
+import { ReasonTip } from "./reason-tip.tsx";
 import { Spinner } from "./spinner.tsx";
 
 export const buttonVariants = cva(
@@ -46,8 +47,9 @@ export type ButtonProps = ButtonPrimitive.Props &
     readonly busy?: boolean | undefined;
     /**
      * Why the button cannot be used now. It stays in the Tab order with
-     * aria-disabled, and the reason is its accessible description, after
-     * any description that aria-describedby gives.
+     * aria-disabled, and the reason shows as a tooltip on hover and on focus
+     * and is its accessible description, after any description that
+     * aria-describedby gives (docs/design/rules.md, section 7).
      */
     readonly disabledReason?: string | undefined;
   };
@@ -56,14 +58,51 @@ export type ButtonProps = ButtonPrimitive.Props &
  * A button. A disabled one with a reason, and a busy one, keep their place
  * in the Tab order, so a screen reader can reach them and say why.
  */
-export function Button({ className, variant, size, busy = false, disabledReason, disabled, children, ...props }: ButtonProps) {
+export function Button({
+  className,
+  variant,
+  size,
+  busy = false,
+  disabledReason,
+  disabled,
+  children,
+  onPointerEnter,
+  onPointerLeave,
+  onFocus,
+  onBlur,
+  ...props
+}: ButtonProps) {
   const reasonId = useId();
   const hasReason = disabledReason !== undefined;
+  // The button while the pointer is over it, and while it has focus: its reason shows then, also one that comes later.
+  const [hovered, setHovered] = useState<HTMLElement | undefined>(undefined);
+  const [focused, setFocused] = useState<HTMLElement | undefined>(undefined);
+  const control = hovered ?? focused;
+  const hide = useCallback(() => {
+    setHovered(undefined);
+    setFocused(undefined);
+  }, []);
   return (
     <>
       <ButtonPrimitive
         data-slot="button"
         {...props}
+        onPointerEnter={(event) => {
+          setHovered(event.currentTarget);
+          onPointerEnter?.(event);
+        }}
+        onPointerLeave={(event) => {
+          setHovered(undefined);
+          onPointerLeave?.(event);
+        }}
+        onFocus={(event) => {
+          setFocused(event.currentTarget);
+          onFocus?.(event);
+        }}
+        onBlur={(event) => {
+          setFocused(undefined);
+          onBlur?.(event);
+        }}
         className={cn(buttonVariants({ variant, size }), className)}
         disabled={disabled === true || busy || hasReason}
         focusableWhenDisabled={busy || hasReason}
@@ -77,6 +116,11 @@ export function Button({ className, variant, size, busy = false, disabledReason,
         <span id={reasonId} hidden>
           {disabledReason}
         </span>
+      )}
+      {hasReason && control !== undefined && (
+        <ReasonTip key={disabledReason} control={control} onHide={hide}>
+          {disabledReason}
+        </ReasonTip>
       )}
     </>
   );

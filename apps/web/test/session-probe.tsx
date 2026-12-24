@@ -9,6 +9,7 @@ import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { render } from "vitest-browser-react";
 import { ClientContext } from "../src/api/client.ts";
+import { AppearanceChangesProvider } from "../src/app/appearance-changes.tsx";
 import { SessionProvider, useSession } from "../src/app/session.tsx";
 import { TextsProvider } from "../src/app/texts.tsx";
 import { PersonActionsProvider } from "../src/app/person-actions.tsx";
@@ -35,12 +36,14 @@ export async function renderSession(client: Operations, children?: ReactNode) {
   return render(
     <ClientContext value={client}>
       <SessionProvider>
-        <TextsProvider>
-          <Probe />
-          <ChoicesProvider>
-            <PersonActionsProvider>{children}</PersonActionsProvider>
-          </ChoicesProvider>
-        </TextsProvider>
+        <AppearanceChangesProvider>
+          <TextsProvider>
+            <Probe />
+            <ChoicesProvider>
+              <PersonActionsProvider>{children}</PersonActionsProvider>
+            </ChoicesProvider>
+          </TextsProvider>
+        </AppearanceChangesProvider>
       </SessionProvider>
     </ClientContext>,
   );

@@ -30,6 +30,7 @@ import { initialsOf } from "@nortfox/ui";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { COMPANY, COMPANY_B, MY_APPEARANCE, NO_METHODS, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, companiesPage, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
+import { setForcedColours } from "../../test/forced-colours.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { coveredOrHidden } from "../../test/seen.ts";
 import { openUserMenu, userMenuButton } from "../../test/user-menu.ts";
@@ -154,6 +155,26 @@ describe("the user menu", () => {
     expect(page.getByRole("menu").getByText(t("companies.system-administrator")).elements()).toEqual([]);
   });
 
+  it("shows the focus of its button with an outline in the system's own colour in a contrast theme, which drops the ring that a shadow draws (rules.md, section 9)", async () => {
+    await page.viewport(1280, 800);
+    await setForcedColours("active");
+    try {
+      await renderApp(frameClient(), "/");
+      await expect.element(userMenuButton()).toBeVisible();
+      (userMenuButton().element() as HTMLElement).focus();
+      await userEvent.keyboard("{Shift>}{Tab}{/Shift}{Tab}");
+      await expect.element(userMenuButton()).toHaveFocus();
+      const style = getComputedStyle(userMenuButton().element());
+      expect([style.outlineStyle, style.outlineWidth, style.boxShadow]).toEqual(["solid", "2px", "none"]);
+      // Without focus, no entry of the menu has an outline that looks as focus does.
+      const start = page.getByRole("navigation", { name: t("frame.menu") }).getByRole("link", { name: t("start.title") });
+      const still = getComputedStyle(start.element());
+      expect(still.outlineStyle === "none" || still.outlineWidth === "0px").toBe(true);
+    } finally {
+      await setForcedColours("none");
+    }
+  });
+
   it("switches the language with Språk at once: updateMe with a key, the page in English, lang too, the menu closed and the change confirmed (I26)", async () => {
     await page.viewport(1280, 800);
     const updateMe = vi.fn<(input: { readonly language?: "sv" | "en" }, options: { readonly idempotencyKey: string }) => Promise<Profile>>(() => Promise.resolve(profileIn("en")));
@@ -173,9 +194,9 @@ describe("the user menu", () => {
     expect(updateMe.mock.calls[0]?.[1].idempotencyKey).toMatch(UUID);
     expect(document.documentElement.lang).toBe("en");
     expect(document.documentElement.dir).toBe("ltr");
-    expect(page.getByRole("menu").elements()).toEqual([]);
+    await expect.poll(() => page.getByRole("menu").elements()).toEqual([]);
     await expect.element(page.getByRole("status").filter({ hasText: english.t("user-menu.language-is-en") })).toBeVisible();
-    // Every text of the frame is English now: the toggle, the menu and the user menu.
+    // The toggle, the menu and the user menu are English now; english.browser.test.tsx reads every other screen.
     await expect.element(page.getByRole("button", { name: english.t("frame.menu"), exact: true })).toBeVisible();
     await expect.element(page.getByRole("navigation", { name: english.t("frame.menu") })).toBeVisible();
     await openUserMenu();
@@ -197,7 +218,7 @@ describe("the user menu", () => {
     const failed = page.getByRole("alert").filter({ hasText: t("user-menu.language-failed") });
     await expect.element(failed).toBeVisible();
     expect(document.querySelector("#content")?.contains(failed.element())).toBe(true);
-    expect(page.getByRole("menu").elements()).toEqual([]);
+    await expect.poll(() => page.getByRole("menu").elements()).toEqual([]);
     expect(document.documentElement.lang).toBe("sv");
     await failed.getByRole("button", { name: t("outside.retry") }).click();
     await expect.element(page.getByRole("heading", { level: 1, name: english.t("start.title") })).toBeVisible();
@@ -539,9 +560,14 @@ describe("a change of the language while another change, another tab or a move c
     await page.getByRole("menuitem", { name: t("session.logout") }).click();
     await expect.poll(() => page.getByRole("menu").elements()).toEqual([]);
     const other = await moveToB(how, moving.elsewhere);
-    // The logout still runs: the new frame's entry is busy.
+    // The logout still runs: the new frame's entry is busy, with its label, a spinner in place of its icon, and its full look.
     await openUserMenu();
-    await expect.element(page.getByRole("menuitem", { name: t("session.logout") })).toHaveAttribute("aria-disabled", "true");
+    const entry = page.getByRole("menuitem", { name: t("session.logout") });
+    await expect.element(entry).toHaveAttribute("aria-busy", "true");
+    await expect.element(entry).toHaveAttribute("aria-disabled", "true");
+    expect(entry.element().querySelector("[data-slot=spinner]")).not.toBeNull();
+    expect(entry.element().querySelector(".lucide-log-out")).toBeNull();
+    expect(getComputedStyle(entry.element()).opacity).toBe("1");
     await userEvent.keyboard("{Escape}");
     first.reject(refusal(500, "internal-error", t("problem.internal-error")));
     const failed = page.getByRole("alert").filter({ hasText: t("session.logout-failed") });

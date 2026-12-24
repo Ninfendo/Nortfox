@@ -123,6 +123,11 @@ export function keyOf(session: Session): string {
   return `${session.user.id}/${session.company?.id ?? ""}`;
 }
 
+/** The person signed in, by their id: "" when nobody is, and undefined while the session is not known, as when it could not be read. */
+export function personOf(state: SessionState): string | undefined {
+  return state.status === "signed-in" ? state.session.user.id : state.status === "signed-out" ? "" : undefined;
+}
+
 /** Which cache the page uses: one for each person and company, and one while no one is signed in. */
 function cacheKeyOf(state: SessionState): string {
   return state.status === "signed-in" ? keyOf(state.session) : "";
