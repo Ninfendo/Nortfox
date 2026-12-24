@@ -529,7 +529,8 @@ export function expectNoSecretsInAnswers(bodies: readonly string[], reports: rea
     codes: (secrets.codes ?? []).filter((code) => code !== ""),
     deviceAddresses: secrets.deviceAddresses ?? [],
   };
-  const inAnswers = bodies.filter((body) => !isRecoveryCodeAnswer(body) && holdsSecret(body, sought));
+  const holds = holdsSecretOf(sought);
+  const inAnswers = bodies.filter((body) => !isRecoveryCodeAnswer(body) && holds(body));
   expect(inAnswers.length, "A password or a code reached an answer.").toBe(0);
   const nonces = (secrets.nonces ?? []).filter((nonce) => nonce !== "");
   const withNonce = bodies.filter((body) => !isOidcLocationAnswer(body) && nonces.some((nonce) => body.includes(nonce)));
@@ -675,6 +676,58 @@ function withoutTransactionIds(row: string, ids: TransactionIds): string {
 }
 
 /**
+ * The longest needle that holdsAnyOf puts in its pattern. V8 compiles no
+ * pattern of alternatives where one is longer than 32,767 characters, and
+ * the sign-in apps keep every password that a test sends, of any length.
+ */
+const LONGEST_IN_PATTERN = 1000;
+
+/**
+ * Whether a text holds any of `needles`, each as it is, as includes does: an
+ * empty needle is in every text, and with no needle no text holds one. The
+ * needles are one pattern, so a text is read once for them all; a needle
+ * longer than LONGEST_IN_PATTERN is looked for alone.
+ */
+function holdsAnyOf(needles: readonly string[]): (text: string) => boolean {
+  const distinct = [...new Set(needles)];
+  const long = distinct.filter((needle) => needle.length > LONGEST_IN_PATTERN);
+  const short = distinct.filter((needle) => needle.length <= LONGEST_IN_PATTERN);
+  // No flag: a pattern with g or y would start the next text where the last match ended.
+  const pattern = short.length === 0 ? undefined : new RegExp(short.map((needle) => needle.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")).join("|"));
+  return (text) => pattern?.test(text) === true || long.some((needle) => text.includes(needle));
+}
+
+/**
+ * holdsSecret for many rows or answers and the same secrets, as the scans
+ * read them: each form of each secret is made once, and each text is read
+ * once for them all. A scan of the database reads thousands of rows for
+ * hundreds of secrets (#218).
+ */
+export function holdsSecretOf(secrets: SecretsInClear): (row: string, ids?: TransactionIds) => boolean {
+  const anywhere = holdsAnyOf(
+    [
+      ...(secrets.passwords ?? []).filter((password) => password !== ""),
+      ...(secrets.totpSecrets ?? []).flatMap((secret) => [Buffer.from(secret).toString("hex"), base32Encode(secret)]),
+      ...(secrets.verifiers ?? []).flatMap((verifier) => [verifier, Buffer.from(verifier, "ascii").toString("hex")]),
+      ...(secrets.qrStartSecrets ?? []).filter((secret) => secret !== "").flatMap((secret) => [secret, Buffer.from(secret, "utf8").toString("hex")]),
+    ].map((secret) => secret.toLowerCase()),
+  );
+  const codes = secrets.codes ?? [];
+  const anyCode = holdsAnyOf(codes.map((code) => JSON.stringify(code)));
+  const addresses: SecretsInClear = { deviceAddresses: [...new Set(secrets.deviceAddresses ?? [])] };
+  const anyAddressInHex = holdsAnyOf((addresses.deviceAddresses ?? []).map((address) => Buffer.from(address, "utf8").toString("hex")));
+  return (row, ids) => {
+    const folded = row.toLowerCase();
+    return (
+      anywhere(folded) ||
+      anyCode(codes.length === 0 || ids === undefined ? row : withoutTransactionIds(row, ids)) ||
+      holdsDeviceAddress(row, addresses) ||
+      anyAddressInHex(folded)
+    );
+  };
+}
+
+/**
  * Whether a row, as JSON text, holds a secret in clear: a password, a TOTP
  * secret or a PKCE verifier anywhere in it, in any letter case, a secret and
  * a verifier also as the hexadecimal of their bytes, or a code as a whole
@@ -682,22 +735,7 @@ function withoutTransactionIds(row: string, ids: TransactionIds): string {
  * password is no secret: every text holds it.
  */
 export function holdsSecret(row: string, secrets: SecretsInClear, ids?: TransactionIds): boolean {
-  const folded = row.toLowerCase();
-  const anywhere = [
-    ...(secrets.passwords ?? []).filter((password) => password !== ""),
-    ...(secrets.totpSecrets ?? []).flatMap((secret) => [Buffer.from(secret).toString("hex"), base32Encode(secret)]),
-    ...(secrets.verifiers ?? []).flatMap((verifier) => [verifier, Buffer.from(verifier, "ascii").toString("hex")]),
-    ...(secrets.qrStartSecrets ?? []).filter((secret) => secret !== "").flatMap((secret) => [secret, Buffer.from(secret, "utf8").toString("hex")]),
-  ];
-  const codes = secrets.codes ?? [];
-  const coded = codes.length === 0 || ids === undefined ? row : withoutTransactionIds(row, ids);
-  const addressesInHex = (secrets.deviceAddresses ?? []).map((address) => Buffer.from(address, "utf8").toString("hex"));
-  return (
-    anywhere.some((secret) => folded.includes(secret.toLowerCase())) ||
-    codes.some((code) => coded.includes(JSON.stringify(code))) ||
-    holdsDeviceAddress(row, secrets) ||
-    addressesInHex.some((hex) => folded.includes(hex))
-  );
+  return holdsSecretOf(secrets)(row, ids);
 }
 
 /**
@@ -730,13 +768,14 @@ export async function expectNoSecretsAtRest(db: TestDatabase, named: SecretsInCl
     const nonces = (secrets.nonces ?? []).filter((nonce) => nonce !== "");
     const autoStartTokens = (secrets.autoStartTokens ?? []).filter((token) => token !== "");
     const qrStartTokens = (secrets.qrStartTokens ?? []).filter((token) => token !== "");
+    const holds = holdsSecretOf(secrets);
     for (const { schema, name } of tables.rows) {
       const rows = await admin.query<{ row: string }>(`SELECT pg_catalog.to_jsonb(t)::text AS row FROM ${admin.escapeIdentifier(schema)}.${admin.escapeIdentifier(name)} AS t`);
       for (const { row } of rows.rows) {
         for (const token of tokensAtRest(`${schema}.${name}`, row)) {
           found.push(`${schema}.${name} holds a token`, token);
         }
-        if (holdsSecret(row, secrets, { table: `${schema}.${name}`, columns: xids })) {
+        if (holds(row, { table: `${schema}.${name}`, columns: xids })) {
           found.push(`${schema}.${name} holds a secret in clear`);
         }
         // A request's own row keeps its nonce, in clear, to check the ID token: nowhere else.
