@@ -16,7 +16,7 @@
 // order as it is when NortFox failed it meanwhile, and its error rows by the
 // table. A claim holds the order for its whole ask and the write of its
 // answer, so a slow answer of BankID's, or a write of it that waits for the
-// database, lets no second collect ask (the lease, 0020); the ask starts
+// database within the lease, lets no second collect ask (0020); the ask starts
 // within a second of the claim or not at all, and a lease that no note
 // follows ends by itself. A collect that takes such a lease over does not
 // fail the order on BankID's invalidParameters, so the signature that the
@@ -1040,6 +1040,117 @@ describe("BankID's errors", () => {
       expect(await orderRow(answer.orderId)).toMatchObject({ status: kind === "this-device" ? "signed" : "complete" });
       expect(await sessionsOf(number)).toBe(sessions + (way === "a sign-in" && kind === "other-device" ? 1 : 0));
       expect(await reportedSince(reports)).toEqual([ANSWERED_BEFORE]);
+    });
+
+    /** BankID's answers that leave an order as it is: how the stand-in gives each to the takeover, and what the takeover then reports. */
+    const AS_IT_IS: readonly { readonly name: string; readonly status: number; readonly body: (orderRef: string) => unknown; readonly reported: readonly string[] }[] = [
+      { name: "invalidParameters", status: 400, body: () => bankIdError("invalidParameters"), reported: [ANSWERED_BEFORE] },
+      { name: "maintenance", status: 503, body: () => bankIdError("maintenance"), reported: [] },
+      { name: "pending", status: 200, body: (orderRef) => ({ orderRef, status: "pending", hintCode: "userSign" }), reported: [] },
+    ];
+
+    // The first write holds the signed order while the takeover asks. A later collect with the nonce would complete it, so the takeover that brought it does.
+    it.each(cross(WAYS, AS_IT_IS).map(([way, given]) => [way, given.name, given] as const))("completes an order for this device with the nonce that the takeover brought, when the first collect's write came while the takeover asked BankID: %s, answered %s", async (way, _name, given) => {
+      const order = await startOf(way, "this-device", DEVICE);
+      const { from, answer, started, collect, number } = order;
+      const nonce = nonceIn(stand.orders.get(started.orderRef)?.start["returnUrl"]);
+      const sessions = await sessionsOf(number);
+      const reports = standServer.reports.length;
+      stand.complete(started.orderRef, number, `::ffff:${DEVICE}`);
+      moveTo(from, 2);
+      const first = await whileItWaits(order, COMPLETES[way], async (letGo) => {
+        moveTo(from, 25);
+        const held = stand.holdNext({ status: given.status, body: given.body(started.orderRef) });
+        const second = collect(standServer, { nonce });
+        await held.reached;
+        await letGo();
+        expect(await orderRow(answer.orderId)).toMatchObject({ status: "signed" });
+        held.release();
+        const after = await second;
+        expect(await jsonOf(after.clone())).toEqual({ status: "complete" });
+        expect(opensSession(after)).toBe(way === "a sign-in");
+      });
+      // The first collect brought no nonce, so it left the order held.
+      expect(await jsonOf(first.clone())).toEqual({ status: "pending" });
+      expect(opensSession(first)).toBe(false);
+      expect(await orderRow(answer.orderId)).toMatchObject({ status: "complete", hint_code: null, failed_on_own_error: false });
+      expect(requestsOf("collect", started.orderRef)).toBe(2);
+      // The nonce completes the order once: a later collect with it opens no other session.
+      moveTo(from, 60);
+      const later = await collect(standServer, { nonce });
+      expect(opensSession(later)).toBe(false);
+      if (way === "a sign-in") {
+        expect(await problemIn(later)).toMatchObject({ status: 422, code: "sign-in-failed" });
+      } else {
+        expect(await jsonOf(later)).toEqual({ status: "complete" });
+      }
+      expect(await sessionsOf(number)).toBe(sessions + (way === "a sign-in" ? 1 : 0));
+      expect(await reportedSince(reports)).toEqual(given.reported);
+    });
+
+    it.each(cross(WAYS, AS_IT_IS).map(([way, given]) => [way, given.name, given] as const))("completes nothing with the nonce that the takeover brought, when the first collect's write held the order and the order then ended while the takeover asked BankID: %s, answered %s", async (way, _name, given) => {
+      const order = await startOf(way, "this-device", DEVICE);
+      const { from, answer, started, collect, number } = order;
+      const nonce = nonceIn(stand.orders.get(started.orderRef)?.start["returnUrl"]);
+      const sessions = await sessionsOf(number);
+      const reports = standServer.reports.length;
+      stand.complete(started.orderRef, number, `::ffff:${DEVICE}`);
+      moveTo(from, 576);
+      await whileItWaits(order, COMPLETES[way], async (letGo) => {
+        moveTo(from, 599);
+        const held = stand.holdNext({ status: given.status, body: given.body(started.orderRef) });
+        const second = collect(standServer, { nonce });
+        await held.reached;
+        await letGo();
+        moveTo(from, 600);
+        held.release();
+        const after = await second;
+        expect(await problemIn(after.clone())).toMatchObject({ status: 422, code: way === "a sign-in" ? "sign-in-failed" : "verification-failed" });
+        expect(opensSession(after)).toBe(false);
+      });
+      expect(await orderRow(answer.orderId)).toMatchObject({ status: "signed" });
+      expect(await sessionsOf(number)).toBe(sessions);
+      expect(await reportedSince(reports)).toEqual(given.reported);
+    });
+
+    it.each(WAYS)("answers pending with the QR data of the second in which BankID answered the takeover, not of its claim: %s", async (way) => {
+      const order = await startOf(way);
+      const { from, started, collect, number } = order;
+      const reports = standServer.reports.length;
+      stand.complete(started.orderRef, number, "198.51.100.87");
+      moveTo(from, 2);
+      const first = await whileItWaits(order, COMPLETES[way], async () => {
+        moveTo(from, 25);
+        const held = stand.holdNext();
+        const second = collect();
+        await held.reached;
+        moveTo(from, 32);
+        held.release();
+        expect(await jsonOf(await second)).toEqual({ status: "pending", qrData: qrData(started.qrStartToken, started.qrStartSecret, 32) });
+        expect(await reportedSince(reports)).toEqual([ANSWERED_BEFORE]);
+      });
+      expect(await jsonOf(first)).toEqual({ status: "complete" });
+    });
+
+    it.each(WAYS)("answers pending with the hint code that the order keeps now, when the first collect's note of it came while the takeover asked BankID: %s", async (way) => {
+      const order = await startOf(way);
+      const { from, answer, started, collect } = order;
+      const reports = standServer.reports.length;
+      stand.hint(started.orderRef, "userSign");
+      moveTo(from, 2);
+      const first = await whileItWaits(order, /access\.note_bankid_pending\(/, async (letGo) => {
+        moveTo(from, 25);
+        expect(await orderRow(answer.orderId)).toMatchObject({ status: "pending", hint_code: null });
+        const held = stand.holdNext({ status: 400, body: bankIdError("invalidParameters") });
+        const second = collect();
+        await held.reached;
+        await letGo();
+        held.release();
+        expect(await jsonOf(await second)).toEqual({ status: "pending", hintCode: "userSign", qrData: qrData(started.qrStartToken, started.qrStartSecret, 25) });
+        expect(await reportedSince(reports)).toEqual([ANSWERED_BEFORE]);
+      });
+      expect(await jsonOf(first)).toMatchObject({ status: "pending", hintCode: "userSign" });
+      expect(await orderRow(answer.orderId)).toMatchObject({ status: "pending", hint_code: "userSign", failed_on_own_error: false });
     });
 
     it.each(WAYS)("leaves an order that its person cancelled while the takeover asked BankID failed, for both collects: %s", async (way) => {

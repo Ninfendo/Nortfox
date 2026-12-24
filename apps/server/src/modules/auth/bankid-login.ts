@@ -51,9 +51,10 @@
 //   fails the order, which keeps BankID's failed code for every later
 //   collect. An order that NortFox failed keeps none, and a code that the
 //   order cannot keep is left out of the answer and reported
-//   (bankid/orders.ts). When NortFox failed the order while this collect
-//   asked, such as on a wrong nonce, the collect answers the order as it is
-//   for BankID's pending, failed and maintenance answers.
+//   (bankid/orders.ts). When the order moved while this collect asked, such
+//   as when NortFox failed it on a wrong nonce, the collect answers the order
+//   as it is for BankID's pending, failed and maintenance answers, and a held
+//   order goes on with the nonce that this collect brought.
 //   The provider's error answers by the table of bankid/errors.ts: BankID's
 //   failure fails the order, asks BankID's cancel and gets 502
 //   bankid-failed; BankID's maintenance answers pending with the kept code,
@@ -66,7 +67,9 @@
 //   nothing, since BankID may have given the order's end to the earlier
 //   collect: it is reported, and the collect answers the order as it is now,
 //   pending with the kept hint code and fresh QR data while nothing has moved
-//   it. The earlier collect's write then ends the order, or its 10 minutes do.
+//   it, and as any later collect does once the earlier collect's write has:
+//   an order that it held goes on with the nonce of this one. While nothing
+//   has moved it, that write then ends the order, or its 10 minutes do.
 //   Complete: an order for this device first checks the device's address
 //   (bankid/address.ts): BankID saw it at another address than the order's
 //   public start address of the same family, and the order fails, with 422
@@ -419,8 +422,8 @@ export const collectBankIdLoginHandler = handleNone(collectBankIdLogin, async (c
   if (login === undefined) {
     return refused(ORDER_FAILED);
   }
-  const current = (asOf = at): Promise<LoginOrder | undefined> => database.read({ channel }, async (tx) => commit(await loginOrder(tx, params.orderId, login, asOf)));
-  const order = await current();
+  const current = (asOf: Date): Promise<LoginOrder | undefined> => database.read({ channel }, async (tx) => commit(await loginOrder(tx, params.orderId, login, asOf)));
+  const order = await current(at);
   if (order === undefined) {
     return refused(ORDER_FAILED);
   }
@@ -436,7 +439,7 @@ export const collectBankIdLoginHandler = handleNone(collectBankIdLogin, async (c
     switch (completed) {
       case "used":
         // A collect at the same time moved the order on first: as it is now, or none.
-        return settledAnswer(await current());
+        return settledAnswer(await current(at));
       case "unknown":
         return refused(UNKNOWN_PERSON);
       case "held":
@@ -447,12 +450,12 @@ export const collectBankIdLoginHandler = handleNone(collectBankIdLogin, async (c
         return ok({ status: "complete" }, [{ kind: "set-session", token: completed.session }]);
     }
   };
-  if (order.status === "signed" && nonce !== undefined) {
-    return answerOf(await useSignedLogin(call, order, login, nonce, at));
-  }
+  // An order as it is, which asks the provider nothing: a held one goes on with the nonce that this collect brought, and any other settles.
+  const asItIs = async (found: LoginOrder | undefined, asOf: Date): Promise<Answer<BankIdLoginStatus>> =>
+    found?.status === "signed" && nonce !== undefined ? answerOf(await useSignedLogin(call, found, login, nonce, asOf)) : settledAnswer(found);
   if (order.status !== "pending") {
-    // A held order without its nonce, a failed order, and one at the password step ask the provider nothing more.
-    return settledAnswer(order);
+    // A held order, a failed one, and one at the password step ask the provider nothing more.
+    return asItIs(order, at);
   }
   // The pace: a collect asks the provider two seconds after the order last asked, and one that may not answers from the order as it is.
   // The claim holds the order until its ask's answer is written, or the provider's time-out and the write's ten seconds have passed (the
@@ -468,22 +471,23 @@ export const collectBankIdLoginHandler = handleNone(collectBankIdLogin, async (c
   try {
     collected = await provider.collect(order.order_ref);
   } catch (error) {
-    return collectFailed(call, provider, order, error, { claim, lease }, current);
+    return collectFailed(call, provider, order, error, { claim, lease }, { current, asItIs });
   }
   const answered = call.now();
   switch (collected.status) {
     case "pending": {
       const hintCode = keptHintCode(collected.hintCode, "pending", call.later);
-      // An order that NortFox failed meanwhile, such as on a wrong nonce or a cancel, answers as it is.
+      // An order that moved meanwhile, such as one that NortFox failed on a wrong nonce or a cancel, answers as it is.
       if ((await notePending(call, order, hintCode, false, lease, answered)) === null) {
-        return settledAnswer(await current());
+        return asItIs(await current(answered), answered);
       }
       return ok(pendingAnswer(services.installKey, order, hintCode, answered));
     }
     case "failed": {
       const hintCode = keptHintCode(collected.hintCode, "failed", call.later);
       if (!(await failOrder(call, order, at, hintCode))) {
-        return settledAnswer(await current());
+        // A held order fails too, so this one has failed already, or waits at the password step, or works no more.
+        return settledAnswer(await current(at));
       }
       return ok({ status: "failed", ...(hintCode === null ? {} : { hintCode }) });
     }
@@ -495,6 +499,12 @@ export const collectBankIdLoginHandler = handleNone(collectBankIdLogin, async (c
       return answerOf(await completeLogin(call, order, collected.personalIdentityNumber, login, nonce, at));
   }
 });
+
+/** How a collect reads its order again, and answers it as it is then. */
+interface OrderNow {
+  readonly current: (asOf: Date) => Promise<LoginOrder | undefined>;
+  readonly asItIs: (found: LoginOrder | undefined, asOf: Date) => Promise<Answer<BankIdLoginStatus>>;
+}
 
 /** Fails the order on BankID's failure, asks BankID's cancel when this collect failed it, and answers 502 bankid-failed. */
 async function failedAtBankId(call: NoneCall, provider: BankIdProvider, order: LoginOrder, at: Date): Promise<Answer<never>> {
@@ -511,12 +521,13 @@ async function failedAtBankId(call: NoneCall, provider: BankIdProvider, order: L
  * a row fails the order as BankID's failure does, with BankID's cancel and
  * 502. An error of NortFox's own fails the order with the own-error mark, and
  * is thrown on, so the surface answers 500 and reports it once. An order that
- * NortFox failed meanwhile answers as it is (`current`) on BankID's
- * maintenance; BankID's failure still answers 502, with no cancel, and an
- * error of NortFox's own 500, with no mark. When BankID may have given the
- * order's end to the collect whose lease this one took over, the error is
- * reported and changes nothing: the order answers as it is now, pending until
- * that collect's write or the order's end.
+ * moved meanwhile, such as one that NortFox failed, answers as it is
+ * (`orderNow`) on BankID's maintenance; BankID's failure still answers 502,
+ * with no cancel, and an error of NortFox's own 500, with no mark. When BankID
+ * may have given the order's end to the collect whose lease this one took
+ * over, the error is reported and changes nothing: the order answers as it is
+ * now, pending until that collect's write or the order's end, and as any
+ * later collect once that write has come.
  */
 async function collectFailed(
   call: NoneCall,
@@ -524,19 +535,20 @@ async function collectFailed(
   order: LoginOrder,
   error: unknown,
   ask: Ask,
-  current: (asOf?: Date) => Promise<LoginOrder | undefined>,
+  { current, asItIs }: OrderNow,
 ): Promise<Answer<BankIdLoginStatus>> {
   const at = call.now();
   switch (collectErrorAnswerOf(error, ask.claim)) {
     case "answered-before": {
       reportLater(call.later, error);
-      const asItIs = await current(at);
-      return asItIs?.status === "pending" ? ok(pendingAnswer(call.services.installKey, asItIs, asItIs.hint_code, at)) : settledAnswer(asItIs);
+      const now = await current(at);
+      // Pending still: the collect whose lease this one took over has not written BankID's answer yet.
+      return now?.status === "pending" ? ok(pendingAnswer(call.services.installKey, now, now.hint_code, at)) : asItIs(now, at);
     }
     case "maintenance": {
       const counted = await notePending(call, order, null, true, ask.lease, at);
       if (counted === null) {
-        return settledAnswer(await current());
+        return asItIs(await current(at), at);
       }
       if (counted < MAINTENANCE_LIMIT) {
         return ok(pendingAnswer(call.services.installKey, order, order.hint_code, at));

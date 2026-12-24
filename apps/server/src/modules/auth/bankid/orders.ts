@@ -126,10 +126,11 @@ export const BANKID_ANSWER_WRITE_MS = 10_000;
  * How long a collect's claim holds the order while it asks the provider and
  * writes the answer: the second its ask may wait to start, the provider's own
  * time-out (relying-party.ts), and the answer's write, so no second collect
- * asks before the first has written its answer or has failed. The note of a
- * pending answer sets the last ask back to the answer's time, and the write
- * of any other answer moves the order out of pending, so only a lease that
- * nothing follows, as after a crash, lasts to its end.
+ * asks before the lease ends. The note of a pending answer sets the last ask
+ * back to the answer's time, and the write of any other answer moves the
+ * order out of pending. So a lease lasts to its end only when neither comes
+ * within it: after a crash, or when the write waits longer. The next claim
+ * then takes it over (0022).
  */
 export const BANKID_ASK_LEASE_MS = BANKID_ASK_START_MS + REQUEST_TIMEOUT_MS + BANKID_ANSWER_WRITE_MS;
 
