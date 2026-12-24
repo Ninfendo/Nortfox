@@ -410,6 +410,48 @@ export function actionPins(workflows: ReadonlyMap<string, string>): { pins: Read
   return { pins: new Map([...first].map(([action, { pin }]) => [action, pin])), problems };
 }
 
+/**
+ * What YAML could hide from a reader of one line at a time (the header's
+ * plain YAML): a character that YAML reads as a line break, on any line, and
+ * outside run: a line that is not one plain key with a value that ends on
+ * it, a { } or [ ] form but {} and a one-line list of plain words, an index
+ * or a .* filter, a YAML anchor or alias, and a backslash. The approval
+ * workflow and the BankID test workflow keep to it.
+ */
+function plainYamlProblems(all: readonly string[], runs: { readonly keys: ReadonlySet<number>; readonly bodies: ReadonlySet<number> }): string[] {
+  const problems: string[] = [];
+  // A comment line counts too: YAML would start a new line after the break.
+  if (all.some((line) => LINE_BREAK.test(line))) {
+    problems.push(
+      "The workflow holds a character that YAML reads as a line break, where the guard sees none: " +
+        "a carriage return without a line feed, U+0085, U+2028 or U+2029.",
+    );
+  }
+  // Outside run: blocks, YAML itself could hide a line or build one that the guard looks for.
+  const yaml = all
+    .filter((line, index) => isContent(line) && !runs.keys.has(index) && !runs.bodies.has(index))
+    .map(withoutComment);
+  if (!yaml.every(isPlainLine)) {
+    problems.push(
+      "Outside run:, each line must be one plain key, with a value that ends on that line. " +
+        "The guard cannot read a quoted key, a space before a colon, a list item without a key, or a text over more lines, as after | or >.",
+    );
+  }
+  if (yaml.some(hidesInBrackets)) {
+    problems.push(
+      "The workflow holds { }, [ ] or a .* filter outside run:. The guard cannot see the keys in a { } or [ ] form, " +
+        "or what an index such as a['b'] or a filter reads. Only {} and a one-line list of plain words may hold brackets.",
+    );
+  }
+  if (yaml.some((line) => /(?:^|[\s[{,])[&*][\w-]/.test(line) || /^\s*(?:- )?<<\s*:/.test(line))) {
+    problems.push("The workflow uses a YAML anchor or alias. They copy lines without the guard seeing them.");
+  }
+  if (yaml.some((line) => line.includes("\\"))) {
+    problems.push("The workflow holds a backslash outside run:. YAML reads it as an escape in a quoted text.");
+  }
+  return problems;
+}
+
 /** What is wrong with the approval workflow, in plain words; empty when nothing is. */
 export function approvalsProblems(text: string): string[] {
   const problems: string[] = [];
@@ -466,35 +508,7 @@ export function approvalsProblems(text: string): string[] {
   if (lines.some((line) => /\btoJSON\s*\(/i.test(line))) {
     problems.push("The workflow passes no whole object with toJSON. Pass each value it needs on its own.");
   }
-  // A comment line counts too: YAML would start a new line after the break.
-  if (all.some((line) => LINE_BREAK.test(line))) {
-    problems.push(
-      "The workflow holds a character that YAML reads as a line break, where the guard sees none: " +
-        "a carriage return without a line feed, U+0085, U+2028 or U+2029.",
-    );
-  }
-  // Outside run: blocks, YAML itself could hide a line or build one that the guard looks for.
-  const yaml = all
-    .filter((line, index) => isContent(line) && !runs.keys.has(index) && !runs.bodies.has(index))
-    .map(withoutComment);
-  if (!yaml.every(isPlainLine)) {
-    problems.push(
-      "Outside run:, each line must be one plain key, with a value that ends on that line. " +
-        "The guard cannot read a quoted key, a space before a colon, a list item without a key, or a text over more lines, as after | or >.",
-    );
-  }
-  if (yaml.some(hidesInBrackets)) {
-    problems.push(
-      "The workflow holds { }, [ ] or a .* filter outside run:. The guard cannot see the keys in a { } or [ ] form, " +
-        "or what an index such as a['b'] or a filter reads. Only {} and a one-line list of plain words may hold brackets.",
-    );
-  }
-  if (yaml.some((line) => /(?:^|[\s[{,])[&*][\w-]/.test(line) || /^\s*(?:- )?<<\s*:/.test(line))) {
-    problems.push("The workflow uses a YAML anchor or alias. They copy lines without the guard seeing them.");
-  }
-  if (yaml.some((line) => line.includes("\\"))) {
-    problems.push("The workflow holds a backslash outside run:. YAML reads it as an escape in a quoted text.");
-  }
+  problems.push(...plainYamlProblems(all, runs));
 
   problems.push(...secretProblems(all));
 
@@ -514,6 +528,211 @@ export function approvalsProblems(text: string): string[] {
     if (!names.some((found) => found === line || found.startsWith(`${line} #`))) {
       problems.push(`The Names job must ${why}: "${line}".`);
     }
+  }
+  return problems;
+}
+
+// The test against BankID's test environment (slice 2f, part 4; issue
+// section 11; plan F33 and 2.18): .github/workflows/bankid-test.yml. It
+// reaches an outside service, so it runs on a schedule and on demand alone,
+// reads only contents, and no required check needs it. Its actions are
+// pinned as ci.yml pins them. It fetches BankID's public test certificate
+// over https alone, checks the zip's SHA-256 against a pin in the file
+// before it opens it, and takes the one .p12 into the runner's temporary
+// folder. It uses no secret: the certificate is public, and its passphrase,
+// which BankID publishes, is in the file with a note of its source.
+//
+// The guard reads the text line by line, as above, so outside run: the
+// workflow keeps to the same plain YAML as the approval workflow, with the
+// same checks (plainYamlProblems): a quoted key or a space before a colon
+// hides no trigger, scope or job. It reads the value of every run: key as
+// the script, the one-line ones too. No step sets its shell, and the
+// workflow has no defaults, so each value is bash. In the whole script one line fetches, the curl of the zip,
+// before the hash check, and one line opens an archive, the unzip of the
+// .p12, after it: no other line names a tool that fetches or opens an
+// archive (FETCHES and OPENS, the common ones). Each step that uses
+// actions/checkout gives it persist-credentials: false.
+
+/** What the BankID test workflow holds: its job, the zip, the file it takes, the passphrase's source, and the required checks that its job is none of. */
+export const BANKID_TEST = {
+  job: "bankid-test-environment",
+  zipUrl: "https://cdn.bankid.com/tools/FPTestcert5_20240703.zip",
+  p12: "FPTestcert5_20240610.p12",
+  passphraseSource: "https://developers.bankid.com/test-portal/test-information",
+  requiredChecks: ["CI OK", "Names", "Owner OK", "Outside approval", "Review OK"],
+} as const;
+
+/** An action as a workflow pins it: its name, a full commit SHA and its version in a comment. */
+const PIN = /^([\w.-]+\/[\w.-]+)@[0-9a-f]{40} # v\d+(?:\.\d+)*$/;
+
+/** A line of a script that names a tool that fetches: the common ones, and bash's own /dev/tcp and /dev/udp. */
+const FETCHES = /\b(?:curl|wget|aria2c|lftp|ftp|sftp|scp|rsync|ssh|nc|ncat|netcat|socat|telnet|git|gh)\b|\/dev\/(?:tcp|udp)\//;
+
+/** A line of a script that names a tool that opens an archive: the common ones. */
+const OPENS = /\b(?:unzip|funzip|unar|bsdtar|tar|7z|7za|7zr|jar)\b/;
+
+/** The use of each action in a workflow, by its name, as its uses: lines give it. */
+function usesOf(text: string): string[] {
+  return text
+    .split(/\r?\n/)
+    .flatMap((line) => /^\s*(?:- )?uses:\s*(.*?)\s*$/.exec(line)?.[1] ?? [])
+    .filter((use) => use !== "");
+}
+
+/** The values of every env line `name: value` among a workflow's lines, their comments taken off, in order. */
+function envValues(lines: readonly string[], name: string): string[] {
+  return lines.flatMap((line) => new RegExp(`^\\s+${name}:\\s*(.*)$`).exec(withoutComment(line))?.[1]?.trim() ?? []);
+}
+
+/** The value of the first env line `name: value` among a workflow's lines, its comment taken off. */
+function envValue(lines: readonly string[], name: string): string | undefined {
+  return envValues(lines, name)[0];
+}
+
+/**
+ * The script of a workflow's run: steps, in order, each line trimmed: the
+ * lines of each block's text, and the value of each one-line run:, as it
+ * stands after the key, quotes and all.
+ */
+function scriptOf(all: readonly string[], runs: { readonly keys: ReadonlySet<number>; readonly bodies: ReadonlySet<number> }): string[] {
+  return [...runs.keys, ...runs.bodies]
+    .sort((a, b) => a - b)
+    .flatMap((index) => {
+      const line = (all[index] ?? "").trim();
+      if (!runs.keys.has(index)) {
+        return [line];
+      }
+      const value = line.replace(/^(?:- )?run:\s*/, "");
+      return value === "" || /^[|>]/.test(value) ? [] : [value];
+    });
+}
+
+/** Whether each step that uses actions/checkout gives it persist-credentials: false, among its own keys' entries. */
+function checkoutsKeepNoCredentials(entries: readonly Entry[]): boolean {
+  return entries.every((entry, index) => {
+    if (!entry.item) {
+      return true;
+    }
+    // A step's own keys sit at its column: the one on its "- " line, and those below it.
+    const own = [{ found: entry, at: index }, ...under(entries, index, entry.indent)].filter(({ found }) => found.column === entry.column);
+    if (!own.some(({ found }) => found.key === "uses" && /^actions\/checkout@/i.test(found.value))) {
+      return true;
+    }
+    return own
+      .filter(({ found }) => found.key === "with")
+      .some(({ found, at }) => under(entries, at, found.column).some((input) => input.found.key === "persist-credentials" && input.found.value === "false"));
+  });
+}
+
+/** What is wrong with the BankID test workflow, `text`, beside `ci`, the CI workflow; empty when nothing is. */
+export function bankIdTestProblems(text: string, ci: string): string[] {
+  const problems: string[] = [];
+  const all = text.split(/\r?\n/);
+  const content = all.filter(isContent);
+  const runs = runLines(all);
+  const entries = entriesOf(all, runs.bodies);
+
+  const triggers = [...children(block(text, "on") ?? []).keys()];
+  if (triggers.join(",") !== "schedule,workflow_dispatch") {
+    problems.push(`The BankID test workflow runs on a schedule and on demand alone: schedule and workflow_dispatch. It runs on ${triggers.length === 0 ? "nothing" : listed(triggers)}.`);
+  }
+  const crons = content.flatMap((line) => /^\s+- cron:\s*(.*)$/.exec(withoutComment(line))?.[1]?.trim() ?? []);
+  if (crons.length !== 1 || !/^"\d{1,2} \d{1,2} \* \* [0-6]"$/.test(crons[0] ?? "")) {
+    problems.push('The BankID test workflow\'s schedule is one cron line a week, such as "17 5 * * 1": a minute, an hour, * *, and a day of the week.');
+  }
+
+  const permissions = (block(text, "permissions") ?? []).filter(isContent).map((line) => withoutComment(line).trim());
+  if (permissions.join("\n") !== "contents: read") {
+    problems.push("The BankID test workflow's permissions are contents: read, and nothing else: it checks out the code and writes nothing.");
+  }
+  const jobs = children(block(text, "jobs") ?? []);
+  if ([...jobs.values()].some((lines) => lines.some((line) => /^ {4}permissions\s*:/.test(line)))) {
+    problems.push("No job of the BankID test workflow sets permissions: the workflow's contents: read holds for each.");
+  }
+  const names = [...jobs.entries()].map(([job, lines]) => ({ job, name: lines.map((line) => /^ {4}name:\s*(.*?)\s*$/.exec(withoutComment(line))?.[1]).find((found) => found !== undefined) }));
+  const [only] = names;
+  if (names.length !== 1 || only?.job !== BANKID_TEST.job || only.name !== BANKID_TEST.job) {
+    const found = names.map(({ job, name }) => (name === job || name === undefined ? job : `${job}, named ${name}`));
+    problems.push(
+      `The BankID test workflow has one job, ${BANKID_TEST.job}, named so, which is none of the required checks: ${listed(BANKID_TEST.requiredChecks)}. It has ${found.length === 0 ? "none" : listed(found)}.`,
+    );
+  }
+  const ciOk = /^ {2}ci-ok:\s*$/m.exec(ci);
+  const ciNeeds = ciOk === null ? undefined : /^ {4}needs:\s*\[([^\]]*)\]/m.exec(ci.slice(ciOk.index))?.[1];
+  if (ciNeeds?.split(",").some((need) => need.trim() === BANKID_TEST.job) === true) {
+    problems.push(`No required check needs the BankID test: CI OK's needs must not name ${BANKID_TEST.job}.`);
+  }
+
+  if (content.some((line) => /\bsecrets\b/i.test(withoutComment(line)))) {
+    problems.push("The BankID test workflow uses no secret: it fetches BankID's public test certificate and holds its published passphrase.");
+  }
+  // The lines that find the triggers, the scopes and the jobs read one plain key a line.
+  problems.push(...plainYamlProblems(all, runs));
+
+  const pinned = new Set(usesOf(ci).filter((use) => PIN.test(use)));
+  // The version comment is part of the pin, so the uses: lines keep their comments.
+  for (const use of usesOf(content.join("\n"))) {
+    if (!PIN.test(use) || !pinned.has(use)) {
+      problems.push(`The BankID test workflow uses "${use}". Each action is pinned to a full commit SHA with its version in a comment, as ci.yml pins the same action.`);
+    }
+  }
+  if (!checkoutsKeepNoCredentials(entries)) {
+    problems.push("Each checkout of the BankID test workflow keeps no credentials: persist-credentials: false.");
+  }
+  // A defaults: run: key reads to the guard as a run: step, so the workflow has no defaults at all.
+  if (entries.some((entry) => entry.key === "shell" || entry.key === "defaults")) {
+    problems.push("No step of the BankID test workflow sets its shell, and it has no defaults: each run: step runs in bash, whose lines the guard reads.");
+  }
+
+  if ([...runs.keys, ...runs.bodies].some((index) => all[index]?.includes("${{") === true)) {
+    problems.push("A run: step of the BankID test workflow holds an expression. Pass the value in through env instead.");
+  }
+  const script = scriptOf(all, runs);
+  const check = script.findIndex((line) => /^echo "\$\{ZIP_SHA256\} {2}\$zip" \| sha256sum --check --strict$/.test(line));
+  const fetching = script.flatMap((line, index) => (FETCHES.test(line) ? [{ line, index }] : []));
+  const [fetch] = fetching;
+  const zipUrls = envValues(all, "ZIP_URL");
+  const fetches =
+    fetching.length === 1 &&
+    fetch !== undefined &&
+    fetch.line.startsWith("curl ") &&
+    ["--fail", "--proto =https", "--proto-redir =https", "--tlsv1.2"].every((option) => ` ${fetch.line} `.includes(` ${option} `)) &&
+    fetch.line.endsWith('"$ZIP_URL"') &&
+    (check === -1 || fetch.index < check) &&
+    zipUrls.length === 1 &&
+    zipUrls[0] === BANKID_TEST.zipUrl;
+  if (!fetches) {
+    problems.push(
+      `The BankID test workflow fetches once, before the hash check: the zip, with curl --fail --proto =https --proto-redir =https --tlsv1.2 from ZIP_URL, ${BANKID_TEST.zipUrl}. ` +
+        "No other line of its run: steps names a tool that fetches.",
+    );
+  }
+  const hashes = envValues(all, "ZIP_SHA256");
+  if (hashes.length !== 1 || !/^[0-9a-f]{64}$/.test(hashes[0] ?? "") || check === -1) {
+    problems.push("The BankID test workflow pins the zip's SHA-256 in ZIP_SHA256, 64 hexadecimal digits, and checks it with sha256sum --check --strict before it opens the zip.");
+  }
+  const opening = script.flatMap((line, index) => (OPENS.test(line) ? [{ line, index }] : []));
+  const [unzip] = opening;
+  if (opening.length !== 1 || unzip?.line !== `unzip -q "$zip" ${BANKID_TEST.p12} -d "$RUNNER_TEMP"` || check === -1 || unzip.index < check) {
+    problems.push(
+      `The BankID test workflow takes ${BANKID_TEST.p12} alone out of the zip, into $RUNNER_TEMP, after the hash check. ` +
+        "No other line of its run: steps names a tool that opens an archive.",
+    );
+  }
+  const passphrase = all.findIndex((line) => /^\s+TEST_PASSPHRASE:\s*\S/.test(line));
+  const note = all.slice(0, Math.max(passphrase, 0)).reverse();
+  const noteLines = note.slice(0, note.findIndex((line) => !line.trimStart().startsWith("#")));
+  if (passphrase === -1 || !noteLines.some((line) => line.includes(BANKID_TEST.passphraseSource))) {
+    problems.push(`The BankID test workflow holds BankID's published test passphrase in TEST_PASSPHRASE, with a note above it that names its source, ${BANKID_TEST.passphraseSource}.`);
+  }
+  const lastRun = [...runs.keys].sort((a, b) => b - a)[0];
+  if (
+    lastRun === undefined ||
+    (all[lastRun] ?? "").trim() !== "run: pnpm test:bankid-live" ||
+    envValue(all.slice(lastRun), "NORTFOX_BANKID_ENVIRONMENT") !== "test" ||
+    envValue(all.slice(lastRun), "NORTFOX_TEST_INSTALL") !== '"1"'
+  ) {
+    problems.push("The BankID test workflow's last step runs pnpm test:bankid-live with NORTFOX_BANKID_ENVIRONMENT test and NORTFOX_TEST_INSTALL 1.");
   }
   return problems;
 }

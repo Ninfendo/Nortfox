@@ -1,0 +1,78 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# The test against BankID's test environment (slice 2f, issue section 11;
+# decision 10). It reaches an outside service, so it runs in this workflow of
+# its own, once a week and on demand, and no required check needs it: its job
+# is none of the required checks, and CI OK does not need it. It needs no
+# secret. Its job fetches BankID's public test certificate at run time, checks
+# the zip's SHA-256 against the pin below before it opens it, and takes the
+# .p12 file that BankID's Test information page names first. The certificate
+# is never stored in the repository. The test then builds the provider
+# through the server's settings, starts an order, collects it as pending and
+# cancels it (apps/server/live/bankid.live.test.ts). A failed run starts a
+# fix PR, never a skip. scripts/guards/workflows.ts checks this file.
+
+name: BankID test environment
+
+on:
+  # Mondays at 05:17 UTC (provisional): one order a week is polite to BankID's
+  # test service and still finds a moved certificate or a changed answer.
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read # check out the code
+
+# One run at a time, and none cancelled.
+concurrency:
+  group: bankid-test-environment
+  cancel-in-progress: false
+
+env:
+  TURBO_TELEMETRY_DISABLED: "1"
+  DO_NOT_TRACK: "1"
+
+jobs:
+  bankid-test-environment:
+    name: bankid-test-environment
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: BankID's public test certificate
+        env:
+          # The zip that the button "Download certificate for test" of BankID's
+          # Test information page links to, and its SHA-256, taken once by hand
+          # on 2026-12-23. A new zip from BankID fails this step, and a PR
+          # moves the pin.
+          ZIP_URL: https://cdn.bankid.com/tools/FPTestcert5_20240703.zip
+          ZIP_SHA256: 62f3b661edce5095a692c083456dc20d72b1422e7b6682e55704fd61619ad4c2
+          # BankID's published passphrase of its public test certificate, as
+          # its Test information page gives it
+          # (https://developers.bankid.com/test-portal/test-information). It
+          # opens only that test certificate, and it is no secret.
+          TEST_PASSPHRASE: qwerty123
+        run: |
+          set -euo pipefail
+          zip="$RUNNER_TEMP/bankid-test-certificate.zip"
+          curl --fail --silent --show-error --location --proto =https --proto-redir =https --tlsv1.2 --output "$zip" "$ZIP_URL"
+          echo "${ZIP_SHA256}  $zip" | sha256sum --check --strict
+          unzip -q "$zip" FPTestcert5_20240610.p12 -d "$RUNNER_TEMP"
+          printf '%s\n' "$TEST_PASSPHRASE" > "$RUNNER_TEMP/bankid-test-passphrase"
+      - name: Start, collect and cancel an order in BankID's test environment
+        run: pnpm test:bankid-live
+        env:
+          NORTFOX_BANKID_ENVIRONMENT: test
+          NORTFOX_TEST_INSTALL: "1"
+          NORTFOX_BANKID_CERTIFICATE_FILE: ${{ runner.temp }}/FPTestcert5_20240610.p12
+          NORTFOX_BANKID_PASSPHRASE_FILE: ${{ runner.temp }}/bankid-test-passphrase

@@ -19,7 +19,7 @@
 
 import { NONE, OPEN_PERMISSIONS, PUBLIC, challengeOf, type Operation } from "@nortfox/contract";
 import { randomUUID } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import {
   MCP_ERAS,
   TEST_PUBLIC_ORIGIN,
@@ -85,13 +85,42 @@ const CASES = DATA_OPERATIONS.flatMap((operation) => requestsTo(operation).map((
 
 const PERMISSION_CASES = CASES.filter(([, , operation]) => PERMISSION_OPERATIONS.includes(operation));
 
-/** Sends `sent` with `credential` to `app`. */
-function sendTo(app: ServerApp, sent: Sent, credential: Readonly<Record<string, string>>) {
-  return app.hono.request(sent.path, { ...sent.init, headers: { ...sent.init.headers, ...credential } });
+/** The database of both test apps: it keeps every question it is asked, and answers none. */
+const database = untouchedDatabase();
+
+// Two test apps for the whole file, each made in a hook of its own. On a
+// loaded machine a build of the test app takes 0.3 to 1.3 seconds, the first
+// in a process 1.4 to 2 seconds, since it also checks the registry, and a
+// request 1 to 60 ms. Each test built its own app, so a test of one request
+// ran past Vitest's 5 seconds under load (#199, #223).
+
+/** The test app whose resolver knows the actors of TOKENS. */
+let tokensApp: ServerApp;
+
+/** The test app with the server's own resolver, which knows no actor. */
+let noActorApp: ServerApp;
+
+beforeAll(() => {
+  tokensApp = buildTestApp({ database, resolve: testResolver(TOKENS) });
+});
+
+beforeAll(() => {
+  noActorApp = buildTestApp({ database, resolve: resolveNoActor });
+});
+
+/** How many of the database's questions the checks have seen. */
+let seen = 0;
+
+/** What the database has been asked since the last check of it. The first check also finds what the builds of the apps asked. */
+function asked(): readonly string[] {
+  const since = database.asked.slice(seen);
+  seen = database.asked.length;
+  return since;
 }
 
-function send(database: ReturnType<typeof untouchedDatabase>, sent: Sent, credential: Readonly<Record<string, string>>, resolve = testResolver(TOKENS)) {
-  return sendTo(buildTestApp({ database, resolve }), sent, credential);
+/** Sends `sent` with `credential` to `app`. */
+function send(app: ServerApp, sent: Sent, credential: Readonly<Record<string, string>>) {
+  return app.hono.request(sent.path, { ...sent.init, headers: { ...sent.init.headers, ...credential } });
 }
 
 describe("no actor", () => {
@@ -247,16 +276,7 @@ describe("no actor", () => {
     }
   });
 
-  // One test app and one database for the five credentials of a case
-  // (#199). A build of the test app costs 0.1 to 0.5 seconds on a loaded
-  // machine. The first in a process costs 0.5 to 1 second, since it also
-  // checks the registry. A request costs 2 to 12 ms. Five builds in the
-  // file's first case ran past Vitest's 5 seconds under load. The database
-  // keeps every question it is asked, so the check after each request still
-  // holds for that request.
   it.each(CASES)("%s answers 401 with the challenge of each credential it takes, and asks no database", async (_label, sent, operation) => {
-    const database = untouchedDatabase();
-    const app = buildTestApp({ database, resolve: testResolver(TOKENS) });
     // A request with a bearer token that names no actor gets RFC 6750's invalid_token in the Bearer challenge; any other, the plain challenge.
     for (const [credential, invalidToken] of [
       [{}, false],
@@ -265,7 +285,7 @@ describe("no actor", () => {
       [{ authorization: "Bearer a b" }, true],
       [{ authorization: "bearer   unknown-token" }, true],
     ] as const) {
-      const response = await sendTo(app, sent, credential);
+      const response = await send(tokensApp, sent, credential);
       expect(response.status).toBe(401);
       const plain = challengeOf(operation);
       const bearerTaken = operation["x-nortfox"].scope !== null;
@@ -277,22 +297,20 @@ describe("no actor", () => {
         detail: "Begäran anger ingen aktör. Logga in först: en webbläsare skickar sin sessionscookie och ett program sin token i huvudet Authorization.",
         code: "authentication-required",
       });
-      expect(database.asked).toEqual([]);
+      expect(asked()).toEqual([]);
     }
   });
 
   it.each(CASES)("%s answers 401 from the server's own resolver, which knows no actor", async (_label, sent) => {
-    const database = untouchedDatabase();
-    const response = await send(database, sent, bearer("nobody"), resolveNoActor);
+    const response = await send(noActorApp, sent, bearer("nobody"));
     expect(response.status).toBe(401);
-    expect(database.asked).toEqual([]);
+    expect(asked()).toEqual([]);
   });
 });
 
 describe("an actor without the permission", () => {
   it.each(PERMISSION_CASES)("%s answers 403 permission-missing with the permission, and asks no database", async (_label, sent, operation) => {
-    const database = untouchedDatabase();
-    const response = await send(database, sent, bearer("nobody"));
+    const response = await send(tokensApp, sent, bearer("nobody"));
     expect(response.status).toBe(403);
     expect(response.headers.get("www-authenticate")).toBeNull();
     const permission = operation["x-nortfox"].permission;
@@ -304,7 +322,7 @@ describe("an actor without the permission", () => {
       code: "permission-missing",
       permission,
     });
-    expect(database.asked).toEqual([]);
+    expect(asked()).toEqual([]);
   });
 });
 
@@ -324,8 +342,7 @@ describe("a refused write's body", () => {
       },
       { highWaterMark: 0 },
     );
-    const database = untouchedDatabase();
-    const response = await buildTestApp({ database, resolve: testResolver(TOKENS) }).hono.request("/v1/test-vouchers", {
+    const response = await tokensApp.hono.request("/v1/test-vouchers", {
       method: "POST",
       headers: { ...JSON_TYPE, ...KEY, ...credential },
       body,
@@ -334,7 +351,7 @@ describe("a refused write's body", () => {
     expect(response.status).toBe(status);
     expect(pulls).toBe(0);
     expect(body.locked).toBe(false);
-    expect(database.asked).toEqual([]);
+    expect(asked()).toEqual([]);
   });
 });
 
@@ -355,9 +372,9 @@ const TOOL_CASES = MCP_ERAS.flatMap((era) =>
 
 const PERMISSION_TOOL_CASES = TOOL_CASES.filter(([, operation]) => PERMISSION_OPERATIONS.includes(operation));
 
-/** Calls a tool as the token's actor on an app over `database`. */
-async function callAs(database: ReturnType<typeof untouchedDatabase>, token: string, operation: Operation, args: Readonly<Record<string, unknown>>, era: (typeof MCP_ERAS)[number]) {
-  const client = await mcpClient(buildTestApp({ database, resolve: testResolver(TOKENS) }), { era, token });
+/** Calls a tool as the token's actor. */
+async function callAs(token: string, operation: Operation, args: Readonly<Record<string, unknown>>, era: (typeof MCP_ERAS)[number]) {
+  const client = await mcpClient(tokensApp, { era, token });
   try {
     return await callTool(client, operation.operationId, args);
   } finally {
@@ -440,34 +457,31 @@ describe("no actor by MCP", () => {
   it.each(TOOL_CASES)(
     "%s answers HTTP 401 with the protected resource metadata before it reads the message, with no token and with one that names no actor, and asks no database",
     async (_label, operation, args, era) => {
-      for (const [token, resolve] of [
-        [undefined, testResolver(TOKENS)],
-        ["unknown-token", testResolver(TOKENS)],
-        ["nobody", resolveNoActor],
+      for (const [token, app] of [
+        [undefined, tokensApp],
+        ["unknown-token", tokensApp],
+        ["nobody", noActorApp],
       ] as const) {
-        const database = untouchedDatabase();
-        const answer = await postToolCall(buildTestApp({ database, resolve }), era, operation.operationId, args, token === undefined ? {} : bearer(token));
+        const answer = await postToolCall(app, era, operation.operationId, args, token === undefined ? {} : bearer(token));
         expect(answer.status).toBe(401);
         expect(answer.headers.get("www-authenticate")).toBe(token === undefined ? NO_TOKEN : `${NO_TOKEN}, error="invalid_token"`);
         expect(answer.headers.get("content-type")).toBe("application/problem+json");
         expect(await answer.json()).toEqual(MCP_NO_ACTOR);
-        expect(database.asked).toEqual([]);
+        expect(asked()).toEqual([]);
       }
     },
   );
 
   it.each(MCP_ERAS)("gives the SDK's client of the %s era no connection without a token", async (era) => {
-    const database = untouchedDatabase();
-    await expect(mcpClient(buildTestApp({ database, resolve: testResolver(TOKENS) }), { era })).rejects.toThrow();
-    expect(database.asked).toEqual([]);
+    await expect(mcpClient(tokensApp, { era })).rejects.toThrow();
+    expect(asked()).toEqual([]);
   });
 });
 
 describe("an actor without the permission by MCP", () => {
   it.each(PERMISSION_TOOL_CASES)("%s answers isError with 403 permission-missing before it reads an argument, and asks no database", async (_label, operation, args, era) => {
-    const database = untouchedDatabase();
     const permission = operation["x-nortfox"].permission;
-    expect(await callAs(database, "nobody", operation, args, era)).toEqual({
+    expect(await callAs("nobody", operation, args, era)).toEqual({
       isError: true,
       structured: {
         type: "about:blank",
@@ -478,29 +492,27 @@ describe("an actor without the permission by MCP", () => {
         permission,
       },
     });
-    expect(database.asked).toEqual([]);
+    expect(asked()).toEqual([]);
   });
 });
 
 describe("what stays open", () => {
   it("answers GET /v1/health and /openapi.json with no actor, and asks no database", async () => {
-    const database = untouchedDatabase();
-    const { hono } = buildTestApp({ database, resolve: resolveNoActor });
+    const { hono } = noActorApp;
     const health = await hono.request("/v1/health");
     expect(health.status).toBe(200);
     expect(await health.json()).toEqual({ status: "ok", version: "0.0.0-test" });
     const description = await hono.request("/openapi.json");
     expect(description.status).toBe(200);
     expect(await description.json()).toMatchObject({ openapi: "3.1.0" });
-    expect(database.asked).toEqual([]);
+    expect(asked()).toEqual([]);
   });
 
   it("lists the tools and answers getHealth by MCP to an actor with no permission, and asks no database", async () => {
-    const database = untouchedDatabase();
-    const client = await mcpClient(buildTestApp({ database, resolve: testResolver(TOKENS) }), { token: "nobody" });
+    const client = await mcpClient(tokensApp, { token: "nobody" });
     expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(TEST_REGISTRY.map((operation) => operation.operationId));
     expect(await callTool(client, "getHealth")).toEqual({ isError: false, structured: { status: "ok", version: "0.0.0-test" } });
-    expect(database.asked).toEqual([]);
+    expect(asked()).toEqual([]);
     await client.close();
   });
 });

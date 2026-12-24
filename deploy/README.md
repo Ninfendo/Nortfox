@@ -122,7 +122,7 @@ Never empty a path that holds another install's backups.
 
 ## The server's settings
 
-The compose file gives the server these settings: the database's as `nortfox_app`, the install secret from `secrets/install-key`, `NORTFOX_PUBLIC_ORIGIN` and the mail settings from `deploy/.env`, and `NORTFOX_TRUST_PROXY` 1, since Caddy stands in front of it. Whoever runs the server image another way, or `pnpm --filter @nortfox/server dev`, gives it the settings below. The server does not start without each of them, and says which one is missing or wrong.
+The compose file gives the server these settings: the database's as `nortfox_app`, the install secret from `secrets/install-key`, `NORTFOX_PUBLIC_ORIGIN`, the mail settings, BankID's settings and the test-install mark from `deploy/.env`, and `NORTFOX_TRUST_PROXY` 1, since Caddy stands in front of it. Whoever runs the server image another way, or `pnpm --filter @nortfox/server dev`, gives it the settings below. The server does not start without each of them, and says which one is missing or wrong.
 
 | Setting | What it holds |
 | --- | --- |
@@ -132,12 +132,15 @@ The compose file gives the server these settings: the database's as `nortfox_app
 | `NORTFOX_SECRET_KEY_FILE` | The file of the install secret (below). |
 | `NORTFOX_OLD_SECRET_KEY_FILES` | After a change of install secret, the files of the old keys, with a comma between two, such as `/run/secrets/old-install-key-1` (Changing the install secret, below). Unset, there is none. |
 | `NORTFOX_TRUST_PROXY` | `1` when a proxy that adds `X-Forwarded-For`, such as Caddy, stands in front of the server, and `0` or unset when none does. With `1`, the server reads each request's address from the proxy's hop of that header, the last one, for the limit of each address and for a sign-in's entries ([docs/api.md](../docs/api.md)). Set it only when every request comes through the proxy: a client that reaches the server itself could write the header as it likes. Any other value stops the server at start. |
-| `NORTFOX_BANKID_PROVIDER` | The install's BankID provider. None ships before slice 2f, which brings the real one, so leave it unset: without one, BankID does not work, each BankID operation answers 422 `bankid-not-configured` ([docs/api.md](../docs/api.md)), and the other sign-ins do. Any value stops the server at start. No value selects the fake provider of the tests, which the server image does not hold. |
+| `NORTFOX_BANKID_ENVIRONMENT` | `test` or `production`: the BankID environment that the install's BankID certificate belongs to (BankID, below). Set it with the two files below, or leave all three unset: the install then has no BankID, each BankID operation answers 422 `bankid-not-configured` ([docs/api.md](../docs/api.md)), and the other sign-ins work. `test` works only with `NORTFOX_TEST_INSTALL` 1. |
+| `NORTFOX_BANKID_CERTIFICATE_FILE` | The install's BankID certificate with its key: the PKCS#12 file (`.p12` or `.pfx`) that BankID Keygen exports, such as `/run/secrets/bankid-certificate`. |
+| `NORTFOX_BANKID_PASSPHRASE_FILE` | The file that holds the certificate's passphrase on its one line, such as `/run/secrets/bankid-passphrase`. |
+| `NORTFOX_TEST_INSTALL` | `1` on a test install, which holds no real person's data, and `0` or unset on any other. Only a test install may use BankID's test environment. Any other value stops the server at start. |
 | `NORTFOX_OIDC_PROVIDERS_FILE` | The file of the install's OIDC providers (The OIDC providers, below). Unset, the install has none. |
 | `NORTFOX_BRAND_LOGOS_DIR` | The folder of the install's brand logo files (Brand logos, below). Unset, the install has none. A path that is no folder, or a file that the server cannot read or that fails the check, stops the server at start. |
 | `PORT` | The port the server listens on. By default 4100. |
 
-The server connects to the database at start, for the key check below. `NORTFOX_OLD_SECRET_KEY_FILES`, `NORTFOX_TRUST_PROXY`, `NORTFOX_BANKID_PROVIDER`, `NORTFOX_OIDC_PROVIDERS_FILE`, `NORTFOX_BRAND_LOGOS_DIR` and `PORT` may be left out, and so may the mail settings (below), as a group.
+The server connects to the database at start, for the key check below. `NORTFOX_OLD_SECRET_KEY_FILES`, `NORTFOX_TRUST_PROXY`, `NORTFOX_TEST_INSTALL`, `NORTFOX_OIDC_PROVIDERS_FILE`, `NORTFOX_BRAND_LOGOS_DIR` and `PORT` may be left out, and so may the mail settings and BankID's three settings (below), each as a group. `NORTFOX_BANKID_PROVIDER` is gone: any value stops the server at start, with a message that names BankID's settings.
 
 ### The install secret
 
@@ -284,6 +287,68 @@ secrets:
 ```
 
 with `"clientSecretFile": "/run/secrets/google-client-secret"` in the file's Google entry. Keep these files as you keep the other secrets.
+
+### BankID
+
+A person signs in with BankID, and verifies a change of login data with it, through BankID's relying party API ([docs/api.md](../docs/api.md), BankID). NortFox speaks to BankID itself, over mutual TLS, with the install's own certificate. It trusts only BankID's root of the environment that `NORTFOX_BANKID_ENVIRONMENT` names, never the system's store, and no setting changes BankID's address or its root. Without BankID's settings the install has no BankID: the login page shows no BankID button, and each BankID operation answers 422 `bankid-not-configured`.
+
+**The login page's BankID view comes in a later release.** This release brings the settings and the API. The view that shows the QR code and the BankID app's status comes with slice 2f's part 5, and the way on the same phone with part 6. Until then an install that sets up BankID shows a `Logga in med BankID` button that starts nothing. Set BankID up once that release is in, or now for the API alone.
+
+**The agreement and the certificate.** Each install needs its own BankID agreement, with a bank or a reseller that sells BankID to relying parties. NortFox is tied to none of them. With the agreement you make the install's relying party certificate with BankID Keygen, BankID's own tool, and export it as a PKCS#12 file (`.p12` or `.pfx`) with its key and a passphrase. The name that the BankID app shows, the install's display name, is set when the certificate is ordered.
+
+**Production for real people.** An install with real people uses `production`. BankID's test environment issues a test BankID for any personnummer, so the server starts with `test` only on an install marked as a test install, `NORTFOX_TEST_INSTALL=1`. A test install holds no real person's data: only made-up people, such as the personnummer of `scripts/fixtures/test-values.txt`. The test environment takes BankID's public test certificate, from BankID's Test information page (developers.bankid.com), with its published passphrase.
+
+**In the stack.** Set the three settings and, on a test install, the mark in `deploy/.env`. The certificate and its passphrase's file must be inside the server's container: put the certificate in `secrets/bankid-certificate.p12` and the passphrase on its one line in `secrets/bankid-passphrase`, each with mode 0644, as the other secrets (The secrets, above). Give them to the server in `deploy/compose.override.yaml`:
+
+```yaml
+services:
+  server:
+    secrets:
+      - app-password
+      - install-key
+      - bankid-certificate
+      - bankid-passphrase
+
+secrets:
+  bankid-certificate:
+    file: ./secrets/bankid-certificate.p12
+  bankid-passphrase:
+    file: ./secrets/bankid-passphrase
+```
+
+and in `deploy/.env`:
+
+```sh
+NORTFOX_BANKID_ENVIRONMENT=production
+NORTFOX_BANKID_CERTIFICATE_FILE=/run/secrets/bankid-certificate
+NORTFOX_BANKID_PASSPHRASE_FILE=/run/secrets/bankid-passphrase
+```
+
+Keep the certificate and its passphrase as you keep the other secrets, and off every backup that is not as safe. The server reads both once, at start, and keeps the passphrase only in the TLS context.
+
+**The start-up refusals.** The server does not start, and its message names the setting, and a file's path, never the passphrase or what a file holds, when: `NORTFOX_BANKID_PROVIDER` is set; `NORTFOX_TEST_INSTALL` is other than `1`, `0` or unset; one or two of BankID's three settings are set without the rest; `NORTFOX_BANKID_ENVIRONMENT` is neither `test` nor `production`; it is `test` on an install not marked as a test install; the passphrase's file cannot be read, is empty or holds more than one line; or the certificate's file cannot be read, is not PKCS#12, does not open with the passphrase, holds no key, or holds no certificate. An expired certificate does not stop the start, so the password sign-ins go on; each BankID call then fails, with a report.
+
+**A certificate of old algorithms.** Node's OpenSSL 3 does not open a PKCS#12 of the legacy algorithms (RC2 and 3DES), which older tools wrote, and the server says so at start. Export it again with modern ones, AES-256 and SHA-256, on a machine you trust, with OpenSSL 3: it asks for the old passphrase and a new one, and the key goes only through the pipe, never to a file in clear:
+
+```sh
+openssl pkcs12 -legacy -in old-certificate.p12 -nodes | openssl pkcs12 -export -out bankid-certificate.p12
+```
+
+**Replace the certificate before it ends.** A BankID certificate lasts a limited time. Within the 30 days before its end, the server logs a warning at start and once a day: "The BankID certificate in NORTFOX_BANKID_CERTIFICATE_FILE ends on <date>. Replace it before then (deploy/README.md)." After its end, it logs at start and once a day: "The BankID certificate in NORTFOX_BANKID_CERTIFICATE_FILE ended on <date>. Every BankID call fails until it is replaced." Make a new certificate with BankID Keygen in time, put it and its passphrase in place of the old files, and restart the server.
+
+**When the key leaks.** Tell your bank or reseller at once, and have the certificate revoked. Make a new one with BankID Keygen, put it in place, and restart the server. Judge the leak as a personal data breach under GDPR art. 33: whoever holds the key could start orders in the install's name.
+
+**The device's address.** For an order on the same device, BankID tells the address it saw on the device, and the server compares it with the address the order started from, when that start address is public and of the same family, IPv4 whole and IPv6 by its first 64 bits. A private start address, or one of the other family, is not compared: the order's nonce and the browser decide alone. Each such skip is reported without an address, as "A BankID order for this device skipped its device address check: private." or "...: family.". So phones on IPv6, and an install that sees private addresses, still finish. Behind Caddy the server sees each person's own address (Caddy, below). Behind a proxy other than Caddy that does not pass the person's address, the server sees the proxy's private address, and every such order skips the check.
+
+**The logo.** BankID lets only parties with a BankID agreement show its logo. Add `bankid.svg` to the install's logo folder under BankID's brand rules, or leave it out for NortFox's own button with `Logga in med BankID` (Brand logos, below).
+
+**A hand test with a test BankID.** No automated test reaches a person's phone, so test BankID by hand on a test install, once the login page's view is in, with BankID's test environment and a personnummer of `scripts/fixtures/test-values.txt`. The owner runs it in follow-up #156, when BankID matters:
+
+1. Set the BankID app to test, as BankID's Test information page says, and issue a test BankID for the personnummer on BankID's test portal.
+2. On a computer, sign in with `Logga in med BankID` and the QR code. At the first login, give the password once.
+3. On an iPhone and on an Android phone, sign in with BankID on the same device, each in the default browser and in another one. Note whether the app returns to the same tab.
+4. Change the name with `Verifiera med BankID`.
+5. Start an order, and cancel it once in the BankID app.
 
 ## The browsers
 

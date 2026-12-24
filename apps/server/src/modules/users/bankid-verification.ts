@@ -18,7 +18,7 @@
 //   The order is started for the identity's personnummer, from the address
 //   of the person's request (a request with none is refused before the
 //   provider, with 500 and a report), with the change's text for the BankID
-//   app when it has one, such as the deletion's. An order for this device
+//   app in the person's language (auth/bankid/texts.ts). An order for this device
 //   gets a new nonce and the return URL, the install's origin, the body's
 //   return path or /me, and #nonce=, as a sign-in's does (bankid/orders.ts):
 //   a return URL over BankID's 512 characters gets 400 at /returnPath, and
@@ -130,10 +130,11 @@ import {
   type QrSource,
 } from "../auth/bankid/orders.ts";
 import { MAINTENANCE_LIMIT, cancelAtBankId, errorAnswerOf, ownErrorAgain, reportLater, startAnswers } from "../auth/bankid/errors.ts";
+import { verificationText } from "../auth/bankid/texts.ts";
 import { cancelEachAtBankId, cancelOrder, cancelOwnOrders } from "../auth/bankid-cancel.ts";
 import { fromBankIdLogin } from "../auth/sign-in.ts";
 import { readMe } from "./identity.ts";
-import { BANKID_LOGIN_REQUIRED, BANKID_VERIFIABLE, bankIdRefused, changeHashOf, passwordVerificationRequired } from "./verification.ts";
+import { BANKID_LOGIN_REQUIRED, bankIdRefused, changeHashOf, passwordVerificationRequired } from "./verification.ts";
 import { message } from "@nortfox/i18n";
 
 /** The binding of a verification order: the hash of the token of the session that starts it, which alone finds, collects and uses it. */
@@ -215,7 +216,7 @@ export const startBankIdVerificationHandler = handlePerson<typeof startBankIdVer
       if (refusedAt !== undefined) {
         return refused(passwordVerificationRequired(refusedAt));
       }
-      const { personalIdentityNumber } = await call.database.person("read", asPerson(call.context.personId, call.context.channel), async (tx) =>
+      const { personalIdentityNumber, user } = await call.database.person("read", asPerson(call.context.personId, call.context.channel), async (tx) =>
         commit(await readMe(tx, call.context.personId)),
       );
       if (personalIdentityNumber === undefined) {
@@ -228,13 +229,12 @@ export const startBankIdVerificationHandler = handlePerson<typeof startBankIdVer
       }
       // A new start first cancels the session's own pending and held orders, here and then at BankID (plan 2.11, step 5).
       await cancelOwnInCheck(call, provider);
-      const text = BANKID_VERIFIABLE[body.operation]?.userVisibleData;
       const started = await provider.start({
         endUserIp,
         kind: body.kind,
         ...(thisDevice === undefined ? {} : { returnUrl: thisDevice.returnUrl }),
         personalIdentityNumber,
-        ...(text === undefined ? {} : { userVisibleData: text }),
+        userVisibleData: verificationText(body.operation, parsed.change, user.language),
       });
       // The QR data's seconds count from right after the provider's answer (issue section 4).
       const at = call.now();

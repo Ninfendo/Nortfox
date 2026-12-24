@@ -805,13 +805,17 @@ describe("deleting an identity", () => {
     });
   });
 
-  it("deletes with a BankID verification from a session from a BankID login, end to end: the order shows its text, and the deletion erases what BankID kept", async () => {
+  it.each([
+    ["sv", "Godkänn borttagning av ditt NortFox ID"],
+    ["en", "Approve the deletion of your NortFox ID"],
+  ])("deletes with a BankID verification from a session from a BankID login, end to end: the order shows its text in the person's language, %s, and the deletion erases what BankID kept", async (language, text) => {
     const { person, number } = await aBankIdPerson();
+    await owner.query("UPDATE access.identities SET language = $2 WHERE id = $1", [person.id, language]);
     await turnOnBankId(owner, person.id);
     const bankIdSession = await bankIdSignIn(server, server.bankId, person);
     const { orderId, collected } = await verifiedOrder(server, server.bankId, bankIdSession, number, "deleteMe", { confirmation: true });
     expect(collected).toMatchObject({ status: "complete" });
-    expect(server.bankId.starts.at(-1)?.userVisibleData).toBe("Godkänn borttagning av ditt NortFox ID");
+    expect(server.bankId.starts.at(-1)?.userVisibleData).toBe(text);
     expect((await deleteMe(server, bankIdSession, { confirmation: true, verification: { bankIdOrderId: orderId } })).status).toBe(204);
     expect(await identityOf(person.id)).toMatchObject({ status: "deleted", personal_identity_number: null, bankid_on: false });
     expect(Object.values(await membershipsOf(person.id)).map(([status]) => status)).toEqual(["left"]);

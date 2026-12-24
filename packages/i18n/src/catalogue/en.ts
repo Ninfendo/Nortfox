@@ -301,6 +301,15 @@ export const en = {
   "mail.reset.terms": "The link holds for {minutes} minutes and works once. The new password signs you out in every browser.",
   "mail.reset.unexpected": "If you did not ask for a new password, you can ignore this message. Nothing changes without the link.",
 
+  // The text that the BankID app shows for each action (issue section 7).
+  "bankid.app-text.login": "Log in to NortFox",
+  "bankid.app-text.name": "Approve the change of name on your NortFox ID",
+  "bankid.app-text.mobile": "Approve the change of mobile number on your NortFox ID",
+  "bankid.app-text.mobile-removed": "Approve the removal of the mobile number from your NortFox ID",
+  "bankid.app-text.login-data": "Approve the change of your NortFox ID",
+  "bankid.app-text.unlink": "Approve unlinking a linked account from your NortFox ID",
+  "bankid.app-text.deletion": "Approve the deletion of your NortFox ID",
+
   // The permissions' labels (provisional).
   "permission.company:read": "Read the company",
   "permission.company:update": "Change the company",

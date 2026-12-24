@@ -335,6 +335,19 @@ export const sv = {
   "mail.reset.terms": "Länken gäller i {minutes} minuter och fungerar en gång. Det nya lösenordet loggar ut dig i alla webbläsare.",
   "mail.reset.unexpected": "Har du inte bett om ett nytt lösenord kan du bortse från det här meddelandet. Ingenting ändras utan länken.",
 
+  // The text that the BankID app shows for each action (slice 2f, issue
+  // section 7, the owner's answer 7): short and fixed, with no personal data
+  // and no value of the change. The login's is always in Swedish; a
+  // verification's is in the person's language. login-data is updateMe's
+  // text for the name with the mobile number or its removal.
+  "bankid.app-text.login": "Logga in på NortFox",
+  "bankid.app-text.name": "Godkänn ändring av namn på ditt NortFox ID",
+  "bankid.app-text.mobile": "Godkänn ändring av mobilnummer på ditt NortFox ID",
+  "bankid.app-text.mobile-removed": "Godkänn borttagning av mobilnummer på ditt NortFox ID",
+  "bankid.app-text.login-data": "Godkänn ändring av ditt NortFox ID",
+  "bankid.app-text.unlink": "Godkänn bortkoppling av ett kopplat konto från ditt NortFox ID",
+  "bankid.app-text.deletion": "Godkänn borttagning av ditt NortFox ID",
+
   // The permissions' labels (plan D37): the catalogue's own words, which a
   // server test checks against the contract, and NortFox's own words for the
   // permissions a member holds by being one or by an admin level (provisional).

@@ -197,6 +197,15 @@ function probeRefused(code: "unknown-parameter" | "unknown-field"): Record<strin
   };
 }
 
+/**
+ * How many operations a case calls at the same time: one for each connection
+ * of the server's pool. A call takes 5 to 20 ms of this process's time, and
+ * on a loaded machine up to 320 ms in all, nearly all of it waiting for the
+ * database. One after the other, a case's 176 calls ran past its 60 seconds
+ * (#223).
+ */
+const AT_ONCE = 4;
+
 describe("every operation and every role", () => {
   let db: TestDatabase;
   let app: Client;
@@ -219,7 +228,7 @@ describe("every operation and every role", () => {
     app = await db.connect("app");
     owner = await db.connect("owner");
     superuser = await db.admin();
-    pool = appPool(db, 4);
+    pool = appPool(db, AT_ONCE);
     // The database stamps an invitation's time with its own clock, so the server's starts at the same time.
     server = signInApp(pool.database, { clock: testClock(new Date()), options: withRightChecks(CATALOGUE) });
     company = await apiCompany(server, { app, owner });
@@ -342,34 +351,44 @@ describe("every operation and every role", () => {
     const { tokens } = await mcpLogin(server, session, company.id);
     const before = await companyRows();
     const client: McpClient = await mcpClient(server.app, { token: tokens.access_token });
-    try {
-      for (const operation of OPERATIONS) {
-        const id = operation.operationId;
-        const { permission, scope, writes } = operation["x-nortfox"];
-        const args = await argumentsOf(operation, person);
-        if (!holder.holds.includes(permission)) {
-          const rest = await callByRest(operation, args, session, false);
-          expect(rest.status, `${id} by REST for ${holder.name}`).toBe(403);
-          expect(await problemIn(rest), `${id} by REST for ${holder.name}`).toEqual(permissionMissing(permission));
-          const refusal = scope === null ? SESSION_REQUIRED : permissionMissing(permission);
-          expect(await callTool(client, id, args), `${id} by MCP for ${holder.name}`).toEqual({ isError: true, structured: refusal });
-        } else if (writes) {
-          const rest = await callByRest(operation, args, session, true);
-          expect(await problemIn(rest), `${id} by REST for ${holder.name}`).toMatchObject(probeRefused("unknown-parameter"));
-          const tool = await callTool(client, id, { ...args, probe: 1 });
-          expect(tool.isError, `${id} by MCP for ${holder.name}`).toBe(true);
-          expect(tool.structured, `${id} by MCP for ${holder.name}`).toMatchObject(scope === null ? SESSION_REQUIRED : probeRefused("unknown-field"));
-        } else {
-          const rest = await callByRest(operation, args, session, false);
-          expect(rest.status, `${id} by REST for ${holder.name}: ${await rest.clone().text()}`).toBe(200);
-          const tool = await callTool(client, id, args);
-          expect(tool.isError, `${id} by MCP for ${holder.name}: ${JSON.stringify(tool.structured)}`).toBe(false);
-          if (RIGHT_CHECKS.includes(operation)) {
-            expect(await rest.json()).toEqual({ permission });
-            expect(tool.structured).toEqual({ permission });
-          }
+    /** Calls `operation` by REST and then by MCP, and checks both answers. */
+    const callAsHolder = async (operation: Operation): Promise<void> => {
+      const id = operation.operationId;
+      const { permission, scope, writes } = operation["x-nortfox"];
+      const args = await argumentsOf(operation, person);
+      if (!holder.holds.includes(permission)) {
+        const rest = await callByRest(operation, args, session, false);
+        expect(rest.status, `${id} by REST for ${holder.name}`).toBe(403);
+        expect(await problemIn(rest), `${id} by REST for ${holder.name}`).toEqual(permissionMissing(permission));
+        const refusal = scope === null ? SESSION_REQUIRED : permissionMissing(permission);
+        expect(await callTool(client, id, args), `${id} by MCP for ${holder.name}`).toEqual({ isError: true, structured: refusal });
+      } else if (writes) {
+        const rest = await callByRest(operation, args, session, true);
+        expect(await problemIn(rest), `${id} by REST for ${holder.name}`).toMatchObject(probeRefused("unknown-parameter"));
+        const tool = await callTool(client, id, { ...args, probe: 1 });
+        expect(tool.isError, `${id} by MCP for ${holder.name}`).toBe(true);
+        expect(tool.structured, `${id} by MCP for ${holder.name}`).toMatchObject(scope === null ? SESSION_REQUIRED : probeRefused("unknown-field"));
+      } else {
+        const rest = await callByRest(operation, args, session, false);
+        expect(rest.status, `${id} by REST for ${holder.name}: ${await rest.clone().text()}`).toBe(200);
+        const tool = await callTool(client, id, args);
+        expect(tool.isError, `${id} by MCP for ${holder.name}: ${JSON.stringify(tool.structured)}`).toBe(false);
+        if (RIGHT_CHECKS.includes(operation)) {
+          expect(await rest.json()).toEqual({ permission });
+          expect(tool.structured).toEqual({ permission });
         }
       }
+    };
+    try {
+      // Each of the walks takes the next operation when it is done with one, so together they call each operation once.
+      const operations = OPERATIONS.values();
+      await Promise.all(
+        Array.from({ length: AT_ONCE }, async () => {
+          for (const operation of operations) {
+            await callAsHolder(operation);
+          }
+        }),
+      );
     } finally {
       await client.close();
     }
