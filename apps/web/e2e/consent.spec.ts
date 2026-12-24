@@ -5,13 +5,15 @@
 // starts its login against the stack, and the person's browser opens the
 // consent page with the request's login cookie (support/mcp.ts). The owner
 // signs in on the page, after a wrong password, chooses the company and
-// approves; a click at once after the page shows approves nothing. The
+// approves; a click at once after the page shows approves nothing, while
+// the spec holds the page's clock still, so a slow machine cannot let the
+// gate's second pass first. The
 // browser goes back to the client, the one request to another origin, which
 // the spec answers itself, and the client takes its tokens. Kontoaktivitet
 // names the client as the application of both sign-ins on the page, and
 // the web app as that of a sign-in on the login page in another tab, which
-// leaves the page's request working. Nothing of the page keeps the id or
-// the answer. Each document carries D23's CSP, and axe finds no violation
+// leaves the page's request working. Nothing of the page keeps the id, the
+// answer or a password. Each document carries D23's CSP, and axe finds no violation
 // in light and in dark, signed out and signed in. The fixture fails each
 // test on a request that the app must not make, and on a violation of the
 // CSP. The texts come from the catalogue. The client's names are made up.
@@ -75,6 +77,8 @@ test("Kontoaktivitet names the client: an MCP client's login through the consent
     }
   });
   const backAddress = await answerTheClient(page);
+  await page.clock.install();
+  const wrongPassword = "ett lösenord som inte är ägarens";
 
   // Signed out: the page's own form, which carries the request's id.
   expectCsp(await page.goto(flow.address));
@@ -82,9 +86,11 @@ test("Kontoaktivitet names the client: an MCP client's login through the consent
   await expect(page.getByText(t("consent.sign-in-intro"))).toBeVisible();
   await expectNoAxeViolations(page);
   await page.getByLabel(t("login.identifier")).fill(owner.email);
-  await page.getByLabel(t("login.password"), { exact: true }).fill("ett lösenord som inte är ägarens");
+  await page.getByLabel(t("login.password"), { exact: true }).fill(wrongPassword);
   await page.getByRole("button", { name: t("login.submit") }).click();
   await expect(page.getByRole("alert")).toBeVisible();
+  // The page's clock stands still from before the request's page shows until the click at once has had its answer.
+  await page.clock.pauseAt(new Date(Date.now() + 10_000));
   await signInHere(page, owner, () => requestShown(page), "owner");
 
   // A click at once after the page shows does nothing: not even the missing company's text.
@@ -92,6 +98,7 @@ test("Kontoaktivitet names the client: an MCP client's login through the consent
   await page.waitForTimeout(200);
   await expect(page.getByText(t("consent.choose-company"))).toHaveCount(0);
   expect(approvals).toEqual([]);
+  await page.clock.resume();
 
   await expect(page.getByText(clientName, { exact: true })).toBeVisible();
   await expect(page.getByText(`${t("consent.sends-back-to")} 127.0.0.1`)).toBeVisible();
@@ -116,13 +123,13 @@ test("Kontoaktivitet names the client: an MCP client's login through the consent
     { outcome: "failed", application: "mcp-client", clientName },
   ]);
 
-  // Back on the page, the request is used up, and nothing of the page keeps its id, the code or the redirect.
+  // Back on the page, the request is used up, and nothing of the page keeps its id, the code, the redirect or a password.
   await page.goBack();
   await expect(page.getByText(t("consent.request-invalid"))).toBeVisible();
   const kept = await keptBy(page);
-  for (const secret of [flow.requestId, back.href, back.searchParams.get("code") ?? "", back.searchParams.get("state") ?? ""]) {
+  for (const secret of [flow.requestId, back.href, back.searchParams.get("code") ?? "", back.searchParams.get("state") ?? "", owner.password, wrongPassword]) {
     expect(secret).not.toBe("");
-    expect(kept.text.includes(secret), "a secret of the request is kept").toBe(false);
+    expect(kept.text.includes(secret), "a secret of the request or a password is kept").toBe(false);
   }
   expect(kept.databases).toEqual([]);
   expect(kept.caches).toEqual([]);

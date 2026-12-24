@@ -23,15 +23,17 @@
 // calls send it grouped, also when Enter sends the form from the field.
 // useRecoveryCode runs with no actor, so it works with a session live too:
 // then the page shows its notice in place, with "Logga in", which logs
-// that session out first.
+// that session out first. A change of the session leaves the page as it is
+// (router.tsx), with its step and what the person filled in. When the
+// app's failed look takes the page away after a change was made, the router
+// gives the page its notice back.
 // The calls take no key, so "Försök igen" is a new call.
 //
 // Slice 2g's parts 3 to 5 read this screen: its route, /login/recovery, its
-// default export RecoveryPage({ session, onLand }) and groupedRecoveryCode.
+// default export RecoveryPage({ onLand, notice }) and groupedRecoveryCode.
 // Keep them stable.
 
-import type { Session } from "@nortfox/client";
-import { message } from "@nortfox/i18n";
+import { message, type Message } from "@nortfox/i18n";
 import { Button, RadioGroup, RadioGroupItem } from "@nortfox/ui";
 import { useEffect, useId, useRef, useState, type RefObject, type SubmitEvent } from "react";
 import { call, failureOf, type Failure } from "../api/call.ts";
@@ -47,10 +49,10 @@ import { BackToLogin } from "./forgot-page.tsx";
 import type { FormMessage } from "./login-form.tsx";
 
 export interface RecoveryPageProps {
-  /** The browser's session, or none. */
-  readonly session?: Session | undefined;
   /** Sends the person on to the login page, with its notice (landing.ts). */
   readonly onLand: Land;
+  /** The notice that this page gave and that still waits for the login page, which the router keeps in memory: the page shows it in place. */
+  readonly notice?: Message | undefined;
 }
 
 /** The fields of the screen, by the pointer of useRecoveryCode's input that each holds. */
@@ -62,7 +64,7 @@ export function groupedRecoveryCode(text: string): string {
   return /^[A-Z2-7]{26}$/u.test(plain) ? plain.replace(/(.{4})(?=.)/gu, "$1-") : text;
 }
 
-export default function RecoveryPage({ session, onLand }: RecoveryPageProps) {
+export default function RecoveryPage({ onLand, notice }: RecoveryPageProps) {
   const { t } = texts;
   const client = useClient();
   const { online, recheck } = useOnline();
@@ -85,7 +87,7 @@ export default function RecoveryPage({ session, onLand }: RecoveryPageProps) {
   const [errors, setErrors] = useState<Partial<Record<RecoveryField, string>>>({});
   const [shown, setShown] = useState<FormMessage | undefined>(undefined);
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState<string | undefined>(undefined);
+  const [done, setDone] = useState(notice);
   // The step's first field takes focus when the step shows.
   useEffect(() => {
     (step === "change" ? identifierInput : emailCodeInput).current?.focus();
@@ -146,11 +148,10 @@ export default function RecoveryPage({ session, onLand }: RecoveryPageProps) {
       setStep("emailCode");
       return;
     }
-    const notice = step === "emailCode" ? message("recovery.email-done") : message("recovery.mobile-done");
-    onLand({ path: "/login", notice });
-    if (session !== undefined) {
-      setDone(texts.text(notice));
-    }
+    const made = step === "emailCode" ? message("recovery.email-done") : message("recovery.mobile-done");
+    onLand({ path: "/login", notice: made });
+    // Signed out, the login page has taken this page's place.
+    setDone(made);
   };
 
   /** The second step's "Tillbaka": the first step, with its values kept but the codes, which are secrets. */
@@ -185,7 +186,7 @@ export default function RecoveryPage({ session, onLand }: RecoveryPageProps) {
   };
 
   if (done !== undefined) {
-    return <ChangedInPlace text={done} />;
+    return <ChangedInPlace text={texts.text(done)} />;
   }
   const reason = online ? undefined : t("outside.needs-connection");
   return (
@@ -202,6 +203,7 @@ export default function RecoveryPage({ session, onLand }: RecoveryPageProps) {
             <TextField
               label={t("recovery.code")}
               autoComplete="off"
+              spellCheck={false}
               {...value("recoveryCode")}
               onBlur={() => {
                 setValues((now) => ({ ...now, recoveryCode: groupedRecoveryCode(now.recoveryCode) }));

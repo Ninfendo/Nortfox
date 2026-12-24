@@ -3,7 +3,8 @@
 // The QR code of a secret (plan D39; docs/design/rules.md, section 3;
 // login.md, section 2): uqr's matrix drawn in JSX as one SVG path, black on
 // a white tile with a quiet zone of four modules, never inverted, also in
-// the dark look, with no filter or blend on its way to the page. The path
+// the dark look and under the system's forced colours, with no filter or
+// blend on its way to the page. The path
 // draws the matrix's dark modules and nothing else. No img, no data: or
 // blob: address, and no text of SVG: the page draws the path itself, so the
 // CSP's img-src 'self' holds. The text encoded is made up.
@@ -15,6 +16,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { setColourScheme } from "../../test/colour-scheme.ts";
+import { setForcedColours } from "../../test/forced-colours.ts";
 import { showAppearance } from "../app/look.ts";
 import { QrCode } from "./qr-code.tsx";
 
@@ -46,6 +48,7 @@ function modulesOf(path: string, size: number): boolean[][] {
 }
 
 afterEach(async () => {
+  await setForcedColours("none");
   await setColourScheme("light");
 });
 
@@ -100,6 +103,25 @@ describe("QrCode", () => {
     } finally {
       await showAppearance(DEFAULT_APPEARANCE).ready;
     }
+  });
+
+  it("stays black on a white tile under the system's forced colours, a dark contrast theme", async () => {
+    await setColourScheme("dark");
+    await setForcedColours("active");
+    await render(
+      <>
+        <p className="bg-white">{t("invitation.key")}</p>
+        <QrCode text={URI} label={t("invitation.qr-code")} />
+      </>,
+    );
+    // The theme is on the page: it takes the white of any other element's background.
+    expect(matchMedia("(forced-colors: active)").matches).toBe(true);
+    expect(getComputedStyle(page.getByText(t("invitation.key")).element()).backgroundColor).not.toBe("rgb(255, 255, 255)");
+    const svg = page.getByRole("img", { name: t("invitation.qr-code") }).element();
+    const path = svg.querySelector("path");
+    expect(path === null ? "" : getComputedStyle(path).fill).toBe("rgb(0, 0, 0)");
+    const tile = svg.parentElement;
+    expect(tile === null ? "" : getComputedStyle(tile).backgroundColor).toBe("rgb(255, 255, 255)");
   });
 
   it("loads no image: no img element, and no data: or blob: address anywhere", async () => {

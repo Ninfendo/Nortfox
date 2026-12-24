@@ -3,8 +3,9 @@
 // No token from an address, login challenge, recovery code, otpauth URI or
 // redirect back to an MCP client goes to storage or history state (plan
 // 2.17; issue #13, W1). expectNowhere reads each place where a page could
-// keep a value: localStorage, sessionStorage, history.state, and what each
-// store of each IndexedDB database holds, its keys and its values. It reads
+// keep a value: localStorage, sessionStorage, history.state, the name of
+// each IndexedDB database and of its stores, and what each store holds, its
+// keys and its values. It reads
 // no Cache API: the core rules refuse the caches global in the tests, so
 // the browser suite reads it through the DevTools protocol
 // (e2e/support/traces.ts). A page whose test reads history.state runs
@@ -41,7 +42,7 @@ function settled<T>(request: IDBRequest<T>): Promise<T> {
   });
 }
 
-/** What every store of every IndexedDB database of the page holds, as text, by the database and the store. */
+/** The names of every IndexedDB database of the page and its stores, by the database, and what each store holds, by the database and the store, all as text. */
 async function indexedText(): Promise<Map<string, string>> {
   const found = new Map<string, string>();
   for (const { name } of await indexedDB.databases()) {
@@ -51,6 +52,7 @@ async function indexedText(): Promise<Map<string, string>> {
     // Opened with no version, an existing database opens as it is, with no upgrade.
     const database = await settled(indexedDB.open(name));
     try {
+      found.set(`IndexedDB ${name}`, [name, ...Array.from(database.objectStoreNames)].join("\n"));
       for (const store of Array.from(database.objectStoreNames)) {
         const read = database.transaction(store, "readonly").objectStore(store);
         const [keys, values] = await Promise.all([settled(read.getAllKeys()), settled<unknown[]>(read.getAll())]);
@@ -71,7 +73,7 @@ function storageText(storage: Storage): string {
   }).join("\n");
 }
 
-/** The places that hold `value`: localStorage, sessionStorage, history.state and each IndexedDB store, by name. */
+/** The places that hold `value`: localStorage, sessionStorage, history.state, and each IndexedDB database's names and stores, by name. */
 export async function placesHolding(value: string): Promise<string[]> {
   if (value === "") {
     throw new Error("expectNowhere needs a value to look for: every text holds the empty one.");

@@ -432,6 +432,8 @@ describe("signed in: the request (W1)", () => {
     await approveButton().click();
     await expect.element(page.getByText(t("consent.choose-company"))).not.toBeInTheDocument();
     await expect.element(page.getByText(t("consent.keep-one-scope"))).toBeVisible();
+    // With a company chosen, the scopes are the first error: focus moves to their first checkbox.
+    await expect.element(scopeBox(t("scope.profile"))).toHaveFocus();
     expect(calls.filter((call) => call === "approveAuthorizationRequest")).toEqual([]);
   });
 });
@@ -589,6 +591,41 @@ describe("the gate (D42)", () => {
     await expect.poll(() => to.mock.calls).toEqual([[DENIED_TO]]);
   });
 
+  it.each([
+    [
+      "was hidden and shown again",
+      () => {
+        const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+        document.dispatchEvent(new Event("visibilitychange"));
+        visibility.mockReturnValue("visible");
+        document.dispatchEvent(new Event("visibilitychange"));
+      },
+    ],
+    [
+      "lost focus and got it back",
+      () => {
+        window.dispatchEvent(new Event("blur"));
+        window.dispatchEvent(new Event("focus"));
+      },
+    ],
+  ])("waits for a new pointer move or key press after the page %s: one from before does not count", async (_case, goAndReturn) => {
+    const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
+    const { client, calls } = consentClient({ session: SESSION });
+    await renderApp(client, address());
+    await expectRequestShown();
+    await page.getByRole("heading", { level: 1 }).hover();
+    await userEvent.keyboard("{Shift}");
+    goAndReturn();
+    aSecondPasses();
+    // A program's click moves no pointer and presses no key.
+    (denyButton().element() as HTMLElement).click();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(calls.filter((call) => call === "denyAuthorizationRequest")).toEqual([]);
+    await userEvent.keyboard("{Shift}");
+    (denyButton().element() as HTMLElement).click();
+    await expect.poll(() => to.mock.calls).toEqual([[DENIED_TO]]);
+  });
+
   it("starts with no focus when the browser gives the page none, and counts from the focus", async () => {
     hasFocus.mockReturnValue(false);
     const { client, calls } = consentClient({ session: SESSION });
@@ -668,6 +705,11 @@ describe("the refusals", () => {
     const scopes = page.getByRole("group", { name: t("consent.scopes") });
     await expect.element(scopes.getByText(t("consent.scope-not-requested"))).toBeVisible();
     expect(startAgain().elements()).toEqual([]);
+    // Focus moves to the first error, the scopes (rules.md, section 3), so the next Enter sends nothing.
+    await expect.element(scopeBox(t("scope.profile"))).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(approveAuthorizationRequest).toHaveBeenCalledTimes(1);
     await approveButton().click();
     await expect.poll(() => to.mock.calls).toEqual([[REDIRECT_TO]]);
     const [first, second] = approveAuthorizationRequest.mock.calls;
@@ -687,10 +729,24 @@ describe("the refusals", () => {
     const companies = page.getByRole("radiogroup", { name: t("consent.companies") });
     await expect.element(page.getByText(t("consent.company-not-available"))).toBeVisible();
     await expect.element(companies).toHaveAttribute("aria-invalid", "true");
+    // Focus moves to the refused company (rules.md, section 3), so the next Enter does not send it again.
+    await expect.element(companyRadio(COMPANY.name)).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(approveAuthorizationRequest).toHaveBeenCalledTimes(1);
     await companyRadio(COMPANY_B.name).click();
     await approveButton().click();
     await expect.poll(() => to.mock.calls).toEqual([[REDIRECT_TO]]);
     expect(approveAuthorizationRequest.mock.calls[1]?.[0].companyId).toBe(COMPANY_B.id);
+  });
+
+  it("moves focus to the refused company, not to the first one, when approve's 422 company-not-available names it", async () => {
+    await renderApp(consentClient({ session: SESSION, approveAuthorizationRequest: () => Promise.reject(refusal(422, "company-not-available", "Made-up detail.", { pointer: "/companyId" })) }).client, address());
+    await expectRequestShown();
+    await chooseAndApprove(COMPANY_B.name);
+    await expect.element(page.getByText(t("consent.company-not-available"))).toBeVisible();
+    await expect.element(companyRadio(COMPANY_B.name)).toHaveFocus();
+    await expect.element(companyRadio(COMPANY_B.name)).toHaveAttribute("aria-checked", "true");
   });
 
   it("a BankID session's refusal in its own words, and the password sign-in it offers for the same request: approve's 422 bankid-session-not-allowed", async () => {
@@ -846,6 +902,75 @@ describe("the refusals", () => {
     expect(second?.[1].idempotencyKey).toBe(first?.[1].idempotencyKey);
   });
 
+  it("lets a failed approve's Försök igen go when the person changes the company or a scope, and the next Godkänn sends the choice that the page shows, with a new key", async () => {
+    const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
+    const approveAuthorizationRequest = vi
+      .fn<Operations["approveAuthorizationRequest"]>()
+      .mockRejectedValueOnce(refusal(500, "internal-error", "Made-up detail."))
+      .mockRejectedValueOnce(refusal(500, "internal-error", "Made-up detail."))
+      .mockResolvedValueOnce({ redirectTo: REDIRECT_TO });
+    await renderApp(consentClient({ session: SESSION, approveAuthorizationRequest }).client, address());
+    await expectRequestShown();
+    await chooseAndApprove();
+    const retry = page.getByRole("button", { name: t("outside.retry") });
+    await expect.element(retry).toBeVisible();
+    await companyRadio(COMPANY_B.name).click();
+    await expect.element(retry).not.toBeInTheDocument();
+    expect(page.getByRole("alert").elements()).toEqual([]);
+    await approveButton().click();
+    await expect.element(retry).toBeVisible();
+    await scopeBox(t("scope.bookkeeping")).click();
+    await expect.element(retry).not.toBeInTheDocument();
+    await approveButton().click();
+    await expect.poll(() => to.mock.calls).toEqual([[REDIRECT_TO]]);
+    expect(approveAuthorizationRequest.mock.calls.map(([input]) => input)).toEqual([
+      { requestId: REQUEST_ID, companyId: COMPANY.id, scopes: ["profile", "companies", "bookkeeping"] },
+      { requestId: REQUEST_ID, companyId: COMPANY_B.id, scopes: ["profile", "companies", "bookkeeping"] },
+      { requestId: REQUEST_ID, companyId: COMPANY_B.id, scopes: ["profile", "companies"] },
+    ]);
+    expect(new Set(approveAuthorizationRequest.mock.calls.map(([, options]) => options.idempotencyKey)).size).toBe(3);
+  });
+
+  it("sends the choice that the page shows from Försök igen, with a new key, when the person changed it while the approve that failed ran", async () => {
+    const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
+    const held = deferred<{ redirectTo: string }>();
+    const approveAuthorizationRequest = vi
+      .fn<Operations["approveAuthorizationRequest"]>()
+      .mockReturnValueOnce(held.promise)
+      .mockResolvedValueOnce({ redirectTo: REDIRECT_TO });
+    await renderApp(consentClient({ session: SESSION, approveAuthorizationRequest }).client, address());
+    await expectRequestShown();
+    await chooseAndApprove();
+    await expect.element(approveButton()).toHaveAttribute("aria-busy", "true");
+    await companyRadio(COMPANY_B.name).click();
+    await scopeBox(t("scope.bookkeeping")).click();
+    held.reject(refusal(500, "internal-error", "Made-up detail."));
+    await expect.element(page.getByRole("alert").getByText(serverFailed(t("consent.not-approved")))).toBeVisible();
+    await page.getByRole("button", { name: t("outside.retry") }).click();
+    await expect.poll(() => to.mock.calls).toEqual([[REDIRECT_TO]]);
+    const [first, second] = approveAuthorizationRequest.mock.calls;
+    expect(second?.[0]).toEqual({ requestId: REQUEST_ID, companyId: COMPANY_B.id, scopes: ["profile", "companies"] });
+    expect(second?.[1].idempotencyKey).not.toBe(first?.[1].idempotencyKey);
+  });
+
+  it("keeps a failed deny's Försök igen when the person changes the company, since a deny carries no choice, and it sends the same key", async () => {
+    const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
+    const denyAuthorizationRequest = vi
+      .fn<Operations["denyAuthorizationRequest"]>()
+      .mockRejectedValueOnce(refusal(500, "internal-error", "Made-up detail."))
+      .mockResolvedValueOnce({ redirectTo: DENIED_TO });
+    await renderApp(consentClient({ session: SESSION, denyAuthorizationRequest }).client, address());
+    await expectRequestShown();
+    aSecondPasses();
+    await denyButton().click();
+    await expect.element(page.getByRole("alert").getByText(serverFailed(t("consent.not-denied")))).toBeVisible();
+    await companyRadio(COMPANY.name).click();
+    await scopeBox(t("scope.bookkeeping")).click();
+    await page.getByRole("button", { name: t("outside.retry") }).click();
+    await expect.poll(() => to.mock.calls).toEqual([[DENIED_TO]]);
+    expect(denyAuthorizationRequest.mock.calls[1]?.[1].idempotencyKey).toBe(denyAuthorizationRequest.mock.calls[0]?.[1].idempotencyKey);
+  });
+
   it("shows a deny's failure, and a 429's text in the warning look", async () => {
     const denyAuthorizationRequest = vi
       .fn<Operations["denyAuthorizationRequest"]>()
@@ -916,6 +1041,17 @@ describe("nothing kept (W1)", () => {
     await expectNowhere(CHALLENGE);
     await expectNowhere(REDIRECT_TO);
     await expectNowhere("nfa_MadeUpCodeOfTheConsentPageTest_000000000001");
+  });
+
+  it.each([
+    [t("login.forgot"), "/login/forgot", t("forgot.title")],
+    [t("login.use-recovery-code"), "/login/recovery", t("recovery.title")],
+  ])("hands the request's id on to no page through the form's link %s", async (link, path, title) => {
+    const app = await renderAppInHistory(consentClient().client, address());
+    await page.getByRole("link", { name: link }).click();
+    await expect.element(page.getByRole("heading", { level: 1, name: title })).toBeVisible();
+    expect(app.location()).toBe(path);
+    await expectNowhere(REQUEST_ID);
   });
 
   it("keeps the answer of a deny in no storage and no history state", async () => {

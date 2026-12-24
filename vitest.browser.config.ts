@@ -51,6 +51,10 @@ export default defineConfig({
         colourScheme: async ({ page }, scheme: "light" | "dark") => {
           await page.emulateMedia({ colorScheme: scheme });
         },
+        // The system's forced colours, such as a contrast theme (apps/web/test/forced-colours.ts).
+        forcedColours: async ({ page }, forced: "active" | "none") => {
+          await page.emulateMedia({ forcedColors: forced });
+        },
         // The browser's default font size, as a person sets it in the browser's settings (apps/web/test/font-size.ts).
         defaultFontSize: async ({ page }, pixels: number) => {
           const session = await page.context().newCDPSession(page);

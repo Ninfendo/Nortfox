@@ -21,7 +21,14 @@
 // /invitations/<token>, the reset page, /password-reset/<token>, the reset
 // request, /login/forgot, and the recovery screen, /login/recovery. Each is
 // a code-split file of its own. Slice 2f adds
-// its own routes before the catch-alls too. Such a page may send the person
+// its own routes before the catch-alls too. The last four are about one
+// person, whoever is signed in, and hold what a change of the session must
+// not drop: a form half filled in, the second step of a recovery, or an
+// acceptance that runs or has failed. So they stay as they are when the
+// session changes: their address keys the routes, signed out and signed in.
+// The consent page asks for an answer about the person and the company, so
+// it mounts anew with them, as the app's own pages do.
+// Such a page may send the person
 // on, with a notice for the next page (landing.ts): the router keeps it in
 // memory, takes the person there as soon as the session's routes hold that
 // page, and drops it once the person leaves the page that gave it or the
@@ -29,15 +36,18 @@
 // until the session has changed (landing.ts). The router keeps in memory
 // too the address whose OIDC refusal the consent page has shown, so it
 // shows once in a page load, and a new NortFox ID's secret while the
-// invitation page's address shows it, so a change of the session, which
-// mounts the routes anew, does not drop it: it goes once the person leaves
-// that address.
+// invitation page's address shows it: it goes once the person leaves that
+// address. A session that cannot be read after another tab's news shows the
+// server-failed look, which takes the page away. When the page shows again,
+// the router gives it back the secret, or the notice that waits for the
+// login page: a used link, or a change already made, never shows as a form.
+// What the person had filled in is gone then.
 // While the session is read, nothing shows. When it cannot be read, the
 // server-failed look shows, and its "Försök igen" is busy while the session
 // is read again: one read at a time (plan 2.9).
 
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { Route, Routes, useLocation } from "react-router";
+import { Route, Routes, matchPath, useLocation } from "react-router";
 import { errorIdOf } from "../api/call.ts";
 import { LoginPage } from "../login/login-page.tsx";
 import type { FrameProps } from "../frame/frame.tsx";
@@ -62,6 +72,9 @@ const ResetPage = lazyPage(() => import("../password-reset/reset-page.tsx"));
 const ForgotPage = lazyPage(() => import("../login/forgot-page.tsx"));
 const RecoveryPage = lazyPage(() => import("../login/recovery-page.tsx"));
 const Frame = lazyPage(() => import("../frame/frame.tsx"));
+
+/** The pages that a change of the session leaves as they are. */
+const STAYS = ["/invitations/:token", "/password-reset/:token", "/login/forgot", "/login/recovery"] as const;
 
 /**
  * The person and the company of the routes, and the address where they last
@@ -137,6 +150,10 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
   // A landing that waits for a read of the session moves once the session has changed, so no other person's page shows meanwhile.
   const pending = given !== undefined && !given.landed && given.from !== state && pathname !== given.path && holds(given.path) ? given.path : undefined;
   const noticeOn = (path: Landing["path"]) => (given?.path === path && pathname === path ? given.notice : undefined);
+  // The notice that waits for the login page while another person's session lives: the page that gave it shows it in place.
+  const waiting = given !== undefined && !given.landed && given.path === "/login" ? given.notice : undefined;
+  // The same key signed out and signed in, so React keeps the page.
+  const stays = STAYS.some((path) => matchPath(path, pathname) !== null) ? pathname : undefined;
   // A busy button takes no click, so the session is read once at a time.
   const retry = () => {
     setRetrying(true);
@@ -158,7 +175,7 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
         return <GoTo to={pending} replace />;
       }
       return (
-        <Routes>
+        <Routes key={stays}>
           <Route path="/login" element={<LoginPage notice={noticeOn("/login")} />} />
           <Route
             path="/oauth/authorize"
@@ -219,7 +236,7 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
         return <GoTo to={pending} replace />;
       }
       return (
-        <Routes key={key}>
+        <Routes key={stays ?? key}>
           <Route
             path="/companies"
             element={
@@ -248,7 +265,7 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
             path="/password-reset/:token"
             element={
               <Suspense fallback={null}>
-                <ResetPage session={session} onLand={land} />
+                <ResetPage session={session} onLand={land} notice={waiting} />
               </Suspense>
             }
           />
@@ -264,7 +281,7 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
             path="/login/recovery"
             element={
               <Suspense fallback={null}>
-                <RecoveryPage session={session} onLand={land} />
+                <RecoveryPage onLand={land} notice={waiting} />
               </Suspense>
             }
           />

@@ -20,6 +20,7 @@ import { page, userEvent } from "vitest/browser";
 import { ANOTHER_IN_COMPANY, COMPANY, SIGNED_OUT, companiesPage, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
 import { expectNowhere } from "../../test/nowhere.ts";
 import { renderApp, renderAppInHistory } from "../../test/render-app.tsx";
+import { TAB_CHANNEL } from "../app/tabs.ts";
 import { qrPath } from "../shared/qr-code.tsx";
 
 const { t } = translator("sv", sv);
@@ -28,6 +29,8 @@ const TOKEN = "nfi_MadeUpInvitationTokenOfTheInvitationTest_01";
 const CHALLENGE = "nfc_made-up-challenge-of-the-invitation-test-0001";
 const address = `/invitations/${TOKEN}`;
 const SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
+/** The key as the page shows it, in groups of four. */
+const GROUPED = "JBSW Y3DP EHPK 3PXP JBSW Y3DP EHPK 3PXP";
 const URI = `otpauth://totp/NortFox:nora.vik%40example.org?secret=${SECRET}&issuer=NortFox`;
 const ERROR_ID = "0b6f3c2e-4d1a-4f8e-9c3b-2a1d0e9f8c7b";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -120,6 +123,18 @@ async function signInHere(): Promise<void> {
   await signInButton().click();
 }
 
+/** The tab gains focus, and its read of the session has answered. */
+async function tabComesBack(calls: readonly string[]): Promise<void> {
+  const reads = () => calls.filter((call) => call === "getSession").length;
+  const before = reads();
+  window.dispatchEvent(new Event("focus"));
+  await expect.poll(reads).toBeGreaterThan(before);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+}
+
+const retryButton = () => page.getByRole("button", { name: t("outside.retry") });
+const whoIsSignedIn = () => page.getByRole("region", { name: t("signed-in.label") });
+
 describe("the invitation (W3)", () => {
   it("shows the company, who sent it, the name and the address it went to, with focus on its heading", async () => {
     const { client, calls } = invitationClient();
@@ -154,6 +169,8 @@ describe("the invitation (W3)", () => {
     await expect.element(heading()).toBeVisible();
     await expect.poll(() => page.getByRole("region", { name: t("signed-in.label") }).elements()).toEqual([]);
     expect(browser.session).toBeUndefined();
+    // "Logga ut från NortFox" is gone, and focus goes to the heading, never to the body.
+    await expect.element(heading()).toHaveFocus();
     expect(app.location()).toBe(address);
   });
 
@@ -191,7 +208,7 @@ describe("Skapa ett nytt NortFox ID (W3)", () => {
     expect(qr.querySelector("path")?.getAttribute("d")).toBe(qrPath(encode(URI, { border: 4, ecc: "M" }).data));
     expect(document.querySelectorAll("img")).toHaveLength(0);
     expect(document.body.innerHTML).not.toMatch(/data:|blob:/u);
-    await expect.element(page.getByText("JBSW Y3DP EHPK 3PXP JBSW Y3DP EHPK 3PXP", { exact: true })).toBeVisible();
+    await expect.element(page.getByText(GROUPED, { exact: true })).toBeVisible();
     await expect.element(page.getByText(t("invitation.shown-once"))).toBeVisible();
     await page.getByRole("button", { name: t("invitation.copy") }).click();
     expect(writeText).toHaveBeenCalledExactlyOnceWith(SECRET);
@@ -284,7 +301,7 @@ describe("Skapa ett nytt NortFox ID (W3)", () => {
   it.each([
     ["another person's session ends, as a read on the tab's return finds", ANOTHER_IN_COMPANY, undefined],
     ["a sign-in of another tab reaches this signed-out tab, as a read on the tab's return finds", undefined, NORA],
-  ] as const)("keeps the secret on its page when %s, though the page is mounted anew", async (_case, before, after) => {
+  ] as const)("keeps the secret on its page when %s", async (_case, before, after) => {
     let used = false;
     const { client, browser, calls } = invitationClient({
       session: before,
@@ -304,11 +321,12 @@ describe("Skapa ett nytt NortFox ID (W3)", () => {
     await expect.poll(() => calls.filter((call) => call === "getSession").length).toBeGreaterThan(reads);
     await new Promise((resolve) => setTimeout(resolve, 200));
     await expect.element(page.getByRole("img", { name: t("invitation.qr-code") })).toBeVisible();
-    await expect.element(page.getByText("JBSW Y3DP EHPK 3PXP JBSW Y3DP EHPK 3PXP", { exact: true })).toBeVisible();
+    await expect.element(page.getByText(GROUPED, { exact: true })).toBeVisible();
     expect(linkGone().elements()).toEqual([]);
     // The router holds it in memory only.
     await expectNowhere(URI);
     await expectNowhere(SECRET);
+    await expectNowhere(GROUPED);
     // The page follows the browser's session now: Logga in logs a session out first only when there is one.
     await page.getByRole("button", { name: t("outside.sign-in-again") }).click();
     await expect.element(page.getByLabelText(t("login.identifier"))).toBeVisible();
@@ -318,6 +336,32 @@ describe("Skapa ett nytt NortFox ID (W3)", () => {
     window.dispatchEvent(new PopStateEvent("popstate"));
     await expect.element(linkGone()).toBeVisible();
     expect(page.getByRole("img", { name: t("invitation.qr-code") }).elements()).toEqual([]);
+  });
+
+  it("keeps the secret through the failed look of a session that cannot be read after another tab's news, which takes the page away", async () => {
+    let used = false;
+    let unreadable = false;
+    const { client } = invitationClient({
+      getSession: () => Promise.reject(unreadable ? refusal(500, "internal-error", "Made-up detail.") : SIGNED_OUT()),
+      getInvitation: () => (used ? Promise.reject(refusal(422, "invitation-link-invalid", "Made-up detail of invitation-link-invalid.")) : Promise.resolve(INVITATION)),
+      acceptInvitation: () => {
+        used = true;
+        return Promise.resolve(accepted(URI));
+      },
+    });
+    await renderApp(client, address);
+    await createIdentity();
+    await expect.element(page.getByRole("img", { name: t("invitation.qr-code") })).toBeVisible();
+    unreadable = true;
+    const other = new BroadcastChannel(TAB_CHANNEL);
+    other.postMessage({ news: "signed-out" });
+    await expect.element(page.getByRole("alert").getByText(t("app.session-failed"))).toBeVisible();
+    other.close();
+    expect(page.getByRole("img", { name: t("invitation.qr-code") }).elements()).toEqual([]);
+    unreadable = false;
+    await retryButton().click();
+    await expect.element(page.getByRole("img", { name: t("invitation.qr-code") })).toBeVisible();
+    await expect.element(page.getByText(GROUPED, { exact: true })).toBeVisible();
   });
 
   it("with another person's session live and the browser offline, shows the bar on the secret's page, and Logga in needs a connection, since it logs out first", async () => {
@@ -424,18 +468,29 @@ describe("Koppla ihop med befintligt NortFox ID (W3)", () => {
       calls.push("acceptInvitation");
       return answer.promise;
     });
+    // The session is told of a sign-in in this tab, and tells the other tabs of it at once.
+    const heard: unknown[] = [];
+    const other = new BroadcastChannel(TAB_CHANNEL);
+    other.addEventListener("message", (event: MessageEvent<unknown>) => {
+      heard.push(event.data);
+    });
     const app = await renderApp(client, address);
     await existingWay().click();
     await signInHere();
     await expect.poll(() => acceptInvitation.mock.calls.length).toBe(1);
     expect(acceptInvitation.mock.calls[0]?.[0]).toEqual({ token: TOKEN });
-    // The page keeps its step while it accepts: the session is not read from the sign-in on. (A read when the frame first takes focus is the session's own, D41.)
     expect(calls.indexOf("acceptInvitation")).toBeGreaterThan(calls.indexOf("loginWithPassword"));
-    expect(calls.slice(calls.indexOf("loginWithPassword"))).not.toContain("getSession");
+    // The page keeps its step while it accepts. It reads for itself whose session it made, once, and tells the session nothing yet.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(calls.slice(calls.indexOf("loginWithPassword")).filter((call) => call === "getSession")).toHaveLength(1);
+    expect(heard).toEqual([]);
+    expect(whoIsSignedIn().elements()).toEqual([]);
     await expect.element(signInButton()).toHaveAttribute("aria-busy", "true");
     answer.resolve(accepted());
     await expect.element(joined()).toBeVisible();
     expect(app.location()).toBe("/companies");
+    await expect.poll(() => heard).toEqual([{ news: "signed-in" }]);
+    other.close();
   });
 
   it("shows a failed acceptance after the sign-in on the page, and Försök igen accepts again with no new sign-in", async () => {
@@ -456,7 +511,7 @@ describe("Koppla ihop med befintligt NortFox ID (W3)", () => {
     expect(acceptInvitation).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps Logga in busy while Försök igen accepts again, so a click or Enter meanwhile sends no second sign-in and no second acceptance", async () => {
+  it("keeps Försök igen busy while it accepts again, with no Logga in beside it, so a click or Enter meanwhile sends no second sign-in and no second acceptance", async () => {
     const held = deferred<InvitationAcceptance>();
     const acceptInvitation = vi
       .fn<Operations["acceptInvitation"]>()
@@ -472,12 +527,17 @@ describe("Koppla ihop med befintligt NortFox ID (W3)", () => {
     await renderApp(client, address);
     await existingWay().click();
     await signInHere();
-    await page.getByRole("button", { name: t("outside.retry") }).click();
+    await retryButton().click();
     await expect.poll(() => acceptInvitation.mock.calls.length).toBe(2);
-    await expect.element(signInButton()).toHaveAttribute("aria-busy", "true");
-    await signInButton().click({ force: true });
-    await page.getByLabelText(t("login.password"), { exact: true }).click();
+    await expect.element(retryButton()).toHaveAttribute("aria-busy", "true");
+    expect(signInButton().elements()).toEqual([]);
+    await retryButton().click({ force: true });
     await userEvent.keyboard("{Enter}");
+    // The other way and back: the page keeps the acceptance that runs, and shows no form meanwhile.
+    await newWay().click();
+    await existingWay().click();
+    await expect.element(retryButton()).toHaveAttribute("aria-busy", "true");
+    expect(signInButton().elements()).toEqual([]);
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(loginWithPassword).toHaveBeenCalledTimes(1);
     expect(acceptInvitation).toHaveBeenCalledTimes(2);
@@ -513,10 +573,10 @@ describe("Koppla ihop med befintligt NortFox ID (W3)", () => {
     const app = await renderApp(
       fakeClient({
         ...client,
-        // The read of the session that the page's sign-in made waits for the test.
+        // The session's read after the acceptance waits for the test; the page's own read of whose session it made answers.
         getSession: (options) => {
-          if (browser.session === NORA) {
-            calls.push("the read after the sign-in");
+          if (browser.accepter === NORA) {
+            calls.push("the read after the acceptance");
             return read.promise;
           }
           return client.getSession(options);
@@ -526,8 +586,8 @@ describe("Koppla ihop med befintligt NortFox ID (W3)", () => {
     );
     await existingWay().click();
     await signInHere();
-    await expect.poll(() => calls).toContain("the read after the sign-in");
-    expect(calls.indexOf("acceptInvitation")).toBeLessThan(calls.indexOf("the read after the sign-in"));
+    await expect.poll(() => calls).toContain("the read after the acceptance");
+    expect(calls.indexOf("acceptInvitation")).toBeLessThan(calls.indexOf("the read after the acceptance"));
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(app.location()).toBe(address);
     expect(page.getByRole("heading", { name: t("companies.title") }).elements()).toEqual([]);
@@ -538,6 +598,273 @@ describe("Koppla ihop med befintligt NortFox ID (W3)", () => {
     expect(app.location()).toBe("/companies");
     await expect.element(page.getByText(`${NORA.user.name}, ${NORA.user.email}`)).toBeVisible();
     expect(page.getByText(ANOTHER_IN_COMPANY.user.email).elements()).toEqual([]);
+  });
+});
+
+/** A sign-in with a code whose challenge works once, as the server's does: a second use gets the refusal of a wrong code. */
+function codeSteps(browser: { session: Session | undefined }) {
+  let used = false;
+  return {
+    loginWithPassword: vi.fn<Operations["loginWithPassword"]>(() => {
+      used = false;
+      return Promise.resolve({ outcome: "totp-required", challenge: CHALLENGE });
+    }),
+    verifyTotp: vi.fn<Operations["verifyTotp"]>(() => {
+      if (used) {
+        return Promise.reject(refusal(422, "sign-in-failed", "Made-up detail of a used challenge."));
+      }
+      used = true;
+      browser.session = NORA;
+      return Promise.resolve();
+    }),
+  };
+}
+
+async function signInWithCode(): Promise<void> {
+  await signInHere();
+  await page.getByLabelText(t("login.code")).fill("123456");
+  await signInButton().click();
+}
+
+describe("a failed acceptance after the page's own sign-in (W3)", () => {
+  const notAccepted = () => page.getByRole("alert").getByText(t("outside.server-failed-then", { what: t("invitation.not-accepted") }));
+
+  it.each([
+    ["signed out before", undefined],
+    ["with person Y's session live before", ANOTHER_IN_COMPANY],
+  ] as const)("stays, with its Försök igen, when the tab comes back and finds the session that the page made, %s: the page then names that person, and accepts with no new sign-in", async (_case, session) => {
+    const acceptInvitation = vi.fn<Operations["acceptInvitation"]>().mockRejectedValueOnce(refusal(500, "internal-error", "Made-up detail.")).mockResolvedValueOnce(accepted());
+    const { client, calls } = invitationClient({ session, acceptInvitation });
+    await renderApp(client, address);
+    await existingWay().click();
+    await signInHere();
+    await expect.element(notAccepted()).toBeVisible();
+    await tabComesBack(calls);
+    await expect.element(whoIsSignedIn().getByText(t("signed-in.as", { name: NORA.user.name }))).toBeVisible();
+    await expect.element(notAccepted()).toBeVisible();
+    await expect.element(existingWay()).toHaveAttribute("aria-checked", "true");
+    expect(page.getByText(ANOTHER_IN_COMPANY.user.name).elements()).toEqual([]);
+    await retryButton().click();
+    await expect.element(joined()).toBeVisible();
+    expect(acceptInvitation).toHaveBeenCalledTimes(2);
+    expect(calls.filter((call) => call === "loginWithPassword")).toHaveLength(1);
+  });
+
+  it("shows what failed also when the tab comes back while the acceptance runs, and starts no second one meanwhile", async () => {
+    const held = deferred<InvitationAcceptance>();
+    const acceptInvitation = vi.fn<Operations["acceptInvitation"]>(() => held.promise);
+    const { client, calls } = invitationClient({ acceptInvitation });
+    await renderApp(client, address);
+    await existingWay().click();
+    await signInHere();
+    await expect.poll(() => acceptInvitation.mock.calls.length).toBe(1);
+    await tabComesBack(calls);
+    // The form is still there, and still busy: also after the other way and back.
+    await expect.element(signInButton()).toHaveAttribute("aria-busy", "true");
+    await newWay().click();
+    await expect.element(createButton()).toHaveAttribute("aria-busy", "true");
+    await existingWay().click();
+    await expect.element(signInButton()).toHaveAttribute("aria-busy", "true");
+    held.reject(refusal(422, "already-member", "Made-up detail of already-member."));
+    await expect.element(page.getByRole("alert").getByText("Made-up detail of already-member.")).toBeVisible();
+    expect(acceptInvitation).toHaveBeenCalledTimes(1);
+    expect(calls.filter((call) => call === "loginWithPassword")).toHaveLength(1);
+  });
+
+  it.each([
+    ["429", refusal(429, "too-many-requests", "Made-up detail of a busy address.")],
+    ["503", refusal(503, "server-busy", "Made-up detail of a busy address.")],
+  ])("shows a %s's text in the warning look, and Försök igen in the form's place, which accepts again: the used code is never sent twice", async (_status, refused) => {
+    const acceptInvitation = vi.fn<Operations["acceptInvitation"]>().mockRejectedValueOnce(refused).mockResolvedValueOnce(accepted());
+    const { client, browser } = invitationClient();
+    const steps = codeSteps(browser);
+    await renderApp(fakeClient({ ...client, ...steps, acceptInvitation }), address);
+    await existingWay().click();
+    await signInWithCode();
+    const warning = page.getByRole("alert");
+    await expect.element(warning.getByText("Made-up detail of a busy address.")).toBeVisible();
+    await expect.element(warning).toHaveAttribute("data-look", "warning");
+    await expect.element(warning).toHaveFocus();
+    expect(signInButton().elements()).toEqual([]);
+    expect(page.getByLabelText(t("login.code")).elements()).toEqual([]);
+    // The one primary of the view.
+    expect([...document.querySelectorAll(".cn-button-variant-default")].map((button) => button.textContent)).toEqual([t("outside.retry")]);
+    await retryButton().click();
+    await expect.element(joined()).toBeVisible();
+    expect(steps.verifyTotp).toHaveBeenCalledTimes(1);
+    expect(acceptInvitation).toHaveBeenCalledTimes(2);
+  });
+
+  it("offline, says that the invitation is not accepted, and Försök igen accepts again once the browser is back", async () => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    const acceptInvitation = vi
+      .fn<Operations["acceptInvitation"]>()
+      .mockImplementationOnce(() => {
+        online.mockReturnValue(false);
+        return Promise.reject(new TypeError("Failed to fetch"));
+      })
+      .mockResolvedValueOnce(accepted());
+    const { client, browser } = invitationClient();
+    const steps = codeSteps(browser);
+    await renderApp(fakeClient({ ...client, ...steps, acceptInvitation }), address);
+    await existingWay().click();
+    await signInWithCode();
+    await expect.element(page.getByText(t("outside.offline"))).toBeVisible();
+    await expect.element(page.getByText(t("invitation.not-accepted"))).toHaveFocus();
+    expect(page.getByRole("alert").elements()).toEqual([]);
+    expect(signInButton().elements()).toEqual([]);
+    await expect.element(retryButton()).toHaveAttribute("aria-disabled", "true");
+    await expect.element(retryButton()).toHaveAccessibleDescription(t("outside.needs-connection"));
+    // The other way and back: it still says so, and focus stays on the choice.
+    await existingWay().click();
+    await userEvent.keyboard("{ArrowUp}");
+    await expect.element(newWay()).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(page.getByText(t("invitation.not-accepted"))).toBeVisible();
+    await expect.element(existingWay()).toHaveFocus();
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event("online"));
+    await expect.element(page.getByText(t("outside.offline"))).not.toBeInTheDocument();
+    await expect.element(page.getByText(t("invitation.not-accepted"))).toBeVisible();
+    await retryButton().click();
+    await expect.element(joined()).toBeVisible();
+    expect(steps.verifyTotp).toHaveBeenCalledTimes(1);
+    expect(acceptInvitation).toHaveBeenCalledTimes(2);
+  });
+
+  it("goes back to the password step after already-member, which a new call cannot mend, so the used code is not asked again", async () => {
+    const { client, browser } = invitationClient({ acceptInvitation: () => Promise.reject(refusal(422, "already-member", "Made-up detail of already-member.")) });
+    const steps = codeSteps(browser);
+    await renderApp(fakeClient({ ...client, ...steps }), address);
+    await existingWay().click();
+    await signInWithCode();
+    const refused = page.getByRole("alert");
+    await expect.element(refused.getByText("Made-up detail of already-member.")).toBeVisible();
+    await expect.element(refused).toHaveFocus();
+    expect(page.getByLabelText(t("login.code")).elements()).toEqual([]);
+    expect(retryButton().elements()).toEqual([]);
+    // Another NortFox ID can sign in at once.
+    await signInWithCode();
+    await expect.poll(() => steps.verifyTotp.mock.calls.length).toBe(2);
+    expect(steps.loginWithPassword).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["a server that failed, with Försök igen in the form's place", refusal(500, "internal-error", "Made-up detail."), "retry"],
+    ["a refusal, above the form", refusal(422, "already-member", "Made-up detail of already-member."), "form"],
+  ] as const)("keeps focus on the choice when the person goes to the other way and back to %s", async (_case, refused, next) => {
+    const { client } = invitationClient({ acceptInvitation: () => Promise.reject(refused) });
+    await renderApp(client, address);
+    await existingWay().click();
+    await signInHere();
+    await expect.element(page.getByRole("alert")).toHaveFocus();
+    await existingWay().click();
+    await userEvent.keyboard("{ArrowUp}");
+    await expect.element(newWay()).toHaveFocus();
+    expect(page.getByRole("alert").elements()).toEqual([]);
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(page.getByRole("alert")).toBeVisible();
+    await expect.element(next === "retry" ? retryButton() : signInButton()).toBeVisible();
+    await expect.element(existingWay()).toHaveFocus();
+  });
+
+  it("asks for a sign-in on the page again when the server no longer knows the session at the acceptance", async () => {
+    const acceptInvitation = vi.fn<Operations["acceptInvitation"]>().mockRejectedValueOnce(SIGNED_OUT()).mockResolvedValueOnce(accepted());
+    await renderApp(invitationClient({ acceptInvitation }).client, address);
+    await existingWay().click();
+    await signInHere();
+    await expect.element(page.getByRole("alert").getByText(t("invitation.not-accepted"), { exact: true })).toBeVisible();
+    expect(retryButton().elements()).toEqual([]);
+    await signInHere();
+    await expect.element(joined()).toBeVisible();
+    expect(acceptInvitation).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["another person has signed in", ANOTHER_IN_COMPANY],
+    ["the session that the page made has ended", undefined],
+  ] as const)("Försök igen never accepts with a session that the page did not make: when %s in another tab since, it asks for a sign-in on the page again", async (_case, now) => {
+    const acceptInvitation = vi.fn<Operations["acceptInvitation"]>().mockRejectedValueOnce(refusal(500, "internal-error", "Made-up detail."));
+    const { client, browser } = invitationClient({ acceptInvitation });
+    const accepters: (Session | undefined)[] = [];
+    await renderApp(client, address);
+    await existingWay().click();
+    await signInHere();
+    await expect.element(notAccepted()).toBeVisible();
+    acceptInvitation.mockImplementation(() => {
+      accepters.push(browser.session);
+      return Promise.resolve(accepted());
+    });
+    browser.session = now;
+    await retryButton().click();
+    await expect.element(page.getByRole("alert").getByText(t("invitation.not-accepted"), { exact: true })).toBeVisible();
+    await expect.element(signInButton()).toBeVisible();
+    expect(acceptInvitation).toHaveBeenCalledTimes(1);
+    await signInHere();
+    await expect.element(joined()).toBeVisible();
+    expect(accepters).toEqual([NORA]);
+  });
+
+  it("asks for a sign-in on the page again when it could not read whose session it made", async () => {
+    const { client, browser } = invitationClient();
+    let reads = 0;
+    const acceptInvitation = vi.fn<Operations["acceptInvitation"]>().mockRejectedValueOnce(refusal(500, "internal-error", "Made-up detail.")).mockResolvedValueOnce(accepted());
+    await renderApp(
+      fakeClient({
+        ...client,
+        acceptInvitation,
+        getSession: (options) => {
+          if (browser.session !== undefined) {
+            reads += 1;
+            if (reads === 1) {
+              return Promise.reject(refusal(500, "internal-error", "Made-up detail."));
+            }
+          }
+          return client.getSession(options);
+        },
+      }),
+      address,
+    );
+    await existingWay().click();
+    await signInHere();
+    await expect.element(notAccepted()).toBeVisible();
+    await retryButton().click();
+    await expect.element(page.getByRole("alert").getByText(t("invitation.not-accepted"), { exact: true })).toBeVisible();
+    expect(acceptInvitation).toHaveBeenCalledTimes(1);
+    await signInHere();
+    await expect.element(joined()).toBeVisible();
+  });
+
+  it("shows the failure again when Försök igen cannot read the session, and accepts at the next try", async () => {
+    const { client, browser } = invitationClient();
+    let reads = 0;
+    const acceptInvitation = vi.fn<Operations["acceptInvitation"]>().mockRejectedValueOnce(refusal(503, "server-busy", "Made-up detail of a busy server.")).mockResolvedValueOnce(accepted());
+    await renderApp(
+      fakeClient({
+        ...client,
+        acceptInvitation,
+        getSession: (options) => {
+          if (browser.session !== undefined) {
+            reads += 1;
+            if (reads === 2) {
+              return Promise.reject(refusal(500, "internal-error", "Made-up detail.", { errorId: ERROR_ID }));
+            }
+          }
+          return client.getSession(options);
+        },
+      }),
+      address,
+    );
+    await existingWay().click();
+    await signInHere();
+    await expect.element(page.getByRole("alert").getByText("Made-up detail of a busy server.")).toBeVisible();
+    await retryButton().click();
+    await expect.element(notAccepted()).toBeVisible();
+    await expect.element(page.getByRole("button", { name: t("outside.copy-error-id") })).toBeVisible();
+    expect(acceptInvitation).toHaveBeenCalledTimes(1);
+    await retryButton().click();
+    await expect.element(joined()).toBeVisible();
+    expect(acceptInvitation).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -587,6 +914,7 @@ describe("nothing kept (W3)", () => {
     await expectNowhere(TOKEN);
     await expectNowhere(URI);
     await expectNowhere(SECRET);
+    await expectNowhere(GROUPED);
     // The page's one way on: nothing of the secret goes with it to the next page.
     await page.getByRole("button", { name: t("outside.sign-in-again") }).click();
     await expect.element(page.getByLabelText(t("login.identifier"))).toBeVisible();
@@ -594,6 +922,7 @@ describe("nothing kept (W3)", () => {
     await expectNowhere(TOKEN);
     await expectNowhere(URI);
     await expectNowhere(SECRET);
+    await expectNowhere(GROUPED);
   });
 
   it("keeps the token, the login challenge and the picker's notice in no storage and no history state, through a sign-in with a code on the page and the picker", async () => {

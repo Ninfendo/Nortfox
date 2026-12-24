@@ -22,9 +22,14 @@
 // first, since the signed-in routes have no login page. Focus moves to the
 // notice, which takes the form's place. Offline, the page's bar shows over
 // the notice, and "Logga in" needs a connection (shared/sign-in-again.tsx).
+// A change of the session leaves the page as it is (router.tsx), so the
+// session that counts is the one that is live when the reset answers. When
+// the read after it fails, the app's failed look takes the page away, and
+// the router gives the page its notice back: the form of a used link never
+// shows again.
 
 import type { Session } from "@nortfox/client";
-import { message } from "@nortfox/i18n";
+import { message, type Message } from "@nortfox/i18n";
 import { Button, buttonVariants } from "@nortfox/ui";
 import { CircleCheck } from "lucide-react";
 import { useEffect, useRef, useState, type SubmitEvent } from "react";
@@ -46,9 +51,11 @@ export interface ResetPageProps {
   readonly session?: Session | undefined;
   /** Sends the person on to the login page, with its notice (landing.ts). */
   readonly onLand: Land;
+  /** The notice that this page gave and that still waits for the login page, which the router keeps in memory: the page shows it in place. */
+  readonly notice?: Message | undefined;
 }
 
-export default function ResetPage({ session, onLand }: ResetPageProps) {
+export default function ResetPage({ session, onLand, notice }: ResetPageProps) {
   const { t } = texts;
   const client = useClient();
   const { read } = useSession();
@@ -61,7 +68,12 @@ export default function ResetPage({ session, onLand }: ResetPageProps) {
   const [error, setError] = useState<string | undefined>(undefined);
   const [shown, setShown] = useState<FormMessage | undefined>(undefined);
   const [busy, setBusy] = useState(false);
-  const [outcome, setOutcome] = useState<"gone" | "changed" | undefined>(undefined);
+  const [outcome, setOutcome] = useState<"gone" | "changed" | undefined>(notice === undefined ? undefined : "changed");
+  // The session as last rendered, which may have changed while the reset ran.
+  const live = useRef(session);
+  useEffect(() => {
+    live.current = session;
+  }, [session]);
   useEffect(() => {
     input.current?.focus();
   }, []);
@@ -93,11 +105,12 @@ export default function ResetPage({ session, onLand }: ResetPageProps) {
       return;
     }
     onLand({ path: "/login", notice: message("reset.done") });
-    if (session !== undefined) {
+    if (live.current !== undefined) {
       // The reset ended this browser's session when it was the person's own: the read finds it ended, and the login page follows.
       await read();
-      setOutcome("changed");
     }
+    // Signed out, the login page has taken this page's place.
+    setOutcome("changed");
   };
 
   const submit = (event: SubmitEvent<HTMLFormElement>) => {

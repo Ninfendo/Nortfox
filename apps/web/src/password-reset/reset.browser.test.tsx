@@ -16,9 +16,10 @@ import type { Operations, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
-import { ANOTHER_IN_COMPANY, NO_METHODS, SESSION, SIGNED_OUT, companiesPage, fakeClient, refusal } from "../../test/fake-client.ts";
+import { ANOTHER_IN_COMPANY, COMPANY_B, NO_METHODS, SESSION, SIGNED_OUT, companiesPage, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
 import { expectNowhere } from "../../test/nowhere.ts";
 import { renderApp, renderAppInHistory } from "../../test/render-app.tsx";
+import { TAB_CHANNEL } from "../app/tabs.ts";
 
 const { t } = translator("sv", sv);
 
@@ -168,6 +169,8 @@ describe("the reset page (W4)", () => {
     await expect.element(page.getByRole("heading", { level: 1, name: t("reset.title") })).toBeVisible();
     await expect.element(newPassword()).toHaveFocus();
     await expect.element(newPassword()).toHaveAttribute("autocomplete", "new-password");
+    // Also when "Visa lösenord" shows it as text, no spell checker reads it.
+    await expect.element(newPassword()).toHaveAttribute("spellcheck", "false");
     await expect.element(page.getByText(t("invitation.password-hint"))).toBeVisible();
     await newPassword().fill(NEW_PASSWORD);
     await verifyButton().click();
@@ -315,6 +318,66 @@ describe("the reset page (W4)", () => {
     await expect.element(resetNotice()).toBeVisible();
     expect(logout.mock.calls[0]?.[0].idempotencyKey).toMatch(UUID);
     expect(app.location()).toBe("/login");
+  });
+
+  it("keeps the notice in place when the other person's session moves to another company, which another tab chose", async () => {
+    const { client, browser, calls } = resetClient({ session: ANOTHER_IN_COMPANY });
+    await renderApp(client, address);
+    await newPassword().fill(NEW_PASSWORD);
+    await verifyButton().click();
+    await expect.element(resetNotice()).toBeVisible();
+    const reads = calls.filter((call) => call === "getSession").length;
+    browser.session = { ...ANOTHER_IN_COMPANY, company: COMPANY_B };
+    window.dispatchEvent(new Event("focus"));
+    await expect.poll(() => calls.filter((call) => call === "getSession").length).toBeGreaterThan(reads);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await expect.element(resetNotice()).toBeVisible();
+    expect(newPassword().elements()).toEqual([]);
+    expect(calls.filter((call) => call === "resetPassword")).toHaveLength(1);
+  });
+
+  it("with another person's session live, shows the notice, never the form again, when the read after the reset fails and Försök igen then reads the session", async () => {
+    let unreadable = false;
+    const { client, calls } = resetClient({
+      getSession: () => (unreadable ? Promise.reject(refusal(500, "internal-error", "Made-up detail.")) : Promise.resolve(ANOTHER_IN_COMPANY)),
+      resetPassword: () => {
+        calls.push("resetPassword");
+        unreadable = true;
+        return Promise.resolve();
+      },
+    });
+    const app = await renderApp(client, address);
+    await newPassword().fill(NEW_PASSWORD);
+    await verifyButton().click();
+    await expect.element(page.getByRole("alert").getByText(t("app.session-failed"))).toBeVisible();
+    unreadable = false;
+    await page.getByRole("button", { name: t("outside.retry") }).click();
+    await expect.element(resetNotice()).toBeVisible();
+    await expect.element(page.getByRole("status")).toHaveFocus();
+    expect(newPassword().elements()).toEqual([]);
+    expect(app.location()).toBe(address);
+    expect(calls.filter((call) => call === "resetPassword")).toHaveLength(1);
+  });
+
+  it("shows the notice in place when another tab signs a person in while the reset runs, and keeps what the person had filled in meanwhile", async () => {
+    const answer = deferred<undefined>();
+    const { client, browser } = resetClient({ resetPassword: () => answer.promise });
+    const app = await renderApp(client, address);
+    await newPassword().fill(NEW_PASSWORD);
+    await verifyButton().click();
+    await expect.element(verifyButton()).toHaveAttribute("aria-busy", "true");
+    browser.session = ANOTHER_IN_COMPANY;
+    const other = new BroadcastChannel(TAB_CHANNEL);
+    other.postMessage({ news: "signed-in" });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    other.close();
+    await expect.element(newPassword()).toHaveValue(NEW_PASSWORD);
+    await expect.element(verifyButton()).toHaveAttribute("aria-busy", "true");
+    answer.resolve(undefined);
+    await expect.element(resetNotice()).toBeVisible();
+    expect(app.location()).toBe(address);
+    expect(loginShown().elements()).toEqual([]);
+    await expect.element(page.getByRole("button", { name: t("outside.sign-in-again") })).toBeVisible();
   });
 
   it("with another person's session live and the browser offline, shows the bar over the notice in place, and Logga in needs a connection, since it logs out first", async () => {

@@ -22,7 +22,8 @@
 // invitation page, where it shows when a radio is chosen and focus stays on
 // the radio (login.md, section 7). A page whose own call follows the
 // sign-in, as the invitation page's acceptance does, can keep "Logga in"
-// busy while that call runs again, so no second sign-in starts meanwhile.
+// busy while that call runs, also when the form shows anew meanwhile, so no
+// second sign-in starts.
 
 import { Button, Field, FieldError, FieldLabel, Input } from "@nortfox/ui";
 import { CircleAlert, Clock, Eye, EyeOff } from "lucide-react";
@@ -82,7 +83,7 @@ export interface LoginFormProps {
   readonly links?: boolean | undefined;
   /** Whether the form takes focus as it mounts, to its first field or to the refusal it shows; true by default. */
   readonly takesFocus?: boolean | undefined;
-  /** The page's own call after the sign-in runs again: "Logga in" is busy, and takes no click and no Enter. */
+  /** The page's own call after the sign-in runs: "Logga in" is busy, and takes no click and no Enter, also when the form shows anew meanwhile. */
   readonly busy?: boolean | undefined;
 }
 

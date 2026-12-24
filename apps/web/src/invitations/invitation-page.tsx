@@ -15,24 +15,25 @@
 // in" logs that session out first, since the signed-in routes have no login
 // page (shared/sign-in-again.tsx); offline, that logout needs a connection.
 // The router keeps the secret in memory while its address shows (secret,
-// onSecret): a change of the session, such as another tab's logout or
-// sign-in, mounts the page anew, and the page shows the secret again from
-// there, not the used link. acceptInvitation takes no key, so a lost answer
-// cannot be read again: "Försök igen" is a new call, which then gets the
-// dead link's text.
+// onSecret): when the session cannot be read after another tab's news, the
+// app's failed look takes the page away, and the page then shows the secret
+// again from there, not the used link. acceptInvitation takes no key, so a
+// lost answer cannot be read again: "Försök igen" is a new call, which then
+// gets the dead link's text.
 //
 // "Koppla ihop med befintligt NortFox ID" signs the person in on the page,
 // with the password and the code only: another sign-in would leave the page
 // and lose the token. It does so also with a session live, so the
-// invitation goes to the NortFox ID that signed in here, never to a session
-// that the page did not make. The page accepts first, and only then tells
-// the session of the sign-in, which mounts the routes anew: so it keeps its
-// token and its step. Then the company picker shows "Du är nu med i
-// {företag}." (landing.ts). A failure of the acceptance after the sign-in
-// shows on the page, and its "Försök igen" accepts again with the session
-// that the page made; "Logga in" is busy meanwhile, so no second sign-in
-// starts. The form takes no focus as it shows: focus stays on the radio,
-// whose arrows move between the two ways (login.md, section 7).
+// invitation goes to the NortFox ID that signed in here
+// (existing-identity.tsx). Then the company picker shows "Du är nu med i
+// {företag}." (landing.ts).
+//
+// A change of the session leaves the page as it is (router.tsx), with its
+// token, its choice and its step: a tab that comes back reads the session,
+// and finds the one that the page's own sign-in made. The page then names
+// that person. Until such a read it names no one, once its sign-in has
+// replaced another person's session. When "Logga ut från NortFox" goes with
+// the session it ended, focus moves to the heading.
 //
 // invitation-link-invalid gets one text whatever its cause, and so does a
 // token of another form, under the page's heading: "Inbjudan" when the
@@ -40,15 +41,12 @@
 // starts on the heading as the page loads, and moves to the text when an
 // action brought it (login.md, sections 1 and 7). A read that failed
 // offline shows the page's bar, and runs again once the browser is back.
-// Once the page's own sign-in has replaced another person's session, the
-// page no longer names that person.
 // already-member and email-taken come with no pointer, so they show as the
 // form's own message, with the server's text; a field problem of the new
 // identity shows on its field. The token, the challenge and the URI stay in
 // memory, in no storage, history state or log.
 
 import type { Invitation, Session } from "@nortfox/client";
-import { message } from "@nortfox/i18n";
 import { Button, RadioGroup, RadioGroupItem } from "@nortfox/ui";
 import { useEffect, useId, useRef, useState, type ReactElement, type SubmitEvent } from "react";
 import { useParams } from "react-router";
@@ -57,8 +55,7 @@ import { useClient } from "../api/client.ts";
 import type { Land } from "../app/landing.ts";
 import { useOnline } from "../app/online.ts";
 import { OutsidePage } from "../app/outside.tsx";
-import { useSession } from "../app/session.tsx";
-import { LoginForm, type FormMessage } from "../login/login-form.tsx";
+import type { FormMessage } from "../login/login-form.tsx";
 import { PasswordField, TextField } from "../shared/fields.tsx";
 import { FocusedHeading } from "../shared/focused-heading.tsx";
 import { OfflineBar, PageMessage, PageRefusal, actionMessage } from "../shared/page-message.tsx";
@@ -66,6 +63,8 @@ import { QrCode } from "../shared/qr-code.tsx";
 import { SignInAgain } from "../shared/sign-in-again.tsx";
 import { SignedInAs } from "../shared/signed-in-as.tsx";
 import { texts } from "../texts.ts";
+import { ExistingIdentity, useJoining } from "./existing-identity.tsx";
+import { isGone } from "./link.ts";
 
 export interface InvitationPageProps {
   /** The browser's session, or none. */
@@ -81,17 +80,8 @@ export interface InvitationPageProps {
 /** The invitation as the page reads it. */
 type Read = { readonly status: "loading" } | { readonly status: "shown"; readonly invitation: Invitation } | { readonly status: "failed"; readonly failure: Failure } | { readonly status: "gone" };
 
-/**
- * Whether a failure says that the link does not work, whatever the cause:
- * invitation-link-invalid, or a token of another form, which the server
- * refuses as a field problem at /token, which no field of the page holds.
- */
-function isGone(failure: Failure): boolean {
-  return failure.kind === "refused" && (failure.problem.code === "invitation-link-invalid" || (failure.problem.errors ?? []).some((problem) => problem.pointer === "/token"));
-}
-
 export default function InvitationPage({ session, onLand, secret, onSecret }: InvitationPageProps): ReactElement {
-  // A change of the session mounts the page anew: the secret that it showed stays, and the used link is not read again.
+  // The failed look of a session that cannot be read takes the page away: the secret that it showed stays, and the used link is not read again.
   return secret === undefined ? <InvitationRead session={session} onLand={onLand} onSecret={onSecret} /> : <SecretShownOnce uri={secret} signedIn={session !== undefined} onLand={onLand} />;
 }
 
@@ -194,18 +184,18 @@ function Invited({
   const groupLabel = useId();
   const [way, setWay] = useState<"new" | "existing" | undefined>(undefined);
   const [gone, setGone] = useState(false);
-  // Once the page's own sign-in succeeded, the browser's session is that one, which the page has not read: it names no one.
-  const [signedInHere, setSignedInHere] = useState(false);
+  const joining = useJoining({ token, invitation, session, onOffline: recheck, onLand, onGone: setGone });
   if (gone) {
     return <LinkGone company={invitation.companyName} />;
   }
   return (
     <OutsidePage>
       <OfflineBar online={online} />
-      <FocusedHeading level={1} text={t("invitation.title", { company: invitation.companyName })} />
+      <FocusedHeading level={1} text={t("invitation.title", { company: invitation.companyName })} person={session?.user.id} />
       <p>{t("invitation.invited-by", { inviter: invitation.inviterName, company: invitation.companyName })}</p>
       <p className="text-muted-foreground">{t("invitation.sent-to", { name: invitation.name, email: invitation.email })}</p>
-      {session !== undefined && !signedInHere && <SignedInAs user={session.user} online={online} onOffline={recheck} />}
+      {/* The page's own sign-in replaced that person's session, which the page has not read again: it names no one. */}
+      {session !== undefined && session.user.id !== joining.replaced && <SignedInAs user={session.user} online={online} onOffline={recheck} />}
       <p id={groupLabel} className="font-medium">
         {t("invitation.how")}
       </p>
@@ -215,6 +205,7 @@ function Invited({
         value={way ?? null}
         onValueChange={(value) => {
           setWay(value === "new" ? "new" : "existing");
+          joining.chose();
         }}
       >
         {(["new", "existing"] as const).map((one) => (
@@ -224,20 +215,8 @@ function Invited({
           </label>
         ))}
       </RadioGroup>
-      {way === "new" && <NewIdentity token={token} invitation={invitation} online={online} onOffline={recheck} onCreated={onSecret} onGone={setGone} />}
-      {way === "existing" && (
-        <ExistingIdentity
-          token={token}
-          invitation={invitation}
-          online={online}
-          onOffline={recheck}
-          onLand={onLand}
-          onGone={setGone}
-          onSignedInHere={() => {
-            setSignedInHere(true);
-          }}
-        />
-      )}
+      {way === "new" && <NewIdentity token={token} invitation={invitation} online={online} accepting={joining.accepting} onOffline={recheck} onCreated={onSecret} onGone={setGone} />}
+      {way === "existing" && <ExistingIdentity joining={joining} online={online} onOffline={recheck} />}
     </OutsidePage>
   );
 }
@@ -253,6 +232,7 @@ function NewIdentity({
   token,
   invitation,
   online,
+  accepting,
   onOffline,
   onCreated,
   onGone,
@@ -260,6 +240,8 @@ function NewIdentity({
   readonly token: string;
   readonly invitation: Invitation;
   readonly online: boolean;
+  /** An acceptance of the other way runs: "Skapa NortFox ID" is busy, so the invitation is accepted once. */
+  readonly accepting: boolean;
   /** A call failed while the browser says it is offline: the page reads it again, and shows its bar. */
   readonly onOffline: () => void;
   readonly onCreated: (uri: string) => void;
@@ -361,7 +343,7 @@ function NewIdentity({
         error={errors.password}
         inputRef={passwordInput}
       />
-      <Button type="submit" className="h-10 w-full" busy={busy} disabledReason={online ? undefined : t("outside.needs-connection")}>
+      <Button type="submit" className="h-10 w-full" busy={busy || accepting} disabledReason={online ? undefined : t("outside.needs-connection")}>
         {t("invitation.create")}
       </Button>
     </form>
@@ -407,68 +389,5 @@ function SecretShownOnce({ uri, signedIn, onLand }: { readonly uri: string; read
         }}
       />
     </OutsidePage>
-  );
-}
-
-/** "Koppla ihop med befintligt NortFox ID": the login form on the page, then the acceptance with the session it made. */
-function ExistingIdentity({
-  token,
-  invitation,
-  online,
-  onOffline,
-  onLand,
-  onGone,
-  onSignedInHere,
-}: {
-  readonly token: string;
-  readonly invitation: Invitation;
-  readonly online: boolean;
-  readonly onOffline: () => void;
-  readonly onLand: Land;
-  readonly onGone: (gone: true) => void;
-  /** The page's own sign-in succeeded: the browser's session is now the one it made. */
-  readonly onSignedInHere: () => void;
-}) {
-  const { t } = texts;
-  const client = useClient();
-  const { signedIn } = useSession();
-  const [shown, setShown] = useState<FormMessage | undefined>(undefined);
-  // One acceptance at a time: "Logga in" is busy, and takes no click and no Enter, while "Försök igen" accepts again, and stays so once it has accepted, until the page goes; "Försök igen" goes as the acceptance starts.
-  const [accepting, setAccepting] = useState(false);
-
-  /**
-   * Accepts with the session that the page's sign-in made, and only then
-   * tells the session, which mounts the routes anew. The landing waits for
-   * that read, so the picker of a session that the sign-in replaced never
-   * shows.
-   */
-  const accept = async () => {
-    setAccepting(true);
-    onSignedInHere();
-    setShown(undefined);
-    try {
-      await call((options) => client.acceptInvitation({ token }, options));
-    } catch (error) {
-      setAccepting(false);
-      const failure = failureOf(error);
-      if (isGone(failure)) {
-        onGone(true);
-      } else {
-        if (failure.kind === "offline") {
-          onOffline();
-        }
-        setShown(actionMessage(failure, t("invitation.not-accepted")));
-      }
-      return;
-    }
-    onLand({ path: "/companies", notice: message("invitation.joined", { company: invitation.companyName }), afterRead: true });
-    await signedIn();
-  };
-
-  return (
-    <div className="flex flex-col gap-4">
-      {shown !== undefined && <PageMessage message={shown} disabledReason={online ? undefined : t("outside.needs-connection")} onRetry={() => void accept()} />}
-      <LoginForm online={online} onSignedIn={accept} onOffline={onOffline} takesFocus={false} busy={accepting} />
-    </div>
   );
 }

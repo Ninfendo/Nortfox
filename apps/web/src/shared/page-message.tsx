@@ -10,10 +10,14 @@
 // the person is not signed in, which holds only for a sign-in. Focus moves
 // to the message when it shows. A 401 has signed the page out, and offline
 // shows the page's bar, so neither gives a message. The bar is here too.
+// A message can stand alone, in the form's place, when only a new call is
+// left to make: "Försök igen" is then the view's primary, also under a
+// warning, and busy while it runs.
 // PageRefusal is a page's one text in place of its form, such as a dead
 // link's, in the refusal's look: focus moves to it when an action brought
 // it.
 
+import { Button } from "@nortfox/ui";
 import { CircleAlert, Clock, WifiOff } from "lucide-react";
 import { useEffect, useRef, type Ref } from "react";
 import type { Failure } from "../api/call.ts";
@@ -41,10 +45,16 @@ export function actionMessage(failure: Failure, notDone: string): FormMessage | 
 
 export interface PageMessageProps {
   readonly message: FormMessage;
-  /** "Försök igen" of the server-failed look. */
+  /** "Försök igen" of the server-failed look, and of every look when the message stands alone. */
   readonly onRetry: () => void;
   /** Why "Försök igen" cannot send now, such as "Kräver anslutning" while offline. */
   readonly disabledReason?: string | undefined;
+  /** Whether it stands in the form's place: "Försök igen" is then the view's primary. */
+  readonly alone?: boolean | undefined;
+  /** Whether "Försök igen" runs. */
+  readonly busy?: boolean | undefined;
+  /** Whether focus moves to it when it shows: when an action brought it. */
+  readonly takesFocus?: boolean | undefined;
 }
 
 /** A refusal's or a warning's look: the tint, the icon and the text, an alert that can take focus. */
@@ -67,16 +77,27 @@ function Look({ look, text, ref }: { readonly look: "refusal" | "warning"; reado
   );
 }
 
-/** The message, which takes focus when it shows. The server-failed look's "Försök igen" is an outline button, so the form keeps its one primary. */
-export function PageMessage({ message, onRetry, disabledReason }: PageMessageProps) {
+/** The message, which takes focus when it shows. In a form, the server-failed look's "Försök igen" is an outline button, so the form keeps its one primary. */
+export function PageMessage({ message, onRetry, disabledReason, alone = false, busy, takesFocus = true }: PageMessageProps) {
   const own = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    own.current?.focus();
-  }, [message]);
+    if (takesFocus) {
+      own.current?.focus();
+    }
+  }, [message, takesFocus]);
   if (message.look === "server") {
-    return <ServerFailed ref={own} text={message.text} errorId={message.errorId} inForm disabledReason={disabledReason} onRetry={onRetry} />;
+    return <ServerFailed ref={own} text={message.text} errorId={message.errorId} inForm={!alone} busy={busy} disabledReason={disabledReason} onRetry={onRetry} />;
   }
-  return <Look ref={own} look={message.look} text={message.text} />;
+  return (
+    <>
+      <Look ref={own} look={message.look} text={message.text} />
+      {alone && (
+        <Button type="button" className="h-10 w-full" busy={busy} disabledReason={disabledReason} onClick={onRetry}>
+          {texts.t("outside.retry")}
+        </Button>
+      )}
+    </>
+  );
 }
 
 export interface PageRefusalProps {

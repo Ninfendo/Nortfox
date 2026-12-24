@@ -26,7 +26,12 @@
 // stacks on its letters, so it never covers the page's own words. A filter
 // never hides the chosen company. Approve and Deny act only once the gate
 // of D42 is open (gate.ts). Each takes a key, and "Försök igen" of their
-// failure sends the same key, also only once the gate is open. The
+// failure sends the same key, also only once the gate is open. An approve
+// always sends the choice that the page shows: a change of the company or
+// the scopes takes a failed approve's message away, and "Försök igen" after
+// a change made while the approve ran sends the new choice, with a new key.
+// A refused or missing choice shows at its place and takes focus: the
+// refused company, the first company, or the first scope. The
 // answer's redirectTo is a secret shown once: the browser goes there at
 // once through leaveFor, and the page keeps it nowhere. A request that no
 // longer works, 422 authorization-request-invalid and 409
@@ -47,8 +52,8 @@
 // parts: the page's default export and its props (ConsentPageProps),
 // isRequestId (request-id.ts), SignedInAs (shared/signed-in-as.tsx),
 // SCOPE_LABELS (scope-labels.ts), useGate (gate.ts), and the parts below,
-// ConsentClient, ScopeChoice, CompanyChoice with focusCompanyChoice,
-// ConsentButtons, BankIdOffer (BankIdOfferProps) and RequestGone
+// ConsentClient, ScopeChoice with focusScopeChoice, CompanyChoice with
+// focusCompanyChoice, ConsentButtons, BankIdOffer (BankIdOfferProps) and RequestGone
 // (RequestGoneProps), the start-again text.
 
 import type { AuthorizationRequest, CompanySummary, LoginMethods, Scope, Session } from "@nortfox/client";
@@ -323,16 +328,19 @@ export function ScopeChoice({
   kept,
   onKeptChange,
   error,
+  group,
 }: {
   readonly scopes: readonly Scope[];
   readonly kept: readonly Scope[];
   readonly onKeptChange: (kept: readonly Scope[]) => void;
   readonly error: string | undefined;
+  /** The choice's element: when it is refused or no scope is kept, focus goes to its first scope (focusScopeChoice). */
+  readonly group?: RefObject<HTMLFieldSetElement | null> | undefined;
 }) {
   const { t } = texts;
   const errorId = useId();
   return (
-    <fieldset className="flex flex-col gap-2" aria-describedby={error === undefined ? undefined : errorId}>
+    <fieldset ref={group} className="flex flex-col gap-2" aria-describedby={error === undefined ? undefined : errorId}>
       <legend className="mb-2 font-medium">{t("consent.scopes")}</legend>
       {scopes.map((scope) => (
         <label key={scope} className="flex items-center gap-3">
@@ -348,6 +356,11 @@ export function ScopeChoice({
       <FieldError id={errorId}>{error}</FieldError>
     </fieldset>
   );
+}
+
+/** Focus where the scopes are refused, or none is kept: the choice's first scope (rules.md, section 3). */
+export function focusScopeChoice(choice: HTMLElement | null): void {
+  choice?.querySelector<HTMLElement>("[role=checkbox]")?.focus();
 }
 
 /**
@@ -367,7 +380,7 @@ export function CompanyChoice({
   readonly chosen: string | undefined;
   readonly onChoose: (companyId: string) => void;
   readonly error: string | undefined;
-  /** The choice's element: when a company is missing, focus goes to its first company, or to the filter when it shows none (focusCompanyChoice). */
+  /** The choice's element: when a company is missing or refused, focus goes there (focusCompanyChoice). */
   readonly list: RefObject<HTMLDivElement | null>;
 }) {
   const { t } = texts;
@@ -425,9 +438,10 @@ export function CompanyChoice({
   );
 }
 
-/** Focus where a company is missing: the choice's first company, or its filter when the filter shows none (login.md, section 6). */
+/** Focus where a company is refused, the chosen one, or missing, the first one, or the filter when it shows none (login.md, section 6). */
 export function focusCompanyChoice(choice: HTMLElement | null): void {
-  (choice?.querySelector<HTMLElement>("[role=radio]") ?? choice?.querySelector<HTMLElement>("input[type=search]"))?.focus();
+  const find = (what: string) => choice?.querySelector<HTMLElement>(what);
+  (find("[role=radio][aria-checked=true]") ?? find("[role=radio]") ?? find("input[type=search]"))?.focus();
 }
 
 /** "Avböj" (outline) and "Godkänn" (primary), side by side and right-aligned from 600 px, stacked under it (login.md, section 1). */
@@ -461,15 +475,25 @@ export function ConsentButtons({
 
 /** What went wrong with the person's choice, at its place. */
 interface ChoiceErrors {
-  readonly scopes?: string;
-  readonly company?: string;
+  readonly scopes?: string | undefined;
+  readonly company?: string | undefined;
+}
+
+/** What the person chose: the company, if any, and the scopes kept. */
+interface Choice {
+  readonly companyId: string | undefined;
+  readonly scopes: readonly Scope[];
+}
+
+/** An action's write: an approve with the choice that it sends, or a deny, which carries none. */
+interface Action {
+  readonly choice: Choice | undefined;
+  readonly sending: KeyedWrite<{ readonly redirectTo: string }>;
 }
 
 /** The last action's failure, with the write that "Försök igen" sends again. */
-interface ActionFailure {
+interface ActionFailure extends Action {
   readonly message: FormMessage;
-  readonly action: "approve" | "deny";
-  readonly sending: KeyedWrite<{ readonly redirectTo: string }>;
 }
 
 /** The request read: who is signed in, the client, the scopes, the companies and the buttons. */
@@ -478,20 +502,27 @@ function Consent({ session, requestId, request }: { readonly session: Session; r
   const client = useClient();
   const { online, recheck } = useOnline();
   const gateOpen = useGate();
+  const scopeGroup = useRef<HTMLFieldSetElement>(null);
   const list = useRef<HTMLDivElement>(null);
-  const [kept, setKept] = useState<readonly Scope[]>(request.scopes);
-  const [chosen, setChosen] = useState<string | undefined>(undefined);
+  const [choice, setChoice] = useState<Choice>({ companyId: undefined, scopes: request.scopes });
   const [errors, setErrors] = useState<ChoiceErrors>({});
   const [running, setRunning] = useState<"approve" | "deny" | undefined>(undefined);
   const [failure, setFailure] = useState<ActionFailure | undefined>(undefined);
   const [outcome, setOutcome] = useState<"gone" | "bankid" | "sent-back" | undefined>(undefined);
 
-  const send = async (action: "approve" | "deny", sending: KeyedWrite<{ readonly redirectTo: string }>) => {
-    setRunning(action);
+  /** Takes a changed choice: what was wrong with the part that changed goes, and so does a failed approve's message, whose "Försök igen" would send the old choice. */
+  const choose = (changed: Partial<Choice>, part: keyof ChoiceErrors) => {
+    setChoice((now) => ({ ...now, ...changed }));
+    setErrors((now) => ({ ...now, [part]: undefined }));
+    setFailure((now) => (now?.choice === undefined ? now : undefined));
+  };
+
+  const send = async (action: Action) => {
+    setRunning(action.choice === undefined ? "deny" : "approve");
     setFailure(undefined);
     setErrors({});
     try {
-      const { redirectTo } = await sending.run();
+      const { redirectTo } = await action.sending.run();
       // The answer is a secret shown once: the browser goes there at once, and the page keeps it nowhere.
       leaveFor(redirectTo);
       setOutcome("sent-back");
@@ -504,14 +535,16 @@ function Consent({ session, requestId, request }: { readonly session: Session; r
         setOutcome("bankid");
       } else if (code === "company-not-available") {
         setErrors({ company: t("consent.company-not-available") });
+        focusCompanyChoice(list.current);
       } else if (code === "scope-not-requested") {
         setErrors({ scopes: t("consent.scope-not-requested") });
+        focusScopeChoice(scopeGroup.current);
       } else {
         if (failed.kind === "offline") {
           recheck();
         }
-        const message = actionMessage(failed, action === "approve" ? t("consent.not-approved") : t("consent.not-denied"));
-        setFailure(message === undefined ? undefined : { message, action, sending });
+        const message = actionMessage(failed, action.choice === undefined ? t("consent.not-denied") : t("consent.not-approved"));
+        setFailure(message === undefined ? undefined : { ...action, message });
       }
     } finally {
       setRunning(undefined);
@@ -522,33 +555,28 @@ function Consent({ session, requestId, request }: { readonly session: Session; r
     if (running !== undefined || !gateOpen()) {
       return;
     }
-    const missing: ChoiceErrors = {
-      ...(chosen === undefined ? { company: t("consent.choose-company") } : {}),
-      ...(kept.length === 0 ? { scopes: t("consent.keep-one-scope") } : {}),
-    };
-    if (chosen === undefined || kept.length === 0) {
-      setErrors(missing);
+    const { companyId, scopes } = choice;
+    if (companyId === undefined || scopes.length === 0) {
+      setErrors({
+        company: companyId === undefined ? t("consent.choose-company") : undefined,
+        scopes: scopes.length === 0 ? t("consent.keep-one-scope") : undefined,
+      });
       setFailure(undefined);
-      if (chosen === undefined) {
+      if (companyId === undefined) {
         focusCompanyChoice(list.current);
+      } else {
+        focusScopeChoice(scopeGroup.current);
       }
       return;
     }
-    const scopes = [...kept];
-    void send(
-      "approve",
-      keyedWrite((options) => client.approveAuthorizationRequest({ requestId, companyId: chosen, scopes }, options)),
-    );
+    void send({ choice, sending: keyedWrite((options) => client.approveAuthorizationRequest({ requestId, companyId, scopes: [...scopes] }, options)) });
   };
 
   const deny = () => {
     if (running !== undefined || !gateOpen()) {
       return;
     }
-    void send(
-      "deny",
-      keyedWrite((options) => client.denyAuthorizationRequest({ requestId }, options)),
-    );
+    void send({ choice: undefined, sending: keyedWrite((options) => client.denyAuthorizationRequest({ requestId }, options)) });
   };
 
   if (outcome === "gone") {
@@ -576,13 +604,20 @@ function Consent({ session, requestId, request }: { readonly session: Session; r
             <p>{t("consent.no-company")}</p>
           ) : (
             <>
-              <ScopeChoice scopes={request.scopes} kept={kept} onKeptChange={setKept} error={errors.scopes} />
+              <ScopeChoice
+                scopes={request.scopes}
+                kept={choice.scopes}
+                onKeptChange={(scopes) => {
+                  choose({ scopes }, "scopes");
+                }}
+                error={errors.scopes}
+                group={scopeGroup}
+              />
               <CompanyChoice
                 companies={request.companies}
-                chosen={chosen}
+                chosen={choice.companyId}
                 onChoose={(companyId) => {
-                  setChosen(companyId);
-                  setErrors((now) => (now.scopes === undefined ? {} : { scopes: now.scopes }));
+                  choose({ companyId }, "company");
                 }}
                 error={errors.company}
                 list={list}
@@ -598,8 +633,13 @@ function Consent({ session, requestId, request }: { readonly session: Session; r
                 if (running !== undefined || !gateOpen()) {
                   return;
                 }
+                // The person changed the choice while the approve ran: the choice that the page shows goes, never the one that failed.
+                if (failure.choice !== undefined && failure.choice !== choice) {
+                  approve();
+                  return;
+                }
                 // The message goes as the call starts, so no second click comes while it runs.
-                void send(failure.action, failure.sending);
+                void send(failure);
               }}
             />
           )}

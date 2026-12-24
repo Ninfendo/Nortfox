@@ -53,7 +53,7 @@ All four share one size and one weight: 40 px tall, full column width, 14/20 px 
 
 ### QR codes
 
-BankID's animated QR code and the authenticator app's QR code: black on white, a quiet zone of four modules, never inverted, also in dark mode, on a white tile. The full-screen QR view is white as well.
+BankID's animated QR code and the authenticator app's QR code: black on white, a quiet zone of four modules, never inverted, also in dark mode and under the system's forced colours, on a white tile. The full-screen QR view is white as well.
 
 ### Where a brand rule and NortFox's rules clash
 
@@ -167,7 +167,7 @@ NortFox's own page. An AI client asks to work in NortFox for its person, who app
 
 **The one-second gate.** The two buttons act only after the page has been visible for one second, has had focus for one second, and has seen a pointer move or a key press. A click before that does nothing and sends nothing. The buttons look normal during the gate.
 
-**Missing choices** explain on click: `Välj ett företag.` at the company list, focus there, on the filter when it shows no company; `Behåll minst en behörighet.` at the scopes.
+**Missing choices** explain on click: `Välj ett företag.` at the company list, focus on its first company, or on the filter when it shows none; `Behåll minst en behörighet.` at the scopes, focus on the first. When both are missing, focus goes to the company list.
 
 **After the answer** the browser goes back to the client at once. Meanwhile one line: `Skickar dig tillbaka till {host}.`
 
@@ -175,7 +175,9 @@ NortFox's own page. An AI client asks to work in NortFox for its person, who app
 - `authorization-request-invalid`, `answer-shown-once`, or no id: `Begäran gäller inte längre. Gå tillbaka till programmet och börja om.`
 - `bankid-session-not-allowed`: the you-may-not look, `Du är inloggad med BankID. Ett program kan bara få åtkomst när du har loggat in med lösenord.` and `Logga in med lösenord`, which logs out and shows the form for the same request.
 - No company: `Du har inte tillgång till något företag, så programmet kan inte få åtkomst.` and only `Avböj`.
-- `company-not-available`: `Du har inte längre tillgång till företaget. Välj ett annat.` at the company list.
+- `company-not-available`: `Du har inte längre tillgång till företaget. Välj ett annat.` at the company list, focus on the refused company.
+- `scope-not-requested`: `En av behörigheterna hör inte till begäran. Godkänn igen.` at the scopes, focus on the first.
+- `Försök igen` after a failed approval sends the choice that the page shows: a change of the company or the scopes takes the failure's message away.
 
 **Keyboard.** Skip link, `Logga ut från NortFox`, the scopes (Space toggles), the filter, the company list (one Tab stop, arrows choose), `Avböj`, `Godkänn`. Focus starts on the heading, never on `Godkänn`.
 
@@ -211,7 +213,13 @@ Opened from the invitation mail's `Acceptera inbjudan`. The link works once, for
 
 **Koppla ihop med befintligt NortFox ID.** The page always signs the person in here, also with a live session, so the invitation goes to the NortFox ID that signed in on this page. Password and code only: another sign-in would leave the page and lose the token. Then it accepts and goes to the company picker with the notice `Du är nu med i {företag}.`
 
-**Errors.** `invitation-link-invalid`, one text for every cause: `Länken har blivit inaktiv. Be den som bjöd in dig att skicka en ny inbjudan.`, under the page's heading, `Inbjudan` when the page could not read the invitation. `already-member` and `email-taken` on the form. A field error at `/newIdentity/name` or `/newIdentity/password` on its field.
+When the acceptance fails after the sign-in, the page keeps its choice and the session it made:
+- A new call can mend it: the server failed or gave no answer, the browser went offline, a 429 or a 503. What did not happen (`Inbjudan är inte accepterad.`, or the server's text) and `Försök igen` (primary) take the form's place, since a used code signs no one in again. `Försök igen` accepts with the session that the page made, never with another's: when the browser's session is no longer that one, the form asks for the sign-in again, under `Inbjudan är inte accepterad.`
+- Any other refusal, such as `already-member`: the server's text above the form, at its password step.
+
+**A change of the browser's session**, from another tab or on the tab's return, leaves the page as it is, with its choice, its step and what the person has filled in. So do the pages of sections 8 and 9. Who is signed in follows the session. When `Logga ut från NortFox` goes with it, focus moves to the heading. Only when another tab tells of a change and the session then cannot be read does the server-failed look take the page away: after `Försök igen` the page shows its secret or its notice again, or starts from its first step.
+
+**Errors.** `invitation-link-invalid`, one text for every cause: `Länken har blivit inaktiv. Be den som bjöd in dig att skicka en ny inbjudan.`, under the page's heading, `Inbjudan` when the page could not read the invitation. `email-taken` on the form. A field error at `/newIdentity/name` or `/newIdentity/password` on its field.
 
 **Keyboard.** The choice is a radio group (arrows). Then the fields, then the primary. Focus starts on the heading; after the secret appears, on its heading.
 
@@ -236,9 +244,9 @@ Opened from the invitation mail's `Acceptera inbjudan`. The link works once, for
 For a signed-out person whose NortFox ID has no personnummer, to change the personal e-mail address or the mobile number with the recovery code made in the profile.
 
 - Heading `Använd återställningskod`. Two lines: `Har ditt NortFox ID inget personnummer kan du byta personlig e-post eller mobilnummer med återställningskoden.` and `Har du förlorat autentiseringsappen hjälper ett nytt mobilnummer inte. Be en systemadministratör att koppla bort ditt NortFox ID och bjuda in dig på nytt.`
-- `E-post`; `Återställningskod` (26 characters, any letter case, with or without hyphens, grouped `XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XX` when the field is left, `autocomplete="off"`); `Vad vill du ändra?` with `Mobilnummer` and `Personlig e-post`; the new value (`Nytt mobilnummer` or `Ny personlig e-post`); `Fortsätt` (primary); the link `Tillbaka`.
+- `E-post`; `Återställningskod` (26 characters, any letter case, with or without hyphens, grouped `XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XX` when the field is left, `autocomplete="off"`, `spellcheck="false"`); `Vad vill du ändra?` with `Mobilnummer` and `Personlig e-post`; the new value (`Nytt mobilnummer` or `Ny personlig e-post`); `Fortsätt` (primary); the link `Tillbaka`.
 - A mobile number holds at once and the code is used up: the login page with `Mobilnumret är ändrat. Logga in som vanligt.`
-- A new e-mail address gets a six-digit code valid for 20 minutes. Step 2: `Vi har skickat en kod med sex siffror till {adress}. Koden gäller i 20 minuter.`, `Verifieringskod`, `Verifiera`, and `Tillbaka`, which returns to step 1 with the recovery code cleared (rules.md section 3). Only then is the recovery code used up: the login page with `Din personliga e-post är ändrad. Logga in som vanligt.`
+- A new e-mail address gets a six-digit code valid for 20 minutes. Step 2: `Vi har skickat en kod med sex siffror till {adress}. Koden gäller i 20 minuter.`, `Verifieringskod` and `Verifiera`. Only when that code is verified is the recovery code used up: the login page with `Din personliga e-post är ändrad. Logga in som vanligt.` `Tillbaka` returns to step 1 with the codes cleared and the rest kept (rules.md section 3), and uses nothing up.
 - Refusals: `recovery-failed`, one text, `E-postadressen eller återställningskoden stämmer inte.`; `verification-failed` on the code field, `Koden stämmer inte.`; `mail-not-configured` and `email-taken` (at the second call): the server's text; 429.
 
 ## 10. API operations

@@ -71,7 +71,9 @@ test("an invited person makes a NortFox ID on the invitation page, signs in with
   // Nothing of the page keeps the token or the secret.
   const kept = await keptBy(page);
   expect(kept.text.includes(tokenOf(link))).toBe(false);
+  // The secret as the server gave it, and in the groups that the page shows.
   expect(kept.text.includes(secret)).toBe(false);
+  expect(kept.text.includes(grouped ?? "")).toBe(false);
   expect(kept.text.includes(password)).toBe(false);
   expect(kept.databases).toEqual([]);
   expect(kept.caches).toEqual([]);

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The tests' check that a page keeps no token (plan 2.17; issue #13, W1):
-// expectNowhere reads localStorage, sessionStorage, history.state and what
-// each IndexedDB store holds, and a value planted in any one of them fails
-// it. renderAppInHistory renders the app on the real window.history, so a
+// expectNowhere reads localStorage, sessionStorage, history.state, the name
+// of each IndexedDB database and of its stores, and what each store holds,
+// and a value planted in any one of them fails it. renderAppInHistory renders the app on the real window.history, so a
 // value in history state is there to be found, and puts the test page's own
 // address back when the test ends.
 
@@ -21,13 +21,19 @@ const TOKEN = "nfq_made-up-token-of-the-nowhere-test-0000000000000";
 
 const DATABASE = "nortfox-made-up-database-of-the-test";
 
-/** A database with one store that holds the value under the key, made the way a page would. */
-async function plantInIndexedDb(key: IDBValidKey, value: unknown): Promise<void> {
-  const opening = indexedDB.open(DATABASE, 1);
+/** The databases that a test made, which go when it ends. */
+const made = new Set<string>();
+
+/** An open database with the stores given, made the way a page would. */
+async function madeDatabase(name: string, stores: readonly string[]): Promise<IDBDatabase> {
+  made.add(name);
+  const opening = indexedDB.open(name, 1);
   opening.addEventListener("upgradeneeded", () => {
-    opening.result.createObjectStore("kept");
+    for (const store of stores) {
+      opening.result.createObjectStore(store);
+    }
   });
-  const database = await new Promise<IDBDatabase>((resolve, reject) => {
+  return new Promise<IDBDatabase>((resolve, reject) => {
     opening.addEventListener("success", () => {
       resolve(opening.result);
     });
@@ -35,6 +41,11 @@ async function plantInIndexedDb(key: IDBValidKey, value: unknown): Promise<void>
       reject(opening.error ?? new Error("The test's database did not open."));
     });
   });
+}
+
+/** A database with one store that holds the value under the key. */
+async function plantInIndexedDb(key: IDBValidKey, value: unknown): Promise<void> {
+  const database = await madeDatabase(DATABASE, ["kept"]);
   await new Promise<void>((resolve, reject) => {
     const writing = database.transaction("kept", "readwrite");
     writing.objectStore("kept").put(value, key);
@@ -51,15 +62,18 @@ async function plantInIndexedDb(key: IDBValidKey, value: unknown): Promise<void>
 afterEach(async () => {
   localStorage.clear();
   sessionStorage.clear();
-  await new Promise<void>((resolve) => {
-    const deleting = indexedDB.deleteDatabase(DATABASE);
-    deleting.addEventListener("success", () => {
-      resolve();
+  for (const name of made) {
+    await new Promise<void>((resolve) => {
+      const deleting = indexedDB.deleteDatabase(name);
+      deleting.addEventListener("success", () => {
+        resolve();
+      });
+      deleting.addEventListener("error", () => {
+        resolve();
+      });
     });
-    deleting.addEventListener("error", () => {
-      resolve();
-    });
-  });
+  }
+  made.clear();
 });
 
 describe("expectNowhere (plan 2.17)", () => {
@@ -114,6 +128,16 @@ describe("expectNowhere (plan 2.17)", () => {
     await plantInIndexedDb(key, value);
     expect(await placesHolding(TOKEN)).toEqual([`IndexedDB ${DATABASE}/kept`]);
     await expect(expectNowhere(TOKEN)).rejects.toThrow(DATABASE);
+  });
+
+  it.each([
+    ["the name of a database", `kept-${TOKEN}`, ["kept"]],
+    ["the name of a database with no store", `kept-${TOKEN}`, []],
+    ["the name of a store", DATABASE, ["other", `kept-${TOKEN}`]],
+  ])("fails when %s holds the value, though no store holds anything", async (_what, name, stores) => {
+    (await madeDatabase(name, stores)).close();
+    expect(await placesHolding(TOKEN)).toEqual([`IndexedDB ${name}`]);
+    await expect(expectNowhere(TOKEN)).rejects.toThrow(name);
   });
 
   it("refuses to look for an empty value, which every text holds", async () => {

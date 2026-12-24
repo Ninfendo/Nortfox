@@ -14,9 +14,10 @@ import type { Operations, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { ANOTHER_IN_COMPANY, NO_METHODS, SIGNED_OUT, fakeClient, refusal } from "../../test/fake-client.ts";
+import { ANOTHER_IN_COMPANY, COMPANY_B, NO_METHODS, SIGNED_OUT, fakeClient, refusal } from "../../test/fake-client.ts";
 import { expectNowhere } from "../../test/nowhere.ts";
 import { renderApp, renderAppInHistory } from "../../test/render-app.tsx";
+import { TAB_CHANNEL } from "../app/tabs.ts";
 import { groupedRecoveryCode } from "./recovery-page.tsx";
 
 const { t } = translator("sv", sv);
@@ -78,6 +79,8 @@ describe("the recovery screen (W5)", () => {
     await expect.element(page.getByText(t("recovery.lost-app"))).toBeVisible();
     await expect.element(emailField()).toHaveFocus();
     await expect.element(codeField()).toHaveAttribute("autocomplete", "off");
+    // The code is a secret, shown as text: a browser's spell checker may send what it checks to a server.
+    await expect.element(codeField()).toHaveAttribute("spellcheck", "false");
     await expect.element(page.getByRole("radio", { name: t("recovery.mobile") })).toHaveAttribute("aria-checked", "true");
     expect(app.location()).toBe("/login/recovery");
   });
@@ -100,6 +103,7 @@ describe("the recovery screen (W5)", () => {
     await expect.element(emailCodeField()).toHaveFocus();
     await expect.element(emailCodeField()).toHaveAttribute("autocomplete", "one-time-code");
     await expect.element(emailCodeField()).toHaveAttribute("inputmode", "numeric");
+    await expect.element(emailCodeField()).toHaveAttribute("spellcheck", "false");
     await emailCodeField().fill("12 34-56");
     await expect.element(emailCodeField()).toHaveValue("123456");
     await verifyButton().click();
@@ -310,14 +314,79 @@ describe("the recovery screen (W5)", () => {
   });
 });
 
+/** Another tab tells of a change of the browser's session, and this tab has read it. */
+async function anotherTabTells(news: "signed-in" | "signed-out" | "company"): Promise<void> {
+  const other = new BroadcastChannel(TAB_CHANNEL);
+  other.postMessage({ news });
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  other.close();
+}
+
+describe("a change of the browser's session while the screen shows (W5)", () => {
+  it.each([
+    ["another tab signs a person in", "signed-in", undefined, ANOTHER_IN_COMPANY],
+    ["another tab logs the person out", "signed-out", ANOTHER_IN_COMPANY, undefined],
+    ["another tab chooses another company", "company", ANOTHER_IN_COMPANY, { ...ANOTHER_IN_COMPANY, company: COMPANY_B }],
+  ] as const)("keeps the second step, and what the calls need, when %s: the mailed code still ends the change", async (_case, news, before, after) => {
+    const useRecoveryCode = vi.fn<Operations["useRecoveryCode"]>(() => Promise.resolve());
+    const { client, browser } = recoveryClient({ session: before, useRecoveryCode });
+    const app = await renderAppInHistory(client, "/login/recovery");
+    await fillStart("email");
+    await expect.element(emailCodeField()).toBeVisible();
+    await emailCodeField().fill("123");
+    browser.session = after;
+    await anotherTabTells(news);
+    await expect.element(emailCodeField()).toHaveValue("123");
+    // The page holds it all in memory: the change of the session wrote nothing down.
+    await expectNowhere(RECOVERY_CODE);
+    await expectNowhere("elin@example.com");
+    await expectNowhere(NEW_EMAIL);
+    await emailCodeField().fill("123456");
+    await verifyButton().click();
+    await expect.element(page.getByRole("status").getByText(t("recovery.email-done"))).toBeVisible();
+    expect(useRecoveryCode.mock.calls.map(([input]) => input)).toEqual([
+      { identifier: "elin@example.com", recoveryCode: RECOVERY_CODE, email: NEW_EMAIL },
+      { identifier: "elin@example.com", recoveryCode: RECOVERY_CODE, emailCode: "123456" },
+    ]);
+    // With a session live now, the notice stands in place; with none, the login page shows it.
+    expect(app.location()).toBe(after === undefined ? "/login" : "/login/recovery");
+  });
+
+  it("keeps the notice in place when the session moves to another company, and through the failed look of a session that cannot be read", async () => {
+    const done = () => page.getByRole("status").getByText(t("recovery.mobile-done"));
+    const session: { live: Session; readable: boolean } = { live: ANOTHER_IN_COMPANY, readable: true };
+    const useRecoveryCode = vi.fn<Operations["useRecoveryCode"]>(() => Promise.resolve());
+    const { client } = recoveryClient({
+      getSession: () => (session.readable ? Promise.resolve(session.live) : Promise.reject(refusal(500, "internal-error", "Made-up detail."))),
+      useRecoveryCode,
+    });
+    await renderApp(client, "/login/recovery");
+    await fillStart("mobile");
+    await expect.element(done()).toBeVisible();
+    session.live = { ...ANOTHER_IN_COMPANY, company: COMPANY_B };
+    await anotherTabTells("company");
+    await expect.element(done()).toBeVisible();
+    session.readable = false;
+    await anotherTabTells("company");
+    await expect.element(page.getByRole("alert").getByText(t("app.session-failed"))).toBeVisible();
+    session.readable = true;
+    await page.getByRole("button", { name: t("outside.retry") }).click();
+    await expect.element(done()).toBeVisible();
+    expect(continueButton().elements()).toEqual([]);
+    expect(useRecoveryCode).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("nothing kept (W5)", () => {
-  it("keeps the recovery code and the mailed code in no storage and no history state, through both calls", async () => {
+  it("keeps the recovery code, the mailed code and the addresses in no storage and no history state, through both calls", async () => {
     const app = await renderAppInHistory(recoveryClient().client, "/login/recovery");
     await fillStart("email");
     // Between the two calls the page holds the address and the recovery code, in memory only.
     await expect.element(emailCodeField()).toBeVisible();
     await expectNowhere(RECOVERY_CODE);
     await expectNowhere("ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+    await expectNowhere("elin@example.com");
+    await expectNowhere(NEW_EMAIL);
     await emailCodeField().fill("123456");
     await expectNowhere("123456");
     await verifyButton().click();
@@ -326,6 +395,8 @@ describe("nothing kept (W5)", () => {
     await expectNowhere(RECOVERY_CODE);
     await expectNowhere("ABCDEFGHIJKLMNOPQRSTUVWXYZ");
     await expectNowhere("123456");
+    await expectNowhere("elin@example.com");
+    await expectNowhere(NEW_EMAIL);
     // The router holds the login page's notice as its message, by its key: neither the key nor the text is kept.
     await expectNowhere("recovery.email-done");
     await expectNowhere(t("recovery.email-done"));

@@ -5,7 +5,9 @@
 // and the page draws its dark modules in JSX as one SVG path, a rectangle
 // for each run of dark modules in a row. Black on a white tile, with a quiet
 // zone of four modules, never inverted, also in dark mode: the exception of
-// docs/design/README.md, rule 2. Never an SVG text, a data: or a blob:
+// docs/design/README.md, rule 2. The system's forced colours, such as a
+// dark contrast theme, change neither: they would take the tile's white and
+// leave the path's black, and no app could read the code. Never an SVG text, a data: or a blob:
 // address, so nothing loads and the CSP's img-src 'self' holds. The
 // invitation page shows the authenticator app's secret with it; slice 2f's
 // BankID view and slice 2g's profile screens use it too.
@@ -51,7 +53,7 @@ export function QrCode({ text, label, size = 200 }: QrCodeProps) {
     return { modules: code.size, path: qrPath(code.data) };
   }, [text]);
   return (
-    <div className="w-fit bg-white">
+    <div className="w-fit bg-white forced-color-adjust-none">
       <svg role="img" aria-label={label} width={size} height={size} viewBox={`0 0 ${String(modules)} ${String(modules)}`} shapeRendering="crispEdges" className="block">
         <path d={path} fill="#000" />
       </svg>
