@@ -19,7 +19,7 @@
 
 import { NONE, OPEN_PERMISSIONS, PUBLIC, challengeOf, type Operation } from "@nortfox/contract";
 import { randomUUID } from "node:crypto";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import {
   MCP_ERAS,
   TEST_PUBLIC_ORIGIN,
@@ -108,16 +108,14 @@ beforeAll(() => {
   noActorApp = buildTestApp({ database, resolve: resolveNoActor });
 });
 
-/** How many questions the database had been asked when the last test ended. */
-let askedBefore = 0;
+/** How many of the database's questions the checks have seen. */
+let seen = 0;
 
-afterEach(() => {
-  askedBefore = database.asked.length;
-});
-
-/** What the database has been asked since the last test ended: the first test finds what the builds of the apps asked too. */
+/** What the database has been asked since the last check of it. The first check also finds what the builds of the apps asked. */
 function asked(): readonly string[] {
-  return database.asked.slice(askedBefore);
+  const since = database.asked.slice(seen);
+  seen = database.asked.length;
+  return since;
 }
 
 /** Sends `sent` with `credential` to `app`. */
