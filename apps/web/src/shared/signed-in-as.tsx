@@ -3,13 +3,15 @@
 // Who is signed in, on a page outside the app (docs/design/rules.md,
 // section 3; plan 2.17): the initials, "Inloggad som" and the name, the
 // e-mail address, and "Logga ut från NortFox" as a link-style button, before
-// any action of the page. The logout takes a key, and "Försök igen" of its
-// failure sends the same key (app/logout.tsx); once it succeeds the page
-// shows its signed-out state, as the routes give it. It needs a connection:
-// the page gives its own, so offline the button says "Kräver anslutning",
-// and a logout that failed offline shows the page's bar, not the
-// server-failed look (outside-logout.tsx). The consent page and the
-// invitation page show it, and so does slice 2g's link page (its G18).
+// any action of the page. The name and the address show whole, on more
+// lines when they are wider than their place. The logout takes a key, and
+// "Försök igen" of its failure sends the same key (app/logout.tsx); once it
+// succeeds the page shows its signed-out state, as the routes give it. It
+// needs a connection: the page gives its own, so offline the button and
+// "Försök igen" say "Kräver anslutning", and a logout that failed offline
+// shows the page's bar, not the server-failed look (outside-logout.tsx).
+// The consent page and the invitation page show it, and so does slice 2g's
+// link page (its G18).
 
 import type { User } from "@nortfox/client";
 import { Button, Initials } from "@nortfox/ui";
@@ -30,12 +32,12 @@ export function SignedInAs({ user, online, onOffline }: SignedInAsProps) {
   const { logout, disabledReason } = useOutsideLogout(online, onOffline);
   return (
     <section aria-label={t("signed-in.label")} className="flex flex-col gap-3">
-      <OutsideLogoutFailure logout={logout} />
+      <OutsideLogoutFailure logout={logout} disabledReason={disabledReason} />
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <Initials name={user.name} />
         <div className="flex min-w-0 flex-1 flex-col">
           <span>{t("signed-in.as", { name: user.name })}</span>
-          <span className="truncate text-muted-foreground">{user.email}</span>
+          <span className="text-muted-foreground">{user.email}</span>
         </div>
         <Button type="button" variant="link" className="ms-auto h-auto p-0" busy={logout.busy} disabledReason={disabledReason} onClick={() => void logout.run()}>
           {t("session.logout")}

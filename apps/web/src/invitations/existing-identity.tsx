@@ -14,7 +14,9 @@
 // accepts again with the session that the page made, and is busy while it
 // does. Any other refusal, such as already-member's, shows the server's
 // text above the form at its password step, where another NortFox ID can
-// sign in; it goes as the next sign-in is sent. An acceptance that found no
+// sign in; it goes as the next sign-in is sent. A try that fails offline
+// leaves the message that shows, and its error id, with focus on "Försök
+// igen", which then needs a connection. An acceptance that found no
 // session, a 401 or 422 sign-in-required, asks for a sign-in in the page's
 // own words, since the person has just signed in.
 //
@@ -24,6 +26,10 @@
 // reads the session once more: when another tab has signed in another
 // person since, or the session has ended, or the page could not read whose
 // it was, the form asks for a sign-in on the page again.
+//
+// The session that the page's sign-in made lives on when the acceptance
+// fails, though the app has not read it: signedInHere says so, for the page
+// of a new NortFox ID's secret, whose "Logga in" logs it out.
 //
 // The invitation page holds all this (useJoining), and keeps the form
 // hidden while the other way shows, so no second sign-in or acceptance
@@ -45,7 +51,7 @@ import { isGone } from "./link.ts";
 
 /** An acceptance that failed after the page's sign-in. */
 interface NotAccepted {
-  /** What to show; none when it failed offline, which the page's bar says. */
+  /** What to show; none when it failed offline with nothing shown before, which the page's bar says. */
   readonly shown: FormMessage | undefined;
   /** Whether a new call can mend it: "Försök igen" then takes the form's place. */
   readonly mendable: boolean;
@@ -62,6 +68,8 @@ export interface Joining {
   readonly failures: number;
   /** The session, as the page had read it, that the page's sign-in replaced: the page names its person no more, until it reads the session again. */
   readonly replaced: Session | undefined;
+  /** Whether a sign-in on the page has made a session, which the app reads only after an acceptance that succeeds, or on the tab's return. */
+  readonly signedInHere: boolean;
   /** A sign-in on the page starts, which takes the last failure away, or has ended. */
   readonly signs: (busy: boolean) => void;
   /** The page's sign-in succeeded: accepts with the session it made. */
@@ -101,6 +109,7 @@ export function useJoining({
   const [failed, setFailed] = useState<NotAccepted | undefined>(undefined);
   const [failures, setFailures] = useState(0);
   const [replaced, setReplaced] = useState<Session | undefined>(undefined);
+  const [signedInHere, setSignedInHere] = useState(false);
   // The person that the page's sign-in signed in, once read; none when that read failed.
   const own = useRef<Promise<string | undefined>>(Promise.resolve(undefined));
   // The session as last rendered, which a sign-in that runs meanwhile replaces.
@@ -111,7 +120,8 @@ export function useJoining({
 
   const show = (shown: FormMessage | undefined, mendable: boolean) => {
     setAccepting(false);
-    setFailed({ shown, mendable });
+    // A failure with no message is one that came offline: a message that shows from the try before stays (a new sign-in took it away).
+    setFailed((now) => ({ shown: shown ?? now?.shown, mendable }));
     setFailures((now) => now + 1);
   };
   /** The page made no session, or the browser's is not the one it made: what did not happen, above the form. */
@@ -133,8 +143,9 @@ export function useJoining({
   const whose = async () => (await call((options) => client.getSession(options))).user.id;
 
   const run = async () => {
+    let person: string;
     try {
-      await call((options) => client.acceptInvitation({ token }, options));
+      person = (await call((options) => client.acceptInvitation({ token }, options))).user.id;
     } catch (error) {
       const failure = failureOf(error);
       if (isGone(failure)) {
@@ -144,8 +155,8 @@ export function useJoining({
       }
       return;
     }
-    // The landing waits for the session's read, so the picker of a session that the sign-in replaced never shows.
-    onLand({ path: "/companies", notice: message("invitation.joined", { company: invitation.companyName }), afterRead: true });
+    // The landing waits for the session's read, so the picker of a session that the sign-in replaced never shows. The notice is for the person who joined alone.
+    onLand({ path: "/companies", notice: message("invitation.joined", { company: invitation.companyName }), person, afterRead: true });
     await signedIn();
   };
 
@@ -155,6 +166,7 @@ export function useJoining({
     failed,
     failures,
     replaced,
+    signedInHere,
     signs: (busy) => {
       setSigning(busy);
       if (busy) {
@@ -164,6 +176,7 @@ export function useJoining({
     accept: async () => {
       setAccepting(true);
       setReplaced(live.current);
+      setSignedInHere(true);
       own.current = whose().catch(() => undefined);
       await run();
     },

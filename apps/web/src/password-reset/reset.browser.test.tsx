@@ -231,6 +231,30 @@ describe("Glömt ditt lösenord? (W4)", () => {
     await expect.element(loginShown()).toBeVisible();
   });
 
+  it("takes the field's error away when the next try gets another answer", async () => {
+    const requestPasswordReset = vi.fn<Operations["requestPasswordReset"]>().mockRejectedValueOnce(badField("/email")).mockRejectedValueOnce(refusal(500, "internal-error", "Made-up detail."));
+    await renderApp(resetClient({ requestPasswordReset }).client, "/login/forgot");
+    await emailField().fill("not an address");
+    await sendButton().click();
+    await expect.element(emailField()).toHaveAccessibleDescription("Made-up detail of a bad value.");
+    await emailField().fill("elin@example.com");
+    await sendButton().click();
+    await expect.element(page.getByRole("alert").getByText(t("outside.server-failed-then", { what: t("forgot.not-sent") }))).toBeVisible();
+    await expect.element(emailField()).toHaveAccessibleDescription("");
+    expect(page.getByText("Made-up detail of a bad value.").elements()).toEqual([]);
+  });
+
+  it("shows the bar over the answer too while the browser is offline (login.md, section 1)", async () => {
+    await renderApp(resetClient().client, "/login/forgot");
+    await emailField().fill("elin@example.com");
+    await sendButton().click();
+    await expect.element(page.getByRole("heading", { level: 1, name: t("forgot.check-title") })).toBeVisible();
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    window.dispatchEvent(new Event("offline"));
+    await expect.element(page.getByRole("status").getByText(t("outside.offline"))).toBeVisible();
+    await expect.element(page.getByText(t("forgot.check-text"))).toBeVisible();
+  });
+
   it("shows the bar when the request fails because the browser went offline", async () => {
     const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
     await renderApp(
@@ -299,6 +323,30 @@ describe("the reset page (W4)", () => {
     await expect.element(newPassword()).toHaveAttribute("aria-invalid", "true");
     await expect.element(newPassword()).toHaveAccessibleDescription("Made-up detail of a short password.");
     await expect.element(newPassword()).toHaveFocus();
+  });
+
+  it("takes the field's error away when the next try gets another answer", async () => {
+    const resetPassword = vi.fn<Operations["resetPassword"]>().mockRejectedValueOnce(badField("/newPassword")).mockRejectedValueOnce(refusal(500, "internal-error", "Made-up detail."));
+    await renderApp(resetClient({ resetPassword }).client, address);
+    await newPassword().fill("kort");
+    await verifyButton().click();
+    await expect.element(newPassword()).toHaveAccessibleDescription("Made-up detail of a bad value.");
+    await newPassword().fill(NEW_PASSWORD);
+    await verifyButton().click();
+    await expect.element(page.getByRole("alert").getByText(t("outside.server-failed-then", { what: t("reset.not-changed") }))).toBeVisible();
+    expect(page.getByText("Made-up detail of a bad value.").elements()).toEqual([]);
+    await expect.element(newPassword()).not.toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("shows the bar over the text of a link that does not work while the browser is offline (login.md, section 1)", async () => {
+    await renderApp(resetClient({ resetPassword: () => Promise.reject(refusal(422, "reset-link-invalid", "Made-up detail of reset-link-invalid.", { pointer: "/token" })) }).client, address);
+    await newPassword().fill(NEW_PASSWORD);
+    await verifyButton().click();
+    await expect.element(page.getByRole("alert").getByText(t("reset.link-invalid"))).toBeVisible();
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    window.dispatchEvent(new Event("offline"));
+    await expect.element(page.getByRole("status").getByText(t("outside.offline"))).toBeVisible();
+    await expect.element(page.getByText(t("reset.link-invalid"))).toBeVisible();
   });
 
   it("shows one page text for reset-link-invalid, whose pointer /token names no field, with Be om en ny länk", async () => {
@@ -478,6 +526,23 @@ describe("the reset page (W4)", () => {
     await expect.element(page.getByRole("button", { name: t("outside.sign-in-again") })).toBeVisible();
   });
 
+  it("shows the login page with the notice when another tab signed the same person in while the reset ran, which ended that session too", async () => {
+    const answer = deferred<undefined>();
+    const { client, browser, calls } = resetClient({ resetPassword: () => answer.promise });
+    const app = await renderApp(client, address);
+    await newPassword().fill(NEW_PASSWORD);
+    await verifyButton().click();
+    await expect.element(verifyButton()).toHaveAttribute("aria-busy", "true");
+    browser.session = SESSION;
+    await anotherTabTells("signed-in", calls);
+    // The new password ends every session of the person, the one that came meanwhile too.
+    browser.session = undefined;
+    answer.resolve(undefined);
+    await expect.element(resetNotice()).toBeVisible();
+    await expect.element(loginShown()).toBeVisible();
+    expect(app.location()).toBe("/login");
+  });
+
   it("with another person's session live and the browser offline, shows the bar over the notice in place, and Logga in needs a connection, since it logs out first", async () => {
     const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
     const logout = vi.fn<Operations["logout"]>();
@@ -561,14 +626,41 @@ describe("nothing kept (W4)", () => {
     // While the page holds them, and after it: the landing takes the page's place in the history.
     await expectNowhere(TOKEN);
     await expectNowhere(NEW_PASSWORD);
+    const entries = history.length;
     await verifyButton().click();
     await expect.element(resetNotice()).toBeVisible();
     expect(app.location()).toBe("/login");
+    // Back never leads to the used link: the login page took its place.
+    expect(history.length).toBe(entries);
     await expectNowhere(TOKEN);
     await expectNowhere(NEW_PASSWORD);
     // The router holds the notice as its message, by its key: neither the key nor the text is kept.
     await expectNowhere("reset.done");
     await expectNowhere(t("reset.done"));
+  });
+
+  it.each([
+    ["signed out", "%FF", undefined],
+    ["signed out", "%E5", undefined],
+    ["signed out", "%", undefined],
+    ["with a session live", "%FF", SESSION],
+  ] as const)("writes the token to no console when its address holds a broken escape, %s, with %s after it: the page shows its form, and the server refuses the link", async (_case, broken, session) => {
+    const written: unknown[] = [];
+    for (const way of ["log", "info", "warn", "error", "debug"] as const) {
+      vi.spyOn(console, way).mockImplementation((...parts: unknown[]) => {
+        written.push(...parts);
+      });
+    }
+    const resetPassword = vi.fn<Operations["resetPassword"]>(() => Promise.reject(badField("/token")));
+    const app = await renderAppInHistory(resetClient({ session, resetPassword }).client, `${address}${broken}`);
+    await newPassword().fill(NEW_PASSWORD);
+    await verifyButton().click();
+    await expect.element(page.getByRole("alert").getByText(t("reset.link-invalid"))).toBeVisible();
+    expect(resetPassword.mock.calls[0]?.[0]).toEqual({ token: `${TOKEN}${broken}`, newPassword: NEW_PASSWORD });
+    await page.getByRole("link", { name: t("reset.ask-again") }).click();
+    await expect.element(emailField()).toBeVisible();
+    expect(app.location()).toBe("/login/forgot");
+    expect(written.filter((part) => String(part).includes(TOKEN))).toEqual([]);
   });
 
   it("keeps the token and what was typed in no storage and no history state after Tillbaka", async () => {

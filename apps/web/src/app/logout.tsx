@@ -55,11 +55,15 @@ export function LogoutAction({ logout }: { readonly logout: Logout }) {
   );
 }
 
-/** The server-failed look of a failed logout, with "Försök igen"; nothing for a 401, since the login page follows. */
-export function LogoutFailure({ logout }: { readonly logout: Logout }) {
+/**
+ * The server-failed look of a failed logout, with "Försök igen"; nothing for
+ * a 401, since the login page follows. A page that knows its connection
+ * gives why "Försök igen" cannot send now (shared/outside-logout.tsx).
+ */
+export function LogoutFailure({ logout, disabledReason }: { readonly logout: Logout; readonly disabledReason?: string | undefined }) {
   const { failure } = logout;
   return failure !== undefined && failure.kind !== "signed-out" ? (
-    <ServerFailed text={texts.t("session.logout-failed")} errorId={errorIdOf(failure)} onRetry={() => void logout.run()} />
+    <ServerFailed text={texts.t("session.logout-failed")} errorId={errorIdOf(failure)} disabledReason={disabledReason} onRetry={() => void logout.run()} />
   ) : null;
 }
 

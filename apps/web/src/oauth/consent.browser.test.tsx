@@ -121,6 +121,21 @@ const startAgain = () => page.getByText(t("consent.request-invalid"));
 const retryButton = () => page.getByRole("button", { name: t("outside.retry") });
 /** The text of each primary button that shows: one per view (rules.md, section 7). */
 const primaries = () => [...document.querySelectorAll(".cn-button-variant-default")].map((button) => button.textContent);
+/** The scopes and the companies, each a group that says what is wrong with its choice. */
+const scopeGroup = () => page.getByRole("group", { name: t("consent.scopes") });
+const companyList = () => page.getByRole("radiogroup", { name: t("consent.companies") });
+
+/** The browser goes offline, and the page hears of it. */
+function goOffline(): void {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  window.dispatchEvent(new Event("offline"));
+}
+
+/** The whole text shows, with no part cut and no three dots. */
+function expectWhole(text: Element): void {
+  expect(text.scrollWidth, text.textContent).toBeLessThanOrEqual(text.clientWidth);
+  expect(getComputedStyle(text).textOverflow, text.textContent).toBe("clip");
+}
 
 async function signInOnThePage(): Promise<void> {
   await identifier().fill("elin@example.com");
@@ -168,6 +183,14 @@ describe("the request's id", () => {
       expect(app.location()).toBe(at);
       await app.shown.unmount();
     }
+  });
+
+  it("shows the bar over the start-again text while the browser is offline (login.md, section 1)", async () => {
+    await renderApp(consentClient({ session: SESSION }).client, address(""));
+    await expect.element(startAgain()).toBeVisible();
+    goOffline();
+    await expect.element(page.getByRole("status").getByText(t("outside.offline"))).toBeVisible();
+    await expect.element(startAgain()).toBeVisible();
   });
 });
 
@@ -463,7 +486,10 @@ describe("signed in: the request (W1)", () => {
     await approveButton().click();
     await expect.element(page.getByText(t("consent.choose-company"))).toBeVisible();
     await expect.element(page.getByText(t("consent.keep-one-scope"))).toBeVisible();
-    await expect.element(page.getByRole("radiogroup", { name: t("consent.companies") })).toHaveAttribute("aria-invalid", "true");
+    await expect.element(companyList()).toHaveAttribute("aria-invalid", "true");
+    // Each text describes its own group, so a screen reader says it with the choice that has focus.
+    await expect.element(companyList()).toHaveAccessibleDescription(t("consent.choose-company"));
+    await expect.element(scopeGroup()).toHaveAccessibleDescription(t("consent.keep-one-scope"));
     expect(document.activeElement?.closest("[role=radiogroup]")).not.toBeNull();
     await companyRadio(COMPANY.name).click();
     await approveButton().click();
@@ -519,6 +545,27 @@ describe("a name that the client chose itself", () => {
     const withoutName = await looks([signedIn, sendsBack, named, legend]);
     name.style.visibility = "";
     expect(withName).toEqual(withoutName);
+  });
+
+  it("orders a name that mixes a right-to-left script with Latin letters by the name's own direction, not the page's", async () => {
+    const clientName = "הקופה ABC 12";
+    await renderApp(consentClient({ session: SESSION, request: { ...REQUEST, clientName } }).client, address());
+    const name = page.getByText(clientName, { exact: true });
+    await expect.element(name).toBeVisible();
+    await document.fonts.ready;
+    const text = name.element().firstChild;
+    if (!(text instanceof Text)) {
+      throw new Error("The client's name is not one text.");
+    }
+    const left = (part: string) => {
+      const range = document.createRange();
+      const start = text.data.indexOf(part);
+      range.setStart(text, start);
+      range.setEnd(text, start + part.length);
+      return range.getBoundingClientRect().left;
+    };
+    // It starts with its right-to-left word, so that word stands to the right of the rest.
+    expect(left("הקופה")).toBeGreaterThan(left("ABC"));
   });
 });
 
@@ -739,8 +786,8 @@ describe("the refusals", () => {
     await renderApp(consentClient({ session: SESSION, approveAuthorizationRequest }).client, address());
     await expectRequestShown();
     await chooseAndApprove();
-    const scopes = page.getByRole("group", { name: t("consent.scopes") });
-    await expect.element(scopes.getByText(t("consent.scope-not-requested"))).toBeVisible();
+    await expect.element(scopeGroup().getByText(t("consent.scope-not-requested"))).toBeVisible();
+    await expect.element(scopeGroup()).toHaveAccessibleDescription(t("consent.scope-not-requested"));
     expect(startAgain().elements()).toEqual([]);
     // Focus moves to the first error, the scopes (rules.md, section 3), so the next Enter sends nothing.
     await expect.element(scopeBox(t("scope.profile"))).toHaveFocus();
@@ -763,9 +810,9 @@ describe("the refusals", () => {
     await renderApp(consentClient({ session: SESSION, approveAuthorizationRequest }).client, address());
     await expectRequestShown();
     await chooseAndApprove();
-    const companies = page.getByRole("radiogroup", { name: t("consent.companies") });
     await expect.element(page.getByText(t("consent.company-not-available"))).toBeVisible();
-    await expect.element(companies).toHaveAttribute("aria-invalid", "true");
+    await expect.element(companyList()).toHaveAttribute("aria-invalid", "true");
+    await expect.element(companyList()).toHaveAccessibleDescription(t("consent.company-not-available"));
     // Focus moves to the refused company (rules.md, section 3), so the next Enter does not send it again.
     await expect.element(companyRadio(COMPANY.name)).toHaveFocus();
     await userEvent.keyboard("{Enter}");
@@ -920,6 +967,23 @@ describe("the refusals", () => {
     await filter.fill("no such company");
     await expect.element(page.getByText(t("consent.no-filter-match"))).toBeVisible();
     expect(page.getByRole("radio").elements()).toHaveLength(0);
+  });
+
+  it("tells a screen reader when the filter leaves no company: its status is there, empty, from before, and holds the text while none matches", async () => {
+    await renderApp(consentClient({ session: SESSION, request: { ...REQUEST, companies: madeUpCompanies(9).map(summaryOf) } }).client, address());
+    await expectRequestShown();
+    const status = page.getByRole("status");
+    // A live region that comes with its text is not read: it stands empty first.
+    await expect.element(status).toBeInTheDocument();
+    await expect.element(status).toBeEmptyDOMElement();
+    const element = status.element();
+    const filter = page.getByLabelText(t("consent.filter"));
+    await filter.fill("no such company");
+    await expect.element(status).toHaveTextContent(t("consent.no-filter-match"));
+    expect(status.element()).toBe(element);
+    await filter.fill("nummer 9");
+    await expect.element(status).toBeEmptyDOMElement();
+    expect(status.element()).toBe(element);
   });
 
   it("finds a company by its organisation number too, with its hyphen or without", async () => {
@@ -1237,6 +1301,57 @@ describe("a narrow page", () => {
     const text = page.getByText(t("signed-in.as", { name })).element();
     expect(text.scrollWidth).toBeLessThanOrEqual(text.clientWidth);
   });
+
+  it.each(["elin@example.com", "elin.sten.kilvant@example.com", "alexandra.fjallstrom@ekonomiavdelningen.example.org"])("shows the whole address of who is signed in at 360 px and at 1280 px, on more lines when its place is narrower: %s", async (email) => {
+    await renderApp(consentClient({ session: { ...SESSION, user: { ...SESSION.user, email } } }).client, address());
+    await expectRequestShown();
+    await document.fonts.ready;
+    for (const width of [360, 1280]) {
+      await page.viewport(width, 800);
+      expectWhole(page.getByRole("region", { name: t("signed-in.label") }).getByText(email, { exact: true }).element());
+      expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(document.documentElement.clientWidth);
+    }
+  });
+
+  it("shows each company's whole name at 360 px, on more lines when it is long, with no row over another, so two that begin alike are told apart", async () => {
+    const [first, second, ...others] = madeUpCompanies(9).map(summaryOf);
+    if (first === undefined || second === undefined) {
+      throw new Error("The test has no two companies.");
+    }
+    const north = "Testbolaget Fastighetsförvaltning och Redovisning Stockholm Norra AB";
+    const south = "Testbolaget Fastighetsförvaltning och Redovisning Stockholm Södra AB";
+    await page.viewport(360, 800);
+    await renderApp(consentClient({ session: SESSION, request: { ...REQUEST, companies: [{ ...first, name: north }, { ...second, name: south }, ...others] } }).client, address());
+    await expectRequestShown();
+    await document.fonts.ready;
+    for (const name of [north, south]) {
+      expectWhole(page.getByText(name, { exact: true }).element());
+    }
+    const rows = companyList()
+      .element()
+      .querySelectorAll("label");
+    expect(rows).toHaveLength(9);
+    // Each row is as tall as what it holds, and starts under the row before it.
+    let bottom = Number.NEGATIVE_INFINITY;
+    for (const row of rows) {
+      const box = row.getBoundingClientRect();
+      expect(box.top, row.textContent).toBeGreaterThanOrEqual(bottom);
+      expect(row.scrollHeight, row.textContent).toBeLessThanOrEqual(row.clientHeight);
+      ({ bottom } = box);
+    }
+  });
+});
+
+describe("a wide page", () => {
+  it.each([
+    ["signed out", undefined, t("consent.sign-in-title")],
+    ["signed in", SESSION, t("consent.title")],
+  ] as const)("gives the page its column of 520 px at 1280 px, %s (login.md, section 1)", async (_case, session, title) => {
+    await page.viewport(1280, 800);
+    await renderApp(consentClient({ session }).client, address());
+    await expect.element(page.getByRole("heading", { level: 1, name: title })).toBeVisible();
+    expect(page.getByRole("main").element().getBoundingClientRect().width).toBe(520);
+  });
 });
 
 describe("nothing kept (W1)", () => {
@@ -1343,6 +1458,45 @@ describe("offline and a hidden page", () => {
     online.mockReturnValue(true);
     window.dispatchEvent(new Event("online"));
     await expect.element(offer).not.toHaveAttribute("aria-disabled");
+  });
+
+  it.each([
+    ["Logga ut från NortFox", SESSION, t("session.logout")],
+    ["Logga in med lösenord", { ...SESSION, method: "bankid" as const }, t("consent.sign-in-with-password")],
+  ] as const)("gives Försök igen of a failed logout of %s the reason while the browser is offline, and it sends nothing", async (_case, session, button) => {
+    const logout = vi.fn<Operations["logout"]>(() => Promise.reject(refusal(500, "internal-error", "Made-up detail.")));
+    await renderApp(consentClient({ session, logout }).client, address());
+    await page.getByRole("button", { name: button }).click();
+    await expect.element(page.getByRole("alert").getByText(t("session.logout-failed"))).toBeVisible();
+    await expect.element(retryButton()).not.toHaveAttribute("aria-disabled");
+    goOffline();
+    await expect.element(retryButton()).toHaveAttribute("aria-disabled", "true");
+    await expect.element(retryButton()).toHaveAccessibleDescription(t("outside.needs-connection"));
+    await retryButton().click({ force: true });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(logout).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the bar when the page's sign-in fails because the browser went offline, also before the browser says so", async () => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    const loginWithPassword = vi.fn<Operations["loginWithPassword"]>(() => {
+      online.mockReturnValue(false);
+      return Promise.reject(new TypeError("Failed to fetch"));
+    });
+    await renderApp(consentClient({ loginWithPassword }).client, address());
+    await signInOnThePage();
+    await expect.element(page.getByRole("status").getByText(t("outside.offline"))).toBeVisible();
+    await expect.element(signInButton()).toHaveAttribute("aria-disabled", "true");
+    expect(page.getByRole("alert").elements()).toEqual([]);
+  });
+
+  it("shows the bar over the line of a page that leaves, while the browser is offline", async () => {
+    await renderApp(consentClient({ session: SESSION }).client, address());
+    await expectRequestShown();
+    await chooseAndApprove();
+    await expect.element(page.getByText(t("consent.leaving", { host: REQUEST.redirectHost }), { exact: true })).toBeVisible();
+    goOffline();
+    await expect.element(page.getByText(t("outside.offline"))).toBeVisible();
   });
 
   it("shows the bar, not the server's failure, when the logout of approve's BankID refusal fails as the browser goes offline", async () => {

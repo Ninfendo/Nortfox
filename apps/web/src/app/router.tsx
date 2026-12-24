@@ -38,23 +38,32 @@
 // so the page that gave it never waits on. The router keeps in memory
 // too the address whose OIDC refusal the consent page has shown, so it
 // shows once in a page load, and a new NortFox ID's secret while the
-// invitation page's address shows it: it goes once the person leaves that
-// address. A session that cannot be read shows the server-failed look,
+// invitation page's address shows it, with whether that page's own sign-in
+// made a session, which "Logga in" then logs out: both go once the person
+// leaves that address. The picker's notice that a person has joined a
+// company goes when another person's session comes. A session that cannot
+// be read shows the server-failed look,
 // which takes the page away, in two cases: after another tab's news, and in
 // the page's own read after its change, a reset with a session live or an
 // acceptance. When the page shows again, the router gives it back the
 // secret, or the notice that waits for the login page: a used link, or a
 // change already made, never shows as a form. What the person had filled in
 // is gone then.
+// React Router writes a pathname whose escapes do not decode to the
+// console, whole, in production too, and an address may hold a token. So
+// the routes read such a pathname with its percent signs escaped
+// (ReadableRoutes): it decodes to what the address holds, and the server
+// refuses the token.
 // While the session is read, nothing shows. When it cannot be read, the
 // server-failed look shows, and its "Försök igen" is busy while the session
 // is read again: one read at a time (plan 2.9).
 
-import { Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { Route, Routes, matchPath, useLocation } from "react-router";
+import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Route, createRoutesFromElements, matchPath, useLocation, useRoutes } from "react-router";
 import { errorIdOf } from "../api/call.ts";
 import { LoginPage } from "../login/login-page.tsx";
 import type { FrameProps } from "../frame/frame.tsx";
+import type { NewSecret } from "../invitations/invitation-page.tsx";
 import { texts } from "../texts.ts";
 import { lazyPage } from "./chunk-reload.tsx";
 import { ServerFailed } from "./failure.tsx";
@@ -103,6 +112,28 @@ interface Given extends Landing {
   readonly from: SessionState | undefined;
 }
 
+/** Whether every escape of the pathname decodes: %FF, which is no UTF-8, and a lone % do not. */
+function decodes(pathname: string): boolean {
+  try {
+    decodeURIComponent(pathname);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * What React Router's Routes do, with no token in the console: they would
+ * write a pathname that does not decode there, whole. Such a pathname goes
+ * to them with each % escaped, so it decodes to the pathname as the address
+ * holds it. Any other address they read themselves.
+ */
+function ReadableRoutes({ children }: { readonly children: ReactNode }) {
+  const address = useLocation();
+  const { pathname } = address;
+  return useRoutes(createRoutesFromElements(children), decodes(pathname) ? undefined : { ...address, pathname: pathname.replace(/%/gu, "%25") });
+}
+
 /** The routes; a test may give the frame its own menu, pages and place (FrameProps). */
 export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
   const { state, read } = useSession();
@@ -119,10 +150,10 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
   // The next page that a page outside the app gave, with its notice, in memory only.
   const [given, setGiven] = useState<Given | undefined>(undefined);
   // A new NortFox ID's secret and the address of the invitation page that shows it, in memory only.
-  const [secret, setSecret] = useState<{ readonly at: string; readonly uri: string } | undefined>(undefined);
+  const [secret, setSecret] = useState<{ readonly at: string; readonly made: NewSecret } | undefined>(undefined);
   const keepSecret = useCallback(
-    (uri: string) => {
-      setSecret({ at: pathname, uri });
+    (made: NewSecret) => {
+      setSecret({ at: pathname, made });
     },
     [pathname],
   );
@@ -143,10 +174,13 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
   if (secret !== undefined && pathname !== secret.at) {
     setSecret(undefined);
   }
-  const secretHere = secret?.at === pathname ? secret.uri : undefined;
+  const secretHere = secret?.at === pathname ? secret.made : undefined;
   if (given !== undefined) {
     if (given.landed ? pathname !== given.path : pathname !== given.at && pathname !== given.path) {
       setGiven(undefined);
+    } else if (given.notice !== undefined && given.person !== undefined && given.from !== state && state.status === "signed-in" && state.session.user.id !== given.person) {
+      // Another person has signed in since: the notice says "Du", and is not for that one, whose picker still shows.
+      setGiven({ ...given, notice: undefined });
     } else if (!given.landed && pathname === given.path && holds(given.path)) {
       setGiven({ ...given, landed: true });
     } else if (!given.landed && given.path === "/companies" && given.from !== state && state.status === "signed-out") {
@@ -182,7 +216,7 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
         return <GoTo to={pending} replace />;
       }
       return (
-        <Routes key={stays}>
+        <ReadableRoutes key={stays}>
           <Route path="/login" element={<LoginPage notice={noticeOn("/login")} />} />
           <Route
             path="/oauth/authorize"
@@ -225,7 +259,7 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
             }
           />
           <Route path="*" element={<GoTo to="/login" replace />} />
-        </Routes>
+        </ReadableRoutes>
       );
     case "signed-in": {
       const { session } = state;
@@ -243,7 +277,7 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
         return <GoTo to={pending} replace />;
       }
       return (
-        <Routes key={stays ?? key}>
+        <ReadableRoutes key={stays ?? key}>
           <Route
             path="/companies"
             element={
@@ -316,7 +350,7 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
               }
             />
           )}
-        </Routes>
+        </ReadableRoutes>
       );
     }
   }

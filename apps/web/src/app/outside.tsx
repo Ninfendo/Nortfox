@@ -8,8 +8,8 @@
 // company picker's column is 640 px wide, with gutters of 24 px from 600
 // px, so it is narrower than 640 px where the screen is under 688 px
 // (login.md, section 1). The consent page's column is 520 px. A name or an
-// address that is wider than the column breaks onto more lines, so no page
-// scrolls sideways.
+// address that is wider than its place breaks onto more lines, so no page
+// scrolls sideways; only the picker's rows cut a long company name.
 
 import type { ReactNode } from "react";
 import { texts } from "../texts.ts";

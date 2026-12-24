@@ -14,6 +14,11 @@
 // read, so the picker of a session that the sign-in replaced never shows.
 // When the read finds no session, the login page shows the notice in the
 // picker's place: what the page did is done, and the person signs in again.
+// The picker's notice says "Du", so it names the person it is for: once the
+// browser has another person's session, whose picker then shows, it goes.
+// A page that logs the session out next says so the same way: the router
+// waits for the end of the session, so a logout that fails stays on the
+// page, also when the app had not read that session.
 
 import type { Message } from "@nortfox/i18n";
 
@@ -21,7 +26,9 @@ import type { Message } from "@nortfox/i18n";
 export interface Landing {
   readonly path: "/login" | "/companies";
   readonly notice?: Message | undefined;
-  /** The page reads the session next: the router moves only once the session has changed since the landing was given. */
+  /** The id of the person whom the notice is for, when it says "Du": another person's picker never shows it. */
+  readonly person?: string | undefined;
+  /** The page reads the session next, or logs it out: the router moves only once the session has changed since the landing was given. */
   readonly afterRead?: boolean | undefined;
 }
 

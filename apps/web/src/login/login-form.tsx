@@ -21,7 +21,8 @@
 // The form takes focus to its first field as it mounts, but on the
 // invitation page, where it shows when a radio is chosen and focus stays on
 // the radio (login.md, section 7). A page whose own call follows the
-// sign-in, as the invitation page's acceptance does, can keep "Logga in"
+// sign-in, as the invitation page's acceptance does, or runs beside the
+// form, as its new NortFox ID does, can keep "Logga in" and "Försök igen"
 // busy while that call runs, also when the form shows anew meanwhile, so no
 // second sign-in starts. Such a page can also hear when an attempt starts
 // and ends (onBusy), so what it does beside the form waits for it.
@@ -84,7 +85,7 @@ export interface LoginFormProps {
   readonly links?: boolean | undefined;
   /** Whether the form takes focus as it mounts, to its first field or to the refusal it shows; true by default. */
   readonly takesFocus?: boolean | undefined;
-  /** The page's own call after the sign-in runs: "Logga in" is busy, and takes no click and no Enter, also when the form shows anew meanwhile. */
+  /** The page's own call runs, after the sign-in or beside the form: "Logga in" and "Försök igen" are busy, and take no click and no Enter, also when the form shows anew meanwhile. */
   readonly busy?: boolean | undefined;
   /** An attempt starts (true) and has ended (false), for a page that holds other calls meanwhile. */
   readonly onBusy?: ((busy: boolean) => void) | undefined;
@@ -224,7 +225,7 @@ export function LoginForm({ refusal, online, onSignedIn, onOffline, requestId, l
   return (
     <form noValidate className="flex flex-col gap-4" onSubmit={submit}>
       {message?.look === "server" && (
-        <ServerFailed ref={messageRef} text={message.text} errorId={message.errorId} inForm disabledReason={reason} onRetry={() => void send()} />
+        <ServerFailed ref={messageRef} text={message.text} errorId={message.errorId} inForm busy={pageBusy} disabledReason={reason} onRetry={() => void send()} />
       )}
       {message !== undefined && message.look !== "server" && (
         <div

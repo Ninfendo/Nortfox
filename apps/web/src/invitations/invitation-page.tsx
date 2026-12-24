@@ -11,9 +11,13 @@
 // acceptInvitation makes the identity with the invitation's address. Its
 // TOTP secret shows once, as a QR code that the page draws (shared/
 // qr-code.tsx) and as text in groups of four, with "Kopiera"; then "Logga
-// in" leads to the login page. With another person's session live, "Logga
-// in" logs that session out first, since the signed-in routes have no login
-// page (shared/sign-in-again.tsx); offline, that logout needs a connection.
+// in" leads to the login page. With a session live, "Logga in" logs it out
+// first (shared/sign-in-again.tsx), whether the app has read it or the
+// page's own sign-in made it: that is so when "Koppla ihop" signed the
+// person in, its acceptance failed, and the person then chose a new NortFox
+// ID. The signed-in routes have no login page, and a session left behind
+// would take the place of the login page at the tab's next read. Offline,
+// that logout needs a connection.
 // The router keeps the secret in memory while its address shows (secret,
 // onSecret): when the session cannot be read after another tab's news, the
 // app's failed look takes the page away, and the page then shows the secret
@@ -73,15 +77,23 @@ import { texts } from "../texts.ts";
 import { ExistingIdentity, useJoining } from "./existing-identity.tsx";
 import { isGone } from "./link.ts";
 
+/** A new NortFox ID's secret, for the page that shows it once. */
+export interface NewSecret {
+  /** The otpauth URI of acceptInvitation's answer. */
+  readonly uri: string;
+  /** Whether the page's own sign-in has made a session since the page read the invitation, which the app may not have read yet: "Logga in" logs it out. */
+  readonly signedInHere: boolean;
+}
+
 export interface InvitationPageProps {
   /** The browser's session, or none. */
   readonly session?: Session | undefined;
   /** Sends the person on to the next page, with its notice (landing.ts). */
   readonly onLand: Land;
-  /** The new NortFox ID's otpauth URI while its address shows, which the router keeps in memory: the page shows it in place of the invitation. */
-  readonly secret?: string | undefined;
+  /** The new NortFox ID's secret while its address shows, which the router keeps in memory: the page shows it in place of the invitation. */
+  readonly secret?: NewSecret | undefined;
   /** The page shows a new NortFox ID's secret: the router keeps it in memory until the person leaves the address. */
-  readonly onSecret: (uri: string) => void;
+  readonly onSecret: (secret: NewSecret) => void;
 }
 
 /** The invitation as the page reads it. */
@@ -89,7 +101,11 @@ type Read = { readonly status: "loading" } | { readonly status: "shown"; readonl
 
 export default function InvitationPage({ session, onLand, secret, onSecret }: InvitationPageProps): ReactElement {
   // The failed look of a session that cannot be read takes the page away: the secret that it showed stays, and the used link is not read again.
-  return secret === undefined ? <InvitationRead session={session} onLand={onLand} onSecret={onSecret} /> : <SecretShownOnce uri={secret} signedIn={session !== undefined} onLand={onLand} />;
+  return secret === undefined ? (
+    <InvitationRead session={session} onLand={onLand} onSecret={onSecret} />
+  ) : (
+    <SecretShownOnce uri={secret.uri} logsOut={session !== undefined || secret.signedInHere} onLand={onLand} />
+  );
 }
 
 /** The invitation, read with the token of the address. */
@@ -165,8 +181,10 @@ function InvitationRead({ session, onLand, onSecret }: Omit<InvitationPageProps,
  */
 function LinkGone({ company }: { readonly company?: string | undefined }) {
   const { t } = texts;
+  const { online } = useOnline();
   return (
     <OutsidePage>
+      <OfflineBar online={online} />
       {company === undefined ? <FocusedHeading level={1} text={t("invitation.heading")} /> : <h1 className="text-2xl font-semibold">{t("invitation.title", { company })}</h1>}
       <PageRefusal text={t("invitation.link-invalid")} takesFocus={company !== undefined} />
     </OutsidePage>
@@ -188,7 +206,7 @@ function Invited({
   readonly token: string;
   readonly invitation: Invitation;
   readonly onLand: Land;
-  readonly onSecret: (uri: string) => void;
+  readonly onSecret: (secret: NewSecret) => void;
 }) {
   const { t } = texts;
   const { online, recheck } = useOnline();
@@ -232,7 +250,18 @@ function Invited({
       </RadioGroup>
       {opened.includes("new") && (
         <div hidden={way !== "new"}>
-          <NewIdentity token={token} invitation={invitation} online={online} busy={creating || joining.running} onBusy={setCreating} onOffline={recheck} onCreated={onSecret} onGone={setGone} />
+          <NewIdentity
+            token={token}
+            invitation={invitation}
+            online={online}
+            busy={creating || joining.running}
+            onBusy={setCreating}
+            onOffline={recheck}
+            onCreated={(uri) => {
+              onSecret({ uri, signedInHere: joining.signedInHere });
+            }}
+            onGone={setGone}
+          />
         </div>
       )}
       {opened.includes("existing") && (
@@ -385,8 +414,8 @@ function keyOf(uri: string): { readonly key: string; readonly grouped: string } 
   return { key, grouped: key.replace(/(.{4})(?=.)/gu, "$1 ") };
 }
 
-/** The new NortFox ID's TOTP secret, shown once: the QR code, the key, "Kopiera", and then "Logga in". */
-function SecretShownOnce({ uri, signedIn, onLand }: { readonly uri: string; readonly signedIn: boolean; readonly onLand: Land }) {
+/** The new NortFox ID's TOTP secret, shown once: the QR code, the key, "Kopiera", and then "Logga in", which logs a live session out first (logsOut). */
+function SecretShownOnce({ uri, logsOut, onLand }: { readonly uri: string; readonly logsOut: boolean; readonly onLand: Land }) {
   const { t } = texts;
   const { online, recheck } = useOnline();
   const { key, grouped } = keyOf(uri);
@@ -409,12 +438,12 @@ function SecretShownOnce({ uri, signedIn, onLand }: { readonly uri: string; read
       )}
       <p>{t("invitation.shown-once")}</p>
       <SignInAgain
-        logsOut={signedIn}
+        logsOut={logsOut}
         online={online}
         onOffline={recheck}
         onClick={() => {
-          // The login page is the signed-out routes': with another person's session live, it goes first (plan 2.17).
-          onLand({ path: "/login" });
+          // The login page is the signed-out routes': a live session goes first (plan 2.17), and the router waits for that, also when the app has not read it.
+          onLand({ path: "/login", afterRead: logsOut });
         }}
       />
     </OutsidePage>

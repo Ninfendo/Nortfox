@@ -50,8 +50,11 @@
 // When approve's refusal brings it, it takes the buttons' place and focus
 // moves to it; a failed logout shows above it. A request that cannot be
 // read offline shows the page's bar, and is read again once the browser is
-// back. Offline, every logout of the page needs a connection, and one that
-// failed offline shows the bar.
+// back. Offline, every logout of the page needs a connection, "Försök igen"
+// of a failed one too, and one that failed offline shows the bar. The bar
+// stands over the start-again text and the line of a page that leaves too.
+// A failed approve's or deny's message stands right above the buttons,
+// below the choice that it is about, and takes focus.
 //
 // For slice 2e's part 4a, which composes its compatible consent from these
 // parts: the page's default export and its props (ConsentPageProps),
@@ -140,8 +143,10 @@ export interface RequestGoneProps {
 /** The start-again text, in the refusal's look: the request does not work, or the address holds none (login.md, sections 1 and 6). */
 export function RequestGone({ takesFocus = false }: RequestGoneProps) {
   const { t } = texts;
+  const { online } = useOnline();
   return (
     <OutsidePage consent>
+      <OfflineBar online={online} />
       <Heading text={t("consent.title")} takesFocus={!takesFocus} />
       <PageRefusal text={t("consent.request-invalid")} takesFocus={takesFocus} />
     </OutsidePage>
@@ -156,6 +161,7 @@ export function RequestGone({ takesFocus = false }: RequestGoneProps) {
  * as a new page load would.
  */
 export function SentBack({ host }: { readonly host: string }) {
+  const { online } = useOnline();
   const [restored, setRestored] = useState(false);
   useEffect(() => {
     const onPageShow = (event: PageTransitionEvent) => {
@@ -172,6 +178,7 @@ export function SentBack({ host }: { readonly host: string }) {
     <RequestGone />
   ) : (
     <OutsidePage consent>
+      <OfflineBar online={online} />
       <p role="status">{texts.t("consent.leaving", { host })}</p>
     </OutsidePage>
   );
@@ -325,7 +332,7 @@ export function BankIdOffer({ takesFocus = false, online, onOffline }: BankIdOff
   }, [takesFocus]);
   return (
     <>
-      <OutsideLogoutFailure logout={logout} />
+      <OutsideLogoutFailure logout={logout} disabledReason={disabledReason} />
       <NotAllowed ref={own} alert>
         <p>{t("consent.bankid-session")}</p>
         <Button type="button" variant="outline" className="mt-2 h-10 self-start" busy={logout.busy} disabledReason={disabledReason} onClick={() => void logout.run()}>
@@ -403,7 +410,10 @@ export function focusScopeChoice(choice: HTMLElement | null): void {
  * The person's companies, a radio list with none chosen; with more than
  * eight, a filter above a list that scrolls in its box. The filter never
  * hides the chosen company, so what "Godkänn" sends is always in view, and
- * checked.
+ * checked. When no company matches, a status says so: it stands there from
+ * the first, empty, so a screen reader reads its text when it comes. A
+ * company's name shows whole, on more lines when it is long, so two that
+ * begin alike are told apart.
  */
 export function CompanyChoice({
   companies,
@@ -448,7 +458,11 @@ export function CompanyChoice({
           />
         </div>
       )}
-      {!companies.some(matches) && <p className="text-muted-foreground">{t("consent.no-filter-match")}</p>}
+      {companies.length >= FILTER_FROM && (
+        <p role="status" className="text-muted-foreground empty:sr-only">
+          {companies.some(matches) ? undefined : t("consent.no-filter-match")}
+        </p>
+      )}
       <RadioGroup
         aria-labelledby={legendId}
         aria-invalid={error === undefined ? undefined : true}
@@ -460,10 +474,10 @@ export function CompanyChoice({
         }}
       >
         {shown.map((company) => (
-          <label key={company.id} className="flex min-h-10 items-center gap-3 rounded-md px-1">
+          <label key={company.id} className="flex min-h-10 shrink-0 items-center gap-3 rounded-md px-1">
             <RadioGroupItem value={company.id} />
             <span className="flex min-w-0 flex-col">
-              <span className="truncate">{company.name}</span>
+              <span>{company.name}</span>
               <span className="text-sm text-muted-foreground tabular-nums">{company.organizationNumber}</span>
             </span>
           </label>

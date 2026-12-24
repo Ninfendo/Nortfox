@@ -12,6 +12,7 @@
 // field; 429 shows the server's text. The call takes
 // no key, so after a lost answer "Försök igen" is a new call, which gets
 // that one text. It is busy while it runs, and keeps its message and focus.
+// While the browser is offline the page's bar shows, over that one text too.
 //
 // The new password ends every session of the person and forgets every
 // known device. After it, the login page shows "Ditt lösenord är ändrat.
@@ -131,6 +132,7 @@ export default function ResetPage({ session, onLand, notice }: ResetPageProps) {
   if (outcome === "gone") {
     return (
       <OutsidePage>
+        <OfflineBar online={online} />
         <h1 className="text-2xl font-semibold">{t("reset.title")}</h1>
         <PageRefusal text={t("reset.link-invalid")} />
         <Link to="/login/forgot" className={buttonVariants({ variant: "default", className: "h-10 w-full" })}>

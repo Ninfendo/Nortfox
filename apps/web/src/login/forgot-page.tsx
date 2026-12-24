@@ -10,6 +10,7 @@
 // falls to the body. An address of a bad form gets 400 at
 // /email, on the field; 429 shows the server's text. The call runs before
 // sign-in and takes no key, so "Försök igen" after a failure is a new call.
+// While the browser is offline the page's bar shows, over the answer too.
 
 import { Button } from "@nortfox/ui";
 import { useEffect, useRef, useState, type SubmitEvent } from "react";
@@ -89,6 +90,7 @@ export default function ForgotPage() {
   if (sent) {
     return (
       <OutsidePage>
+        <OfflineBar online={online} />
         <FocusedHeading level={1} text={t("forgot.check-title")} />
         <p role="status">{t("forgot.check-text")}</p>
         <BackToLogin text={t("forgot.back")} />

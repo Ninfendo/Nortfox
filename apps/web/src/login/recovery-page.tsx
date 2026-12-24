@@ -19,7 +19,10 @@
 // code alike; a wrong mailed code, verification-failed at /emailCode, shows
 // on its field; email-taken and mail-not-configured show the server's text,
 // and 429 too-many-attempts too, in the warning look. A field problem shows
-// on its field. The recovery code is grouped XXXX-XXXX-...-XX when its field
+// on its field. When its field has gone meanwhile, since the person chose
+// the other change or went back to the first step while the call ran, its
+// text shows as the form's message, so no refusal goes unsaid. The recovery
+// code is grouped XXXX-XXXX-...-XX when its field
 // is left, in any letter case, with or without hyphens or spaces, and the
 // calls send it grouped, also when Enter sends the form from the field.
 // useRecoveryCode runs with no actor, so it works with a session live too:
@@ -107,7 +110,7 @@ export default function RecoveryPage({ onLand, notice }: RecoveryPageProps) {
     },
   });
 
-  /** Shows a failure: a field problem on its field, recovery-failed's one text, the rest as the form's message. */
+  /** Shows a failure: a field problem on its field, or as the form's message once that field has gone, recovery-failed's one text, and the rest as the form's message. */
   const fail = (failure: Failure) => {
     if (failure.kind === "offline") {
       recheck();
@@ -124,14 +127,17 @@ export default function RecoveryPage({ onLand, notice }: RecoveryPageProps) {
     if (code === "verification-failed") {
       onFields.emailCode = t("recovery.email-code-wrong");
     }
-    const [first] = Object.keys(onFields) as RecoveryField[];
-    if (first !== undefined) {
-      setErrors(onFields);
+    const refused = Object.entries(onFields) as [RecoveryField, string][];
+    const here = refused.filter(([field]) => inputs[field].current !== null);
+    if (here[0] !== undefined) {
+      setErrors(Object.fromEntries(here));
       setShown(undefined);
-      inputs[first].current?.focus();
+      inputs[here[0][0]].current?.focus();
       return;
     }
-    setShown((now) => (code === "recovery-failed" ? { look: "refusal", text: t("recovery.failed") } : (actionMessage(failure, t("recovery.not-changed")) ?? now)));
+    // The person chose the other change, or went back to the first step, while the call ran.
+    const text = code === "recovery-failed" ? t("recovery.failed") : refused[0]?.[1];
+    setShown((now) => (text === undefined ? (actionMessage(failure, t("recovery.not-changed")) ?? now) : { look: "refusal", text }));
   };
 
   /** Sends the step: `again` from "Försök igen", whose message and focus stay while it runs, and after a try that fails offline. */
