@@ -94,8 +94,9 @@ describe("the user menu", () => {
     expect(box.width).toBe(272);
     expect(box.bottom).toBeLessThanOrEqual(userMenuButton().element().getBoundingClientRect().top);
     await expect.element(menu.getByText(t("companies.system-administrator"))).toBeVisible();
-    expect(menu.element().textContent).toContain(SESSION.user.name);
-    expect(menu.element().textContent).toContain(COMPANY.name);
+    // The header, the first of the menu's parts, holds these alone: no e-mail address, as on the button (D54).
+    expect(menu.element().firstElementChild?.textContent).toBe(`${SESSION.user.name}${COMPANY.name}${t("companies.system-administrator")}`);
+    expect(menu.element().textContent).not.toContain(SESSION.user.email);
     const items = menu.getByRole("menuitem").elements();
     expect(items.map((item) => item.textContent)).toEqual([`${t("user-menu.language")}${t("language.sv")}`, `${t("user-menu.shortcuts")}${t("shortcuts.key.help")}`, t("session.logout")]);
     // A separator before the logout, and none of part 5's or slice 2g's entries yet.
@@ -151,7 +152,8 @@ describe("the user menu", () => {
     await expect.element(nav).toBeVisible();
     await expect.poll(() => nav.element().getAttribute("aria-busy")).toBeNull();
     await openUserMenu();
-    expect(page.getByRole("menu").element().textContent).toContain(COMPANY.name);
+    expect(page.getByRole("menu").element().firstElementChild?.textContent).toBe(`${SESSION.user.name}${COMPANY.name}`);
+    expect(page.getByRole("menu").element().textContent).not.toContain(SESSION.user.email);
     expect(page.getByRole("menu").getByText(t("companies.system-administrator")).elements()).toEqual([]);
   });
 
@@ -244,9 +246,13 @@ describe("the user menu", () => {
     await page.getByRole("menuitem", { name: starting(t("user-menu.language")) }).click();
     await page.getByRole("menuitemradio", { name: t("language.en") }).click();
     await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
-    // The change runs: the menu shows Engelska, the language chosen, and Engelska is chosen again.
+    // The change runs: Språk is busy with a spinner in place of its icon, and still takes a click (rules.md, section 5). The
+    // menu shows Engelska, the language chosen, and Engelska is chosen again.
     await openUserMenu();
-    await page.getByRole("menuitem", { name: starting(t("user-menu.language")) }).click();
+    const entry = page.getByRole("menuitem", { name: starting(t("user-menu.language")) });
+    await expect.element(entry).toHaveAttribute("aria-busy", "true");
+    expect([...entry.element().querySelectorAll("svg")].map((icon) => icon.getAttribute("data-slot"))).toEqual(["spinner"]);
+    await entry.click();
     await expect.element(page.getByRole("menuitemradio", { name: t("language.en") })).toHaveAttribute("aria-checked", "true");
     await expect.element(page.getByRole("menuitemradio", { name: t("language.sv") })).toHaveAttribute("aria-checked", "false");
     await page.getByRole("menuitemradio", { name: t("language.en") }).click();
@@ -256,6 +262,10 @@ describe("the user menu", () => {
     await expect.element(page.getByRole("heading", { level: 1, name: english.t("start.title") })).toBeVisible();
     await expect.element(page.getByRole("status").filter({ hasText: english.t("user-menu.language-is-en") })).toBeVisible();
     expect(page.getByRole("alert").elements()).toEqual([]);
+    await openUserMenu();
+    const done = page.getByRole("menuitem", { name: starting(english.t("user-menu.language")) });
+    await expect.element(done).not.toHaveAttribute("aria-busy");
+    expect(done.element().querySelector("[data-slot=spinner]")).toBeNull();
   });
 
   it.each(["fails", "succeeds"] as const)("closes the sheet under 768 px when Språk %s from it, so its look is seen and heard, and gives focus to Öppna menyn", async (how) => {

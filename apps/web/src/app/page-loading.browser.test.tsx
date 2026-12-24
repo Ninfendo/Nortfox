@@ -5,12 +5,14 @@
 // comes, the page is busy, shows nothing for 300 ms and then a skeleton,
 // which stays from the one wait to the next, and no text. While the browser
 // is offline, a page whose file has not come says "Kräver anslutning"
-// there, and is not busy. The page keeps a file once it has come, so one
-// test here holds the company picker's file and the next the frame's. The
+// there, and is not busy, in the person's language. A page that loads later
+// waits 300 ms of its own. The page keeps a file once it has come, so one
+// test here holds the company picker's file, and two hold the frame's. The
 // people and companies are made up.
 
 import type { Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
+import { en } from "@nortfox/i18n/en";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
@@ -23,9 +25,14 @@ const { t } = translator("sv", sv);
 
 const files = { ...pageFiles };
 
+/** The frame's file, which the page asks for once: the first test that shows the frame's page holds it, and the last lets it come. */
+const frameFile = deferred<Awaited<ReturnType<typeof pageFiles.frame>>>();
+
 afterEach(async () => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+  window.dispatchEvent(new Event("online"));
+  document.documentElement.lang = "sv";
   Object.assign(pageFiles, files);
   await page.viewport(1280, 800);
 });
@@ -83,9 +90,20 @@ describe("a page that loads", () => {
     expect(area()).toBeNull();
   });
 
+  it("says that the frame's file needs the connection in English to a person whose language is English (I26)", async () => {
+    pageFiles.frame = () => frameFile.promise;
+    const session: Session = { ...SESSION_IN_COMPANY, user: { ...SESSION.user, language: "en" } };
+    await renderApp(fakeClient({ getSession: () => Promise.resolve(session) }), "/");
+    await expect.poll(skeleton, { timeout: SKELETON_AFTER_MS + 2000 }).not.toBeNull();
+    await expect.poll(() => document.documentElement.lang).toBe("en");
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    window.dispatchEvent(new Event("offline"));
+    await expect.element(page.getByText(en["outside.needs-connection"])).toBeVisible();
+    expect(document.body.textContent).not.toContain(t("outside.needs-connection"));
+  });
+
   it("shows a skeleton while the frame's file comes, Kräver anslutning in its place while the browser is offline, and then the frame", async () => {
-    const file = deferred<Awaited<ReturnType<typeof pageFiles.frame>>>();
-    pageFiles.frame = () => file.promise;
+    pageFiles.frame = () => frameFile.promise;
     await renderApp(
       fakeClient({ getSession: () => Promise.resolve(SESSION_IN_COMPANY), getMe: () => Promise.resolve(meIn(SESSION_IN_COMPANY, [])), getMyAppearance: () => Promise.resolve(MY_APPEARANCE) }),
       "/",
@@ -102,8 +120,31 @@ describe("a page that loads", () => {
     window.dispatchEvent(new Event("online"));
     await expect.poll(skeleton).not.toBeNull();
     expect(place.elements()).toEqual([]);
-    file.resolve(await files.frame());
+    frameFile.resolve(await files.frame());
     await expect.element(page.getByRole("heading", { level: 1, name: t("start.title") })).toBeVisible();
     expect(area()).toBeNull();
+  });
+
+  it("waits 300 ms of its own when it loads later than the last one, whose skeleton had shown", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let now = performance.now();
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const passes = async (ms: number) => {
+      now += ms;
+      vi.advanceTimersByTime(ms);
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    };
+    const first = await render(<PageLoading />);
+    await passes(SKELETON_AFTER_MS);
+    await expect.poll(skeleton).not.toBeNull();
+    await first.unmount();
+    await passes(5_000);
+    await render(<PageLoading />);
+    expect(area()).not.toBeNull();
+    expect(skeleton()).toBeNull();
+    await passes(SKELETON_AFTER_MS - 1);
+    expect(skeleton()).toBeNull();
+    await passes(1);
+    await expect.poll(skeleton).not.toBeNull();
   });
 });

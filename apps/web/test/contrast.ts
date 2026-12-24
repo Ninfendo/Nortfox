@@ -35,14 +35,14 @@ const linear = (channel: number) => (channel <= 0.04045 ? channel / 12.92 : ((ch
 /** WCAG 2.2's relative luminance. */
 const luminance = ([red, green, blue]: Rgb) => 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue);
 
-/** The contrast of `element`'s text with what the page paints behind it, from 1 to 21. */
-export function textContrast(element: Element): number {
+/** The contrast of `element`'s text, or of the text of its part `pseudo`, such as ::placeholder, with what the page paints behind it, from 1 to 21. */
+export function textContrast(element: Element, pseudo?: string): number {
   const behind: string[] = [];
   for (let node: Element | null = element; node !== null; node = node.parentElement) {
     behind.unshift(getComputedStyle(node).backgroundColor);
   }
   // The canvas of the page is white, under every background.
   const back = luminance(painted(["#ffffff", ...behind]));
-  const front = luminance(painted(["#ffffff", ...behind, getComputedStyle(element).color]));
+  const front = luminance(painted(["#ffffff", ...behind, getComputedStyle(element, pseudo).color]));
   return (Math.max(back, front) + 0.05) / (Math.min(back, front) + 0.05);
 }

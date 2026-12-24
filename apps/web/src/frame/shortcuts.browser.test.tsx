@@ -20,8 +20,11 @@
 // holds once the tab gains focus again and the session has been read (D33,
 // D41).
 // Under 768 px, from the sheet and with ? while it is open, the sheet closes
-// and the dialog opens, and when it closes focus goes to "Öppna menyn". The
-// people and companies are made up.
+// and the dialog opens, and when it closes focus goes to "Öppna menyn", as it
+// does when the window went under 768 px meanwhile and took the opener away.
+// A ? while the dialog closes opens it again with the opener it had. In
+// forced colours the switch's knob stands out from its track. The people and
+// companies are made up.
 
 import type { AppearanceValues, MyAppearance, Session } from "@nortfox/client";
 import { DEFAULT_APPEARANCE } from "@nortfox/engine";
@@ -31,6 +34,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { ANOTHER_IN_COMPANY, MY_APPEARANCE, SESSION_IN_B, SESSION_IN_COMPANY, companiesPage, COMPANY, COMPANY_B, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
+import { setColourScheme } from "../../test/colour-scheme.ts";
+import { setForcedColours } from "../../test/forced-colours.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { holdSaveWait } from "../../test/save-wait.ts";
 import { chooseInUserMenu, userMenuButton } from "../../test/user-menu.ts";
@@ -519,6 +524,63 @@ describe("Kortkommandon", () => {
     await expect.element(toggle).toHaveFocus();
   });
 
+  it("gives focus to Öppna menyn when the window went under 768 px while the dialog was open, which took the user menu away", async () => {
+    await page.viewport(1280, 800);
+    const { client } = shortcutsClient();
+    await frameAt("/", client);
+    await chooseInUserMenu(t("user-menu.shortcuts"));
+    await expect.element(close()).toHaveFocus();
+    await page.viewport(500, 800);
+    // The dialog, a modal one, hides the page behind it from getByRole.
+    await expect.poll(() => document.querySelector("[data-sidebar=footer]")).toBeNull();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog()).not.toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: t("frame.open-menu") })).toHaveFocus();
+  });
+
+  it("opens again with ? while it closes, and still gives focus back to what opened it first", async () => {
+    await page.viewport(1280, 800);
+    const { client } = shortcutsClient();
+    await frameAt("/", client);
+    const opener = page.getByRole("button", { name: t("frame.menu"), exact: true });
+    (opener.element() as HTMLElement).focus();
+    await userEvent.keyboard("?");
+    await expect.element(close()).toHaveFocus();
+    // Esc and ? in one go: the dialog still fades out, with the focus in it, when ? comes.
+    await userEvent.keyboard("{Escape}?");
+    await expect.element(close()).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog()).not.toBeInTheDocument();
+    await expect.element(opener).toHaveFocus();
+  });
+
+  it.each(["light", "dark"] as const)("draws the switch's knob in another colour than its track in a %s contrast theme, on and off, so its side can be seen", async (scheme) => {
+    await page.viewport(1280, 800);
+    await setColourScheme(scheme);
+    await setForcedColours("active");
+    try {
+      const { client } = shortcutsClient();
+      await frameAt("/", client);
+      await chooseInUserMenu(t("user-menu.shortcuts"));
+      await expect.element(singleKey()).toBeVisible();
+      const track = singleKey().element();
+      const knob = track.querySelector("[data-slot=switch-thumb]") ?? track;
+      const sides: number[] = [];
+      for (const checked of ["true", "false"]) {
+        await expect.element(singleKey()).toHaveAttribute("aria-checked", checked);
+        await expect.poll(() => document.getAnimations().filter((one) => one.playState === "running").length).toBe(0);
+        expect(getComputedStyle(knob).backgroundColor).not.toBe(getComputedStyle(track).backgroundColor);
+        expect(getComputedStyle(knob).backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
+        sides.push(knob.getBoundingClientRect().left);
+        await singleKey().click();
+      }
+      expect(sides[0]).toBeGreaterThan(sides[1] ?? 0);
+    } finally {
+      await setForcedColours("none");
+      await setColourScheme("light");
+    }
+  });
+
   it("opens with ? while no control has focus, and gives focus back to the page as it was", async () => {
     await page.viewport(1280, 800);
     const { client } = shortcutsClient();
@@ -610,6 +672,60 @@ describe("Kortkommandon", () => {
     expect(updateMyAppearance.mock.calls[1]?.[1].idempotencyKey).not.toBe(updateMyAppearance.mock.calls[0]?.[1].idempotencyKey);
     await expect.element(dialog().getByRole("status")).toHaveTextContent(t("appearance.saving"));
     saves[1]?.resolve({ source: "own", values: DEFAULT_APPEARANCE });
+    await expect.element(dialog().getByRole("status")).toHaveTextContent(t("appearance.saved"));
+    await expect.element(singleKey()).toHaveAttribute("aria-checked", "true");
+  });
+
+  it("sends the last of three changes alone after the running save, though the second had waited for that save already", async () => {
+    await page.viewport(1280, 800);
+    const saves = [deferred<MyAppearance>(), deferred<MyAppearance>()];
+    let calls = 0;
+    const off = { ...DEFAULT_APPEARANCE, singleKeyShortcuts: false };
+    const { client, updateMyAppearance } = shortcutsClient(undefined, () => {
+      calls += 1;
+      return saves[calls - 1]?.promise ?? Promise.reject(new Error("One save too many."));
+    });
+    await frameAt("/", client);
+    const wait = holdSaveWait();
+    await chooseInUserMenu(t("user-menu.shortcuts"));
+    await singleKey().click();
+    wait.end();
+    await expect.poll(() => calls).toBe(1);
+    // On again, whose 400 ms end while the first save runs, and then off, whose 400 ms still run when that save ends.
+    await singleKey().click();
+    wait.end();
+    await singleKey().click();
+    saves[0]?.resolve({ source: "own", values: off });
+    await pause(100);
+    expect(calls).toBe(1);
+    wait.end();
+    await expect.poll(() => calls).toBe(2);
+    saves[1]?.resolve({ source: "own", values: off });
+    await expect.element(dialog().getByRole("status")).toHaveTextContent(t("appearance.saved"));
+    await pause(100);
+    expect(updateMyAppearance.mock.calls.map(([values]) => values)).toEqual([off, off]);
+    await expect.element(singleKey()).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("sends a change that waits for a running save when that save fails too", async () => {
+    await page.viewport(1280, 800);
+    const first = deferred<MyAppearance>();
+    let calls = 0;
+    const { client, updateMyAppearance } = shortcutsClient(undefined, (values) => {
+      calls += 1;
+      return calls === 1 ? first.promise : Promise.resolve({ source: "own", values });
+    });
+    await frameAt("/", client);
+    const wait = holdSaveWait();
+    await chooseInUserMenu(t("user-menu.shortcuts"));
+    await singleKey().click();
+    wait.end();
+    await expect.poll(() => calls).toBe(1);
+    await singleKey().click();
+    wait.end();
+    first.reject(refusal(500, "internal-error", t("problem.internal-error")));
+    await expect.poll(() => calls).toBe(2);
+    expect(updateMyAppearance.mock.calls[1]?.[0]).toEqual(DEFAULT_APPEARANCE);
     await expect.element(dialog().getByRole("status")).toHaveTextContent(t("appearance.saved"));
     await expect.element(singleKey()).toHaveAttribute("aria-checked", "true");
   });

@@ -17,9 +17,9 @@
 // failure at the top of its content area (frame.tsx). While a change runs,
 // the menu shows the language chosen last, and the change waits for the one
 // that runs (person-actions.tsx, which keeps the language and the logout
-// above the routes). While the logout runs, its entry keeps its label, with a
-// spinner in place of its icon and aria-busy (rules.md, section 5), and
-// takes no click. The language is the person's, in every company. Under
+// above the routes). While either runs, its entry keeps its label, with a
+// spinner in place of its icon and aria-busy (rules.md, section 5): the
+// logout takes no click then, and Språk still does. The language is the person's, in every company. Under
 // 768 px the menu is in the sheet, and choosing a language or the logout
 // closes the sheet too, so the confirmation or the failure at the top of the
 // content area is seen, and focus goes to the sheet's toggle, "Öppna menyn"
@@ -126,11 +126,12 @@ export function UserMenu({ session, me, language, logout, toggle }: UserMenuProp
             ref={first}
             closeOnClick={false}
             aria-expanded={languages}
+            aria-busy={language.chosen !== undefined || undefined}
             onClick={() => {
               setLanguages((shown) => !shown);
             }}
           >
-            <Languages aria-hidden />
+            {language.chosen === undefined ? <Languages aria-hidden /> : <Spinner />}
             <span className="flex-1">{t("user-menu.language")}</span>
             <MenuShortcut>{name(current)}</MenuShortcut>
           </MenuItem>

@@ -4,8 +4,9 @@
 // every screen's text included"; plan 2.1). For a person whose language is
 // English, each screen after the sign-in shows the English catalogue's texts
 // and none of the Swedish: the switcher, Kortkommandon, the failure looks,
-// the you-may-not page, the offline bar, the logout, and the company
-// picker's page with a row's menu and the leave. The first test holds the
+// the you-may-not page, the offline bar, the logout, the look of a page's
+// file that is gone, and the company picker's page with a row's menu, the
+// leave and a refused choice. The first test holds the
 // English file while another tab changes the language: the page keeps its
 // texts, and its frame, until the file has come. The people and companies
 // are made up.
@@ -19,6 +20,7 @@ import { COMPANY, COMPANY_B, MY_APPEARANCE, SESSION, SESSION_IN_COMPANY, choiceO
 import { renderApp } from "../../test/render-app.tsx";
 import { chooseInUserMenu, userMenuButton } from "../../test/user-menu.ts";
 import type { MenuItem } from "../frame/menu.ts";
+import { marking, pageLoad } from "./chunk-reload.tsx";
 import { englishFile } from "./texts.tsx";
 
 const swedish = translator("sv", sv);
@@ -187,7 +189,40 @@ describe("the frame of a person whose language is English", () => {
   });
 });
 
+describe("a page's file that is gone, for a person whose language is English", () => {
+  it("shows its look in English, and nothing in Swedish", async () => {
+    await page.viewport(1280, 800);
+    // A browser that keeps no mark of a reload gets the look at once (chunk-reload.tsx).
+    vi.spyOn(marking, "storage").mockImplementation(() => {
+      throw new Error("The browser blocks sessionStorage.");
+    });
+    await renderApp(frameClient(), "/");
+    await expect.element(page.getByRole("heading", { level: 1, name: t("start.title") })).toBeVisible();
+    window.dispatchEvent(new Event("vite:preloadError", { cancelable: true }));
+    const look = page.getByRole("alert").filter({ hasText: t("app.page-failed") });
+    await expect.element(look.getByRole("button", { name: t("outside.retry") })).toBeVisible();
+    pageLoad.failed = false;
+    expect(swedishTexts()).toEqual([]);
+  });
+});
+
 describe("the company picker's page of a person whose language is English", () => {
+  it("shows a choice of a company that the person may no longer enter in English, and nothing in Swedish", async () => {
+    await renderApp(
+      fakeClient({
+        getSession: () => Promise.resolve(inEnglish(SESSION)),
+        listCompanies: () => Promise.resolve(companiesPage([COMPANY, COMPANY_B])),
+        listRecentCompanies: () => Promise.resolve({ companies: [] }),
+        selectCompany: () => Promise.reject(refusal(422, "company-not-available", "Made-up detail of company-not-available.")),
+      }),
+      "/companies",
+    );
+    await page.getByRole("button", { name: new RegExp(`^${COMPANY.name}`, "u") }).click();
+    await expect.element(page.getByRole("alert")).toBeVisible();
+    await expect.element(page.getByText(t("companies.not-available"))).toBeVisible();
+    expect(swedishTexts()).toEqual([]);
+  });
+
   it("shows its lists, a row's menu, the leave, its confirmation and the offline bar in English, and nothing in Swedish", async () => {
     await renderApp(
       fakeClient({

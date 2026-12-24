@@ -4,10 +4,11 @@
 // I35's half; plan 2.18; D55), in light and in dark: the browser's dark
 // setting comes from Playwright's colorScheme, which the pages follow, as
 // the default look has the mode system. The frame is checked as it shows,
-// with the user menu open, and with Kortkommandon open, and the
-// server-failed look in the frame and in Kortkommandon. The login page's
-// run is login.spec.ts's, slice 2d's part 5 runs the side panel and Mitt
-// utseende, and part 6 its own pages.
+// with the user menu open, with Kortkommandon open, and with the company
+// switcher open, with its rows and with none, as when it opens first while
+// the browser is offline; and so is the server-failed look in the frame and
+// in Kortkommandon. The login page's run is login.spec.ts's, slice 2d's part
+// 5 runs the side panel and Mitt utseende, and part 6 its own pages.
 
 import AxeBuilder from "@axe-core/playwright";
 import { sv, translator } from "@nortfox/i18n";
@@ -63,6 +64,25 @@ for (const scheme of ["light", "dark"] as const) {
       await chooseInUserMenu(page, owner.name, t("user-menu.shortcuts"));
       await expect(page.getByRole("dialog", { name: t("shortcuts.title") })).toBeVisible();
       await expect(page.getByRole("switch", { name: t("shortcuts.single-key") })).toBeVisible();
+      expect(await violations(page)).toEqual([]);
+    });
+
+    test(`has no violation that axe finds in the company switcher, with its rows and with none while the browser is offline (I35, ${scheme})`, async ({ page, context }) => {
+      const { alfa } = world();
+      await signIn(page, "owner");
+      await page.getByRole("region", { name: t("companies.all") }).getByRole("button", { name: startOf(alfa.name) }).click();
+      await expect(page.getByRole("heading", { level: 1, name: t("start.title") })).toBeVisible();
+      await lookIn(page, scheme);
+      await page.waitForLoadState("networkidle");
+      // The frame has read no list yet: the switcher's first opening does.
+      await context.setOffline(true);
+      const switcher = page.getByRole("button", { name: startOf(alfa.name) });
+      await switcher.click();
+      const popover = page.getByRole("dialog", { name: t("companies.switch") });
+      await expect(popover.getByRole("status")).toHaveText(t("outside.needs-connection"));
+      expect(await violations(page)).toEqual([]);
+      await context.setOffline(false);
+      await expect(popover.getByRole("option").first()).toBeVisible();
       expect(await violations(page)).toEqual([]);
     });
 

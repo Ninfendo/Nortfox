@@ -2,8 +2,9 @@
 
 // The loading parts (docs/design/rules.md, section 5; plan 2.9): a place
 // that loads shows a skeleton only once it has loaded for 300 ms, so a quick
-// answer never flickers; on a refetch the old data stays, with a thin
-// progress line at the top of the area. A busy button keeps its label and
+// answer never flickers; on a refetch the old data stays where it is, with a
+// thin progress line at the top of the area, over the gap above it, so no
+// row moves when the line comes and goes. A busy button keeps its label and
 // gains a spinner and aria-busy, which packages/ui's Button does. The parts
 // are drawing only: the area that loads says aria-busy. PageLoading is such
 // an area: a whole page that loads, while the session is read, while the
@@ -83,7 +84,7 @@ export function PageLoading({ waitsFor }: { readonly waitsFor?: string | undefin
   );
 }
 
-/** The thin line at the top of an area while its data is read again. */
+/** The thin line at the top of an area while its data is read again: out of the flow, just above the area, which is `relative`. */
 export function Refreshing({ active }: { readonly active: boolean }) {
-  return active ? <div data-slot="refreshing" aria-hidden className="h-0.5 w-full animate-pulse rounded-full bg-primary" /> : null;
+  return active ? <div data-slot="refreshing" aria-hidden className="absolute inset-x-0 -top-1 h-0.5 animate-pulse rounded-full bg-primary" /> : null;
 }

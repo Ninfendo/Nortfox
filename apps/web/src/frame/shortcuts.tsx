@@ -7,7 +7,10 @@
 // menu, or with ? when focus is in no field, the page lists ?, and the
 // person's switch "Kortkommandon med en tangent" is on. Focus starts on
 // "Stäng"; Esc or "Stäng" closes it, and focus goes back to the control
-// that opened it: the user menu's button, or what had focus when ? came.
+// that opened it: the user menu's button, or what had focus when ? came. A
+// control that has gone meanwhile, as when the window went under 768 px and
+// took the sidebar away, gives it to the menu's toggle, "Öppna menyn". A ?
+// while the dialog closes opens it again, with the opener it had.
 // The switch at its bottom is one of the appearance values (appearance.ts):
 // it turns every one-key shortcut off at once, and is saved like them, with
 // the status line of theming.md under it.
@@ -17,7 +20,8 @@
 // kind in place of the switch (rules.md, section 5): the server-failed look
 // with "Försök igen", and "Kopiera fel-ID" when the answer gave an error id.
 // While "Försök igen" reads again, the look stays and the button is busy,
-// with its focus; when the switch comes, it takes that focus. Esc and the
+// with its focus; when the switch comes, it takes that focus. While the read
+// waits for the connection, "Kräver anslutning" stands there. Esc and the
 // keys with Ctrl do not obey it. Another tab's save of the
 // switch holds here at the tab's next read of the session (appearance.ts).
 // Under 768 px the sidebar is a sheet, a modal dialog, and dialogs never
@@ -74,6 +78,7 @@ export function Shortcuts({ page, keys, appearance, toggle, children }: Shortcut
   const [open, setOpen] = useState(false);
   const back = useRef<HTMLElement | null>(null);
   const close = useRef<HTMLButtonElement>(null);
+  const content = useRef<HTMLDivElement>(null);
   const switchId = useId();
   const singleKey = appearance.values?.singleKeyShortcuts === true;
   const openShortcuts = useCallback<OpenShortcuts>(
@@ -81,7 +86,8 @@ export function Shortcuts({ page, keys, appearance, toggle, children }: Shortcut
       if (openNarrow) {
         setOpenNarrow(false);
         back.current = toggle.current;
-      } else {
+      } else if (content.current?.contains(from) !== true) {
+        // Focus in the dialog itself: it is closing, and opens again with the opener it had.
         back.current = from;
       }
       setOpen(true);
@@ -121,9 +127,10 @@ export function Shortcuts({ page, keys, appearance, toggle, children }: Shortcut
       {children}
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent
+          ref={content}
           showCloseButton={false}
           initialFocus={close}
-          finalFocus={() => back.current ?? true}
+          finalFocus={() => (back.current?.isConnected === false ? toggle.current : back.current) ?? true}
           className="top-[12%] max-h-[calc(88svh-1rem)] w-[440px] max-w-[calc(100%-2rem)] translate-y-0 sm:max-w-[calc(100%-2rem)]"
         >
           <DialogHeader>
@@ -151,6 +158,10 @@ export function Shortcuts({ page, keys, appearance, toggle, children }: Shortcut
               busy={appearance.retrying}
               inForm
             />
+          ) : values === undefined && appearance.waits ? (
+            <p role="status" className="border-t border-border pt-4 text-sm text-muted-foreground">
+              {t("outside.needs-connection")}
+            </p>
           ) : values === undefined ? (
             <div aria-busy className="border-t border-border pt-4">
               <Loading rows={1} />

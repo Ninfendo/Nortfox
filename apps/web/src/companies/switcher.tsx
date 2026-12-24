@@ -20,7 +20,8 @@
 // place, and the search stays; a failure of "Senaste" counts only while it
 // shows, so not during a search. While the failure shows, no row and no
 // count line show, and the keys reach no row. A switch calls selectCompany
-// with a key; the frame takes the session it answers. The frame keeps the
+// with a key, and its row is busy with a spinner while it runs; the frame
+// takes the session it answers. The frame keeps the
 // choice: a switch that fails after the popover closed, or after the sheet
 // closed, shows its failure once the popover opens again, and "Försök
 // igen" sends the same key. So does the frame that a move to an earlier
@@ -29,14 +30,15 @@
 // collapsed to its icons, the button shows the initials alone, and keeps
 // the name and the number for a screen reader. While the lists load, a
 // skeleton shows after 300 ms; each opening reads them again, and the rows
-// it showed stay, with the thin line at the top (rules.md, section 5).
-// While the browser is offline, each row and "Alla företag" say "Kräver
-// anslutning" and do nothing; a read that the network dropped keeps the
-// rows, and with no rows yet the same words stand in their place
-// (list-failure.tsx).
+// it showed stay where they are, with the thin line above them (rules.md,
+// section 5). While the browser is offline, each row and "Alla företag" say
+// "Kräver anslutning" and do nothing; a read that the network dropped keeps
+// the rows, and where "Alla företag" has none yet the same words stand, as a
+// status beside the listbox, which holds rows alone, or in its place when
+// it has no row at all (list-failure.tsx).
 
 import type { Company, CompanyChoice } from "@nortfox/client";
-import { FieldError, initialsOf, Popover, PopoverContent, PopoverTrigger } from "@nortfox/ui";
+import { FieldError, initialsOf, Popover, PopoverContent, PopoverTrigger, Spinner } from "@nortfox/ui";
 import { CheckIcon, ChevronsUpDown } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type Ref, type RefObject } from "react";
 import { Link } from "react-router";
@@ -45,7 +47,7 @@ import { useOnline } from "../app/online.ts";
 import { useTexts } from "../app/texts.tsx";
 import { refusalTextOf, type Chooser, type ChoiceList } from "./choose.tsx";
 import { CompanyName } from "./company-name.tsx";
-import { ListFailure, listFailureOf, ListsOffline, needsConnection, queryProblemOf } from "./list-failure.tsx";
+import { ListFailure, ListsOffline, queryProblemOf, useListReads } from "./list-failure.tsx";
 import { POPOVER_ROWS, SEARCH_MAX_LENGTH, useCompanyPages, useRecentCompanies, useSearch } from "./lists.ts";
 import { RowFailure } from "./row-failure.tsx";
 
@@ -121,9 +123,9 @@ function Lists({ company, choice, choose, close, search }: ListsProps) {
   // While the browser is offline, a row and the foot say why they do nothing (rules.md, section 5).
   const reason = online ? undefined : t("outside.needs-connection");
   const why = reason === undefined ? undefined : `${id}-offline`;
-  const pick = (companyId: string) => {
+  const pick = ({ key, choice: { company: picked } }: Option) => {
     if (online) {
-      choose(companyId, list);
+      choose(picked.id, list, key);
     }
   };
   const { typed, setTyped, query, flush } = useSearch();
@@ -135,15 +137,16 @@ function Lists({ company, choice, choose, close, search }: ListsProps) {
   // The active row, by its key: when Senaste comes after Alla företag, the
   // rows of Alla företag move down, and the active row moves with them.
   const [active, setActive] = useState<string | undefined>(undefined);
-  const listFailure = listFailureOf(recent, pages, searching);
-  const queryProblem = queryProblemOf(listFailure);
-  const offline = needsConnection(pages);
+  const { failure: listFailure, retrying, waits } = useListReads(recent, pages, query);
+  const queryProblem = queryProblemOf(listFailure, texts);
   // While a failure stands in place of the lists, no row shows: the keys reach none, and no count line shows.
   const shown = listFailure === undefined;
   const recentRows = optionsOf("recent", searching || !shown ? [] : (recent.data ?? []));
   const first = shown ? pages.data?.pages[0] : undefined;
   const allRows = optionsOf("all", first?.items ?? []);
   const options = [...recentRows, ...allRows];
+  // A listbox holds rows alone: while the lists wait for the connection with no row to show, there is none.
+  const listbox = shown && !(waits && options.length === 0);
   const at = options.findIndex((option) => option.key === active);
   const activeOption = options[at];
   const optionId = (key: string) => `${id}-option-${key}`;
@@ -169,12 +172,14 @@ function Lists({ company, choice, choose, close, search }: ListsProps) {
       setActive(options[Math.max(at - 1, 0)]?.key);
     } else if (event.key === "Enter" && activeOption !== undefined) {
       event.preventDefault();
-      pick(activeOption.choice.company.id);
+      pick(activeOption);
     }
   };
   const rows = (shownRows: readonly Option[]) =>
-    shownRows.map(({ key, choice: one }) => {
+    shownRows.map((option) => {
+      const { key, choice: one } = option;
       const current = one.company.id === company.id;
+      const running = choice?.running === true && choice.at === key;
       return (
         <div
           key={key}
@@ -182,10 +187,11 @@ function Lists({ company, choice, choose, close, search }: ListsProps) {
           role="option"
           aria-selected={key === active}
           aria-checked={current}
+          aria-busy={running || undefined}
           aria-disabled={reason !== undefined || undefined}
           aria-describedby={why}
           onClick={() => {
-            pick(one.company.id);
+            pick(option);
           }}
           onPointerMove={() => {
             setActive(key);
@@ -193,6 +199,7 @@ function Lists({ company, choice, choose, close, search }: ListsProps) {
           className="flex cursor-default items-center gap-2 rounded-md p-2 aria-selected:bg-accent aria-selected:text-accent-foreground"
         >
           <CompanyName choice={one} reason={reason} />
+          {running && <Spinner />}
           {current && <CheckIcon aria-hidden className="size-4 shrink-0" />}
         </div>
       );
@@ -212,13 +219,13 @@ function Lists({ company, choice, choose, close, search }: ListsProps) {
         ref={search}
         type="text"
         role="combobox"
-        aria-expanded={shown}
-        aria-controls={shown ? `${id}-list` : undefined}
+        aria-expanded={listbox}
+        aria-controls={listbox ? `${id}-list` : undefined}
         aria-autocomplete="list"
         aria-activedescendant={activeId}
         aria-label={t("companies.search")}
         aria-invalid={queryProblem !== undefined}
-        aria-describedby={queryProblem === undefined ? undefined : `${id}-error`}
+        aria-describedby={queryProblem !== undefined ? `${id}-error` : waits ? `${id}-waits` : undefined}
         placeholder={t("companies.search")}
         value={typed}
         maxLength={SEARCH_MAX_LENGTH}
@@ -227,34 +234,39 @@ function Lists({ company, choice, choose, close, search }: ListsProps) {
           setActive(undefined);
         }}
         onKeyDown={onKey}
-        className="h-9 w-full min-w-0 shrink-0 rounded-md border border-input bg-transparent px-3 text-sm aria-invalid:border-destructive"
+        className="h-9 w-full min-w-0 shrink-0 rounded-md border border-input bg-transparent px-3 text-sm placeholder:text-muted-foreground aria-invalid:border-destructive"
       />
       <FieldError id={`${id}-error`} className="px-2">
         {queryProblem}
       </FieldError>
-      {listFailure !== undefined ? (
+      {listFailure !== undefined && (
         <ListFailure
           failure={listFailure}
+          retrying={retrying}
+          search={search}
           onRetry={() => {
             void recent.refetch();
             void pages.refetch();
           }}
         />
-      ) : (
-        <div
-          id={`${id}-list`}
-          role="listbox"
-          aria-label={t("companies.switch")}
-          aria-busy={(pages.isPending && !offline) || undefined}
-          className="flex max-h-[60svh] min-h-0 flex-col gap-1 overflow-y-auto"
-        >
+      )}
+      {listbox && (
+        <div className="relative flex min-h-0 flex-col">
           <Refreshing active={pages.isRefetching || recent.isRefetching} />
-          {pages.isPending && !offline && <Loading />}
-          {offline && <ListsOffline />}
-          {recentRows.length > 0 && group("recent", t("companies.recent"), recentRows)}
-          {searching ? rows(allRows) : allRows.length > 0 && group("all", t("companies.all"), allRows)}
+          <div
+            id={`${id}-list`}
+            role="listbox"
+            aria-label={t("companies.switch")}
+            aria-busy={(pages.isPending && !waits) || undefined}
+            className="flex max-h-[60svh] min-h-0 flex-col gap-1 overflow-y-auto"
+          >
+            {pages.isPending && !waits && <Loading />}
+            {recentRows.length > 0 && group("recent", t("companies.recent"), recentRows)}
+            {searching ? rows(allRows) : allRows.length > 0 && group("all", t("companies.all"), allRows)}
+          </div>
         </div>
       )}
+      {waits && <ListsOffline id={`${id}-waits`} />}
       {searching && total === 0 && <p className="px-2 text-sm wrap-anywhere">{t("companies.no-match", { text: query })}</p>}
       {total !== undefined && total > allRows.length && (
         <p className="px-2 text-xs text-muted-foreground">
@@ -266,8 +278,9 @@ function Lists({ company, choice, choose, close, search }: ListsProps) {
           failure={choice.failure}
           failedText={t("companies.choose-failed")}
           refusalText={(code) => refusalTextOf(code, texts)}
+          busy={choice.running}
           onRetry={() => {
-            choose(choice.companyId, list);
+            choose(choice.companyId, list, choice.at);
           }}
         />
       )}

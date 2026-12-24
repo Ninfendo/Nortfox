@@ -31,10 +31,11 @@
 
 import type { Me, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
+import { initialsOf } from "@nortfox/ui";
 import { useQuery } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { COMPANY, COMPANY_B, MY_APPEARANCE, SESSION_IN_COMPANY, choiceOf, companiesPage, deferred, fakeClient, madeUpCompanies, meIn, refusal } from "../../test/fake-client.ts";
+import { COMPANY, COMPANY_B, MY_APPEARANCE, SESSION, SESSION_IN_COMPANY, choiceOf, companiesPage, deferred, fakeClient, madeUpCompanies, meIn, refusal } from "../../test/fake-client.ts";
 import { setDefaultFontSize } from "../../test/font-size.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { coveredOrHidden } from "../../test/seen.ts";
@@ -245,6 +246,28 @@ describe("the frame", () => {
     for (const x of [box.left + 1, box.left + box.width / 2, box.right - 1]) {
       expect(menuToggle.element().contains(document.elementFromPoint(x, box.top + box.height / 2))).toBe(true);
     }
+  });
+
+  it("keeps the user menu's button in the collapsed sidebar with the person's initials alone, and its name and company for a screen reader (app-shell.md)", async () => {
+    await page.viewport(1280, 800);
+    await renderFrame("/", []);
+    await toggle(t("frame.menu")).click();
+    await expect.poll(() => document.querySelector("[data-slot=sidebar-container]")?.getBoundingClientRect().width).toBe(56);
+    const button = userMenuButton();
+    await expect.element(button).toBeVisible();
+    await expect.element(button).toHaveAccessibleName(new RegExp(COMPANY.name, "u"));
+    const sidebar = document.querySelector("[data-slot=sidebar-container]")?.getBoundingClientRect();
+    const box = button.element().getBoundingClientRect();
+    expect(box.left).toBeGreaterThanOrEqual(sidebar?.left ?? 0);
+    expect(box.right).toBeLessThanOrEqual(sidebar?.right ?? 0);
+    expect(button.element().scrollWidth).toBeLessThanOrEqual(button.element().clientWidth);
+    // The initials show whole; the name and the company take no room.
+    const initials = [...button.element().children].find((part) => part.textContent === initialsOf(SESSION.user.name));
+    expect(initials?.getBoundingClientRect().width).toBe(32);
+    expect(initials?.checkVisibility()).toBe(true);
+    expect(button.getByText(SESSION.user.name).element().parentElement?.getBoundingClientRect().width).toBe(1);
+    await button.click();
+    await expect.element(page.getByRole("menu")).toBeVisible();
   });
 
   it("shows each entry's label as a tooltip when the sidebar is collapsed to its icons, and none beside the labels", async () => {

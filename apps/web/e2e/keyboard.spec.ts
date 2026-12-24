@@ -7,12 +7,13 @@
 // sidebar the global :focus-visible outline, solid, 2 px from the edge, in
 // --ring; in the sidebar the sidebar's own ring, a box-shadow in
 // --sidebar-ring, with no outline beside it. A fainter shadow that a style
-// adds, such as Nova's ring at half its colour, does not count. The company
-// switcher puts focus in its search, Down moves, Esc closes it, and focus
-// goes back to the switcher; Enter chooses.
+// adds, such as Nova's ring at half its colour, does not count. So it is in
+// the frame, on the login page, on the company picker's page and in the
+// switcher's popover. The company switcher puts focus in its search, Down
+// moves, Esc closes it, and focus goes back to the switcher; Enter chooses.
 
 import { sv, translator } from "@nortfox/i18n";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./support/fixture.ts";
 import { startOf } from "./support/frame.ts";
 import { motionEnded } from "./support/motion.ts";
@@ -66,8 +67,10 @@ async function focused(page: Page): Promise<Focused | undefined> {
       .map((one) => /^(.+?)\s+0px\s+0px\s+0px\s+([\d.]+)px$/u.exec(one))
       .filter((match) => match !== null)
       .map((match) => ({ colour: match[1] ?? "", spread: Number(match[2]) }));
+    // A field shows no text of its own: its label names it.
+    const label = element instanceof HTMLInputElement ? element.labels?.[0] : undefined;
     return {
-      what: `${element.tagName.toLowerCase()} ${element.getAttribute("aria-label") ?? element.innerText.trim().slice(0, 40)}`,
+      what: `${element.tagName.toLowerCase()} ${element.getAttribute("aria-label") ?? (label ?? element).innerText.trim().slice(0, 40)}`,
       inSidebar: element.closest("[data-sidebar=sidebar]") !== null,
       outline: { style: style.outlineStyle, width: Number.parseFloat(style.outlineWidth), offset: style.outlineOffset, colour: style.outlineColor },
       shadows,
@@ -92,6 +95,46 @@ function ringProblem({ inSidebar, outline, shadows, ring, sidebarRing }: Focused
     : `the outline ${outline.style}, ${String(outline.width)} px, ${outline.offset} from the edge, in ${outline.colour}, and not a solid one of 2 px in --ring (${ring}), 2 px from the edge`;
 }
 
+/** What a walk over the Tab stops has met: each control, those of the sidebar, and each one whose ring is wrong. */
+interface Walked {
+  readonly seen: string[];
+  readonly weak: string[];
+  inSidebar: number;
+}
+
+const newWalk = (): Walked => ({ seen: [], weak: [], inSidebar: 0 });
+
+/** Notes the control that has focus now, and says whether the walk goes on: past the last control, focus leaves the page, or comes round to one that it met. */
+async function note(page: Page, walked: Walked): Promise<boolean> {
+  const now = await focused(page);
+  if (now === undefined || walked.seen.includes(now.what)) {
+    return false;
+  }
+  walked.seen.push(now.what);
+  walked.inSidebar += now.inSidebar ? 1 : 0;
+  const problem = ringProblem(now);
+  if (problem !== undefined) {
+    walked.weak.push(`${now.what}: ${problem}`);
+  }
+  return true;
+}
+
+/** Walks from the page's field that has focus at its start to its last Tab stop, and back to the first. */
+async function walkBothWays(page: Page, field: Locator): Promise<Walked> {
+  await expect(field).toBeFocused();
+  const after = newWalk();
+  for (let stop = 0; stop < 30 && (await note(page, after)); stop += 1) {
+    await page.keyboard.press("Tab");
+  }
+  await field.focus();
+  await page.keyboard.press("Shift+Tab");
+  const before = newWalk();
+  for (let stop = 0; stop < 30 && (await note(page, before)); stop += 1) {
+    await page.keyboard.press("Shift+Tab");
+  }
+  return { seen: [...new Set([...after.seen, ...before.seen])], weak: [...after.weak, ...before.weak], inSidebar: 0 };
+}
+
 test("puts the skip link first, and one ring of at least 2 px in its full colour on every control that Tab reaches (I37)", async ({ page }) => {
   const { alfa } = world();
   await signIn(page, "owner");
@@ -100,31 +143,21 @@ test("puts the skip link first, and one ring of at least 2 px in its full colour
   // A fresh load, so Tab starts at the top of the page.
   await page.reload();
   await expect(page.getByRole("heading", { level: 1, name: t("start.title") })).toBeVisible();
-  const seen: string[] = [];
-  const weak: string[] = [];
-  let inSidebar = 0;
+  const walked = newWalk();
   // From the top of the page, each Tab stop in turn: the skip link is the first.
   for (let stop = 0; stop < 20; stop += 1) {
     await page.keyboard.press("Tab");
     if (stop === 0) {
       await expect(page.getByRole("link", { name: t("outside.skip") })).toBeFocused();
     }
-    const now = await focused(page);
-    // Past the last control, focus leaves the page, or comes round to the first again.
-    if (now === undefined || seen.includes(now.what)) {
+    if (!(await note(page, walked))) {
       break;
-    }
-    seen.push(now.what);
-    inSidebar += now.inSidebar ? 1 : 0;
-    const problem = ringProblem(now);
-    if (problem !== undefined) {
-      weak.push(`${now.what}: ${problem}`);
     }
   }
   // The skip link, the switcher, Startsida, the user menu and the toggle at least, three of them in the sidebar.
-  expect(seen.length).toBeGreaterThanOrEqual(5);
-  expect(inSidebar).toBeGreaterThanOrEqual(3);
-  expect(weak).toEqual([]);
+  expect(walked.seen.length).toBeGreaterThanOrEqual(5);
+  expect(walked.inSidebar).toBeGreaterThanOrEqual(3);
+  expect(walked.weak).toEqual([]);
   // The check sees a lost outline outside the sidebar, and a sidebar ring at half its colour: each fails it.
   for (const [control, lose] of [
     [page.getByRole("button", { name: t("frame.menu"), exact: true }), "outline"],
@@ -158,6 +191,35 @@ test("puts the skip link first, and one ring of at least 2 px in its full colour
   await expect(page.getByRole("link", { name: t("outside.skip") })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page.locator("#content")).toBeFocused();
+});
+
+test("shows that ring on every control that Tab reaches on the login page, on the company picker's page and in the switcher's popover (I37)", async ({ page }) => {
+  const { alfa } = world();
+  await page.goto("/login");
+  const login = await walkBothWays(page, page.getByLabel(t("login.identifier")));
+  // The skip link, the two fields, the password's toggle and Logga in at least.
+  expect(login.seen.length).toBeGreaterThanOrEqual(5);
+  expect(login.weak).toEqual([]);
+  await signIn(page, "owner");
+  const row = page.getByRole("region", { name: t("companies.all") }).getByRole("button", { name: startOf(alfa.name) });
+  await expect(row).toBeVisible();
+  const picker = await walkBothWays(page, page.getByRole("searchbox", { name: t("companies.search") }));
+  // The skip link, the logout, the search, a row and its menu at least.
+  expect(picker.seen.length).toBeGreaterThanOrEqual(5);
+  expect(picker.weak).toEqual([]);
+  await row.click();
+  await expect(page.getByRole("heading", { level: 1, name: t("start.title") })).toBeVisible();
+  await page.getByRole("button", { name: startOf(alfa.name) }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("option").first()).toBeVisible();
+  const popover = newWalk();
+  await expect(page.getByRole("combobox", { name: t("companies.search") })).toBeFocused();
+  await note(page, popover);
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("dialog", { name: t("companies.switch") }).getByRole("link", { name: t("companies.all") })).toBeFocused();
+  await note(page, popover);
+  expect(popover.seen).toHaveLength(2);
+  expect(popover.weak).toEqual([]);
 });
 
 test("puts focus in the switcher's search, moves with Down, closes with Esc back to the switcher, and chooses with Enter (I37)", async ({ page }) => {

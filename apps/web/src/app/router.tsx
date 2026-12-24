@@ -20,17 +20,20 @@
 // anslutning" while the browser is offline and the page's file has not
 // come. When the session cannot be read, the server-failed look shows, and
 // its "Försök igen" is busy while the session is read again: one read at a
-// time (plan 2.9).
+// time (plan 2.9). When the browser's going offline kept it from being read,
+// the offline bar shows instead, and the session is read again once the
+// browser is online (rules.md, section 5).
 
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { Route, Routes, useLocation } from "react-router";
-import { errorIdOf } from "../api/call.ts";
+import { errorIdOf, type Failure } from "../api/call.ts";
 import { LoginPage } from "../login/login-page.tsx";
 import type { FrameProps } from "../frame/frame.tsx";
 import { lazyPage } from "./chunk-reload.tsx";
 import { ServerFailed } from "./failure.tsx";
 import { GoTo } from "./go.tsx";
 import { PageLoading } from "./loading.tsx";
+import { OfflineBar } from "./offline-bar.tsx";
 import { useOnline } from "./online.ts";
 import { OutsidePage } from "./outside.tsx";
 import { keyOf, useSession } from "./session.tsx";
@@ -55,6 +58,28 @@ function FileLoading() {
   const { t } = useTexts();
   const { online } = useOnline();
   return <PageLoading waitsFor={online ? undefined : t("outside.needs-connection")} />;
+}
+
+/** The session could not be read, since the browser went offline: the offline bar, until the browser is online and the session is read again. */
+function SessionWaits({ failure }: { readonly failure: Failure }) {
+  const { read } = useSession();
+  const { t } = useTexts();
+  const { online, recheck } = useOnline();
+  // Each such failure is read again once: at once when the browser came back meanwhile, or else when it does.
+  useEffect(() => {
+    if (navigator.onLine) {
+      void read();
+    } else {
+      recheck();
+    }
+  }, [online, failure, read, recheck]);
+  return online ? (
+    <PageLoading />
+  ) : (
+    <OutsidePage>
+      <OfflineBar text={t("outside.offline")} />
+    </OutsidePage>
+  );
 }
 
 /**
@@ -96,7 +121,9 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
   }
   switch (state.status) {
     case "failed":
-      return (
+      return state.failure.kind === "offline" ? (
+        <SessionWaits failure={state.failure} />
+      ) : (
         <OutsidePage>
           <ServerFailed text={t("app.session-failed")} errorId={errorIdOf(state.failure)} busy={retrying} onRetry={retry} />
         </OutsidePage>

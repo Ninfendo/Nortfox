@@ -209,7 +209,7 @@ export default function Frame({ session, moved, sidebar, menu = MENU, pages = PA
           )}
         </div>
         <main id="content" tabIndex={-1} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-6 outline-none max-[768px]:p-4">
-          <LanguageLooks language={language} />
+          <LanguageLooks language={language} place="frame" />
           <LogoutFailure logout={logout} />
           {meFailure.failure !== undefined && (
             <RowFailure

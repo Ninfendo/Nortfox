@@ -7,8 +7,9 @@
 // first succeeds or fails. A call that ends once the tab shows the company
 // picker's page, or the session-failed look, shows there or in the frame
 // that follows; and while "Försök igen" runs, its look stays, busy, with the
-// focus of its button (rules.md, section 5). The people and the companies
-// are made up.
+// focus of its button (rules.md, section 5), and so it does when that try
+// fails because the browser went offline. The people and the companies are
+// made up.
 
 import type { Profile, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
@@ -32,6 +33,7 @@ import {
   meIn,
   refusal,
 } from "../../test/fake-client.ts";
+import { held } from "../../test/held.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { openUserMenu, userMenuButton } from "../../test/user-menu.ts";
 import { ClientContext } from "../api/client.ts";
@@ -234,28 +236,6 @@ class Caught extends Component<{ readonly children: ReactNode }, { readonly erro
 
 const FAILED = () => refusal(500, "internal-error", t("problem.internal-error"));
 
-/** The keys of the calls of one of the person's actions, and the answer of the call that runs. */
-interface Held<T> {
-  readonly keys: string[];
-  readonly call: (options: { readonly idempotencyKey: string }) => Promise<T>;
-  readonly answer: () => ReturnType<typeof deferred<T>>;
-}
-
-/** An action whose every call the test answers. */
-function held<T>(): Held<T> {
-  const keys: string[] = [];
-  let answer = deferred<T>();
-  return {
-    keys,
-    call: ({ idempotencyKey }) => {
-      keys.push(idempotencyKey);
-      answer = deferred<T>();
-      return answer.promise;
-    },
-    answer: () => answer,
-  };
-}
-
 /** The app of a session that the test changes, whose Språk and logout the test answers. */
 async function appWith(first: Session) {
   await page.viewport(1280, 800);
@@ -417,21 +397,53 @@ describe("Försök igen of the person's actions", () => {
     await expect.element(retry).toHaveFocus();
   });
 
-  it("goes along to another company while it runs, and shows there when it fails again; what had ended before the move stays behind", async () => {
+  it.each(["the logout", "Språk"] as const)("goes along to another company while %s runs, and shows there when it fails again; what had ended before the move stays behind", async (which) => {
     const { language, out, news } = await appWith(SESSION_IN_COMPANY);
     await chooseEnglish();
     language.answer().reject(FAILED());
     await expect.element(failedLanguage()).toBeVisible();
     await chooseLogout();
     out.answer().reject(FAILED());
-    await retryIn(failedLogout()).click();
-    await expect.poll(() => out.keys.length).toBe(2);
+    await expect.element(failedLogout()).toBeVisible();
+    const [action, look, other] = which === "the logout" ? [out, failedLogout(), failedLanguage()] : [language, failedLanguage(), failedLogout()];
+    await retryIn(look).click();
+    await expect.poll(() => action.keys.length).toBe(2);
     news(() => Promise.resolve(SESSION_IN_B));
     await expect.element(page.getByRole("button", { name: starting(COMPANY_B.name) })).toBeVisible();
-    await expect.element(retryIn(failedLogout())).toHaveAttribute("aria-busy", "true");
-    expect(failedLanguage().elements()).toEqual([]);
-    out.answer().reject(FAILED());
-    await expect.poll(() => retryIn(failedLogout()).element().getAttribute("aria-busy")).toBeNull();
+    await expect.element(retryIn(look)).toHaveAttribute("aria-busy", "true");
+    expect(other.elements()).toEqual([]);
+    action.answer().reject(FAILED());
+    await expect.poll(() => retryIn(look).element().getAttribute("aria-busy")).toBeNull();
+    // Its key goes along too.
+    await retryIn(look).click();
+    await expect.poll(() => action.keys.length).toBe(3);
+    expect(new Set(action.keys).size).toBe(1);
+  });
+
+  it.each(["the logout", "Språk"] as const)("keeps the look of %s and its focus when it fails because the browser went offline, and its key once the browser is online", async (which) => {
+    const { language, out } = await appWith(SESSION_IN_COMPANY);
+    const action = which === "the logout" ? out : language;
+    await (which === "the logout" ? chooseLogout() : chooseEnglish());
+    action.answer().reject(FAILED());
+    const look = which === "the logout" ? failedLogout() : failedLanguage();
+    const retry = retryIn(look);
+    await expect.element(retry).toBeVisible();
+    (retry.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => action.keys.length).toBe(2);
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    window.dispatchEvent(new Event("offline"));
+    action.answer().reject(new TypeError("Failed to fetch"));
+    await expect.poll(() => retry.elements()[0]?.getAttribute("aria-busy")).toBeNull();
+    await expect.element(look).toBeVisible();
+    await expect.element(retry).toHaveFocus();
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event("online"));
+    await expect.element(retry).not.toHaveAttribute("aria-disabled");
+    await expect.element(retry).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => action.keys.length).toBe(3);
+    expect(new Set(action.keys).size).toBe(1);
   });
 });
 

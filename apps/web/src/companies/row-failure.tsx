@@ -7,13 +7,18 @@
 // server-failed look with "Försök igen" for the rest. A 401 shows nothing
 // here: the login page follows. Nor does a call that failed because the
 // browser went offline: the offline bar says so (rules.md, section 5). The
-// lists of the picker and the switcher show their failure the same way
-// (list-failure.tsx).
+// server's text follows the session's language while it shows
+// (app/server-text.ts). The lists of the picker and the switcher show their
+// failure the same way (list-failure.tsx).
 
+import type { Problem } from "@nortfox/client";
+import type { Translator } from "@nortfox/i18n";
 import { CircleAlert, Clock } from "lucide-react";
 import { errorIdOf, type Failure } from "../api/call.ts";
 import { ServerFailed } from "../app/failure.tsx";
 import { NotAllowed } from "../app/not-allowed.tsx";
+import { serverTextIn } from "../app/server-text.ts";
+import { useTexts } from "../app/texts.tsx";
 
 export interface RowFailureProps {
   readonly failure: Failure;
@@ -31,12 +36,16 @@ export interface RowFailureProps {
 /** No words of the screen's own for a refusal: the server's text shows. */
 const serversText = (): undefined => undefined;
 
+/** The server's text of a refusal, in the session's language. */
+const detailIn = (texts: Translator, { code, detail }: Problem) => serverTextIn(texts, `problem.${code}`, detail);
+
 export function RowFailure({ failure, failedText, refusalText = serversText, onRetry, inForm, busy }: RowFailureProps) {
+  const texts = useTexts();
   if (failure.kind === "signed-out" || failure.kind === "offline") {
     return null;
   }
   if (failure.kind === "not-allowed" || (failure.kind === "refused" && failure.problem.code === "last-system-administrator")) {
-    return <NotAllowed alert>{failure.problem.detail}</NotAllowed>;
+    return <NotAllowed alert>{detailIn(texts, failure.problem)}</NotAllowed>;
   }
   if (failure.kind === "refused") {
     const wait = failure.status === 429 || failure.status === 503;
@@ -51,7 +60,7 @@ export function RowFailure({ failure, failedText, refusalText = serversText, onR
         }
       >
         {wait ? <Clock aria-hidden className="mt-0.5 size-4 shrink-0" /> : <CircleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />}
-        <span>{refusalText(failure.problem.code) ?? failure.problem.detail}</span>
+        <span>{refusalText(failure.problem.code) ?? detailIn(texts, failure.problem)}</span>
       </p>
     );
   }

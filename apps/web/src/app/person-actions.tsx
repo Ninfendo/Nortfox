@@ -12,7 +12,11 @@
 // logout stays busy meanwhile. What ended before a move to another company
 // stays behind for good, as a new frame leaves the old one's, and the next
 // try takes a new key. While "Försök igen" runs, its failure stays, busy,
-// also over a move, and goes once the call succeeds. A change of the person,
+// also over a move, and goes once the call succeeds. It stays too when that
+// try fails because the browser went offline, whose own look is the offline
+// bar's: "Försök igen" keeps its place and its focus, and its key. The
+// confirmation of a change of the language shows in one place, the frame's or
+// the picker's: it goes when the person moves to the other. A change of the person,
 // a logout among them, drops it all: a failure or a language that comes
 // after one changes nothing. A logout that succeeds then still ends the
 // browser's session, whoever's it is, since its answer clears the cookie
@@ -32,7 +36,7 @@
 import type { Profile } from "@nortfox/client";
 import type { Language } from "@nortfox/i18n";
 import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { failureOf, keyedWrite, type Failure, type KeyedWrite } from "../api/call.ts";
+import { failureAfter, failureOf, keyedWrite, type Failure, type KeyedWrite } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
 import { keyOf, personOf, useSession } from "./session.tsx";
 import { textsOf } from "./texts.tsx";
@@ -51,13 +55,19 @@ export interface FailedChange {
   readonly retrying: boolean;
 }
 
+/** Where a page confirms a change of the language: the frame's content area, or the company picker's page. */
+export type LooksPlace = "frame" | "picker";
+
 /** A change of the language: its call, the language chosen while it runs, the change that failed, and the language it set last, which the page confirms (language-looks.tsx). */
 export interface LanguageChange {
   readonly choose: (language: Language) => void;
   /** The language chosen last while a change runs, which the menu shows; undefined when none runs. */
   readonly chosen: Language | undefined;
   readonly failed: FailedChange | undefined;
-  readonly confirmed: Language | undefined;
+  /** The language set last, and where its confirmation shows, once it shows. */
+  readonly confirmed: { readonly language: Language; readonly place: LooksPlace | undefined } | undefined;
+  /** A place that shows the looks has the confirmation: it keeps it, and one that another place has shown goes. */
+  readonly shownAt: (place: LooksPlace) => void;
 }
 
 export interface PersonActions {
@@ -87,7 +97,8 @@ interface LanguageState {
   readonly queued: Language | undefined;
   /** The change that failed last, which stays while it is sent again. */
   readonly failed: (Ended & LanguageRun & { readonly failure: Failure }) | undefined;
-  readonly confirmed: (Ended & { readonly language: Language }) | undefined;
+  /** The change that succeeded last, and the place that confirmed it, once it has. */
+  readonly confirmed: (Ended & { readonly language: Language; readonly place: LooksPlace | undefined }) | undefined;
 }
 
 const NO_LOGOUT: LogoutState = { running: undefined, failed: undefined };
@@ -182,7 +193,7 @@ export function PersonActionsProvider({ children }: { readonly children: ReactNo
       } catch (error) {
         // A new person came meanwhile: the logout was another's.
         if (logoutNow.current.running === keyed) {
-          setLogout({ running: undefined, failed: { at: shownAt.current, failure: failureOf(error), keyed } });
+          setLogout({ running: undefined, failed: { at: shownAt.current, failure: failureAfter(logoutNow.current.failed?.failure, failureOf(error)), keyed } });
         }
       }
     };
@@ -205,7 +216,7 @@ export function PersonActionsProvider({ children }: { readonly children: ReactNo
             }
             userChanged(profile.user);
             if (was.queued === undefined) {
-              setLanguage({ ...NO_CHANGE, confirmed: { at: shownAt.current, language: profile.user.language } });
+              setLanguage({ ...NO_CHANGE, confirmed: { at: shownAt.current, language: profile.user.language, place: undefined } });
             } else {
               start(was.queued);
             }
@@ -216,7 +227,7 @@ export function PersonActionsProvider({ children }: { readonly children: ReactNo
               return;
             }
             if (was.queued === undefined) {
-              setLanguage({ ...NO_CHANGE, failed: { ...run, at: shownAt.current, failure: failureOf(error) }, confirmed: was.confirmed });
+              setLanguage({ ...NO_CHANGE, failed: { ...run, at: shownAt.current, failure: failureAfter(was.failed?.failure, failureOf(error)) }, confirmed: was.confirmed });
             } else {
               start(was.queued);
             }
@@ -233,7 +244,14 @@ export function PersonActionsProvider({ children }: { readonly children: ReactNo
       }
       start(language, failed?.language === language ? failed : undefined);
     };
-    return { logout, choose };
+    /** A place shows the confirmation, which stays there: one that another place showed goes, so it does not show again on the way back either. */
+    const placed = (place: LooksPlace) => {
+      const { confirmed } = languageNow.current;
+      if (confirmed !== undefined && confirmed.place !== place) {
+        setLanguage({ ...languageNow.current, confirmed: confirmed.place === undefined ? { ...confirmed, place } : undefined });
+      }
+    };
+    return { logout, choose, placed };
   }, [client, loggedOut, userChanged]);
   const value = useMemo<PersonActions>(() => {
     const change = languageState;
@@ -255,7 +273,8 @@ export function PersonActionsProvider({ children }: { readonly children: ReactNo
                 },
                 retrying: change.running !== undefined,
               },
-        confirmed: confirmed?.language === current ? confirmed?.language : undefined,
+        confirmed: confirmed?.language === current ? confirmed : undefined,
+        shownAt: actions.placed,
       },
     };
   }, [actions, logoutState, languageState, here, current]);

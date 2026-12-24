@@ -11,10 +11,11 @@
 // session's read brings a read of the appearance (session.tsx). Such a read
 // that fails keeps the values, as the session's read on a return keeps the
 // page. A first read that failed and is made again keeps its failure until
-// it answers, so its "Försök igen" stays, busy (read-failure.ts). After a
-// save, getMyAppearance gives the source own (plan 2.10). The values are the
-// person's own, in every company; the read sits in the cache of the company
-// that the frame shows, as getMyAppearance works there.
+// it answers, so its "Försök igen" stays, busy; one that the browser's going
+// offline kept from an answer waits for the connection (read-failure.ts).
+// After a save, getMyAppearance gives the source own (plan 2.10). The values
+// are the person's own, in every company; the read sits in the cache of the
+// company that the frame shows, as getMyAppearance works there.
 
 import type { AppearanceValues } from "@nortfox/client";
 import { useQuery } from "@tanstack/react-query";
@@ -36,6 +37,8 @@ export interface Appearance {
   readonly retry: () => void;
   /** Whether the failed read is made again: the failure stays, and its "Försök igen" is busy, until the read answers. */
   readonly retrying: boolean;
+  /** Whether there are no values yet, since the browser is offline: getMyAppearance waits for the connection. */
+  readonly waits: boolean;
 }
 
 /** The person's appearance values, read with the session, and a way to change them. */
@@ -47,12 +50,13 @@ export function useAppearance(): Appearance {
     meta: READ_AGAIN_WITH_SESSION,
   });
   const { changed, status, change } = useAppearanceChanges();
-  const { failure, retrying } = useReadFailure(read);
+  const { failure, retrying, waits } = useReadFailure(read);
   const { refetch } = read;
   const retry = useCallback(() => {
     void refetch();
   }, [refetch]);
   const values = changed ?? read.data?.values;
   // A read again that fails keeps the values that came before.
-  return { values, change, status, failure: values === undefined ? failure : undefined, retry, retrying };
+  const none = values === undefined;
+  return { values, change, status, failure: none ? failure : undefined, retry, retrying, waits: none && waits };
 }

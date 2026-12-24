@@ -55,6 +55,7 @@ export function MenuLabel({ className, ...props }: WithClassName<MenuPrimitive.G
   return <MenuPrimitive.GroupLabel data-slot="dropdown-menu-label" {...props} className={cn("cn-dropdown-menu-label", className)} />;
 }
 
+/** An action of the menu. One that cannot be chosen now still takes the arrow keys' focus, and shows in full then, so its ring and its reason keep their contrast. */
 export function MenuItem({
   className,
   variant = "default",
@@ -66,7 +67,7 @@ export function MenuItem({
       data-variant={variant}
       {...props}
       className={cn(
-        "cn-dropdown-menu-item group/dropdown-menu-item relative flex cursor-default items-center select-none data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0",
+        "cn-dropdown-menu-item group/dropdown-menu-item relative flex cursor-default items-center select-none data-disabled:pointer-events-none data-disabled:opacity-50 data-disabled:focus-visible:opacity-100 [&_svg]:pointer-events-none [&_svg]:shrink-0",
         className,
       )}
     />
@@ -85,7 +86,7 @@ export function MenuRadioItem({ className, children, ...props }: WithClassName<M
       data-slot="dropdown-menu-radio-item"
       {...props}
       className={cn(
-        "cn-dropdown-menu-radio-item relative flex cursor-default items-center select-none data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0",
+        "cn-dropdown-menu-radio-item relative flex cursor-default items-center select-none data-disabled:pointer-events-none data-disabled:opacity-50 data-disabled:focus-visible:opacity-100 [&_svg]:pointer-events-none [&_svg]:shrink-0",
         className,
       )}
     >

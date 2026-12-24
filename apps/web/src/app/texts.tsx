@@ -29,12 +29,17 @@ export const englishFile: { load: () => Promise<{ readonly en: Catalogue }> } = 
   load: () => import("@nortfox/i18n/en"),
 };
 
-/** The English texts, once their file has loaded. */
-let english: Translator | undefined;
+/** The English texts and their catalogue, once their file has loaded. */
+let english: { readonly texts: Translator; readonly catalogue: Catalogue } | undefined;
 
 /** The texts of a language that the page has loaded already: Swedish always. */
 function loadedTexts(language: Language): Translator | undefined {
-  return language === "sv" ? SWEDISH : english;
+  return language === "sv" ? SWEDISH : english?.texts;
+}
+
+/** The catalogue of a language that the page has loaded already: Swedish always (server-text.ts). */
+export function catalogueOf(language: Language): Catalogue | undefined {
+  return language === "sv" ? sv : english?.catalogue;
 }
 
 /**
@@ -48,8 +53,8 @@ export async function textsOf(language: Language): Promise<Translator> {
     return loaded;
   }
   const { en } = await loadChunk(() => englishFile.load());
-  english ??= translator("en", en);
-  return english;
+  english ??= { texts: translator("en", en), catalogue: en };
+  return english.texts;
 }
 
 /** The texts that the screens show, and whether they are the session's: false while a new person's catalogue loads. */

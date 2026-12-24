@@ -26,7 +26,8 @@
 // earlier choice's company brings shows the later choice's failure under
 // its row (choose.tsx). A second choice while one
 // runs starts nothing and hides no failure, and so does a second leave; a
-// choice and a leave may run at once, each failure under its own row. A
+// choice and a leave may run at once, each failure under its own row. While
+// one runs, its row, or the row's menu button, is busy with a spinner. A
 // leave takes the row away, and the focus of its menu with it: focus goes
 // to the row now in its place in the same list, or the one before it, or
 // to the search field, or, after the last company, to the page's heading. After a leave
@@ -37,7 +38,8 @@
 // field had goes to the page's heading. After a leave during a search with
 // no match left, the whole list's total decides between the empty state and
 // the search's "Inget företag matchar". While the lists load, a skeleton
-// shows after 300 ms, and a thin line while they are read again. While the
+// shows after 300 ms, and a thin line above them while they are read again.
+// While the
 // browser is offline, a bar at the top says so, as on the login page, and
 // the rows, the leave and the logout say "Kräver anslutning"; a read that the
 // network dropped keeps the rows (list-failure.tsx). A logout or a
@@ -46,14 +48,14 @@
 // the change's confirmation, shows above the lists.
 
 import type { CompanyChoice, CompanySummary, Session } from "@nortfox/client";
-import { FieldError, Input } from "@nortfox/ui";
-import { WifiOff } from "lucide-react";
+import { FieldError, Input, Spinner } from "@nortfox/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { startTransition, useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { useGo } from "../app/go.tsx";
 import { LanguageLooks } from "../app/language-looks.tsx";
 import { Loading, Refreshing } from "../app/loading.tsx";
 import { LogoutButton } from "../app/logout.tsx";
+import { OfflineBar } from "../app/offline-bar.tsx";
 import { useOnline } from "../app/online.ts";
 import { OutsidePage } from "../app/outside.tsx";
 import { usePersonActions } from "../app/person-actions.tsx";
@@ -62,7 +64,7 @@ import { useTexts } from "../app/texts.tsx";
 import { refusalTextOf, useChoose } from "./choose.tsx";
 import { CompanyName } from "./company-name.tsx";
 import { RowMenu, useLeave } from "./leave.tsx";
-import { ListFailure, listFailureOf, ListsOffline, needsConnection, queryProblemOf } from "./list-failure.tsx";
+import { ListFailure, ListsOffline, queryProblemOf, useListReads } from "./list-failure.tsx";
 import { PAGE_ROWS, SEARCH_MAX_LENGTH, useCompanyPages, useCompanyTotal, useRecentCompanies, useSearch } from "./lists.ts";
 import { RowFailure } from "./row-failure.tsx";
 
@@ -92,19 +94,14 @@ export default function CompaniesPage({ session }: { readonly session: Session }
   const heading = useRef<HTMLHeadingElement>(null);
   return (
     <OutsidePage wide>
-      {!online && (
-        <p role="status" data-look="offline" className="flex items-start gap-2 rounded-lg bg-warning-tint p-3 text-warning-ink">
-          <WifiOff aria-hidden className="mt-0.5 size-4 shrink-0" />
-          <span>{t("companies.offline")}</span>
-        </p>
-      )}
+      {!online && <OfflineBar text={t("companies.offline")} />}
       <h1 ref={heading} tabIndex={-1} className="text-2xl font-semibold outline-none">
         {t("companies.title")}
       </h1>
       <p className="text-muted-foreground wrap-anywhere">
         {user.name}, {user.email}
       </p>
-      <LanguageLooks language={language} />
+      <LanguageLooks language={language} place="picker" />
       <LogoutButton />
       <Picker heading={heading} />
     </OutsidePage>
@@ -231,9 +228,8 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
     };
   }, [hasNextPage, isFetchingNextPage, fetchNextPage, dataUpdatedAt]);
 
-  const listFailure = listFailureOf(recent, pages, searching);
-  const queryProblem = queryProblemOf(listFailure);
-  const offline = needsConnection(pages);
+  const { failure: listFailure, retrying, waits } = useListReads(recent, pages, query);
+  const queryProblem = queryProblemOf(listFailure, texts);
   const reason = online ? undefined : t("outside.needs-connection");
   // A search with no match after a leave may hide that the person has no
   // company left: the whole list's total decides, and until it answers the
@@ -289,8 +285,8 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
         // The row's last action: a choice and a leave of the same row show the failure of the one that started last.
         const used = choseHere && leftHere ? acted.last : choseHere ? "choose" : leftHere ? "leave" : undefined;
         const chosen = choseHere ? choice : undefined;
-        const departed = leftHere && departure?.companyId === company.id ? departure : undefined;
-        const failure = used === "choose" ? chosen?.failure : used === "leave" ? departed?.failure : undefined;
+        const departed = departure?.at === row.key ? departure : undefined;
+        const action = used === "choose" ? chosen : used === "leave" ? departed : undefined;
         const startChoice = () => {
           // While the browser is offline, the row says why it chooses nothing (rules.md, section 5).
           if (online && choose(company.id, undefined, row.key)) {
@@ -298,7 +294,7 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
           }
         };
         const startLeave = () => {
-          if (leave(company)) {
+          if (leave(company, row.key)) {
             leftFrom.current = { list: name, place };
             setActed((was) => ({ ...was, leave: row.key, last: "leave" }));
           }
@@ -317,22 +313,25 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
                 }}
                 onKeyDown={onRowKey(index)}
                 onClick={startChoice}
-                aria-busy={chosen !== undefined && chosen.failure === undefined ? true : undefined}
+                aria-busy={chosen?.running === true || undefined}
                 aria-disabled={reason !== undefined || undefined}
                 aria-describedby={reason === undefined ? undefined : `${searchId}-offline`}
                 className="flex min-w-0 flex-1 items-center gap-3 rounded-md p-2 text-left not-aria-disabled:hover:bg-muted"
               >
                 <CompanyName choice={row.choice} reason={reason} />
+                {chosen?.running === true && <Spinner />}
               </button>
               <RowMenu
                 company={company}
+                running={departed?.running === true}
                 tabIndex={index === current ? 0 : -1}
                 onLeave={startLeave}
               />
             </div>
-            {failure !== undefined && (
+            {action?.failure !== undefined && (
               <RowFailure
-                failure={failure}
+                failure={action.failure}
+                busy={action.running}
                 failedText={used === "choose" ? t("companies.choose-failed") : t("companies.leave-failed")}
                 refusalText={(code) => refusalTextOf(code, texts)}
                 onRetry={used === "choose" ? startChoice : startLeave}
@@ -346,13 +345,13 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
 
   const shownCount = allRows.length;
   // The lists load: a skeleton once they have taken 300 ms, and a line while they are read again (rules.md, section 5).
-  const loading = listFailure === undefined && pages.isPending && !offline;
+  const loading = listFailure === undefined && pages.isPending && !waits;
   const lists =
     listFailure === undefined ? (
       <>
         <Refreshing active={pages.isRefetching || recent.isRefetching} />
         {loading && <Loading />}
-        {offline && <ListsOffline />}
+        {waits && <ListsOffline />}
         {recentRows.length > 0 && <Section title={t("companies.recent")}>{list("recent", recentRows, 0)}</Section>}
         {listed && (
           <Section
@@ -372,6 +371,8 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
     ) : (
       <ListFailure
         failure={listFailure}
+        retrying={retrying}
+        search={searchRef}
         onRetry={() => {
           void recent.refetch();
           void pages.refetch();
@@ -412,7 +413,7 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
           {reason}
         </span>
       )}
-      <div ref={rowsBox} aria-busy={loading || undefined} className="contents">
+      <div ref={rowsBox} aria-busy={loading || undefined} className="relative flex flex-col gap-4">
         {empty ? <p>{t("companies.none")}</p> : lists}
       </div>
     </div>

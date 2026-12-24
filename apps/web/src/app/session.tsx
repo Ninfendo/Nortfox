@@ -30,9 +30,12 @@
 // page, and the other tabs hear "signed-out"; one that lives on stays.
 // A change of the person's own data, such as the language, is taken from
 // updateMe's answer; the other tabs take it at their next read (D41). A
-// read or a choice that ran meanwhile may answer with the person as they
-// were: the read is made again, and the session is read once the choice has
-// ended, so neither the change nor another tab's news is lost.
+// read that ran meanwhile may answer with the person as they were, and is
+// made again. So may a choice that ran meanwhile, or whose key gave a first
+// answer from before the change: the tab takes its company and its
+// permissions, keeps the person as the tab has them, and reads the session
+// once the choice has ended. So neither the change nor another tab's news
+// is lost, and the screen never goes back to the old language.
 
 import type { Session, User } from "@nortfox/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -75,8 +78,9 @@ export interface SessionApi {
    * The person's own data changed, such as the language that "Språk"
    * saved: the session takes the person as updateMe answered it. A read
    * that began before may hold the person as they were: its answer is
-   * dropped, and the read is made again. A choice that runs meanwhile is
-   * taken, and the session is read once the choices have ended.
+   * dropped, and the read is made again. A choice's answer that comes
+   * after keeps this person, and when it holds another, the session is
+   * read once the choices have ended.
    */
   readonly userChanged: (user: User) => void;
 }
@@ -126,6 +130,11 @@ export function keyOf(session: Session): string {
 /** The person signed in, by their id: "" when nobody is, and undefined while the session is not known, as when it could not be read. */
 export function personOf(state: SessionState): string | undefined {
   return state.status === "signed-in" ? state.session.user.id : state.status === "signed-out" ? "" : undefined;
+}
+
+/** Whether two answers hold the person's own data alike. */
+function alike(one: User, other: User): boolean {
+  return (Object.keys(one) as (keyof User)[]).every((field) => one[field] === other[field]);
 }
 
 /** Which cache the page uses: one for each person and company, and one while no one is signed in. */
@@ -192,10 +201,12 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
   // answer that comes after one is dropped: the session it gives has ended.
   const ends = useRef(0);
   // Each change of the person's own data that the tab took from updateMe's
-  // answer. A read's or a choice's answer that comes after one may hold the
-  // person as they were: the read is made again, and after the choice the
-  // session is read.
+  // answer. A read's answer that comes after one may hold the person as they
+  // were: the read is made again.
   const users = useRef(0);
+  // The person as the tab has them, from the last read, choice or change, also while the session could not be read. A
+  // choice's answer may hold them as they were, so the tab keeps these.
+  const mine = useRef<User | undefined>(undefined);
   // The reads that run, the choices that run, and the read that news or a
   // return asked for meanwhile.
   const reading = useRef(0);
@@ -240,6 +251,7 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
           takePermissionsAnew(shown.current, next.session);
         }
         if (next.status === "signed-in") {
+          mine.current = next.session.user;
           readAgainWithSession(shown.current, next.session);
         }
       }
@@ -284,6 +296,7 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
   const ended = useCallback(() => {
     sets.current += 1;
     ends.current += 1;
+    mine.current = undefined;
     setState({ status: "signed-out" });
   }, []);
   useEffect(() => {
@@ -317,16 +330,26 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
     await read();
     tabs.current?.tell("signed-in");
   }, [read]);
-  const chose = useCallback((session: Session) => {
-    sets.current += 1;
-    setState({ status: "signed-in", session });
-    takePermissionsAnew(shown.current, session);
-    tabs.current?.tell("company");
-  }, []);
+  const chose = useCallback(
+    (session: Session) => {
+      sets.current += 1;
+      const known = mine.current;
+      const user = known?.id === session.user.id ? known : session.user;
+      mine.current = user;
+      setState({ status: "signed-in", session: { ...session, user } });
+      takePermissionsAnew(shown.current, session);
+      tabs.current?.tell("company");
+      // The answer holds the person as they were before a change, or as another tab has changed them since: a read tells.
+      if (!alike(user, session.user)) {
+        reads.run("back");
+      }
+    },
+    [reads],
+  );
   const choosing = useCallback((): Choosing => {
     starts.current += 1;
     choices.current += 1;
-    const at = { starts: starts.current, ends: ends.current, users: users.current };
+    const at = { starts: starts.current, ends: ends.current };
     const later = () => starts.current !== at.starts && ends.current === at.ends;
     return {
       current: () => starts.current === at.starts && ends.current === at.ends,
@@ -342,11 +365,6 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
             tabs.current?.tell("company");
           }
           reads.queue("news");
-        } else if (took && ends.current === at.ends && users.current !== at.users) {
-          // The person's data changed while the choice ran, whose answer
-          // the session took: the server may have read the person before the
-          // change, so the session is read again, as on the tab's return.
-          reads.queue("back");
         }
         reads.readAgain();
       },
@@ -355,6 +373,7 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
   const loggedOut = useCallback(() => {
     sets.current += 1;
     ends.current += 1;
+    mine.current = undefined;
     setState({ status: "signed-out" });
     tabs.current?.tell("signed-out");
   }, []);
@@ -364,6 +383,9 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
   }, [reads]);
   const userChanged = useCallback((user: User) => {
     users.current += 1;
+    if (mine.current?.id === user.id) {
+      mine.current = user;
+    }
     setState((was) => (was.status === "signed-in" && was.session.user.id === user.id ? { status: "signed-in", session: { ...was.session, user } } : was));
   }, []);
   const key = cacheKeyOf(state);

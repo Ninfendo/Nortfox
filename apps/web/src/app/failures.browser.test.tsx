@@ -10,21 +10,26 @@
 // it, beside the action or as a button's tooltip, and sends nothing;
 // a call that the browser's going offline failed shows the bar alone, never
 // the server-failed look, and lists that it would have read again keep
-// their rows; a refusal whose pointer names a field on the screen shows on
-// that field.
+// their rows; where a read has given nothing yet, "Kräver anslutning" stands
+// in its place, not a skeleton that never ends; a session that could not be
+// read so shows the offline bar, and is read again once the browser is
+// online; a refusal whose pointer names a field on the screen shows on that
+// field.
 // The company picker's page, outside the frame, keeps login.md's way: a bar
 // at the top, and the same reason on its actions. The people and companies
 // are made up.
 
-import type { Company, Me, MyAppearance, Operations } from "@nortfox/client";
+import type { Company, Me, MyAppearance, Operations, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { COMPANY, COMPANY_B, MY_APPEARANCE, NO_METHODS, SESSION, SESSION_IN_COMPANY, choiceOf, companiesPage, deferred, fakeClient, madeUpCompanies, meIn, refusal } from "../../test/fake-client.ts";
+import { dropped, goOffline, goOnline } from "../../test/online.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { openUserMenu } from "../../test/user-menu.ts";
 import { CallFailed } from "../api/call.ts";
 import { SKELETON_AFTER_MS } from "./loading.tsx";
+import { TAB_CHANNEL } from "./tabs.ts";
 
 const { t } = translator("sv", sv);
 
@@ -45,19 +50,7 @@ function frameClient(me: () => Promise<Me>, more: Partial<Operations> = {}) {
   });
 }
 
-/** The browser goes offline, as navigator.onLine and its event tell the page. */
-function goOffline() {
-  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
-  window.dispatchEvent(new Event("offline"));
-}
-
 const content = () => document.querySelector("#content");
-
-/** The browser is online again, as navigator.onLine and its event tell the page. */
-function goOnline() {
-  vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
-  window.dispatchEvent(new Event("online"));
-}
 
 /** Expects that `element` shows "Kräver anslutning" beside its own text, in the window. */
 async function expectReasonIn(element: ReturnType<typeof page.getByRole>): Promise<void> {
@@ -230,9 +223,6 @@ describe("the company picker's page while offline", () => {
 });
 
 describe("a call that fails because the browser went offline while it ran", () => {
-  /** The browser's own failure of a request that the network dropped. */
-  const dropped = () => new TypeError("Failed to fetch");
-
   it.each(["Språk", "the logout", "the permissions' read", "Kortkommandon's read of the switch"] as const)(
     "shows %s's failure as the bar alone, not the server-failed look (rules.md, section 5)",
     async (what) => {
@@ -300,13 +290,83 @@ describe("a call that fails because the browser went offline while it ran", () =
     await expect.element(page.getByRole("heading", { level: 1, name: t("start.title") })).toBeVisible();
     goOffline();
     await page.getByRole("button", { name: new RegExp(`^${COMPANY.name}`, "u") }).click();
+    const popover = page.getByRole("dialog", { name: t("companies.switch") });
+    await expect.element(popover.getByRole("status")).toHaveTextContent(t("outside.needs-connection"));
+    // A listbox holds rows alone, so there is none without a row, and the search, which has focus, says why.
     const list = page.getByRole("listbox", { name: t("companies.switch") });
-    await expect.element(list.getByText(t("outside.needs-connection"))).toBeVisible();
-    await expect.element(list).not.toHaveAttribute("aria-busy");
+    expect(list.elements()).toEqual([]);
+    const search = popover.getByRole("combobox");
+    await expect.element(search).toHaveAttribute("aria-expanded", "false");
+    await expect.element(search).not.toHaveAttribute("aria-controls");
+    await expect.element(search).toHaveAccessibleDescription(t("outside.needs-connection"));
     await new Promise((resolve) => setTimeout(resolve, SKELETON_AFTER_MS + 100));
-    expect(list.element().querySelector("[data-slot=loading]")).toBeNull();
+    expect(popover.element().querySelector("[data-slot=loading], [aria-busy=true]")).toBeNull();
     goOnline();
-    await expect.poll(() => page.getByRole("option").elements().length).toBe(2);
+    await expect.poll(() => list.getByRole("option").elements().length).toBe(2);
+    await expect.element(search).toHaveAttribute("aria-expanded", "true");
+    expect(popover.getByRole("status").elements()).toEqual([]);
+  });
+
+  it("says Kräver anslutning, and shows no failure, when the network drops the first read of both lists, and keeps the rows of both when it drops the next", async () => {
+    await page.viewport(1280, 800);
+    let all = deferred<ReturnType<typeof companiesPage>>();
+    let recent = deferred<{ readonly companies: ReturnType<typeof choiceOf>[] }>();
+    const listCompanies = vi.fn(() => all.promise);
+    const listRecentCompanies = vi.fn(() => recent.promise);
+    await renderApp(frameClient(() => Promise.resolve(meIn(SESSION_IN_COMPANY, [])), { listCompanies, listRecentCompanies }), "/");
+    const switcher = page.getByRole("button", { name: new RegExp(`^${COMPANY.name}`, "u") });
+    await switcher.click();
+    await expect.poll(() => listRecentCompanies.mock.calls.length).toBe(1);
+    const popover = page.getByRole("dialog", { name: t("companies.switch") });
+    const drop = () => {
+      goOffline();
+      all.reject(dropped());
+      recent.reject(dropped());
+    };
+    drop();
+    await expect.element(popover.getByRole("status")).toHaveTextContent(t("outside.needs-connection"));
+    expect(page.getByRole("alert").elements()).toEqual([]);
+    all = deferred();
+    recent = deferred();
+    goOnline();
+    all.resolve(companiesPage([COMPANY, COMPANY_B]));
+    recent.resolve({ companies: [choiceOf(COMPANY_B)] });
+    await expect.poll(() => popover.getByRole("option").elements().length).toBe(3);
+    // The next opening reads both again, and the network drops both reads.
+    await userEvent.keyboard("{Escape}");
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    const calls = listRecentCompanies.mock.calls.length;
+    all = deferred();
+    recent = deferred();
+    await switcher.click();
+    await expect.poll(() => listRecentCompanies.mock.calls.length).toBe(calls + 1);
+    drop();
+    await expect.element(page.getByText(t("frame.offline"))).toBeVisible();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(popover.getByRole("option").elements()).toHaveLength(3);
+    expect(popover.getByRole("status").elements()).toEqual([]);
+    expect(page.getByRole("alert").elements()).toEqual([]);
+  });
+
+  it("keeps Senaste's rows in the switcher's listbox, and says Kräver anslutning beside it, when the network drops Alla företag alone", async () => {
+    await page.viewport(1280, 800);
+    const all = deferred<never>();
+    await renderApp(
+      frameClient(() => Promise.resolve(meIn(SESSION_IN_COMPANY, [])), { listCompanies: () => all.promise, listRecentCompanies: () => Promise.resolve({ companies: [choiceOf(COMPANY_B)] }) }),
+      "/",
+    );
+    await page.getByRole("button", { name: new RegExp(`^${COMPANY.name}`, "u") }).click();
+    const list = page.getByRole("listbox", { name: t("companies.switch") });
+    await expect.element(list.getByRole("option")).toBeVisible();
+    goOffline();
+    all.reject(dropped());
+    const line = page.getByRole("dialog", { name: t("companies.switch") }).getByRole("status");
+    await expect.element(line).toHaveTextContent(t("outside.needs-connection"));
+    expect(list.element().contains(line.element())).toBe(false);
+    expect(list.element().compareDocumentPosition(line.element())).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    // Its children are what ARIA lets a listbox hold: groups of rows, and rows.
+    expect([...list.element().children].map((child) => child.getAttribute("role"))).toEqual(["group"]);
+    await expect.element(list.getByRole("option")).toBeVisible();
   });
 
   it("keeps the picker's rows when the network drops the read after a reconnect, and says Kräver anslutning in their place when it drops the first read", async () => {
@@ -346,7 +406,7 @@ describe("a call that fails because the browser went offline while it ran", () =
     await expect.poll(() => rows.elements().length).toBe(3);
   });
 
-  it("reads Kortkommandon's switch again once the browser is online, with a skeleton where the switch goes meanwhile", async () => {
+  it("says Kräver anslutning where Kortkommandon's switch goes, and reads it again once the browser is online, with a skeleton meanwhile", async () => {
     await page.viewport(1280, 800);
     let held = deferred<MyAppearance>();
     const getMyAppearance = vi.fn(() => held.promise);
@@ -358,7 +418,8 @@ describe("a call that fails because the browser went offline while it ran", () =
     goOffline();
     held.reject(dropped());
     await expect.element(page.getByText(t("frame.offline"))).toBeVisible();
-    await expect.poll(() => dialog.element().querySelector("[aria-busy=true]")).toBeNull();
+    await expect.element(dialog.getByRole("status")).toHaveTextContent(t("outside.needs-connection"));
+    expect(dialog.element().querySelector("[aria-busy=true]")).toBeNull();
     held = deferred<MyAppearance>();
     vi.restoreAllMocks();
     window.dispatchEvent(new Event("online"));
@@ -367,6 +428,79 @@ describe("a call that fails because the browser went offline while it ran", () =
     held.resolve(MY_APPEARANCE);
     await expect.element(dialog.getByRole("switch", { name: t("shortcuts.single-key") })).toBeVisible();
     expect(dialog.element().querySelector("[data-slot=loading]")).toBeNull();
+  });
+
+  it("says Kräver anslutning where Kortkommandon's switch goes while its first read waits for the connection, with no skeleton", async () => {
+    await page.viewport(1280, 800);
+    const session = deferred<Session>();
+    const getMyAppearance = vi.fn(() => Promise.resolve(MY_APPEARANCE));
+    await renderApp(frameClient(() => Promise.resolve(meIn(SESSION_IN_COMPANY, [])), { getSession: () => session.promise, getMyAppearance }), "/");
+    // The data cache holds the frame's reads back, as it does when the frame of another company comes just as the browser goes offline.
+    goOffline();
+    session.resolve(SESSION_IN_COMPANY);
+    await openUserMenu();
+    await page.getByRole("menuitem", { name: new RegExp(`^${t("user-menu.shortcuts")}`, "u") }).click();
+    const dialog = page.getByRole("dialog", { name: t("shortcuts.title") });
+    await expect.element(dialog.getByRole("status")).toHaveTextContent(t("outside.needs-connection"));
+    expect(getMyAppearance).not.toHaveBeenCalled();
+    await new Promise((resolve) => setTimeout(resolve, SKELETON_AFTER_MS + 100));
+    expect(dialog.element().querySelector("[data-slot=loading], [aria-busy=true]")).toBeNull();
+    goOnline();
+    await expect.element(dialog.getByRole("switch", { name: t("shortcuts.single-key") })).toBeVisible();
+  });
+});
+
+describe("a session that cannot be read because the browser went offline", () => {
+  const bar = () => page.getByRole("status").filter({ hasText: t("outside.offline") });
+
+  it.each(["the first read", "the read that another tab's news brings"] as const)("shows the offline bar, not the server-failed look, for %s, and reads the session once more when the browser is online", async (which) => {
+    await page.viewport(1280, 800);
+    let read = deferred<Session>();
+    const getSession = vi.fn(() => read.promise);
+    await renderApp(frameClient(() => Promise.resolve(meIn(SESSION_IN_COMPANY, [])), { getSession }), "/");
+    if (which === "the read that another tab's news brings") {
+      read.resolve(SESSION_IN_COMPANY);
+      await expect.element(page.getByRole("heading", { level: 1, name: t("start.title") })).toBeVisible();
+      read = deferred();
+      const other = new BroadcastChannel(TAB_CHANNEL);
+      other.postMessage({ news: "company" });
+      other.close();
+    }
+    const calls = which === "the first read" ? 1 : 2;
+    await expect.poll(() => getSession.mock.calls.length).toBe(calls);
+    goOffline();
+    read.reject(dropped());
+    await expect.element(bar()).toBeVisible();
+    expect(bar().element().getAttribute("data-look")).toBe("offline");
+    expect(page.getByRole("alert").elements()).toEqual([]);
+    expect(page.getByRole("button", { name: t("outside.retry") }).elements()).toEqual([]);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(getSession).toHaveBeenCalledTimes(calls);
+    // A read that the network drops again waits for the next time that the browser is online.
+    read = deferred();
+    goOnline();
+    await expect.poll(() => getSession.mock.calls.length).toBe(calls + 1);
+    goOffline();
+    read.reject(dropped());
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await expect.element(bar()).toBeVisible();
+    read = deferred();
+    read.resolve(SESSION_IN_COMPANY);
+    goOnline();
+    await expect.element(page.getByRole("heading", { level: 1, name: t("start.title") })).toBeVisible();
+    expect(getSession).toHaveBeenCalledTimes(calls + 2);
+    expect(bar().elements()).toEqual([]);
+  });
+
+  it("reads the session at once when the browser is back before the failure shows", async () => {
+    const getSession = vi.fn(() => Promise.resolve(SESSION_IN_COMPANY)).mockImplementationOnce(() => {
+      // The network dropped the read, and the browser hears that it is online again before React shows the failure.
+      vi.spyOn(navigator, "onLine", "get").mockReturnValueOnce(false).mockReturnValue(true);
+      return Promise.reject(dropped());
+    });
+    await renderApp(frameClient(() => Promise.resolve(meIn(SESSION_IN_COMPANY, [])), { getSession }), "/");
+    await expect.element(page.getByRole("heading", { level: 1, name: t("start.title") })).toBeVisible();
+    expect(getSession).toHaveBeenCalledTimes(2);
   });
 });
 

@@ -9,8 +9,9 @@
 // The buttons come in the order BankID, Google, Microsoft, Apple, then the
 // others, all of one size. On the login page they come before the password
 // form, each in view without scrolling at 1280 by 800 and at 360 by 640, as
-// Apple asks (login.md). Each goes to its start
-// through goToServer. No image's address holds an id or a name from the
+// Apple asks (login.md). The long name of a provider of the install's own
+// ends in an ellipsis, so the page never scrolls sideways. Each goes to its
+// start through goToServer. No image's address holds an id or a name from the
 // answer. The repository holds no logo: no image is loaded as a brand's.
 
 import type { LoginMethods } from "@nortfox/client";
@@ -154,6 +155,25 @@ describe("the sign-in buttons", () => {
       expect(button.getBoundingClientRect().bottom, button.textContent).toBeLessThanOrEqual(window.innerHeight);
     }
     expect(document.scrollingElement?.scrollTop).toBe(0);
+  });
+
+  it("cut the long name of a provider of the install's own at 360 px, clear of its icon, so the page never scrolls sideways, and keep it whole for a screen reader (login.md, section 1)", async () => {
+    await page.viewport(360, 640);
+    const name = "Made Up Name ".repeat(8).slice(0, 100).trim();
+    const client = fakeClient({ getSession: () => Promise.reject(SIGNED_OUT()), getLoginMethods: () => Promise.resolve({ ...METHODS, oidcProviders: [{ ...OWN, name }] }) });
+    await renderApp(client, "/login");
+    const button = page.getByRole("button", { name: t("login.with-provider", { name }), exact: true });
+    await expect.element(button).toBeVisible();
+    // The page's own font, whose letters are wider than the browser's, comes after the first paint.
+    await document.fonts.ready;
+    expect(document.documentElement.scrollWidth).toBe(360);
+    const box = button.element().getBoundingClientRect();
+    const title = button.getByText(t("login.with-provider", { name })).element();
+    const icon = button.element().querySelector("svg")?.getBoundingClientRect();
+    expect(title.scrollWidth).toBeGreaterThan(title.clientWidth);
+    expect(title.getBoundingClientRect().left).toBeGreaterThan(icon?.right ?? Number.POSITIVE_INFINITY);
+    expect(title.getBoundingClientRect().right).toBeLessThan(box.right);
+    expect(box.height).toBe(40);
   });
 
   it("go to each provider's start through goToServer, with its id", async () => {

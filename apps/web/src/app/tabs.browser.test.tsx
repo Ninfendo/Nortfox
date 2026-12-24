@@ -15,10 +15,10 @@
 // choice runs is read again once the choice has ended, since the choice may
 // fail. A read or a choice that runs while the person's own data changes,
 // such as the language, may answer with the person as they were: the read
-// is made again as it was asked, and the session is read after the choice,
-// so neither the change nor another tab's news is lost. A read after news
-// that fails, but for a 401, shows the
-// session-failed look. The news holds no data, and anything else on the
+// is made again as it was asked; the tab keeps the person as it has them
+// when it takes the choice's answer, and reads the session after it, so
+// neither the change nor another tab's news is lost. A read after news that
+// fails, but for a 401, shows the session-failed look. The news holds no data, and anything else on the
 // channel is no news. The browser suite shows two real tabs through Caddy
 // (e2e/tabs.spec.ts).
 
@@ -513,6 +513,29 @@ describe("the other tabs", () => {
     await expect.poll(() => getSession.mock.calls.length).toBe(2);
     held[0]?.resolve({ ...SESSION_IN_B, user: ENGLISH });
     await expect.poll(() => api?.state).toEqual({ status: "signed-in", session: { ...SESSION_IN_B, user: ENGLISH } });
+  });
+
+  it("keeps the person as the tab has them when a choice's answer holds them as they were, and reads the session once more; a failure of that read keeps the page", async () => {
+    const { answer, held } = heldReads(SESSION_IN_COMPANY);
+    const { getSession } = await renderTab(answer, () => Promise.resolve(SESSION_IN_B));
+    api?.userChanged(ENGLISH);
+    // The choice starts after the change: its key's first answer, from before the change, comes again (D18).
+    choose?.(COMPANY_B.id);
+    await expect.poll(() => api?.state).toEqual({ status: "signed-in", session: { ...SESSION_IN_B, user: ENGLISH } });
+    await expect.poll(() => getSession.mock.calls.length).toBe(2);
+    held[0]?.reject(refusal(500, "internal-error", "Made-up detail of internal-error."));
+    await pause();
+    expect(api?.state).toEqual({ status: "signed-in", session: { ...SESSION_IN_B, user: ENGLISH } });
+  });
+
+  it("takes the person of a choice's answer when it is another, who signed in meanwhile, with no second read", async () => {
+    const theirs: Session = { ...ANOTHER_IN_COMPANY, company: COMPANY_B };
+    const { answer } = heldReads(SESSION_IN_COMPANY);
+    const { getSession } = await renderTab(answer, () => Promise.resolve(theirs));
+    choose?.(COMPANY_B.id);
+    await expect.poll(() => api?.state).toEqual({ status: "signed-in", session: theirs });
+    await pause();
+    expect(getSession).toHaveBeenCalledTimes(1);
   });
 
   it("takes a sign-in's read when the answer to a change of the person's data from before the logout comes while it runs", async () => {

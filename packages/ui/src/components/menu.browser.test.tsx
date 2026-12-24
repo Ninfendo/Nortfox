@@ -110,4 +110,33 @@ describe("Menu", () => {
     const style = getComputedStyle(item.element());
     await expect.poll(() => [style.outlineStyle, style.outlineWidth, style.outlineOffset]).toEqual(["solid", "2px", "2px"]);
   });
+
+  it("shows that ring in full on an item that cannot be chosen now, which is dimmed only while it has no focus", async () => {
+    await render(
+      <Menu>
+        <MenuTrigger>{OPEN}</MenuTrigger>
+        <MenuContent>
+          <MenuItem>{REMOVE}</MenuItem>
+          <MenuItem disabled>{BOOK}</MenuItem>
+          <MenuRadioGroup value="alter">
+            <MenuRadioItem value="alter" disabled>
+              {ALTER}
+            </MenuRadioItem>
+          </MenuRadioGroup>
+        </MenuContent>
+      </Menu>,
+    );
+    await userEvent.tab();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(page.getByRole("menuitem", { name: REMOVE })).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}");
+    const items = [page.getByRole("menuitem", { name: BOOK }), page.getByRole("menuitemradio", { name: ALTER })];
+    for (const [place, item] of items.entries()) {
+      await expect.element(item).toHaveFocus();
+      await expect.poll(() => items.map((one) => getComputedStyle(one.element()).opacity)).toEqual(place === 0 ? ["1", "0.5"] : ["0.5", "1"]);
+      const style = getComputedStyle(item.element());
+      expect([style.outlineStyle, style.outlineWidth]).toEqual(["solid", "2px"]);
+      await userEvent.keyboard("{ArrowDown}");
+    }
+  });
 });

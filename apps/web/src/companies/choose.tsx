@@ -13,7 +13,9 @@
 // answer that comes after the tab's own logout, or after the session
 // ended, is dropped: the page stays on the login page, and no tab hears of
 // it. A choice that failed keeps its key, so "Försök igen", or the same
-// row again, sends the same key and gets the first answer (D18). While a
+// row again, sends the same key and gets the first answer (D18). Its failure
+// stays while it is tried again so, and when that try fails because the
+// browser went offline, so "Försök igen" keeps its place and its focus. While a
 // company's choice runs, its key is in flight, and no list chooses that
 // company again: the server would refuse a second request with the key.
 // The tab keeps the choice that started last of each kind of list, the
@@ -38,7 +40,7 @@
 import type { Session } from "@nortfox/client";
 import type { Translator } from "@nortfox/i18n";
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { failureOf, keyedWrite, type Failure, type KeyedWrite } from "../api/call.ts";
+import { failureAfter, failureOf, keyedWrite, type Failure, type KeyedWrite } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
 import { keyOf, useSession } from "../app/session.tsx";
 
@@ -50,9 +52,11 @@ export function refusalTextOf(code: string, { t }: Translator): string | undefin
 /** The choice in flight or the one that failed, by its company. */
 export interface Choice {
   readonly companyId: string;
-  /** Where in its list the person made the choice, such as the picker's row by its key: its failure shows there. */
+  /** Where in its list the person made the choice, such as a row by its key: the row that runs, and where the picker shows its failure. */
   readonly at?: string | undefined;
-  readonly failure?: Failure;
+  readonly running: boolean;
+  /** Why it failed, also while it is tried again. */
+  readonly failure?: Failure | undefined;
 }
 
 /**
@@ -97,8 +101,8 @@ interface TabChoices {
   readonly kept: KeptChoices;
   /** The number of a choice that starts. */
   readonly next: () => number;
-  /** Keeps the choice that started last of a kind of list. */
-  readonly keep: (name: ChooserName, kept: Kept) => void;
+  /** Keeps the choice that started last of a kind of list, made from the one before it. */
+  readonly keep: (name: ChooserName, make: (was: Kept | undefined) => Kept) => void;
   /** Changes the kind's kept choice while it is the choice of this number: only the state of the choice that started last shows. */
   readonly change: (name: ChooserName, number: number, change: (kept: Kept) => Kept | undefined) => void;
   /** The server took the choice of this number, whose answer the tab dropped since a later choice started: the read after them may move the tab to its session. */
@@ -150,8 +154,8 @@ export function ChoicesProvider({ children }: { readonly children: ReactNode }) 
     count.current += 1;
     return count.current;
   }, []);
-  const keep = useCallback((name: ChooserName, one: Kept) => {
-    setKept((was) => ({ ...was, [name]: one }));
+  const keep = useCallback((name: ChooserName, make: (was: Kept | undefined) => Kept) => {
+    setKept((was) => ({ ...was, [name]: make(was[name]) }));
   }, []);
   const change = useCallback((name: ChooserName, number: number, update: (one: Kept) => Kept | undefined) => {
     setKept((was) => {
@@ -203,7 +207,7 @@ export function useChoose(name: ChooserName, onChosen: (session: Session) => voi
   useLayoutEffect(() => {
     if (kept?.carried === true) {
       change(name, kept.number, (was) => ({ ...was, owner, carried: false }));
-    } else if (kept?.owner === owner && kept.choice.failure !== undefined) {
+    } else if (kept?.owner === owner && !kept.choice.running) {
       writes.current.set(kept.choice.companyId, kept.keyed);
     }
   }, [kept, change, name, owner]);
@@ -217,7 +221,11 @@ export function useChoose(name: ChooserName, onChosen: (session: Session) => voi
       const number = next();
       const write = writes.current.get(companyId) ?? keyedWrite((options) => client.selectCompany({ companyId }, options));
       writes.current.set(companyId, write);
-      keep(name, { choice: { companyId, at }, keyed: write, number, owner, moves: [], carried: false });
+      keep(name, (was) => {
+        // The same choice again, as "Försök igen" makes it: its failure stays while it runs.
+        const failure = was?.owner === owner && was.choice.companyId === companyId && was.choice.at === at ? was.choice.failure : undefined;
+        return { choice: { companyId, at, running: true, failure }, keyed: write, number, owner, moves: [], carried: false };
+      });
       const started = choosing();
       const end = () => {
         lists.current.delete(list);
@@ -238,7 +246,7 @@ export function useChoose(name: ChooserName, onChosen: (session: Session) => voi
         },
         (error: unknown) => {
           end();
-          change(name, number, (was) => ({ ...was, choice: { ...was.choice, failure: failureOf(error) } }));
+          change(name, number, (was) => ({ ...was, choice: { ...was.choice, running: false, failure: failureAfter(was.choice.failure, failureOf(error)) } }));
           started.done(false);
         },
       );
