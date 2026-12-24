@@ -9,7 +9,7 @@
 import { describe, expect, it } from "vitest";
 import type { AfterAnswerTask } from "../../../api/after-answer.ts";
 import { ok } from "../../../api/operation.ts";
-import { BANKID_RETRY_AFTER_SECONDS, MAINTENANCE_LIMIT, answeringStart, cancelAtBankId, errorAnswerOf, ownErrorAgain, reportLater, startAnswers } from "./errors.ts";
+import { BANKID_RETRY_AFTER_SECONDS, MAINTENANCE_LIMIT, answeringStart, cancelAtBankId, collectErrorAnswerOf, errorAnswerOf, ownErrorAgain, reportLater, startAnswers } from "./errors.ts";
 import { BankIdProviderError, type BankIdProvider } from "./provider.ts";
 
 /** A queue for work after the answer that keeps each task, and runs none. */
@@ -56,6 +56,42 @@ describe("the table of BankID's errors", () => {
   it("waits 5 seconds for BankID's maintenance at a start, and takes three maintenance answers in a row at a collect", () => {
     expect(BANKID_RETRY_AFTER_SECONDS).toBe(5);
     expect(MAINTENANCE_LIMIT).toBe(3);
+  });
+});
+
+// Issue #222: BankID refuses a further collect of an order that it has answered completed or failed with invalidParameters, and with no other answer.
+describe("BankID's error at a collect, by what the claim gave", () => {
+  it("reads invalidParameters of BankID's at a takeover as the earlier collect's answer, and as NortFox's own error at any other collect", () => {
+    const error = new BankIdProviderError("collect", "bankid", "invalidParameters", 400);
+    expect(collectErrorAnswerOf(error, "taken-over")).toBe("answered-before");
+    expect(collectErrorAnswerOf(error, "claimed")).toBe("own-error");
+  });
+
+  it.each([
+    ["bankid", "alreadyInProgress"],
+    ["bankid", "requestTimeout"],
+    ["bankid", "internalError"],
+    ["bankid", "somethingNew"],
+    ["bankid", "maintenance"],
+    ["bankid", "unauthorized"],
+    ["bankid", "notFound"],
+    ["bankid", "methodNotAllowed"],
+    ["bankid", "unsupportedMediaType"],
+    ["transport", "connection"],
+    ["transport", "timeout"],
+    ["transport", "unreadable-answer"],
+    ["transport", "tls"],
+    ["transport", "invalidParameters"],
+    ["other", "invalidParameters"],
+  ] as const)("answers the source %s with the kind %s by the table, whatever the claim gave", (source, kind) => {
+    const error = new BankIdProviderError("collect", source, kind, 400);
+    for (const claim of ["claimed", "taken-over"] as const) {
+      expect(collectErrorAnswerOf(error, claim)).toBe(errorAnswerOf(error));
+    }
+  });
+
+  it("answers an error that is no provider's error as NortFox's own, also at a takeover", () => {
+    expect(collectErrorAnswerOf(new Error("invalidParameters"), "taken-over")).toBe("own-error");
   });
 });
 

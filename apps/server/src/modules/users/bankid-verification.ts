@@ -46,12 +46,12 @@
 //   a transaction of its own (access.claim_bankid_collect), so of two at
 //   once one asks; the claim holds the order for its whole ask and the write
 //   of its answer, and the ask starts within a second of the claim's time or
-//   not at all, as a sign-in's does (the lease, 0020). A collect that does
-//   not ask answers
-//   pending, with the hint code that the order kept, and for another device
-//   the QR data of its own second. Pending gives BankID's hint code, which the
-//   order keeps, and for another device fresh QR data; failed fails the order,
-//   which keeps BankID's failed code for every later collect. A code that the
+//   not at all, as a sign-in's does (the lease, 0020). A claim that takes
+//   over a lease whose write still waits tells so (0022). A collect that does
+//   not ask answers pending, with the hint code that the order kept, and for
+//   another device the QR data of its own second. Pending gives BankID's hint
+//   code, which the order keeps, and for another device fresh QR data; failed
+//   fails the order, which keeps BankID's failed code for every later collect. A code that the
 //   order cannot keep is left out and reported, and when NortFox failed the
 //   order while this collect asked, the collect answers the order as it is
 //   for BankID's pending, failed and maintenance answers.
@@ -61,7 +61,10 @@
 //   500 for an error of NortFox's own, which marks the order, so each later
 //   collect answers 500 again. On an order that NortFox failed meanwhile,
 //   BankID's failure still answers 502, with no cancel, and an error of
-//   NortFox's own 500, with no mark. Complete: an order for
+//   NortFox's own 500, with no mark. But BankID's invalidParameters at a
+//   collect that took the order over fails nothing, as at a sign-in: it is
+//   reported, and the collect answers the order as it is now, pending until
+//   the earlier collect's write or the order's end. Complete: an order for
 //   this device first checks the device's address, as a sign-in's does, and
 //   fails with the same 422 when
 //   BankID saw the device at another address than its public start address
@@ -127,9 +130,10 @@ import {
   startAddress,
   thisDeviceStart,
   type AddressSource,
+  type Ask,
   type QrSource,
 } from "../auth/bankid/orders.ts";
-import { MAINTENANCE_LIMIT, cancelAtBankId, errorAnswerOf, ownErrorAgain, reportLater, startAnswers } from "../auth/bankid/errors.ts";
+import { MAINTENANCE_LIMIT, cancelAtBankId, collectErrorAnswerOf, ownErrorAgain, reportLater, startAnswers, type AskClaim } from "../auth/bankid/errors.ts";
 import { verificationText } from "../auth/bankid/texts.ts";
 import { cancelEachAtBankId, cancelOrder, cancelOwnOrders } from "../auth/bankid-cancel.ts";
 import { fromBankIdLogin } from "../auth/sign-in.ts";
@@ -294,13 +298,14 @@ async function failInCheck(call: CheckCall, order: VerificationOrder, at: Date, 
 /**
  * Claims the right to ask the provider about the person's pending order, in
  * the check's own transaction: two seconds after the order last asked (plan
- * F23), for a lease that holds it until `lease` (0020).
+ * F23), for a lease that holds it until `lease` (0020). Null for no claim; a
+ * claim tells whether it took over a lease that no note ended (0022).
  */
-async function claimInCheck(call: CheckCall, order: VerificationOrder, at: Date, lease: Date): Promise<boolean> {
+async function claimInCheck(call: CheckCall, order: VerificationOrder, at: Date, lease: Date): Promise<AskClaim | null> {
   return call.database.person("write", asPerson(call.context.personId, call.context.channel), async (tx) => {
-    const claimed = await tx.query<{ claimed: boolean }>("SELECT access.claim_bankid_collect($1, $2, $3) AS claimed", [order.order_id, at, lease]);
+    const claimed = await tx.query<{ claim: AskClaim | null }>("SELECT access.claim_bankid_collect($1, $2, $3) AS claim", [order.order_id, at, lease]);
     // A SELECT of one function call gives one row.
-    return commit((claimed.rows as [{ readonly claimed: boolean }])[0].claimed);
+    return commit((claimed.rows as [{ readonly claim: AskClaim | null }])[0].claim);
   });
 }
 
@@ -315,14 +320,18 @@ async function maintenanceInCheck(call: CheckCall, order: VerificationOrder, lea
 
 /**
  * What the collect's check gave: an order that asks the provider nothing
- * more; a pending order that may not ask yet; or a pending order and the
- * provider's answer.
+ * more; a pending order that may not ask yet; an order that the run reads
+ * again; or a pending order and the provider's answer.
  */
 type Collected =
   | { readonly settled: VerificationOrder }
   | { readonly waiting: VerificationOrder }
-  /** NortFox failed the order while the check asked the provider: the run reads it as it is now. */
-  | { readonly moved: true }
+  /**
+   * The run reads the order as it is now: NortFox failed it while the check
+   * asked the provider, or BankID may have given its end to the collect whose
+   * lease this one took over, and that collect's write may have come since.
+   */
+  | { readonly asNow: true }
   | { readonly order: VerificationOrder; readonly collected: BankIdCollected; readonly lease: Date };
 
 /** What a collect's run reads an order by: its id, the session's binding, the nonce that the body brought, and the time. */
@@ -392,21 +401,26 @@ async function failedAtBankId(call: CheckCall, provider: BankIdProvider, order: 
  * thrown on, so the surface answers 500 and reports it once. An order that
  * NortFox failed meanwhile answers as it is on BankID's maintenance; BankID's
  * failure still answers 502, with no cancel, and an error of NortFox's own
- * 500, with no mark.
+ * 500, with no mark. When BankID may have given the order's end to the collect
+ * whose lease this one took over, the error is reported and changes nothing,
+ * and the run answers the order as it is now.
  */
 async function collectFailed(
   call: CheckCall,
   provider: BankIdProvider,
   order: VerificationOrder,
   error: unknown,
-  lease: Date,
+  ask: Ask,
 ): Promise<Answer<Collected>> {
   const at = call.now();
-  switch (errorAnswerOf(error)) {
+  switch (collectErrorAnswerOf(error, ask.claim)) {
+    case "answered-before":
+      reportLater(call.later, error);
+      return ok({ asNow: true });
     case "maintenance": {
-      const counted = await maintenanceInCheck(call, order, lease, at);
+      const counted = await maintenanceInCheck(call, order, ask.lease, at);
       if (counted === null) {
-        return ok({ moved: true });
+        return ok({ asNow: true });
       }
       if (counted < MAINTENANCE_LIMIT) {
         return ok({ waiting: order });
@@ -432,8 +446,10 @@ export const collectBankIdVerificationHandler = handlePerson<typeof collectBankI
     if ("settled" in checked) {
       return asItIs(tx, checked.settled, collect);
     }
-    if ("moved" in checked) {
-      return asItIs(tx, await verificationOrder(tx, params.orderId, binding, at), collect);
+    if ("asNow" in checked) {
+      const order = await verificationOrder(tx, params.orderId, binding, at);
+      // Pending still: the collect whose lease this one took over has not written BankID's answer yet.
+      return order?.status === "pending" ? ok(pendingAnswer(services.installKey, order, order.hint_code, at)) : asItIs(tx, order, collect);
     }
     if ("waiting" in checked) {
       // The pace let this collect not ask: the order as it is, with the hint code it kept.
@@ -503,14 +519,15 @@ export const collectBankIdVerificationHandler = handlePerson<typeof collectBankI
       // ends ten seconds before the lease, however long the claim waited for the database.
       const claimed = call.now();
       const lease = leaseEnd(claimed);
-      if (!(await claimInCheck(call, order, claimed, lease)) || !askStartsInTime(claimed, call.now())) {
+      const claim = await claimInCheck(call, order, claimed, lease);
+      if (claim === null || !askStartsInTime(claimed, call.now())) {
         return ok({ waiting: order });
       }
       let collected: BankIdCollected;
       try {
         collected = await provider.collect(order.order_ref);
       } catch (error) {
-        return collectFailed(call, provider, order, error, lease);
+        return collectFailed(call, provider, order, error, { claim, lease });
       }
       if (collected.status === "complete" && !devicePasses(call.services.installKey, order, collected.deviceIpAddress, call.later)) {
         await failInCheck(call, order, at);

@@ -31,7 +31,12 @@
 // order here: a cancel of a pending or signed order, and of a login at the
 // password step, which only that cancel moves out of the step; and a new
 // start's cancel of the browser's or the session's own pending and signed
-// orders. The people, the numbers and the sealed values are made up.
+// orders.
+//
+// The takeover (issue #222; the migration NNNN_bankid_takeover.sql): an order
+// counts the asks of BankID that no note has ended since BankID's last
+// pending answer, so a claim tells whether it took over a lease that no note
+// ended. The people, the numbers and the sealed values are made up.
 
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -99,6 +104,9 @@ const KINDS_MIGRATION = "_bankid_kinds.sql";
 
 /** The migration of part 3a, found the same way. */
 const PACE_MIGRATION = "_bankid_pace.sql";
+
+/** The migration of the takeover (issue #222), found the same way. */
+const TAKEOVER_MIGRATION = "_bankid_takeover.sql";
 
 /**
  * BankID's hint codes of a pending order, which no failed order keeps: those
@@ -420,6 +428,35 @@ describe("the two kinds of BankID order", () => {
         ]);
         // The last ask had a value only for the rows that were there: a new row names it.
         await expectError(insert(later(T0, 2)), NOT_NULL_VIOLATION, /collected_at/);
+      } finally {
+        await old.close();
+      }
+    });
+
+    it("counts no open ask for an order that a collect claimed before the migration, and takes that ask's note after it", async () => {
+      const old = await emptyDatabase();
+      try {
+        const oldOwner = await old.connect("owner");
+        const oldApp = await old.connect("app");
+        const migrations = readMigrations();
+        const place = migrations.findIndex((migration) => migration.name.endsWith(TAKEOVER_MIGRATION));
+        expect(place).toBeGreaterThan(migrations.findIndex((migration) => migration.name.endsWith(PACE_MIGRATION)));
+        await migrate(oldOwner, migrations.slice(0, place));
+        const made = await oldOwner.query<{ id: string }>(
+          `INSERT INTO access.bankid_orders (token_hash, purpose, binding_hash, kind, order_ref, qr_start_token, qr_start_secret, started_at, collected_at, expires_at)
+           VALUES ($1, 'login', $2, 'other-device', $3, $4, $5, $6, $6, $7) RETURNING id`,
+          [tokenHash(), tokenHash(), randomUUID(), randomUUID(), someQrSecret(), T0, later(T0, 10)],
+        );
+        const id = made.rows[0]?.id;
+        const at = (seconds: number): Date => new Date(T0.getTime() + seconds * 1000);
+        await anonymously(oldApp, "SELECT access.claim_bankid_collect($1, $2, $3)", [id, at(2), at(23)]);
+        const applied = await migrate(oldOwner, migrations);
+        expect(applied.some((name) => name.endsWith(TAKEOVER_MIGRATION))).toBe(true);
+        expect(await tableGuardProblems(oldOwner)).toEqual([]);
+        const row = async (): Promise<unknown> => (await oldOwner.query("SELECT collected_at, maintenance_count, open_asks FROM access.bankid_orders WHERE id = $1", [id])).rows[0];
+        expect(await row()).toEqual({ collected_at: at(23), maintenance_count: 0, open_asks: 0 });
+        await anonymously(oldApp, "SELECT access.note_bankid_pending($1, NULL, true, $2, $3)", [id, at(23), at(3)]);
+        expect(await row()).toEqual({ collected_at: at(3), maintenance_count: 1, open_asks: 0 });
       } finally {
         await old.close();
       }
@@ -931,9 +968,14 @@ describe("the two kinds of BankID order", () => {
       return person === null ? anonymously<T>(client, sql, values) : asPerson(client, person, async () => (await client.query<T>(sql, [...values])).rows);
     }
 
-    /** Claims the right to ask at `at`, with a lease that ends at `leaseEnd`: by default at `at`, so the claim holds the pace alone. */
-    async function claim(order: string, at: Date, person: string | null = null, client = app, leaseEnd = at): Promise<boolean | undefined> {
-      return (await run<{ claimed: boolean }>("SELECT access.claim_bankid_collect($1, $2, $3) AS claimed", [order, at, leaseEnd], person, client))[0]?.claimed;
+    /** What a claim at `at` gives, with a lease that ends at `leaseEnd`: claimed, taken-over, or null for no claim. */
+    async function claimOf(order: string, at: Date, person: string | null = null, client = app, leaseEnd = at): Promise<string | null | undefined> {
+      return (await run<{ claimed: string | null }>("SELECT access.claim_bankid_collect($1, $2, $3) AS claimed", [order, at, leaseEnd], person, client))[0]?.claimed;
+    }
+
+    /** Whether a claim at `at` gives the right to ask, with a lease that ends at `leaseEnd`: by default at `at`, so the claim holds the pace alone. */
+    async function claim(order: string, at: Date, person: string | null = null, client = app, leaseEnd = at): Promise<boolean> {
+      return typeof (await claimOf(order, at, person, client, leaseEnd)) === "string";
     }
 
     /**
@@ -1096,6 +1138,50 @@ describe("the two kinds of BankID order", () => {
       const other = await openLogin();
       expect(await claim(other.id, seconds(2), null, app, seconds(1.999))).toBe(false);
       expect(await paceOf(other.id)).toMatchObject({ collected_at: T0 });
+    });
+
+    // The takeover (issue #222): the last ask's time alone does not say whether it is a lease's end or an answer's time, so the order counts its open asks.
+    it.each(["login", "verification"] as const)("tells a claim that took over a lease that no note ended from one after a noted answer: a %s order", async (purpose) => {
+      const person = purpose === "login" ? null : await numbered(BANKID_NUMBERS[0] ?? "");
+      const order = person === null ? await openLogin() : await openVerification(person);
+      const openAsks = async (): Promise<unknown> => (await owner.query<{ open_asks: number }>("SELECT open_asks FROM access.bankid_orders WHERE id = $1", [order.id])).rows[0]?.open_asks;
+      const claimAt = (at: number): Promise<string | null | undefined> => claimOf(order.id, seconds(at), person, app, seconds(at + 10));
+      /** The note at `answered` of the ask that was claimed at `claimed`. */
+      const noteOf = (claimed: number, answered: number, maintenance = false): Promise<number | null | undefined> =>
+        note(order.id, maintenance ? null : "userSign", maintenance, person, { end: seconds(claimed + 10), answered: seconds(answered) });
+      expect(await openAsks()).toBe(0);
+      // The start's answer is no ask that a note ends, and a claim that the pace refuses is no ask.
+      expect(await claimAt(1)).toBeNull();
+      expect(await openAsks()).toBe(0);
+      expect(await claimAt(2)).toBe("claimed");
+      expect(await claimAt(13)).toBeNull();
+      expect(await openAsks()).toBe(1);
+      await noteOf(2, 3);
+      expect(await openAsks()).toBe(0);
+      expect(await claimAt(5)).toBe("claimed");
+      // The lease ends at 15 with no note: the claim at 17 took over, and so did the one that takes its own lease over.
+      expect(await claimAt(17)).toBe("taken-over");
+      expect(await claimAt(29)).toBe("taken-over");
+      expect(await openAsks()).toBe(3);
+      // A late note of an earlier ask leaves the later claim's ask open.
+      await noteOf(17, 27);
+      expect(await openAsks()).toBe(3);
+      // BankID's maintenance answer ends its own ask alone, since it says nothing of the order: the earlier asks are open still.
+      await noteOf(29, 30, true);
+      expect(await openAsks()).toBe(2);
+      expect(await claimAt(32)).toBe("taken-over");
+      // BankID's pending answer shows that no earlier ask got the order's end.
+      await noteOf(32, 33);
+      expect(await openAsks()).toBe(0);
+      expect(await claimAt(35)).toBe("claimed");
+      // With no earlier ask open, a maintenance answer leaves none.
+      await noteOf(35, 36, true);
+      expect(await openAsks()).toBe(0);
+      expect(await claimAt(38)).toBe("claimed");
+    });
+
+    it("counts no fewer than no open asks", async () => {
+      await expectError(insertOrder({ open_asks: -1 }), CHECK_VIOLATION, /bankid_orders_open_asks_range/);
     });
 
     it("keeps BankID's last pending hint code, counts its maintenance answers in a row up to three, and notes nothing on an order that is not pending", async () => {

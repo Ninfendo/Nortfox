@@ -42,7 +42,9 @@
 //   the write have passed, and the note of a pending answer sets the last ask
 //   back to the answer's time (the lease, 0020). The ask starts within that
 //   second of the claim's time, or not at all, so its time-out ends ten
-//   seconds before the lease. A collect that does not ask answers pending,
+//   seconds before the lease. When the write of a complete or a failed answer
+//   waits past the lease, a second collect's claim takes the order over, and
+//   the claim tells so (0022). A collect that does not ask answers pending,
 //   with the hint code that the order kept, and for
 //   another device the QR data of its own second. Pending gives BankID's hint
 //   code, which the order keeps, and for another device fresh QR data; failed
@@ -59,7 +61,12 @@
 //   of NortFox's own fails the order with the own-error mark and answers 500,
 //   reported once, and each later collect of it answers 500 again. On an
 //   order that NortFox failed meanwhile, BankID's failure still answers 502,
-//   and asks no cancel, and an error of NortFox's own 500, with no mark.
+//   and asks no cancel, and an error of NortFox's own 500, with no mark. But
+//   BankID's invalidParameters at a collect that took the order over fails
+//   nothing, since BankID may have given the order's end to the earlier
+//   collect: it is reported, and the collect answers the order as it is now,
+//   pending with the kept hint code and fresh QR data while nothing has moved
+//   it. The earlier collect's write then ends the order, or its 10 minutes do.
 //   Complete: an order for this device first checks the device's address
 //   (bankid/address.ts): BankID saw it at another address than the order's
 //   public start address of the same family, and the order fails, with 422
@@ -140,10 +147,11 @@ import {
   startAddress,
   thisDeviceStart,
   type AddressSource,
+  type Ask,
   type QrSource,
 } from "./bankid/orders.ts";
 import { cancelEachAtBankId, cancelOrder, cancelOwnOrders } from "./bankid-cancel.ts";
-import { MAINTENANCE_LIMIT, answeringStart, cancelAtBankId, errorAnswerOf, ownErrorAgain, reportLater } from "./bankid/errors.ts";
+import { MAINTENANCE_LIMIT, answeringStart, cancelAtBankId, collectErrorAnswerOf, ownErrorAgain, reportLater, type AskClaim } from "./bankid/errors.ts";
 import type { BankIdCollected, BankIdProvider } from "./bankid/provider.ts";
 import { loginText } from "./bankid/texts.ts";
 import { checkAttempt, countPasswordAttempt, failedAttempt, rightAttempt, type Login, type PasswordAttempt } from "./login.ts";
@@ -344,13 +352,14 @@ async function failOrder(call: NoneCall, order: LoginOrder, at: Date, hintCode: 
 /**
  * Claims the right to ask the provider about a pending order, in a
  * transaction of its own: two seconds after the order last asked (plan F23),
- * for a lease that holds it until `lease` (0020).
+ * for a lease that holds it until `lease` (0020). Null for no claim; a claim
+ * tells whether it took over a lease that no note ended (0022).
  */
-async function claimAsk(call: NoneCall, order: LoginOrder, at: Date, lease: Date): Promise<boolean> {
+async function claimAsk(call: NoneCall, order: LoginOrder, at: Date, lease: Date): Promise<AskClaim | null> {
   return call.database.write({ channel: call.channel }, async (tx) => {
-    const claimed = await tx.query<{ claimed: boolean }>("SELECT access.claim_bankid_collect($1, $2, $3) AS claimed", [order.order_id, at, lease]);
+    const claimed = await tx.query<{ claim: AskClaim | null }>("SELECT access.claim_bankid_collect($1, $2, $3) AS claim", [order.order_id, at, lease]);
     // A SELECT of one function call gives one row.
-    return commit((claimed.rows as [{ readonly claimed: boolean }])[0].claimed);
+    return commit((claimed.rows as [{ readonly claim: AskClaim | null }])[0].claim);
   });
 }
 
@@ -410,7 +419,7 @@ export const collectBankIdLoginHandler = handleNone(collectBankIdLogin, async (c
   if (login === undefined) {
     return refused(ORDER_FAILED);
   }
-  const current = (): Promise<LoginOrder | undefined> => database.read({ channel }, async (tx) => commit(await loginOrder(tx, params.orderId, login, at)));
+  const current = (asOf = at): Promise<LoginOrder | undefined> => database.read({ channel }, async (tx) => commit(await loginOrder(tx, params.orderId, login, asOf)));
   const order = await current();
   if (order === undefined) {
     return refused(ORDER_FAILED);
@@ -451,14 +460,15 @@ export const collectBankIdLoginHandler = handleNone(collectBankIdLogin, async (c
   // long the claim waited for the database.
   const claimed = call.now();
   const lease = leaseEnd(claimed);
-  if (!(await claimAsk(call, order, claimed, lease)) || !askStartsInTime(claimed, call.now())) {
+  const claim = await claimAsk(call, order, claimed, lease);
+  if (claim === null || !askStartsInTime(claimed, call.now())) {
     return ok(pendingAnswer(services.installKey, order, order.hint_code, at));
   }
   let collected: BankIdCollected;
   try {
     collected = await provider.collect(order.order_ref);
   } catch (error) {
-    return collectFailed(call, provider, order, error, lease, async () => settledAnswer(await current()));
+    return collectFailed(call, provider, order, error, { claim, lease }, current);
   }
   const answered = call.now();
   switch (collected.status) {
@@ -501,24 +511,32 @@ async function failedAtBankId(call: NoneCall, provider: BankIdProvider, order: L
  * a row fails the order as BankID's failure does, with BankID's cancel and
  * 502. An error of NortFox's own fails the order with the own-error mark, and
  * is thrown on, so the surface answers 500 and reports it once. An order that
- * NortFox failed meanwhile answers as it is (`asItIs`) on BankID's
+ * NortFox failed meanwhile answers as it is (`current`) on BankID's
  * maintenance; BankID's failure still answers 502, with no cancel, and an
- * error of NortFox's own 500, with no mark.
+ * error of NortFox's own 500, with no mark. When BankID may have given the
+ * order's end to the collect whose lease this one took over, the error is
+ * reported and changes nothing: the order answers as it is now, pending until
+ * that collect's write or the order's end.
  */
 async function collectFailed(
   call: NoneCall,
   provider: BankIdProvider,
   order: LoginOrder,
   error: unknown,
-  lease: Date,
-  asItIs: () => Promise<Answer<BankIdLoginStatus>>,
+  ask: Ask,
+  current: (asOf?: Date) => Promise<LoginOrder | undefined>,
 ): Promise<Answer<BankIdLoginStatus>> {
   const at = call.now();
-  switch (errorAnswerOf(error)) {
+  switch (collectErrorAnswerOf(error, ask.claim)) {
+    case "answered-before": {
+      reportLater(call.later, error);
+      const asItIs = await current(at);
+      return asItIs?.status === "pending" ? ok(pendingAnswer(call.services.installKey, asItIs, asItIs.hint_code, at)) : settledAnswer(asItIs);
+    }
     case "maintenance": {
-      const counted = await notePending(call, order, null, true, lease, at);
+      const counted = await notePending(call, order, null, true, ask.lease, at);
       if (counted === null) {
-        return asItIs();
+        return settledAnswer(await current());
       }
       if (counted < MAINTENANCE_LIMIT) {
         return ok(pendingAnswer(call.services.installKey, order, order.hint_code, at));

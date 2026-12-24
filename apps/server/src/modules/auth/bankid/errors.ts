@@ -22,6 +22,16 @@
 //   and any error of the source other: 500 internal-error, reported once. At a
 //   collect the order fails with the own-error mark, so each later collect
 //   answers 500 again, with a new error id and a notice of its own.
+// - One answer of BankID's is no error of NortFox's own at a collect whose
+//   claim took over a lease that no note ended (0022): invalidParameters.
+//   BankID answers a completed or a failed order once, and refuses every
+//   further collect of it with that code, so the earlier collect may have got
+//   the order's end, and its write may still wait for the database. So the
+//   order does not fail: the collect answers from the order as it is, the
+//   earlier collect's write still completes or fails it, and an order that
+//   nothing writes ends at its end. It is reported, by its kind and status
+//   alone. No other answer of BankID's says that about an order, so every
+//   other error of such a collect answers as above.
 //
 // An error of BankID's cancel is reported, after the answer, and never
 // answered.
@@ -73,6 +83,23 @@ export function errorAnswerOf(error: unknown): ErrorAnswer {
     case "other":
       return "own-error";
   }
+}
+
+/**
+ * What a collect's claim of the right to ask gave (access.claim_bankid_collect,
+ * 0022): the claim, or a claim that took over an earlier collect's lease, which
+ * ended with no note, and BankID has not answered pending since.
+ */
+export type AskClaim = "claimed" | "taken-over";
+
+/**
+ * How the provider's error `error` answers at a collect whose claim gave
+ * `claim`: by the table, but for BankID's invalidParameters after a takeover,
+ * which says that BankID may have given the order's end to the earlier collect.
+ */
+export function collectErrorAnswerOf(error: unknown, claim: AskClaim): ErrorAnswer | "answered-before" {
+  const refusedAgain = error instanceof BankIdProviderError && error.source === "bankid" && error.kind === "invalidParameters";
+  return claim === "taken-over" && refusedAgain ? "answered-before" : errorAnswerOf(error);
 }
 
 /** The refusal of a start while BankID has an order for the personnummer in progress already. */
