@@ -27,6 +27,7 @@ import {
   isOidcLocationAnswer,
   LINK_LINE,
   holdsSecret,
+  holdsSecretOf,
   keepVerifiersOf,
   keptVerifiers,
   tokensAtRest,
@@ -99,6 +100,55 @@ describe("the scan of a database row", () => {
     expect(holdsSecret(row({ note: `sent ${verifier} at 10:02` }), { verifiers: [verifier] })).toBe(true);
     expect(holdsSecret(row({ kept: `\\x${Buffer.from(verifier, "ascii").toString("hex")}` }), { verifiers: [verifier] })).toBe(true);
     expect(holdsSecret(row({ code_challenge: challengeOf(verifier) }), { verifiers: [verifier] })).toBe(false);
+  });
+
+  // A scan of the database reads thousands of rows for hundreds of secrets
+  // (#218). holdsSecretOf makes each form of each secret once, and reads a
+  // row once for them all, with one pattern. So it reads a secret as it is,
+  // whatever characters it holds, and it keeps nothing from one row to the
+  // next.
+  it("reads a secret as it is, also one that holds the characters of a pattern", () => {
+    const holds = holdsSecretOf({ passwords: ["a.b(c", "x|y", "[z]", "\\d+", "^$", "{2}*?", "a+b", "(e)", "q?"] });
+    for (const typed of ["A.B(C", "X|Y", "[Z]", "\\D+", "^$", "{2}*?", "A+B", "(E)", "Q?"]) {
+      expect(holds(row({ details: { typed } })), typed).toBe(true);
+    }
+    // Read as patterns, x|y, [z] and \d+ would match this row, q? matches
+    // every row, a+b does not match its own text, and a.b(c, {2}*? and (e)
+    // are no pattern at all. So the test fails when any one of these
+    // characters is not escaped. A pattern reads ] as itself when [ is
+    // escaped, and { or } when the other one is, so no test can see that.
+    expect(holds(row({ details: { typed: "axb(c, x, z, 2 and 7" } }))).toBe(false);
+  });
+
+  // V8 compiles no pattern of alternatives where one is longer than 32,767
+  // characters, and the sign-in apps keep every password that a test sends,
+  // of any length.
+  it("finds a secret longer than a pattern may hold, beside others", () => {
+    const holds = holdsSecretOf({ passwords: ["x".repeat(40_000), "y".repeat(40_000), "kort-lösenord"] });
+    expect(holds(row({ details: { typed: "X".repeat(40_000) } }))).toBe(true);
+    expect(holds(row({ details: { typed: "Y".repeat(40_000) } }))).toBe(true);
+    expect(holds(row({ details: { typed: "kort-lösenord" } }))).toBe(true);
+    expect(holds(row({ details: { typed: "x".repeat(39_999) } }))).toBe(false);
+  });
+
+  it("finds each of many secrets of every kind, row after row, with one finder, and none in a row that holds none", () => {
+    const passwords = Array.from({ length: 200 }, (_, index) => `lösen-${String(index)}-${randomBytes(6).toString("hex")}`);
+    const totpSecrets = Array.from({ length: 50 }, () => newTotpSecret());
+    const verifiers = Array.from({ length: 50 }, () => someVerifier());
+    const codes = Array.from({ length: 100 }, (_, index) => String(100000 + 7 * index));
+    const qrStartSecrets = Array.from({ length: 50 }, () => randomBytes(16).toString("hex"));
+    const deviceAddresses = ["198.51.100.9", "198.51.100.9", "2001:db8:0:2::9"];
+    const holds = holdsSecretOf({ passwords, totpSecrets, verifiers, codes, qrStartSecrets, deviceAddresses });
+    const rows = [
+      ...passwords.map((password) => row({ details: { typed: password.toUpperCase() } })),
+      ...totpSecrets.flatMap((secret) => [row({ secret: `\\x${secret.toString("hex")}` }), row({ uri: `otpauth://totp/x?secret=${base32Encode(secret)}` })]),
+      ...verifiers.flatMap((verifier) => [row({ details: { verifier } }), row({ kept: `\\x${Buffer.from(verifier, "ascii").toString("hex")}` })]),
+      ...codes.map((code) => row({ details: { code } })),
+      ...qrStartSecrets.flatMap((secret) => [row({ qr_start_secret: secret }), row({ qr_start_secret: `\\x${Buffer.from(secret).toString("hex")}` })]),
+      ...deviceAddresses.flatMap((address) => [row({ details: { ipAddress: address } }), row({ kept: `\\x${Buffer.from(address).toString("hex")}` })]),
+    ];
+    expect(rows.filter((each) => !holds(each))).toEqual([]);
+    expect(holds(row({ details: { typed: "något annat", ipAddress: "198.51.100.90" } }))).toBe(false);
   });
 });
 
