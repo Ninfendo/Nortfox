@@ -9,10 +9,11 @@
 
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { compatibleTestApp } from "../../../../test/compatible.ts";
 import { bearer, testResolver, tokenPrincipalOf } from "../../../../test/api.ts";
 import { BODY_LIMIT } from "../../../api/v1.ts";
+import type { ServerApp } from "../../../app.ts";
 import { JsonNumber } from "../wire/parse.ts";
 import type { BodyRules } from "./fields.ts";
 import { wrappedFields } from "./wrapper.ts";
@@ -130,29 +131,49 @@ describe("the body's fields", () => {
 });
 
 describe("the body's checks through a test-only write", () => {
-  it("answers each, and runs nothing", async () => {
-    const app = compatibleTestApp({ resolve: testResolver({ writer: await tokenPrincipalOf("3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f", { scopes: ["bookkeeping"] }) }) });
-    async function post(body: string | undefined): Promise<string> {
-      const answer = await app.hono.request("/3/testthings", { method: "POST", headers: { ...bearer("writer"), "content-type": "application/json" }, ...(body === undefined ? {} : { body }) });
-      return `${String(answer.status)} ${await answer.text()}`;
-    }
-    expect(await post(undefined)).toBe('400 {"ErrorInformation":{"error":1,"message":"Ingen eller felaktig typ av data.","code":2001392}}');
-    expect(await post('{"Thing":{}}')).toBe('400 {"ErrorInformation":{"error":1,"message":"Ingen eller felaktig typ av data.","code":2001392}}');
-    expect(await post('{"TestThing":{"Colour":"red"}}')).toBe('400 {"ErrorInformation":{"error":1,"message":"Felaktigt f\\u00e4ltnamn (Colour)","code":2001399}}');
-    expect(await post('{"TestThing":{"AmountText":"1","Number":1}}')).toBe(
-      '400 {"ErrorInformation":{"error":1,"message":"F\\u00e4ltet Number \\u00e4r endast l\\u00e4sbart.","code":2000321}}',
-    );
-    expect(await post('{"TestThing":')).toBe('400 {"ErrorInformation":{"error":1,"message":"Error deserializing JSON: JSON_ERROR_SYNTAX","code":2002115}}');
+  // One test app for every test of this describe, and one request a test. On
+  // a loaded machine a build of the app takes 0.5 to 2 seconds, a body nested
+  // 100,000 deep 0.1 to 0.4 seconds, and any other small body 1 to 80 ms. One
+  // test sent them all, and ran past Vitest's 5 seconds under load (#223).
+  let app: ServerApp;
+
+  beforeAll(async () => {
+    app = compatibleTestApp({ resolve: testResolver({ writer: await tokenPrincipalOf("3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f", { scopes: ["bookkeeping"] }) }) });
+  });
+
+  /** Posts `body` to the test-only write, or no body. */
+  function post(body: string | undefined): Promise<Response> {
+    return Promise.resolve(app.hono.request("/3/testthings", { method: "POST", headers: { ...bearer("writer"), "content-type": "application/json" }, ...(body === undefined ? {} : { body }) }));
+  }
+
+  const noData = '400 {"ErrorInformation":{"error":1,"message":"Ingen eller felaktig typ av data.","code":2001392}}';
+  const unknownField = '400 {"ErrorInformation":{"error":1,"message":"Felaktigt f\\u00e4ltnamn (Colour)","code":2001399}}';
+  const readOnlyField = '400 {"ErrorInformation":{"error":1,"message":"F\\u00e4ltet Number \\u00e4r endast l\\u00e4sbart.","code":2000321}}';
+  const syntaxError = '400 {"ErrorInformation":{"error":1,"message":"Error deserializing JSON: JSON_ERROR_SYNTAX","code":2002115}}';
+  const notAFloat = '400 {"ErrorInformation":{"error":1,"message":"F\\u00e4ltet \\u00e4r av typen float. (Amount)","code":2000996}}';
+
+  /** An array nested 100,000 deep, with `inside` in the innermost. */
+  function deep(inside = ""): string {
+    return `${"[".repeat(100_000)}${inside}${"]".repeat(100_000)}`;
+  }
+
+  it.each([
+    ["no body", undefined, noData],
+    ["another wrapper", '{"Thing":{}}', noData],
+    ["an unknown field", '{"TestThing":{"Colour":"red"}}', unknownField],
+    ["a read-only field", '{"TestThing":{"AmountText":"1","Number":1}}', readOnlyField],
+    ["JSON that ends too soon", '{"TestThing":', syntaxError],
     // A body nested 100,000 deep is read whole, as JSON.parse reads it, so each check answers it as it answers a flat one: one with no wrapper,
     // an unknown field, a read-only one, and a number field that holds no number, with a number deep inside or none.
-    const deep = `${"[".repeat(100_000)}${"]".repeat(100_000)}`;
-    expect(await post(deep)).toBe('400 {"ErrorInformation":{"error":1,"message":"Ingen eller felaktig typ av data.","code":2001392}}');
-    expect(await post(`{"TestThing":{"Colour":${deep}}}`)).toBe('400 {"ErrorInformation":{"error":1,"message":"Felaktigt f\\u00e4ltnamn (Colour)","code":2001399}}');
-    expect(await post(`{"TestThing":{"Number":${deep}}}`)).toBe('400 {"ErrorInformation":{"error":1,"message":"F\\u00e4ltet Number \\u00e4r endast l\\u00e4sbart.","code":2000321}}');
-    const notAFloat = '400 {"ErrorInformation":{"error":1,"message":"F\\u00e4ltet \\u00e4r av typen float. (Amount)","code":2000996}}';
-    expect(await post(`{"TestThing":{"Amount":${deep}}}`)).toBe(notAFloat);
-    expect(await post(`{"TestThing":{"Amount":${"[".repeat(100_000)}1${"]".repeat(100_000)}}}`)).toBe(notAFloat);
-    expect(await post('{"TestThing":{"Amount":[1]}}')).toBe(notAFloat);
+    ["a deep body with no wrapper", deep(), noData],
+    ["a deep value in an unknown field", `{"TestThing":{"Colour":${deep()}}}`, unknownField],
+    ["a deep value in a read-only field", `{"TestThing":{"Number":${deep()}}}`, readOnlyField],
+    ["a deep value in a number field", `{"TestThing":{"Amount":${deep()}}}`, notAFloat],
+    ["a deep value in a number field, with a number inside", `{"TestThing":{"Amount":${deep("1")}}}`, notAFloat],
+    ["an array in a number field", '{"TestThing":{"Amount":[1]}}', notAFloat],
+  ])("answers %s, and runs nothing", async (_case, body, expected) => {
+    const answer = await post(body);
+    expect(`${String(answer.status)} ${await answer.text()}`).toBe(expected);
   });
 
   // Each case of a body of almost 1 MiB of numbers: in another wrapper, in
@@ -175,8 +196,7 @@ describe("the body's checks through a test-only write", () => {
     const body = large(wrapper, field);
     expect(body.length).toBeGreaterThan(BODY_LIMIT - 20_000);
     expect(body.length).toBeLessThanOrEqual(BODY_LIMIT);
-    const app = compatibleTestApp({ resolve: testResolver({ writer: await tokenPrincipalOf("3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f", { scopes: ["bookkeeping"] }) }) });
-    const answer = await app.hono.request("/3/testthings", { method: "POST", headers: { ...bearer("writer"), "content-type": "application/json" }, body });
+    const answer = await post(body);
     expect(answer.status).toBe(400);
     expect(await answer.text()).toContain(`"code":${String(code)}`);
   });

@@ -82,7 +82,7 @@ import {
   type TestIdentity,
 } from "../../../test/sign-in.ts";
 import { makeApiToken } from "../../../test/tokens.ts";
-import { acceptAs, apiCompany, calls, invite, newMember, type ApiCompany } from "../../../test/users.ts";
+import { apiCompany, calls, invite, newMember, type ApiCompany } from "../../../test/users.ts";
 import { createSetupLink } from "../../setup.ts";
 
 /** The people of the test: the six roles of Alfa, the owner of Beta, and a person in no company. */
@@ -168,6 +168,26 @@ const CASES: readonly (readonly [Who, string])[] = [
   ...PEOPLE.map((who) => [who, "deleteMe"] as const),
 ];
 
+/** Whether a token may call the operation: then its tool runs, with arguments of its own. Any other tool refuses every call before it reads them. */
+function runsByMcp(id: string): boolean {
+  return REGISTRY.some((operation) => operation.operationId === id && operation["x-nortfox"].scope !== null);
+}
+
+/** The ways in that a test calls its operation by. */
+type By = "by MCP" | "by REST" | "by MCP or by REST";
+
+/**
+ * A test for each call that has arguments of its own: each case by MCP and
+ * then by REST, or both in one test where they share the arguments. A test
+ * whose arguments name a member takes 103 to 159 statements of the database,
+ * and one of moveProgram, which names two, 223 to 245. On a loaded machine a
+ * statement takes 5 to 200 ms. The two calls in one test took up to 788
+ * statements, and ran past their 60 seconds (#223).
+ */
+const TESTS: readonly (readonly [Who, string, By])[] = CASES.flatMap(([who, id]) =>
+  (runsByMcp(id) ? (["by MCP", "by REST"] as const) : (["by MCP or by REST"] as const)).map((by) => [who, id, by] as const),
+);
+
 describe("no operation answers another person's personnummer or sign-in address", () => {
   let db: TestDatabase;
   let app: Client;
@@ -181,6 +201,8 @@ describe("no operation answers another person's personnummer or sign-in address"
   let beta: ApiCompany;
   /** The token of a setup link made on the empty install, which completeSetup's arguments take: the install has identities by the calls. */
   let setupToken: string;
+  /** The identity of each person, before any sign-in: the owners of the two companies, the five members of Alfa, and the person in no company. */
+  const members: Partial<Record<Who, TestIdentity>> = {};
   const people = new Map<Who, Person>();
   /** The login cookie of each authorization request, BankID login order and OIDC sign-in that an argument opened, by the request's or the order's id, or the OIDC request's state. */
   const logins = new Map<string, string>();
@@ -194,6 +216,10 @@ describe("no operation answers another person's personnummer or sign-in address"
     return person;
   }
 
+  // The people are made and signed in by hooks of their own, one after the
+  // other, so each has its own 120 seconds. In one hook they took 2,425
+  // statements of the database: 45 to 71 seconds on a loaded machine, and
+  // once more than the 120 (#223).
   beforeAll(async () => {
     db = await freshDatabase();
     app = await db.connect("app");
@@ -207,10 +233,17 @@ describe("no operation answers another person's personnummer or sign-in address"
     const clients = { app, owner };
     alfa = await apiCompany(server, clients, "Testbolaget Alfa AB");
     beta = await apiCompany(server, clients, "Testbolaget Beta AB");
-    // The six roles of Alfa, made through the operations.
+    members["the owner"] = alfa.creator;
+    members["the owner of another company"] = beta.creator;
+    members["a person in no company"] = await addSignInIdentity(owner);
+  });
+
+  // The other five roles of Alfa, made through the operations.
+  beforeAll(async () => {
+    const clients = { app, owner };
     const admin = await newMember(server, clients, alfa);
     expect((await calls.updateUser(server, alfa.session, admin.id, { adminLevel: "admin" })).status).toBe(200);
-    const members: Partial<Record<Who, TestIdentity>> = { "the owner": alfa.creator, "the admin": admin.person };
+    members["the admin"] = admin.person;
     for (const [who, program] of [
       ["the bookkeeper", "bookkeeping"],
       ["the approver", "approval-read"],
@@ -221,9 +254,11 @@ describe("no operation answers another person's personnummer or sign-in address"
       expect((await calls.assignProgram(server, alfa.session, member.id, program, { full: true })).status).toBe(200);
       members[who] = member.person;
     }
-    members["the owner of another company"] = beta.creator;
-    members["a person in no company"] = await addSignInIdentity(owner);
-    for (const [index, who] of PEOPLE.entries()) {
+  });
+
+  // Each person's sign-ins, in the order of PEOPLE.
+  for (const [index, who] of PEOPLE.entries()) {
+    beforeAll(async () => {
       const identity = members[who];
       if (identity === undefined) {
         throw new Error(`The test made no ${who}.`);
@@ -232,10 +267,10 @@ describe("no operation answers another person's personnummer or sign-in address"
       const person: Person = { who, index, identity, home, session: undefined, mcp: undefined };
       people.set(who, person);
       await signInByEveryMethod(person);
-    }
-    // A failed sign-in's entries come after its answer.
-    await server.app.afterAnswer.idle();
-  });
+      // A failed sign-in's entries come after its answer.
+      await server.app.afterAnswer.idle();
+    });
+  }
 
   afterAll(async () => {
     for (const person of people.values()) {
@@ -362,12 +397,9 @@ describe("no operation answers another person's personnummer or sign-in address"
     return person.home ?? alfa;
   }
 
-  /** A new session of the owner of `company`, which works in it, for an argument that only a system administrator makes. */
-  async function administratorSession(company: ApiCompany): Promise<string> {
-    const administrator = personOf(company === beta ? "the owner of another company" : "the owner");
-    const session = await passwordSignIn(administrator, addressOf(administrator.index, "requests"));
-    await chooseHome(administrator, session, addressOf(administrator.index, "requests"));
-    return session;
+  /** The live session of the owner of `company`, which works in it, for an argument that only a system administrator makes. */
+  function administratorSession(company: ApiCompany): Promise<string> {
+    return liveSession(personOf(company === beta ? "the owner of another company" : "the owner"));
   }
 
   /** Frees the personnummer of each identity of `numbered`: ends its membership, as the company's owner, while it is active or inactive still, and deletes the identity. */
@@ -397,9 +429,9 @@ describe("no operation answers another person's personnummer or sign-in address"
       },
       companyOf: () => Promise.resolve(companyFor(person).id),
       memberOf: async (_person, program) => {
-        // A new person, invited by the company's owner and accepted, as the app makes a member, with the work e-mail that a disconnect mails.
-        // The member holds a free personnummer, signs in with BankID, and chooses the company from an address of its own, so the member's
-        // entry there holds both; with no number free, the member signs in with the password from that address.
+        // A new person, invited by the company's owner, with the work e-mail that a disconnect mails. The person holds a free personnummer,
+        // signs in with BankID from an address of its own, accepts, as the app makes a member, and chooses the company from that address, so
+        // the member's entry there holds both; with no number free, the person signs in with the password from that address.
         const company = companyFor(person);
         const session = await administratorSession(company);
         const number = await someFreeNumber(owner);
@@ -408,18 +440,19 @@ describe("no operation answers another person's personnummer or sign-in address"
         if (number !== undefined) {
           numbered.push({ identity: other.id, membership: { company, id } });
         }
-        expect((await acceptAs(server, other, token)).status).toBe(200);
-        if (program !== undefined) {
-          expect((await calls.assignProgram(server, session, id, program, { full: true })).status).toBe(200);
-        }
         const browser = { ipAddress: MEMBER_ADDRESS };
+        // The address may send 20 requests before a sign-in at once, and one more a second.
+        server.clock.advance(MINUTE);
         let signedIn: string;
         if (number === undefined) {
-          server.clock.advance(MINUTE);
           signedIn = (await signIn(server, other, browser)).session;
         } else {
           await turnOnBankId(owner, other.id);
           signedIn = await bankIdSignIn(server, server.bankId, other, browser);
+        }
+        expect((await calls.acceptInvitation(server, token, {}, signedIn)).status).toBe(200);
+        if (program !== undefined) {
+          expect((await calls.assignProgram(server, session, id, program, { full: true })).status).toBe(200);
         }
         const chosen = await chooseCompany(server, signedIn, company.id, browser);
         expect(chosen.status, await chosen.clone().text()).toBe(200);
@@ -537,6 +570,10 @@ describe("no operation answers another person's personnummer or sign-in address"
     expect(Object.keys(OPERATION_ARGUMENTS).sort()).toEqual(REGISTRY.map((operation) => operation.operationId).sort());
     expect(CASES).toHaveLength(PEOPLE.length * REGISTRY.length);
     expect(CASES.slice(-PEOPLE.length).map(([, id]) => id)).toEqual(PEOPLE.map(() => "deleteMe"));
+    // Each case is called by MCP and by REST, once each and in that order.
+    const called = (way: "MCP" | "REST"): (readonly [Who, string])[] => TESTS.filter(([, , by]) => by.includes(way)).map(([who, id]) => [who, id] as const);
+    expect(called("MCP")).toEqual(CASES);
+    expect(called("REST")).toEqual(CASES);
   });
 
   it("holds each person's sign-ins by every method, with their addresses and the personnummer of a BankID sign-in, which each person's own answers give", async () => {
@@ -584,7 +621,41 @@ describe("no operation answers another person's personnummer or sign-in address"
     }
   });
 
-  it.each(CASES)("as %s, %s never answers another person's personnummer or sign-in address, by MCP or by REST", async (who, id) => {
+  /** Calls the operation by MCP, as the person's MCP client does: the answer holds nothing of another person's. */
+  async function callByMcp(person: Person, id: string, args: Readonly<Record<string, unknown>>): Promise<void> {
+    const client = await mcpOf(person);
+    if (client === undefined) {
+      const answer = await postToolCall(server.app, "2026-07-28", id, args);
+      expect(answer.status).toBe(401);
+      await expectNothingOfOthers(person, await answer.text(), `${id} by MCP for ${person.who}`);
+    } else {
+      await expectNothingOfOthers(person, JSON.stringify(await callTool(client, id, args)), `${id} by MCP for ${person.who}`);
+    }
+  }
+
+  /** Calls the operation by REST, as the person's browser does: the answer holds nothing of another person's. */
+  async function callByRest(person: Person, operation: Operation, args: Readonly<Record<string, unknown>>): Promise<void> {
+    const id = operation.operationId;
+    const session = await liveSession(person);
+    // An authorization request's operations, a BankID login order's and an OIDC sign-in's callback work only with the login cookie of the browser that started it.
+    const bound = args["requestId"] ?? args["orderId"] ?? args["state"];
+    const login = typeof bound === "string" ? logins.get(bound) : undefined;
+    const { path, init } = restRequestOf(operation, args);
+    const request = {
+      ...init,
+      headers: { ...(init.headers as Record<string, string>), ...cookieHeader({ session, ...(login === undefined ? {} : { login }) }), origin: TEST_ORIGIN },
+    };
+    const from = { incoming: { socket: { remoteAddress: addressOf(person.index, "requests") } } };
+    // The answers of createApiToken, createClient and rotateClientSecret hold a token or a secret, as they must: as makeApiToken and makeClient, they go past the sign-in app's record, so the closing scan of the other answers stays strict.
+    const showsSecret = id === "createApiToken" || id === "createClient" || id === "rotateClientSecret";
+    const response = showsSecret ? await server.app.hono.request(path, request, from) : await server.send(path, request, from);
+    const text = await response.text();
+    expect(response.status, `${id} by REST for ${person.who}: ${text}`).not.toBe(401);
+    await expectNothingOfOthers(person, text, `${id} by REST for ${person.who}`);
+    follow(person, id, args, response.status);
+  }
+
+  it.each(TESTS)("as %s, %s never answers another person's personnummer or sign-in address, %s", async (who, id, by) => {
     const person = personOf(who);
     const operation = REGISTRY.find((each) => each.operationId === id);
     const argumentsOf = OPERATION_ARGUMENTS[id];
@@ -593,41 +664,13 @@ describe("no operation answers another person's personnummer or sign-in address"
     }
     const numbered: Numbered[] = [];
     try {
-      const fixture = fixtureOf(person, numbered);
-      // A tool that a token may call runs, so it gets arguments of its own, made, called and freed before the REST call's. Any other
-      // refuses every call before it reads them, so it shares the REST call's.
-      const ownForMcp = operation["x-nortfox"].scope !== null;
-      const forMcp = keyed(await argumentsOf(fixture, person.identity), person, ownForMcp ? "mcp" : "rest");
-      const client = await mcpOf(person);
-      if (client === undefined) {
-        const answer = await postToolCall(server.app, "2026-07-28", id, forMcp);
-        expect(answer.status).toBe(401);
-        await expectNothingOfOthers(person, await answer.text(), `${id} by MCP for ${who}`);
-      } else {
-        await expectNothingOfOthers(person, JSON.stringify(await callTool(client, id, forMcp)), `${id} by MCP for ${who}`);
+      const args = keyed(await argumentsOf(fixtureOf(person, numbered), person.identity), person, by === "by MCP" ? "mcp" : "rest");
+      if (by !== "by REST") {
+        await callByMcp(person, id, args);
       }
-      let forRest = forMcp;
-      if (ownForMcp) {
-        await freeNumbers(numbered);
-        forRest = keyed(await argumentsOf(fixture, person.identity), person, "rest");
+      if (by !== "by MCP") {
+        await callByRest(person, operation, args);
       }
-      const session = await liveSession(person);
-      // An authorization request's operations, a BankID login order's and an OIDC sign-in's callback work only with the login cookie of the browser that started it.
-      const bound = forRest["requestId"] ?? forRest["orderId"] ?? forRest["state"];
-      const login = typeof bound === "string" ? logins.get(bound) : undefined;
-      const { path, init } = restRequestOf(operation, forRest);
-      const request = {
-        ...init,
-        headers: { ...(init.headers as Record<string, string>), ...cookieHeader({ session, ...(login === undefined ? {} : { login }) }), origin: TEST_ORIGIN },
-      };
-      const from = { incoming: { socket: { remoteAddress: addressOf(person.index, "requests") } } };
-      // The answers of createApiToken, createClient and rotateClientSecret hold a token or a secret, as they must: as makeApiToken and makeClient, they go past the sign-in app's record, so the closing scan of the other answers stays strict.
-      const showsSecret = id === "createApiToken" || id === "createClient" || id === "rotateClientSecret";
-      const response = showsSecret ? await server.app.hono.request(path, request, from) : await server.send(path, request, from);
-      const text = await response.text();
-      expect(response.status, `${id} by REST for ${who}: ${text}`).not.toBe(401);
-      await expectNothingOfOthers(person, text, `${id} by REST for ${who}`);
-      follow(person, id, forRest, response.status);
     } finally {
       await freeNumbers(numbered);
     }
