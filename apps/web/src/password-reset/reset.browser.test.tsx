@@ -96,6 +96,32 @@ async function expectRetryKeepsFocus(sent: { readonly mock: { readonly calls: re
   expect(retryButton().elements()).toEqual([]);
 }
 
+/** A page whose call fails twice, and its form sent with an empty field after each: the field's own text shows, with focus there, the failure's message goes, and nothing is sent, neither by the form's button nor by "Försök igen". */
+async function expectEmptyFieldNeverSent(form: {
+  readonly sent: { readonly mock: { readonly calls: readonly unknown[] } };
+  readonly what: string;
+  readonly field: () => ReturnType<typeof page.getByLabelText>;
+  readonly value: string;
+  readonly submit: () => ReturnType<typeof page.getByRole>;
+  readonly missing: string;
+}): Promise<void> {
+  const { sent, what, field, value, submit, missing } = form;
+  const message = page.getByRole("alert").getByText(t("outside.server-failed-then", { what }));
+  for (const [index, button] of [submit, retryButton].entries()) {
+    await field().fill(value);
+    await submit().click();
+    await expect.element(message).toBeVisible();
+    expect(sent.mock.calls).toHaveLength(index + 1);
+    await field().fill("");
+    await button().click();
+    await expect.element(field()).toHaveAccessibleDescription(missing);
+    await expect.element(field()).toHaveFocus();
+    expect(message.elements()).toEqual([]);
+    expect(retryButton().elements()).toEqual([]);
+    expect(sent.mock.calls).toHaveLength(index + 1);
+  }
+}
+
 /** A refusal of one field, by its pointer. */
 const badField = (pointer: string) => refusal(400, "invalid-request", "Made-up detail of invalid-request.", { errors: [{ code: "pattern", detail: "Made-up detail of a bad value.", pointer }] });
 
@@ -134,6 +160,8 @@ describe("Glömt ditt lösenord? (W4)", () => {
       await sendButton().click();
       // The answer took the form's place: focus moves to its heading, the same for every address.
       await expect.element(page.getByRole("heading", { level: 1, name: t("forgot.check-title") })).toHaveFocus();
+      // A status, so a screen reader reads it with the heading that took focus.
+      await expect.element(page.getByRole("status").getByText(t("forgot.check-text"))).toBeVisible();
       expect(requestPasswordReset.mock.calls[0]?.[0]).toEqual({ email });
       texts.push(document.querySelector("main")?.textContent ?? "");
       expect(emailField().elements()).toEqual([]);
@@ -158,7 +186,8 @@ describe("Glömt ditt lösenord? (W4)", () => {
     );
     await renderApp(resetClient({ requestPasswordReset }).client, "/login/forgot");
     await sendButton().click();
-    await expect.element(page.getByText(t("forgot.email-missing"))).toBeVisible();
+    await expect.element(emailField()).toHaveAccessibleDescription(t("forgot.email-missing"));
+    await expect.element(emailField()).toHaveFocus();
     expect(requestPasswordReset).not.toHaveBeenCalled();
     await emailField().fill("not an address");
     await sendButton().click();
@@ -166,6 +195,26 @@ describe("Glömt ditt lösenord? (W4)", () => {
     await expect.element(emailField()).toHaveAttribute("aria-invalid", "true");
     await expect.element(emailField()).toHaveAccessibleDescription("Made-up detail of a bad address.");
     await expect.element(emailField()).toHaveFocus();
+  });
+
+  it("takes a failed request's message away when the person then sends an empty field, by Skicka or by Försök igen, which sends nothing", async () => {
+    const requestPasswordReset = vi.fn<Operations["requestPasswordReset"]>(() => Promise.reject(refusal(500, "internal-error", "Made-up detail.")));
+    await renderApp(resetClient({ requestPasswordReset }).client, "/login/forgot");
+    await expectEmptyFieldNeverSent({ sent: requestPasswordReset, what: t("forgot.not-sent"), field: emailField, value: "elin@example.com", submit: sendButton, missing: t("forgot.email-missing") });
+  });
+
+  it("takes a failed request's message away while Skicka sends the next one", async () => {
+    const held = deferred<undefined>();
+    const requestPasswordReset = vi.fn<Operations["requestPasswordReset"]>().mockRejectedValueOnce(refusal(500, "internal-error", "Made-up detail.")).mockReturnValueOnce(held.promise);
+    await renderApp(resetClient({ requestPasswordReset }).client, "/login/forgot");
+    await emailField().fill("elin@example.com");
+    await sendButton().click();
+    await expect.element(page.getByRole("alert")).toBeVisible();
+    await sendButton().click();
+    await expect.element(sendButton()).toHaveAttribute("aria-busy", "true");
+    expect(page.getByRole("alert").elements()).toEqual([]);
+    held.resolve(undefined);
+    await expect.element(page.getByRole("status").getByText(t("forgot.check-text"))).toBeVisible();
   });
 
   it("shows a 429 with the server's text, and when the server failed what did not happen, with Försök igen", async () => {
@@ -301,6 +350,9 @@ describe("the reset page (W4)", () => {
     await verifyButton().click();
     await expect.element(resetNotice()).toBeVisible();
     await expect.element(loginShown()).toBeVisible();
+    // Above the form (login.md, section 3): it stands before the form's first field.
+    expect(resetNotice().element().compareDocumentPosition(loginShown().element())).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(resetNotice().element().getBoundingClientRect().bottom).toBeLessThanOrEqual(loginShown().element().getBoundingClientRect().top);
     expect(app.location()).toBe("/login");
     expect(resetPassword.mock.calls[0]?.[0]).toEqual({ token: TOKEN, newPassword: NEW_PASSWORD });
   });
@@ -328,7 +380,8 @@ describe("the reset page (W4)", () => {
     );
     await renderApp(resetClient({ resetPassword }).client, address);
     await verifyButton().click();
-    await expect.element(page.getByText(t("reset.password-missing"))).toBeVisible();
+    await expect.element(newPassword()).toHaveAccessibleDescription(t("reset.password-missing"));
+    await expect.element(newPassword()).toHaveFocus();
     expect(resetPassword).not.toHaveBeenCalled();
     await newPassword().fill("kort");
     await verifyButton().click();
@@ -349,6 +402,26 @@ describe("the reset page (W4)", () => {
     await expect.element(page.getByRole("alert").getByText(t("outside.server-failed-then", { what: t("reset.not-changed") }))).toBeVisible();
     expect(page.getByText("Made-up detail of a bad value.").elements()).toEqual([]);
     await expect.element(newPassword()).not.toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("takes a failed reset's message away when the person then sends an empty field, by Verifiera or by Försök igen, which sends nothing", async () => {
+    const resetPassword = vi.fn<Operations["resetPassword"]>(() => Promise.reject(refusal(500, "internal-error", "Made-up detail.")));
+    await renderApp(resetClient({ resetPassword }).client, address);
+    await expectEmptyFieldNeverSent({ sent: resetPassword, what: t("reset.not-changed"), field: newPassword, value: NEW_PASSWORD, submit: verifyButton, missing: t("reset.password-missing") });
+  });
+
+  it("takes a failed reset's message away while Verifiera sends the next one", async () => {
+    const held = deferred<undefined>();
+    const resetPassword = vi.fn<Operations["resetPassword"]>().mockRejectedValueOnce(refusal(500, "internal-error", "Made-up detail.")).mockReturnValueOnce(held.promise);
+    await renderApp(resetClient({ resetPassword }).client, address);
+    await newPassword().fill(NEW_PASSWORD);
+    await verifyButton().click();
+    await expect.element(page.getByRole("alert")).toBeVisible();
+    await verifyButton().click();
+    await expect.element(verifyButton()).toHaveAttribute("aria-busy", "true");
+    expect(page.getByRole("alert").elements()).toEqual([]);
+    held.resolve(undefined);
+    await expect.element(resetNotice()).toBeVisible();
   });
 
   it("shows the bar over the text of a link that does not work while the browser is offline (login.md, section 1)", async () => {

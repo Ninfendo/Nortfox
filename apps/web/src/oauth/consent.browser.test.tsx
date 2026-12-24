@@ -20,7 +20,9 @@ import type { AuthorizationRequest, CompanySummary, LoginMethods, Operations, Se
 import { sv, translator } from "@nortfox/i18n";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { page, userEvent } from "vitest/browser";
+import { setColourScheme } from "../../test/colour-scheme.ts";
 import { ANOTHER_IN_COMPANY, COMPANY, COMPANY_B, NO_METHODS, SESSION, SIGNED_OUT, deferred, fakeClient, madeUpCompanies, refusal } from "../../test/fake-client.ts";
+import { setForcedColours } from "../../test/forced-colours.ts";
 import { expectNowhere } from "../../test/nowhere.ts";
 import { renderApp, renderAppInHistory } from "../../test/render-app.tsx";
 import { leaving } from "../api/navigate.ts";
@@ -737,6 +739,31 @@ describe("the gate (D42)", () => {
     await expect.poll(() => to.mock.calls).toEqual([[DENIED_TO]]);
   });
 
+  it("stays closed while the page has no focus after a blur, whatever the pointer does over it, and a pointer move from then does not count once the focus is back", async () => {
+    const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
+    const { client, calls } = consentClient({ session: SESSION });
+    const denials = () => calls.filter((call) => call === "denyAuthorizationRequest");
+    await renderApp(client, address());
+    await expectRequestShown();
+    aSecondPasses();
+    window.dispatchEvent(new Event("blur"));
+    // The pointer moves over the page while another window has the focus.
+    await page.getByRole("heading", { level: 1 }).hover();
+    await scopeGroup().hover();
+    aSecondPasses();
+    clickWithAStillPointer(denyButton().element());
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(denials(), "with no focus").toEqual([]);
+    window.dispatchEvent(new Event("focus"));
+    aSecondPasses();
+    clickWithAStillPointer(denyButton().element());
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(denials(), "with no pointer move since the focus came back").toEqual([]);
+    await userEvent.keyboard("{Shift}");
+    clickWithAStillPointer(denyButton().element());
+    await expect.poll(() => to.mock.calls).toEqual([[DENIED_TO]]);
+  });
+
   it("starts with no focus when the browser gives the page none, and counts from the focus", async () => {
     hasFocus.mockReturnValue(false);
     const { client, calls } = consentClient({ session: SESSION });
@@ -1118,6 +1145,37 @@ describe("the refusals", () => {
     expect(retryButton().elements()).toEqual([]);
   });
 
+  it("takes the refused company's text away when the next Godkänn, with the same company, gets another answer", async () => {
+    const approveAuthorizationRequest = vi
+      .fn<Operations["approveAuthorizationRequest"]>()
+      .mockRejectedValueOnce(refusal(422, "company-not-available", "Made-up detail of company-not-available.", { pointer: "/companyId" }))
+      .mockRejectedValueOnce(refusal(500, "internal-error", "Made-up detail."));
+    await renderApp(consentClient({ session: SESSION, approveAuthorizationRequest }).client, address());
+    await expectRequestShown();
+    await chooseAndApprove();
+    await expect.element(companyList()).toHaveAccessibleDescription(t("consent.company-not-available"));
+    await approveButton().click();
+    await expect.element(page.getByRole("alert").getByText(serverFailed(t("consent.not-approved")))).toBeVisible();
+    await expect.element(companyList()).not.toHaveAttribute("aria-invalid", "true");
+    expect(page.getByText(t("consent.company-not-available")).elements()).toEqual([]);
+  });
+
+  it("takes a failed deny's message away while Godkänn then runs", async () => {
+    const approved = deferred<{ redirectTo: string }>();
+    const denyAuthorizationRequest = vi.fn<Operations["denyAuthorizationRequest"]>(() => Promise.reject(refusal(500, "internal-error", "Made-up detail.")));
+    await renderApp(consentClient({ session: SESSION, denyAuthorizationRequest, approveAuthorizationRequest: () => approved.promise }).client, address());
+    await expectRequestShown();
+    await companyRadio(COMPANY.name).click();
+    aSecondPasses();
+    await denyButton().click();
+    await expect.element(page.getByRole("alert").getByText(serverFailed(t("consent.not-denied")))).toBeVisible();
+    await approveButton().click();
+    await expect.element(approveButton()).toHaveAttribute("aria-busy", "true");
+    expect(page.getByRole("alert").elements()).toEqual([]);
+    approved.resolve({ redirectTo: REDIRECT_TO });
+    await expect.element(page.getByText(t("consent.leaving", { host: REQUEST.redirectHost }))).toBeVisible();
+  });
+
   it("shows what did not happen when the server failed, and Försök igen sends the same key", async () => {
     const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
     const approveAuthorizationRequest = vi
@@ -1470,6 +1528,35 @@ describe("a narrow page", () => {
       expect(row.scrollHeight, row.textContent).toBeLessThanOrEqual(row.clientHeight);
       ({ bottom } = box);
     }
+  });
+});
+
+describe("a contrast theme, the system's forced colours", () => {
+  afterEach(async () => {
+    await setForcedColours("none");
+    await setColourScheme("light");
+  });
+
+  it.each(["light", "dark"] as const)("shows which company is chosen in a %s one: its row looks another than before the choice", async (scheme) => {
+    await setColourScheme(scheme);
+    await setForcedColours("active");
+    expect(matchMedia("(forced-colors: active)").matches).toBe(true);
+    await renderApp(consentClient({ session: SESSION }).client, address());
+    await expectRequestShown();
+    await document.fonts.ready;
+    const radio = companyRadio(COMPANY.name);
+    // The row at rest: no pointer over it, and no focus ring.
+    const atRest = async () => {
+      await page.getByRole("heading", { level: 1 }).hover();
+      (radio.element() as HTMLElement).blur();
+      return page.screenshot({ element: radio.element().closest("label") ?? radio.element(), save: false });
+    };
+    const before = await atRest();
+    // The picture holds still while nothing changes, or a difference would say nothing.
+    expect(await atRest()).toBe(before);
+    await radio.click();
+    await expect.element(radio).toHaveAttribute("aria-checked", "true");
+    expect(await atRest()).not.toBe(before);
   });
 });
 

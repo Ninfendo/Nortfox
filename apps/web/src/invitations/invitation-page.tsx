@@ -21,9 +21,12 @@
 // The router keeps the secret in memory while its address shows (secret,
 // onSecret): when the session cannot be read after another tab's news, the
 // app's failed look takes the page away, and the page then shows the secret
-// again from there, not the used link. acceptInvitation takes no key, so a
-// lost answer cannot be read again: "Försök igen" is a new call, which then
-// gets the dead link's text.
+// again from there, not the used link. Once the person has left the page
+// for another address, it is gone, also when the browser shows the page
+// again as it was, from its back-forward cache (router.tsx): the used
+// link's text stands there then. acceptInvitation takes no key, so a lost
+// answer cannot be read again: "Försök igen" is a new call, which then gets
+// the dead link's text.
 //
 // "Koppla ihop med befintligt NortFox ID" signs the person in on the page,
 // with the password and the code only: another sign-in would leave the page
@@ -46,6 +49,9 @@
 // replaced the session it had read, whoever's that was. When "Logga ut från
 // NortFox" goes with the session it ended, focus moves to the heading.
 //
+// "Skapa NortFox ID" and "Försök igen" after it check the fields before they
+// send: an empty one shows its text, takes focus, and nothing is sent.
+//
 // invitation-link-invalid gets one text whatever its cause, and so does a
 // token of another form, under the page's heading: "Inbjudan" when the
 // page could not read the invitation, its own heading once it has. Focus
@@ -59,7 +65,7 @@
 
 import type { Invitation, Session } from "@nortfox/client";
 import { Button, RadioGroup, RadioGroupItem } from "@nortfox/ui";
-import { useEffect, useId, useRef, useState, type ReactElement, type SubmitEvent } from "react";
+import { useEffect, useId, useRef, useState, type ReactElement } from "react";
 import { useParams } from "react-router";
 import { call, failureOf, type Failure } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
@@ -360,8 +366,8 @@ function NewIdentity({
     }
   };
 
-  const submit = (event: SubmitEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  /** Sends the form once its fields hold what they must, from its button or, with `again`, from "Försök igen"; else says what is missing, on the fields. */
+  const submit = (again: boolean) => {
     const missing: Partial<Record<NewField, string>> = {
       ...(name.trim() === "" ? { name: t("invitation.name-missing") } : {}),
       ...(password === "" ? { password: t("invitation.password-missing") } : {}),
@@ -373,12 +379,28 @@ function NewIdentity({
       focusOn(first);
       return;
     }
-    void send(false);
+    void send(again);
   };
 
   return (
-    <form noValidate className="flex flex-col gap-4" onSubmit={submit}>
-      {shown !== undefined && <PageMessage message={shown} busy={busy} disabledReason={online ? undefined : t("outside.needs-connection")} onRetry={() => void send(true)} />}
+    <form
+      noValidate
+      className="flex flex-col gap-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        submit(false);
+      }}
+    >
+      {shown !== undefined && (
+        <PageMessage
+          message={shown}
+          busy={busy}
+          disabledReason={online ? undefined : t("outside.needs-connection")}
+          onRetry={() => {
+            submit(true);
+          }}
+        />
+      )}
       <TextField
         label={t("invitation.name")}
         value={name}

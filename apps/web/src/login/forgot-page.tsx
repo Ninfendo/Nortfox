@@ -9,11 +9,13 @@
 // exists (rules.md, section 3). Focus moves to its heading, so it never
 // falls to the body. An address of a bad form gets 400 at
 // /email, on the field; 429 shows the server's text. The call runs before
-// sign-in and takes no key, so "Försök igen" after a failure is a new call.
+// sign-in and takes no key, so "Försök igen" after a failure is a new call,
+// and it checks the field first, as "Skicka" does: an empty one shows its
+// text, and nothing is sent.
 // While the browser is offline the page's bar shows, over the answer too.
 
 import { Button } from "@nortfox/ui";
-import { useEffect, useRef, useState, type SubmitEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { call, failureOf } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
@@ -76,15 +78,15 @@ export default function ForgotPage() {
     }
   };
 
-  const submit = (event: SubmitEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  /** Sends the form, from "Skicka" or, with `again`, from "Försök igen", once its field holds an address; else says what is missing, on the field. */
+  const submit = (again: boolean) => {
     if (email.trim() === "") {
       setError(t("forgot.email-missing"));
       setShown(undefined);
       input.current?.focus();
       return;
     }
-    void send(false);
+    void send(again);
   };
 
   if (sent) {
@@ -103,8 +105,24 @@ export default function ForgotPage() {
       <OfflineBar online={online} />
       <h1 className="text-2xl font-semibold">{t("forgot.title")}</h1>
       <p>{t("forgot.intro")}</p>
-      <form noValidate className="flex flex-col gap-4" onSubmit={submit}>
-        {shown !== undefined && <PageMessage message={shown} busy={busy} disabledReason={reason} onRetry={() => void send(true)} />}
+      <form
+        noValidate
+        className="flex flex-col gap-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          submit(false);
+        }}
+      >
+        {shown !== undefined && (
+          <PageMessage
+            message={shown}
+            busy={busy}
+            disabledReason={reason}
+            onRetry={() => {
+              submit(true);
+            }}
+          />
+        )}
         <EmailField label={t("forgot.email")} value={email} onChange={setEmail} error={error} inputRef={input} />
         <Button type="submit" className="h-10 w-full" busy={busy} disabledReason={reason}>
           {t("forgot.send")}

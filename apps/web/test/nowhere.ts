@@ -5,7 +5,11 @@
 // 2.17; issue #13, W1). expectNowhere reads each place where a page could
 // keep a value: localStorage, sessionStorage, history.state, the name of
 // each IndexedDB database and of its stores, and what each store holds, its
-// keys and its values. It reads
+// keys and its values. history.state and the stores keep copies of a value
+// with everything in it (the structured clone), so it walks every kind of
+// object that a page writes: plain objects and arrays, maps, sets, errors,
+// regular expressions, dates, blobs, files and bytes. It fails on any other
+// kind, by its name, so nothing passes unread. It reads
 // no Cache API: the core rules refuse the caches global in the tests, so
 // the browser suite reads it through the DevTools protocol
 // (e2e/support/traces.ts). A page whose test reads history.state runs
@@ -15,19 +19,47 @@
 
 import { expect } from "vitest";
 
-/** JSON.stringify, which gives undefined for undefined, though its type says that it always gives a string. */
-const stringify: (value: unknown, replacer: (key: string, inner: unknown) => unknown) => string | undefined = JSON.stringify;
-
-/** Text of a value that IndexedDB gives back: a string as it is, bytes as UTF-8, anything else as JSON. */
-function textOf(value: unknown): string {
-  if (typeof value === "string") {
-    return value;
-  }
+/** What an object holds, one level down, as history.state and IndexedDB give it back: text, or values to walk on. */
+async function partsOf(value: object): Promise<readonly unknown[]> {
   if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) {
-    const bytes = value instanceof ArrayBuffer ? new Uint8Array(value) : new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
-    return new TextDecoder().decode(bytes);
+    return [new TextDecoder().decode(value)];
   }
-  return stringify(value, (_key, inner: unknown) => (inner instanceof ArrayBuffer || ArrayBuffer.isView(inner) ? textOf(inner) : inner)) ?? "";
+  if (value instanceof Map) {
+    return [...(value as Map<unknown, unknown>)].flat();
+  }
+  if (value instanceof Set) {
+    return [...(value as Set<unknown>)];
+  }
+  if (value instanceof Error) {
+    return [value.name, value.message, value.stack, value.cause];
+  }
+  if (value instanceof Blob) {
+    return [value instanceof File ? value.name : "", await value.text()];
+  }
+  if (value instanceof RegExp || value instanceof Date || value instanceof String || value instanceof Number || value instanceof Boolean) {
+    return [String(value)];
+  }
+  const prototype: unknown = Object.getPrototypeOf(value);
+  if (prototype === Object.prototype || prototype === Array.prototype) {
+    return Object.entries(value as Record<string, unknown>).flat();
+  }
+  throw new Error(`expectNowhere cannot read what ${Object.prototype.toString.call(value)} holds: teach it that kind (apps/web/test/nowhere.ts).`);
+}
+
+/** The text of a value and of everything in it, each object once, one line for each part. */
+async function textOf(value: unknown, seen = new Set<object>()): Promise<string> {
+  if (typeof value !== "object" || value === null) {
+    return String(value);
+  }
+  if (seen.has(value)) {
+    return "";
+  }
+  seen.add(value);
+  const texts: string[] = [];
+  for (const part of await partsOf(value)) {
+    texts.push(await textOf(part, seen));
+  }
+  return texts.join("\n");
 }
 
 /** A request of IndexedDB, as a promise. */
@@ -56,7 +88,7 @@ async function indexedText(): Promise<Map<string, string>> {
       for (const store of Array.from(database.objectStoreNames)) {
         const read = database.transaction(store, "readonly").objectStore(store);
         const [keys, values] = await Promise.all([settled(read.getAllKeys()), settled<unknown[]>(read.getAll())]);
-        found.set(`IndexedDB ${name}/${store}`, [...keys, ...values].map(textOf).join("\n"));
+        found.set(`IndexedDB ${name}/${store}`, await textOf([...keys, ...values]));
       }
     } finally {
       database.close();
@@ -81,7 +113,7 @@ export async function placesHolding(value: string): Promise<string[]> {
   const places = new Map<string, string>([
     ["localStorage", storageText(localStorage)],
     ["sessionStorage", storageText(sessionStorage)],
-    ["history.state", textOf(history.state as unknown)],
+    ["history.state", await textOf(history.state as unknown)],
     ...(await indexedText()),
   ]);
   return [...places].filter(([, text]) => text.includes(value)).map(([place]) => place);

@@ -3,9 +3,10 @@
 // The tests' check that a page keeps no token (plan 2.17; issue #13, W1):
 // expectNowhere reads localStorage, sessionStorage, history.state, the name
 // of each IndexedDB database and of its stores, and what each store holds,
-// and a value planted in any one of them fails it. renderAppInHistory renders the app on the real window.history, so a
-// value in history state is there to be found, and puts the test page's own
-// address back when the test ends.
+// and a value planted in any one of them fails it, whatever kind of object
+// holds it. renderAppInHistory renders the app on the real window.history,
+// so a value in history state is there to be found, and puts the test
+// page's own address back when the test ends.
 
 import { sv, translator } from "@nortfox/i18n";
 import { afterEach, describe, expect, it, onTestFinished } from "vitest";
@@ -59,6 +60,35 @@ async function plantInIndexedDb(key: IDBValidKey, value: unknown): Promise<void>
   database.close();
 }
 
+/** An object that holds itself, and the token beside. */
+function round(): object {
+  const own: Record<string, unknown> = { kept: TOKEN };
+  own["self"] = own;
+  return own;
+}
+
+/** The kinds of value that history.state and an IndexedDB store keep, each with the token inside. */
+const KINDS: readonly (readonly [string, unknown])[] = [
+  ["an object's field", { deeper: [TOKEN] }],
+  ["an object's key", { [TOKEN]: true }],
+  ["an object that holds itself", round()],
+  ["a String object", Object(TOKEN)],
+  ["bytes", new TextEncoder().encode(TOKEN)],
+  ["bytes in an object", { kept: new TextEncoder().encode(TOKEN).buffer }],
+  ["a part of some bytes", new DataView(new TextEncoder().encode(`before ${TOKEN} after`).buffer, 7, TOKEN.length)],
+  ["a map's value", new Map([["kept", TOKEN]])],
+  ["a map's key", new Map([[TOKEN, true]])],
+  ["bytes in a map in an object", { kept: new Map([[1, new TextEncoder().encode(TOKEN)]]) }],
+  ["a set", new Set([1, TOKEN])],
+  ["an error's message", new TypeError(`before ${TOKEN} after`)],
+  ["an error's cause", new Error("a made-up error", { cause: { kept: TOKEN } })],
+  ["a DOMException", new DOMException(TOKEN, "AbortError")],
+  ["a regular expression", new RegExp(TOKEN, "u")],
+  ["a blob", new Blob(["before ", TOKEN])],
+  ["a file's name", new File(["a made-up file"], `${TOKEN}.txt`)],
+  ["a file's bytes", new File([TOKEN], "made-up.txt")],
+];
+
 afterEach(async () => {
   localStorage.clear();
   sessionStorage.clear();
@@ -101,33 +131,40 @@ describe("expectNowhere (plan 2.17)", () => {
         sessionStorage.setItem("kept", TOKEN);
       },
     ],
-    [
-      "history.state",
-      () => {
-        history.replaceState({ kept: { deeper: TOKEN } }, "");
-      },
-    ],
   ])("fails when %s holds the value", async (place, plant) => {
-    const state = history.state as unknown;
     plant();
+    expect(await placesHolding(TOKEN)).toEqual([place]);
+    await expect(expectNowhere(TOKEN)).rejects.toThrow(place);
+  });
+
+  it.each([["a string", `before ${TOKEN} after`] as const, ...KINDS])("fails when history.state holds the value in %s", async (_kind, value) => {
+    const state = history.state as unknown;
+    history.replaceState(value, "");
     try {
-      expect(await placesHolding(TOKEN)).toEqual([place]);
-      await expect(expectNowhere(TOKEN)).rejects.toThrow(place);
+      expect(await placesHolding(TOKEN)).toEqual(["history.state"]);
+      await expect(expectNowhere(TOKEN)).rejects.toThrow("history.state");
     } finally {
       history.replaceState(state, "");
     }
   });
 
-  it.each([
-    ["a string value", "key", `before ${TOKEN} after`],
-    ["an object's field", "key", { deeper: [TOKEN] }],
-    ["bytes", "key", new TextEncoder().encode(TOKEN)],
-    ["bytes in an object", "key", { kept: new TextEncoder().encode(TOKEN).buffer }],
-    ["a key", TOKEN, "a value of no interest"],
-  ])("fails when an IndexedDB store holds the value in %s", async (_how, key, value) => {
-    await plantInIndexedDb(key, value);
-    expect(await placesHolding(TOKEN)).toEqual([`IndexedDB ${DATABASE}/kept`]);
-    await expect(expectNowhere(TOKEN)).rejects.toThrow(DATABASE);
+  it.each([["a string", "key", `before ${TOKEN} after`] as const, ...KINDS.map(([kind, value]) => [kind, "key", value] as const), ["a key", TOKEN, "a value of no interest"] as const])(
+    "fails when an IndexedDB store holds the value in %s",
+    async (_how, key, value) => {
+      await plantInIndexedDb(key, value);
+      expect(await placesHolding(TOKEN)).toEqual([`IndexedDB ${DATABASE}/kept`]);
+      await expect(expectNowhere(TOKEN)).rejects.toThrow(DATABASE);
+    },
+  );
+
+  it("passes over values of every plain kind that do not hold it", async () => {
+    await plantInIndexedDb("key", { none: null, missing: undefined, yes: true, count: 7, big: 7n, day: new Date(0), list: [1, true] });
+    await expectNowhere(TOKEN);
+  });
+
+  it("fails on a kind of object that it cannot read, and names it, so nothing passes unread", async () => {
+    await plantInIndexedDb("key", { kept: await crypto.subtle.generateKey({ name: "HMAC", hash: "SHA-256" }, false, ["sign"]) });
+    await expect(expectNowhere(TOKEN)).rejects.toThrow("CryptoKey");
   });
 
   it.each([

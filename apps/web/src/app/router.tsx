@@ -40,7 +40,10 @@
 // shows once in a page load, and a new NortFox ID's secret while the
 // invitation page's address shows it, with whether that page's own sign-in
 // made a session, which "Logga in" then logs out: both go once the person
-// leaves that address. The picker's notice that a person has joined a
+// leaves that address. The secret goes also when the person left the page
+// for another site or by a new address, and the browser then shows the page
+// again as it was, from its back-forward cache: the page reads its used
+// link then, as after a reload. The picker's notice that a person has joined a
 // company goes when another person's session comes. A session that cannot
 // be read shows the server-failed look,
 // which takes the page away, in two cases: after another tab's news, and in
@@ -157,6 +160,18 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
     },
     [pathname],
   );
+  // The person left the page and somebody goes back to it: the browser may give it back as it was, and the secret has been shown once.
+  useEffect(() => {
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        setSecret(undefined);
+      }
+    };
+    window.addEventListener("pageshow", onPageShow);
+    return () => {
+      window.removeEventListener("pageshow", onPageShow);
+    };
+  }, []);
   // The session as last shown, which a landing given after a sign-in waits to see change.
   const shownState = useRef(state);
   useEffect(() => {

@@ -34,7 +34,10 @@
 // app's failed look takes the page away after a change was made, the router
 // gives the page its notice back.
 // The calls take no key, so "Försök igen" is a new call. It is busy while
-// it runs, and keeps its message and focus.
+// it runs, and keeps its message and focus. It checks the step's fields
+// first, as the step's own button does, so a field that the person changed
+// or "Tillbaka" cleared since the failure is never sent empty or badly
+// formed.
 //
 // Slice 2g's parts 3 to 5 read this screen: its route, /login/recovery, its
 // default export RecoveryPage({ onLand, notice }) and groupedRecoveryCode.
@@ -42,7 +45,7 @@
 
 import { message, type Message } from "@nortfox/i18n";
 import { Button, RadioGroup, RadioGroupItem } from "@nortfox/ui";
-import { useEffect, useId, useRef, useState, type RefObject, type SubmitEvent } from "react";
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { call, failureOf, type Failure } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
 import type { Land } from "../app/landing.ts";
@@ -191,8 +194,8 @@ export default function RecoveryPage({ onLand, notice }: RecoveryPageProps) {
     setStep({ name: "change" });
   };
 
-  const submit = (event: SubmitEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  /** Sends the step, from its button or, with `again`, from "Försök igen", once its fields hold what they must; else says what is missing, on the fields. */
+  const submit = (again: boolean) => {
     const missing: Partial<Record<RecoveryField, string>> =
       step.name === "emailCode"
         ? values.emailCode.length === 6
@@ -211,7 +214,7 @@ export default function RecoveryPage({ onLand, notice }: RecoveryPageProps) {
       inputs[first].current?.focus();
       return;
     }
-    void send(false);
+    void send(again);
   };
 
   if (done !== undefined) {
@@ -222,8 +225,24 @@ export default function RecoveryPage({ onLand, notice }: RecoveryPageProps) {
     <OutsidePage>
       <OfflineBar online={online} />
       <h1 className="text-2xl font-semibold">{t("recovery.title")}</h1>
-      <form noValidate className="flex flex-col gap-4" onSubmit={submit}>
-        {shown !== undefined && <PageMessage message={shown} busy={busy} disabledReason={reason} onRetry={() => void send(true)} />}
+      <form
+        noValidate
+        className="flex flex-col gap-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          submit(false);
+        }}
+      >
+        {shown !== undefined && (
+          <PageMessage
+            message={shown}
+            busy={busy}
+            disabledReason={reason}
+            onRetry={() => {
+              submit(true);
+            }}
+          />
+        )}
         {step.name === "change" ? (
           <>
             <p>{t("recovery.intro")}</p>

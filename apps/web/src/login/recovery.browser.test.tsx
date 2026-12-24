@@ -63,6 +63,8 @@ const continueButton = () => page.getByRole("button", { name: t("recovery.contin
 const verifyButton = () => page.getByRole("button", { name: t("recovery.verify") });
 const loginShown = () => page.getByLabelText(t("login.identifier"));
 const retryButton = () => page.getByRole("button", { name: t("outside.retry") });
+/** The form's message after the server failed. */
+const serverFailed = () => page.getByRole("alert").getByText(t("outside.server-failed-then", { what: t("recovery.not-changed") }));
 /** The text of each primary button that shows: one per view (rules.md, section 7). */
 const primaries = () => [...document.querySelectorAll(".cn-button-variant-default")].filter((button) => button.checkVisibility()).map((button) => button.textContent);
 
@@ -89,7 +91,10 @@ describe("the recovery screen (W5)", () => {
     await expect.element(codeField()).toHaveAttribute("autocomplete", "off");
     // The code is a secret, shown as text: a browser's spell checker may send what it checks to a server.
     await expect.element(codeField()).toHaveAttribute("spellcheck", "false");
-    await expect.element(page.getByRole("radio", { name: t("recovery.mobile") })).toHaveAttribute("aria-checked", "true");
+    // The choice has the name of its question, so a screen reader reads it with the two radios.
+    const choice = page.getByRole("radiogroup", { name: t("recovery.what") });
+    await expect.element(choice.getByRole("radio", { name: t("recovery.mobile") })).toHaveAttribute("aria-checked", "true");
+    await expect.element(choice.getByRole("radio", { name: t("recovery.personal-email") })).toHaveAttribute("aria-checked", "false");
     expect(app.location()).toBe("/login/recovery");
   });
 
@@ -377,6 +382,81 @@ describe("the recovery screen (W5)", () => {
     expect(useRecoveryCode).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["with one character too few", "a2c4 e6g7 i3k5 m2o4 q6s7 u3w5 y", t("recovery.code-form")],
+    ["left out", "", t("recovery.code-missing")],
+  ])("Försök igen of the first step says what is wrong with a code %s too, on its field with focus there, and sends nothing", async (_case, code, text) => {
+    const useRecoveryCode = vi.fn<Operations["useRecoveryCode"]>(() => Promise.reject(refusal(500, "internal-error", "Made-up detail.")));
+    await renderApp(recoveryClient({ useRecoveryCode }).client, "/login/recovery");
+    await fillStart("mobile");
+    await expect.element(serverFailed()).toBeVisible();
+    await codeField().fill(code);
+    await mobileField().fill("");
+    await retryButton().click();
+    await expect.element(codeField()).toHaveAccessibleDescription(text);
+    await expect.element(mobileField()).toHaveAccessibleDescription(t("recovery.new-mobile-missing"));
+    await expect.element(codeField()).toHaveFocus();
+    expect(serverFailed().elements()).toEqual([]);
+    expect(retryButton().elements()).toEqual([]);
+    expect(useRecoveryCode).toHaveBeenCalledTimes(1);
+  });
+
+  it("Försök igen asks for the recovery code that Tillbaka cleared, when Verifiera failed after the person went back, and sends nothing", async () => {
+    const held = deferred<undefined>();
+    const useRecoveryCode = vi.fn<Operations["useRecoveryCode"]>().mockResolvedValueOnce(undefined).mockReturnValueOnce(held.promise);
+    await renderApp(recoveryClient({ useRecoveryCode }).client, "/login/recovery");
+    await fillStart("email");
+    await emailCodeField().fill("123456");
+    await verifyButton().click();
+    await expect.element(verifyButton()).toHaveAttribute("aria-busy", "true");
+    await page.getByRole("button", { name: t("recovery.back") }).click();
+    held.reject(refusal(500, "internal-error", "Made-up detail."));
+    await expect.element(serverFailed()).toBeVisible();
+    await retryButton().click();
+    await expect.element(codeField()).toHaveAccessibleDescription(t("recovery.code-missing"));
+    await expect.element(codeField()).toHaveFocus();
+    expect(useRecoveryCode).toHaveBeenCalledTimes(2);
+  });
+
+  it("Försök igen of the second step asks for the six digits of the mailed code too, on its field with focus there, and sends nothing", async () => {
+    const useRecoveryCode = vi.fn<Operations["useRecoveryCode"]>().mockResolvedValueOnce(undefined).mockRejectedValue(refusal(500, "internal-error", "Made-up detail."));
+    await renderApp(recoveryClient({ useRecoveryCode }).client, "/login/recovery");
+    await fillStart("email");
+    await emailCodeField().fill("123456");
+    await verifyButton().click();
+    await expect.element(serverFailed()).toBeVisible();
+    await emailCodeField().fill("12");
+    await retryButton().click();
+    await expect.element(emailCodeField()).toHaveAccessibleDescription(t("recovery.email-code-missing"));
+    await expect.element(emailCodeField()).toHaveFocus();
+    expect(serverFailed().elements()).toEqual([]);
+    expect(useRecoveryCode).toHaveBeenCalledTimes(2);
+  });
+
+  it("takes a failed try's message away when the person then sends an empty field, and while the next try runs", async () => {
+    const held = deferred<undefined>();
+    const useRecoveryCode = vi
+      .fn<Operations["useRecoveryCode"]>()
+      .mockRejectedValueOnce(refusal(500, "internal-error", "Made-up detail."))
+      .mockRejectedValueOnce(refusal(422, "recovery-failed", "Made-up detail of recovery-failed."))
+      .mockReturnValueOnce(held.promise);
+    await renderApp(recoveryClient({ useRecoveryCode }).client, "/login/recovery");
+    await fillStart("mobile");
+    await expect.element(serverFailed()).toBeVisible();
+    await mobileField().fill("");
+    await continueButton().click();
+    await expect.element(mobileField()).toHaveAccessibleDescription(t("recovery.new-mobile-missing"));
+    expect(serverFailed().elements()).toEqual([]);
+    await mobileField().fill(NEW_MOBILE);
+    await continueButton().click();
+    await expect.element(page.getByRole("alert").getByText(t("recovery.failed"))).toBeVisible();
+    await continueButton().click();
+    await expect.element(continueButton()).toHaveAttribute("aria-busy", "true");
+    expect(page.getByRole("alert").elements()).toEqual([]);
+    held.resolve(undefined);
+    await expect.element(page.getByRole("status").getByText(t("recovery.mobile-done"))).toBeVisible();
+  });
+
   it("gives both address fields the keyboard of an address, and no help that would change what is typed", async () => {
     await renderApp(recoveryClient().client, "/login/recovery");
     await page.getByRole("radio", { name: t("recovery.personal-email") }).click();
@@ -424,7 +504,8 @@ describe("the recovery screen (W5)", () => {
     await fillStart("email");
     await emailCodeField().fill("123");
     await verifyButton().click();
-    await expect.element(page.getByText(t("recovery.email-code-missing"))).toBeVisible();
+    await expect.element(emailCodeField()).toHaveAccessibleDescription(t("recovery.email-code-missing"));
+    await expect.element(emailCodeField()).toHaveFocus();
     expect(useRecoveryCode).toHaveBeenCalledTimes(1);
   });
 

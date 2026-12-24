@@ -12,6 +12,8 @@
 // field; 429 shows the server's text. The call takes
 // no key, so after a lost answer "Försök igen" is a new call, which gets
 // that one text. It is busy while it runs, and keeps its message and focus.
+// It checks the field first, as "Verifiera" does: an empty one shows its
+// text, and nothing is sent.
 // While the browser is offline the page's bar shows, over that one text too.
 //
 // The new password ends every session of the person and forgets every
@@ -33,7 +35,7 @@ import type { Session } from "@nortfox/client";
 import { message, type Message } from "@nortfox/i18n";
 import { Button, buttonVariants } from "@nortfox/ui";
 import { CircleCheck } from "lucide-react";
-import { useEffect, useRef, useState, type SubmitEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { call, failureOf } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
@@ -118,15 +120,15 @@ export default function ResetPage({ session, onLand, notice }: ResetPageProps) {
     setOutcome("changed");
   };
 
-  const submit = (event: SubmitEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  /** Sends the form, from "Verifiera" or, with `again`, from "Försök igen", once its field holds a password; else says what is missing, on the field. */
+  const submit = (again: boolean) => {
     if (password === "") {
       setError(t("reset.password-missing"));
       setShown(undefined);
       input.current?.focus();
       return;
     }
-    void send(false);
+    void send(again);
   };
 
   if (outcome === "gone") {
@@ -149,8 +151,24 @@ export default function ResetPage({ session, onLand, notice }: ResetPageProps) {
     <OutsidePage>
       <OfflineBar online={online} />
       <h1 className="text-2xl font-semibold">{t("reset.title")}</h1>
-      <form noValidate className="flex flex-col gap-4" onSubmit={submit}>
-        {shown !== undefined && <PageMessage message={shown} busy={busy} disabledReason={reason} onRetry={() => void send(true)} />}
+      <form
+        noValidate
+        className="flex flex-col gap-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          submit(false);
+        }}
+      >
+        {shown !== undefined && (
+          <PageMessage
+            message={shown}
+            busy={busy}
+            disabledReason={reason}
+            onRetry={() => {
+              submit(true);
+            }}
+          />
+        )}
         <PasswordField label={t("reset.new-password")} value={password} onChange={setPassword} autoComplete="new-password" hint={t("invitation.password-hint")} error={error} inputRef={input} />
         <div className="flex flex-col gap-3 min-[600px]:flex-row min-[600px]:justify-end">
           <Link to="/login" className={buttonVariants({ variant: "outline", className: "h-10" })}>
