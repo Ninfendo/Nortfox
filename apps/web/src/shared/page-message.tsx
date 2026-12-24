@@ -9,7 +9,9 @@
 // "Försök igen" and "Kopiera fel-ID": the login form's own message says that
 // the person is not signed in, which holds only for a sign-in. Focus moves
 // to the message when it shows. A 401 has signed the page out, and offline
-// shows the page's bar, so neither gives a message. The bar is here too.
+// shows the page's bar, so neither gives a message. While "Försök igen"
+// runs, a page keeps the message with the button busy, so focus stays on
+// it, and a try that then fails offline leaves both. The bar is here too.
 // A message can stand alone, in the form's place, when only a new call is
 // left to make: "Försök igen" is then the view's primary, also under a
 // warning, and busy while it runs.
@@ -51,10 +53,8 @@ export interface PageMessageProps {
   readonly disabledReason?: string | undefined;
   /** Whether it stands in the form's place: "Försök igen" is then the view's primary. */
   readonly alone?: boolean | undefined;
-  /** Whether "Försök igen" runs. */
+  /** Whether "Försök igen" runs, or another call that it must wait for. */
   readonly busy?: boolean | undefined;
-  /** Whether focus moves to it when it shows: when an action brought it. */
-  readonly takesFocus?: boolean | undefined;
 }
 
 /** A refusal's or a warning's look: the tint, the icon and the text, an alert that can take focus. */
@@ -72,19 +72,17 @@ function Look({ look, text, ref }: { readonly look: "refusal" | "warning"; reado
       }
     >
       {look === "warning" ? <Clock aria-hidden className="mt-0.5 size-4 shrink-0" /> : <CircleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />}
-      <span>{text}</span>
+      <span className="min-w-0">{text}</span>
     </div>
   );
 }
 
 /** The message, which takes focus when it shows. In a form, the server-failed look's "Försök igen" is an outline button, so the form keeps its one primary. */
-export function PageMessage({ message, onRetry, disabledReason, alone = false, busy, takesFocus = true }: PageMessageProps) {
+export function PageMessage({ message, onRetry, disabledReason, alone = false, busy }: PageMessageProps) {
   const own = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (takesFocus) {
-      own.current?.focus();
-    }
-  }, [message, takesFocus]);
+    own.current?.focus();
+  }, [message]);
   if (message.look === "server") {
     return <ServerFailed ref={own} text={message.text} errorId={message.errorId} inForm={!alone} busy={busy} disabledReason={disabledReason} onRetry={onRetry} />;
   }

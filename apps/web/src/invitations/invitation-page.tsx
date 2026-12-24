@@ -26,14 +26,21 @@
 // and lose the token. It does so also with a session live, so the
 // invitation goes to the NortFox ID that signed in here
 // (existing-identity.tsx). Then the company picker shows "Du är nu med i
-// {företag}." (landing.ts).
+// {företag}." (landing.ts), or, when the session has ended by then, the
+// login page does.
+//
+// The invitation is accepted once, so while one way sends, the other's
+// buttons are busy. A way that the person has opened stays on the page,
+// hidden while the other shows: what was typed, the step, a call that runs
+// and what it answered are there when the person comes back, and none of it
+// takes focus from the choice.
 //
 // A change of the session leaves the page as it is (router.tsx), with its
 // token, its choice and its step: a tab that comes back reads the session,
 // and finds the one that the page's own sign-in made. The page then names
 // that person. Until such a read it names no one, once its sign-in has
-// replaced another person's session. When "Logga ut från NortFox" goes with
-// the session it ended, focus moves to the heading.
+// replaced the session it had read, whoever's that was. When "Logga ut från
+// NortFox" goes with the session it ended, focus moves to the heading.
 //
 // invitation-link-invalid gets one text whatever its cause, and so does a
 // token of another form, under the page's heading: "Inbjudan" when the
@@ -135,6 +142,7 @@ function InvitationRead({ session, onLand, onSecret }: Omit<InvitationPageProps,
           {shown !== undefined && (
             <PageMessage
               message={shown}
+              alone
               disabledReason={online ? undefined : t("outside.needs-connection")}
               onRetry={() => {
                 setRead({ status: "loading" });
@@ -165,6 +173,9 @@ function LinkGone({ company }: { readonly company?: string | undefined }) {
   );
 }
 
+/** The two ways to join: with a new NortFox ID, or with one that the person has. */
+type Way = "new" | "existing";
+
 /** The invitation read: its facts, who is signed in, and the two ways to join. */
 function Invited({
   session,
@@ -182,7 +193,10 @@ function Invited({
   const { t } = texts;
   const { online, recheck } = useOnline();
   const groupLabel = useId();
-  const [way, setWay] = useState<"new" | "existing" | undefined>(undefined);
+  const [way, setWay] = useState<Way | undefined>(undefined);
+  // The ways that the person has opened: each stays, hidden while the other shows, with what was typed and the call that runs.
+  const [opened, setOpened] = useState<readonly Way[]>([]);
+  const [creating, setCreating] = useState(false);
   const [gone, setGone] = useState(false);
   const joining = useJoining({ token, invitation, session, onOffline: recheck, onLand, onGone: setGone });
   if (gone) {
@@ -194,8 +208,8 @@ function Invited({
       <FocusedHeading level={1} text={t("invitation.title", { company: invitation.companyName })} person={session?.user.id} />
       <p>{t("invitation.invited-by", { inviter: invitation.inviterName, company: invitation.companyName })}</p>
       <p className="text-muted-foreground">{t("invitation.sent-to", { name: invitation.name, email: invitation.email })}</p>
-      {/* The page's own sign-in replaced that person's session, which the page has not read again: it names no one. */}
-      {session !== undefined && session.user.id !== joining.replaced && <SignedInAs user={session.user} online={online} onOffline={recheck} />}
+      {/* The page's own sign-in replaced this session, and the page has not read the browser's since: it names no one. */}
+      {session !== undefined && session !== joining.replaced && <SignedInAs user={session.user} online={online} onOffline={recheck} />}
       <p id={groupLabel} className="font-medium">
         {t("invitation.how")}
       </p>
@@ -204,8 +218,9 @@ function Invited({
         className="flex flex-col gap-2"
         value={way ?? null}
         onValueChange={(value) => {
-          setWay(value === "new" ? "new" : "existing");
-          joining.chose();
+          const chosen = value === "new" ? "new" : "existing";
+          setWay(chosen);
+          setOpened((now) => [...now.filter((one) => one !== chosen), chosen]);
         }}
       >
         {(["new", "existing"] as const).map((one) => (
@@ -215,8 +230,16 @@ function Invited({
           </label>
         ))}
       </RadioGroup>
-      {way === "new" && <NewIdentity token={token} invitation={invitation} online={online} accepting={joining.accepting} onOffline={recheck} onCreated={onSecret} onGone={setGone} />}
-      {way === "existing" && <ExistingIdentity joining={joining} online={online} onOffline={recheck} />}
+      {opened.includes("new") && (
+        <div hidden={way !== "new"}>
+          <NewIdentity token={token} invitation={invitation} online={online} busy={creating || joining.running} onBusy={setCreating} onOffline={recheck} onCreated={onSecret} onGone={setGone} />
+        </div>
+      )}
+      {opened.includes("existing") && (
+        <div hidden={way !== "existing"} className="flex flex-col gap-4">
+          <ExistingIdentity joining={joining} creating={creating} online={online} onOffline={recheck} />
+        </div>
+      )}
     </OutsidePage>
   );
 }
@@ -232,7 +255,8 @@ function NewIdentity({
   token,
   invitation,
   online,
-  accepting,
+  busy,
+  onBusy,
   onOffline,
   onCreated,
   onGone,
@@ -240,8 +264,10 @@ function NewIdentity({
   readonly token: string;
   readonly invitation: Invitation;
   readonly online: boolean;
-  /** An acceptance of the other way runs: "Skapa NortFox ID" is busy, so the invitation is accepted once. */
-  readonly accepting: boolean;
+  /** The form's own call runs, or a sign-in or an acceptance of the other way: the invitation is accepted once. */
+  readonly busy: boolean;
+  /** The form's own call starts (true) and has ended (false). */
+  readonly onBusy: (busy: boolean) => void;
   /** A call failed while the browser says it is offline: the page reads it again, and shows its bar. */
   readonly onOffline: () => void;
   readonly onCreated: (uri: string) => void;
@@ -253,17 +279,19 @@ function NewIdentity({
   const [password, setPassword] = useState("");
   const [errors, setErrors] = useState<Partial<Record<NewField, string>>>({});
   const [shown, setShown] = useState<FormMessage | undefined>(undefined);
-  const [busy, setBusy] = useState(false);
   const nameInput = useRef<HTMLInputElement>(null);
   const passwordInput = useRef<HTMLInputElement>(null);
   const focusOn = (field: NewField) => {
     (field === "name" ? nameInput : passwordInput).current?.focus();
   };
 
-  const send = async () => {
-    setBusy(true);
+  /** Sends the form: `again` from "Försök igen", whose message and focus stay while it runs, and after a try that fails offline. */
+  const send = async (again: boolean) => {
+    onBusy(true);
     setErrors({});
-    setShown(undefined);
+    if (!again) {
+      setShown(undefined);
+    }
     try {
       const accepted = await call((options) => client.acceptInvitation({ token, newIdentity: { name, password } }, options));
       const uri = accepted.totpEnrolment?.otpauthUri;
@@ -293,12 +321,13 @@ function NewIdentity({
       const [first] = Object.keys(onFields) as NewField[];
       if (first !== undefined) {
         setErrors(onFields);
+        setShown(undefined);
         focusOn(first);
         return;
       }
-      setShown(actionMessage(failure, t("invitation.not-accepted")));
+      setShown((now) => actionMessage(failure, t("invitation.not-accepted")) ?? now);
     } finally {
-      setBusy(false);
+      onBusy(false);
     }
   };
 
@@ -315,12 +344,12 @@ function NewIdentity({
       focusOn(first);
       return;
     }
-    void send();
+    void send(false);
   };
 
   return (
     <form noValidate className="flex flex-col gap-4" onSubmit={submit}>
-      {shown !== undefined && <PageMessage message={shown} disabledReason={online ? undefined : t("outside.needs-connection")} onRetry={() => void send()} />}
+      {shown !== undefined && <PageMessage message={shown} busy={busy} disabledReason={online ? undefined : t("outside.needs-connection")} onRetry={() => void send(true)} />}
       <TextField
         label={t("invitation.name")}
         value={name}
@@ -343,7 +372,7 @@ function NewIdentity({
         error={errors.password}
         inputRef={passwordInput}
       />
-      <Button type="submit" className="h-10 w-full" busy={busy || accepting} disabledReason={online ? undefined : t("outside.needs-connection")}>
+      <Button type="submit" className="h-10 w-full" busy={busy} disabledReason={online ? undefined : t("outside.needs-connection")}>
         {t("invitation.create")}
       </Button>
     </form>

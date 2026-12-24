@@ -8,9 +8,10 @@
 // useRecoveryCode, one change per call. A new mobile number holds at once,
 // and the login page says so. A new e-mail address gets a code of six
 // digits mailed there: a second step on the same page takes it, in a second
-// call that repeats the address and the recovery code, which stay in the
-// page's memory between the calls, and then the login page says so. The
-// second step's "Tillbaka" returns to the first with its values kept, but
+// call that repeats the address and the recovery code, and then the login
+// page says so. The step keeps what the first call sent, in the page's
+// memory only, so a field changed while that call ran changes neither the
+// text nor the second call. The second step's "Tillbaka" returns to the first with its values kept, but
 // the recovery code and the mailed code, which are secrets (rules.md,
 // section 3); the first step's "Tillbaka" goes to the login page.
 //
@@ -27,7 +28,8 @@
 // (router.tsx), with its step and what the person filled in. When the
 // app's failed look takes the page away after a change was made, the router
 // gives the page its notice back.
-// The calls take no key, so "Försök igen" is a new call.
+// The calls take no key, so "Försök igen" is a new call. It is busy while
+// it runs, and keeps its message and focus.
 //
 // Slice 2g's parts 3 to 5 read this screen: its route, /login/recovery, its
 // default export RecoveryPage({ onLand, notice }) and groupedRecoveryCode.
@@ -58,6 +60,9 @@ export interface RecoveryPageProps {
 /** The fields of the screen, by the pointer of useRecoveryCode's input that each holds. */
 type RecoveryField = "identifier" | "recoveryCode" | "mobile" | "email" | "emailCode";
 
+/** The screen's step: the first, or the mailed code's, with what the first call sent, which the second call repeats. */
+type Step = { readonly name: "change" } | { readonly name: "emailCode"; readonly sent: { readonly identifier: string; readonly recoveryCode: string; readonly email: string } };
+
 /** The recovery code's characters, in groups of four as the profile shows it, once it holds its 26; any other text as it is. */
 export function groupedRecoveryCode(text: string): string {
   const plain = text.replace(/[\s-]/gu, "").toUpperCase();
@@ -83,15 +88,15 @@ export default function RecoveryPage({ onLand, notice }: RecoveryPageProps) {
   };
   const [values, setValues] = useState<Record<RecoveryField, string>>({ identifier: "", recoveryCode: "", mobile: "", email: "", emailCode: "" });
   const [change, setChange] = useState<"mobile" | "email">("mobile");
-  const [step, setStep] = useState<"change" | "emailCode">("change");
+  const [step, setStep] = useState<Step>({ name: "change" });
   const [errors, setErrors] = useState<Partial<Record<RecoveryField, string>>>({});
   const [shown, setShown] = useState<FormMessage | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(notice);
   // The step's first field takes focus when the step shows.
   useEffect(() => {
-    (step === "change" ? identifierInput : emailCodeInput).current?.focus();
-  }, [step]);
+    (step.name === "change" ? identifierInput : emailCodeInput).current?.focus();
+  }, [step.name]);
 
   const value = (field: RecoveryField) => ({
     value: values[field],
@@ -122,20 +127,29 @@ export default function RecoveryPage({ onLand, notice }: RecoveryPageProps) {
     const [first] = Object.keys(onFields) as RecoveryField[];
     if (first !== undefined) {
       setErrors(onFields);
+      setShown(undefined);
       inputs[first].current?.focus();
       return;
     }
-    setShown(code === "recovery-failed" ? { look: "refusal", text: t("recovery.failed") } : actionMessage(failure, t("recovery.not-changed")));
+    setShown((now) => (code === "recovery-failed" ? { look: "refusal", text: t("recovery.failed") } : (actionMessage(failure, t("recovery.not-changed")) ?? now)));
   };
 
-  const send = async () => {
+  /** Sends the step: `again` from "Försök igen", whose message and focus stay while it runs, and after a try that fails offline. */
+  const send = async (again: boolean) => {
     setBusy(true);
     setErrors({});
-    setShown(undefined);
+    if (!again) {
+      setShown(undefined);
+    }
     // The code as its field groups it, also when Enter sent the form before the field was left.
-    const { identifier } = values;
+    const { identifier, email } = values;
     const recoveryCode = groupedRecoveryCode(values.recoveryCode);
-    const input = step === "emailCode" ? { identifier, recoveryCode, emailCode: values.emailCode } : change === "mobile" ? { identifier, recoveryCode, mobile: values.mobile } : { identifier, recoveryCode, email: values.email };
+    const input =
+      step.name === "emailCode"
+        ? { identifier: step.sent.identifier, recoveryCode: step.sent.recoveryCode, emailCode: values.emailCode }
+        : change === "mobile"
+          ? { identifier, recoveryCode, mobile: values.mobile }
+          : { identifier, recoveryCode, email };
     try {
       await call((options) => client.useRecoveryCode(input, options));
     } catch (thrown) {
@@ -144,11 +158,12 @@ export default function RecoveryPage({ onLand, notice }: RecoveryPageProps) {
       return;
     }
     setBusy(false);
-    if (step === "change" && change === "email") {
-      setStep("emailCode");
+    if (step.name === "change" && change === "email") {
+      setShown(undefined);
+      setStep({ name: "emailCode", sent: { identifier, recoveryCode, email } });
       return;
     }
-    const made = step === "emailCode" ? message("recovery.email-done") : message("recovery.mobile-done");
+    const made = step.name === "emailCode" ? message("recovery.email-done") : message("recovery.mobile-done");
     onLand({ path: "/login", notice: made });
     // Signed out, the login page has taken this page's place.
     setDone(made);
@@ -159,13 +174,13 @@ export default function RecoveryPage({ onLand, notice }: RecoveryPageProps) {
     setValues((now) => ({ ...now, recoveryCode: "", emailCode: "" }));
     setErrors({});
     setShown(undefined);
-    setStep("change");
+    setStep({ name: "change" });
   };
 
   const submit = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
     const missing: Partial<Record<RecoveryField, string>> =
-      step === "emailCode"
+      step.name === "emailCode"
         ? values.emailCode.length === 6
           ? {}
           : { emailCode: t("recovery.email-code-missing") }
@@ -182,7 +197,7 @@ export default function RecoveryPage({ onLand, notice }: RecoveryPageProps) {
       inputs[first].current?.focus();
       return;
     }
-    void send();
+    void send(false);
   };
 
   if (done !== undefined) {
@@ -194,8 +209,8 @@ export default function RecoveryPage({ onLand, notice }: RecoveryPageProps) {
       <OfflineBar online={online} />
       <h1 className="text-2xl font-semibold">{t("recovery.title")}</h1>
       <form noValidate className="flex flex-col gap-4" onSubmit={submit}>
-        {shown !== undefined && <PageMessage message={shown} disabledReason={reason} onRetry={() => void send()} />}
-        {step === "change" ? (
+        {shown !== undefined && <PageMessage message={shown} busy={busy} disabledReason={reason} onRetry={() => void send(true)} />}
+        {step.name === "change" ? (
           <>
             <p>{t("recovery.intro")}</p>
             <p className="text-muted-foreground">{t("recovery.lost-app")}</p>
@@ -238,7 +253,7 @@ export default function RecoveryPage({ onLand, notice }: RecoveryPageProps) {
           </>
         ) : (
           <>
-            <p>{t("recovery.code-sent", { address: values.email })}</p>
+            <p>{t("recovery.code-sent", { address: step.sent.email })}</p>
             <CodeField label={t("recovery.email-code")} {...value("emailCode")} />
             <Button type="submit" className="h-10 w-full" busy={busy} disabledReason={reason}>
               {t("recovery.verify")}
@@ -249,7 +264,7 @@ export default function RecoveryPage({ onLand, notice }: RecoveryPageProps) {
           </>
         )}
       </form>
-      {step === "change" && <BackToLogin text={t("recovery.back")} />}
+      {step.name === "change" && <BackToLogin text={t("recovery.back")} />}
     </OutsidePage>
   );
 }

@@ -26,18 +26,23 @@
 // stacks on its letters, so it never covers the page's own words. A filter
 // never hides the chosen company. Approve and Deny act only once the gate
 // of D42 is open (gate.ts). Each takes a key, and "Försök igen" of their
-// failure sends the same key, also only once the gate is open. An approve
-// always sends the choice that the page shows: a change of the company or
-// the scopes takes a failed approve's message away, and "Försök igen" after
-// a change made while the approve ran sends the new choice, with a new key.
-// A refused or missing choice shows at its place and takes focus: the
-// refused company, the first company, or the first scope. The
-// answer's redirectTo is a secret shown once: the browser goes there at
-// once through leaveFor, and the page keeps it nowhere. A request that no
-// longer works, 422 authorization-request-invalid and 409
-// answer-shown-once, gets the start-again text in the refusal's look; focus
-// moves to it when an action brought it, approve, deny or "Försök igen" of
-// the read, and stays on the heading as the page loads. A session from a
+// failure sends the same key, also only once the gate is open. It is busy
+// while it runs and keeps its message and its focus, and a try that fails
+// offline leaves both. An approve always sends the choice that the page
+// shows: a change of the company or the scopes takes a failed approve's
+// message away, and "Försök igen" after a change made while the approve ran
+// sends the new choice, with a new key. A refused or missing choice shows at
+// its place and takes focus: the refused company, the first company, or the
+// first scope. When the person chose another company while the approve of
+// the refused one ran, the page says that the program has no access, and
+// marks no company. The answer's redirectTo is a secret shown once: the
+// browser goes there at once through leaveFor, and the page keeps it
+// nowhere. When the browser shows the page again from its back-forward
+// cache, the request is used up, so the page shows the start-again text. A
+// request that no longer works, 422 authorization-request-invalid and 409
+// answer-shown-once, gets that text in the refusal's look; focus moves to
+// it when an action brought it, approve, deny or "Försök igen" of the read,
+// and stays on the heading as the page loads. A session from a
 // BankID login gets its refusal in the page's own words, before any click
 // when the session says that it is one, with "Logga in med lösenord", which
 // logs out and shows the page's form for the same request; the logout keeps
@@ -53,8 +58,9 @@
 // isRequestId (request-id.ts), SignedInAs (shared/signed-in-as.tsx),
 // SCOPE_LABELS (scope-labels.ts), useGate (gate.ts), and the parts below,
 // ConsentClient, ScopeChoice with focusScopeChoice, CompanyChoice with
-// focusCompanyChoice, ConsentButtons, BankIdOffer (BankIdOfferProps) and RequestGone
-// (RequestGoneProps), the start-again text.
+// focusCompanyChoice, ConsentButtons, BankIdOffer (BankIdOfferProps),
+// RequestGone (RequestGoneProps), the start-again text, and SentBack, the
+// page once the browser goes back to the client.
 
 import type { AuthorizationRequest, CompanySummary, LoginMethods, Scope, Session } from "@nortfox/client";
 import { Button, Checkbox, FieldError, FieldLabel, Input, RadioGroup, RadioGroupItem } from "@nortfox/ui";
@@ -78,7 +84,7 @@ import { useGate } from "./gate.ts";
 import { isRequestId } from "./request-id.ts";
 import { SCOPE_LABELS } from "./scope-labels.ts";
 
-/** With more companies than this, a filter stands above the list (login.md, section 6). */
+/** From this many companies on, so with more than eight, a filter stands above the list (login.md, section 6). */
 export const FILTER_FROM = 9;
 
 export interface ConsentPageProps {
@@ -138,6 +144,35 @@ export function RequestGone({ takesFocus = false }: RequestGoneProps) {
     <OutsidePage consent>
       <Heading text={t("consent.title")} takesFocus={!takesFocus} />
       <PageRefusal text={t("consent.request-invalid")} takesFocus={takesFocus} />
+    </OutsidePage>
+  );
+}
+
+/**
+ * Approved or denied: the page says that the browser goes back to the
+ * client. A browser may keep the page as it left it, and show it again when
+ * the person comes back (its back-forward cache): the answer is given by
+ * then and the request is used up, so the page shows the start-again text,
+ * as a new page load would.
+ */
+export function SentBack({ host }: { readonly host: string }) {
+  const [restored, setRestored] = useState(false);
+  useEffect(() => {
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        setRestored(true);
+      }
+    };
+    window.addEventListener("pageshow", onPageShow);
+    return () => {
+      window.removeEventListener("pageshow", onPageShow);
+    };
+  }, []);
+  return restored ? (
+    <RequestGone />
+  ) : (
+    <OutsidePage consent>
+      <p role="status">{texts.t("consent.leaving", { host })}</p>
     </OutsidePage>
   );
 }
@@ -246,6 +281,7 @@ function RequestOfSession({ session, requestId }: { readonly session: Session; r
           {message !== undefined && (
             <PageMessage
               message={message}
+              alone
               disabledReason={online ? undefined : t("outside.needs-connection")}
               onRetry={() => {
                 setRead({ status: "loading" });
@@ -505,6 +541,11 @@ function Consent({ session, requestId, request }: { readonly session: Session; r
   const scopeGroup = useRef<HTMLFieldSetElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const [choice, setChoice] = useState<Choice>({ companyId: undefined, scopes: request.scopes });
+  // The company that the page shows as chosen, for an answer that comes after the person chose another.
+  const shownCompany = useRef(choice.companyId);
+  useEffect(() => {
+    shownCompany.current = choice.companyId;
+  }, [choice.companyId]);
   const [errors, setErrors] = useState<ChoiceErrors>({});
   const [running, setRunning] = useState<"approve" | "deny" | undefined>(undefined);
   const [failure, setFailure] = useState<ActionFailure | undefined>(undefined);
@@ -517,9 +558,12 @@ function Consent({ session, requestId, request }: { readonly session: Session; r
     setFailure((now) => (now?.choice === undefined ? now : undefined));
   };
 
-  const send = async (action: Action) => {
+  /** Sends an action: `again` from "Försök igen", whose message and focus stay while it runs, and after a try that fails offline. */
+  const send = async (action: Action, again: boolean) => {
     setRunning(action.choice === undefined ? "deny" : "approve");
-    setFailure(undefined);
+    if (!again) {
+      setFailure(undefined);
+    }
     setErrors({});
     try {
       const { redirectTo } = await action.sending.run();
@@ -533,10 +577,15 @@ function Consent({ session, requestId, request }: { readonly session: Session; r
         setOutcome("gone");
       } else if (code === "bankid-session-not-allowed") {
         setOutcome("bankid");
-      } else if (code === "company-not-available") {
+      } else if (code === "company-not-available" && action.choice?.companyId === shownCompany.current) {
+        setFailure(undefined);
         setErrors({ company: t("consent.company-not-available") });
         focusCompanyChoice(list.current);
+      } else if (code === "company-not-available") {
+        // The person chose another company while the approve ran: at the list, the refusal would speak of that one.
+        setFailure({ ...action, message: { look: "refusal", text: t("consent.not-approved") } });
       } else if (code === "scope-not-requested") {
+        setFailure(undefined);
         setErrors({ scopes: t("consent.scope-not-requested") });
         focusScopeChoice(scopeGroup.current);
       } else {
@@ -544,14 +593,15 @@ function Consent({ session, requestId, request }: { readonly session: Session; r
           recheck();
         }
         const message = actionMessage(failed, action.choice === undefined ? t("consent.not-denied") : t("consent.not-approved"));
-        setFailure(message === undefined ? undefined : { ...action, message });
+        // A try that gives no message, one that failed offline, leaves the one that shows, whose "Försök igen" then sends this try's write again.
+        setFailure((now) => (message !== undefined ? { ...action, message } : now && { ...action, message: now.message }));
       }
     } finally {
       setRunning(undefined);
     }
   };
 
-  const approve = () => {
+  const approve = (again: boolean) => {
     if (running !== undefined || !gateOpen()) {
       return;
     }
@@ -569,25 +619,21 @@ function Consent({ session, requestId, request }: { readonly session: Session; r
       }
       return;
     }
-    void send({ choice, sending: keyedWrite((options) => client.approveAuthorizationRequest({ requestId, companyId, scopes: [...scopes] }, options)) });
+    void send({ choice, sending: keyedWrite((options) => client.approveAuthorizationRequest({ requestId, companyId, scopes: [...scopes] }, options)) }, again);
   };
 
   const deny = () => {
     if (running !== undefined || !gateOpen()) {
       return;
     }
-    void send({ choice: undefined, sending: keyedWrite((options) => client.denyAuthorizationRequest({ requestId }, options)) });
+    void send({ choice: undefined, sending: keyedWrite((options) => client.denyAuthorizationRequest({ requestId }, options)) }, false);
   };
 
   if (outcome === "gone") {
     return <RequestGone takesFocus />;
   }
   if (outcome === "sent-back") {
-    return (
-      <OutsidePage consent>
-        <p role="status">{t("consent.leaving", { host: request.redirectHost })}</p>
-      </OutsidePage>
-    );
+    return <SentBack host={request.redirectHost} />;
   }
   const noCompany = request.companies.length === 0;
   return (
@@ -627,6 +673,7 @@ function Consent({ session, requestId, request }: { readonly session: Session; r
           {failure !== undefined && (
             <PageMessage
               message={failure.message}
+              busy={running !== undefined}
               disabledReason={online ? undefined : t("outside.needs-connection")}
               onRetry={() => {
                 // The gate holds for a retry too: after the page was hidden or lost focus, a click meant for another site sends nothing (D42).
@@ -635,15 +682,25 @@ function Consent({ session, requestId, request }: { readonly session: Session; r
                 }
                 // The person changed the choice while the approve ran: the choice that the page shows goes, never the one that failed.
                 if (failure.choice !== undefined && failure.choice !== choice) {
-                  approve();
+                  approve(true);
                   return;
                 }
-                // The message goes as the call starts, so no second click comes while it runs.
-                void send(failure);
+                void send(failure, true);
               }}
             />
           )}
-          <ConsentButtons running={running} online={online} onDeny={deny} onApprove={noCompany ? undefined : approve} />
+          <ConsentButtons
+            running={running}
+            online={online}
+            onDeny={deny}
+            onApprove={
+              noCompany
+                ? undefined
+                : () => {
+                    approve(false);
+                  }
+            }
+          />
         </>
       )}
     </OutsidePage>

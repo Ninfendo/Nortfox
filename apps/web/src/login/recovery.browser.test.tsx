@@ -14,7 +14,7 @@ import type { Operations, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { ANOTHER_IN_COMPANY, COMPANY_B, NO_METHODS, SIGNED_OUT, fakeClient, refusal } from "../../test/fake-client.ts";
+import { ANOTHER_IN_COMPANY, COMPANY_B, NO_METHODS, SIGNED_OUT, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
 import { expectNowhere } from "../../test/nowhere.ts";
 import { renderApp, renderAppInHistory } from "../../test/render-app.tsx";
 import { TAB_CHANNEL } from "../app/tabs.ts";
@@ -28,8 +28,9 @@ const NEW_EMAIL = "elin.ny@example.org";
 const ERROR_ID = "0b6f3c2e-4d1a-4f8e-9c3b-2a1d0e9f8c7b";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-afterEach(() => {
+afterEach(async () => {
   vi.restoreAllMocks();
+  await page.viewport(414, 896);
 });
 
 /** A browser with the session given, or none, and the operations of the screen and of the login page after it. */
@@ -57,6 +58,7 @@ const emailCodeField = () => page.getByLabelText(t("recovery.email-code"));
 const continueButton = () => page.getByRole("button", { name: t("recovery.continue") });
 const verifyButton = () => page.getByRole("button", { name: t("recovery.verify") });
 const loginShown = () => page.getByLabelText(t("login.identifier"));
+const retryButton = () => page.getByRole("button", { name: t("outside.retry") });
 
 async function fillStart(change: "mobile" | "email"): Promise<void> {
   await emailField().fill("elin@example.com");
@@ -106,12 +108,75 @@ describe("the recovery screen (W5)", () => {
     await expect.element(emailCodeField()).toHaveAttribute("spellcheck", "false");
     await emailCodeField().fill("12 34-56");
     await expect.element(emailCodeField()).toHaveValue("123456");
+    // Six digits, never a seventh.
+    await emailCodeField().fill("1234567");
+    await expect.element(emailCodeField()).toHaveValue("123456");
     await verifyButton().click();
     await expect.element(page.getByRole("status").getByText(t("recovery.email-done"))).toBeVisible();
     expect(useRecoveryCode.mock.calls.map(([input]) => input)).toEqual([
       { identifier: "elin@example.com", recoveryCode: RECOVERY_CODE, email: NEW_EMAIL },
       { identifier: "elin@example.com", recoveryCode: RECOVERY_CODE, emailCode: "123456" },
     ]);
+  });
+
+  it("ends the change that the first call asked for, also when the person changes the fields while that call runs: the second step names the address that got the code", async () => {
+    const answer = deferred<undefined>();
+    const useRecoveryCode = vi.fn<Operations["useRecoveryCode"]>().mockReturnValueOnce(answer.promise).mockResolvedValue(undefined);
+    await renderApp(recoveryClient({ useRecoveryCode }).client, "/login/recovery");
+    await fillStart("email");
+    await expect.element(continueButton()).toHaveAttribute("aria-busy", "true");
+    await emailField().fill("annan@example.com");
+    await codeField().fill("ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZ");
+    await newEmailField().fill("fel@example.org");
+    answer.resolve(undefined);
+    await expect.element(emailCodeField()).toHaveFocus();
+    await expect.element(page.getByText(t("recovery.code-sent", { address: NEW_EMAIL }))).toBeVisible();
+    await emailCodeField().fill("123456");
+    await verifyButton().click();
+    await expect.element(page.getByRole("status").getByText(t("recovery.email-done"))).toBeVisible();
+    expect(useRecoveryCode.mock.calls.map(([input]) => input)).toEqual([
+      { identifier: "elin@example.com", recoveryCode: RECOVERY_CODE, email: NEW_EMAIL },
+      { identifier: "elin@example.com", recoveryCode: RECOVERY_CODE, emailCode: "123456" },
+    ]);
+  });
+
+  it("keeps Fortsätt, and Verifiera of the second step, busy while each call runs, so a second click and Enter send nothing", async () => {
+    const first = deferred<undefined>();
+    const second = deferred<undefined>();
+    const useRecoveryCode = vi.fn<Operations["useRecoveryCode"]>().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    await renderApp(recoveryClient({ useRecoveryCode }).client, "/login/recovery");
+    await fillStart("email");
+    await expect.element(continueButton()).toHaveAttribute("aria-busy", "true");
+    await continueButton().click({ force: true });
+    await newEmailField().click();
+    await userEvent.keyboard("{Enter}");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(useRecoveryCode).toHaveBeenCalledTimes(1);
+    first.resolve(undefined);
+    await emailCodeField().fill("123456");
+    await verifyButton().click();
+    await expect.element(verifyButton()).toHaveAttribute("aria-busy", "true");
+    await verifyButton().click({ force: true });
+    await emailCodeField().click();
+    await userEvent.keyboard("{Enter}");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(useRecoveryCode).toHaveBeenCalledTimes(2);
+    second.resolve(undefined);
+    await expect.element(page.getByRole("status").getByText(t("recovery.email-done"))).toBeVisible();
+  });
+
+  it("does not scroll sideways at 360 px in the second step, for a new address of 51 characters", async () => {
+    const long = "alexandra.fjallstrom@ekonomiavdelningen.example.org";
+    await page.viewport(360, 800);
+    await renderApp(recoveryClient().client, "/login/recovery");
+    await emailField().fill("elin@example.com");
+    await codeField().fill(RECOVERY_CODE);
+    await page.getByRole("radio", { name: t("recovery.personal-email") }).click();
+    await newEmailField().fill(long);
+    await continueButton().click();
+    await expect.element(page.getByText(t("recovery.code-sent", { address: long }))).toBeVisible();
+    await document.fonts.ready;
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(document.documentElement.clientWidth);
   });
 
   it("gives one text for recovery-failed, for an unknown address and a wrong or used code alike, not the server's", async () => {
@@ -133,6 +198,7 @@ describe("the recovery screen (W5)", () => {
     await verifyButton().click();
     await expect.element(page.getByText(t("recovery.email-code-wrong"))).toBeVisible();
     await expect.element(emailCodeField()).toHaveAttribute("aria-invalid", "true");
+    await expect.element(emailCodeField()).toHaveAccessibleDescription(t("recovery.email-code-wrong"));
     await expect.element(emailCodeField()).toHaveFocus();
   });
 
@@ -165,6 +231,7 @@ describe("the recovery screen (W5)", () => {
     await page.getByRole("radio", { name: t("recovery.mobile") }).click();
     await fillStart("mobile");
     await expect.element(page.getByText("Made-up detail of a bad number.")).toBeVisible();
+    await expect.element(mobileField()).toHaveAccessibleDescription("Made-up detail of a bad number.");
     await expect.element(mobileField()).toHaveFocus();
   });
 
@@ -252,6 +319,40 @@ describe("the recovery screen (W5)", () => {
     await page.getByRole("button", { name: t("outside.retry") }).click();
     await expect.element(page.getByText(t("recovery.mobile-done"))).toBeVisible();
     expect(useRecoveryCode).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps focus on Försök igen, busy, while it sends the call again, also when that try fails offline: the message stays, and it needs a connection", async () => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    const held = deferred<undefined>();
+    const useRecoveryCode = vi
+      .fn<Operations["useRecoveryCode"]>()
+      .mockRejectedValueOnce(refusal(500, "internal-error", "Made-up detail."))
+      .mockReturnValueOnce(held.promise)
+      .mockRejectedValueOnce(refusal(400, "invalid-request", "Made-up detail of invalid-request.", { errors: [{ code: "pattern", detail: "Made-up detail of a bad number.", pointer: "/mobile" }] }));
+    await renderApp(recoveryClient({ useRecoveryCode }).client, "/login/recovery");
+    await fillStart("mobile");
+    const message = page.getByRole("alert").getByText(t("outside.server-failed-then", { what: t("recovery.not-changed") }));
+    await expect.element(page.getByRole("alert")).toHaveFocus();
+    await userEvent.tab();
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => useRecoveryCode.mock.calls.length).toBe(2);
+    await expect.element(retryButton()).toHaveAttribute("aria-busy", "true");
+    await expect.element(retryButton()).toHaveFocus();
+    online.mockReturnValue(false);
+    held.reject(new TypeError("Failed to fetch"));
+    await expect.element(page.getByText(t("outside.offline"))).toBeVisible();
+    await expect.element(message).toBeVisible();
+    await expect.element(retryButton()).toHaveFocus();
+    await expect.element(retryButton()).toHaveAttribute("aria-disabled", "true");
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event("online"));
+    await expect.element(retryButton()).not.toHaveAttribute("aria-disabled");
+    await userEvent.keyboard("{Enter}");
+    // The next answer takes the message away.
+    await expect.element(page.getByText("Made-up detail of a bad number.")).toBeVisible();
+    await expect.element(mobileField()).toHaveFocus();
+    expect(message.elements()).toEqual([]);
+    expect(retryButton().elements()).toEqual([]);
   });
 
   it("shows the bar when a call fails because the browser went offline, and every action needs a connection", async () => {

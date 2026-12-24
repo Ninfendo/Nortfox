@@ -33,15 +33,19 @@
 // memory, takes the person there as soon as the session's routes hold that
 // page, and drops it once the person leaves the page that gave it or the
 // page that shows it. A landing given before a read of the session waits
-// until the session has changed (landing.ts). The router keeps in memory
+// until the session has changed (landing.ts). When that read finds that the
+// session has ended, the login page shows the picker's notice in its place,
+// so the page that gave it never waits on. The router keeps in memory
 // too the address whose OIDC refusal the consent page has shown, so it
 // shows once in a page load, and a new NortFox ID's secret while the
 // invitation page's address shows it: it goes once the person leaves that
-// address. A session that cannot be read after another tab's news shows the
-// server-failed look, which takes the page away. When the page shows again,
-// the router gives it back the secret, or the notice that waits for the
-// login page: a used link, or a change already made, never shows as a form.
-// What the person had filled in is gone then.
+// address. A session that cannot be read shows the server-failed look,
+// which takes the page away, in two cases: after another tab's news, and in
+// the page's own read after its change, a reset with a session live or an
+// acceptance. When the page shows again, the router gives it back the
+// secret, or the notice that waits for the login page: a used link, or a
+// change already made, never shows as a form. What the person had filled in
+// is gone then.
 // While the session is read, nothing shows. When it cannot be read, the
 // server-failed look shows, and its "Försök igen" is busy while the session
 // is read again: one read at a time (plan 2.9).
@@ -145,6 +149,9 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
       setGiven(undefined);
     } else if (!given.landed && pathname === given.path && holds(given.path)) {
       setGiven({ ...given, landed: true });
+    } else if (!given.landed && given.path === "/companies" && given.from !== state && state.status === "signed-out") {
+      // The session ended before the picker could show: the login page takes the notice, and its sign-in leads to the app.
+      setGiven({ ...given, path: "/login" });
     }
   }
   // A landing that waits for a read of the session moves once the session has changed, so no other person's page shows meanwhile.

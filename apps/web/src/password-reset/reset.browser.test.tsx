@@ -15,7 +15,7 @@
 import type { Operations, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { ANOTHER_IN_COMPANY, COMPANY_B, NO_METHODS, SESSION, SIGNED_OUT, companiesPage, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
 import { expectNowhere } from "../../test/nowhere.ts";
 import { renderApp, renderAppInHistory } from "../../test/render-app.tsx";
@@ -67,6 +67,48 @@ const newPassword = () => page.getByLabelText(t("reset.new-password"), { exact: 
 const verifyButton = () => page.getByRole("button", { name: t("reset.verify") });
 const loginShown = () => page.getByLabelText(t("login.identifier"));
 const resetNotice = () => page.getByRole("status").getByText(t("reset.done"));
+const retryButton = () => page.getByRole("button", { name: t("outside.retry") });
+
+/** A page's failed call, and "Försök igen" of it: focus stays on it, busy, while it runs, and after a try that fails offline, and the next answer, a problem of the field, takes the message away. */
+async function expectRetryKeepsFocus(sent: { readonly mock: { readonly calls: readonly unknown[] } }, held: { reject: (error: unknown) => void }, what: string, field: () => ReturnType<typeof page.getByLabelText>): Promise<void> {
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  const message = page.getByRole("alert").getByText(t("outside.server-failed-then", { what }));
+  await expect.element(message).toBeVisible();
+  await expect.element(page.getByRole("alert")).toHaveFocus();
+  await userEvent.tab();
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => sent.mock.calls.length).toBe(2);
+  await expect.element(retryButton()).toHaveAttribute("aria-busy", "true");
+  await expect.element(retryButton()).toHaveFocus();
+  online.mockReturnValue(false);
+  held.reject(new TypeError("Failed to fetch"));
+  await expect.element(page.getByText(t("outside.offline"))).toBeVisible();
+  await expect.element(message).toBeVisible();
+  await expect.element(retryButton()).toHaveFocus();
+  await expect.element(retryButton()).toHaveAttribute("aria-disabled", "true");
+  online.mockReturnValue(true);
+  window.dispatchEvent(new Event("online"));
+  await expect.element(retryButton()).not.toHaveAttribute("aria-disabled");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(field()).toHaveAccessibleDescription("Made-up detail of a bad value.");
+  await expect.element(field()).toHaveFocus();
+  expect(message.elements()).toEqual([]);
+  expect(retryButton().elements()).toEqual([]);
+}
+
+/** A refusal of one field, by its pointer. */
+const badField = (pointer: string) => refusal(400, "invalid-request", "Made-up detail of invalid-request.", { errors: [{ code: "pattern", detail: "Made-up detail of a bad value.", pointer }] });
+
+/** Another tab tells of a change of the browser's session, and this tab has read it. */
+async function anotherTabTells(news: "signed-in" | "signed-out" | "company", calls: readonly string[]): Promise<void> {
+  const reads = () => calls.filter((call) => call === "getSession").length;
+  const before = reads();
+  const other = new BroadcastChannel(TAB_CHANNEL);
+  other.postMessage({ news });
+  await expect.poll(reads).toBeGreaterThan(before);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  other.close();
+}
 
 describe("Glömt ditt lösenord? (W4)", () => {
   it("opens the reset request from the login page's link, under the password step", async () => {
@@ -109,6 +151,7 @@ describe("Glömt ditt lösenord? (W4)", () => {
     await sendButton().click();
     await expect.element(page.getByText("Made-up detail of a bad address.")).toBeVisible();
     await expect.element(emailField()).toHaveAttribute("aria-invalid", "true");
+    await expect.element(emailField()).toHaveAccessibleDescription("Made-up detail of a bad address.");
     await expect.element(emailField()).toHaveFocus();
   });
 
@@ -129,6 +172,51 @@ describe("Glömt ditt lösenord? (W4)", () => {
     await page.getByRole("button", { name: t("outside.retry") }).click();
     await expect.element(page.getByRole("heading", { level: 1, name: t("forgot.check-title") })).toBeVisible();
     expect(requestPasswordReset).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps focus on Försök igen of a failed request, busy, while it runs, also when that try fails offline", async () => {
+    const held = deferred<undefined>();
+    const requestPasswordReset = vi.fn<Operations["requestPasswordReset"]>().mockRejectedValueOnce(refusal(500, "internal-error", "Made-up detail.")).mockReturnValueOnce(held.promise).mockRejectedValueOnce(badField("/email"));
+    await renderApp(resetClient({ requestPasswordReset }).client, "/login/forgot");
+    await emailField().fill("elin@example.com");
+    await sendButton().click();
+    await expectRetryKeepsFocus(requestPasswordReset, held, t("forgot.not-sent"), emailField);
+  });
+
+  it("keeps Skicka busy while the request runs, so a second click and Enter send nothing", async () => {
+    const held = deferred<undefined>();
+    const requestPasswordReset = vi.fn<Operations["requestPasswordReset"]>(() => held.promise);
+    await renderApp(resetClient({ requestPasswordReset }).client, "/login/forgot");
+    await emailField().fill("elin@example.com");
+    await sendButton().click();
+    await expect.element(sendButton()).toHaveAttribute("aria-busy", "true");
+    await sendButton().click({ force: true });
+    await emailField().click();
+    await userEvent.keyboard("{Enter}");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(requestPasswordReset).toHaveBeenCalledTimes(1);
+    held.resolve(undefined);
+    await expect.element(page.getByRole("heading", { level: 1, name: t("forgot.check-title") })).toBeVisible();
+  });
+
+  it.each([
+    ["another tab signs a person in", "signed-in", undefined, ANOTHER_IN_COMPANY],
+    ["another tab logs the person out", "signed-out", ANOTHER_IN_COMPANY, undefined],
+    ["another tab chooses another company", "company", ANOTHER_IN_COMPANY, { ...ANOTHER_IN_COMPANY, company: COMPANY_B }],
+  ] as const)("keeps the address typed, and then the answer, when %s", async (_case, news, before, after) => {
+    const { client, browser, calls } = resetClient({ session: before });
+    const app = await renderApp(client, "/login/forgot");
+    await emailField().fill("elin@example.com");
+    browser.session = after;
+    await anotherTabTells(news, calls);
+    await expect.element(emailField()).toHaveValue("elin@example.com");
+    await sendButton().click();
+    await expect.element(page.getByRole("heading", { level: 1, name: t("forgot.check-title") })).toBeVisible();
+    browser.session = before;
+    await anotherTabTells(news === "company" ? news : before === undefined ? "signed-out" : "signed-in", calls);
+    await expect.element(page.getByRole("heading", { level: 1, name: t("forgot.check-title") })).toBeVisible();
+    expect(app.location()).toBe("/login/forgot");
+    expect(calls.filter((call) => call === "requestPasswordReset")).toHaveLength(1);
   });
 
   it("goes back to the login page with Tillbaka, from the form and from the answer", async () => {
@@ -209,6 +297,7 @@ describe("the reset page (W4)", () => {
     await verifyButton().click();
     await expect.element(page.getByText("Made-up detail of a short password.")).toBeVisible();
     await expect.element(newPassword()).toHaveAttribute("aria-invalid", "true");
+    await expect.element(newPassword()).toHaveAccessibleDescription("Made-up detail of a short password.");
     await expect.element(newPassword()).toHaveFocus();
   });
 
@@ -252,6 +341,15 @@ describe("the reset page (W4)", () => {
     await page.getByRole("button", { name: t("outside.retry") }).click();
     await expect.element(page.getByText(t("reset.link-invalid"))).toBeVisible();
     expect(resetPassword).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps focus on Försök igen of a failed reset, busy, while it runs, also when that try fails offline", async () => {
+    const held = deferred<undefined>();
+    const resetPassword = vi.fn<Operations["resetPassword"]>().mockRejectedValueOnce(refusal(500, "internal-error", "Made-up detail.")).mockReturnValueOnce(held.promise).mockRejectedValueOnce(badField("/newPassword"));
+    await renderApp(resetClient({ resetPassword }).client, address);
+    await newPassword().fill(NEW_PASSWORD);
+    await verifyButton().click();
+    await expectRetryKeepsFocus(resetPassword, held, t("reset.not-changed"), newPassword);
   });
 
   it("shows a 429 with the server's text, in the warning look", async () => {
@@ -471,5 +569,29 @@ describe("nothing kept (W4)", () => {
     // The router holds the notice as its message, by its key: neither the key nor the text is kept.
     await expectNowhere("reset.done");
     await expectNowhere(t("reset.done"));
+  });
+
+  it("keeps the token and what was typed in no storage and no history state after Tillbaka", async () => {
+    const app = await renderAppInHistory(resetClient().client, address);
+    await newPassword().fill(NEW_PASSWORD);
+    await page.getByRole("link", { name: t("reset.back") }).click();
+    await expect.element(loginShown()).toBeVisible();
+    expect(app.location()).toBe("/login");
+    await expectNowhere(TOKEN);
+    await expectNowhere(NEW_PASSWORD);
+  });
+
+  it("keeps the token and the password in no storage and no history state after Be om en ny länk of a link that does not work", async () => {
+    const resetPassword = vi.fn<Operations["resetPassword"]>(() => Promise.reject(refusal(422, "reset-link-invalid", "Made-up detail of reset-link-invalid.", { pointer: "/token" })));
+    const app = await renderAppInHistory(resetClient({ resetPassword }).client, address);
+    await newPassword().fill(NEW_PASSWORD);
+    await verifyButton().click();
+    await expect.element(page.getByRole("alert")).toBeVisible();
+    await expectNowhere(TOKEN);
+    await page.getByRole("link", { name: t("reset.ask-again") }).click();
+    await expect.element(emailField()).toBeVisible();
+    expect(app.location()).toBe("/login/forgot");
+    await expectNowhere(TOKEN);
+    await expectNowhere(NEW_PASSWORD);
   });
 });

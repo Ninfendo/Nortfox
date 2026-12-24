@@ -11,7 +11,7 @@
 // (login.md, section 1). A bad password gets 400 at /newPassword, on its
 // field; 429 shows the server's text. The call takes
 // no key, so after a lost answer "Försök igen" is a new call, which gets
-// that one text.
+// that one text. It is busy while it runs, and keeps its message and focus.
 //
 // The new password ends every session of the person and forgets every
 // known device. After it, the login page shows "Ditt lösenord är ändrat.
@@ -78,10 +78,13 @@ export default function ResetPage({ session, onLand, notice }: ResetPageProps) {
     input.current?.focus();
   }, []);
 
-  const send = async () => {
+  /** Sends the password: `again` from "Försök igen", whose message and focus stay while it runs, and after a try that fails offline. */
+  const send = async (again: boolean) => {
     setBusy(true);
     setError(undefined);
-    setShown(undefined);
+    if (!again) {
+      setShown(undefined);
+    }
     try {
       await call((options) => client.resetPassword({ token, newPassword: password }, options));
     } catch (thrown) {
@@ -96,9 +99,10 @@ export default function ResetPage({ session, onLand, notice }: ResetPageProps) {
         const onField = failure.kind === "refused" ? failure.problem.errors?.find((problem) => problem.pointer === "/newPassword") : undefined;
         if (onField !== undefined) {
           setError(onField.detail);
+          setShown(undefined);
           input.current?.focus();
         } else {
-          setShown(actionMessage(failure, t("reset.not-changed")));
+          setShown((now) => actionMessage(failure, t("reset.not-changed")) ?? now);
         }
       }
       setBusy(false);
@@ -121,7 +125,7 @@ export default function ResetPage({ session, onLand, notice }: ResetPageProps) {
       input.current?.focus();
       return;
     }
-    void send();
+    void send(false);
   };
 
   if (outcome === "gone") {
@@ -144,7 +148,7 @@ export default function ResetPage({ session, onLand, notice }: ResetPageProps) {
       <OfflineBar online={online} />
       <h1 className="text-2xl font-semibold">{t("reset.title")}</h1>
       <form noValidate className="flex flex-col gap-4" onSubmit={submit}>
-        {shown !== undefined && <PageMessage message={shown} disabledReason={reason} onRetry={() => void send()} />}
+        {shown !== undefined && <PageMessage message={shown} busy={busy} disabledReason={reason} onRetry={() => void send(true)} />}
         <PasswordField label={t("reset.new-password")} value={password} onChange={setPassword} autoComplete="new-password" hint={t("invitation.password-hint")} error={error} inputRef={input} />
         <div className="flex flex-col gap-3 min-[600px]:flex-row min-[600px]:justify-end">
           <Link to="/login" className={buttonVariants({ variant: "outline", className: "h-10" })}>

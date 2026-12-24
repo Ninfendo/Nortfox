@@ -47,10 +47,13 @@ export default function ForgotPage() {
     input.current?.focus();
   }, []);
 
-  const send = async () => {
+  /** Sends the address: `again` from "Försök igen", whose message and focus stay while it runs, and after a try that fails offline. */
+  const send = async (again: boolean) => {
     setBusy(true);
     setError(undefined);
-    setShown(undefined);
+    if (!again) {
+      setShown(undefined);
+    }
     try {
       await call((options) => client.requestPasswordReset({ email }, options));
       setSent(true);
@@ -62,9 +65,10 @@ export default function ForgotPage() {
       const onField = failure.kind === "refused" ? failure.problem.errors?.find((problem) => problem.pointer === "/email") : undefined;
       if (onField !== undefined) {
         setError(onField.detail);
+        setShown(undefined);
         input.current?.focus();
       } else {
-        setShown(actionMessage(failure, t("forgot.not-sent")));
+        setShown((now) => actionMessage(failure, t("forgot.not-sent")) ?? now);
       }
     } finally {
       setBusy(false);
@@ -79,7 +83,7 @@ export default function ForgotPage() {
       input.current?.focus();
       return;
     }
-    void send();
+    void send(false);
   };
 
   if (sent) {
@@ -98,7 +102,7 @@ export default function ForgotPage() {
       <h1 className="text-2xl font-semibold">{t("forgot.title")}</h1>
       <p>{t("forgot.intro")}</p>
       <form noValidate className="flex flex-col gap-4" onSubmit={submit}>
-        {shown !== undefined && <PageMessage message={shown} disabledReason={reason} onRetry={() => void send()} />}
+        {shown !== undefined && <PageMessage message={shown} busy={busy} disabledReason={reason} onRetry={() => void send(true)} />}
         <TextField label={t("forgot.email")} type="email" autoComplete="email" value={email} onChange={setEmail} error={error} inputRef={input} />
         <Button type="submit" className="h-10 w-full" busy={busy} disabledReason={reason}>
           {t("forgot.send")}

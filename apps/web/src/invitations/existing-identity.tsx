@@ -14,7 +14,9 @@
 // accepts again with the session that the page made, and is busy while it
 // does. Any other refusal, such as already-member's, shows the server's
 // text above the form at its password step, where another NortFox ID can
-// sign in.
+// sign in; it goes as the next sign-in is sent. An acceptance that found no
+// session, a 401 or 422 sign-in-required, asks for a sign-in in the page's
+// own words, since the person has just signed in.
 //
 // The invitation goes to the NortFox ID that signed in on the page, never
 // to a session that the page did not make. So the page reads for itself
@@ -23,11 +25,10 @@
 // person since, or the session has ended, or the page could not read whose
 // it was, the form asks for a sign-in on the page again.
 //
-// The invitation page holds all this (useJoining), so it stays when the
-// person looks at the other way and comes back, and no second sign-in or
-// acceptance starts while one runs. The form takes no focus as it shows,
-// and a failure that an action did not bring just now takes none either:
-// focus stays on the radio, whose arrows move between the two ways.
+// The invitation page holds all this (useJoining), and keeps the form
+// hidden while the other way shows, so no second sign-in or acceptance
+// starts while one runs, in either way. The form takes no focus as it
+// shows: focus stays on the radio, whose arrows move between the two ways.
 
 import type { Invitation, Session } from "@nortfox/client";
 import { message } from "@nortfox/i18n";
@@ -48,25 +49,25 @@ interface NotAccepted {
   readonly shown: FormMessage | undefined;
   /** Whether a new call can mend it: "Försök igen" then takes the form's place. */
   readonly mendable: boolean;
-  /** Whether an action has just brought it, so it takes focus: not when the person comes back to it from the other way. */
-  readonly takesFocus: boolean;
 }
 
 /** Where "Koppla ihop med befintligt NortFox ID" stands. */
 export interface Joining {
   /** An acceptance runs, or has succeeded and the page is about to go: no other sign-in or acceptance starts. */
   readonly accepting: boolean;
+  /** A sign-in of this way runs, or an acceptance: the other way sends nothing meanwhile. */
+  readonly running: boolean;
   readonly failed: NotAccepted | undefined;
   /** Counts the failures: each gives the form anew, at its password step. */
   readonly failures: number;
-  /** The person whose session the page's sign-in replaced: the page names that person no more. */
-  readonly replaced: string | undefined;
+  /** The session, as the page had read it, that the page's sign-in replaced: the page names its person no more, until it reads the session again. */
+  readonly replaced: Session | undefined;
+  /** A sign-in on the page starts, which takes the last failure away, or has ended. */
+  readonly signs: (busy: boolean) => void;
   /** The page's sign-in succeeded: accepts with the session it made. */
   readonly accept: () => Promise<void>;
   /** "Försök igen": accepts again, when the browser's session is still the one that the page made. */
   readonly acceptAgain: () => Promise<void>;
-  /** The person chose a way: a failure shown again takes no focus. */
-  readonly chose: () => void;
 }
 
 /** Whether a new call can mend a failure: no answer, the server's failure, too many attempts, or a busy server. */
@@ -95,10 +96,11 @@ export function useJoining({
   const { t } = texts;
   const client = useClient();
   const { signedIn } = useSession();
+  const [signing, setSigning] = useState(false);
   const [accepting, setAccepting] = useState(false);
   const [failed, setFailed] = useState<NotAccepted | undefined>(undefined);
   const [failures, setFailures] = useState(0);
-  const [replaced, setReplaced] = useState<string | undefined>(undefined);
+  const [replaced, setReplaced] = useState<Session | undefined>(undefined);
   // The person that the page's sign-in signed in, once read; none when that read failed.
   const own = useRef<Promise<string | undefined>>(Promise.resolve(undefined));
   // The session as last rendered, which a sign-in that runs meanwhile replaces.
@@ -109,7 +111,7 @@ export function useJoining({
 
   const show = (shown: FormMessage | undefined, mendable: boolean) => {
     setAccepting(false);
-    setFailed({ shown, mendable, takesFocus: true });
+    setFailed({ shown, mendable });
     setFailures((now) => now + 1);
   };
   /** The page made no session, or the browser's is not the one it made: what did not happen, above the form. */
@@ -117,7 +119,7 @@ export function useJoining({
     show({ look: "refusal", text: t("invitation.not-accepted") }, false);
   };
   const fail = (failure: Failure) => {
-    if (failure.kind === "signed-out") {
+    if (failure.kind === "signed-out" || (failure.kind === "refused" && failure.problem.code === "sign-in-required")) {
       signInFirst();
       return;
     }
@@ -149,13 +151,19 @@ export function useJoining({
 
   return {
     accepting,
+    running: signing || accepting,
     failed,
     failures,
     replaced,
+    signs: (busy) => {
+      setSigning(busy);
+      if (busy) {
+        setFailed(undefined);
+      }
+    },
     accept: async () => {
       setAccepting(true);
-      setReplaced(live.current?.user.id);
-      setFailed(undefined);
+      setReplaced(live.current);
       own.current = whose().catch(() => undefined);
       await run();
     },
@@ -174,41 +182,48 @@ export function useJoining({
         signInFirst();
       }
     },
-    chose: () => {
-      setFailed((now) => (now === undefined ? undefined : { ...now, takesFocus: false }));
-    },
   };
 }
 
 /** The login form on the page, or, in its place, the acceptance that a new call can mend. */
-export function ExistingIdentity({ joining, online, onOffline }: { readonly joining: Joining; readonly online: boolean; readonly onOffline: () => void }) {
-  const { accepting, failed, failures, accept, acceptAgain } = joining;
+export function ExistingIdentity({
+  joining,
+  creating,
+  online,
+  onOffline,
+}: {
+  readonly joining: Joining;
+  /** The other way makes a new NortFox ID: no sign-in and no acceptance starts here meanwhile. */
+  readonly creating: boolean;
+  readonly online: boolean;
+  readonly onOffline: () => void;
+}) {
+  const { failed, failures, signs, accept, acceptAgain } = joining;
+  const busy = joining.accepting || creating;
   const disabledReason = online ? undefined : texts.t("outside.needs-connection");
   const again = () => void acceptAgain();
   if (failed?.mendable === true) {
     return failed.shown === undefined ? (
-      <NotAcceptedOffline busy={accepting} disabledReason={disabledReason} takesFocus={failed.takesFocus} onRetry={again} />
+      <NotAcceptedOffline busy={busy} disabledReason={disabledReason} onRetry={again} />
     ) : (
-      <PageMessage message={failed.shown} alone busy={accepting} disabledReason={disabledReason} takesFocus={failed.takesFocus} onRetry={again} />
+      <PageMessage message={failed.shown} alone busy={busy} disabledReason={disabledReason} onRetry={again} />
     );
   }
   return (
-    <div className="flex flex-col gap-4">
-      {failed?.shown !== undefined && <PageMessage message={failed.shown} takesFocus={failed.takesFocus} onRetry={again} />}
-      <LoginForm key={failures} online={online} onSignedIn={accept} onOffline={onOffline} takesFocus={false} busy={accepting} />
-    </div>
+    <>
+      {failed?.shown !== undefined && <PageMessage message={failed.shown} onRetry={again} />}
+      <LoginForm key={failures} online={online} onSignedIn={accept} onOffline={onOffline} takesFocus={false} busy={busy} onBusy={signs} />
+    </>
   );
 }
 
 /** An acceptance that failed offline: the page's bar says why, and this what did not happen, with "Försök igen" for when the browser is back. */
-function NotAcceptedOffline({ busy, disabledReason, takesFocus, onRetry }: { readonly busy: boolean; readonly disabledReason: string | undefined; readonly takesFocus: boolean; readonly onRetry: () => void }) {
+function NotAcceptedOffline({ busy, disabledReason, onRetry }: { readonly busy: boolean; readonly disabledReason: string | undefined; readonly onRetry: () => void }) {
   const { t } = texts;
   const own = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
-    if (takesFocus) {
-      own.current?.focus();
-    }
-  }, [takesFocus]);
+    own.current?.focus();
+  }, []);
   return (
     <>
       <p ref={own} tabIndex={-1} className="outline-none">

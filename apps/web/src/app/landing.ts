@@ -12,6 +12,8 @@
 // the session brings it. A page that reads the session next, as "Koppla
 // ihop" does after its sign-in, says so: the router then waits for that
 // read, so the picker of a session that the sign-in replaced never shows.
+// When the read finds no session, the login page shows the notice in the
+// picker's place: what the page did is done, and the person signs in again.
 
 import type { Message } from "@nortfox/i18n";
 

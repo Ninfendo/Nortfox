@@ -20,10 +20,11 @@ import type { AuthorizationRequest, CompanySummary, LoginMethods, Operations, Se
 import { sv, translator } from "@nortfox/i18n";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { COMPANY, COMPANY_B, NO_METHODS, SESSION, SIGNED_OUT, deferred, fakeClient, madeUpCompanies, refusal } from "../../test/fake-client.ts";
+import { ANOTHER_IN_COMPANY, COMPANY, COMPANY_B, NO_METHODS, SESSION, SIGNED_OUT, deferred, fakeClient, madeUpCompanies, refusal } from "../../test/fake-client.ts";
 import { expectNowhere } from "../../test/nowhere.ts";
 import { renderApp, renderAppInHistory } from "../../test/render-app.tsx";
 import { leaving } from "../api/navigate.ts";
+import { TAB_CHANNEL } from "../app/tabs.ts";
 import { gateClock } from "./gate.ts";
 
 const { t } = translator("sv", sv);
@@ -65,8 +66,9 @@ beforeEach(() => {
   vi.spyOn(leaving, "to").mockImplementation(() => undefined);
 });
 
-afterEach(() => {
+afterEach(async () => {
   vi.restoreAllMocks();
+  await page.viewport(414, 896);
 });
 
 /** A second passes, so the page has been visible and focused for a second (D42). */
@@ -116,6 +118,9 @@ const denyButton = () => page.getByRole("button", { name: t("consent.deny") });
 const companyRadio = (name: string) => page.getByRole("radio", { name: new RegExp(`^${name} \\d{6}-\\d{4}$`) });
 const scopeBox = (label: string) => page.getByRole("checkbox", { name: label });
 const startAgain = () => page.getByText(t("consent.request-invalid"));
+const retryButton = () => page.getByRole("button", { name: t("outside.retry") });
+/** The text of each primary button that shows: one per view (rules.md, section 7). */
+const primaries = () => [...document.querySelectorAll(".cn-button-variant-default")].map((button) => button.textContent);
 
 async function signInOnThePage(): Promise<void> {
   await identifier().fill("elin@example.com");
@@ -337,9 +342,15 @@ describe("signed in: the request (W1)", () => {
     for (const company of REQUEST.companies) {
       await expect.element(companyRadio(company.name)).toHaveAttribute("aria-checked", "false");
     }
-    // No filter for eight companies or fewer.
     expect(page.getByLabelText(t("consent.filter")).elements()).toEqual([]);
     expect(page.getByRole("alert").elements()).toEqual([]);
+  });
+
+  it("shows no filter above eight companies, the most that need none", async () => {
+    await renderApp(consentClient({ session: SESSION, request: { ...REQUEST, companies: madeUpCompanies(8).map(summaryOf) } }).client, address());
+    await expectRequestShown();
+    expect(page.getByRole("radio").elements()).toHaveLength(8);
+    expect(page.getByLabelText(t("consent.filter")).elements()).toEqual([]);
   });
 
   it("chooses no company for the person, also when there is one", async () => {
@@ -403,6 +414,32 @@ describe("signed in: the request (W1)", () => {
     const [input, options] = denyAuthorizationRequest.mock.calls[0] ?? [];
     expect(input).toEqual({ requestId: REQUEST_ID });
     expect(options?.idempotencyKey).toMatch(UUID);
+  });
+
+  it.each(["approve", "deny"] as const)("shows the start-again text, not the line of a page that leaves, when the browser shows the page again from its back-forward cache after an answered %s", async (action) => {
+    const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
+    const { client, calls } = consentClient({ session: SESSION });
+    await renderApp(client, address());
+    await expectRequestShown();
+    if (action === "approve") {
+      await chooseAndApprove();
+    } else {
+      aSecondPasses();
+      await denyButton().click();
+    }
+    const line = page.getByText(t("consent.leaving", { host: REQUEST.redirectHost }));
+    await expect.element(line).toBeVisible();
+    // A show that is not from the cache changes nothing.
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: false }));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await expect.element(line).toBeVisible();
+    // Back from the client: the browser gives the page back as it was, and its request is used up.
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    await expect.element(startAgain()).toBeVisible();
+    await expect.element(page.getByRole("heading", { level: 1, name: t("consent.title") })).toHaveFocus();
+    expect(line.elements()).toEqual([]);
+    expect(to).toHaveBeenCalledTimes(1);
+    expect(calls.filter((call) => call === "approveAuthorizationRequest" || call === "denyAuthorizationRequest")).toHaveLength(1);
   });
 
   it("does not leave for a redirect that is not https or http to this machine", async () => {
@@ -749,6 +786,33 @@ describe("the refusals", () => {
     await expect.element(companyRadio(COMPANY_B.name)).toHaveAttribute("aria-checked", "true");
   });
 
+  it("does not mark the company that the person chose while the approve of another ran, when that one gets 422 company-not-available: the page says that the program has no access, and Godkänn then sends the new one", async () => {
+    const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
+    const held = deferred<{ redirectTo: string }>();
+    const approveAuthorizationRequest = vi
+      .fn<Operations["approveAuthorizationRequest"]>()
+      .mockReturnValueOnce(held.promise)
+      .mockResolvedValueOnce({ redirectTo: REDIRECT_TO });
+    await renderApp(consentClient({ session: SESSION, approveAuthorizationRequest }).client, address());
+    await expectRequestShown();
+    await chooseAndApprove();
+    await expect.element(approveButton()).toHaveAttribute("aria-busy", "true");
+    await companyRadio(COMPANY_B.name).click();
+    held.reject(refusal(422, "company-not-available", "Made-up detail of company-not-available.", { pointer: "/companyId" }));
+    const message = page.getByRole("alert");
+    await expect.element(message.getByText(t("consent.not-approved"), { exact: true })).toBeVisible();
+    await expect.element(message).toHaveAttribute("data-look", "refusal");
+    await expect.element(message).toHaveFocus();
+    // The text at the company list names no company, so there it would speak of the one chosen now.
+    expect(page.getByText(t("consent.company-not-available")).elements()).toEqual([]);
+    await expect.element(page.getByRole("radiogroup", { name: t("consent.companies") })).not.toHaveAttribute("aria-invalid");
+    await expect.element(companyRadio(COMPANY_B.name)).toHaveAttribute("aria-checked", "true");
+    expect(retryButton().elements()).toEqual([]);
+    await approveButton().click();
+    await expect.poll(() => to.mock.calls).toEqual([[REDIRECT_TO]]);
+    expect(approveAuthorizationRequest.mock.calls.map(([input]) => input.companyId)).toEqual([COMPANY.id, COMPANY_B.id]);
+  });
+
   it("a BankID session's refusal in its own words, and the password sign-in it offers for the same request: approve's 422 bankid-session-not-allowed", async () => {
     const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
     const approveAuthorizationRequest = vi
@@ -801,6 +865,17 @@ describe("the refusals", () => {
     await expect.element(page.getByRole("heading", { level: 1, name: t("consent.title") })).toHaveFocus();
   });
 
+  it.each(["oidc", "password-personnummer"] as const)("shows the request, and no BankID refusal, to a session whose method is %s", async (method) => {
+    const { client, calls } = consentClient({ session: { ...SESSION, method } });
+    await renderApp(client, address());
+    await expectRequestShown();
+    await expect.element(approveButton()).toBeVisible();
+    await expect.element(denyButton()).toBeVisible();
+    expect(page.getByText(t("consent.bankid-session")).elements()).toEqual([]);
+    expect(page.getByRole("alert").elements()).toEqual([]);
+    expect(calls).toContain("getAuthorizationRequest");
+  });
+
   it("shows a failed logout of Logga in med lösenord, and its Försök igen sends the same key", async () => {
     const logout = vi.fn<Operations["logout"]>();
     const { client, browser } = consentClient({ session: { ...SESSION, method: "bankid" }, logout });
@@ -845,6 +920,19 @@ describe("the refusals", () => {
     await filter.fill("no such company");
     await expect.element(page.getByText(t("consent.no-filter-match"))).toBeVisible();
     expect(page.getByRole("radio").elements()).toHaveLength(0);
+  });
+
+  it("finds a company by its organisation number too, with its hyphen or without", async () => {
+    // Of the nine, the four with an even number have 599999-0129, the others 556000-0167 (madeUpCompanies).
+    await renderApp(consentClient({ session: SESSION, request: { ...REQUEST, companies: madeUpCompanies(9).map(summaryOf) } }).client, address());
+    await expectRequestShown();
+    const filter = page.getByLabelText(t("consent.filter"));
+    for (const typed of ["599999-0129", "5999990129"]) {
+      await filter.fill(typed);
+      await expect.poll(() => page.getByRole("radio").elements(), { message: typed }).toHaveLength(4);
+      await expect.element(companyRadio("Testbolaget Nummer 2 AB")).toBeVisible();
+      expect(page.getByText(t("consent.no-filter-match")).elements(), typed).toEqual([]);
+    }
   });
 
   it("keeps the chosen company in the list while the filter hides the others, so Godkänn sends the company that the list shows chosen", async () => {
@@ -900,6 +988,81 @@ describe("the refusals", () => {
     await expect.poll(() => to.mock.calls).toEqual([[REDIRECT_TO]]);
     const [first, second] = approveAuthorizationRequest.mock.calls;
     expect(second?.[1].idempotencyKey).toBe(first?.[1].idempotencyKey);
+  });
+
+  it.each(["approve", "deny"] as const)("keeps focus on Försök igen of a failed %s, which is busy while it runs, also when that try fails offline: it then needs a connection, and sends the same key once the browser is back", async (action) => {
+    const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    const held = deferred<{ redirectTo: string }>();
+    const sent = vi
+      .fn<(input: unknown, options: { readonly idempotencyKey: string }) => Promise<{ redirectTo: string }>>()
+      .mockRejectedValueOnce(refusal(500, "internal-error", "Made-up detail.", { errorId: ERROR_ID }))
+      .mockReturnValueOnce(held.promise)
+      .mockResolvedValueOnce({ redirectTo: action === "approve" ? REDIRECT_TO : DENIED_TO });
+    const what = serverFailed(action === "approve" ? t("consent.not-approved") : t("consent.not-denied"));
+    await renderApp(consentClient({ session: SESSION, ...(action === "approve" ? { approveAuthorizationRequest: sent } : { denyAuthorizationRequest: sent }) }).client, address());
+    await expectRequestShown();
+    if (action === "approve") {
+      await chooseAndApprove();
+    } else {
+      aSecondPasses();
+      await denyButton().click();
+    }
+    await expect.element(page.getByRole("alert")).toHaveFocus();
+    await userEvent.tab();
+    await expect.element(retryButton()).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => sent.mock.calls.length).toBe(2);
+    await expect.element(retryButton()).toHaveAttribute("aria-busy", "true");
+    await expect.element(retryButton()).toHaveFocus();
+    // A second Enter meanwhile sends nothing.
+    await userEvent.keyboard("{Enter}");
+    online.mockReturnValue(false);
+    held.reject(new TypeError("Failed to fetch"));
+    await expect.element(page.getByText(t("outside.offline"))).toBeVisible();
+    await expect.element(retryButton()).toHaveFocus();
+    await expect.element(retryButton()).toHaveAttribute("aria-disabled", "true");
+    await expect.element(retryButton()).toHaveAccessibleDescription(t("outside.needs-connection"));
+    await expect.element(page.getByRole("alert").getByText(what)).toBeVisible();
+    expect(sent).toHaveBeenCalledTimes(2);
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event("online"));
+    await expect.element(retryButton()).not.toHaveAttribute("aria-disabled");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => to.mock.calls).toEqual([[action === "approve" ? REDIRECT_TO : DENIED_TO]]);
+    expect(sent).toHaveBeenCalledTimes(3);
+    expect(new Set(sent.mock.calls.map(([, options]) => options.idempotencyKey)).size).toBe(1);
+  });
+
+  it("sends the last try's key again from Försök igen, when that try, with a changed choice, failed offline", async () => {
+    const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    const held = deferred<{ redirectTo: string }>();
+    const approveAuthorizationRequest = vi
+      .fn<Operations["approveAuthorizationRequest"]>()
+      .mockReturnValueOnce(held.promise)
+      .mockImplementationOnce(() => {
+        online.mockReturnValue(false);
+        return Promise.reject(new TypeError("Failed to fetch"));
+      })
+      .mockResolvedValueOnce({ redirectTo: REDIRECT_TO });
+    await renderApp(consentClient({ session: SESSION, approveAuthorizationRequest }).client, address());
+    await expectRequestShown();
+    await chooseAndApprove();
+    await companyRadio(COMPANY_B.name).click();
+    held.reject(refusal(500, "internal-error", "Made-up detail."));
+    await retryButton().click();
+    await expect.element(retryButton()).toHaveAttribute("aria-disabled", "true");
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event("online"));
+    await expect.element(retryButton()).not.toHaveAttribute("aria-disabled");
+    await retryButton().click();
+    await expect.poll(() => to.mock.calls).toEqual([[REDIRECT_TO]]);
+    const [first, second, third] = approveAuthorizationRequest.mock.calls;
+    expect([first, second, third].map((sent) => sent?.[0].companyId)).toEqual([COMPANY.id, COMPANY_B.id, COMPANY_B.id]);
+    // The second try may have reached the server: the third sends its key, so it gets the same answer.
+    expect(third?.[1].idempotencyKey).toBe(second?.[1].idempotencyKey);
+    expect(second?.[1].idempotencyKey).not.toBe(first?.[1].idempotencyKey);
   });
 
   it("lets a failed approve's Försök igen go when the person changes the company or a scope, and the next Godkänn sends the choice that the page shows, with a new key", async () => {
@@ -987,14 +1150,17 @@ describe("the refusals", () => {
     await expect.element(warning).toHaveAttribute("data-look", "warning");
   });
 
-  it("shows the server-failed look when the request cannot be read, and Försök igen reads it again", async () => {
-    const getAuthorizationRequest = vi
-      .fn<Operations["getAuthorizationRequest"]>()
-      .mockRejectedValueOnce(refusal(500, "internal-error", "Made-up detail."))
-      .mockResolvedValueOnce(REQUEST);
+  it.each([
+    ["the server-failed look", refusal(500, "internal-error", "Made-up detail."), serverFailed(t("consent.not-read"))],
+    ["a 429's text", refusal(429, "too-many-requests", "Made-up detail of too-many-requests."), "Made-up detail of too-many-requests."],
+    ["a 503's text", refusal(503, "server-busy", "Made-up detail of server-busy."), "Made-up detail of server-busy."],
+  ])("shows %s when the request cannot be read, with Försök igen as the view's one primary, which reads it again", async (_look, refused, text) => {
+    const getAuthorizationRequest = vi.fn<Operations["getAuthorizationRequest"]>().mockRejectedValueOnce(refused).mockResolvedValueOnce(REQUEST);
     await renderApp(consentClient({ session: SESSION, getAuthorizationRequest }).client, address());
-    await expect.element(page.getByRole("alert").getByText(serverFailed(t("consent.not-read")))).toBeVisible();
-    await page.getByRole("button", { name: t("outside.retry") }).click();
+    await expect.element(page.getByRole("alert").getByText(text)).toBeVisible();
+    await expect.element(retryButton()).toBeVisible();
+    expect(primaries()).toEqual([t("outside.retry")]);
+    await retryButton().click();
     await expectRequestShown();
     expect(getAuthorizationRequest).toHaveBeenCalledTimes(2);
   });
@@ -1014,6 +1180,62 @@ describe("the refusals", () => {
     // Avböj sends nothing while approve runs: one answer per request.
     expect(calls.filter((call) => call === "denyAuthorizationRequest")).toEqual([]);
     answer.resolve({ redirectTo: REDIRECT_TO });
+  });
+
+  it("keeps Avböj busy while deny runs, and Godkänn sends nothing meanwhile: one answer per request", async () => {
+    const answer = deferred<{ redirectTo: string }>();
+    const denyAuthorizationRequest = vi.fn<Operations["denyAuthorizationRequest"]>(() => answer.promise);
+    const { client, calls } = consentClient({ session: SESSION, denyAuthorizationRequest });
+    await renderApp(client, address());
+    await expectRequestShown();
+    await companyRadio(COMPANY.name).click();
+    aSecondPasses();
+    await denyButton().click();
+    await expect.element(denyButton()).toHaveAttribute("aria-busy", "true");
+    await denyButton().click({ force: true });
+    await approveButton().click();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(denyAuthorizationRequest).toHaveBeenCalledTimes(1);
+    expect(calls.filter((call) => call === "approveAuthorizationRequest")).toEqual([]);
+    answer.resolve({ redirectTo: DENIED_TO });
+  });
+});
+
+describe("a change of the person on the page", () => {
+  it("reads the request again for the person that another tab signed in, and keeps nothing of the one before: no company chosen, every scope kept", async () => {
+    const theirs = { ...REQUEST, companies: [summaryOf(COMPANY_B)] };
+    const { client, browser } = consentClient({ session: SESSION });
+    const getAuthorizationRequest = vi.fn<Operations["getAuthorizationRequest"]>(() => Promise.resolve(browser.session === ANOTHER_IN_COMPANY ? theirs : REQUEST));
+    await renderApp(fakeClient({ ...client, getAuthorizationRequest }), address());
+    await expectRequestShown();
+    await companyRadio(COMPANY_B.name).click();
+    await scopeBox(t("scope.bookkeeping")).click();
+    await expect.element(scopeBox(t("scope.bookkeeping"))).toHaveAttribute("aria-checked", "false");
+    browser.session = ANOTHER_IN_COMPANY;
+    const other = new BroadcastChannel(TAB_CHANNEL);
+    other.postMessage({ news: "signed-in" });
+    await expect.element(page.getByRole("region", { name: t("signed-in.label") }).getByText(ANOTHER_IN_COMPANY.user.email)).toBeVisible();
+    other.close();
+    await expectRequestShown();
+    expect(getAuthorizationRequest).toHaveBeenCalledTimes(2);
+    expect(companyRadio(COMPANY.name).elements()).toEqual([]);
+    await expect.element(companyRadio(COMPANY_B.name)).toHaveAttribute("aria-checked", "false");
+    await expect.element(scopeBox(t("scope.bookkeeping"))).toHaveAttribute("aria-checked", "true");
+  });
+});
+
+describe("a narrow page", () => {
+  it.each([
+    ["an e-mail address as a name", "elin.testsson.karlsson@ekonomi.example.com"],
+    ["a name of one long word", "Testkarlssonovningsbokforingsdotterlund"],
+  ])("does not scroll sideways at 360 px for a person with %s, whose name stays beside the logout, not under it", async (_case, name) => {
+    await page.viewport(360, 800);
+    await renderApp(consentClient({ session: { ...SESSION, user: { ...SESSION.user, name } } }).client, address());
+    await expectRequestShown();
+    await document.fonts.ready;
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(document.documentElement.clientWidth);
+    const text = page.getByText(t("signed-in.as", { name })).element();
+    expect(text.scrollWidth).toBeLessThanOrEqual(text.clientWidth);
   });
 });
 
@@ -1067,6 +1289,20 @@ describe("nothing kept (W1)", () => {
 });
 
 describe("offline and a hidden page", () => {
+  it("shows the bar over the signed-out form while the browser is offline, and Logga in needs a connection", async () => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    await renderApp(consentClient().client, address());
+    await expect.element(signInButton()).not.toHaveAttribute("aria-disabled");
+    expect(page.getByText(t("outside.offline")).elements()).toEqual([]);
+    online.mockReturnValue(false);
+    window.dispatchEvent(new Event("offline"));
+    await expect.element(page.getByRole("status").getByText(t("outside.offline"))).toBeVisible();
+    await expect.element(signInButton()).toHaveAttribute("aria-disabled", "true");
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event("online"));
+    await expect.element(page.getByText(t("outside.offline"))).not.toBeInTheDocument();
+  });
+
   it("shows the bar, not the server's failure, when the logout of who is signed in fails as the browser goes offline, and Logga ut then needs a connection", async () => {
     const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
     const logout = vi.fn<Operations["logout"]>(() => {
@@ -1232,7 +1468,8 @@ describe("leaving the page", () => {
         }),
     );
     const app = await renderApp(consentClient({ session: SESSION, getAuthorizationRequest }).client, address());
-    await expect.poll(() => getAuthorizationRequest.mock.calls.length).toBe(1);
+    // The page's file may load here for the first time, which takes longer than the poll's own second on a busy machine.
+    await expect.poll(() => getAuthorizationRequest.mock.calls.length, { timeout: 10_000 }).toBe(1);
     await app.shown.unmount();
     expect(signal?.aborted).toBe(true);
   });

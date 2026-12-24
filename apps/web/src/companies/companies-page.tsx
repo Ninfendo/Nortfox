@@ -87,7 +87,7 @@ export default function CompaniesPage({ session, notice }: { readonly session: S
       {notice !== undefined && (
         <p role="status" className="flex items-start gap-2 rounded-lg bg-ok-tint p-3 text-ok-ink">
           <CircleCheck aria-hidden className="mt-0.5 size-4 shrink-0" />
-          <span>{texts.text(notice)}</span>
+          <span className="min-w-0">{texts.text(notice)}</span>
         </p>
       )}
       <p className="text-muted-foreground">

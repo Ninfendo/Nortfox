@@ -17,12 +17,14 @@ Pages: `/login` (with BankID), `/companies`, `/oauth/authorize`, `/invitations/<
   | under 600 px (360 designed) | full width | 16 px | none, the page is the card |
   | 600 px and up (768, 1280 designed) | 400 px; consent 520 px; company picker 640 px | 24 px, 40 px above the word mark | `--card`, 1 px `--border`, `--radius-xl`, 32 px padding |
 
-  No page scrolls sideways. Fields, sign-in buttons and form buttons are 40 px tall on these pages, taller than `--control-h`, so every sign-in button matches the brand buttons.
+  No page scrolls sideways: a name or an address that is wider than the column breaks onto more lines. Fields, sign-in buttons and form buttons are 40 px tall on these pages, taller than `--control-h`, so every sign-in button matches the brand buttons.
 - **One primary per view.** On the login page it is `Logga in`. Buttons sit at full width in a column; a pair (`Tillbaka` and `Verifiera`, `Avböj` and `Godkänn`) sits side by side right-aligned from 600 px, stacked at full width under it, in Tab order.
 - **Failures** (rules.md section 5):
   - A refusal with a field pointer shows on its field. A refusal without one shows as one message at the top of the card (`--destructive-tint`, `circle-alert`), and focus moves to it.
   - 429 and 503: the server's text, `--warning-tint`, `clock`, no countdown.
   - The server failed: `--destructive-tint`, `server-off`, what did not happen (`Servern svarade inte som väntat. Du är inte inloggad.`), `Försök igen` (outline, so `Logga in` stays the one primary), and `Kopiera fel-ID` only when the answer carries an error id. A timeout after 30 seconds has no error id: `Servern svarade inte inom 30 sekunder. Du är inte inloggad.` and `Försök igen` only.
+  - `Försök igen` of an approval, a denial, an acceptance, a reset request, a reset or a recovery is busy while it runs. Its message stays until the answer comes, so focus stays on the button, also when that try fails offline.
+  - When the consent page or the invitation page cannot read what it shows, `Försök igen` is the view's one primary, also under a 429's or a 503's text.
   - Offline: a bar at the top, `Du är offline. Inloggning kräver anslutning.`, and every sign-in action is `aria-disabled` with the reason `Kräver anslutning`.
 - **Loading.** A skeleton only after 300 ms. A busy button keeps its label and gains a spinner.
 - **Secrets stay in page memory:** the token in a link's address, the login challenge, a recovery code, a TOTP secret, the address that sends the browser back to an AI client. Never stored, logged or put into `Kopiera fel-ID`. A reload of a token page starts again from the address.
@@ -169,13 +171,13 @@ NortFox's own page. An AI client asks to work in NortFox for its person, who app
 
 **Missing choices** explain on click: `Välj ett företag.` at the company list, focus on its first company, or on the filter when it shows none; `Behåll minst en behörighet.` at the scopes, focus on the first. When both are missing, focus goes to the company list.
 
-**After the answer** the browser goes back to the client at once. Meanwhile one line: `Skickar dig tillbaka till {host}.`
+**After the answer** the browser goes back to the client at once. Meanwhile one line: `Skickar dig tillbaka till {host}.` When the person comes back and the browser shows the page as it left it, from its back-forward cache, the page shows the start-again text of a request that no longer works, since the answer has used it up.
 
 **Errors.**
 - `authorization-request-invalid`, `answer-shown-once`, or no id: `Begäran gäller inte längre. Gå tillbaka till programmet och börja om.`
 - `bankid-session-not-allowed`: the you-may-not look, `Du är inloggad med BankID. Ett program kan bara få åtkomst när du har loggat in med lösenord.` and `Logga in med lösenord`, which logs out and shows the form for the same request.
 - No company: `Du har inte tillgång till något företag, så programmet kan inte få åtkomst.` and only `Avböj`.
-- `company-not-available`: `Du har inte längre tillgång till företaget. Välj ett annat.` at the company list, focus on the refused company.
+- `company-not-available`: `Du har inte längre tillgång till företaget. Välj ett annat.` at the company list, focus on the refused company. When the person has chosen another company while the approval ran, `Programmet har inte fått åtkomst.` shows above the buttons instead, and no company is marked: the text at the list would speak of the one chosen now.
 - `scope-not-requested`: `En av behörigheterna hör inte till begäran. Godkänn igen.` at the scopes, focus on the first.
 - `Försök igen` after a failed approval sends the choice that the page shows: a change of the company or the scopes takes the failure's message away.
 
@@ -202,22 +204,22 @@ NortFox's own page. An AI client asks to work in NortFox for its person, who app
 Opened from the invitation mail's `Acceptera inbjudan`. The link works once, for 14 days; a newer invitation stops it.
 
 - Heading `Inbjudan till {företag}`, then `{namn} har bjudit in dig till {företag}.` and `Inbjudan skickades till {namn}, {e-post}.` With a live session, who is signed in with `Logga ut från NortFox`.
-- `Hur vill du gå med?`: two radio cards, `Skapa ett nytt NortFox ID` and `Koppla ihop med befintligt NortFox ID`.
+- `Hur vill du gå med?`: two radio cards, `Skapa ett nytt NortFox ID` and `Koppla ihop med befintligt NortFox ID`. An invitation is accepted once, so while one way sends, the other's buttons are busy. What was typed in a way, its step and what it answered stay while the other way shows, and focus stays on the choice.
 
 **Skapa ett nytt NortFox ID.**
 - `Namn`, filled with the invitation's name, editable, 1 to 200 characters.
 - `E-post` as text: the new NortFox ID takes the invitation's address.
 - `Lösenord` (new password, rules.md section 3).
 - `Skapa NortFox ID` (primary).
-- Then the secret shown once (rules.md section 3): heading `Ditt NortFox ID är skapat`, `Lägg till NortFox i autentiseringsappen` (focus here), the QR code and the key, `Kopiera`, and `Nyckeln visas bara en gång. Lägg till den i appen innan du går vidare.` Then `Logga in`, which leads to the login page. The first sign-in takes the password and the first code. No recovery code is shown.
+- Then the secret shown once (rules.md section 3): heading `Ditt NortFox ID är skapat`, `Lägg till NortFox i autentiseringsappen` (focus here), the QR code and the key, `Kopiera`, and `Nyckeln visas bara en gång. Lägg till den i appen innan du går vidare.` Then `Logga in`, which leads to the login page. With another person's session live, it logs that session out first (working default). The first sign-in takes the password and the first code. No recovery code is shown.
 
-**Koppla ihop med befintligt NortFox ID.** The page always signs the person in here, also with a live session, so the invitation goes to the NortFox ID that signed in on this page. Password and code only: another sign-in would leave the page and lose the token. Then it accepts and goes to the company picker with the notice `Du är nu med i {företag}.`
+**Koppla ihop med befintligt NortFox ID.** The page always signs the person in here, also with a live session, so the invitation goes to the NortFox ID that signed in on this page. Password and code only: another sign-in would leave the page and lose the token. Then it accepts and goes to the company picker with the notice `Du är nu med i {företag}.` When the session has ended by then, the login page shows the notice instead.
 
 When the acceptance fails after the sign-in, the page keeps its choice and the session it made:
-- A new call can mend it: the server failed or gave no answer, the browser went offline, a 429 or a 503. What did not happen (`Inbjudan är inte accepterad.`, or the server's text) and `Försök igen` (primary) take the form's place, since a used code signs no one in again. `Försök igen` accepts with the session that the page made, never with another's: when the browser's session is no longer that one, the form asks for the sign-in again, under `Inbjudan är inte accepterad.`
-- Any other refusal, such as `already-member`: the server's text above the form, at its password step.
+- A new call can mend it: the server failed or gave no answer, the browser went offline, a 429 or a 503. What did not happen (`Inbjudan är inte accepterad.`, or the server's text) and `Försök igen` (primary) take the form's place, since a used code signs no one in again. `Försök igen` accepts with the session that the page made, never with another's: when the browser's session is no longer that one, the form asks for the sign-in again, under `Inbjudan är inte accepterad.` It does so too when the acceptance finds no session, a 401 or `sign-in-required`.
+- Any other refusal, such as `already-member`: the server's text above the form, at its password step. It goes when the next sign-in is sent.
 
-**A change of the browser's session**, from another tab or on the tab's return, leaves the page as it is, with its choice, its step and what the person has filled in. So do the pages of sections 8 and 9. Who is signed in follows the session. When `Logga ut från NortFox` goes with it, focus moves to the heading. Only when another tab tells of a change and the session then cannot be read does the server-failed look take the page away: after `Försök igen` the page shows its secret or its notice again, or starts from its first step.
+**A change of the browser's session**, from another tab or on the tab's return, leaves the page as it is, with its choice, its step and what the person has filled in. So do the pages of sections 8 and 9. Who is signed in follows the session as the page last read it. The page's own sign-in replaces that session, so the page then names no one until it has read the session again, whoever was signed in before. When `Logga ut från NortFox` goes with the session, focus moves to the heading. Two reads can take such a page away: the one after another tab's news, and the page's own after its change, such as a reset with a session live or an acceptance. When either cannot read the session, the server-failed look shows, and after its `Försök igen` the page shows its secret or its notice again, the picker follows an acceptance, or the page starts from its first step.
 
 **Errors.** `invitation-link-invalid`, one text for every cause: `Länken har blivit inaktiv. Be den som bjöd in dig att skicka en ny inbjudan.`, under the page's heading, `Inbjudan` when the page could not read the invitation. `email-taken` on the form. A field error at `/newIdentity/name` or `/newIdentity/password` on its field.
 
@@ -235,7 +237,7 @@ When the acceptance fails after the sign-in, the page keeps its choice and the s
 ### `/password-reset/<token>`
 
 - Heading `Återställ lösenord`, `Nytt lösenord` with its hint, `Tillbaka` (outline) and `Verifiera` (primary).
-- 204: the login page with `Ditt lösenord är ändrat. Logga in med det nya lösenordet.` Every session ends and every known device is forgotten, so the next sign-in asks for a code.
+- 204: the login page with `Ditt lösenord är ändrat. Logga in med det nya lösenordet.` Every session of the person ends and every known device is forgotten, so the next sign-in asks for a code. When another person's session lives on in the browser, the notice stands in the form's place with focus on it, and `Logga in` logs that session out and then shows the login page with the notice (working default).
 - `reset-link-invalid`, shown only after sending, since nothing checks the token on load: `Länken har gått ut eller har redan använts.` with `Be om en ny länk`.
 - Room is left above `Nytt lösenord` for a `Verifieringskod` field, if the owner chooses a mailed code instead of a link.
 
@@ -246,7 +248,8 @@ For a signed-out person whose NortFox ID has no personnummer, to change the pers
 - Heading `Använd återställningskod`. Two lines: `Har ditt NortFox ID inget personnummer kan du byta personlig e-post eller mobilnummer med återställningskoden.` and `Har du förlorat autentiseringsappen hjälper ett nytt mobilnummer inte. Be en systemadministratör att koppla bort ditt NortFox ID och bjuda in dig på nytt.`
 - `E-post`; `Återställningskod` (26 characters, any letter case, with or without hyphens, grouped `XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XX` when the field is left, `autocomplete="off"`, `spellcheck="false"`); `Vad vill du ändra?` with `Mobilnummer` and `Personlig e-post`; the new value (`Nytt mobilnummer` or `Ny personlig e-post`); `Fortsätt` (primary); the link `Tillbaka`.
 - A mobile number holds at once and the code is used up: the login page with `Mobilnumret är ändrat. Logga in som vanligt.`
-- A new e-mail address gets a six-digit code valid for 20 minutes. Step 2: `Vi har skickat en kod med sex siffror till {adress}. Koden gäller i 20 minuter.`, `Verifieringskod` and `Verifiera`. Only when that code is verified is the recovery code used up: the login page with `Din personliga e-post är ändrad. Logga in som vanligt.` `Tillbaka` returns to step 1 with the codes cleared and the rest kept (rules.md section 3), and uses nothing up.
+- A new e-mail address gets a six-digit code valid for 20 minutes. Step 2: `Vi har skickat en kod med sex siffror till {adress}. Koden gäller i 20 minuter.`, `Verifieringskod` and `Verifiera`. Only when that code is verified is the recovery code used up: the login page with `Din personliga e-post är ändrad. Logga in som vanligt.` Step 2 names the address that the code went to, and its call repeats what the first one sent, also when a field was changed while that call ran. `Tillbaka` returns to step 1 with the codes cleared and the rest kept (rules.md section 3), and uses nothing up.
+- With a session live, the notice stands in the form's place, as after a reset (section 8).
 - Refusals: `recovery-failed`, one text, `E-postadressen eller återställningskoden stämmer inte.`; `verification-failed` on the code field, `Koden stämmer inte.`; `mail-not-configured` and `email-taken` (at the second call): the server's text; 429.
 
 ## 10. API operations
@@ -257,7 +260,8 @@ For a signed-out person whose NortFox ID has no personnummer, to change the pers
 | `loginWithPassword` (`POST /v1/auth/password`; optional `authorizationRequestId`), `verifyTotp` (`POST /v1/auth/totp`) | login, consent, invitation |
 | `startOidcLogin` (`GET /v1/auth/oidc/{provider}/start`, a navigation) | login, consent |
 | `startBankIdLogin`, `collectBankIdLogin` (once a second), `confirmBankIdLogin` | BankID (2f) |
-| `listCompanies`, `listRecentCompanies`, `selectCompany`, `leaveCompany`, `logout` | company picker |
+| `listCompanies`, `listRecentCompanies`, `selectCompany`, `leaveCompany` | company picker |
+| `logout` | company picker, consent, invitation, reset, recovery |
 | `getAuthorizationRequest`, `approveAuthorizationRequest`, `denyAuthorizationRequest` | consent |
 | `getInvitation`, `acceptInvitation` | invitation |
 | `requestPasswordReset`, `resetPassword` | reset |

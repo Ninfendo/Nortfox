@@ -5,12 +5,14 @@
 // person of the spec's own, whom the owner invites through the client:
 // "Glömt ditt lösenord?" on the login page asks for a link, the spec reads
 // it from the mail sink, and the reset page sets a new password, which then
-// signs in, with a TOTP code since the reset forgot every device. The
-// request answers the same for an address that no one has, a made-up token
+// signs in. That a reset forgets every known device is the server's own
+// test (apps/server's password-reset.db.test.ts): this browser is known for
+// no one, so its sign-in takes a TOTP code either way. The request answers the same for an address that no one has, a made-up token
 // gets the reset page's one text, and the recovery screen gives one text
 // for a code that does not work. Every request of the pages goes to the
 // install's own origin, and each document carries D23's CSP. No page keeps
-// its token, its password or its code in its storage or history state, and
+// its token, its password or its code in its storage or history state, also
+// once the dead link's "Be om en ny länk" has led to the reset request, and
 // none has an IndexedDB database or a cache of the Cache API. Axe finds no
 // violation in light and in dark. The fixture fails each test on a request
 // that the app must not make, and on a violation of the CSP. The texts come
@@ -77,7 +79,7 @@ test("a reset through the mail sink sets a new password, which then signs in (W4
   expect(kept.databases).toEqual([]);
   expect(kept.caches).toEqual([]);
 
-  // The new password signs in; the reset forgot every device, so the sign-in takes a code.
+  // The new password signs in, with a code: this browser is no known device of hers.
   await signInHere(page, { ...maja, password: newPassword }, () => expect(page.getByRole("heading", { name: t("companies.title") })).toBeVisible());
   expect(others).toEqual([]);
 });
@@ -99,6 +101,13 @@ test("the reset request answers the same for an address that no one has, and a m
   expect(kept.caches).toEqual([]);
   await page.getByRole("link", { name: t("reset.ask-again") }).click();
   await expect(page).toHaveURL(/\/login\/forgot$/u);
+  await expect(page.getByRole("heading", { level: 1, name: t("forgot.title") })).toBeVisible();
+  // The link hands nothing on to the page after it.
+  const after = await keptBy(page);
+  expect(after.text.includes(token)).toBe(false);
+  expect(after.text.includes("ett nytt lösenord som ingen får")).toBe(false);
+  expect(after.databases).toEqual([]);
+  expect(after.caches).toEqual([]);
   expect(others).toEqual([]);
 });
 

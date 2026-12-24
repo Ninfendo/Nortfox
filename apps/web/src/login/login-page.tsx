@@ -75,7 +75,7 @@ export function LoginPage({ notice }: LoginPageProps) {
       {notice !== undefined && (
         <p role="status" className="flex items-start gap-2 rounded-lg bg-ok-tint p-3 text-ok-ink">
           <CircleCheck aria-hidden className="mt-0.5 size-4 shrink-0" />
-          <span>{texts.text(notice)}</span>
+          <span className="min-w-0">{texts.text(notice)}</span>
         </p>
       )}
       {methods !== undefined && hasSignInButtons(methods) && (

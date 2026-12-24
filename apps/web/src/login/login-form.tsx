@@ -23,7 +23,8 @@
 // the radio (login.md, section 7). A page whose own call follows the
 // sign-in, as the invitation page's acceptance does, can keep "Logga in"
 // busy while that call runs, also when the form shows anew meanwhile, so no
-// second sign-in starts.
+// second sign-in starts. Such a page can also hear when an attempt starts
+// and ends (onBusy), so what it does beside the form waits for it.
 
 import { Button, Field, FieldError, FieldLabel, Input } from "@nortfox/ui";
 import { CircleAlert, Clock, Eye, EyeOff } from "lucide-react";
@@ -85,9 +86,11 @@ export interface LoginFormProps {
   readonly takesFocus?: boolean | undefined;
   /** The page's own call after the sign-in runs: "Logga in" is busy, and takes no click and no Enter, also when the form shows anew meanwhile. */
   readonly busy?: boolean | undefined;
+  /** An attempt starts (true) and has ended (false), for a page that holds other calls meanwhile. */
+  readonly onBusy?: ((busy: boolean) => void) | undefined;
 }
 
-export function LoginForm({ refusal, online, onSignedIn, onOffline, requestId, links = false, takesFocus = true, busy: pageBusy = false }: LoginFormProps) {
+export function LoginForm({ refusal, online, onSignedIn, onOffline, requestId, links = false, takesFocus = true, busy: pageBusy = false, onBusy }: LoginFormProps) {
   const { t } = texts;
   const client = useClient();
   const id = useId();
@@ -131,6 +134,7 @@ export function LoginForm({ refusal, online, onSignedIn, onOffline, requestId, l
     setErrors({});
     setMessage(undefined);
     setBusy(true);
+    onBusy?.(true);
     try {
       if (step.name === "password") {
         const answer = await call((options) => client.loginWithPassword({ identifier: values.identifier, password: values.password, ...(requestId === undefined ? {} : { authorizationRequestId: requestId }) }, options));
@@ -148,6 +152,7 @@ export function LoginForm({ refusal, online, onSignedIn, onOffline, requestId, l
       fail(failureOf(error));
     } finally {
       setBusy(false);
+      onBusy?.(false);
     }
   };
 
