@@ -26,6 +26,7 @@ import { describe, expect, it } from "vitest";
 import { InstallKey } from "./auth/install-key.ts";
 import { testCertificates } from "../test/bankid-certificates.ts";
 import { installKeyOf, serverConfig } from "./config.ts";
+import { bankIdProviderOf } from "./modules/auth/bankid/settings.ts";
 
 const SECRET = "4b6d8f0a2c4e6b8d0f1a3c5e7b9d1f3a5c7e9b0d2f4a6c8e0b1d3f5a7c9e1b3d";
 const FILE = "/run/secrets/install-key";
@@ -357,7 +358,7 @@ describe("the BankID provider", () => {
     },
   );
 
-  it("no setting selects the fake or the stand-in, and no setting sets BankID's address, its root or the time-out of a call, which a collect's lease counts on: the server reads BankID's four settings and the gone one, and no other", { timeout: 60_000 }, () => {
+  it("no setting selects the fake or the stand-in, and no setting sets BankID's address, its root or the time-out of a call, which a collect's lease counts on: BankID reads its four settings and the gone one, and no other, and with the three the server reads no setting that it does not read without them, but those", { timeout: 60_000 }, () => {
     const elsewhere = Object.fromEntries(
       ["NORTFOX_BANKID", "NORTFOX_BANKID_FAKE", "BANKID_PROVIDER", "NORTFOX_TEST_BANKID", "NORTFOX_BANKID_URL", "NORTFOX_BANKID_BASE_URL", "NORTFOX_BANKID_ROOT", "NORTFOX_BANKID_CA_FILE", "NORTFOX_BANKID_STAND_IN", "NORTFOX_BANKID_TIMEOUT_MS"].map(
         (name) => [name, name.endsWith("URL") ? "https://127.0.0.1:8443/rp/v6.0/" : name.endsWith("_MS") ? "60000" : "fake"],
@@ -365,27 +366,52 @@ describe("the BankID provider", () => {
     );
     // With none of the three, none of the others gives a provider.
     expect(serverConfig({ ...ENV, ...elsewhere }, files(`7\n${SECRET}\n`)).bankId).toBeUndefined();
-    // With the three, the server reads only BankID's own settings: none of the others can point it at another service or another root, or change the time-out of a call (relying-party.ts, REQUEST_TIMEOUT_MS), which the lease of a collect's ask counts on (orders.ts, BANKID_ASK_LEASE_MS).
-    const read: string[] = [];
-    const settings: Readonly<Record<string, string | undefined>> = { ...ENV, ...BANKID, ...elsewhere };
-    const recording = new Proxy(settings, {
-      get: (target, name) => {
-        if (typeof name !== "string") {
-          return undefined;
-        }
-        read.push(name);
-        return target[name];
-      },
-    });
+    // With the three, the server reads only BankID's own settings: none of the others, whatever its name, can point it at another service or another root, or change the time-out of a call (relying-party.ts, REQUEST_TIMEOUT_MS), which the lease of a collect's ask counts on (orders.ts, BANKID_ASK_LEASE_MS).
+    const OWN = ["NORTFOX_BANKID_CERTIFICATE_FILE", "NORTFOX_BANKID_ENVIRONMENT", "NORTFOX_BANKID_PASSPHRASE_FILE", "NORTFOX_BANKID_PROVIDER", "NORTFOX_TEST_INSTALL"];
+    /** The names that a call reads from the settings, sorted, through a recorder that counts a look, an `in` and a list of the names as reads. */
+    function namesRead(settings: Readonly<Record<string, string | undefined>>, call: (env: Readonly<Record<string, string | undefined>>) => void): string[] {
+      const read = new Set<string>();
+      const record = (name: string | symbol): void => {
+        read.add(typeof name === "string" ? name : "(a symbol)");
+      };
+      call(
+        new Proxy(settings, {
+          get: (target, name) => {
+            record(name);
+            return typeof name === "string" ? target[name] : undefined;
+          },
+          has: (target, name) => {
+            record(name);
+            return Reflect.has(target, name);
+          },
+          ownKeys: (target) => {
+            record("(the list of every name)");
+            return Reflect.ownKeys(target);
+          },
+        }),
+      );
+      return [...read].sort();
+    }
     const { text, bytes } = bankIdFiles();
-    expect(serverConfig(recording, text, undefined, bytes).bankId).toBeDefined();
-    expect([...new Set(read.filter((name) => /BANKID|TEST/.test(name)))].sort()).toEqual([
-      "NORTFOX_BANKID_CERTIFICATE_FILE",
-      "NORTFOX_BANKID_ENVIRONMENT",
-      "NORTFOX_BANKID_PASSPHRASE_FILE",
-      "NORTFOX_BANKID_PROVIDER",
-      "NORTFOX_TEST_INSTALL",
-    ]);
+    const withBankId = { ...ENV, ...BANKID, ...elsewhere };
+    // BankID's own reader reads its four settings and the gone one, and no other: the whole set, with no filter of the names.
+    expect(
+      namesRead(withBankId, (env) => {
+        expect(bankIdProviderOf(env, text, bytes)).toBeDefined();
+      }),
+    ).toEqual(OWN);
+    // The server reads no setting with the three that it does not read without them, but BankID's own: a setting that only an install with BankID reads would be one that sets something of BankID.
+    const without = namesRead({ ...ENV, ...elsewhere }, (env) => {
+      expect(serverConfig(env, text, undefined, bytes).bankId).toBeUndefined();
+    });
+    const withThree = namesRead(withBankId, (env) => {
+      expect(serverConfig(env, text, undefined, bytes).bankId).toBeDefined();
+    });
+    expect(withThree).toEqual([...new Set([...without, ...OWN])].sort());
+    // And with or without the three, of the names that hold BANKID or TEST, the server reads BankID's own alone, none of the others above.
+    for (const names of [without, withThree]) {
+      expect(names.filter((name) => /BANKID|TEST/.test(name))).toEqual(OWN);
+    }
   });
 
   it("no file of the build imports the fake or the stand-in: no file under apps/server/src but a test names a file of apps/server/test/bankid*.ts, the fake's class or the stand-in's maker", () => {
