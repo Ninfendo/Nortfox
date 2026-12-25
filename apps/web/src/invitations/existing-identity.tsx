@@ -25,7 +25,10 @@
 // whose session its sign-in made, beside the acceptance, and "Försök igen"
 // reads the session once more: when another tab has signed in another
 // person since, or the session has ended, or the page could not read whose
-// it was, the form asks for a sign-in on the page again.
+// it was, the form asks for a sign-in on the page again. A connection that
+// is lost right after the sign-in takes both calls, so that last case is
+// the common one offline: a later read alone does not say whose sign-in
+// made the session.
 //
 // The session that the page's sign-in made lives on when the acceptance
 // fails, though the app has not read it: signedInHere says so, for the page

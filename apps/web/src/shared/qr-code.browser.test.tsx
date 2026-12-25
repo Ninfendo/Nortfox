@@ -5,7 +5,10 @@
 // a white tile with a quiet zone of four modules, never inverted, also in
 // the dark look and under the system's forced colours, with no filter or
 // blend on its way to the page. The path
-// draws the matrix's dark modules and nothing else. No img, no data: or
+// draws the matrix's dark modules and nothing else, and a picture of the
+// code, as the screen shows it, has each module in its colour, the quiet
+// zone's too: a stroke, a shift or a see-through path leaves the path's
+// text as it is, and no app could read the code. No img, no data: or
 // blob: address, and no text of SVG: the page draws the path itself, so the
 // CSP's img-src 'self' holds. The text encoded is made up.
 
@@ -24,6 +27,8 @@ const { t } = translator("sv", sv);
 
 /** A made-up otpauth URI, as acceptInvitation gives one. */
 const URI = "otpauth://totp/NortFox:nora.vik%40example.org?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=NortFox";
+/** The same for a long address, whose code has more and smaller modules. */
+const LONG_URI = URI.replace("nora.vik%40example.org", "alexandra.fjallstrom%40ekonomiavdelningen.example.org");
 
 /**
  * The dark modules that a path of rectangles, one row each, draws, as a
@@ -45,6 +50,27 @@ function modulesOf(path: string, size: number): boolean[][] {
   }
   expect(read.join(""), "the path holds only rectangles of one row").toBe(path);
   return matrix;
+}
+
+/** The modules of the picture that the screen shows of the code: whether each is dark at its centre, or "neither" for a colour that is not black or white. */
+async function paintedModules(svg: Element, size: number): Promise<(boolean | "neither")[][]> {
+  const base64 = await page.screenshot({ element: svg, save: false });
+  const picture = await createImageBitmap(new Blob([Uint8Array.from(atob(base64), (character) => character.charCodeAt(0))]));
+  const canvas = new OffscreenCanvas(picture.width, picture.height);
+  const context = canvas.getContext("2d");
+  if (context === null) {
+    throw new Error("The browser gives no canvas to read the picture.");
+  }
+  context.drawImage(picture, 0, 0);
+  const { data } = context.getImageData(0, 0, picture.width, picture.height);
+  const at = (module: number, length: number) => Math.floor(((module + 0.5) * length) / size);
+  return Array.from({ length: size }, (_row, y) =>
+    Array.from({ length: size }, (_column, x) => {
+      const pixel = (at(y, picture.height) * picture.width + at(x, picture.width)) * 4;
+      const colour = [...data.slice(pixel, pixel + 3)];
+      return colour.every((part) => part < 32) ? true : colour.every((part) => part > 223) ? false : "neither";
+    }),
+  );
 }
 
 afterEach(async () => {
@@ -122,6 +148,26 @@ describe("QrCode", () => {
     expect(path === null ? "" : getComputedStyle(path).fill).toBe("rgb(0, 0, 0)");
     const tile = svg.parentElement;
     expect(tile === null ? "" : getComputedStyle(tile).backgroundColor).toBe("rgb(255, 255, 255)");
+  });
+
+  it.each([
+    ["the light look", "light", "none", URI],
+    ["the light look, for a long address", "light", "none", LONG_URI],
+    ["the dark look", "dark", "none", URI],
+    ["a dark contrast theme", "dark", "active", URI],
+  ] as const)("shows each module of the matrix in its colour on the screen, with the quiet zone white, in %s", async (_case, mode, forced, text) => {
+    await setColourScheme(mode);
+    await setForcedColours(forced);
+    await showAppearance({ ...DEFAULT_APPEARANCE, mode }).ready;
+    try {
+      await render(<QrCode text={text} label={t("invitation.qr-code")} />);
+      const image = page.getByRole("img", { name: t("invitation.qr-code") });
+      await expect.element(image).toBeVisible();
+      const { size, data } = encode(text, { border: 4, ecc: "M" });
+      expect(await paintedModules(image.element(), size)).toEqual(data);
+    } finally {
+      await showAppearance(DEFAULT_APPEARANCE).ready;
+    }
   });
 
   it("loads no image: no img element, and no data: or blob: address anywhere", async () => {

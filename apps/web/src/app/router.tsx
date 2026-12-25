@@ -26,9 +26,10 @@
 // not drop: a form half filled in, the second step of a recovery, or an
 // acceptance that runs or has failed. So they stay as they are when the
 // session changes: their address keys the routes, signed out and signed in.
-// The consent page asks for an answer about the person and the company, so
-// it mounts anew with them, as the app's own pages do.
-// Such a page may send the person
+// The consent page asks for one person's answer, so it mounts anew with the
+// person. It stays as it is when the session's company changes, such as by a
+// choice in another tab: the person picks the answer's company on the page.
+// A page outside the app may send the person
 // on, with a notice for the next page (landing.ts): the router keeps it in
 // memory, takes the person there as soon as the session's routes hold that
 // page, and drops it once the person leaves the page that gave it or the
@@ -91,6 +92,9 @@ const Frame = lazyPage(() => import("../frame/frame.tsx"));
 
 /** The pages that a change of the session leaves as they are. */
 const STAYS = ["/invitations/:token", "/password-reset/:token", "/login/forgot", "/login/recovery"] as const;
+
+/** The consent page, which is the person's, whatever company the session has: a change of the person alone mounts it anew. */
+const OF_THE_PERSON = "/oauth/authorize";
 
 /**
  * The person and the company of the routes, and the address where they last
@@ -292,7 +296,7 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
         return <GoTo to={pending} replace />;
       }
       return (
-        <ReadableRoutes key={stays ?? key}>
+        <ReadableRoutes key={stays ?? (matchPath(OF_THE_PERSON, pathname) === null ? key : user)}>
           <Route
             path="/companies"
             element={

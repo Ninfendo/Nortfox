@@ -197,6 +197,16 @@ describe("Glömt ditt lösenord? (W4)", () => {
     await expect.element(emailField()).toHaveFocus();
   });
 
+  it("takes an address of spaces alone for an empty one, with the field's own text and no call", async () => {
+    const requestPasswordReset = vi.fn<Operations["requestPasswordReset"]>(() => Promise.resolve());
+    await renderApp(resetClient({ requestPasswordReset }).client, "/login/forgot");
+    await emailField().fill("  ");
+    await sendButton().click();
+    await expect.element(emailField()).toHaveAccessibleDescription(t("forgot.email-missing"));
+    await expect.element(emailField()).toHaveFocus();
+    expect(requestPasswordReset).not.toHaveBeenCalled();
+  });
+
   it("takes a failed request's message away when the person then sends an empty field, by Skicka or by Försök igen, which sends nothing", async () => {
     const requestPasswordReset = vi.fn<Operations["requestPasswordReset"]>(() => Promise.reject(refusal(500, "internal-error", "Made-up detail.")));
     await renderApp(resetClient({ requestPasswordReset }).client, "/login/forgot");
@@ -346,6 +356,8 @@ describe("the reset page (W4)", () => {
     // Also when "Visa lösenord" shows it as text, no spell checker reads it.
     await expect.element(newPassword()).toHaveAttribute("spellcheck", "false");
     await expect.element(page.getByText(t("invitation.password-hint"))).toBeVisible();
+    // Tied to its field, so a screen reader reads it when the field takes focus (rules.md, section 3).
+    await expect.element(newPassword()).toHaveAccessibleDescription(t("invitation.password-hint"));
     await newPassword().fill(NEW_PASSWORD);
     await verifyButton().click();
     await expect.element(resetNotice()).toBeVisible();

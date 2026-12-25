@@ -36,8 +36,10 @@
 // The calls take no key, so "Försök igen" is a new call. It is busy while
 // it runs, and keeps its message and focus. It checks the step's fields
 // first, as the step's own button does, so a field that the person changed
-// or "Tillbaka" cleared since the failure is never sent empty or badly
-// formed.
+// or "Tillbaka" cleared since the failure is never sent empty, nor a text
+// that is no recovery code or a mailed code with fewer than six digits. Any
+// other bad value, such as an address of a bad form, goes to the server,
+// whose text shows on the field.
 //
 // Slice 2g's parts 3 to 5 read this screen: its route, /login/recovery, its
 // default export RecoveryPage({ onLand, notice }) and groupedRecoveryCode.

@@ -21,7 +21,7 @@ import { sv, translator } from "@nortfox/i18n";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { setColourScheme } from "../../test/colour-scheme.ts";
-import { ANOTHER_IN_COMPANY, COMPANY, COMPANY_B, NO_METHODS, SESSION, SIGNED_OUT, deferred, fakeClient, madeUpCompanies, refusal } from "../../test/fake-client.ts";
+import { ANOTHER_IN_COMPANY, COMPANY, COMPANY_B, NO_METHODS, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, SIGNED_OUT, deferred, fakeClient, madeUpCompanies, refusal } from "../../test/fake-client.ts";
 import { setForcedColours } from "../../test/forced-colours.ts";
 import { expectNowhere } from "../../test/nowhere.ts";
 import { renderApp, renderAppInHistory } from "../../test/render-app.tsx";
@@ -121,6 +121,8 @@ const companyRadio = (name: string) => page.getByRole("radio", { name: new RegEx
 const scopeBox = (label: string) => page.getByRole("checkbox", { name: label });
 const startAgain = () => page.getByText(t("consent.request-invalid"));
 const retryButton = () => page.getByRole("button", { name: t("outside.retry") });
+/** The line of a page that goes back to the client, a status. */
+const leavingLine = () => page.getByRole("status").filter({ hasText: t("consent.leaving", { host: REQUEST.redirectHost }) });
 /** The text of each primary button that shows: one per view (rules.md, section 7). */
 const primaries = () => [...document.querySelectorAll(".cn-button-variant-default")].map((button) => button.textContent);
 /** The scopes and the companies, each a group that says what is wrong with its choice. */
@@ -320,6 +322,19 @@ describe("signed out: the sign-in on the page (W2)", () => {
     expect(app.location()).toBe(at);
   });
 
+  it("shows the form alone, with no alert, when the sign-in methods cannot be read, and the password still signs in", async () => {
+    const getLoginMethods = vi.fn<Operations["getLoginMethods"]>(() => Promise.reject(refusal(500, "internal-error", "Made-up detail.")));
+    await renderApp(consentClient({ getLoginMethods }).client, address());
+    await expect.element(signInButton()).toBeVisible();
+    await expect.poll(() => getLoginMethods.mock.calls.length).toBe(1);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(page.getByRole("alert").elements()).toEqual([]);
+    expect(document.querySelectorAll("[data-sign-in]")).toHaveLength(0);
+    expect(page.getByText(t("login.or"), { exact: true }).elements()).toEqual([]);
+    await signInOnThePage();
+    await expectRequestShown();
+  });
+
   it("offers the login page's links under the form, Glömt ditt lösenord? and Använd återställningskod", async () => {
     await renderApp(consentClient().client, address());
     await expect.element(page.getByRole("link", { name: t("login.forgot") })).toHaveAttribute("href", "/login/forgot");
@@ -441,7 +456,9 @@ describe("signed in: the request (W1)", () => {
     const [input, options] = approveAuthorizationRequest.mock.calls[0] ?? [];
     expect(input).toEqual({ requestId: REQUEST_ID, companyId: COMPANY_B.id, scopes: ["profile", "bookkeeping"] });
     expect(options?.idempotencyKey).toMatch(UUID);
-    await expect.element(page.getByText(t("consent.leaving", { host: REQUEST.redirectHost }))).toBeVisible();
+    // The line took the place of the page, with the button that had focus: focus moves to it, so a screen reader reads it.
+    await expect.element(leavingLine()).toBeVisible();
+    await expect.element(leavingLine()).toHaveFocus();
   });
 
   it("denies with a key once the gate has opened, and goes at once to redirectTo through leaveFor", async () => {
@@ -456,6 +473,8 @@ describe("signed in: the request (W1)", () => {
     const [input, options] = denyAuthorizationRequest.mock.calls[0] ?? [];
     expect(input).toEqual({ requestId: REQUEST_ID });
     expect(options?.idempotencyKey).toMatch(UUID);
+    await expect.element(leavingLine()).toBeVisible();
+    await expect.element(leavingLine()).toHaveFocus();
   });
 
   it.each(["approve", "deny"] as const)("shows the start-again text, not the line of a page that leaves, when the browser shows the page again from its back-forward cache after an answered %s", async (action) => {
@@ -521,6 +540,24 @@ describe("signed in: the request (W1)", () => {
     // With a company chosen, the scopes are the first error: focus moves to their first checkbox.
     await expect.element(scopeBox(t("scope.profile"))).toHaveFocus();
     expect(calls.filter((call) => call === "approveAuthorizationRequest")).toEqual([]);
+  });
+
+  it("takes a scope back that the person ticks again: it is checked, Behåll minst en behörighet. goes at once, and Godkänn sends that scope", async () => {
+    const approveAuthorizationRequest = vi.fn<Operations["approveAuthorizationRequest"]>(() => Promise.resolve({ redirectTo: REDIRECT_TO }));
+    await renderApp(consentClient({ session: SESSION, approveAuthorizationRequest }).client, address());
+    await expectRequestShown();
+    for (const label of [t("scope.profile"), t("scope.companies"), t("scope.bookkeeping")]) {
+      await scopeBox(label).click();
+    }
+    await chooseAndApprove();
+    await expect.element(scopeGroup()).toHaveAccessibleDescription(t("consent.keep-one-scope"));
+    await scopeBox(t("scope.companies")).click();
+    await expect.element(scopeBox(t("scope.companies"))).toHaveAttribute("aria-checked", "true");
+    await expect.element(scopeBox(t("scope.profile"))).toHaveAttribute("aria-checked", "false");
+    await expect.element(page.getByText(t("consent.keep-one-scope"))).not.toBeInTheDocument();
+    await expect.element(scopeGroup()).toHaveAccessibleDescription("");
+    await approveButton().click();
+    await expect.poll(() => approveAuthorizationRequest.mock.calls.map(([input]) => input)).toEqual([{ requestId: REQUEST_ID, companyId: COMPANY.id, scopes: ["companies"] }]);
   });
 });
 
@@ -1009,6 +1046,29 @@ describe("the refusals", () => {
     expect(primaries()).toEqual(expected);
   });
 
+  it.each([
+    ["Logga ut från NortFox", SESSION, t("session.logout")],
+    ["Logga in med lösenord", { ...SESSION, method: "bankid" as const }, t("consent.sign-in-with-password")],
+  ] as const)("keeps %s busy while its logout runs, so a second click and Enter send nothing", async (_case, session, button) => {
+    const held = deferred<undefined>();
+    const logout = vi.fn<Operations["logout"]>();
+    const { client, browser } = consentClient({ session, logout });
+    logout.mockImplementation(async () => {
+      await held.promise;
+      browser.session = undefined;
+    });
+    await renderApp(client, address());
+    const logsOut = page.getByRole("button", { name: button });
+    await logsOut.click();
+    await expect.element(logsOut).toHaveAttribute("aria-busy", "true");
+    await logsOut.click({ force: true });
+    await userEvent.keyboard("{Enter}");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(logout).toHaveBeenCalledTimes(1);
+    held.resolve(undefined);
+    await expect.element(page.getByRole("heading", { level: 1, name: t("consent.sign-in-title") })).toBeVisible();
+  });
+
   it("shows the empty state to a person with no company, with Avböj alone", async () => {
     const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
     await renderApp(consentClient({ session: SESSION, request: { ...REQUEST, companies: [] } }).client, address());
@@ -1016,6 +1076,10 @@ describe("the refusals", () => {
     expect(approveButton().elements()).toEqual([]);
     expect(page.getByRole("radiogroup").elements()).toEqual([]);
     expect(page.getByRole("checkbox").elements()).toEqual([]);
+    // Who is signed in shows here too, with the way to log out: the person may have another NortFox ID with a company.
+    const signedIn = page.getByRole("region", { name: t("signed-in.label") });
+    await expect.element(signedIn.getByText(t("signed-in.as", { name: SESSION.user.name }))).toBeVisible();
+    await expect.element(signedIn.getByRole("button", { name: t("session.logout") })).toBeVisible();
     aSecondPasses();
     await denyButton().click();
     await expect.poll(() => to.mock.calls).toEqual([[DENIED_TO]]);
@@ -1339,7 +1403,7 @@ describe("the refusals", () => {
     expect(denyAuthorizationRequest.mock.calls[1]?.[1].idempotencyKey).toBe(denyAuthorizationRequest.mock.calls[0]?.[1].idempotencyKey);
   });
 
-  it("shows a deny's failure, and a 429's text in the warning look", async () => {
+  it("shows a deny's failure, and a 429's text in the warning look, and moves focus to each: the second takes the place of the first, with the button that had focus", async () => {
     const denyAuthorizationRequest = vi
       .fn<Operations["denyAuthorizationRequest"]>()
       .mockRejectedValueOnce(refusal(500, "internal-error", "Made-up detail."))
@@ -1349,10 +1413,12 @@ describe("the refusals", () => {
     aSecondPasses();
     await denyButton().click();
     await expect.element(page.getByRole("alert").getByText(serverFailed(t("consent.not-denied")))).toBeVisible();
+    await expect.element(page.getByRole("alert")).toHaveFocus();
     await page.getByRole("button", { name: t("outside.retry") }).click();
     const warning = page.getByRole("alert");
     await expect.element(warning.getByText("Made-up detail of too-many-requests.")).toBeVisible();
     await expect.element(warning).toHaveAttribute("data-look", "warning");
+    await expect.element(warning).toHaveFocus();
   });
 
   it.each([
@@ -1403,6 +1469,49 @@ describe("the refusals", () => {
     expect(denyAuthorizationRequest).toHaveBeenCalledTimes(1);
     expect(calls.filter((call) => call === "approveAuthorizationRequest")).toEqual([]);
     answer.resolve({ redirectTo: DENIED_TO });
+  });
+});
+
+describe("a change of the session's company on the page", () => {
+  it("keeps the scopes kept, the company chosen and an approve that runs, when the same person chooses a company in another tab: that company has no part in the answer", async () => {
+    const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
+    const answer = deferred<{ redirectTo: string }>();
+    const approveAuthorizationRequest = vi.fn<Operations["approveAuthorizationRequest"]>(() => answer.promise);
+    const { client, browser, calls } = consentClient({ session: SESSION, approveAuthorizationRequest });
+    await renderApp(client, address());
+    await expectRequestShown();
+    await scopeBox(t("scope.bookkeeping")).click();
+    await companyRadio(COMPANY_B.name).click();
+    /** The page has read the session again, and what it gives has reached the screen. */
+    const readAgain = async (tell: () => void) => {
+      const reads = () => calls.filter((call) => call === "getSession").length;
+      const before = reads();
+      tell();
+      await expect.poll(reads).toBeGreaterThan(before);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    };
+    const other = new BroadcastChannel(TAB_CHANNEL);
+    browser.session = SESSION_IN_COMPANY;
+    await readAgain(() => {
+      other.postMessage({ news: "company" });
+    });
+    other.close();
+    await expect.element(scopeBox(t("scope.bookkeeping"))).toHaveAttribute("aria-checked", "false");
+    await expect.element(companyRadio(COMPANY_B.name)).toHaveAttribute("aria-checked", "true");
+    aSecondPasses();
+    await approveButton().click();
+    await expect.element(approveButton()).toHaveAttribute("aria-busy", "true");
+    // The next change comes with the tab's return.
+    browser.session = SESSION_IN_B;
+    await readAgain(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await expect.element(approveButton()).toHaveAttribute("aria-busy", "true");
+    answer.resolve({ redirectTo: REDIRECT_TO });
+    await expect.element(leavingLine()).toBeVisible();
+    expect(to.mock.calls).toEqual([[REDIRECT_TO]]);
+    expect(approveAuthorizationRequest.mock.calls.map(([input]) => input)).toEqual([{ requestId: REQUEST_ID, companyId: COMPANY_B.id, scopes: ["profile", "companies"] }]);
+    expect(calls.filter((call) => call === "getAuthorizationRequest")).toHaveLength(1);
   });
 });
 
@@ -1634,6 +1743,19 @@ describe("offline and a hidden page", () => {
     online.mockReturnValue(true);
     window.dispatchEvent(new Event("online"));
     await expect.element(page.getByText(t("outside.offline"))).not.toBeInTheDocument();
+  });
+
+  it("gives a provider's button on the signed-out form the reason while the browser is offline, and a click leaves for no address", async () => {
+    const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
+    await renderApp(consentClient({ loginMethods: { bankId: false, oidcProviders: [{ id: "google", name: "Google", kind: "google" }], logos: [] } }).client, address());
+    const google = page.getByRole("button", { name: t("login.with-google") });
+    await expect.element(google).not.toHaveAttribute("aria-disabled");
+    goOffline();
+    await expect.element(google).toHaveAttribute("aria-disabled", "true");
+    await expect.element(google).toHaveAccessibleDescription(t("outside.needs-connection"));
+    await google.click({ force: true });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(to).not.toHaveBeenCalled();
   });
 
   it("shows the bar, not the server's failure, when the logout of who is signed in fails as the browser goes offline, and Logga ut then needs a connection", async () => {

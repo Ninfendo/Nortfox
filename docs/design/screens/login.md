@@ -25,7 +25,7 @@ Pages: `/login` (with BankID), `/companies`, `/oauth/authorize`, `/invitations/<
   - 429 and 503: the server's text, `--warning-tint`, `clock`, no countdown.
   - The server failed: `--destructive-tint`, `server-off`, what did not happen (`Servern svarade inte som väntat. Du är inte inloggad.`), `Försök igen` (outline, so `Logga in` stays the one primary), and `Kopiera fel-ID` only when the answer carries an error id. A timeout after 30 seconds has no error id: `Servern svarade inte inom 30 sekunder. Du är inte inloggad.` and `Försök igen` only.
   - `Försök igen` of an approval, a denial, an acceptance, a reset request, a reset or a recovery is busy while it runs. Its message stays until the answer comes, so focus stays on the button, also when that try fails offline.
-  - `Försök igen` of a new NortFox ID, a reset request, a reset or a recovery checks the fields first, as the form's own button does. An empty or badly formed field shows its text and takes focus, the message goes, and nothing is sent.
+  - `Försök igen` of a new NortFox ID, a reset request, a reset or a recovery checks the fields first, as the form's own button does. An empty field shows its text and takes focus, the message goes, and nothing is sent; so does a text that is no recovery code, and a mailed code with fewer than six digits (section 9). Spaces alone count as empty, except in a password. The server checks every other value, such as the form of an address or the length of a password, and its text shows on the field.
   - A failed logout belongs to the person who tried it: its message goes once the page has read another person's session. `Försök igen` sends the same key until the page has read the session again, and a new key after that, since the server answers a repeated key with its first answer and would leave the new session as it is.
   - When the consent page or the invitation page cannot read what it shows, `Försök igen` is the view's one primary, also under a 429's or a 503's text.
   - Offline: a bar at the top, `Du är offline. Inloggning kräver anslutning.`, and every sign-in action is `aria-disabled` with the reason `Kräver anslutning`. On the pages of sections 6 to 9 so is every other action that sends a call, `Försök igen` and `Logga ut från NortFox` too, and the bar stands over a page's one text as well, such as a dead link's.
@@ -110,7 +110,7 @@ BankID's animated QR code and the authenticator app's QR code: black on white, a
 
 **Keyboard path.** Skip link, the sign-in buttons in order, `E-post eller personnummer`, `Lösenord`, the toggle, `Logga in`, `Glömt ditt lösenord?`, `Använd återställningskod`. Focus starts in `E-post eller personnummer`. In step 2 it moves to `Kod`.
 
-**After a reset or a recovery** the page shows a notice above the form (`--ok-tint`, `circle-check`): `Ditt lösenord är ändrat. Logga in med det nya lösenordet.` or `Mobilnumret är ändrat. Logga in som vanligt.`
+**After a reset or a recovery** the page shows a notice above the form (`--ok-tint`, `circle-check`): `Ditt lösenord är ändrat. Logga in med det nya lösenordet.` (section 8), `Mobilnumret är ändrat. Logga in som vanligt.` or `Din personliga e-post är ändrad. Logga in som vanligt.` (section 9). After an accepted invitation whose session has ended, it shows `Du är nu med i {företag}.` there (section 7).
 
 ## 4. BankID
 
@@ -177,7 +177,7 @@ NortFox's own page. An AI client asks to work in NortFox for its person, who app
 
 **Missing choices** explain on click: `Välj ett företag.` at the company list, focus on its first company, or on the filter when it shows none; `Behåll minst en behörighet.` at the scopes, focus on the first. When both are missing, focus goes to the company list.
 
-**After the answer** the browser goes back to the client at once. Meanwhile one line: `Skickar dig tillbaka till {host}.` When the person comes back and the browser shows the page as it left it, from its back-forward cache, the page shows the start-again text of a request that no longer works, since the answer has used it up.
+**After the answer** the browser goes back to the client at once. Meanwhile one line: `Skickar dig tillbaka till {host}.` (`role="status"`). It takes the page's place, and focus moves to it. When the person comes back and the browser shows the page as it left it, from its back-forward cache, the page shows the start-again text of a request that no longer works, since the answer has used it up.
 
 **Errors.**
 - `authorization-request-invalid`, `answer-shown-once`, or no id: `Begäran gäller inte längre. Gå tillbaka till programmet och börja om.`
@@ -187,6 +187,8 @@ NortFox's own page. An AI client asks to work in NortFox for its person, who app
 - `scope-not-requested`: `En av behörigheterna hör inte till begäran. Godkänn igen.` at the scopes, focus on the first.
 - Any other failure of an approval or a denial shows as one message right above the buttons, below the choice that it is about, not at the top of the card as on the other pages. Focus moves to it.
 - `Försök igen` after a failed approval sends the choice that the page shows: a change of the company or the scopes takes the failure's message away.
+
+**A change of the browser's session.** A company that the same person chooses in another tab leaves the page as it is, with its choice and an approval that runs: the person picks the answer's company on this page. Another person's session starts the page again for that person, with no company chosen and every scope checked. When the session cannot be read after such a change, the server-failed look shows, and the page starts again after its `Försök igen`.
 
 **Keyboard.** Skip link, `Logga ut från NortFox`, the scopes (Space toggles), the filter, the company list (one Tab stop, arrows choose), `Avböj`, `Godkänn`. Focus starts on the heading, never on `Godkänn`.
 
@@ -223,7 +225,7 @@ Opened from the invitation mail's `Acceptera inbjudan`. The link works once, for
 **Koppla ihop med befintligt NortFox ID.** The page always signs the person in here, also with a live session, so the invitation goes to the NortFox ID that signed in on this page. Password and code only: another sign-in would leave the page and lose the token. Then it accepts and goes to the company picker with the notice `Du är nu med i {företag}.` When the session has ended by then, the login page shows the notice instead. The notice is for the person who joined: when another person's session has come in the browser, that person's picker shows without it.
 
 When the acceptance fails after the sign-in, the page keeps its choice and the session it made:
-- A new call can mend it: the server failed or gave no answer, the browser went offline, a 429 or a 503. What did not happen (`Inbjudan är inte accepterad.`, or the server's text) and `Försök igen` (primary) take the form's place, since a used code signs no one in again. `Försök igen` accepts with the session that the page made, never with another's: when the browser's session is no longer that one, the form asks for the sign-in again, under `Inbjudan är inte accepterad.` It does so too when the acceptance finds no session, a 401 or `sign-in-required`.
+- A new call can mend it: the server failed or gave no answer, the browser went offline, a 429 or a 503. What did not happen (`Inbjudan är inte accepterad.`, or the server's text) and `Försök igen` (primary) take the form's place, since a used code signs no one in again. `Försök igen` accepts with the session that the page made, never with another's: when the browser's session is no longer that one, the form asks for the sign-in again, under `Inbjudan är inte accepterad.` It does so too when the acceptance finds no session, a 401 or `sign-in-required`, and when the page never learned whose session it made: it reads that beside the acceptance, so a connection that is lost at that moment takes both, and another tab may have signed someone else in since.
 - Any other refusal, such as `already-member`: the server's text above the form, at its password step. It goes when the next sign-in is sent.
 
 **A change of the browser's session**, from another tab or on the tab's return, leaves the page as it is, with its choice, its step and what the person has filled in. So do the pages of sections 8 and 9. Who is signed in follows the session as the page last read it. The page's own sign-in replaces that session, so the page then names no one until it has read the session again, whoever was signed in before. When `Logga ut från NortFox` goes with the session, focus moves to the heading. Two reads can take such a page away: the one after another tab's news, and the page's own after its change, such as a reset with a session live or an acceptance. When either cannot read the session, the server-failed look shows, and after its `Försök igen` the page shows its secret or its notice again, the picker follows an acceptance, or the page starts from its first step.
@@ -265,7 +267,8 @@ For a signed-out person whose NortFox ID has no personnummer, to change the pers
 
 | Operation | Used by |
 |---|---|
-| `getSession`, `getLoginMethods` (`GET /v1/auth/methods`) | every page |
+| `getSession` | every page |
+| `getLoginMethods` (`GET /v1/auth/methods`) | login, consent |
 | `loginWithPassword` (`POST /v1/auth/password`; optional `authorizationRequestId`), `verifyTotp` (`POST /v1/auth/totp`) | login, consent, invitation |
 | `startOidcLogin` (`GET /v1/auth/oidc/{provider}/start`, a navigation) | login, consent |
 | `startBankIdLogin`, `collectBankIdLogin` (once a second), `confirmBankIdLogin` | BankID (2f) |

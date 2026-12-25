@@ -275,6 +275,21 @@ describe("the recovery screen (W5)", () => {
     expect(page.getByText(`Made-up detail of ${pointer}.`).elements()).toEqual([]);
   });
 
+  it("shows each of two field problems of the server on its field, with focus on the first (login.md, section 1)", async () => {
+    const refused = refusal(400, "invalid-request", "Made-up detail of invalid-request.", {
+      errors: [
+        { code: "too-long", detail: "Made-up detail of a long address.", pointer: "/identifier" },
+        { code: "bad-format", detail: "Made-up detail of a bad new address.", pointer: "/email" },
+      ],
+    });
+    await renderApp(recoveryClient({ useRecoveryCode: () => Promise.reject(refused) }).client, "/login/recovery");
+    await fillStart("email");
+    await expect.element(emailField()).toHaveAccessibleDescription("Made-up detail of a long address.");
+    await expect.element(newEmailField()).toHaveAccessibleDescription("Made-up detail of a bad new address.");
+    await expect.element(emailField()).toHaveFocus();
+    expect(page.getByText("Made-up detail of invalid-request.").elements()).toEqual([]);
+  });
+
   it.each([
     ["/mobile", "mobile", t("recovery.personal-email")],
     ["/email", "email", t("recovery.mobile")],
@@ -358,6 +373,27 @@ describe("the recovery screen (W5)", () => {
     await expect.element(page.getByText("Made-up detail of a bad number.")).toBeVisible();
     await expect.element(mobileField()).toHaveAccessibleDescription("Made-up detail of a bad number.");
     await expect.element(mobileField()).toHaveFocus();
+  });
+
+  it("takes a field of spaces alone for an empty one: each says what is missing, with no call", async () => {
+    const useRecoveryCode = vi.fn<Operations["useRecoveryCode"]>(() => Promise.resolve());
+    await renderApp(recoveryClient({ useRecoveryCode }).client, "/login/recovery");
+    await emailField().fill("  ");
+    await codeField().fill("  ");
+    await mobileField().fill("  ");
+    await continueButton().click();
+    await expect.element(emailField()).toHaveAccessibleDescription(t("recovery.email-missing"));
+    await expect.element(codeField()).toHaveAccessibleDescription(t("recovery.code-missing"));
+    await expect.element(mobileField()).toHaveAccessibleDescription(t("recovery.new-mobile-missing"));
+    await expect.element(emailField()).toHaveFocus();
+    await emailField().fill("elin@example.com");
+    await codeField().fill(RECOVERY_CODE);
+    await page.getByRole("radio", { name: t("recovery.personal-email") }).click();
+    await newEmailField().fill("  ");
+    await continueButton().click();
+    await expect.element(newEmailField()).toHaveAccessibleDescription(t("recovery.new-email-missing"));
+    await expect.element(newEmailField()).toHaveFocus();
+    expect(useRecoveryCode).not.toHaveBeenCalled();
   });
 
   it.each([

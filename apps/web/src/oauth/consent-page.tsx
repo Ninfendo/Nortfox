@@ -6,7 +6,10 @@
 // memory each time it shows, so after a sign-in, a logout, and an OIDC
 // sign-in that comes back to the page, it reads it again; the id goes to no
 // storage, no history state and no log. An id of another form, and none,
-// get the start-again text at once and go to no call.
+// get the start-again text at once and go to no call. The page starts anew
+// with another person's session, and stays as it is, with the choice made
+// and the action that runs, when the session's company alone changes, such
+// as by a choice in another tab (router.tsx).
 //
 // Signed out, the page signs the person in on its own form, the login
 // page's, with every sign-in button but BankID's: a session from a BankID
@@ -37,8 +40,10 @@
 // the refused one ran, the page says that the program has no access, and
 // marks no company. The answer's redirectTo is a secret shown once: the
 // browser goes there at once through leaveFor, and the page keeps it
-// nowhere. When the browser shows the page again from its back-forward
-// cache, the request is used up, so the page shows the start-again text. A
+// nowhere. The line that says so takes the place of the page and of the
+// button that had focus, so focus moves to it. When the browser shows the
+// page again from its back-forward cache, the request is used up, so the
+// page shows the start-again text. A
 // request that no longer works, 422 authorization-request-invalid and 409
 // answer-shown-once, gets that text in the refusal's look; focus moves to
 // it when an action brought it, approve, deny or "Försök igen" of the read,
@@ -155,7 +160,10 @@ export function RequestGone({ takesFocus = false }: RequestGoneProps) {
 
 /**
  * Approved or denied: the page says that the browser goes back to the
- * client. A browser may keep the page as it left it, and show it again when
+ * client. The line takes the place of the page and of the button that had
+ * focus, so focus moves to it: it never falls to the body, and a screen
+ * reader reads the line, though it is a status that is new on the page. A
+ * browser may keep the page as it left it, and show it again when
  * the person comes back (its back-forward cache): the answer is given by
  * then and the request is used up, so the page shows the start-again text,
  * as a new page load would.
@@ -163,6 +171,10 @@ export function RequestGone({ takesFocus = false }: RequestGoneProps) {
 export function SentBack({ host }: { readonly host: string }) {
   const { online } = useOnline();
   const [restored, setRestored] = useState(false);
+  const own = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    own.current?.focus();
+  }, []);
   useEffect(() => {
     const onPageShow = (event: PageTransitionEvent) => {
       if (event.persisted) {
@@ -179,7 +191,9 @@ export function SentBack({ host }: { readonly host: string }) {
   ) : (
     <OutsidePage consent>
       <OfflineBar online={online} />
-      <p role="status">{texts.t("consent.leaving", { host })}</p>
+      <p ref={own} role="status" tabIndex={-1} className="outline-none">
+        {texts.t("consent.leaving", { host })}
+      </p>
     </OutsidePage>
   );
 }
