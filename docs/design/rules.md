@@ -29,6 +29,8 @@ Amounts follow the person's **Talformat** ([theming.md](theming.md#talformat)): 
 - Dates: `2026-11-01`. Whether a date field also accepts shorthands such as `20261101`, `261101` and `1101` follows the screen spec. The voucher screens accept ISO dates only.
 - Amounts in the Swedish form: `1234,5`, `1234.5`, `1 234,50` all become `1 234,50`. In the English form: `1234.5` and `1,234.50` both become `1,234.50`, and `1234,5` gets an inline error.
 - Invalid input stays in the field as typed and gets an inline error.
+- While an amount input has focus, it holds the digits with no group sign, `-1234,50` in the Swedish form and `-1234.50` in the English one. Without focus it shows the amount as every amount on a screen, with the gap from the layout or the comma; a click or Tab opens it. Enter reads the text too, and keeps focus.
+- An amount on a screen is `Amount`, and an input for one is `AmountField`, both in `packages/ui`. No other component formats or reads an amount.
 - Amount inputs read the person's Talformat only. Text that the two forms would read as two different amounts is refused with its own error, for example `1,234` in a currency with three decimals.
 
 **The paste check** (plan slice 2d, D47) looked for the space between thousands that every checked spreadsheet reads as a number, as the plan asks. It found none: Excel set to Swedish read only the plain space U+0020, and Google Sheets set to Sweden read no grouped amount as a number, with U+0020, U+00A0 or U+202F, in either paste. Only `-5,00`, with no group sign, passed there.

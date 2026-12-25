@@ -25,7 +25,7 @@ Derived values (computed from the tokens above, never set by a theme):
 | `--nav-active-bg`, `--nav-active-fg` | `sidebar-accent` pair (menu accent subtle) or `sidebar-primary` pair (bold) |
 | `--font-sans`, `--font-heading`, `--font-num` | Body font, heading font, number font (Inter when the body font has no tabular digits) |
 | `--radius-sm/md/lg/xl`, `--radius-control` | From `radius`; `--radius-control` is fully round in pill styles |
-| `--control-h`, `--row-h`, `--pad`, `--gap`, `--shadow-xs`, `--shadow-card`, `--shadow-pop` | From the style and the density setting |
+| `--control-h`, `--row-h`, `--pad`, `--gap`, `--shadow-xs`, `--shadow-card`, `--shadow-pop` | From the style and the density setting. Slice 2d sets none of these, nor `--radius-control`: its screens take these sizes from the style's own file |
 
 Screens use only these names. No hex, no rgb, no raw oklch in a screen.
 
@@ -42,6 +42,9 @@ Applied in place to every theme, imported ones included. The value keeps its hue
 | `destructive-ink` on `destructive-tint` (and ok, warning) | 4.5:1 |
 | `chart-1` … `chart-5` on `card` | 3:1 |
 | `primary` against `primary-foreground` (theme colours) | 4.5:1 |
+| `sidebar-primary` against `sidebar-primary-foreground` (the bold menu accent) | 4.5:1 |
+
+The popup of a menu and of a list is opaque in every style and look, so what is behind it never moves its contrast.
 
 Explicit admin choices in the style builder (a forced text colour on the theme colour, a custom theme colour) are **not** adjusted. They are tested, and the style can't be saved until they pass.
 
@@ -73,11 +76,13 @@ Appearance is a set of values. Never CSS.
 Resolution order: user setting, then company style, then the NortFox default (Nova, Neutral, Inter with headings inherited, light, compact).
 
 API:
-- `GET/PUT /me/appearance`: the user's values. Saved on every change, no save button.
+- `GET/PUT /v1/me/appearance`: the user's values. Saved on every change, no save button. `DELETE /v1/me/appearance` is `Återställ`: it takes the user's own values away, one-key shortcuts and Talformat among them, and the next layer below shows.
 - `GET/PUT /companies/{id}/appearance`: the company style. Admin role. The server validates the values and the contrast; a failing style returns 422 with the failing pairs.
-- `GET /appearance/catalogue`: styles, colours, fonts and their locks, so every client shows the same options.
+- `GET /v1/appearance/catalogue`: styles, colours, fonts and their locks, so every client shows the same options.
 
 All changes apply live, without a reload, by rewriting the custom properties on `:root`.
+
+The look is the person's in the frame alone. Until their values have come, and on the pages outside the frame, the default look shows, in the browser's own light or dark. A person who has chosen nothing gets the default, which is light, also in a dark browser. A switch of company keeps the look.
 
 ## Styles
 
@@ -113,7 +118,9 @@ A locked setting is shown read-only with its reason, never hidden:
 
 Two entries to the same controls:
 - **User menu, then `Utseende`:** a non-modal side panel on the right (420 px). The app stays visible and changes as you choose. Footer: `Följer företagets stil` or `Egna inställningar`, `Öppna som sida`, `Återställ`.
-- **Inställningar, then `Mitt utseende`:** the same controls on a page, style tiles four across.
+- **Inställningar, then `Mitt utseende`:** the same controls on a page at `/settings/appearance`, style tiles four across, with `Återställ` and whose values they are at the bottom. On that page the user menu's `Utseende` moves focus to the page's content and opens no panel.
+
+The side panel stays open when the person switches company; focus goes to the company switcher, as after every switch. It closes when the person leaves the frame. Focus starts on `Stäng` and goes back to the user menu's button. Esc closes a menu or a dialog over the panel first.
 
 Control order: Läge (Ljust, Mörkt, System), Stil (tiles with a small shape preview), Basfärg, Temafärg, Diagramfärger, Hörn, Tabeller (Täthet, Radfärg), Meny (Färg, Accent), Typsnitt (Brödtext, Rubriker), Talformat.
 
@@ -121,17 +128,20 @@ Every control is a radio group with `aria-checked`; colour swatches have `aria-l
 
 Under 768 px the side panel opens as a full-screen sheet: the header with `Stäng` stays on top, the controls run in one column, style tiles two across, and `Återställ` sits at the bottom.
 
-**Saving.** Every change applies at once and is saved 400 ms after the last change. The panel header has one status line (`role="status"`): `Sparar.`, then `Sparat.`. If the save fails or the person is offline, it says `Kunde inte spara. Ändringen gäller i den här webbläsaren tills den sparas.` in `--destructive-ink` with `cloud-off`, and the next change tries again. A refused value (400 `invalid-value`) shows on its control.
+**Saving.** Every change applies at once and is saved 400 ms after the last change. The panel header has one status line (`role="status"`), and the page has it under its title: `Sparar.`, then `Sparat.`. If the save fails or the person is offline, it says `Kunde inte spara. Ändringen gäller i den här webbläsaren tills den sparas.` in `--destructive-ink` with `cloud-off`, and the next change tries again. A refused value (400 `invalid-value`) shows on its control.
 
 ### Words in the switcher
 
 - **Läge:** Ljust, Mörkt, System.
 - **Hörn:** Stilens, Inga, Små, Mellan, Stora. A style that forces square corners replaces the control with `Raka hörn` and its reason.
-- **Meny, Färg:** Standard, Inverterad, Glas, Inverterat glas (`default`, `inverted`, `default-translucent`, `inverted-translucent`). Two locks, each shown read-only with its reason under the control: an inverted menu in dark mode gives the standard menu, `I mörkt läge visas menyn i standardfärg.`; the two glass menus always use the subtle accent, `En meny av glas har alltid diskret markering.` (the Accent control then shows Diskret, read-only).
+- **Meny, Färg:** Standard, Inverterad, Glas, Inverterat glas (`default`, `inverted`, `default-translucent`, `inverted-translucent`). Two locks, each shown read-only with its reason under the control: an inverted menu in dark mode gives the standard menu, `I mörkt läge visas menyn i standardfärg.` (with Mörkt the two inverted choices show but can't be picked; with System, which may be light, they can, and the reason shows while one of them is chosen); the two glass menus always use the subtle accent, `En meny av glas har alltid diskret markering.` (the Accent control then shows Diskret, read-only).
+- **Glas** paints the sidebar as one opaque colour, 70 % of its own over `--background`, the blend that the contrast check computes. Nothing shows through it.
 - **Meny, Accent:** Diskret, Tydlig.
 - **Temafärg:** the base colour's own grey, then the hues in [Colours and fonts](#colours-and-fonts).
 - **Diagramfärger:** the base colour's own grey, then the hues by the same names.
 - **Typsnitt:** Brödtext, Rubriker (`Samma som brödtext` or a font). When the body font has no tabular digits, a note under the control: `Raleway saknar tabellsiffror. Belopp i kolumner visas i Inter.`
+- **Tabeller:** Täthet (Kompakt, Standard) and Radfärg (Av, Åtgärd, Alla) are saved from slice 2d on. No screen of 2d has a table, so nothing shows them before the first list.
+- **Rubriker** is the font of every heading, `h1` to `h6`, a dialog's title among them.
 - **Talformat:** below.
 
 ### Talformat
