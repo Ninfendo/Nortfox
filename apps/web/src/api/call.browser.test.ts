@@ -10,7 +10,7 @@
 import { ApiError, type Problem } from "@nortfox/client";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { deferred } from "../../test/fake-client.ts";
-import { CALL_TIMEOUT_MS, CallFailed, call, errorIdOf, failureOf, keyedWrite, onCounted, onSignedOut, type Failure } from "./call.ts";
+import { CALL_TIMEOUT_MS, CallFailed, call, errorIdOf, failureOf, keyedWrite, onCounted, onSignedOut, type CountedCall, type Failure } from "./call.ts";
 
 /** A problem of the server's answer, made up. */
 function problem(status: number, code: string, extra: Partial<Problem> = {}): Problem {
@@ -151,11 +151,11 @@ describe("call", () => {
 
 describe("the calls that count for the session's idle time (U1)", () => {
   /** Hears the calls until the test ends. */
-  function counted(): (readonly [number, string])[] {
-    const heard: (readonly [number, string])[] = [];
+  function counted(): CountedCall[] {
+    const heard: CountedCall[] = [];
     onTestFinished(
-      onCounted((at, step) => {
-        heard.push([at, step]);
+      onCounted((step) => {
+        heard.push(step);
       }),
     );
     return heard;
@@ -166,13 +166,22 @@ describe("the calls that count for the session's idle time (U1)", () => {
     const heard = counted();
     const answer = deferred<number>();
     const given = call(() => answer.promise);
-    expect(heard).toEqual([[1_000, "left"]]);
+    expect(heard).toEqual([{ at: 1_000, step: "left", signsIn: false }]);
     vi.setSystemTime(6_000);
     answer.resolve(42);
     await expect(given).resolves.toBe(42);
     expect(heard).toEqual([
-      [1_000, "left"],
-      [1_000, "answered"],
+      { at: 1_000, step: "left", signsIn: false },
+      { at: 1_000, step: "answered", signsIn: false },
+    ]);
+  });
+
+  it("tells of a call made with {signsIn: true} that its answer can set a new session's cookie", async () => {
+    const heard = counted();
+    await call(() => Promise.resolve(42), { signsIn: true });
+    expect(heard.map(({ step, signsIn }) => [step, signsIn])).toEqual([
+      ["left", true],
+      ["answered", true],
     ]);
   });
 
@@ -187,8 +196,8 @@ describe("the calls that count for the session's idle time (U1)", () => {
     const heard = counted();
     await call(send).catch(() => undefined);
     expect(heard).toEqual([
-      [1_000, "left"],
-      [1_000, "failed"],
+      { at: 1_000, step: "left", signsIn: false },
+      { at: 1_000, step: "failed", signsIn: false },
     ]);
   });
 
@@ -202,7 +211,7 @@ describe("the calls that count for the session's idle time (U1)", () => {
     const given = call(hanging(), { signal: caller.signal }).catch(() => undefined);
     caller.abort();
     await given;
-    expect(heard.map(([, step]) => step)).toEqual(["left", "failed", "left", "failed"]);
+    expect(heard.map(({ step }) => step)).toEqual(["left", "failed", "left", "failed"]);
   });
 
   it("tells nothing of a call made with {counts: false}, whatever its answer, and counts a write with a key", async () => {
@@ -211,7 +220,7 @@ describe("the calls that count for the session's idle time (U1)", () => {
     await call(() => Promise.reject(new TypeError("Failed to fetch")), { counts: false }).catch(() => undefined);
     expect(heard).toEqual([]);
     await keyedWrite(() => Promise.resolve(42)).run();
-    expect(heard.map(([, step]) => step)).toEqual(["left", "answered"]);
+    expect(heard.map(({ step }) => step)).toEqual(["left", "answered"]);
   });
 
   it("tells a listener nothing once it has stopped listening", async () => {

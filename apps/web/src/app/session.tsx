@@ -39,7 +39,13 @@
 // "Fortsätt" of the idle warning reads the session too (idle.tsx): that
 // read asks nothing else, and one that fails leaves the page as it is and
 // tells why. At the tab's return the warning goes first: past the page's
-// end the page logs out, and a read then would keep the session.
+// end the page logs out, and a read then would keep the session. For the
+// warning each read also tells the other tabs the session's idle time, and
+// a tab that hears another one than its own takes it, with no call: a tab
+// that no one sees would else end the session by the old one. And the cache
+// reads nothing again by itself when the browser is online again, but for
+// what has failed or waited: the server would count such a read, and a
+// network that comes and goes would keep the session with no one there.
 
 import type { Session, User } from "@nortfox/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -186,9 +192,15 @@ function readAgainWithSession(shown: Shown | undefined, session: Session): void 
   }
 }
 
-/** A cache of the server's data, kept in memory only. A tab re-reads the session before it refetches (D41). */
+/**
+ * A cache of the server's data, kept in memory only. A tab re-reads the
+ * session before it refetches (D41), and a reconnect reads again only what
+ * has not succeeded, so it keeps no session with nobody there (U1).
+ */
 function newCache(): QueryClient {
-  return new QueryClient({ defaultOptions: { queries: { refetchOnWindowFocus: false, retry: false } } });
+  return new QueryClient({
+    defaultOptions: { queries: { refetchOnWindowFocus: false, refetchOnReconnect: ({ state }) => state.status !== "success", retry: false } },
+  });
 }
 
 /** Why the tab reads the session: its own read or another tab's news, the tab's return, a leave of a company, or "Fortsätt" of the idle warning. */
@@ -269,6 +281,7 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
         }
         if (next.status === "signed-in") {
           mine.current = next.session.user;
+          tabs.current?.tellIdleTimeout(next.session.idleTimeout);
           if (why !== "kept") {
             readAgainWithSession(shown.current, next.session);
           }
@@ -328,9 +341,14 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
   // while the tab's own choice runs, brings one more read once it has ended,
   // so no news is lost (D41).
   useEffect(() => {
-    const opened = openTabs(() => {
-      reads.run("news");
-    });
+    const opened = openTabs(
+      () => {
+        reads.run("news");
+      },
+      (idleTimeout) => {
+        setState((was) => (was.status === "signed-in" && was.session.idleTimeout !== idleTimeout ? { status: "signed-in", session: { ...was.session, idleTimeout } } : was));
+      },
+    );
     tabs.current = opened;
     const back = () => {
       if (document.visibilityState === "visible") {

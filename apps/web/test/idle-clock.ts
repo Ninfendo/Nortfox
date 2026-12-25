@@ -12,7 +12,7 @@ import { idleWait } from "../src/app/idle.tsx";
 export interface IdleClock {
   /** Moves the clock on to `time`, and ends the waits on the way, each at its time. */
   readonly to: (time: number) => void;
-  /** The computer sleeps until `time`: the clock goes on, and no wait does, so each has as long left as before. */
+  /** The computer sleeps until `time`, or its clock is set to it, back too: no wait goes on, so each has as long left as before. */
   readonly sleepTo: (time: number) => void;
 }
 

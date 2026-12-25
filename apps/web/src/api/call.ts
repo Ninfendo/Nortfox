@@ -11,7 +11,9 @@
 // that carries the session's cookie for the session's idle time, but one of a
 // public operation, which never reads the cookie. So call() tells the idle
 // warning (app/idle.tsx) of each call, and a call of a public operation,
-// such as getLoginMethods, is made with {counts: false} (plan 2.9, D53).
+// such as getLoginMethods, is made with {counts: false} (plan 2.9, D53). A
+// call whose answer can set a new session's cookie, each step of a sign-in,
+// is made with {signsIn: true}: the warning's logout gives up as it leaves.
 
 import { ApiError, type Problem } from "@nortfox/client";
 
@@ -57,8 +59,17 @@ export function onSignedOut(listener: () => void): () => void {
 /** What a call that the server counts for the session's idle time did: it left, the server answered it with success, or it gave no answer. */
 export type CountedStep = "left" | "answered" | "failed";
 
-/** Hears a counted call: when it left, on Date.now()'s clock, and what it did. */
-export type CountedListener = (left: number, step: CountedStep) => void;
+/** A step of a call that the server counts for the session's idle time. */
+export interface CountedCall {
+  /** When the call left, on Date.now()'s clock. */
+  readonly at: number;
+  readonly step: CountedStep;
+  /** Whether its answer can set a new session's cookie. */
+  readonly signsIn: boolean;
+}
+
+/** Hears a counted call, at each of its steps. */
+export type CountedListener = (counted: CountedCall) => void;
 
 const countedListeners = new Set<CountedListener>();
 
@@ -90,11 +101,12 @@ function failureOfAnswer(error: ApiError): Failure {
  * says whether the call's session is the browser's still; without it, it is.
  * The 401 of a session that a new sign-in has replaced signs no one out.
  * `counts` is false for a call of a public operation, which the server does
- * not count for the session's idle time.
+ * not count for the session's idle time. `signsIn` is true for a step of a
+ * sign-in, whose answer can set a new session's cookie.
  */
 export async function call<T>(
   send: (options: { readonly signal: AbortSignal }) => Promise<T>,
-  options: { readonly signal?: AbortSignal; readonly ofLiveSession?: (() => boolean) | undefined; readonly counts?: boolean } = {},
+  options: { readonly signal?: AbortSignal; readonly ofLiveSession?: (() => boolean) | undefined; readonly counts?: boolean; readonly signsIn?: boolean } = {},
 ): Promise<T> {
   const controller = new AbortController();
   // An object, so the check in catch reads what the timer wrote.
@@ -107,11 +119,12 @@ export async function call<T>(
     controller.abort(options.signal?.reason);
   };
   options.signal?.addEventListener("abort", stop);
-  const left = Date.now();
+  const { counts = true, signsIn = false } = options;
+  const at = Date.now();
   const tell = (step: CountedStep) => {
-    if (options.counts !== false) {
+    if (counts) {
       for (const listener of countedListeners) {
-        listener(left, step);
+        listener({ at, step, signsIn });
       }
     }
   };

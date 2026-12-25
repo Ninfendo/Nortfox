@@ -36,8 +36,8 @@ import { renderSession, seenCaches, shownStatus } from "../../test/session-probe
 import { swedishTexts } from "../../test/swedish-texts.ts";
 import { isNews } from "../../test/tab-news.ts";
 import { chooseInUserMenu, openUserMenu, userMenuButton } from "../../test/user-menu.ts";
-import { CALL_TIMEOUT_MS, call } from "../api/call.ts";
-import { HIDDEN_ENDS_LATER_MS, IdleWarning, idleDialogFile } from "./idle.tsx";
+import { CALL_TIMEOUT_MS, call, type CountedCall, type CountedStep } from "../api/call.ts";
+import { HOLDS_MS, IdleWarning, idleDialogFile } from "./idle.tsx";
 import { TAB_CHANNEL } from "./tabs.ts";
 
 const { t } = translator("sv", sv);
@@ -131,7 +131,10 @@ function browserWith(session: Session | undefined, operations: Partial<Operation
   return { client, calls, browser, names: () => calls.map(({ name }) => name) };
 }
 
-/** Another tab of the same browser: its own end of the channel, with the time of each of its calls and what it hears. */
+/** Whether a message on the channel is of a call that counts. */
+const isCall = (data: unknown): data is CountedCall => typeof data === "object" && data !== null && "at" in data;
+
+/** Another tab of the same browser: its own end of the channel, with each of its calls and what it hears. */
 function anotherTab() {
   const channel = new BroadcastChannel(TAB_CHANNEL);
   const heard: unknown[] = [];
@@ -141,19 +144,19 @@ function anotherTab() {
   onTestFinished(() => {
     channel.close();
   });
+  const post = async (data: unknown) => {
+    channel.postMessage(data);
+    await settle();
+  };
   return {
     heard,
-    /** The news that came, without the times of the calls. */
+    /** The news that came, without the calls and the idle times. */
     news: () => heard.filter(isNews),
-    /** A call of the other tab, which left at `minutes`:`seconds`, has succeeded. */
-    called: async (minutes: number, seconds = 0) => {
-      channel.postMessage({ called: START + minutes * MINUTE + seconds * SECOND });
-      await settle();
-    },
-    post: async (data: unknown) => {
-      channel.postMessage(data);
-      await settle();
-    },
+    /** The calls that came. */
+    calls: () => heard.filter(isCall),
+    /** What a call of the other tab that left at `minutes`:`seconds` did. */
+    call: (step: CountedStep, minutes: number, seconds = 0) => post({ at: START + minutes * MINUTE + seconds * SECOND, step, signsIn: false }),
+    post,
   };
 }
 
@@ -310,6 +313,15 @@ describe("the dialog 2 minutes before the end", () => {
     await expectClosed();
     expect(shortcuts()).not.toBeNull();
     await expect.poll(() => document.activeElement).toBe(behind);
+    // And once more, with Esc after a click beside the warning, which took focus out of it.
+    to(36);
+    await expect.element(continueButton()).toHaveFocus();
+    await userEvent.click(document.documentElement, { position: { x: 5, y: 5 }, force: true });
+    expect(dialog().element().contains(document.activeElement)).toBe(false);
+    await userEvent.keyboard("{Escape}");
+    await expectClosed();
+    expect(names()).toEqual(["getSession", "getSession", "getSession"]);
+    expect(shortcuts()).not.toBeNull();
   });
 
   it("lets no key through to the page behind it: ? opens nothing, also after a click beside the dialog, and Esc still continues", async () => {
@@ -347,6 +359,7 @@ describe("the dialog 2 minutes before the end", () => {
     const load = vi.spyOn(idleDialogFile, "load").mockResolvedValue(undefined as never);
     const { names } = await inFrame();
     // Not with the page's own first files.
+    to(0, 9);
     expect(load).not.toHaveBeenCalled();
     to(0, 10);
     expect(load).toHaveBeenCalledTimes(1);
@@ -466,6 +479,56 @@ describe("Fortsätt calls getSession only", () => {
     expect(dialog().getByRole("alert").elements()).toEqual([]);
   });
 
+  it("keeps the server-failed look, with focus on its Försök igen, when that try fails since the browser went offline", async () => {
+    let failing: (() => Promise<Session>) | undefined;
+    await inFrame(QUARTER, { getSession: () => failing?.() ?? Promise.resolve(QUARTER) });
+    failing = () => Promise.reject(refusal(500, "internal-error", t("problem.internal-error")));
+    to(12, 30);
+    await expect.element(continueButton()).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    const again = dialog().getByRole("button", { name: t("outside.retry") });
+    await expect.element(again).toBeVisible();
+    failing = () => {
+      // The browser is offline, and has not told the page of it yet.
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+      return Promise.reject(dropped());
+    };
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    await expect.element(again).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(dialog().getByText(t("idle.offline"))).toBeVisible();
+    await expect.element(dialog().getByRole("alert").getByText(t("idle.failed"))).toBeVisible();
+    await expect.element(again).toHaveFocus();
+  });
+
+  it.each([
+    ["a 503", 503, "server-busy"],
+    ["a 429", 429, "too-many-attempts"],
+  ] as const)("keeps focus on Försök igen while the look stays, and gives it to Fortsätt when that try gets %s, whose look has no button", async (_what, status, code) => {
+    let answered = 0;
+    const { names } = await inFrame(QUARTER, {
+      getSession: () => {
+        answered += 1;
+        return answered === 1 ? Promise.resolve(QUARTER) : Promise.reject(answered < 4 ? refusal(500, "internal-error", t("problem.internal-error")) : refusal(status, code, "Made-up detail."));
+      },
+    });
+    to(12, 30);
+    await expect.element(continueButton()).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    const again = dialog().getByRole("button", { name: t("outside.retry") });
+    await expect.element(again).toBeVisible();
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    await expect.element(again).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(names).toHaveLength(2);
+    await settle();
+    await expect.element(again).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => document.querySelector("[role=alertdialog] [data-look=warning]")).not.toBeNull();
+    expect(names()).toHaveLength(3);
+    expect(document.activeElement).toBe(continueButton().element());
+  });
+
   it("keeps the dialog with the server-failed text when it gets no answer in 30 seconds, and the logout still comes at 14:00", async () => {
     let hangs = false;
     const { names } = await inFrame(QUARTER, { getSession: (options) => (hangs ? noAnswer(options) : Promise.resolve(QUARTER)) });
@@ -487,12 +550,7 @@ describe("Fortsätt calls getSession only", () => {
   });
 
   it("says that it needs a connection while the browser is offline, sends nothing then, and works again once online", async () => {
-    // A page that reads nothing again once online: any call that counts would close the dialog.
-    const app = browserWith(QUARTER);
-    await renderApp(app.client, "/login/recovery");
-    await expect.element(page.getByLabelText(t("recovery.email"))).toBeVisible();
-    await settle();
-    app.calls.length = 0;
+    const app = await inFrame();
     to(12, 30);
     await expect.element(continueButton()).toHaveFocus();
     goOffline();
@@ -506,6 +564,10 @@ describe("Fortsätt calls getSession only", () => {
     await expect.element(dialog()).toBeVisible();
     goOnline();
     await expect.element(dialog().getByText(t("idle.offline"))).not.toBeInTheDocument();
+    // Coming online is no sign of the person: the frame reads nothing again, and the dialog stays.
+    await settle();
+    expect(app.names()).toEqual([]);
+    await expect.element(dialog()).toBeVisible();
     await userEvent.keyboard("{Escape}");
     await expectClosed();
     expect(app.names()).toEqual(["getSession"]);
@@ -614,17 +676,17 @@ describe("the page's clock", () => {
     await expectEndAt(names, 19);
   });
 
-  it.each<[string, () => Promise<unknown>]>([
-    ["a refused call", () => call(() => Promise.reject(refusal(422, "company-not-available", "Made-up detail.")))],
-    ["a network failure", () => call(() => Promise.reject(dropped()))],
-    ["a call of a public operation, made with {counts: false}", () => call(() => Promise.resolve(NO_METHODS), { counts: false })],
-  ])("does not move with %s", async (_what, made) => {
+  it.each<[string, () => Promise<unknown>, readonly string[]]>([
+    ["a refused call", () => call(() => Promise.reject(refusal(422, "company-not-available", "Made-up detail."))), ["left", "failed"]],
+    ["a network failure", () => call(() => Promise.reject(dropped())), ["left", "failed"]],
+    ["a call of a public operation, made with {counts: false}", () => call(() => Promise.resolve(NO_METHODS), { counts: false }), []],
+  ])("does not move with %s", async (_what, made, told) => {
     const { names } = await clockOf();
     const other = anotherTab();
     to(5);
     await made().catch(() => undefined);
     await settle();
-    expect(other.heard).toEqual([]);
+    expect(other.calls().map(({ step }) => step)).toEqual(told);
     await expectEndAt(names, 14);
   });
 
@@ -638,12 +700,20 @@ describe("the page's clock", () => {
     await expectEndAt(names, 14);
   });
 
-  it("tells the other tabs the start of a call that succeeded, and nothing of the login page's getLoginMethods", async () => {
+  it("tells the other tabs of a call as it leaves and as it succeeds, with the time that it left", async () => {
     await clockOf();
     const other = anotherTab();
     to(5);
-    await call(() => Promise.resolve(42));
-    await expect.poll(() => other.heard).toEqual([{ called: START + 5 * MINUTE }]);
+    const answer = deferred<number>();
+    const given = call(() => answer.promise);
+    await expect.poll(() => other.heard).toEqual([{ at: START + 5 * MINUTE, step: "left", signsIn: false }]);
+    to(5, 20);
+    answer.resolve(42);
+    await given;
+    await expect.poll(() => other.heard).toEqual([
+      { at: START + 5 * MINUTE, step: "left", signsIn: false },
+      { at: START + 5 * MINUTE, step: "answered", signsIn: false },
+    ]);
   });
 
   it("does not move with the login page's own read of the sign-in methods, nor with the consent page's", async () => {
@@ -652,8 +722,9 @@ describe("the page's clock", () => {
     await renderApp(app.client, "/login");
     await expect.element(loginShown()).toBeVisible();
     await settle();
-    expect(app.names()).toContain("getLoginMethods");
-    expect(other.heard).toEqual([]);
+    expect(app.names()).toEqual(["getSession", "getLoginMethods"]);
+    // The first read of the session, which got a 401.
+    expect(other.calls().map(({ step }) => step)).toEqual(["left", "failed"]);
   });
 
   it("asks the consent page's sign-in methods as a call that does not count", async () => {
@@ -662,7 +733,8 @@ describe("the page's clock", () => {
     await renderApp(app.client, "/oauth/authorize?request=nfq_MadeUpRequestIdOfTheConsentPageTest_0000001");
     await expect.poll(app.names).toContain("getLoginMethods");
     await settle();
-    expect(other.heard).toEqual([]);
+    expect(other.calls().filter(({ step }) => step === "left")).toHaveLength(app.names().length - 1);
+    expect(other.calls().map(({ step }) => step)).not.toContain("answered");
   });
 
   it("moves with another tab's call, which closes this tab's dialog, makes no call here, and never moves it back", async () => {
@@ -670,10 +742,10 @@ describe("the page's clock", () => {
     const other = anotherTab();
     to(12, 30);
     await expect.element(dialog()).toBeVisible();
-    await other.called(12, 20);
+    await other.call("answered", 12, 20);
     await expectClosed();
     // An older call of a slower tab.
-    await other.called(3);
+    await other.call("answered", 3);
     await expectNoDialog();
     expect(names()).toEqual([]);
     to(24, 19);
@@ -687,11 +759,136 @@ describe("the page's clock", () => {
     const { names } = await clockOf();
     const other = anotherTab();
     to(5);
-    for (const data of [null, "called", { called: "5" }, { called: Number.NaN }, { time: START + 5 * MINUTE }]) {
+    const at = START + 5 * MINUTE;
+    for (const data of [null, "answered", { at: String(at), step: "answered" }, { at: Number.NaN, step: "answered" }, { at, step: "made-up" }, { at }, { idleTimeout: "60" }, { idleTimeout: Number.NaN }]) {
       await other.post(data);
     }
     expect(names()).toEqual([]);
     await expectEndAt(names, 14);
+  });
+
+  it("takes the idle time that another tab read, with no call: a raise from 15 to 60 minutes moves the end, in a tab that no one sees too, and a lower one brings it nearer", async () => {
+    const { names } = await inFrame();
+    const other = anotherTab();
+    setVisibility("hidden");
+    to(10);
+    await other.call("answered", 10);
+    // An administrator raised it, and the other tab read the session.
+    await other.post({ idleTimeout: 60 });
+    to(66, 59);
+    await expectNoDialog();
+    expect(names()).toEqual([]);
+    to(67);
+    await expect.element(timeLeft("2:00")).toBeVisible();
+    await other.call("answered", 67);
+    await expectClosed();
+    await other.post({ idleTimeout: 30 });
+    to(67 + 26, 59);
+    await expectNoDialog();
+    expect(names()).toEqual([]);
+    to(67 + 27);
+    await expect.element(timeLeft("2:00")).toBeVisible();
+    to(67 + 29);
+    await expect.element(loginShown()).toBeVisible();
+  });
+
+  it("tells the other tabs the idle time of each read of the session that it takes: its first and Fortsätt's", async () => {
+    const other = anotherTab();
+    const { browser } = await warned();
+    const told = () => other.heard.filter((data) => typeof data === "object" && data !== null && "idleTimeout" in data);
+    expect(told()).toEqual([{ idleTimeout: 15 }]);
+    browser.session = { ...QUARTER, idleTimeout: 30 };
+    await continueButton().click();
+    await expect.poll(told).toEqual([{ idleTimeout: 15 }, { idleTimeout: 30 }]);
+  });
+
+  it.each([
+    ["the frame", QUARTER, "/", 14],
+    ["the company picker", SESSION, "/companies", 119],
+  ] as const)("does not move when the network goes and comes back with nobody there: %s reads nothing again, and the end comes", async (_where, session, address, end) => {
+    const { client, calls, names } = browserWith(session);
+    await renderApp(client, address);
+    await expect.element(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect.poll(names).toContain(address === "/" ? "getMyAppearance" : "listCompanies");
+    await settle();
+    calls.length = 0;
+    for (const minutes of [5, end - 4, end - 1]) {
+      to(minutes);
+      goOffline();
+      goOnline();
+      await settle();
+      expect(names()).toEqual([]);
+    }
+    await expect.element(timeLeft("1:00")).toBeVisible();
+    to(end);
+    await expect.element(loginShown()).toBeVisible();
+    expect(names()).toContain("logout");
+  });
+
+  it("reads what failed again once the browser is online, and no more once that has succeeded", async () => {
+    let fails = true;
+    const { client, names } = browserWith(QUARTER, { getMe: () => (fails ? Promise.reject(dropped()) : Promise.resolve(meIn(QUARTER, []))) });
+    await renderApp(client, "/");
+    await expect.element(page.getByRole("alert").getByText(t("frame.me-failed"))).toBeVisible();
+    fails = false;
+    const reads = () => names().filter((name) => name === "getMe").length;
+    expect(reads()).toBe(1);
+    for (let index = 0; index < 2; index += 1) {
+      goOffline();
+      goOnline();
+      await expect.poll(reads).toBe(2);
+      await settle();
+    }
+    expect(reads()).toBe(2);
+  });
+
+  it("goes back with the computer's clock: the end stays 14 minutes after the last call, but for the ten seconds until the page looks at the clock", async () => {
+    const { names } = await clockOf();
+    to(5);
+    // The clock was an hour fast.
+    clock.sleepTo(START - 55 * MINUTE);
+    to(-46, -1);
+    await settle();
+    expect(names()).toEqual([]);
+    to(-46, 10);
+    expect(names()).toContain("logout");
+  });
+
+  it("goes back with the computer's clock, and moves with a call after that", async () => {
+    const { names } = await clockOf();
+    to(5);
+    clock.sleepTo(START - 55 * MINUTE);
+    to(-54);
+    await call(() => Promise.resolve(42));
+    await expectEndAt(names, -40);
+  });
+
+  it("goes back with the computer's clock while a call runs, which then counts from its answer", async () => {
+    const { names } = await clockOf();
+    to(5);
+    const answer = deferred<undefined>();
+    const slow = call(() => answer.promise);
+    clock.sleepTo(START - 55 * MINUTE);
+    to(-55, 10);
+    answer.resolve(undefined);
+    await slow;
+    await expectEndAt(names, -41, 10);
+  });
+
+  it("still waits for a call that left before the end when the computer's clock goes back while it runs", async () => {
+    const { names } = await clockOf();
+    to(13, 50);
+    const answer = deferred<undefined>();
+    const slow = call(() => answer.promise);
+    clock.sleepTo(START - 46 * MINUTE - 10 * SECOND);
+    to(-46, 15);
+    await settle();
+    expect(names()).toEqual([]);
+    answer.reject(dropped());
+    await slow.catch(() => undefined);
+    // Its time is not the one that it left with any more, so it holds the end for as long as a call can last.
+    to(-45, 25);
+    expect(names()).toContain("logout");
   });
 
   it("counts from the sign-in, not from the page's start, and with the new session's idle time", async () => {
@@ -806,6 +1003,82 @@ describe("no answer logs out", () => {
     await expect.poll(names).toEqual(["getSession"]);
   });
 
+  /** A logout that the network holds until the test lets it go, and a sign-in that a password makes. A logout whose page has given it up changes nothing in the browser. */
+  function slowLogout() {
+    const signals: (AbortSignal | undefined)[] = [];
+    const answer = deferred<undefined>();
+    const app = browserWith(QUARTER, {
+      logout: ({ signal }) =>
+        new Promise((resolve, reject) => {
+          signals.push(signal);
+          signal?.addEventListener("abort", () => {
+            reject(new DOMException("Aborted", "AbortError"));
+          });
+          void answer.promise.then(() => {
+            if (signal?.aborted !== true) {
+              // Its answer clears the browser's cookie, whichever session it holds.
+              app.browser.session = undefined;
+              resolve();
+            }
+          });
+        }),
+      loginWithPassword: ({ password }) => {
+        if (password === "fel") {
+          return Promise.reject(refusal(422, "sign-in-failed", "Made-up detail."));
+        }
+        app.browser.session = QUARTER;
+        return Promise.resolve({ outcome: "signed-in" as const });
+      },
+    });
+    return { ...app, signals, answer: answer.resolve };
+  }
+
+  /** Signs in on the login page. */
+  async function signIn(password: string): Promise<void> {
+    await page.getByLabelText(t("login.identifier")).fill("elin@example.com");
+    await page.getByLabelText(t("login.password"), { exact: true }).fill(password);
+    await loginShown().click();
+  }
+
+  it("gives up a logout that still runs as a sign-in leaves, so its late answer does not sign the person out again", async () => {
+    const other = anotherTab();
+    const app = slowLogout();
+    await renderApp(app.client, "/");
+    await expect.element(startShown()).toBeVisible();
+    await settle();
+    to(14);
+    await expect.element(loginShown()).toBeVisible();
+    expect(app.signals.map((signal) => signal?.aborted)).toEqual([false]);
+    // A sign-in that fails gives it up too. The server may hold the session yet, so the tab's return reads nothing.
+    await signIn("fel");
+    await expect.element(page.getByRole("alert")).toBeVisible();
+    expect(app.signals.map((signal) => signal?.aborted)).toEqual([true]);
+    app.calls.length = 0;
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    expect(app.names()).toEqual([]);
+    await signIn("elins lösenord i testet");
+    await expect.element(startShown()).toBeVisible();
+    app.answer(undefined);
+    await settle();
+    await expect.element(startShown()).toBeVisible();
+    expect(other.news()).toEqual([{ news: "signed-in" }]);
+    expect(app.names()).not.toContain("logout");
+  });
+
+  it("gives up a logout that still runs as a sign-in leaves another tab, and not for any other call there", async () => {
+    const other = anotherTab();
+    const app = slowLogout();
+    await renderSession(app.client, <IdleWarning />);
+    await expect.poll(shownStatus).toBe("signed-in");
+    to(14);
+    await expect.poll(shownStatus).toBe("signed-out");
+    await other.call("left", 14, 1);
+    expect(app.signals.map((signal) => signal?.aborted)).toEqual([false]);
+    await other.post({ at: START + 14 * MINUTE + 2 * SECOND, step: "left", signsIn: true });
+    expect(app.signals.map((signal) => signal?.aborted)).toEqual([true]);
+  });
+
   it("does not sign out a person who has signed in anew on the login page when the old logout gets its 401", async () => {
     const answer = deferred<undefined>();
     const app = browserWith(QUARTER, { logout: () => answer.promise });
@@ -819,6 +1092,21 @@ describe("no answer logs out", () => {
     answer.reject(SIGNED_OUT());
     await settle();
     expect(shownStatus()).toBe("signed-in");
+  });
+
+  it("does nothing more once the person has logged out: no dialog, no second logout, and the tab's return reads the session", async () => {
+    await page.viewport(1280, 800);
+    const { names } = await inFrame();
+    to(5);
+    await chooseInUserMenu(t("session.logout"));
+    await expect.element(loginShown()).toBeVisible();
+    to(13);
+    await expectNoDialog();
+    to(60);
+    window.dispatchEvent(new Event("focus"));
+    await expect.poll(() => names().at(-1)).toBe("getSession");
+    await settle();
+    expect(names().filter((name) => name === "logout")).toHaveLength(1);
   });
 
   it("leaves a page that stays when the session ends, with its form, as a 401 does", async () => {
@@ -860,21 +1148,47 @@ describe("no answer logs out", () => {
     await expect.element(timeLeft("2:00")).toBeVisible();
   });
 
-  it("ends a hidden tab half a minute later, so a Fortsätt that another tab sent in time still keeps the session", async () => {
+  it.each(["visible", "hidden"] as const)("waits in a tab that is %s for a Fortsätt that left another tab before the end, and its success keeps the session", async (visibility) => {
     const { names } = await inFrame();
     const other = anotherTab();
-    setVisibility("hidden");
-    expect(HIDDEN_ENDS_LATER_MS).toBeGreaterThan(CALL_TIMEOUT_MS);
-    to(14, HIDDEN_ENDS_LATER_MS / SECOND - 1);
+    setVisibility(visibility);
+    await settle();
+    const before = names();
+    await other.call("left", 13, 50);
+    to(14, 5);
+    await settle();
+    expect(names()).toEqual(before);
+    await other.call("answered", 13, 50);
+    await expectClosed();
+    to(27, 49);
+    await settle();
+    expect(names()).toEqual(before);
+    to(27, 50);
+    expect(names()).toEqual([...before, "logout"]);
+  });
+
+  it("ends as soon as the call that it waits for fails in the other tab, and waits for none that left there after the end", async () => {
+    const { names } = await inFrame();
+    const other = anotherTab();
+    await other.call("left", 13, 50);
+    to(14, 5);
+    await other.call("left", 14, 2);
+    expect(names()).toEqual([]);
+    await other.call("failed", 13, 50);
+    expect(names()).toContain("logout");
+  });
+
+  it("waits 31 seconds at the most for a call whose tab was closed meanwhile, and so tells nothing more", async () => {
+    const { names } = await inFrame();
+    const other = anotherTab();
+    expect(HOLDS_MS).toBeGreaterThan(CALL_TIMEOUT_MS);
+    await other.call("left", 13, 50);
+    to(13, 50 + HOLDS_MS / SECOND);
     await settle();
     expect(names()).toEqual([]);
-    // Sent at 13:59 in the tab that the person looks at, and answered 30 seconds later.
-    await other.called(13, 59);
-    to(27, 58 + HIDDEN_ENDS_LATER_MS / SECOND);
-    await settle();
-    expect(names()).toEqual([]);
-    to(27, 59 + HIDDEN_ENDS_LATER_MS / SECOND);
-    expect(names()).toEqual(["logout"]);
+    await expect.element(timeLeft("0:00")).toBeVisible();
+    to(13, 51 + HOLDS_MS / SECOND);
+    expect(names()).toContain("logout");
   });
 
   it("reads the session once the end has not come after all, when the tab was shown again while a call still ran", async () => {
@@ -906,6 +1220,19 @@ describe("no answer logs out", () => {
     late.resolve(undefined);
     await expectClosed();
     expect(names()).toEqual([]);
+  });
+
+  it("does not wait for a call that left after the end, once the one that held it has failed", async () => {
+    const [before, after] = [deferred<undefined>(), deferred<undefined>()];
+    const { names } = await inFrame();
+    to(13, 59);
+    const held = call(() => before.promise);
+    to(14, 1);
+    void call(() => after.promise);
+    before.reject(refusal(500, "internal-error", t("problem.internal-error")));
+    await held.catch(() => undefined);
+    expect(names()).toContain("logout");
+    after.resolve(undefined);
   });
 
   it("stops with the page: nothing is asked and nothing is told once it is gone", async () => {

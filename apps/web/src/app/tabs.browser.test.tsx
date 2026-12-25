@@ -19,7 +19,7 @@
 // when it takes the choice's answer, and reads the session after it, so
 // neither the change nor another tab's news is lost. A read after news that
 // fails, but for a 401, shows the session-failed look. The news holds no data, and anything else on the
-// channel is no news. The browser suite shows two real tabs through Caddy
+// channel is no news: the idle time that another tab read changes the tab's own, and nothing more (U1). The browser suite shows two real tabs through Caddy
 // (e2e/tabs.spec.ts).
 
 import type { Company, Session } from "@nortfox/client";
@@ -27,6 +27,7 @@ import { useQuery } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import { ANOTHER_IN_COMPANY, COMPANY_B, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, SIGNED_OUT, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
 import { renderSession, seenCaches, shownStatus } from "../../test/session-probe.tsx";
+import { isNews } from "../../test/tab-news.ts";
 import { useChoose } from "../companies/choose.tsx";
 import { useSession, type SessionApi } from "./session.tsx";
 import { TAB_CHANNEL } from "./tabs.ts";
@@ -39,12 +40,14 @@ const SESSION_IN_C: Session = { ...SESSION, company: COMPANY_C };
 /** The person after a change of the language to English, as updateMe answers it. */
 const ENGLISH = { ...SESSION.user, language: "en" as const };
 
-/** Another tab of the same browser: its own end of the channel. */
+/** Another tab of the same browser: its own end of the channel, with the news that it hears. */
 function anotherTab() {
   const channel = new BroadcastChannel(TAB_CHANNEL);
   const heard: unknown[] = [];
   channel.addEventListener("message", (event: MessageEvent<unknown>) => {
-    heard.push(event.data);
+    if (isNews(event.data)) {
+      heard.push(event.data);
+    }
   });
   return {
     heard,
@@ -580,10 +583,29 @@ describe("the other tabs", () => {
   it("takes nothing else on the channel for news", async () => {
     const { getSession } = await renderTab(() => Promise.resolve(SESSION_IN_COMPANY));
     const other = anotherTab();
-    for (const data of [{ news: "made-up" }, "company", null, { kind: "company" }, { news: 1 }]) {
+    for (const data of [{ news: "made-up" }, "company", null, { kind: "company" }, { news: 1 }, { idleTimeout: 60 }]) {
       other.post(data);
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(getSession).toHaveBeenCalledTimes(1);
+    other.close();
+  });
+
+  it("takes the idle time that another tab read, with no call, and only when it is another than its own: a logout that failed keeps its key", async () => {
+    const { getSession } = await renderTab(() => Promise.resolve(SESSION_IN_COMPANY));
+    const other = anotherTab();
+    const before = api?.state;
+    // The session is not taken anew, so what the page keeps with it stays.
+    other.post({ idleTimeout: SESSION_IN_COMPANY.idleTimeout });
+    await pause();
+    expect(api?.state).toBe(before);
+    other.post({ idleTimeout: 60 });
+    await expect.poll(() => api?.state).toEqual({ status: "signed-in", session: { ...SESSION_IN_COMPANY, idleTimeout: 60 } });
+    api?.loggedOut();
+    await expect.poll(shownStatus).toBe("signed-out");
+    other.post({ idleTimeout: 30 });
+    await pause();
+    expect(shownStatus()).toBe("signed-out");
     expect(getSession).toHaveBeenCalledTimes(1);
     other.close();
   });

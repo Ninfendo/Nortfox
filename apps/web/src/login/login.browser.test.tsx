@@ -115,6 +115,37 @@ describe("the password", () => {
     other.close();
   });
 
+  it("tells the browser's other tabs of each step as it leaves that it can set a new session's cookie, so the logout of an idle end there gives up (U1)", async () => {
+    const heard: unknown[] = [];
+    const other = new BroadcastChannel(TAB_CHANNEL);
+    other.addEventListener("message", ({ data }: MessageEvent<unknown>) => {
+      if (typeof data === "object" && data !== null && "signsIn" in data && data.signsIn === true) {
+        heard.push(data);
+      }
+    });
+    const left = expect.objectContaining({ step: "left" }) as unknown;
+    const answered = expect.objectContaining({ step: "answered" }) as unknown;
+    const { client, signIn } = loginClient({
+      loginWithPassword: () => Promise.resolve({ outcome: "totp-required", challenge: CHALLENGE }),
+      verifyTotp: () => {
+        signIn();
+        return Promise.resolve();
+      },
+      listCompanies: () => Promise.resolve({ items: [], total: 0 }),
+      listRecentCompanies: () => Promise.resolve({ companies: [] }),
+    });
+    await renderApp(client, "/login");
+    await fillPassword();
+    await userEvent.keyboard("{Enter}");
+    await page.getByLabelText(t("login.code")).fill("123456");
+    await expect.poll(() => heard).toEqual([left, answered]);
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("heading", { name: t("companies.title") })).toBeVisible();
+    // The reads after it are no sign-in.
+    await expect.poll(() => heard).toEqual([left, answered, left, answered]);
+    other.close();
+  });
+
   it("says what is missing in each empty field, on the field, and sends nothing", async () => {
     const loginWithPassword = vi.fn();
     await renderApp(loginClient({ loginWithPassword }).client, "/login");

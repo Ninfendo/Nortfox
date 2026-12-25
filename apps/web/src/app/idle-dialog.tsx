@@ -9,11 +9,13 @@
 // it as it is. So no key goes past it: one that is pressed with focus
 // elsewhere, as after a click beside the dialog, brings focus back to
 // "Fortsätt". When "Fortsätt" fails, the dialog stays with the server-failed
-// look, and the time goes on. While the browser is offline the bar says what
-// needs the connection, and "Fortsätt" is aria-disabled with the reason.
+// look, and the time goes on. When that look's button goes with the focus on
+// it, as when "Försök igen" gets a 503, whose look has none, focus goes to
+// "Fortsätt". While the browser is offline the bar says what needs the
+// connection, and "Fortsätt" is aria-disabled with the reason.
 
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@nortfox/ui";
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { failureAfter, type Failure } from "../api/call.ts";
 import { RowFailure } from "../companies/row-failure.tsx";
 import { OfflineBar } from "./offline-bar.tsx";
@@ -55,6 +57,11 @@ function Warning({ left, open, onKeep, popup, button }: WarningProps) {
     setFailure((shown) => failed && failureAfter(shown, failed));
     recheck();
   }, [busy, online, onKeep, recheck]);
+  useLayoutEffect(() => {
+    if (failure !== undefined && document.activeElement === document.body) {
+      button.current?.focus();
+    }
+  }, [failure, button]);
   useEffect(() => {
     if (!open) {
       return undefined;

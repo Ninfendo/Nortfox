@@ -142,7 +142,7 @@ export function LoginForm({ refusal, online, onSignedIn, onOffline, requestId, l
     onBusy?.(true);
     try {
       if (step.name === "password") {
-        const answer = await call((options) => client.loginWithPassword({ identifier: values.identifier, password: values.password, ...(requestId === undefined ? {} : { authorizationRequestId: requestId }) }, options));
+        const answer = await call((options) => client.loginWithPassword({ identifier: values.identifier, password: values.password, ...(requestId === undefined ? {} : { authorizationRequestId: requestId }) }, options), { signsIn: true });
         // totp-required comes with its challenge; signed-in, on a known device, with none.
         if (answer.challenge !== undefined) {
           setStep({ name: "code", challenge: answer.challenge });
@@ -150,7 +150,7 @@ export function LoginForm({ refusal, online, onSignedIn, onOffline, requestId, l
           return;
         }
       } else {
-        await call((options) => client.verifyTotp({ challenge: step.challenge, code: values.code }, options));
+        await call((options) => client.verifyTotp({ challenge: step.challenge, code: values.code }, options), { signsIn: true });
       }
       await onSignedIn();
     } catch (error) {

@@ -17,15 +17,21 @@
 // is told to none.
 //
 // The end waits for a counted call that left before it, "Fortsätt" among
-// them: the server has the call, and keeps the session. A call lasts 30
-// seconds at the most. A tab that no one sees cannot know of such a call of
-// the tab that the person looks at, so it ends half a minute later. Timers
-// stop while the computer sleeps, and run late in a tab that no one sees.
-// So the page looks at the clock every ten seconds, and when the tab is
-// shown again before it reads the session (session.tsx): past the end, that
-// read would keep a session that the page has to end. After an end whose
-// logout failed, the server may hold the session for a moment yet, so a
-// return reads nothing until the page has a session again.
+// them, in this tab or in another: the server has the call, and keeps the
+// session. So each tab tells the others of each step of its calls. A call
+// lasts 30 seconds at the most, so one of a tab that was closed meanwhile
+// holds the end no longer than that. The logout of the end can be slow too,
+// and its answer clears the browser's cookie, whichever session it holds
+// then. So it gives up as a sign-in leaves, in any tab. After an end whose
+// logout failed or gave up, the server may hold the session for a moment
+// yet, so a return reads nothing until the page has a session again.
+//
+// Timers stop while the computer sleeps, and run late in a tab that no one
+// sees. So the page looks at the clock every ten seconds, and when the tab
+// is shown again before it reads the session (session.tsx): past the end,
+// that read would keep a session that the page has to end. When someone, or
+// the computer itself, sets its clock back, the times that the page keeps go
+// back with it, or the end would come that much too late.
 //
 // The dialog is a file of its own, since a dialog in the first file would
 // take it over its budget. It loads ten seconds after the sign-in, when the
@@ -33,12 +39,12 @@
 // when it is due, if it failed. Without it the end still comes.
 
 import { useEffect, useRef, useState, type ComponentType } from "react";
-import { CALL_TIMEOUT_MS, failureOf, keyedWrite, onCounted, onSignedOut } from "../api/call.ts";
+import { CALL_TIMEOUT_MS, call, failureOf, onCounted, onSignedOut, type CountedCall } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
 import { loadQuietly } from "./chunk-reload.tsx";
 import type { IdleDialogProps } from "./idle-dialog.tsx";
 import { useSession } from "./session.tsx";
-import { openCallTimes } from "./tabs.ts";
+import { openCountedCalls } from "./tabs.ts";
 
 const MINUTE_MS = 60_000;
 
@@ -48,8 +54,28 @@ const WARNS_BEFORE_MS = 2 * MINUTE_MS;
 /** How often the page looks at the clock until the dialog is due, and how long after the sign-in the dialog's file loads. */
 const LOOKS_EACH_MS = 10_000;
 
-/** How much later than the others a tab that no one sees ends: longer than a call lasts. */
-export const HIDDEN_ENDS_LATER_MS = CALL_TIMEOUT_MS + 1_000;
+/** How long after it left a call holds the end at the most: a little longer than it lasts. */
+export const HOLDS_MS = CALL_TIMEOUT_MS + 1_000;
+
+/** What the page knows of the calls that count, of all the browser's tabs, each time on Date.now()'s clock. */
+interface Calls {
+  /** When the last one left that the server answered with success. */
+  last: number;
+  /** When each one left whose end the page has not heard of. */
+  running: readonly number[];
+  /** The clock as the page read it last. */
+  now: number;
+}
+
+/** Reads the clock. When it was set back, the times go back with it. */
+function readClock(calls: Calls): number {
+  const now = Date.now();
+  const back = Math.max(calls.now - now, 0);
+  calls.last -= back;
+  calls.running = calls.running.map((at) => at - back);
+  calls.now = now;
+  return now;
+}
 
 /** The page's waits for its next look at the clock, and for the dialog's file. A test replaces them, and moves its own clock. */
 export const idleWait: { start: (end: () => void, ms: number) => number; stop: (wait: number) => void } = {
@@ -74,41 +100,41 @@ export function IdleWarning() {
   const [left, setLeft] = useState<number | undefined>(undefined);
   const due = left !== undefined;
   const [file, setFile] = useState<{ readonly IdleDialog: ComponentType<IdleDialogProps> } | undefined>(undefined);
-  // When the last call left that counts and that the server answered with success, in any tab.
-  const last = useRef(0);
-  // When each of this tab's counted calls left that have no answer yet.
-  const running = useRef<number[]>([]);
+  const calls = useRef<Calls>({ last: 0, running: [], now: 0 });
   // Looks at the clock now, while there is a session.
   const look = useRef<(() => void) | undefined>(undefined);
   // The read of the tab's return, which waits for the look at the clock.
   const waiting = useRef<(() => void) | undefined>(undefined);
   // The page has ended the session, and does not know that the server has.
   const over = useRef(false);
+  // The logout of the page's end, which may still run.
+  const logout = useRef<AbortController | undefined>(undefined);
   useEffect(() => {
-    const move = (at: number) => {
-      last.current = Math.max(last.current, at);
-    };
-    const times = openCallTimes((at) => {
-      move(at);
+    /** A step of a call, of this tab or another. */
+    const heard = ({ at, step, signsIn }: CountedCall) => {
+      const now = readClock(calls.current);
+      const { running, last } = calls.current;
+      if (step === "left") {
+        calls.current.running = [...running, at];
+        if (signsIn) {
+          logout.current?.abort();
+        }
+        return;
+      }
+      const its = running.indexOf(at);
+      calls.current.running = running.filter((_, index) => index !== its);
+      if (step === "answered") {
+        // A clock that was set back while the call ran: it left before now all the same.
+        calls.current.last = Math.max(last, Math.min(at, now));
+      }
       look.current?.();
-    });
+    };
+    const others = openCountedCalls(heard);
     const stops = [
-      times.close,
-      onCounted((at, step) => {
-        if (step === "left") {
-          running.current.push(at);
-          return;
-        }
-        const its = running.current.indexOf(at);
-        // A call that left before the page's clock started is none of these.
-        if (its !== -1) {
-          running.current.splice(its, 1);
-        }
-        if (step === "answered") {
-          move(at);
-          times.tell(at);
-        }
-        look.current?.();
+      others.close,
+      onCounted((counted) => {
+        others.tell(counted);
+        heard(counted);
       }),
       // The session has ended, so the page has nothing left to end.
       onSignedOut(() => {
@@ -141,26 +167,23 @@ export function IdleWarning() {
     const end = () => {
       look.current = undefined;
       over.current = true;
-      keyedWrite(
-        (options) => client.logout(options),
-        () => false,
-      )
-        .run()
-        .then(
-          () => {
-            over.current = false;
-            loggedOut();
-          },
-          (error: unknown) => {
-            over.current &&= failureOf(error).kind !== "signed-out";
-          },
-        );
+      logout.current = new AbortController();
+      call((options) => client.logout({ ...options, idempotencyKey: crypto.randomUUID() }), { signal: logout.current.signal, ofLiveSession: () => false }).then(
+        () => {
+          over.current = false;
+          loggedOut();
+        },
+        (error: unknown) => {
+          over.current &&= failureOf(error).kind !== "signed-out";
+        },
+      );
       ended();
     };
     look.current = () => {
       idleWait.stop(wait);
-      const endsAt = last.current + (idleTimeout - 1) * MINUTE_MS;
-      const ms = endsAt - Date.now();
+      const now = readClock(calls.current);
+      const endsAt = calls.current.last + (idleTimeout - 1) * MINUTE_MS;
+      const ms = endsAt - now;
       if (ms > 0) {
         const early = ms - WARNS_BEFORE_MS;
         setLeft(early > 0 ? undefined : Math.ceil(ms / 1_000));
@@ -170,9 +193,9 @@ export function IdleWarning() {
         return;
       }
       setLeft(0);
-      if (document.visibilityState === "hidden" && ms + HIDDEN_ENDS_LATER_MS > 0) {
-        again(ms + HIDDEN_ENDS_LATER_MS);
-      } else if (running.current.every((at) => at >= endsAt)) {
+      if (calls.current.running.some((at) => at < endsAt && now - at <= HOLDS_MS)) {
+        again(1_000);
+      } else {
         end();
       }
     };

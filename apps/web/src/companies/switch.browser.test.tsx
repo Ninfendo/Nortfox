@@ -57,6 +57,7 @@ import {
   refusal,
 } from "../../test/fake-client.ts";
 import { renderSession, seenCaches } from "../../test/session-probe.tsx";
+import { isNews } from "../../test/tab-news.ts";
 import { chooseInUserMenu } from "../../test/user-menu.ts";
 import { ClientContext } from "../api/client.ts";
 import { AppRoutes } from "../app/router.tsx";
@@ -451,7 +452,9 @@ describe("a switch of company", () => {
       const heard: unknown[] = [];
       const listener = new BroadcastChannel(TAB_CHANNEL);
       listener.onmessage = (event: MessageEvent) => {
-        heard.push(event.data);
+        if (isNews(event.data)) {
+          heard.push(event.data);
+        }
       };
       const reads = getSession.mock.calls.length;
       await page.getByRole("button", { name: new RegExp(`^${COMPANY.name}`) }).click();
@@ -511,7 +514,9 @@ describe("a switch of company", () => {
       const heard: unknown[] = [];
       const listener = new BroadcastChannel(TAB_CHANNEL);
       listener.onmessage = (event: MessageEvent) => {
-        heard.push(event.data);
+        if (isNews(event.data)) {
+          heard.push(event.data);
+        }
       };
       await page.getByRole("button", { name: new RegExp(`^${COMPANY.name}`) }).click();
       await page.getByRole("option", { name: new RegExp(`^${COMPANY_B.name}`) }).first().click();
@@ -560,7 +565,9 @@ describe("a switch of company", () => {
     const heard: unknown[] = [];
     const listener = new BroadcastChannel(TAB_CHANNEL);
     listener.onmessage = (event: MessageEvent) => {
-      heard.push(event.data);
+      if (isNews(event.data)) {
+        heard.push(event.data);
+      }
     };
     await page.getByRole("button", { name: new RegExp(`^${COMPANY.name}`) }).click();
     await page.getByRole("option", { name: new RegExp(`^${COMPANY_B.name}`) }).first().click();
