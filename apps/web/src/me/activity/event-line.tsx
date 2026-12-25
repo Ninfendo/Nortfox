@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The line of an event of Kontoaktivitet (docs/design/screens/profile.md,
+// section 3; issue #148's table): what happened, and at its end the one
+// thing that the event is about, after " - ", as on the established page.
+// An event about nothing else, and one that lacks its thing, has the words
+// alone. An MCP client's name, which the client gave itself, stands in
+// quotes, so a client named "Webb" never reads as the page's own words, and
+// a double quote in the name shows as a single one, so no name ends its
+// quotes itself.
+// What a person, a client or a provider's account is named is isolated, in
+// a box of its own, so no character in it reorders the text around it or
+// paints over it (shared/isolated.tsx).
+
+import type { AccountEvent, AccountEventDetails } from "@nortfox/client";
+import type { AnyTextKey, Translator } from "@nortfox/i18n";
+import type { ReactNode } from "react";
+import { Isolated, OwnWords, Placed, VALUE, Written } from "../shared/isolated.tsx";
+import { useMeTexts } from "../texts.ts";
+import { APPLICATION_WORDS, TWO_STEP_WORDS, eventWords, wordOf } from "./event-words.ts";
+
+interface Context {
+  readonly texts: Translator<AnyTextKey>;
+  /** The provider's name, or its id while no call has given its name. */
+  readonly providerName: (id: string) => string;
+}
+
+/** The one thing that an event is about, or undefined when the event lacks it. */
+type ThingOf = (details: AccountEventDetails, context: Context) => ReactNode;
+
+const nothing: ThingOf = () => undefined;
+
+/**
+ * The marks that a reader takes for a double quote: Unicode's quotation
+ * marks and their ornaments, and the marks that its list of look-alikes (UTS
+ * 39) gives for one. That list's letters of other scripts are left alone.
+ */
+const DOUBLE = "\"\\u00AB\\u00BB\\u02BA\\u02DD\\u02EE\\u02F5\\u02F6\\u05F4\\u1CD3\\u201C-\\u201F\\u2033\\u2034\\u2036\\u2037\\u2057\\u275D\\u275E\\u2760\\u2E42\\u3003\\u301D-\\u301F\\uFF02\\u{1F676}-\\u{1F678}";
+/** The same for a single one, of which two side by side read as a double one. The first is a combining mark, the comma at the end of the letter before it. */
+const SINGLE = "\\u0315'`\\u00B4\\u02B9\\u02BB-\\u02BE\\u02C8\\u02CA\\u02CB\\u02F4\\u0374\\u0384\\u055A\\u055B\\u055D\\u05F3\\u07F4\\u07F5\\u1FBD\\u1FBF\\u1FEF\\u1FFD\\u1FFE\\u2018-\\u201B\\u2032\\u2035\\u2039\\u203A\\u275B\\u275C\\u275F\\u2CFF\\uA78B\\uA78C\\uFF07\\uFF40";
+/** What leaves two marks side by side: a character that shows nothing, or a space narrower than a word's. */
+const BETWEEN = "\\p{Default_Ignorable_Code_Point}\\u2004-\\u200A\\u202F\\u205F";
+/** A combining mark with no letter under it, which stands in its space as a quote does. */
+const ON_A_SPACE = "(?<=\\p{Zs})\\p{M}";
+/** What reads as a double quote: marks side by side, of which the later ones may be combining ones, or one double one. */
+const DOUBLE_QUOTE = new RegExp(`(?:[${SINGLE}${DOUBLE}]|${ON_A_SPACE})(?:[${BETWEEN}]*[${SINGLE}${DOUBLE}\\p{M}])+|[${DOUBLE}]|${ON_A_SPACE}`, "gu");
+
+/** A client's name, in quotes, which are the line's only double ones: one in the name shows as a single quote, as a quote inside a quote is written. */
+const client: ThingOf = ({ clientName }, { texts }) =>
+  clientName === undefined ? undefined : (
+    <Isolated text={texts.t("me.activity.client-name", { name: VALUE })} inBox>
+      {clientName.replaceAll(DOUBLE_QUOTE, "’")}
+    </Isolated>
+  );
+
+/** Where a sign-in was made, when it was not on the web: the server knows no name of a device. */
+const application: ThingOf = (details, context) => {
+  if (details.application === undefined || details.application === "web") {
+    return undefined;
+  }
+  const name = client(details, context);
+  return (
+    <>
+      <OwnWords>{wordOf(context.texts, APPLICATION_WORDS, details.application)}</OwnWords>
+      {name !== undefined && " "}
+      {name}
+    </>
+  );
+};
+
+/** The name of a key or of a company, which the event holds itself. */
+const ownName: ThingOf = ({ name }) => (name === undefined ? undefined : <Written>{name}</Written>);
+
+/** The provider's name with the account's label, as "Google, elin@example.com". */
+const account: ThingOf = ({ provider, accountLabel }, { texts, providerName }) => {
+  if (provider === undefined) {
+    return undefined;
+  }
+  const name = providerName(provider);
+  return accountLabel === undefined ? name : <Isolated text={texts.t("me.activity.account", { provider: name, label: VALUE })}>{accountLabel}</Isolated>;
+};
+
+/** The two-step choice, in Säkerhet's words. */
+const twoStepChoice: ThingOf = ({ twoStep }, { texts }) => (twoStep === undefined ? undefined : wordOf(texts, TWO_STEP_WORDS, twoStep));
+
+/** What each kind is about, by the issue's table. */
+const THINGS = {
+  "sign-in": application,
+  "sign-in-locked": nothing,
+  "verification-locked": nothing,
+  "recovery-locked": nothing,
+  logout: nothing,
+  "password-changed": nothing,
+  "password-reset": nothing,
+  "email-changed": nothing,
+  "mobile-changed": nothing,
+  "personal-identity-number-added": nothing,
+  "totp-changed": nothing,
+  "two-step-changed": twoStepChoice,
+  "recovery-code-made": nothing,
+  "recovery-code-used": nothing,
+  "api-token-created": ownName,
+  "api-token-revoked": ownName,
+  "consent-given": client,
+  "consent-revoked": client,
+  "mcp-token-revoked": client,
+  "refresh-token-reused": client,
+  "company-created": ownName,
+  "company-left": ownName,
+  "oidc-linked": account,
+  "oidc-unlinked": account,
+} as const satisfies Record<AccountEvent["kind"], ThingOf>;
+
+/** What the event's kind is about; nothing for a kind that this page does not know. */
+const thingOf = (kind: AccountEvent["kind"]): ThingOf => (Object.hasOwn(THINGS, kind) ? THINGS[kind] : nothing);
+
+/** The id of the provider that the event's line names. */
+export const providerOf = ({ kind, details }: AccountEvent): string | undefined => (thingOf(kind) === account ? details.provider : undefined);
+
+export interface EventLineProps {
+  readonly event: AccountEvent;
+  /** The provider's name, or its id while no call has given its name. */
+  readonly providerName: (id: string) => string;
+}
+
+export function EventLine({ event, providerName }: EventLineProps) {
+  const texts = useMeTexts();
+  const words = eventWords(texts, event);
+  const thing = thingOf(event.kind)(event.details, { texts, providerName });
+  return thing === undefined ? words : <Placed text={texts.t("me.activity.line", { event: words, thing: VALUE })}>{thing}</Placed>;
+}

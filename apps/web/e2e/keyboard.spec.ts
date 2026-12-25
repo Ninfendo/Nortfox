@@ -11,6 +11,10 @@
 // the frame, on the login page, on the company picker's page and in the
 // switcher's popover. The company switcher puts focus in its search, Down
 // moves, Esc closes it, and focus goes back to the switcher; Enter chooses.
+// Hantera NortFox ID, outside the frame, takes the Tab stops in the issue's
+// order, on each of its sections, with that ring, which the page's top bar
+// never covers, and a section that the keys choose gives its heading focus
+// (issue #148, X6).
 
 import { sv, translator } from "@nortfox/i18n";
 import type { Locator, Page } from "@playwright/test";
@@ -18,6 +22,7 @@ import { expect, test } from "./support/fixture.ts";
 import { startOf } from "./support/frame.ts";
 import { motionEnded } from "./support/motion.ts";
 import { signIn, world } from "./support/people.ts";
+import { PROFILE_SECTIONS, meTexts, sectionSelect, showsSection, sideMenu, type ProfileSection } from "./support/profile.ts";
 
 const { t } = translator("sv", sv);
 
@@ -250,4 +255,116 @@ test("puts focus in the switcher's search, moves with Down, closes with Esc back
   await page.keyboard.press("Enter");
   await expect(page.getByRole("button", { name: startOf(beta.name) })).toBeVisible();
   await expect(page.getByRole("button", { name: startOf(beta.name) })).toBeFocused();
+});
+
+/**
+ * What covers the control that has focus, or its ring, and where: the
+ * control itself at its middle and just inside each of its sides, and its
+ * ring, 2 px from the edge and 2 px wide, by a part of the page that stays
+ * in place while the page scrolls, as a top bar that sticks does.
+ */
+async function covered(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const focus = document.activeElement;
+    if (!(focus instanceof HTMLElement)) {
+      return ["nothing has focus"];
+    }
+    const { left, right, top, bottom } = focus.getBoundingClientRect();
+    const [x, y] = [(left + right) / 2, (top + bottom) / 2];
+    const sides = (out: number) => [
+      { side: "above", at: document.elementFromPoint(x, top - out) },
+      { side: "below", at: document.elementFromPoint(x, bottom + out) },
+      { side: "left", at: document.elementFromPoint(left - out, y) },
+      { side: "right", at: document.elementFromPoint(right + out, y) },
+    ];
+    const stays = (element: Element | null): boolean => element !== null && (["sticky", "fixed"].includes(getComputedStyle(element).position) || stays(element.parentElement));
+    const middle = document.elementFromPoint(x, y);
+    return [
+      ...(focus.contains(middle) ? [] : [`the control is under ${middle?.outerHTML.slice(0, 80) ?? "nothing: it is outside the window"}`]),
+      ...sides(-1).flatMap(({ side, at }) => (at === null || focus.contains(at) ? [] : [`the control's side ${side} is under ${at.outerHTML.slice(0, 80)}`])),
+      ...sides(3).flatMap(({ side, at }) => (at !== null && !at.contains(focus) && !focus.contains(at) && stays(at) ? [`the ring ${side} is under ${at.outerHTML.slice(0, 80)}`] : [])),
+    ];
+  });
+}
+
+/** Presses `key` until focus leaves the page, and gives each control that it met, with what is wrong with its ring. */
+async function tabStops(page: Page, key: "Tab" | "Shift+Tab"): Promise<{ readonly stops: string[]; readonly wrong: string[] }> {
+  const walked = newWalk();
+  const wrong: string[] = [];
+  for (let stop = 0; stop < 30; stop += 1) {
+    await page.keyboard.press(key);
+    if (!(await note(page, walked))) {
+      break;
+    }
+    wrong.push(...(await covered(page)).map((where) => `${String(walked.seen.at(-1))}: ${where}`));
+  }
+  return { stops: walked.seen, wrong: [...walked.weak, ...wrong] };
+}
+
+test("each profile page with the keyboard alone, in the issue's order and focus moves, with a ring that the top bar never covers (X6)", async ({ page }) => {
+  // A window so low that the page scrolls under the keys.
+  await page.setViewportSize({ width: 1280, height: 240 });
+  await signIn(page, "owner");
+  const names = PROFILE_SECTIONS.map(({ name }) => name);
+  const bar = [`a ${t("outside.skip")}`, `a ${meTexts.t("me.page.back-to-picker")}`, `button ${meTexts.t("me.page.logout")}`];
+  for (const section of PROFILE_SECTIONS) {
+    await page.goto(section.path);
+    await showsSection(page, section);
+    // The sections of part 1 hold no control of their own, so the side menu ends the walk.
+    const down = await tabStops(page, "Tab");
+    expect(down.stops, section.path).toEqual([...bar, ...names.map((name) => `a ${name}`)]);
+    expect(down.wrong, section.path).toEqual([]);
+    // From the page's end back to its top, where a top bar that stuck would cover what the keys scroll to.
+    await page.goto(section.path);
+    await showsSection(page, section);
+    await page.evaluate(() => {
+      window.scrollTo(0, document.documentElement.scrollHeight);
+    });
+    const up = await tabStops(page, "Shift+Tab");
+    expect(up.stops, section.path).toEqual(down.stops.toReversed());
+    expect(up.wrong, section.path).toEqual([]);
+  }
+
+  // Enter on a section of the side menu shows it, with focus on its heading: the last one shows now, so each is a move.
+  const heading = (section: ProfileSection) => page.getByRole("heading", { level: 2, name: section.heading, exact: true });
+  for (const section of PROFILE_SECTIONS) {
+    await sideMenu(page).getByRole("link", { name: section.name, exact: true }).focus();
+    await page.keyboard.press("Enter");
+    await showsSection(page, section);
+    await expect(heading(section)).toBeFocused();
+  }
+
+  // The skip link leads past the top bar and the side menu to the section.
+  await page.goto("/me/about");
+  await expect(page.getByRole("heading", { level: 2, name: meTexts.t("me.sections.about"), exact: true })).toBeVisible();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#content")).toBeFocused();
+
+  // At phone width "Avsnitt" takes the side menu's place: Enter opens it, Down and Enter choose, and Esc closes it.
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.goto("/me");
+  const select = sectionSelect(page);
+  await expect(select).toBeVisible();
+  const narrow = await tabStops(page, "Tab");
+  expect(narrow.stops).toEqual([...bar, `button ${names[0] ?? ""}`]);
+  expect(narrow.wrong).toEqual([]);
+  await select.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("option", { name: names[0] ?? "", exact: true })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+  await expect(select).toBeFocused();
+  for (const [before, section] of PROFILE_SECTIONS.slice(1).entries()) {
+    await select.focus();
+    await page.keyboard.press("Enter");
+    // The list opens on the section that shows, and Down moves from there: a key before that moves nowhere.
+    await expect(page.getByRole("option", { name: names[before] ?? "", exact: true })).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByRole("option", { name: section.name, exact: true })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await showsSection(page, section);
+    await expect(page.getByRole("listbox")).toHaveCount(0);
+    await expect(heading(section)).toBeFocused();
+  }
 });
