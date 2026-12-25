@@ -46,6 +46,7 @@ export const COMPANY: Company = { id: "4b1d7e2a-9c3f-4e8a-8b5d-6f0a1c2e3d4f", na
 export const SESSION: Session = {
   user: { id: "6a2c4e8f-1b3d-4f5a-9c7e-0d2b4f6a8c1e", number: 7, name: "Elin Sten Kilvant", email: "elin@example.com", language: "sv" },
   method: "password-email",
+  idleTimeout: 120,
 };
 
 export const SESSION_IN_COMPANY: Session = { ...SESSION, company: COMPANY };
@@ -54,6 +55,7 @@ export const SESSION_IN_COMPANY: Session = { ...SESSION, company: COMPANY };
 export const ANOTHER_IN_COMPANY: Session = {
   user: { id: "3f5b7d9a-2c4e-4a6b-8d0f-1e3a5c7b9d2f", number: 8, name: "Måns Ek Fjällsta", email: "mans@example.com", language: "sv" },
   method: "password-email",
+  idleTimeout: 120,
   company: COMPANY,
 };
 

@@ -50,6 +50,7 @@ const INVITATION: Invitation = {
 const NORA: Session = {
   user: { id: "5d7f9b1c-3e5a-4c7e-9f1b-2d4f6a8c0e2b", number: 9, name: "Nora Vik", email: "nora.vik@example.org", language: "sv" },
   method: "password-email",
+  idleTimeout: 120,
 };
 
 /** acceptInvitation's answer: the new identity's TOTP secret, or none for an identity that signed in. */
