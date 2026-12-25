@@ -4,7 +4,8 @@
 // section's own example (issue #13): an exchange rate with four decimals,
 // "25 %", an account without grouping, an organisation number with the
 // hyphen, an ISO date, a period, a range with "till", a 24-hour time, an
-// instant in Stockholm's time, and a voucher number with its preview.
+// instant in Stockholm's time and in a given time zone, and a voucher number
+// with its preview.
 
 import { describe, expect, it } from "vitest";
 import { en } from "./catalogue/en.ts";
@@ -185,6 +186,34 @@ describe("a time and an instant", () => {
   ])("refuses %s, outside the years 0001 to 9999 in Stockholm", (_, instant) => {
     expect(() => formatTime(instant)).toThrow(FormError);
     expect(() => formatInstant(instant)).toThrow(FormError);
+  });
+});
+
+// Kontoaktivitet writes its events in the browser's time zone (issue #148).
+describe("an instant in a given time zone", () => {
+  it("formatInstant writes the date and the time of a given zone", () => {
+    expect(formatInstant("2026-11-01T13:05:00Z", "America/New_York")).toBe("2026-11-01 08:05");
+    expect(formatInstant("2026-11-01T23:30:00.123Z", "Asia/Tokyo")).toBe("2026-11-02 08:30");
+    expect(formatInstant(new Date("2026-01-01T03:00:00Z"), "America/New_York")).toBe("2025-12-31 22:00");
+    expect(formatInstant("2026-06-01T00:00:00Z", "UTC")).toBe("2026-06-01 00:00");
+    // Summer time, in a zone that starts it on another day than Stockholm.
+    expect(formatInstant("2026-03-15T12:00:00Z", "America/New_York")).toBe("2026-03-15 08:00");
+  });
+
+  it("with no zone it stays Stockholm's", () => {
+    formatInstant("2026-11-01T13:05:00Z", "America/New_York");
+    expect(formatInstant("2026-11-01T13:05:00Z")).toBe("2026-11-01 14:05");
+    expect(formatInstant("2026-11-01T13:05:00Z", "Europe/Stockholm")).toBe("2026-11-01 14:05");
+    expect(formatTime("2026-11-01T13:05:00Z")).toBe("14:05");
+  });
+
+  it("the 0001 to 9999 guard holds in the given zone", () => {
+    // The year 10000 in Stockholm, and still 9999 in New York.
+    expect(formatInstant("9999-12-31T23:30:00Z", "America/New_York")).toBe("9999-12-31 18:30");
+    expect(() => formatInstant("9999-12-31T22:30:00Z", "Asia/Tokyo")).toThrow("outside the years 0001 to 9999 in Asia/Tokyo");
+    // The year 1 in Stockholm, and still 1 BC in New York.
+    expect(() => formatInstant("0001-01-01T01:00:00Z", "America/New_York")).toThrow(FormError);
+    expect(formatInstant("0001-06-15T12:00:00Z", "UTC")).toBe("0001-06-15 12:00");
   });
 });
 
