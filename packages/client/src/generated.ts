@@ -300,7 +300,7 @@ export interface AppearanceCatalogue {
 }
 
 /**
- * A person's appearance: one id of the catalogue for each setting. Never CSS.
+ * A person's appearance: one id of the catalogue for each setting, and whether the one-key shortcuts work. Never CSS.
  */
 export interface AppearanceValues {
   /**
@@ -355,6 +355,10 @@ export interface AppearanceValues {
    * Talformat: how amounts look on screen and how the amount input reads them. browser follows the browser's languages: the first that is Swedish or English decides, and the Swedish form holds with neither. space-comma is the Swedish form, -1 234,50, and comma-point the English, -1,234.50. Files and exports keep their fixed formats.
    */
   readonly numberFormat: "browser" | "space-comma" | "comma-point";
+  /**
+   * Kortkommandon med en tangent: whether a shortcut of one character with no modifier, such as ?, works. true by default. Esc and the keys with Ctrl work either way. The person's own: no lock, no company layer, and the contrast check ignores it.
+   */
+  readonly singleKeyShortcuts: boolean;
 }
 
 /**
@@ -2450,7 +2454,7 @@ export interface Operations {
   /**
    * Change your appearance
    *
-   * Saves the signed-in person's appearance values, every one of them, and answers them as the person's own. Each value is an id of the catalogue: any other value, CSS text among them, gets 400 invalid-value at its field. The values are resolved with their locks and the AA adjustment of the colours, and each contrast pair of the modes they use is checked: a pair below its minimum refuses the save with 422 contrast-too-low, with each failing pair in data.pairs, and nothing is saved. The appearance is the person's own, and holds in every company.
+   * Saves the signed-in person's appearance values, every one of them, and answers them as the person's own. Each setting's value is an id of the catalogue: any other value, CSS text among them, gets 400 invalid-value at its field. singleKeyShortcuts is a boolean, and any other value gets 400 invalid-type. The values are resolved with their locks and the AA adjustment of the colours, and each contrast pair of the modes they use is checked: a pair below its minimum refuses the save with 422 contrast-too-low, with each failing pair in data.pairs, and nothing is saved. The appearance is the person's own, and holds in every company.
    *
    * `PUT /v1/me/appearance`
    *
@@ -2514,6 +2518,10 @@ export interface Operations {
        * Talformat: how amounts look on screen and how the amount input reads them. browser follows the browser's languages: the first that is Swedish or English decides, and the Swedish form holds with neither. space-comma is the Swedish form, -1 234,50, and comma-point the English, -1,234.50. Files and exports keep their fixed formats.
        */
       readonly numberFormat: "browser" | "space-comma" | "comma-point";
+      /**
+       * Kortkommandon med en tangent: whether a shortcut of one character with no modifier, such as ?, works. true by default. Esc and the keys with Ctrl work either way. The person's own: no lock, no company layer, and the contrast check ignores it.
+       */
+      readonly singleKeyShortcuts: boolean;
     },
     options: WriteOptions,
   ): Promise<MyAppearance>;

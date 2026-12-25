@@ -92,6 +92,14 @@ describe("applyLook", () => {
     expect(root.style.getPropertyValue("--background")).toBe("");
   });
 
+  it("leaves the page in the browser's own light or dark until the first look, and then sets the look's own mode, whatever the browser's is (D55)", async () => {
+    expect(getComputedStyle(root).colorScheme).toBe("light dark");
+    await applyLook(look({ mode: "dark" }));
+    expect(getComputedStyle(root).colorScheme).toBe("dark");
+    await applyLook(look({ mode: "light" }));
+    expect(getComputedStyle(root).colorScheme).toBe("light");
+  });
+
   it("sets the style's class and the dark class, and takes the old ones away", async () => {
     root.classList.add("keep-me");
     await applyLook(look({ mode: "dark" }));
@@ -329,7 +337,8 @@ describe("the default look", () => {
     for (const name of fontTokens) {
       expect(root.style.getPropertyValue(name), name).toBe(fontStack("inter"));
     }
-    expect(root.style.length).toBe(defaultLook.tokens.length + fontTokens.length);
+    // The tokens, the fonts' and color-scheme, and nothing else.
+    expect(root.style.length).toBe(defaultLook.tokens.length + fontTokens.length + 1);
     expect(fontLinks()).toEqual([["inter", FONTS.inter.css]]);
   });
 });

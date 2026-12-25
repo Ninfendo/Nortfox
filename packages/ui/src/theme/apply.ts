@@ -207,14 +207,14 @@ async function loadFonts(look: number, fonts: ReadonlySet<FontId>): Promise<void
 }
 
 /**
- * Puts a look on :root: the tokens and the fonts' tokens and the dark class
- * at once, then the style's class (style-<name>) once its file has loaded,
- * and the fonts' CSS. The style's file and the fonts' CSS are the page's, so
- * there is one root. A look that holds a style or a font that packages/ui
- * does not have, a token with another name form, or CSS that a token never
- * holds, is refused before anything changes. Resolves once the files have
- * loaded, or once a later look has taken this one's place; rejects when a
- * file does not load.
+ * Puts a look on :root: the tokens, the fonts' tokens, the dark class and the
+ * page's color-scheme at once, then the style's class (style-<name>) once
+ * its file has loaded, and the fonts' CSS. The style's file and the fonts'
+ * CSS are the page's, so there is one root. A look that holds a style or a
+ * font that packages/ui does not have, a token with another name form, or
+ * CSS that a token never holds, is refused before anything changes. Resolves
+ * once the files have loaded, or once a later look has taken this one's
+ * place; rejects when a file does not load.
  */
 export function applyLook(look: Look): Promise<void> {
   checkLook(look);
@@ -237,5 +237,7 @@ export function applyLook(look: Look): Promise<void> {
   }
   tokensSet = names;
   root.classList.toggle("dark", look.mode === "dark");
+  // The browser draws its own parts, such as the scroll bars, in the look's mode, whatever its own is (theme.css).
+  root.style.colorScheme = look.mode;
   return Promise.all([loadStyle(latest, look.style), loadFonts(latest, new Set(fontsOf(look)))]).then(() => undefined);
 }

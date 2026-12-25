@@ -112,6 +112,16 @@ export function failureOf(error: unknown): Failure {
   return error instanceof CallFailed ? error.failure : { kind: "server-failed" };
 }
 
+/**
+ * The failure to show after a try that failed with `failure`, where `shown`
+ * showed while it ran: a try that failed because the browser went offline has
+ * no look of its own but the offline bar (docs/design/rules.md, section 5), so
+ * what showed stays, with its "Försök igen" and the focus on it.
+ */
+export function failureAfter(shown: Failure | undefined, failure: Failure): Failure {
+  return failure.kind === "offline" ? (shown ?? failure) : failure;
+}
+
 /** The error id of a failure: a 500's, when the answer gave one. */
 export function errorIdOf(failure: Failure): string | undefined {
   return failure.kind === "server-failed" ? failure.errorId : undefined;

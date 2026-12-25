@@ -14,30 +14,77 @@
 // only (app-shell.md: a switch reloads data, not the app). An address that
 // the session's routes lack goes to the session's start, through go.tsx,
 // which takes a path of the app only.
-// While the session is read, nothing shows. When it cannot be read, the
-// server-failed look shows, and its "Försök igen" is busy while the session
-// is read again: one read at a time (plan 2.9).
+// While the session is read, while the texts of a person who has just
+// signed in come, and while a page's file comes, the page shows nothing for
+// 300 ms and then a skeleton (loading.tsx; rules.md, section 5), or "Kräver
+// anslutning" while the browser is offline and the texts or the page's file
+// have not come. So it does after a move inside the app too, which leaves
+// the old page at once: the company picker's page and the frame each have a
+// Suspense of their own, by its key, since React would keep one that both
+// had on the old page until the file came, and the click would seem to do
+// nothing. When the session cannot be read, the server-failed look shows, and
+// its "Försök igen" is busy while the session is read again: one read at a
+// time (plan 2.9). When the browser's going offline kept it from being read,
+// the offline bar shows instead, and the session is read again once the
+// browser is online (rules.md, section 5).
 
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { Route, Routes, useLocation } from "react-router";
-import { errorIdOf } from "../api/call.ts";
+import { errorIdOf, type Failure } from "../api/call.ts";
 import { LoginPage } from "../login/login-page.tsx";
 import type { FrameProps } from "../frame/frame.tsx";
-import { texts } from "../texts.ts";
 import { lazyPage } from "./chunk-reload.tsx";
 import { ServerFailed } from "./failure.tsx";
 import { GoTo } from "./go.tsx";
+import { PageLoading } from "./loading.tsx";
+import { OfflineBar } from "./offline-bar.tsx";
+import { useOnline } from "./online.ts";
 import { OutsidePage } from "./outside.tsx";
 import { keyOf, useSession } from "./session.tsx";
+import { useTexts, useTextsReady } from "./texts.tsx";
 
 /**
  * The company picker's page and the frame, each in a file of its own, so
  * the first file holds the login page and stays within its budget
  * (scripts/guards/web-dist-cli.ts): the picker's lists, its menus and the
- * switcher load after the sign-in.
+ * switcher load after the sign-in. A test replaces them, as it does
+ * `englishFile`.
  */
-const CompaniesPage = lazyPage(() => import("../companies/companies-page.tsx"));
-const Frame = lazyPage(() => import("../frame/frame.tsx"));
+export const pageFiles = {
+  companies: () => import("../companies/companies-page.tsx"),
+  frame: () => import("../frame/frame.tsx"),
+};
+const CompaniesPage = lazyPage(() => pageFiles.companies());
+const Frame = lazyPage(() => pageFiles.frame());
+
+/** A page whose file, or whose person's texts, have not come: while the browser is offline they come once the browser is online again (chunk-reload.tsx). The words are in the language that the page showed last. */
+function FileLoading() {
+  const { t } = useTexts();
+  const { online } = useOnline();
+  return <PageLoading waitsFor={online ? undefined : t("outside.needs-connection")} />;
+}
+
+/** The session could not be read, since the browser went offline: the offline bar, until the browser is online and the session is read again. */
+function SessionWaits({ failure }: { readonly failure: Failure }) {
+  const { read } = useSession();
+  const { t } = useTexts();
+  const { online, recheck } = useOnline();
+  // Each such failure is read again once: at once when the browser came back meanwhile, or else when it does.
+  useEffect(() => {
+    if (navigator.onLine) {
+      void read();
+    } else {
+      recheck();
+    }
+  }, [online, failure, read, recheck]);
+  return online ? (
+    <PageLoading />
+  ) : (
+    <OutsidePage>
+      <OfflineBar text={t("outside.offline")} />
+    </OutsidePage>
+  );
+}
 
 /**
  * The person and the company of the routes, and the address where they last
@@ -58,6 +105,8 @@ interface SidebarChoice {
 /** The routes; a test may give the frame its own menu, pages and place (FrameProps). */
 export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
   const { state, read } = useSession();
+  const { t } = useTexts();
+  const textsReady = useTextsReady();
   const { pathname } = useLocation();
   const [moved, setMoved] = useState<Moved>({ key: undefined, at: undefined });
   // The frame goes with its company, but the person's choice of the sidebar stays: a switch reloads data, not the app.
@@ -70,13 +119,20 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
       setRetrying(false);
     });
   };
+  if (state.status === "loading") {
+    return <PageLoading />;
+  }
+  // While the catalogue of a person who has just signed in loads, no text of a page shows (texts.tsx).
+  if (!textsReady) {
+    return <FileLoading />;
+  }
   switch (state.status) {
-    case "loading":
-      return null;
     case "failed":
-      return (
+      return state.failure.kind === "offline" ? (
+        <SessionWaits failure={state.failure} />
+      ) : (
         <OutsidePage>
-          <ServerFailed text={texts.t("app.session-failed")} errorId={errorIdOf(state.failure)} busy={retrying} onRetry={retry} />
+          <ServerFailed text={t("app.session-failed")} errorId={errorIdOf(state.failure)} busy={retrying} onRetry={retry} />
         </OutsidePage>
       );
     case "signed-out":
@@ -103,7 +159,7 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
           <Route
             path="/companies"
             element={
-              <Suspense fallback={null}>
+              <Suspense key="companies" fallback={<FileLoading />}>
                 <CompaniesPage session={session} />
               </Suspense>
             }
@@ -114,7 +170,7 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
             <Route
               path="*"
               element={
-                <Suspense fallback={null}>
+                <Suspense key="frame" fallback={<FileLoading />}>
                   <Frame
                     session={{ ...session, company }}
                     moved={moved.at === pathname}

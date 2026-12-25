@@ -109,8 +109,14 @@ export const APPEARANCE_SETTINGS = {
 
 export type AppearanceSetting = keyof typeof APPEARANCE_SETTINGS;
 
-/** One value of each setting: the ids a person saves. */
-export type AppearanceValues = { readonly [Setting in AppearanceSetting]: (typeof APPEARANCE_SETTINGS)[Setting][number] };
+/**
+ * One value of each setting, the ids a person saves, and the one-key
+ * shortcuts switch, "Kortkommandon med en tangent", which is on or off
+ * (plan 2.10, the owner's choice of 2026-12-04). The switch is no setting of
+ * ids: it has no lock and no company layer, the contrast check ignores it,
+ * and the catalogue lists nothing for it.
+ */
+export type AppearanceValues = { readonly [Setting in AppearanceSetting]: (typeof APPEARANCE_SETTINGS)[Setting][number] } & { readonly singleKeyShortcuts: boolean };
 
 export type Style = AppearanceValues["style"];
 export type BaseColour = AppearanceValues["base"];
@@ -118,7 +124,7 @@ export type ThemeColour = AppearanceValues["accent"];
 export type Mode = AppearanceValues["mode"];
 export type MenuColour = AppearanceValues["menu"];
 
-/** NortFox's default look: Nova, Neutral, Inter with headings inherited, light, compact; and Talformat browser. */
+/** NortFox's default look: Nova, Neutral, Inter with headings inherited, light, compact; Talformat browser, and the one-key shortcuts on. */
 export const DEFAULT_APPEARANCE: AppearanceValues = {
   style: "nova",
   base: "neutral",
@@ -133,6 +139,7 @@ export const DEFAULT_APPEARANCE: AppearanceValues = {
   density: "compact",
   rowTint: "action",
   numberFormat: "browser",
+  singleKeyShortcuts: true,
 };
 
 /** Whether `value` is one of the values of `setting`. */

@@ -15,7 +15,7 @@ import type { LoginMethods } from "@nortfox/client";
 import type { Translator } from "@nortfox/i18n";
 import { SignInButton, type Brand } from "@nortfox/ui";
 import { goToServer } from "../api/navigate.ts";
-import { texts as swedish } from "../texts.ts";
+import { useTexts } from "../app/texts.tsx";
 
 /** One button: its brand, if it has one, its title and what it does. */
 interface SignIn {
@@ -47,11 +47,10 @@ function signInsOf(methods: LoginMethods, { t }: Translator): SignIn[] {
 export interface SignInButtonsProps {
   readonly methods: LoginMethods;
   readonly online: boolean;
-  /** The screen's texts: Swedish before sign-in (D8). */
-  readonly texts?: Translator;
 }
 
-export function SignInButtons({ methods, online, texts = swedish }: SignInButtonsProps) {
+export function SignInButtons({ methods, online }: SignInButtonsProps) {
+  const texts = useTexts();
   const reason = online ? undefined : texts.t("outside.needs-connection");
   return (
     <div className="flex flex-col gap-3">

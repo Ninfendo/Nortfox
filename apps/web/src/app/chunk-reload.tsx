@@ -26,12 +26,15 @@
 // and so does another file that loads well before the reload. The session
 // settles before any such file loads, so it clears nothing. Where the
 // browser blocks sessionStorage, the page cannot mark a reload, so a failed
-// chunk shows the look at once, and a good load does nothing. It is the one
-// module that reloads the page (eslint.config.js).
+// chunk shows the look at once, and a good load does nothing. A file that
+// fails while the browser is offline tells nothing of an upgrade, and a
+// reload then would take the page away for the browser's own error page: the
+// page stays, marks nothing, and loads the file again once the browser is
+// online. It is the one module that reloads the page (eslint.config.js).
 
 import { lazy, useEffect, useState, type ComponentType, type ReactNode } from "react";
-import { texts } from "../texts.ts";
 import { ServerFailed } from "./failure.tsx";
+import { useTexts } from "./texts.tsx";
 
 /** The mark of a reload after a failed chunk. */
 export const CHUNK_FLAG = "nortfox:chunk-reload";
@@ -169,18 +172,36 @@ export function chunksLoaded(storage: MarkStorage | null = sessionMarks()): void
   }
 }
 
+/** Resolves once the browser says that it is online again. */
+function onlineAgain(): Promise<void> {
+  return new Promise((resolve) => {
+    window.addEventListener(
+      "online",
+      () => {
+        resolve();
+      },
+      { once: true },
+    );
+  });
+}
+
 /**
  * A code-split file, loaded: a good load clears a mark that holds no more
  * (chunksLoaded). When the file fails, Vite tells the page with
  * vite:preloadError, which ChunkGuard hears and keeps from throwing, and the
  * import gives nothing, or the file's script when only a style sheet
  * failed. The page then reloads, or shows the server-failed look, and what
- * waits for the file waits on.
+ * waits for the file waits on. While the browser is offline it does
+ * neither: the file is loaded again once the browser is online.
  */
 export async function loadChunk<T>(load: () => Promise<T>): Promise<T> {
   const loaded: T | undefined = await load();
   if (loaded === undefined) {
-    return new Promise<never>(() => undefined);
+    if (navigator.onLine) {
+      return new Promise<never>(() => undefined);
+    }
+    await onlineAgain();
+    return loadChunk(load);
   }
   chunksLoaded();
   return loaded;
@@ -198,11 +219,13 @@ export function lazyPage<P extends object>(load: () => Promise<{ readonly defaul
  * reload a minute or more before counts for nothing in it.
  */
 export function ChunkGuard({ children }: { readonly children: ReactNode }) {
+  const { t } = useTexts();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     const heard = (event: Event) => {
       event.preventDefault();
-      if (chunkFailed() === "failed") {
+      // Offline, the file is loaded again once the browser is online (loadChunk).
+      if (navigator.onLine && chunkFailed() === "failed") {
         setFailed(true);
       }
     };
@@ -225,7 +248,7 @@ export function ChunkGuard({ children }: { readonly children: ReactNode }) {
   return (
     <main className="mx-auto w-full max-w-[400px] px-4 py-10">
       <ServerFailed
-        text={texts.t("app.page-failed")}
+        text={t("app.page-failed")}
         onRetry={() => {
           clearMark(sessionMarks());
           reloading.reload();

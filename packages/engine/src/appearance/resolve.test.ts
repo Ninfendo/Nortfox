@@ -158,6 +158,19 @@ describe("Talformat", () => {
   });
 });
 
+describe("the one-key shortcuts switch", () => {
+  it("passes through untouched, and changes no token and no pair (plan 2.10)", () => {
+    const on = resolve({ singleKeyShortcuts: true, mode: "system" });
+    const off = resolve({ singleKeyShortcuts: false, mode: "system" });
+    expect(off.values.singleKeyShortcuts).toBe(false);
+    expect(on.values.singleKeyShortcuts).toBe(true);
+    expect(off.light.tokens).toEqual(on.light.tokens);
+    expect(off.dark.tokens).toEqual(on.dark.tokens);
+    expect(off.locks).toEqual(on.locks);
+    expect(contrastFailures(off)).toEqual(contrastFailures(on));
+  });
+});
+
 describe("contrastFailures", () => {
   /** shadcn's values, with neutral's foreground in light mode made as light as its background. */
   const failing: ThemeData = {

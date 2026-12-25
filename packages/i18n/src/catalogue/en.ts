@@ -86,6 +86,28 @@ export const en = {
   "not-allowed.page": "You cannot open {page}.",
   "not-allowed.needs": "It needs the permission {permission}. A system administrator of the company can grant it to you.",
 
+  // The user menu, Språk and Kortkommandon (app-shell.md).
+  "user-menu.language": "Language",
+  "user-menu.shortcuts": "Keyboard shortcuts",
+  "language.sv": "Swedish",
+  "language.en": "English",
+  "user-menu.language-is-sv": "The language is Swedish. It applies in every company.",
+  "user-menu.language-is-en": "The language is English. It applies in every company.",
+  "user-menu.language-failed": "The server did not answer as expected. The language did not change.",
+  "shortcuts.title": "Keyboard shortcuts",
+  "shortcuts.intro": "The keys that {page} has. Letters work when you are not typing in a field.",
+  "shortcuts.key.help": "?",
+  "shortcuts.key.close": "Esc",
+  "shortcuts.action.help": "Show keyboard shortcuts",
+  "shortcuts.action.close": "Close a dialog, panel or menu",
+  "shortcuts.single-key": "Single-key shortcuts",
+  "appearance.saving": "Saving.",
+  "appearance.saved": "Saved.",
+  "appearance.save-failed": "Could not save. The change applies in this browser until it is saved.",
+  "appearance.read-failed": "The server did not answer as expected. The setting could not be shown.",
+  "frame.offline": "You are offline. What you see stays, but what needs the server waits until the connection is back.",
+  "companies.offline": "You are offline. Choosing a company needs a connection.",
+
   // The display forms.
   "form.date-range": "{from} to {to}",
 

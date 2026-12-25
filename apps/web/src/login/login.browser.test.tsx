@@ -23,7 +23,8 @@ import { leaving } from "../api/navigate.ts";
 import { TAB_CHANNEL } from "../app/tabs.ts";
 import { messageOf } from "./login-form.tsx";
 
-const { t } = translator("sv", sv);
+const swedish = translator("sv", sv);
+const { t } = swedish;
 
 const CHALLENGE = "nfc_made-up-challenge-of-the-login-page-test-0001";
 const ERROR_ID = "0b6f3c2e-4d1a-4f8e-9c3b-2a1d0e9f8c7b";
@@ -354,13 +355,13 @@ describe("the refusals", () => {
 
   it("give each failure its look, or none: the server failed and a timeout say what did not happen", () => {
     const problem = { type: "about:blank", title: "Made up", status: 422, detail: "Made-up detail of sign-in-failed.", code: "sign-in-failed" };
-    expect(messageOf({ kind: "refused", status: 422, problem })).toEqual({ look: "refusal", text: problem.detail });
-    expect(messageOf({ kind: "refused", status: 429, problem })).toEqual({ look: "warning", text: problem.detail });
-    expect(messageOf({ kind: "not-allowed", problem })).toEqual({ look: "refusal", text: problem.detail });
-    expect(messageOf({ kind: "server-failed", errorId: ERROR_ID })).toEqual({ look: "server", text: t("outside.server-failed"), errorId: ERROR_ID });
-    expect(messageOf({ kind: "timeout" })).toEqual({ look: "server", text: t("outside.timeout") });
-    expect(messageOf({ kind: "offline" })).toBeUndefined();
-    expect(messageOf({ kind: "signed-out" })).toBeUndefined();
+    expect(messageOf({ kind: "refused", status: 422, problem }, swedish)).toEqual({ look: "refusal", text: problem.detail });
+    expect(messageOf({ kind: "refused", status: 429, problem }, swedish)).toEqual({ look: "warning", text: problem.detail });
+    expect(messageOf({ kind: "not-allowed", problem }, swedish)).toEqual({ look: "refusal", text: problem.detail });
+    expect(messageOf({ kind: "server-failed", errorId: ERROR_ID }, swedish)).toEqual({ look: "server", text: t("outside.server-failed"), errorId: ERROR_ID });
+    expect(messageOf({ kind: "timeout" }, swedish)).toEqual({ look: "server", text: t("outside.timeout") });
+    expect(messageOf({ kind: "offline" }, swedish)).toBeUndefined();
+    expect(messageOf({ kind: "signed-out" }, swedish)).toBeUndefined();
   });
 });
 

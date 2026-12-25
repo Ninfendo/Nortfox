@@ -51,6 +51,7 @@ type CloseProps =
   | { readonly closeLabel: string; readonly showCloseButton?: true | undefined }
   | { readonly closeLabel?: undefined; readonly showCloseButton: false };
 
+/** A dialog's box, in the middle of the window. In a low window, or a large zoom, it is as high as the window allows, and scrolls. */
 export function DialogContent({ className, children, closeLabel, showCloseButton, ...props }: WithClassName<DialogPrimitive.Popup.Props> & CloseProps) {
   return (
     <DialogPrimitive.Portal>
@@ -58,7 +59,7 @@ export function DialogContent({ className, children, closeLabel, showCloseButton
       <DialogPrimitive.Popup
         data-slot="dialog-content"
         {...props}
-        className={cn("cn-dialog-content fixed top-1/2 left-1/2 z-50 w-full -translate-x-1/2 -translate-y-1/2 outline-none", className)}
+        className={cn("cn-dialog-content fixed top-1/2 left-1/2 z-50 max-h-[calc(100svh-2rem)] w-full -translate-x-1/2 -translate-y-1/2 overflow-y-auto outline-none", className)}
       >
         {children}
         {showCloseButton !== false && <CloseButton label={closeLabel} className="cn-dialog-close" />}

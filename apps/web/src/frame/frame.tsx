@@ -30,15 +30,27 @@
 // brings shows the later choice's failure so (choose.tsx). Whether the
 // sidebar is collapsed to its icons is the person's choice, which the
 // router keeps across a switch. When it is collapsed, each entry's label
-// shows as a tooltip (app-shell.md). A failed logout shows under the top
-// bar.
+// shows as a tooltip, and so do the names on the switcher's and the user
+// menu's buttons (app-shell.md). The user menu stands at the bottom
+// of the sidebar (user-menu.tsx), and Kortkommandon around the frame
+// (shortcuts.tsx), with the keys of the current entry. At the top of the
+// content area: the confirmation of Språk, in one polite status, then a
+// failed Språk or logout, which the tab keeps above the routes, so one that
+// ends after a move shows where the move goes (person-actions.tsx), and a
+// failure of the permissions' read, a 403 in the you-may-not look. While
+// "Försök igen" runs, its look stays, busy (read-failure.ts). Offline, one
+// bar under the top bar, and a call that failed because the browser went
+// offline shows nothing beyond it (rules.md, section 5). While the
+// permissions load, the menu shows a skeleton after 300 ms (loading.tsx),
+// or "Kräver anslutning" while their first read waits for the connection.
 
 import type { Company, Session } from "@nortfox/client";
-import type { TextKey } from "@nortfox/i18n";
+import type { TextKey, Translator } from "@nortfox/i18n";
 import {
   NARROW_SCREEN,
   Sidebar,
   SidebarContent,
+  SidebarFooter,
   SidebarGroup,
   SidebarGroupLabel,
   SidebarHeader,
@@ -54,22 +66,30 @@ import {
   useSidebar,
 } from "@nortfox/ui";
 import { useQuery } from "@tanstack/react-query";
-import { Dot, House } from "lucide-react";
+import { Dot, House, WifiOff } from "lucide-react";
 import { startTransition, useCallback, useEffect, useId, useRef, type ReactNode } from "react";
 import { Link, matchPath, Route, Routes, useLocation } from "react-router";
-import { call, errorIdOf, failureOf } from "../api/call.ts";
+import { call } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
-import { ServerFailed } from "../app/failure.tsx";
+import { useAppearance } from "../app/appearance.ts";
+import { LanguageLooks } from "../app/language-looks.tsx";
+import { Loading } from "../app/loading.tsx";
 import { appPath, GoTo, useGo } from "../app/go.tsx";
-import { LogoutFailure, useLogout } from "../app/logout.tsx";
+import { LogoutFailure } from "../app/logout.tsx";
 import { NotAllowed } from "../app/not-allowed.tsx";
+import { useOnline } from "../app/online.ts";
+import { usePersonActions } from "../app/person-actions.tsx";
+import { useReadFailure } from "../app/read-failure.ts";
 import { keyOf, ME_QUERY_KEY, useSession } from "../app/session.tsx";
+import { useTexts } from "../app/texts.tsx";
 import { useChoose } from "../companies/choose.tsx";
+import { RowFailure } from "../companies/row-failure.tsx";
 import { CompanySwitcher } from "../companies/switcher.tsx";
 import { StartPage } from "../start/start-page.tsx";
-import { texts } from "../texts.ts";
-import { MENU, allows, entriesOf, isGroup, permissionOf, shownItems, type MenuEntry, type MenuItem } from "./menu.ts";
+import { MENU, allows, entriesOf, isGroup, keysOf, permissionOf, shownItems, type MenuEntry, type MenuItem } from "./menu.ts";
+import { Shortcuts } from "./shortcuts.tsx";
 import { TopBar } from "./top-bar.tsx";
+import { UserMenu } from "./user-menu.tsx";
 
 /** The pages of the frame, by their menu entry's id. */
 const PAGES: Readonly<Record<string, ReactNode>> = { start: <StartPage /> };
@@ -85,7 +105,7 @@ export interface FrameProps {
 export type SessionInCompany = Session & { readonly company: Company };
 
 /** A text of the catalogue by a key that the menu holds or that is made at run time, such as a permission's label (D37). */
-function textOf(key: TextKey): string {
+function textOf(texts: Translator, key: TextKey): string {
   return texts.text({ key });
 }
 
@@ -106,13 +126,18 @@ export interface FrameOwnProps {
 }
 
 export default function Frame({ session, moved, sidebar, menu = MENU, pages = PAGES, place }: FrameProps & FrameOwnProps) {
+  const texts = useTexts();
   const { t } = texts;
   const client = useClient();
   const go = useGo();
   const { chose } = useSession();
   const { pathname } = useLocation();
-  const logout = useLogout();
+  // The logout and the language are the person's: kept above the routes, so a move to another company keeps a call that runs.
+  const { logout, language } = usePersonActions();
+  const appearance = useAppearance();
+  const { online } = useOnline();
   const me = useQuery({ queryKey: ME_QUERY_KEY, queryFn: ({ signal }) => call((options) => client.getMe(options), { signal }) });
+  const meFailure = useReadFailure(me);
   const permissions = me.data?.permissions ?? [];
   const entries = entriesOf(menu);
   const current = entries.find((entry) => matchPath({ path: entry.path, end: true }, pathname) !== null);
@@ -152,8 +177,10 @@ export default function Frame({ session, moved, sidebar, menu = MENU, pages = PA
   if (moved && current?.namesRecord === true) {
     return <GoTo to="/" replace />;
   }
+  const title = current === undefined ? "" : textOf(texts, current.label);
   return (
     <SidebarProvider narrowQuery={NARROW_SCREEN} open={sidebar.open} onOpenChange={sidebar.onOpenChange} className="h-svh overflow-hidden">
+      <Shortcuts page={title} keys={keysOf(current)} appearance={appearance} toggle={toggle}>
       <a
         href="#content"
         className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-background focus:px-3 focus:py-2"
@@ -161,23 +188,36 @@ export default function Frame({ session, moved, sidebar, menu = MENU, pages = PA
         {t("outside.skip")}
       </a>
       <Sidebar label={t("frame.menu")}>
-        <SidebarHeader className="p-2">
-          <CompanySwitcher company={session.company} choice={switching.choice} choose={switching.choose} buttonRef={switcherButton} />
-        </SidebarHeader>
-        <SidebarContent>
-          <TooltipProvider>
-            <MenuNav items={shownItems(menu, permissions)} current={current} />
-          </TooltipProvider>
-        </SidebarContent>
+        <TooltipProvider>
+          <SidebarHeader className="p-2">
+            <CompanySwitcher company={session.company} choice={switching.choice} choose={switching.choose} buttonRef={switcherButton} />
+          </SidebarHeader>
+          <SidebarContent>
+            <MenuNav items={shownItems(menu, permissions)} current={current} loading={me.isPending && !meFailure.waits} waits={meFailure.waits} />
+          </SidebarContent>
+          <SidebarFooter className="p-2">
+            <UserMenu session={session} me={me.data} language={language} logout={logout} toggle={toggle} />
+          </SidebarFooter>
+        </TooltipProvider>
       </Sidebar>
       <SidebarInset className="h-svh min-w-0">
-        <TopBar title={current === undefined ? "" : textOf(current.label)} place={place} logout={logout} toggleRef={toggle} />
+        <TopBar title={title} place={place} toggleRef={toggle} />
+        <div role="status">
+          {!online && (
+            <p data-look="offline" className="flex items-start gap-2 bg-warning-tint px-6 py-2 text-sm text-warning-ink max-[768px]:px-4">
+              <WifiOff aria-hidden className="mt-0.5 size-4 shrink-0" />
+              <span>{t("frame.offline")}</span>
+            </p>
+          )}
+        </div>
         <main id="content" tabIndex={-1} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-6 outline-none max-[768px]:p-4">
+          <LanguageLooks language={language} place="frame" />
           <LogoutFailure logout={logout} />
-          {me.isError && (
-            <ServerFailed
-              text={t("frame.me-failed")}
-              errorId={errorIdOf(failureOf(me.error))}
+          {meFailure.failure !== undefined && (
+            <RowFailure
+              failure={meFailure.failure}
+              failedText={t("frame.me-failed")}
+              busy={meFailure.retrying}
               onRetry={() => {
                 void me.refetch();
               }}
@@ -191,12 +231,14 @@ export default function Frame({ session, moved, sidebar, menu = MENU, pages = PA
           </Routes>
         </main>
       </SidebarInset>
+      </Shortcuts>
     </SidebarProvider>
   );
 }
 
 /** An entry's page, or the you-may-not look when the session lacks its permission. Nothing while the permissions load. */
 function EntryPage({ entry, permissions, loaded, page }: { readonly entry: MenuEntry; readonly permissions: readonly string[]; readonly loaded: boolean; readonly page: ReactNode }) {
+  const texts = useTexts();
   const { t } = texts;
   if (allows(entry, permissions)) {
     return page;
@@ -206,20 +248,30 @@ function EntryPage({ entry, permissions, loaded, page }: { readonly entry: MenuE
   }
   return (
     <NotAllowed>
-      <p className="font-medium">{t("not-allowed.page", { page: textOf(entry.label) })}</p>
-      <p>{t("not-allowed.needs", { permission: textOf(`permission.${permissionOf(entry)}` as TextKey) })}</p>
+      <p className="font-medium">{t("not-allowed.page", { page: textOf(texts, entry.label) })}</p>
+      <p>{t("not-allowed.needs", { permission: textOf(texts, `permission.${permissionOf(entry)}` as TextKey) })}</p>
     </NotAllowed>
   );
 }
 
+interface MenuNavProps {
+  readonly items: readonly MenuItem[];
+  readonly current: MenuEntry | undefined;
+  /** Whether the permissions load, which tell which entries show. */
+  readonly loading: boolean;
+  /** Whether their first read waits for the connection. */
+  readonly waits: boolean;
+}
+
 /** The menu: its entries and groups, the current entry marked. Choosing an entry closes the sheet on a narrow screen. */
-function MenuNav({ items, current }: { readonly items: readonly MenuItem[]; readonly current: MenuEntry | undefined }) {
+function MenuNav({ items, current, loading, waits }: MenuNavProps) {
+  const texts = useTexts();
   const { t } = texts;
   return (
-    <nav aria-label={t("frame.menu")} className="flex flex-col">
+    <nav aria-label={t("frame.menu")} aria-busy={loading || undefined} className="flex flex-col">
       {items.map((item) =>
         isGroup(item) ? (
-          <Group key={item.id} label={textOf(item.label)}>
+          <Group key={item.id} label={textOf(texts, item.label)}>
             {item.entries.map((entry) => (
               <Entry key={entry.id} entry={entry} current={entry === current} />
             ))}
@@ -232,7 +284,31 @@ function MenuNav({ items, current }: { readonly items: readonly MenuItem[]; read
           </SidebarGroup>
         ),
       )}
+      {loading && (
+        <div className="px-2">
+          <Loading rows={2} />
+        </div>
+      )}
+      {waits && <MenuWaits />}
     </nav>
+  );
+}
+
+/** "Kräver anslutning" where the entries that need a permission would come: while the sidebar is collapsed to its icons, an icon, with the words as its tooltip. */
+function MenuWaits() {
+  const { t } = useTexts();
+  const { state, narrow } = useSidebar();
+  const words = t("outside.needs-connection");
+  return (
+    <Tooltip disabled={state === "expanded" || narrow}>
+      <TooltipTrigger
+        render={<p role="status" className="mx-2 flex items-center px-2 py-1 text-sm text-sidebar-secondary group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0" />}
+      >
+        <WifiOff aria-hidden className="hidden size-4 shrink-0 group-data-[collapsible=icon]:block" />
+        <span className="group-data-[collapsible=icon]:sr-only">{words}</span>
+      </TooltipTrigger>
+      <TooltipContent side="right">{words}</TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -255,8 +331,9 @@ function EntryIcon({ id }: { readonly id: string }) {
 
 /** An entry of the menu: its link, and its label as a tooltip while the sidebar is collapsed to its icons. */
 function Entry({ entry, current }: { readonly entry: MenuEntry; readonly current: boolean }) {
+  const texts = useTexts();
   const { setOpenNarrow, state, narrow } = useSidebar();
-  const label = textOf(entry.label);
+  const label = textOf(texts, entry.label);
   return (
     <SidebarMenuItem>
       <Tooltip disabled={state === "expanded" || narrow}>

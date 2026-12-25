@@ -2318,10 +2318,21 @@ const APPEARANCE_DESCRIPTIONS: Readonly<Record<keyof typeof APPEARANCE_SETTINGS,
     "space-comma is the Swedish form, -1 234,50, and comma-point the English, -1,234.50. Files and exports keep their fixed formats.",
 };
 
-/** The appearance's values, one property per setting with every value it takes. */
-const APPEARANCE_PROPERTIES = Object.fromEntries(
-  Object.entries(APPEARANCE_SETTINGS).map(([setting, values]) => [setting, { type: "string", enum: [...values], description: APPEARANCE_DESCRIPTIONS[setting as keyof typeof APPEARANCE_SETTINGS] }]),
-);
+/** The appearance's values, one property per setting with every value it takes, and the one-key shortcuts switch, a boolean (plan 2.10). */
+const APPEARANCE_PROPERTIES = {
+  ...Object.fromEntries(
+    Object.entries(APPEARANCE_SETTINGS).map(([setting, values]) => [setting, { type: "string", enum: [...values], description: APPEARANCE_DESCRIPTIONS[setting as keyof typeof APPEARANCE_SETTINGS] }]),
+  ),
+  singleKeyShortcuts: {
+    type: "boolean",
+    description:
+      "Kortkommandon med en tangent: whether a shortcut of one character with no modifier, such as ?, works. true by default. Esc and the keys with Ctrl work either way. " +
+      "The person's own: no lock, no company layer, and the contrast check ignores it.",
+  },
+};
+
+/** The fields that a save of the appearance names: every setting's and the switch. */
+const APPEARANCE_FIELDS = [...Object.keys(APPEARANCE_SETTINGS), "singleKeyShortcuts"];
 
 const MY_APPEARANCE = {
   type: "object",
@@ -2334,9 +2345,9 @@ const MY_APPEARANCE = {
     },
     values: {
       type: "object",
-      description: "A person's appearance: one id of the catalogue for each setting. Never CSS.",
+      description: "A person's appearance: one id of the catalogue for each setting, and whether the one-key shortcuts work. Never CSS.",
       properties: APPEARANCE_PROPERTIES,
-      required: Object.keys(APPEARANCE_SETTINGS),
+      required: APPEARANCE_FIELDS,
       additionalProperties: false,
     },
   },
@@ -2382,7 +2393,7 @@ const APPEARANCE_TOOLS = [
     inputSchema: {
       type: "object",
       properties: { ...APPEARANCE_PROPERTIES, idempotencyKey: IDEMPOTENCY_KEY },
-      required: [...Object.keys(APPEARANCE_SETTINGS), "idempotencyKey"],
+      required: [...APPEARANCE_FIELDS, "idempotencyKey"],
       additionalProperties: false,
     },
     outputSchema: MY_APPEARANCE,
