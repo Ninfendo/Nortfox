@@ -35,8 +35,9 @@ export async function signInStylist(page: Page): Promise<void> {
 /** The side panel. */
 export const panel = (page: Page): Locator => page.getByRole("dialog", { name: t("appearance.title"), exact: true });
 
-/** Opens the side panel from the user menu, and waits for its controls. */
+/** Opens the side panel from the user menu, once the frame shows, and waits for its controls. */
 export async function openPanel(page: Page): Promise<void> {
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   await chooseInUserMenu(page, world().stylist.name, t("appearance.title"));
   await expect(setting(page, t("appearance.setting.mode"))).toBeVisible();
 }
