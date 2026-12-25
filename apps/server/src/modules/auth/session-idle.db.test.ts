@@ -13,24 +13,33 @@
 // Kontoaktivitet, no idempotency key and no recent company.
 // The server's clock is moved forwards.
 
+import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appPool, type AppPool } from "../../../test/api.ts";
 import { bankIdSignIn, freeNumber, turnOnBankId } from "../../../test/bankid.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
+import { TestIdentityProvider } from "../../../test/identity-provider.ts";
 import { aCompany, addMembership, type Company } from "../../../test/memberships.ts";
+import { linkAccount, oidcSession } from "../../../test/oidc.ts";
 import {
   MINUTE,
   SECOND,
+  TEST_ORIGIN,
   addSignInIdentity,
+  challengeOf,
   chooseCompany,
+  codeOf,
   expectNoSecretsAtRestFromSignInApps,
   expectNoTokensFromSignInApps,
   getAs,
   jsonOf,
+  passwordStep,
+  setCookiesOf,
   signIn,
   signInApp,
   testClock,
+  totpStep,
   writeAs,
   type SignInApp,
   type TestIdentity,
@@ -39,6 +48,7 @@ import { tokenHash } from "../../auth/tokens.ts";
 
 /** The part of the session's answer that these tests read. */
 interface SessionAnswer {
+  readonly method: string;
   readonly idleTimeout: number;
   readonly company?: { readonly id: string };
 }
@@ -51,6 +61,8 @@ describe("the session's idle time in its answers", () => {
   let pool: AppPool;
   let server: SignInApp;
   let company: Company;
+  /** The test identity provider of the OIDC sign-ins. */
+  let idp: TestIdentityProvider;
 
   beforeAll(async () => {
     db = await freshDatabase();
@@ -58,11 +70,13 @@ describe("the session's idle time in its answers", () => {
     owner = await db.connect("owner");
     superuser = await db.admin();
     pool = appPool(db, 4);
-    server = signInApp(pool.database, { clock: testClock() });
+    idp = await TestIdentityProvider.start(TEST_ORIGIN);
+    server = signInApp(pool.database, { clock: testClock(), options: { oidc: idp.providers() } });
     company = await aCompany(app, "Testbolaget Alfa AB");
   });
 
   afterAll(async () => {
+    await idp.close();
     await pool.pool.end();
     await db.close();
   });
@@ -88,6 +102,22 @@ describe("the session's idle time in its answers", () => {
   /** The session's own change of its membership's idle time. */
   async function setIdle(session: string, idleTimeout: number): Promise<void> {
     await jsonOf(await writeAs(server, session, "PATCH", `/v1/me/companies/${company.id}`, { idleTimeout }));
+  }
+
+  /** Signs the person in by the password with their personnummer, each time that it is called. */
+  function byPersonnummer(person: TestIdentity, personalIdentityNumber: string) {
+    return async (): Promise<string> => {
+      const challenge = await challengeOf(await passwordStep(server, personalIdentityNumber, person.password));
+      return setCookiesOf(await totpStep(server, challenge, codeOf(person, server.clock.now())))["__Host-nortfox-session"]?.value ?? "";
+    };
+  }
+
+  /** Links an account of the test identity provider to the person, and signs them in by OIDC with it, each time that it is called. */
+  async function byOidc(person: TestIdentity): Promise<() => Promise<string>> {
+    const account = idp.addAccount("test-idp", { id: `account-${randomUUID()}`, email: "alva.berg@example.org" }).id;
+    const { session } = await signIn(server, person);
+    await linkAccount(server, idp, session, "test-idp", account, person.password);
+    return () => oidcSession(server, idp, "test-idp", account);
   }
 
   /** The status of getSession once `minutes` have passed with no request. */
@@ -147,6 +177,26 @@ describe("the session's idle time in its answers", () => {
       expect(row.rows).toEqual([{ idle: 15 }]);
       server.clock.advance(SECOND);
       expect((await read(laptop)).idleTimeout).toBe(480);
+    });
+
+    it.each([
+      ["password-personnummer", byPersonnummer],
+      ["oidc", byOidc],
+    ])("is the membership's 480 for a session by %s too, in both answers, and holds: it lives at 479 idle minutes and ends at 480", async (method, way) => {
+      const personalIdentityNumber = await freeNumber(owner);
+      const person = await addSignInIdentity(owner, { personalIdentityNumber });
+      await addMembership(app, owner, company, { user: person.id, idle: 480 });
+      // Two sessions: one that is kept at 479 minutes and idle for 480 more is past the 12 hours of every session.
+      const signInAgain = await way(person, personalIdentityNumber);
+      const lives = await signInAgain();
+      server.clock.advance(MINUTE);
+      const ends = await signInAgain();
+      for (const session of [lives, ends]) {
+        expect(await choose(session)).toMatchObject({ method, idleTimeout: 480 });
+        expect(await read(session)).toMatchObject({ method, idleTimeout: 480 });
+      }
+      expect(await statusAfter(lives, 479)).toBe(200);
+      expect(await statusAfter(ends, 1)).toBe(401);
     });
 
     it("is at most 120 for a session from a BankID login: 120 with a membership of 480 and in no company, and the membership's own when that is lower", async () => {
