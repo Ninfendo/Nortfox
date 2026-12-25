@@ -223,6 +223,7 @@ describe("the tables of BankID and OIDC", () => {
         column("hint_code", "text", true),
         column("maintenance_count", "smallint"),
         column("failed_on_own_error", "boolean"),
+        column("open_asks", "smallint"),
       ]);
       expect(await columnsOf("access.oidc_requests")).toEqual([
         column("id", UUID),
