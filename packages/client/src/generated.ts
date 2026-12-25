@@ -698,9 +698,17 @@ export interface Health {
  */
 export interface Invitation {
   /**
-   * The name the invitation was sent to.
+   * The whole name the invitation was sent to: the first name, a space and the last name, when the two are known.
    */
   readonly name: string;
+  /**
+   * The first name the invitation was sent to. Absent, with lastName, when NortFox knows only the whole name.
+   */
+  readonly firstName?: string;
+  /**
+   * The last name the invitation was sent to. Absent, with firstName, when NortFox knows only the whole name.
+   */
+  readonly lastName?: string;
   /**
    * The e-mail address the invitation was sent to. A new identity takes it as its e-mail address.
    */
@@ -1319,9 +1327,17 @@ export interface User {
    */
   readonly id: string;
   /**
-   * The person's name.
+   * The person's whole name: the first name, a space and the last name, when the two are known.
    */
   readonly name: string;
+  /**
+   * The person's first name. Absent, with lastName, when NortFox knows only the whole name.
+   */
+  readonly firstName?: string;
+  /**
+   * The person's last name. Absent, with firstName, when NortFox knows only the whole name.
+   */
+  readonly lastName?: string;
   /**
    * The person's personal e-mail address. A password sign-in takes it as the identifier, in any letter case.
    */
@@ -1365,9 +1381,13 @@ export interface Verification {
  */
 export interface VerifiedChangeBody {
   /**
-   * The person's name, on one line.
+   * The person's first name, on one line, with no space first or last. It comes with lastName, or not at all.
    */
-  readonly name?: string;
+  readonly firstName?: string;
+  /**
+   * The person's last name, on one line, with no space first or last. It comes with firstName, or not at all.
+   */
+  readonly lastName?: string;
   /**
    * A new personal e-mail address, which waits for the code that is sent to it. NortFox sends mail to it, so its local part, before the @, is in ASCII, and no character of it has a case fold other than its lower case, such as ß, ς or ſ.
    */
@@ -2285,7 +2305,7 @@ export interface Operations {
    *
    * Serves the browser's session: its MCP tool refuses every call.
    *
-   * The answer holds personal data: `/name`, `/email`, `/inviterName`.
+   * The answer holds personal data: `/name`, `/firstName`, `/lastName`, `/email`, `/inviterName`.
    */
   getInvitation(
     input: {
@@ -2308,7 +2328,7 @@ export interface Operations {
    *
    * Serves the browser's session: its MCP tool refuses every call.
    *
-   * The answer holds personal data: `/user/name`, `/user/email`, `/membership/workEmail`, `/membership/workPhone`.
+   * The answer holds personal data: `/user/name`, `/user/firstName`, `/user/lastName`, `/user/email`, `/membership/workEmail`, `/membership/workPhone`.
    *
    * The answer holds a secret, which no other answer gives: `/totpEnrolment/otpauthUri`.
    */
@@ -2320,13 +2340,17 @@ export interface Operations {
       readonly token: string;
     } & {
       /**
-       * Skapa ett nytt NortFox ID: the new identity's name and password. It takes the invitation's e-mail address. Left out, Koppla ihop med befintligt NortFox ID: the signed-in person accepts.
+       * Skapa ett nytt NortFox ID: the new identity's first name, last name and password. It takes the invitation's e-mail address. Left out, Koppla ihop med befintligt NortFox ID: the signed-in person accepts.
        */
       readonly newIdentity?: {
         /**
-         * The person's name, on one line.
+         * The person's first name, on one line, with no space first or last.
          */
-        readonly name: string;
+        readonly firstName: string;
+        /**
+         * The person's last name, on one line, with no space first or last.
+         */
+        readonly lastName: string;
         /**
          * The password: 12 to 1024 characters.
          */
@@ -2349,7 +2373,7 @@ export interface Operations {
    *
    * Credential: the cookie `__Host-nortfox-session`, or a bearer token in `Authorization`, which the option `token` sends.
    *
-   * The answer holds personal data: `/user/name`, `/user/email`, `/personalIdentityNumber`, `/mobile`, `/emailChange/email`, `/oidcLinks/*\/accountLabel`, `/membership/workEmail`, `/membership/workPhone`.
+   * The answer holds personal data: `/user/name`, `/user/firstName`, `/user/lastName`, `/user/email`, `/personalIdentityNumber`, `/mobile`, `/emailChange/email`, `/oidcLinks/*\/accountLabel`, `/membership/workEmail`, `/membership/workPhone`.
    */
   getMe(options?: CallOptions): Promise<Me>;
 
@@ -2382,7 +2406,7 @@ export interface Operations {
   /**
    * Change your NortFox ID
    *
-   * Changes the signed-in person's own name, personal e-mail address, mobile number and language (Språk). A field left out stays as it is, and null takes the mobile number away. Every field but the language needs a verification, in verification: without one the change gets 422 verification-required, and nothing changes. The password approves every change, and a BankID order the name and the mobile number; a new personal e-mail address needs the password, and an order for it gets 422 password-verification-required. The language alone needs none, and holds at once. A new personal e-mail address takes effect only with the code that is sent to it, which confirmPersonalEmail takes within 20 minutes; until then the answer gives it in emailChange. Whether another identity has the address is told only then. With no mail set up for the install, a call with email gets 422 mail-not-configured, also with the person's own address, and nothing changes. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.
+   * Changes the signed-in person's own name, personal e-mail address, mobile number and language (Språk). A field left out stays as it is, and null takes the mobile number away. The name is given as firstName and lastName together: one of them alone gets 400 missing-field at the other. Every field but the language needs a verification, in verification: without one the change gets 422 verification-required, and nothing changes. The password approves every change, and a BankID order the name and the mobile number; a new personal e-mail address needs the password, and an order for it gets 422 password-verification-required. The language alone needs none, and holds at once. A new personal e-mail address takes effect only with the code that is sent to it, which confirmPersonalEmail takes within 20 minutes; until then the answer gives it in emailChange. Whether another identity has the address is told only then. With no mail set up for the install, a call with email gets 422 mail-not-configured, also with the person's own address, and nothing changes. It changes login data, so it needs a browser session: a token is refused it with 403 session-required.
    *
    * `PATCH /v1/me`
    *
@@ -2394,14 +2418,18 @@ export interface Operations {
    *
    * Checks the person's password first, counted: too many attempts get 429 `too-many-attempts`, and a server that checks as many passwords as it can 503 `server-busy`, each with `Retry-After`.
    *
-   * The answer holds personal data: `/user/name`, `/user/email`, `/personalIdentityNumber`, `/mobile`, `/emailChange/email`.
+   * The answer holds personal data: `/user/name`, `/user/firstName`, `/user/lastName`, `/user/email`, `/personalIdentityNumber`, `/mobile`, `/emailChange/email`.
    */
   updateMe(
     input: {
       /**
-       * The person's name, on one line.
+       * The person's first name, on one line, with no space first or last. It comes with lastName, or not at all.
        */
-      readonly name?: string;
+      readonly firstName?: string;
+      /**
+       * The person's last name, on one line, with no space first or last. It comes with firstName, or not at all.
+       */
+      readonly lastName?: string;
       /**
        * A new personal e-mail address, which waits for the code that is sent to it. NortFox sends mail to it, so its local part, before the @, is in ASCII, and no character of it has a case fold other than its lower case, such as ß, ς or ſ.
        */
@@ -2632,7 +2660,7 @@ export interface Operations {
    *
    * Checks a code of the person's first, counted: too many attempts get 429 `too-many-attempts` with `Retry-After`.
    *
-   * The answer holds personal data: `/user/name`, `/user/email`, `/personalIdentityNumber`, `/mobile`, `/emailChange/email`.
+   * The answer holds personal data: `/user/name`, `/user/firstName`, `/user/lastName`, `/user/email`, `/personalIdentityNumber`, `/mobile`, `/emailChange/email`.
    */
   confirmPersonalEmail(
     input: {
@@ -2779,7 +2807,7 @@ export interface Operations {
    *
    * Checks the person's password first, counted: too many attempts get 429 `too-many-attempts`, and a server that checks as many passwords as it can 503 `server-busy`, each with `Retry-After`.
    *
-   * The answer holds personal data: `/user/name`, `/user/email`, `/personalIdentityNumber`, `/mobile`, `/emailChange/email`.
+   * The answer holds personal data: `/user/name`, `/user/firstName`, `/user/lastName`, `/user/email`, `/personalIdentityNumber`, `/mobile`, `/emailChange/email`.
    */
   addPersonalIdentityNumber(
     input: {
@@ -3099,7 +3127,7 @@ export interface Operations {
    *
    * Serves the browser's session: its MCP tool refuses every call.
    *
-   * The answer holds personal data: `/user/name`, `/user/email`.
+   * The answer holds personal data: `/user/name`, `/user/firstName`, `/user/lastName`, `/user/email`.
    */
   getSession(options?: CallOptions): Promise<Session>;
 
@@ -3116,7 +3144,7 @@ export interface Operations {
    *
    * Serves the browser's session: its MCP tool refuses every call.
    *
-   * The answer holds personal data: `/user/name`, `/user/email`.
+   * The answer holds personal data: `/user/name`, `/user/firstName`, `/user/lastName`, `/user/email`.
    */
   selectCompany(
     input: {
@@ -3131,7 +3159,7 @@ export interface Operations {
   /**
    * Make the first identity
    *
-   * Makes the install's first identity from its setup link, with a name, an e-mail address and a password of 12 to 1024 characters. The link works once, for 28 days, on an install with no identity, and a newer link stops it. A link that the setup command made while the install's only identity never confirmed its TOTP secret replaces that identity instead. The answer gives the new TOTP secret, and no answer gives it again. It sets no session: the person signs in next, with the password and a code.
+   * Makes the install's first identity from its setup link, with a first name, a last name, an e-mail address and a password of 12 to 1024 characters. The link works once, for 28 days, on an install with no identity, and a newer link stops it. A link that the setup command made while the install's only identity never confirmed its TOTP secret replaces that identity instead. The answer gives the new TOTP secret, and no answer gives it again. It sets no session: the person signs in next, with the password and a code.
    *
    * `POST /v1/setup/{token}`
    *
@@ -3139,7 +3167,7 @@ export interface Operations {
    *
    * Serves the browser's session: its MCP tool refuses every call.
    *
-   * The answer holds personal data: `/user/name`, `/user/email`.
+   * The answer holds personal data: `/user/name`, `/user/firstName`, `/user/lastName`, `/user/email`.
    *
    * The answer holds a secret, which no other answer gives: `/totpEnrolment/otpauthUri`.
    */
@@ -3151,9 +3179,13 @@ export interface Operations {
       readonly token: string;
     } & {
       /**
-       * The person's name, on one line.
+       * The person's first name, on one line, with no space first or last.
        */
-      readonly name: string;
+      readonly firstName: string;
+      /**
+       * The person's last name, on one line, with no space first or last.
+       */
+      readonly lastName: string;
       /**
        * The person's personal e-mail address, one mailbox. No character of it has a case fold other than its lower case, such as ß, ς or ſ. Its local part may be in Unicode.
        */
@@ -3211,7 +3243,7 @@ export interface Operations {
   /**
    * Invite a user
    *
-   * Lägg till användare: makes an invited member of the company, with a name and an e-mail address, and sends the invitation to that address. The mail holds a link that works once, for 14 days, and stops the link of the member's earlier invitation. With no mail set up for the install, the call gets 422 mail-not-configured, and nothing changes. An address that a member of the company has, or that an open invitation of the company goes to, gets 422 already-member.
+   * Lägg till användare: makes an invited member of the company, with a first name, a last name and an e-mail address, and sends the invitation to that address. The mail holds a link that works once, for 14 days, and stops the link of the member's earlier invitation. With no mail set up for the install, the call gets 422 mail-not-configured, and nothing changes. An address that a member of the company has, or that an open invitation of the company goes to, gets 422 already-member.
    *
    * `POST /v1/users`
    *
@@ -3226,9 +3258,13 @@ export interface Operations {
   inviteUser(
     input: {
       /**
-       * Namn: the invited person's name, on one line.
+       * Förnamn: the invited person's first name, on one line, with no space first or last.
        */
-      readonly name: string;
+      readonly firstName: string;
+      /**
+       * Efternamn: the invited person's last name, on one line, with no space first or last.
+       */
+      readonly lastName: string;
       /**
        * E-postadress: where the invitation goes, one mailbox. A new identity that accepts takes it as its e-mail address, and the member takes it as the work e-mail address. Its local part, before the @, is in ASCII, and no character of it has a case fold other than its lower case, such as ß, ς or ſ.
        */

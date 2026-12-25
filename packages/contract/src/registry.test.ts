@@ -29,7 +29,7 @@ describe("REGISTRY", () => {
         "completeSetup",
         "POST /v1/setup/{token}",
         "none",
-        { assistant: false, writes: true, list: false, session: "flow", company: "none", personalOutput: ["/user/name", "/user/email"] },
+        { assistant: false, writes: true, list: false, session: "flow", company: "none", personalOutput: ["/user/name", "/user/firstName", "/user/lastName", "/user/email"] },
       ],
       ["loginWithPassword", "POST /v1/auth/password", "none", { assistant: false, writes: true, list: false, session: "flow", company: "none", personalOutput: [] }],
       ["verifyTotp", "POST /v1/auth/totp", "none", { assistant: false, writes: true, list: false, session: "flow", company: "none", personalOutput: [] }],
@@ -38,7 +38,7 @@ describe("REGISTRY", () => {
         "getSession",
         "GET /v1/session",
         "signed-in",
-        { assistant: false, writes: false, list: false, session: "flow", company: "current", personalOutput: ["/user/name", "/user/email"] },
+        { assistant: false, writes: false, list: false, session: "flow", company: "current", personalOutput: ["/user/name", "/user/firstName", "/user/lastName", "/user/email"] },
       ],
       [
         "getMe",
@@ -52,6 +52,8 @@ describe("REGISTRY", () => {
           company: "current",
           personalOutput: [
             "/user/name",
+            "/user/firstName",
+            "/user/lastName",
             "/user/email",
             "/personalIdentityNumber",
             "/mobile",
@@ -74,7 +76,7 @@ describe("REGISTRY", () => {
         "selectCompany",
         "POST /v1/session/company",
         "signed-in",
-        { assistant: false, writes: true, list: false, session: "flow", company: { input: "companyId" }, personalOutput: ["/user/name", "/user/email"] },
+        { assistant: false, writes: true, list: false, session: "flow", company: { input: "companyId" }, personalOutput: ["/user/name", "/user/firstName", "/user/lastName", "/user/email"] },
       ],
       [
         "updateMyMembership",
@@ -149,7 +151,7 @@ describe("REGISTRY", () => {
         "getInvitation",
         "GET /v1/invitations/{token}",
         "none",
-        { assistant: false, writes: false, list: false, session: "flow", company: "none", personalOutput: ["/name", "/email", "/inviterName"] },
+        { assistant: false, writes: false, list: false, session: "flow", company: "none", personalOutput: ["/name", "/firstName", "/lastName", "/email", "/inviterName"] },
       ],
       [
         "acceptInvitation",
@@ -161,7 +163,7 @@ describe("REGISTRY", () => {
           list: false,
           session: "flow",
           company: "none",
-          personalOutput: ["/user/name", "/user/email", "/membership/workEmail", "/membership/workPhone"],
+          personalOutput: ["/user/name", "/user/firstName", "/user/lastName", "/user/email", "/membership/workEmail", "/membership/workPhone"],
         },
       ],
       [
@@ -210,7 +212,7 @@ describe("REGISTRY", () => {
           list: false,
           session: "only",
           company: "none",
-          personalOutput: ["/user/name", "/user/email", "/personalIdentityNumber", "/mobile", "/emailChange/email"],
+          personalOutput: ["/user/name", "/user/firstName", "/user/lastName", "/user/email", "/personalIdentityNumber", "/mobile", "/emailChange/email"],
         },
       ]),
       ["changePassword", "POST /v1/me/password", "signed-in", { assistant: false, writes: true, list: false, session: "only", company: "none", personalOutput: [] }],
@@ -299,7 +301,7 @@ describe("REGISTRY", () => {
       removeProgram: "Takes a program from a user of the company you work in.",
       moveProgram: "Moves a program from one user of the company you work in to another, narrowed first if you give a list of its rights.",
       updateUserRights: "Sets the Rapporter and Register/Övrigt rights of a user of the company you work in.",
-      inviteUser: "Invites a person to the company you work in, with a name and an e-mail address: the invitation goes to that address by mail.",
+      inviteUser: "Invites a person to the company you work in, with a first name, a last name and an e-mail address: the invitation goes to that address by mail.",
       resendInvitation: "Sends a new invitation to a user of the company you work in who has not accepted theirs, and stops the old link.",
       disconnectUserIdentity:
         "Disconnects the identity of a user of the company you work in, revokes their API tokens there, and sends the user a new invitation that a new or an existing identity may accept.",
@@ -530,7 +532,7 @@ describe("REGISTRY", () => {
       const pointers = parsed === undefined || parsed.success ? [] : fieldIssues(parsed.error.issues).map((issue) => issue.pointer);
       expect(pointers.filter((pointer) => pointer.startsWith("/verification")), operation.operationId).toEqual(["/verification/password", "/verification/bankIdOrderId"]);
     }
-    expect(bodySchema(updateMe)?.safeParse({ name: "Alva Ny", verification: { bankIdOrderId: orderId } }).success).toBe(true);
+    expect(bodySchema(updateMe)?.safeParse({ firstName: "Alva", lastName: "Ny", verification: { bankIdOrderId: orderId } }).success).toBe(true);
     expect(bodySchema(deleteMe)?.safeParse({ confirmation: true, verification: { bankIdOrderId: orderId } }).success).toBe(true);
     expect(bodySchema(unlinkOidc)?.safeParse({ verification: { bankIdOrderId: orderId } }).success).toBe(true);
   });
