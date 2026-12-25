@@ -30,9 +30,14 @@ export const LOOK: Look = {
 
 /** The describe block that calls it runs with these fonts. */
 export function withFonts(fonts: LookFonts): void {
+  withLook({ fonts });
+}
+
+/** The describe block that calls it runs with these parts of a look, and LOOK's others. */
+export function withLook(parts: Partial<Look>): void {
   allowLookLinks();
   beforeAll(async () => {
-    await applyLook({ ...LOOK, fonts });
+    await applyLook({ ...LOOK, ...parts });
   });
   afterAll(async () => {
     await applyLook(LOOK);

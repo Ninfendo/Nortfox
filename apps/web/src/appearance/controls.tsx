@@ -16,8 +16,8 @@
 // them. In System, which may be light or dark, an inverted menu can be
 // picked, and the reason says what dark does while it is. A change that
 // another tab saved may put a lock on the setting that has focus, or take
-// the choice with focus away: focus stays in the setting then, on its chosen
-// value or on the box with the locked one.
+// away or bar the choice with focus: focus stays in the setting then, on its
+// chosen value or on the box with the locked one.
 // Each base colour offers its own grey as the theme colour and for the
 // charts, so a change of the base takes a grey along. The swatches show the
 // mode that the page shows: a hue as the theme data has it, and a chart's
@@ -83,9 +83,11 @@ function Setting({ heading, level, of, chosen, note, error, locked, children }: 
   const describedBy = [note !== undefined && noteId, error !== undefined && errorId].filter((one) => one !== false).join(" ") || undefined;
   const root = useRef<HTMLDivElement>(null);
   const focused = useRef(false);
-  // The browser gives focus to the body when the control that has it goes.
+  // The browser gives focus to the body when the control that has it goes. One that a lock bars stays, and would keep
+  // focus where its arrows may go nowhere.
   useLayoutEffect(() => {
-    if (focused.current && document.activeElement === document.body) {
+    const now = document.activeElement;
+    if (focused.current && (now === document.body || now?.matches("[role=radio][aria-disabled=true]") === true)) {
       root.current?.querySelector<HTMLElement>("[role=radio][aria-checked=true], [role=group]")?.focus();
     }
   });
@@ -101,7 +103,7 @@ function Setting({ heading, level, of, chosen, note, error, locked, children }: 
         focused.current = target === document.activeElement;
       }}
     >
-      <div className="flex items-baseline gap-2">
+      <div className="flex flex-wrap items-baseline gap-x-2">
         <Heading level={level} id={headingId}>
           {heading}
         </Heading>
@@ -162,11 +164,11 @@ function Choices<Value extends string>({ named, value, onChoose, className, chil
   );
 }
 
-/** The columns of a setting's choices, as many as there is room for, each wide enough for its names. */
+/** The columns of a setting's choices, as many as there is room for, each wide enough for its names, but never wider than the setting itself. */
 const COLUMNS = {
-  short: "grid-cols-[repeat(auto-fill,minmax(6rem,1fr))]",
-  middle: "grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))]",
-  long: "grid-cols-[repeat(auto-fill,minmax(9.75rem,1fr))]",
+  short: "grid-cols-[repeat(auto-fill,minmax(min(100%,6rem),1fr))]",
+  middle: "grid-cols-[repeat(auto-fill,minmax(min(100%,8.5rem),1fr))]",
+  long: "grid-cols-[repeat(auto-fill,minmax(min(100%,9.75rem),1fr))]",
 } as const;
 
 interface OptionsProps<Value extends string> {

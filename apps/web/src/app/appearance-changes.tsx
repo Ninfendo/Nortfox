@@ -11,9 +11,12 @@
 // value, 400 ms after the last change, with a new key each time. A change
 // holds only the settings that the person changed: it shows over the newest
 // values that the tab has read, and the save takes the others from those as
-// it is sent. So when another tab has saved, and this one's read on its
-// return brings that before the 400 ms end, this save sends nothing old over
-// it.
+// it is sent. A read that runs as the 400 ms end may bring what another tab
+// has saved, as the reads that the tab starts on its return do: the
+// session's, and then the values'. So the save waits until it has ended, and
+// sends nothing old over that tab's save. A read that fails ends too, and
+// the values are those that the tab had. Nothing is sent when the session
+// turns out to be another person's.
 // The tab sends one save at a time: while one runs, the newest change waits,
 // and goes once it has ended, whether it succeeded or failed, so the last
 // change is the one that the server holds. While they save, the status says
@@ -91,11 +94,11 @@ interface Write extends Pick<MyAppearance, "source"> {
   readonly send: () => Promise<MyAppearance>;
 }
 
-/** One person's saves: what they changed since the last one that the server holds, the wait of the last change, the write that runs, and the newest one, which came or whose wait ended while it ran. */
+/** One person's saves: what they changed since the last one that the server holds, the last change's wait of 400 ms and its write, which also waits for the reads that run then; whether a write runs; and the newest one, which came or whose wait ended while it ran. */
 interface Saves {
   changed: Partial<AppearanceValues>;
   wait: number | undefined;
-  waiting: boolean;
+  waiting: Write | undefined;
   running: boolean;
   due: Write | undefined;
 }
@@ -109,7 +112,7 @@ interface Kept {
 const NO_CHANGES: ShownChanges = { changed: undefined, source: undefined, status: undefined, problems: [] };
 /** The change of a write, shown while it waits and runs. */
 const showing = ({ changed, source }: Write): ShownChanges => ({ changed, source, status: "saving", problems: [] });
-const newSaves = (): Saves => ({ changed: {}, wait: undefined, waiting: false, running: false, due: undefined });
+const newSaves = (): Saves => ({ changed: {}, wait: undefined, waiting: undefined, running: false, due: undefined });
 
 const AppearanceChangesContext = createContext<AppearanceChanges | undefined>(undefined);
 
@@ -117,7 +120,7 @@ const AppearanceChangesContext = createContext<AppearanceChanges | undefined>(un
 export function AppearanceChangesProvider({ children }: { readonly children: ReactNode }) {
   const client = useClient();
   const cache = useQueryClient();
-  const { state } = useSession();
+  const { state, readsEnded } = useSession();
   const person = personOf(state);
   const [kept, setKept] = useState<Kept>({ person, shown: NO_CHANGES });
   // Another person, or none: React renders again before anything below does, so no part of the page ever sees the last
@@ -145,6 +148,7 @@ export function AppearanceChangesProvider({ children }: { readonly children: Rea
   useEffect(
     () => () => {
       saveWait.stop(saves.current.wait);
+      saves.current = newSaves();
     },
     [],
   );
@@ -163,7 +167,7 @@ export function AppearanceChangesProvider({ children }: { readonly children: Rea
       }
       mine.running = false;
       // A later change waits, whose own save moves the status and the values; or a new person came, and the save was another's.
-      if (mine.waiting || saves.current !== mine) {
+      if (mine.waiting !== undefined || saves.current !== mine) {
         return;
       }
       const { due } = mine;
@@ -192,12 +196,17 @@ export function AppearanceChangesProvider({ children }: { readonly children: Rea
         void save(mine, write);
       }
     };
+    /** Ends once the reads that run have: the session's, which may bring another person or company, and then the values'. It starts none, and one that fails ends too. */
+    const newestRead = async (): Promise<void> => {
+      await readsEnded();
+      await cacheNow.current.refetchQueries({ queryKey: APPEARANCE_QUERY_KEY, fetchStatus: "fetching" }, { cancelRefetch: false });
+    };
     /** Shows the write's change, and drops the write that waited before it. */
     const show = (mine: Saves, write: Write) => {
       mine.changed = write.changed.values;
       setShown(showing(write));
       saveWait.stop(mine.wait);
-      mine.waiting = false;
+      mine.waiting = undefined;
       mine.due = undefined;
     };
     const change = (values: Partial<AppearanceValues>, over: AppearanceValues) => {
@@ -210,10 +219,15 @@ export function AppearanceChangesProvider({ children }: { readonly children: Rea
       };
       const write: Write = { source: "own", changed, send };
       show(mine, write);
-      mine.waiting = true;
+      mine.waiting = write;
       mine.wait = saveWait.start(() => {
-        mine.waiting = false;
-        next(mine, write);
+        void newestRead().then(() => {
+          // A later change or "Återställ" came while the reads ran, or they brought another person.
+          if (mine.waiting === write && saves.current === mine) {
+            mine.waiting = undefined;
+            next(mine, write);
+          }
+        });
       }, SAVE_AFTER_MS);
     };
     const reset = () => {
@@ -228,7 +242,7 @@ export function AppearanceChangesProvider({ children }: { readonly children: Rea
       next(mine, write);
     };
     return { change, reset };
-  }, [client]);
+  }, [client, readsEnded]);
   const value = useMemo<AppearanceChanges>(() => ({ ...shown, ...ways }), [shown, ways]);
   return <AppearanceChangesContext value={value}>{children}</AppearanceChangesContext>;
 }

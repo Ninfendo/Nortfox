@@ -5,26 +5,29 @@
 // at once, with no navigation, and is saved once, 400 ms after the last
 // one, with every value and a new idempotency key. Only what the person
 // changed is this window's: the rest of the values are the newest that it
-// has read, so a change saves nothing old over another window's save. The status line of the
-// panel's header, and of the page, says Sparar., Sparat., or that it could
-// not save, and then the next change tries again. A value that the server
+// has read, and a read that runs as the 400 ms end is waited for, so a
+// change saves nothing old over another window's save, also in the frame of
+// another company. The status line of the panel's header, and of the page,
+// says Sparar., Sparat., or that it could not save, and then the next change
+// tries again. A value that the server
 // refuses shows its error on its own control. "Återställ" shows the default
 // at once and takes the person's own values away, after a save that runs
 // and in place of a change that waits. The wait itself, the queue and the
 // moves to other companies are frame/shortcuts.browser.test.tsx's.
 
-import type { AppearanceValues, MyAppearance } from "@nortfox/client";
+import type { AppearanceValues, MyAppearance, Session } from "@nortfox/client";
 import { APPEARANCE_SETTINGS, DEFAULT_APPEARANCE } from "@nortfox/engine";
 import { sv, translator } from "@nortfox/i18n";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { appearanceServer, ownAppearance } from "../../test/appearance-server.ts";
-import { deferred, refusal } from "../../test/fake-client.ts";
+import { ANOTHER_IN_COMPANY, COMPANY_B, SESSION_IN_B, SESSION_IN_COMPANY, deferred, meIn, refusal } from "../../test/fake-client.ts";
 import { goOffline, goOnline } from "../../test/online.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { holdSaveWait } from "../../test/save-wait.ts";
 import { openPanel, option, panel, setting } from "../../test/switcher.ts";
 import { SAVE_AFTER_MS } from "../app/appearance-changes.tsx";
+import { TAB_CHANNEL } from "../app/tabs.ts";
 
 const { t } = translator("sv", sv);
 
@@ -95,6 +98,20 @@ async function pageFor(server: ReturnType<typeof appearanceServer>) {
   return app;
 }
 
+const pause = () => new Promise((resolve) => setTimeout(resolve, 100));
+
+/** A server whose reads after the first are the test's to answer: the session's, and the values'. */
+function serverWithHeldReads(saved: MyAppearance) {
+  const session = deferred<Session>();
+  const read = deferred<MyAppearance>();
+  const getSession = vi.fn<() => Promise<Session>>(() => session.promise).mockResolvedValueOnce(SESSION_IN_COMPANY);
+  const getMyAppearance = vi.fn<() => Promise<MyAppearance>>(() => read.promise).mockResolvedValueOnce(saved);
+  const server = appearanceServer(saved, { getSession, getMe: () => (getSession.mock.calls.length === 1 ? Promise.resolve(meIn(SESSION_IN_COMPANY, [])) : session.promise.then((now) => meIn(now, []))), getMyAppearance });
+  /** The values of each save that was sent. */
+  const sent = () => server.updateMyAppearance.mock.calls.map(([values]) => values);
+  return { ...server, session, read, getSession, getMyAppearance, sent };
+}
+
 describe("a choice in the theme switcher", () => {
   it("applies at once with no navigation, and is saved once after 400 ms, with every value and a key (I4, D33)", async () => {
     const wait = holdSaveWait();
@@ -155,6 +172,129 @@ describe("a choice in the theme switcher", () => {
     wait.end();
     await expect.element(status()).toHaveTextContent("Sparat.");
     expect(server.updateMyAppearance.mock.calls.slice(1).map(([values]) => values)).toEqual([{ ...DEFAULT_APPEARANCE, ...both }]);
+  });
+
+  it.each<readonly [of: string, session: "answers" | "fails", read: "answers" | "fails", others: Partial<AppearanceValues>]>([
+    ["over what the other window saved", "answers", "answers", { style: "vega", singleKeyShortcuts: false }],
+    ["over the values that it had, when they cannot be read", "answers", "fails", {}],
+    ["over the values that it had, when the session cannot be read", "fails", "answers", {}],
+  ])("waits for the reads that the window's return started, when the 400 ms end before them, and saves the change %s (D33)", async (_of, session, read, others) => {
+    const wait = holdSaveWait();
+    const server = serverWithHeldReads(ownAppearance({ radius: "small" }));
+    await pageFor(server);
+    window.dispatchEvent(new Event("focus"));
+    await option("Läge", "Mörkt").click();
+    await expect.poll(() => server.getSession.mock.calls.length).toBe(2);
+    wait.end();
+    await pause();
+    expect(server.sent()).toEqual([]);
+    await expect.element(status()).toHaveTextContent("Sparar.");
+    if (session === "fails") {
+      server.session.reject(refusal(500, "internal-error", t("problem.internal-error")));
+    } else {
+      server.session.resolve(SESSION_IN_COMPANY);
+      await expect.poll(() => server.getMyAppearance.mock.calls.length).toBe(2);
+      await pause();
+      expect(server.sent()).toEqual([]);
+      if (read === "fails") {
+        server.read.reject(refusal(500, "internal-error", t("problem.internal-error")));
+      } else {
+        server.read.resolve(ownAppearance({ radius: "small", ...others }));
+      }
+    }
+    await expect.element(status()).toHaveTextContent("Sparat.");
+    expect(server.sent()).toEqual([{ ...DEFAULT_APPEARANCE, radius: "small", ...others, mode: "dark" }]);
+    // The save waited for the read that ran, and made none of its own.
+    expect(server.getMyAppearance).toHaveBeenCalledTimes(session === "fails" ? 1 : 2);
+  });
+
+  it("sends one save for two changes when the second comes while the first one's save waits for a read, 400 ms after the second", async () => {
+    const wait = holdSaveWait();
+    const server = serverWithHeldReads(ownAppearance({}));
+    await pageFor(server);
+    window.dispatchEvent(new Event("focus"));
+    await option("Läge", "Mörkt").click();
+    wait.end();
+    await option("Hörn", "Inga").click();
+    server.session.resolve(SESSION_IN_COMPANY);
+    server.read.resolve(ownAppearance({ style: "vega" }));
+    await expect.element(option("Stil", "Vega")).toBeChecked();
+    await pause();
+    expect(server.sent()).toEqual([]);
+    wait.end();
+    await expect.element(status()).toHaveTextContent("Sparat.");
+    expect(server.sent()).toEqual([{ ...DEFAULT_APPEARANCE, style: "vega", mode: "dark", radius: "none" }]);
+  });
+
+  it.each(["before that read's answer", "after its answer, but before the page shows it"])("sends nothing of the last person's when the read of the session finds another person, and the 400 ms end %s", async (when) => {
+    const wait = holdSaveWait();
+    const server = serverWithHeldReads(ownAppearance({}));
+    await pageFor(server);
+    window.dispatchEvent(new Event("focus"));
+    await option("Läge", "Mörkt").click();
+    if (when === "before that read's answer") {
+      wait.end();
+      server.session.resolve(ANOTHER_IN_COMPANY);
+    } else {
+      server.session.resolve(ANOTHER_IN_COMPANY);
+      // The answer goes through the page's own promises, and React renders in a task after them.
+      for (let turn = 0; turn < 50; turn += 1) {
+        await Promise.resolve();
+      }
+      expect(option("Läge", "Mörkt").element().getAttribute("aria-checked")).toBe("true");
+      wait.end();
+    }
+    server.read.resolve(ownAppearance({ style: "vega" }));
+    await expect.element(option("Stil", "Vega")).toBeChecked();
+    await expect.element(option("Läge", "Ljust")).toBeChecked();
+    await pause();
+    expect(server.sent()).toEqual([]);
+  });
+
+  it("sends nothing once the app has left the page, while the save waits for a read", async () => {
+    const wait = holdSaveWait();
+    const server = serverWithHeldReads(ownAppearance({}));
+    const { shown } = await pageFor(server);
+    server.session.resolve(SESSION_IN_COMPANY);
+    window.dispatchEvent(new Event("focus"));
+    await option("Läge", "Mörkt").click();
+    await expect.poll(() => server.getMyAppearance.mock.calls.length).toBe(2);
+    wait.end();
+    await shown.unmount();
+    server.read.resolve(ownAppearance({}));
+    await pause();
+    expect(server.sent()).toEqual([]);
+  });
+
+  it.each<readonly [of: string, read: "answers" | "fails", others: Partial<AppearanceValues>]>([
+    ["over what the page showed, when the values cannot be read there", "fails", {}],
+    ["over what another window saved, once they are read there", "answers", { style: "maia" }],
+  ])("saves a change from the frame of another company, whose read has not answered as the 400 ms end, %s", async (_of, read, others) => {
+    const wait = holdSaveWait();
+    const own = { style: "vega", accent: "blue", numberFormat: "space-comma", singleKeyShortcuts: false } as const;
+    const server = serverWithHeldReads(ownAppearance(own));
+    server.session.resolve(SESSION_IN_B);
+    await pageFor(server);
+    await option("Läge", "Mörkt").click();
+    // Another window chose the other company.
+    const other = new BroadcastChannel(TAB_CHANNEL);
+    other.postMessage({ news: "company" });
+    other.close();
+    await expect.element(page.getByRole("button", { name: new RegExp(`^${COMPANY_B.name}`, "u") })).toBeVisible();
+    await expect.poll(() => server.getMyAppearance.mock.calls.length).toBe(2);
+    // The page shows the person's own values meanwhile, with the change.
+    await expect.element(option("Stil", "Vega")).toBeChecked();
+    await expect.element(option("Läge", "Mörkt")).toBeChecked();
+    wait.end();
+    await pause();
+    expect(server.sent()).toEqual([]);
+    if (read === "fails") {
+      server.read.reject(refusal(500, "internal-error", t("problem.internal-error")));
+    } else {
+      server.read.resolve(ownAppearance({ ...own, ...others }));
+    }
+    await expect.element(status()).toHaveTextContent("Sparat.");
+    expect(server.sent()).toEqual([{ ...DEFAULT_APPEARANCE, ...own, ...others, mode: "dark" }]);
   });
 
   it("keeps a change that could not be saved over what another window saved meanwhile, and saves both with the next change", async () => {

@@ -8,9 +8,12 @@
 // is the same amount, so a screen reader reads that value and the name, and
 // a click or Tab opens it. A text that is no amount, or that the two forms
 // would read as two amounts, stays as typed with its error under it, until
-// the form gives another amount. The field grows with an amount that is
-// wider than it, so no digit and no minus is cut, and a click that leaves it
-// reaches what it was made on, though the error comes or goes with it.
+// the form gives another amount. One line stands under the field: an error,
+// or else the help text. The field grows with an amount that is wider than
+// it, so no digit and no minus is cut, and a click that leaves it reaches
+// what it was made on, though the line under it or its own width changes. A
+// click on a digit of the shown amount puts the caret there, and the
+// currency's code stays in its place while a person types.
 // The copies go through the browser's own clipboard.
 
 import { sv, translator, type NumberForm } from "@nortfox/i18n";
@@ -18,7 +21,7 @@ import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
-import { withFonts } from "../test/look.ts";
+import { withFonts, withLook } from "../test/look.ts";
 import { AmountField, type AmountFieldError } from "./amount-field.tsx";
 import { NumberFormProvider } from "./amount.tsx";
 import { Field, FieldError, FieldGroup, FieldLabel, Label } from "./components/field.tsx";
@@ -27,6 +30,8 @@ const { t } = translator("sv", sv);
 const NAME = t("scope.profile");
 /** A text for each error, as a screen gives them. */
 const ERRORS: Readonly<Record<AmountFieldError, string>> = { "bad-format": t("scope.users"), "too-many-decimals": t("problem.email-taken"), ambiguous: t("problem.last-system-administrator") };
+/** A help text of several lines in the field's 144 px, so an error of one line in its place moves what stands under it. */
+const HINT = t("appearance.number-format.note");
 
 interface Told {
   readonly value: bigint | undefined;
@@ -38,13 +43,14 @@ interface FormProps {
   readonly start?: bigint | undefined;
   readonly currency?: string;
   readonly allSek?: boolean;
+  readonly hint?: string | undefined;
   readonly tell?: (told: Told) => void;
   /** Hears a click on the button under the field. */
   readonly send?: () => void;
 }
 
 /** A form with an amount between two buttons and a field that something is pasted into; the form keeps what the field tells it. */
-function Form({ form, start, currency = "SEK", allSek = true, tell, send }: FormProps) {
+function Form({ form, start, currency = "SEK", allSek = true, hint, tell, send }: FormProps) {
   const [value, setValue] = useState(start);
   const [made, setMade] = useState(0);
   return (
@@ -62,6 +68,7 @@ function Form({ form, start, currency = "SEK", allSek = true, tell, send }: Form
           tell?.({ value: next, error });
         }}
         errorText={(code) => ERRORS[code]}
+        hint={hint}
       />
       <button type="button" data-testid="after" className="block size-6" onClick={send} />
       <button
@@ -97,10 +104,35 @@ const input = () => page.getByRole("textbox", { name: NAME });
 const field = () => input().element() as HTMLInputElement;
 const after = () => page.getByTestId("after");
 /** The box that the field draws around the input. */
-const boxOf = (one: Element) => (one.closest("[data-slot=input-group]") ?? one).getBoundingClientRect();
+const groupOf = (one: Element) => one.closest("[data-slot=input-group]") ?? one;
+const boxOf = (one: Element) => groupOf(one).getBoundingClientRect();
 /** The amount that shows over the input; null while the input shows its own text. */
 const shown = () => [...document.querySelectorAll("[data-slot=amount-field] [data-slot=amount]")].find((one) => getComputedStyle(one).visibility === "visible") ?? null;
 const seenInput = () => getComputedStyle(field()).opacity;
+
+/** The currency's code that stands beside the input while it shows its own text; undefined while the amount shows, with its own. */
+const codeBeside = () => [...document.querySelectorAll("[data-slot=amount-field] [data-slot=amount-code]")].find((one) => getComputedStyle(one).visibility === "visible")?.textContent.trim();
+/** Where the character at `at` of the shown amount stands, or of another element. */
+function characterAt(at: number, of: Element | null = shown()): DOMRect {
+  const texts = document.createTreeWalker(of ?? document.body, NodeFilter.SHOW_TEXT);
+  let left = at;
+  for (let node = texts.nextNode(); node !== null; node = texts.nextNode()) {
+    const { length } = node as Text;
+    if (left < length) {
+      const range = document.createRange();
+      range.setStart(node, left);
+      range.setEnd(node, left + 1);
+      return range.getBoundingClientRect();
+    }
+    left -= length;
+  }
+  throw new Error(`The amount has no character ${String(at)}.`);
+}
+/** Clicks in the field's box, `x` px from the window's left edge. */
+async function clickAt(x: number): Promise<void> {
+  const box = boxOf(field());
+  await page.elementLocator(groupOf(field())).click({ position: { x: x - box.left, y: box.height / 2 } });
+}
 
 /** Types `text` in place of what the field holds, and leaves it. */
 async function enter(text: string): Promise<void> {
@@ -316,13 +348,16 @@ describe("AmountField", () => {
   });
 
   it.each([
-    ["goes, once the text is an amount", "abc", "100", "100,00", false],
-    ["comes, since the text is no amount", "1", "abc", "abc", true],
-  ] as const)("lets the button under it have the click that leaves the field when the error %s", async (_name, first, second, held, fails) => {
+    ["goes, once the text is an amount", undefined, "abc", "100", "100,00", false],
+    ["comes, since the text is no amount", undefined, "1", "abc", "abc", true],
+    ["gives its place back to the help text", HINT, "abc", "100", "100,00", false],
+    ["takes the help text's place", HINT, "1", "abc", "abc", true],
+  ] as const)("lets the button under it have the click that leaves the field when the error %s", async (_name, hint, first, second, held, fails) => {
     const heard: string[] = [];
     await render(
       <Form
         form="space-comma"
+        hint={hint}
         tell={({ value, error }) => {
           heard.push(value === undefined ? String(error) : String(value));
         }}
@@ -340,6 +375,122 @@ describe("AmountField", () => {
     expect(heard).toEqual([fails ? "bad-format" : "10000", "sent"]);
     await expect.poll(() => page.getByRole("alert").elements().length).toBe(fails ? 1 : 0);
     expect(field().value).toBe(held);
+    // One line stands under the field, and says what describes it: the error, or else the help text (rules.md, section 3).
+    const said = fails ? ERRORS["bad-format"] : (hint ?? "");
+    await expect.element(input()).toHaveAccessibleDescription(said);
+    expect(page.getByText(HINT).elements()).toHaveLength(said === HINT ? 1 : 0);
+  });
+
+  it("stands as wide as it was until the mouse is up, so the button beside it has the click that leaves the field, though the amount needs a wider box", async () => {
+    const send = vi.fn<() => void>();
+    /** An amount in EUR with a button after it, on one line. */
+    function Row() {
+      const [value, setValue] = useState<bigint>();
+      return (
+        <NumberFormProvider value="space-comma">
+          <div className="flex gap-2">
+            <AmountField aria-label={NAME} value={value} currency="EUR" onValueChange={setValue} errorText={(code) => ERRORS[code]} />
+            <button type="button" data-testid="beside" className="h-8 w-20" onClick={send} />
+          </div>
+        </NumberFormProvider>
+      );
+    }
+    await render(<Row />);
+    await input().fill("-12345678901");
+    expect(boxOf(field()).width).toBe(144);
+    // Near its left edge, which the wider box covers once the mouse is up.
+    await page.getByTestId("beside").click({ position: { x: 8, y: 8 } });
+    expect(send).toHaveBeenCalledTimes(1);
+    await expect.poll(() => shown()?.textContent).toBe("-12345678901,00 EUR");
+    expect(boxOf(field()).width).toBeGreaterThan(144 + 8 + 8);
+  });
+
+  it.each([
+    ["space-comma", "EUR", "1234967,89 EUR"],
+    ["space-comma", "SEK", "1234967,89 SEK"],
+    ["comma-point", "EUR", "1,234,967.89 EUR"],
+  ] as const)("opens in %s and %s with the caret where the click was on the shown amount, so a correction changes the digit that the person saw", async (form, currency, corrected) => {
+    await render(<Form form={form} currency={currency} allSek={false} start={123456789n} />);
+    const { right } = characterAt(shown()?.textContent.indexOf("5") ?? 0);
+    await clickAt(right);
+    await expect.element(input()).toHaveFocus();
+    await userEvent.keyboard("{Backspace}9{Tab}");
+    await expect.poll(() => shown()?.textContent).toBe(corrected);
+  });
+
+  it("keeps the currency's code in sight while a person types, and takes a click on it as one at the end of the text", async () => {
+    const tell = vi.fn<(told: Told) => void>();
+    await render(<Form form="space-comma" currency="EUR" start={123450n} tell={tell} />);
+    expect(codeBeside()).toBeUndefined();
+    const { left, width, top } = characterAt("1234,50 EUR".indexOf("U"));
+    await clickAt(left + width / 2);
+    await expect.element(input()).toHaveFocus();
+    expect([field().selectionStart, field().selectionEnd]).toEqual([7, 7]);
+    expect(codeBeside()).toBe("EUR");
+    // It stands where the shown amount has it.
+    const beside = characterAt(" EUR".indexOf("U"), document.querySelector("[data-slot=amount-code]"));
+    expect(beside.left).toBeCloseTo(left, 0);
+    expect(beside.top).toBeCloseTo(top, 0);
+    // The focus ring is the input's, so it goes around the code too: the input fills the box, inside its border of 1 px.
+    const [box, own] = [boxOf(field()), field().getBoundingClientRect()];
+    expect([own.left - box.left, box.right - own.right, own.top - box.top, box.bottom - own.bottom]).toEqual([1, 1, 1, 1]);
+    // A click there while the field has focus leaves it so: the text is not read.
+    await userEvent.keyboard("{Home}5");
+    await clickAt(left + width / 2);
+    await expect.element(input()).toHaveFocus();
+    expect(field().selectionStart).toBe("51234,50".length);
+    expect(tell).not.toHaveBeenCalled();
+    // A text that is no amount has the code beside it too, without focus.
+    await enter("abc");
+    expect(codeBeside()).toBe("EUR");
+    await enter("");
+    await expect.poll(codeBeside).toBeUndefined();
+  });
+
+  it.each(["its own prop", "a disabled fieldset"] as const)("shows its amount once, dimmed, and takes no focus, when it is disabled by %s", async (by) => {
+    const disabled = (is: boolean, value: bigint | undefined) => (
+      <NumberFormProvider value="space-comma">
+        <button type="button" data-testid="before" className="block size-6" />
+        <fieldset disabled={is && by === "a disabled fieldset"}>
+          <AmountField aria-label={NAME} disabled={is && by === "its own prop"} value={value} currency="EUR" onValueChange={() => undefined} errorText={(code) => ERRORS[code]} />
+        </fieldset>
+      </NumberFormProvider>
+    );
+    const { rerender } = await render(disabled(true, 123450n));
+    await expect.element(input()).toBeDisabled();
+    expect(shown()?.textContent).toBe("1234,50 EUR");
+    expect(seenInput()).toBe("0");
+    expect(codeBeside()).toBeUndefined();
+    await expect.poll(() => getComputedStyle(groupOf(field())).opacity).toBe("0.5");
+    // A click on it, on the code too, is one on the page, as with any field that is disabled.
+    (page.getByTestId("before").element() as HTMLElement).focus();
+    await clickAt(characterAt("1234,50 EUR".indexOf("U")).left);
+    expect(document.activeElement).toBe(document.body);
+    // A text that is no amount is dimmed once too.
+    await rerender(disabled(false, undefined));
+    await input().fill("abc");
+    await userEvent.keyboard("{Tab}");
+    await rerender(disabled(true, undefined));
+    expect(field().value).toBe("abc");
+    expect(seenInput()).toBe("1");
+    await expect.poll(() => getComputedStyle(groupOf(field())).opacity).toBe("0.5");
+  });
+
+  it("shows its amount when the form disables it while it has focus, and again when it can be used", async () => {
+    const usable = (is: boolean) => (
+      <NumberFormProvider value="space-comma">
+        <AmountField aria-label={NAME} disabled={!is} value={123450n} currency="SEK" allSek onValueChange={() => undefined} errorText={(code) => ERRORS[code]} />
+      </NumberFormProvider>
+    );
+    const { rerender } = await render(usable(true));
+    await input().click();
+    expect(shown()).toBeNull();
+    await rerender(usable(false));
+    await expect.poll(() => shown()?.textContent).toBe("1234,50");
+    await rerender(usable(true));
+    expect(shown()?.textContent).toBe("1234,50");
+    await input().click();
+    expect(shown()).toBeNull();
   });
 
   it("shows the error once the mouse is up, once a drag has ended, or once a menu has opened", async () => {
@@ -356,6 +507,20 @@ describe("AmountField", () => {
       await enter("");
       await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
     }
+  });
+
+  it("shows the text that was typed while the mouse is down, and its amount after, never the amount before it", async () => {
+    const tell = vi.fn<(told: Told) => void>();
+    await render(<Form form="space-comma" start={123450n} tell={tell} />);
+    await input().fill("99");
+    window.dispatchEvent(new MouseEvent("mousedown"));
+    (after().element() as HTMLElement).focus();
+    await expect.poll(() => tell.mock.calls).toEqual([[{ value: 9900n, error: undefined }]]);
+    await expect.element(input()).toHaveValue("99,00");
+    expect([seenInput(), shown()]).toEqual(["1", null]);
+    window.dispatchEvent(new MouseEvent("mouseup"));
+    await expect.poll(() => shown()?.textContent).toBe("99,00");
+    expect(seenInput()).toBe("0");
   });
 
   it.each([
@@ -478,6 +643,30 @@ describe("AmountField", () => {
     expect(page.getByRole("alert").elements()).toHaveLength(2);
   });
 
+  it("shows the screen's own error of an amount that reads well in the help text's place, after its own error, and marks the input", async () => {
+    const said = (error: string | undefined, value: bigint | undefined) => (
+      <NumberFormProvider value="space-comma">
+        <AmountField aria-label={NAME} value={value} currency="SEK" allSek onValueChange={() => undefined} errorText={(code) => ERRORS[code]} hint={HINT} error={error} />
+      </NumberFormProvider>
+    );
+    const { rerender } = await render(said(undefined, -123450n));
+    await expect.element(input()).toHaveAccessibleDescription(HINT);
+    await expect.element(input()).not.toHaveAttribute("aria-invalid", "true");
+    expect(page.getByRole("alert").elements()).toEqual([]);
+    await rerender(said(ERRORS.ambiguous, -123450n));
+    await expect.element(page.getByRole("alert")).toHaveTextContent(ERRORS.ambiguous);
+    await expect.element(input()).toHaveAccessibleDescription(ERRORS.ambiguous);
+    await expect.element(input()).toHaveAttribute("aria-invalid", "true");
+    expect(page.getByText(HINT).elements()).toEqual([]);
+    expect(shown()?.textContent).toBe("-1234,50");
+    // A text that is no amount has its own error, whatever the screen says of the amount before it.
+    await rerender(said(ERRORS.ambiguous, undefined));
+    await input().fill("tolv");
+    await userEvent.keyboard("{Tab}");
+    await expect.element(input()).toHaveAccessibleDescription(ERRORS["bad-format"]);
+    expect(page.getByRole("alert").elements()).toHaveLength(1);
+  });
+
   it("copies -1234,50 from the shown amount and from the input in space-comma, with the gap only as CSS, and pastes as the same amount (F3)", async () => {
     await render(<Form form="space-comma" start={-123450n} />);
     await copy(shown() ?? document.body);
@@ -507,6 +696,20 @@ describe("AmountField", () => {
     await after().click();
     await expect.element(input()).toHaveValue("-1234.50");
     await expect.poll(() => shown()?.textContent).toBe("-1,234.50");
+  });
+});
+
+describe("AmountField in a style that dims no disabled field itself", () => {
+  withLook({ style: "vega" });
+
+  it("is dimmed there too", async () => {
+    await render(
+      <NumberFormProvider value="space-comma">
+        <AmountField aria-label={NAME} disabled value={123450n} currency="EUR" onValueChange={() => undefined} errorText={(code) => ERRORS[code]} />
+      </NumberFormProvider>,
+    );
+    await expect.poll(() => getComputedStyle(groupOf(field())).opacity).toBe("0.5");
+    expect(seenInput()).toBe("0");
   });
 });
 

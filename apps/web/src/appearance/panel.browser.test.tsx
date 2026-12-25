@@ -19,6 +19,7 @@
 import type { AppearanceValues, MyAppearance, Session } from "@nortfox/client";
 import { APPEARANCE_SETTINGS, BASE_COLOURS, DEFAULT_APPEARANCE, HUES, SHADCN_THEMES } from "@nortfox/engine";
 import { sv, translator, type TextKey } from "@nortfox/i18n";
+import { en } from "@nortfox/i18n/en";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { appearanceServer, ownAppearance } from "../../test/appearance-server.ts";
@@ -249,6 +250,24 @@ describe.each(["the panel", "Mitt utseende"] as const)("the switcher in %s (I33)
     expect(at()).toBe(to);
   });
 
+  it.each<readonly [of: string, saved: Partial<AppearanceValues>, focused: Choice, other: Partial<AppearanceValues>, to: Choice, next: string]>([
+    ["Hörn, whose Stora the style Rhea bars", { radius: "large" }, ["Hörn", "Stora"], { style: "rhea" }, ["Hörn", "Stilens"], "Inga"],
+    ["Meny Färg, whose inverted menus Mörkt bars", { menu: "inverted-translucent" }, ["Meny Färg", "Inverterat glas"], { mode: "dark" }, ["Meny Färg", "Glas"], "Standard"],
+  ])("gives focus to the value in force, whose arrows move on, when another tab's values bar the option that has it: %s", async (_of, saved, focused, other, to, next) => {
+    const { updateMyAppearance } = await show(place, ownAppearance(saved));
+    const radio = option(...focused).element() as HTMLElement;
+    radio.focus();
+    radio.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    await updateMyAppearance({ ...DEFAULT_APPEARANCE, ...saved, ...other }, { idempotencyKey: "made-up" });
+    window.dispatchEvent(new Event("focus"));
+    await expect.poll(() => radio.getAttribute("aria-disabled")).toBe("true");
+    await expect.element(option(...to)).toHaveFocus();
+    await expect.element(option(...to)).toBeChecked();
+    await userEvent.keyboard("{ArrowRight}");
+    await expect.element(option(to[0], next)).toHaveFocus();
+    await expect.element(option(to[0], next)).toBeChecked();
+  });
+
   it("gives focus to the choices that come back when another tab's values take the lock away, and to nothing when focus had left the setting", async () => {
     const { updateMyAppearance } = await show(place, ownAppearance({ style: "lyra", radius: "small" }));
     /** Another tab saves the style, and this one reads the values when it gains focus. */
@@ -349,6 +368,22 @@ describe.each(["the panel", "Mitt utseende"] as const)("the switcher in %s (I33)
       expect(broken).toEqual([]);
       const lefts = new Set(tiles.map((tile) => Math.round(tile.getBoundingClientRect().left)));
       expect(lefts.size).toBe(place === "the panel" ? inPanel : onPage);
+    } finally {
+      await setDefaultFontSize(16);
+    }
+  });
+
+  it.each([800, 360])("scrolls sideways nowhere in a window of %i px with a default font of 32 px in the browser", async (width) => {
+    await setDefaultFontSize(32);
+    try {
+      await show(place);
+      await page.viewport(width, 800);
+      await expect.poll(() => document.documentElement.clientWidth).toBe(width);
+      await motionEnded();
+      const parts = place === "the panel" ? [panel().element(), ...panel().element().children] : [document.documentElement, ...document.querySelectorAll("#content")];
+      expect(parts.length).toBeGreaterThan(1);
+      const wide = () => parts.flatMap((part) => (part.scrollWidth > part.clientWidth ? [`${part.outerHTML.slice(0, 80)}: ${String(part.scrollWidth)} of ${String(part.clientWidth)}`] : []));
+      await expect.poll(wide).toEqual([]);
     } finally {
       await setDefaultFontSize(16);
     }
@@ -479,6 +514,41 @@ describe("the side panel", () => {
     await page.getByRole("button", { name: t("frame.menu"), exact: true }).click();
     await expect.element(panel()).toBeVisible();
     expect(document.querySelector("[data-slot=sidebar]")?.getAttribute("data-state")).toBe("collapsed");
+  });
+
+  it.each([
+    ["Swedish", texts],
+    ["English", translator("en", en)],
+  ] as const)("has its title and the button that closes it whole inside it in %s with a larger default font in the browser, also in the capitals of the style Sera", async (_language, words) => {
+    const session: Session = { ...SESSION_IN_COMPANY, user: { ...SESSION_IN_COMPANY.user, language: words.language } };
+    await renderApp(appearanceServer(ownAppearance({ style: "sera" }), { getSession: () => Promise.resolve(session), getMe: () => Promise.resolve(meIn(session, [])) }).client, "/");
+    await expect.poll(() => document.documentElement.lang).toBe(words.language);
+    await chooseInUserMenu(words.t("appearance.title"));
+    const its = page.getByRole("dialog", { name: words.t("appearance.title"), exact: true });
+    const close = its.getByRole("button", { name: words.t("dialog.close"), exact: true });
+    await expect.element(close).toHaveFocus();
+    await expect.poll(() => [...document.documentElement.classList]).toContain("style-sera");
+    try {
+      for (const [pixels, width] of [
+        [24, 1280],
+        [32, 1280],
+        [32, 360],
+        [24, 360],
+      ] as const) {
+        await setDefaultFontSize(pixels);
+        await page.viewport(width, 900);
+        await expect.poll(() => its.element().getBoundingClientRect().width).toBe(width === 360 ? 360 : 420);
+        await expect.poll(() => getComputedStyle(document.documentElement).fontSize).toBe(`${String(pixels)}px`);
+        await motionEnded();
+        const box = its.element().getBoundingClientRect();
+        for (const part of [its.getByRole("heading", { level: 2, name: words.t("appearance.title") }), close]) {
+          const { left, right } = part.element().getBoundingClientRect();
+          expect([left >= box.left, right <= box.right], `${part.element().textContent} at ${String(pixels)} px in ${String(width)} px: ${String(left)} to ${String(right)}`).toEqual([true, true]);
+        }
+      }
+    } finally {
+      await setDefaultFontSize(16);
+    }
   });
 
   it.each(["Stäng", "Esc"])("closes with %s, and focus goes back to the user menu's button", async (how) => {

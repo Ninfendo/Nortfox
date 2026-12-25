@@ -420,19 +420,22 @@ describe("Kortkommandon", () => {
     expect(dialog().getByRole("alert").elements()).toEqual([]);
   });
 
-  it("keeps its saved values when a read that began before the save answers after it", async () => {
+  it("keeps its saved values when a read that the server answered before the save comes after it", async () => {
     await page.viewport(1280, 800);
     const held = deferred<MyAppearance>();
+    const save = deferred<MyAppearance>();
     const getMyAppearance = vi.fn(() => (getMyAppearance.mock.calls.length === 1 ? Promise.resolve(MY_APPEARANCE) : held.promise));
-    const { client } = shortcutsClient(getMyAppearance);
+    const { client, updateMyAppearance } = shortcutsClient(getMyAppearance, () => save.promise);
     await frameAt("/", client);
     const wait = holdSaveWait();
     await chooseInUserMenu(t("user-menu.shortcuts"));
     await singleKey().click();
-    // The tab comes back while the change waits: the read again runs, and every read after the first is held.
+    wait.end();
+    await expect.poll(() => updateMyAppearance.mock.calls.length).toBe(1);
+    // The tab comes back while the save runs: the read again runs, and every read after the first is held.
     window.dispatchEvent(new Event("focus"));
     await expect.poll(() => getMyAppearance.mock.calls.length).toBeGreaterThan(1);
-    wait.end();
+    save.resolve({ source: "own", values: { ...DEFAULT_APPEARANCE, singleKeyShortcuts: false } });
     await expect.element(dialog().getByRole("status")).toHaveTextContent(t("appearance.saved"));
     // The server read the values before the save.
     held.resolve(MY_APPEARANCE);

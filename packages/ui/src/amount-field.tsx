@@ -14,36 +14,41 @@
 // code as its description where Amount shows it. Without focus the
 // field shows the amount as Amount does, under the input, which is see-through
 // then. The shown amount is for the eye alone and takes no pointer, so a
-// click on it opens the input, as Tab does. The box around both is drawn by
-// the style's input group, so its border and its ring are there either way.
-// The box is 144 px wide (rules.md, section 3), in a Field too, and as wide
-// as its amount when that needs more, so no digit and no minus is ever cut.
-// The amount keeps its place, unseen, while the input is open, so the box
-// stands still.
+// click on it opens the input, as Tab does. While the input shows its own
+// text, the code stands where the amount has it, and the text ends before it
+// either way. So the digits keep their place, but for the gaps, and a click
+// opens the text where the person clicked. The input fills the box, the
+// code's place too, so its focus ring goes around the whole. The box is drawn
+// by the style's input group, so its border and its ring are there either
+// way. It is 144 px wide (rules.md, section 3), in a Field too, and as wide as
+// its amount when that needs more, so no digit and no minus is ever cut. The
+// amount keeps its place, unseen, while the input is open, so the box stands
+// still.
 //
-// A caller's own error of an amount that reads well, such as the server's
-// refusal of it, is a FieldError beside the field: the caller gives
-// aria-invalid, which marks the box as the field's own error does, and the
-// error's id in aria-describedby (rules.md, section 3).
-//
-// A press of the mouse outside the field takes focus from it, and the text
-// is read then, before the click. An error that came or went at once would
-// move a button under the field from under the pointer, and the browser
-// would give it no click. So what stands under and beside the field stays
-// as it is until the mouse is up (useStill); the caller, and the input's
-// aria-invalid, have the news at once.
+// One line stands under the box: the field's own error, or the caller's of an
+// amount that reads well, such as the server's refusal of it, or else the
+// help text, whose place an error takes (rules.md, section 3). The caller
+// gives the field its texts and draws none of them itself, since only the
+// field knows when the line may change: a press of the mouse outside the
+// field takes focus from it, and the text is read then, before the click. A
+// line that came, went or changed at once would move a button under the field
+// from under the pointer, and the browser would give it no click. So what
+// stands under and beside the field stays as it is until the mouse is up
+// (useStill); the caller, and the input's aria-invalid, have the news at once.
+// An error that stands elsewhere, such as over a form, is the caller's own,
+// with aria-invalid and the error's id in aria-describedby.
 
 import { editableAmount, readAmount, type AmountOptions, type AmountTextError, type NumberForm } from "@nortfox/i18n";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { Amount, useNumberForm } from "./amount.tsx";
 import { cn } from "./cn.ts";
-import { FieldError, Input } from "./components/field.tsx";
+import { FieldDescription, FieldError, Input } from "./components/field.tsx";
 
 /** Why a text is no amount: it does not read as one, it has more decimals than the currency, or the two number forms read it as two. */
 export type AmountFieldError = AmountTextError;
 
 export type AmountFieldProps = AmountOptions &
-  Pick<ComponentProps<"input">, "id" | "name" | "required" | "aria-label" | "aria-labelledby" | "aria-describedby" | "aria-invalid"> & {
+  Pick<ComponentProps<"input">, "id" | "name" | "required" | "disabled" | "aria-label" | "aria-labelledby" | "aria-describedby" | "aria-invalid"> & {
     /**
      * The amount, in the minor unit of its currency; undefined for none.
      * Another value than the last takes the place of a text that is no
@@ -56,6 +61,10 @@ export type AmountFieldProps = AmountOptions &
     readonly onValueChange: (value: bigint | undefined, error: AmountFieldError | undefined) => void;
     /** The text of each error, from the caller's catalogue. */
     readonly errorText: (error: AmountFieldError) => string;
+    /** The help text under the field. */
+    readonly hint?: string | undefined;
+    /** The caller's own error of an amount that reads well, such as the server's refusal of it. */
+    readonly error?: string | undefined;
     readonly className?: string | undefined;
   };
 
@@ -67,14 +76,19 @@ interface Typed {
   readonly value: bigint | undefined;
 }
 
+/** The line under the box: an error, or the help text. */
+interface Line {
+  readonly text: string;
+  readonly wrong: boolean;
+}
+
 /** What of the field takes room on the page. */
 interface Shape {
   /** The amount that the box makes room for. */
   readonly amount: bigint | undefined;
   /** Whether the input shows its own text, and not the amount. */
   readonly opened: boolean;
-  /** The error whose line stands under the box. */
-  readonly error: AmountFieldError | undefined;
+  readonly line: Line | undefined;
 }
 
 /** What ends a press of the mouse: one that drags something, such as a link, ends with dragend alone, and one that opens a menu may have no mouseup. */
@@ -133,10 +147,34 @@ function read(text: string, currency: string, form: NumberForm): { readonly valu
   return reading.ok ? { value: reading.minor, error: undefined } : { value: undefined, error: reading.code };
 }
 
-export function AmountField({ id, value, currency, allSek = false, onValueChange, errorText, className, "aria-describedby": describedBy, "aria-invalid": invalid, ...props }: AmountFieldProps) {
+/** The line under the box: the error, if there is one, in the help text's place. */
+function lineOf(error: string | undefined, hint: string | undefined): Line | undefined {
+  if (error !== undefined) {
+    return { text: error, wrong: true };
+  }
+  return hint === undefined ? undefined : { text: hint, wrong: false };
+}
+
+/** The width of the element that takes `measure` as its ref, in px, in the font that has loaded; 0 until it is there. */
+function useWidth() {
+  const [width, setWidth] = useState(0);
+  const measure = useCallback((element: HTMLElement) => {
+    // offsetWidth stays the same while a dialog zooms in.
+    const observer = new ResizeObserver(() => {
+      setWidth(element.offsetWidth);
+    });
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+    };
+  }, []);
+  return { width, measure };
+}
+
+export function AmountField({ id, value, currency, allSek = false, onValueChange, errorText, hint, error, className, "aria-describedby": describedBy, "aria-invalid": invalid, ...props }: AmountFieldProps) {
   const form = useNumberForm();
   const codeId = useId();
-  const errorId = useId();
+  const lineId = useId();
   const [focused, setFocused] = useState(false);
   const [typed, setTyped] = useState<Typed | undefined>(undefined);
   // React renders again at once, so a text that the caller's own value took the place of never shows again.
@@ -144,9 +182,12 @@ export function AmountField({ id, value, currency, allSek = false, onValueChange
     setTyped(undefined);
   }
   const digits = value === undefined ? "" : editableAmount(value, currency, form);
-  const error = typed?.error;
-  const { amount, opened, error: line } = useStill({ amount: value, opened: focused || typed !== undefined, error }, focused);
+  const own = typed?.error;
+  const { amount, opened, line } = useStill({ amount: value, opened: focused || typed !== undefined, line: lineOf(own === undefined ? error : errorText(own), hint) }, focused);
+  const shows = !opened && amount !== undefined;
   const code = allSek && currency === "SEK" ? undefined : currency;
+  // The room that the code takes beside the input's text, with the space at the box's edge.
+  const { width: room, measure } = useWidth();
   const settle = () => {
     // A text nobody changed is the amount that it was written from, also where the two forms would read it as two.
     if (typed === undefined || (typed.text === digits && value !== undefined)) {
@@ -159,9 +200,10 @@ export function AmountField({ id, value, currency, allSek = false, onValueChange
   };
   return (
     <span data-slot="amount-field" className={cn("flex w-fit min-w-36 flex-col gap-2", className)}>
-      <span data-slot="input-group" className="cn-input-group group/input-group relative flex w-full min-w-fit items-center">
+      {/* A field that is disabled is dimmed as a whole, once: some of the styles do so themselves. */}
+      <span data-slot="input-group" className="cn-input-group group/input-group relative flex w-full min-w-fit items-center has-disabled:opacity-50">
         {amount !== undefined && (
-          <span aria-hidden className={cn("cn-input cn-input-group-input pointer-events-none flex h-full flex-1 items-center justify-end", opened && "invisible")}>
+          <span aria-hidden className={cn("cn-input cn-input-group-input pointer-events-none flex h-full flex-1 items-center justify-end", !shows && "invisible")}>
             <Amount minor={amount} currency={currency} allSek={allSek} />
           </span>
         )}
@@ -171,12 +213,13 @@ export function AmountField({ id, value, currency, allSek = false, onValueChange
           {...props}
           id={id}
           data-slot="input-group-control"
-          className={cn("cn-input-group-input absolute inset-0 h-full text-right font-num tabular-nums", !opened && amount !== undefined && "opacity-0")}
+          className={cn("cn-input-group-input absolute inset-0 h-full text-right font-num tabular-nums disabled:opacity-100", shows && "opacity-0 disabled:opacity-0")}
+          style={code === undefined ? undefined : { paddingRight: room }}
           value={typed?.text ?? digits}
-          aria-invalid={error === undefined ? invalid : true}
-          aria-describedby={[describedBy, code !== undefined && codeId, error !== undefined && errorId].filter(Boolean).join(" ") || undefined}
+          aria-invalid={own === undefined && error === undefined ? invalid : true}
+          aria-describedby={[describedBy, code !== undefined && codeId, line !== undefined && lineId].filter(Boolean).join(" ") || undefined}
           onChange={(event) => {
-            setTyped({ text: event.target.value, error, value });
+            setTyped({ text: event.target.value, error: own, value });
           }}
           onFocus={() => {
             setFocused(true);
@@ -191,17 +234,22 @@ export function AmountField({ id, value, currency, allSek = false, onValueChange
             }
           }}
         />
+        {code !== undefined && (
+          <span ref={measure} aria-hidden id={codeId} data-slot="amount-code" className={cn("cn-input cn-input-group-input pointer-events-none absolute inset-y-0 right-0 flex h-full w-auto items-center pl-0 font-num whitespace-pre", !opened && "invisible")}>
+            {` ${code}`}
+          </span>
+        )}
       </span>
-      {code !== undefined && (
-        <span id={codeId} hidden>
-          {code}
-        </span>
-      )}
       {/* The line takes the box's width, and never gives it its own. */}
-      {line !== undefined && (
-        <FieldError id={errorId} className="w-0 min-w-full">
-          {errorText(line)}
+      {line?.wrong === true && (
+        <FieldError id={lineId} className="w-0 min-w-full">
+          {line.text}
         </FieldError>
+      )}
+      {line?.wrong === false && (
+        <FieldDescription id={lineId} className="w-0 min-w-full">
+          {line.text}
+        </FieldDescription>
       )}
     </span>
   );

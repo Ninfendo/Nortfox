@@ -5,9 +5,11 @@
 // modal: the page beside it stays in use and changes with each choice, Tab
 // leaves the panel at both ends, and a click on the page does not close it.
 // Its header, with the save's status line and "Stäng", and its footer stay in
-// view while the settings scroll. What scrolls is no Tab stop of its own: a
-// browser makes one of a box that scrolls and holds no control that Tab can
-// reach, as while focus is outside the panel.
+// view while the settings scroll. "Stäng" goes under the title where the two
+// do not fit beside each other, as with a larger font in the browser. What
+// scrolls is no Tab stop of its own: a browser makes one of a box that
+// scrolls and holds no control that Tab can reach, as while focus is outside
+// the panel.
 // Under 768 px it covers the screen as a modal sheet. When the window goes
 // under 768 px while the panel is open, it becomes that sheet if the person
 // is in it. With focus elsewhere, on the page or in a dialog over it, it
@@ -94,7 +96,7 @@ export function AppearancePanel({ open, onOpenChange, onItsPage, closeRef, opene
         className={narrow ? "w-full max-w-none gap-0 border-0" : "w-[420px] max-w-none gap-0"}
       >
         <div className="flex shrink-0 flex-col gap-1 border-b border-border px-4 py-3">
-          <div className="flex items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
             <SheetTitle>{t("appearance.title")}</SheetTitle>
             <DialogClose ref={closeRef} render={<Button type="button" variant="ghost" size="sm" />}>
               <X aria-hidden />
