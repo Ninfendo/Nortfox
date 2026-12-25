@@ -17,7 +17,9 @@
 // focus too, only after its button is down, so that focus is no sign, and a
 // click with a still mouse, meant for another site, opens nothing, however
 // often it comes. Nor is it a sign when the browser gives the focus back to
-// the button that had it before the page lost it. The gated buttons stand in
+// the button that had it before the page lost it. A tool's press on that
+// button then moves no focus, so it waits for another sign: the known limit
+// of login.md, section 6. The gated buttons stand in
 // an element with data-gated, and have no id, so another site that opened
 // the page cannot move the focus to them by the address's fragment. A page
 // moves no focus to them itself.
