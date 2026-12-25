@@ -53,8 +53,10 @@
 //   order cannot keep is left out of the answer and reported
 //   (bankid/orders.ts). When the order moved while this collect asked, such
 //   as when NortFox failed it on a wrong nonce, the collect answers the order
-//   as it is for BankID's pending, failed and maintenance answers, and a held
-//   order goes on with the nonce that this collect brought.
+//   as it is for BankID's pending, failed and maintenance answers. On the
+//   pending and maintenance answers, a held order goes on with the nonce that
+//   this collect brought. BankID's failed answer fails a held order as it
+//   fails a pending one.
 //   The provider's error answers by the table of bankid/errors.ts: BankID's
 //   failure fails the order, asks BankID's cancel and gets 502
 //   bankid-failed; BankID's maintenance answers pending with the kept code,
