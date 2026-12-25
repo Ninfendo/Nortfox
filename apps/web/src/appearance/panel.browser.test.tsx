@@ -548,6 +548,8 @@ describe("the side panel", () => {
     await expect.element(userMenuButton()).toBeVisible();
     expect(panel().elements()).toEqual([]);
     await page.viewport(683, 768);
+    // The frame hears of the width after the window has it: until then the user menu's button still stands in the sidebar.
+    await expect.element(page.getByRole("button", { name: t("frame.open-menu"), exact: true })).toBeVisible();
     await openPanel();
     await expect.element(closePanel()).toHaveFocus();
     await userEvent.keyboard("{Tab}");
