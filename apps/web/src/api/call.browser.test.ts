@@ -7,7 +7,7 @@
 
 import { ApiError, type Problem } from "@nortfox/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CALL_TIMEOUT_MS, CallFailed, call, errorIdOf, failureOf, keyedWrite, onSignedOut, type Failure } from "./call.ts";
+import { CALL_TIMEOUT_MS, CallFailed, call, errorIdOf, failureOf, keyedWrite, onSignedOut, signedInOnPage, type Failure } from "./call.ts";
 
 /** A problem of the server's answer, made up. */
 function problem(status: number, code: string, extra: Partial<Problem> = {}): Problem {
@@ -86,17 +86,22 @@ describe("call", () => {
     expect(heard).toHaveBeenCalledTimes(1);
   });
 
-  it("tells no listener of a 401 whose session is no longer the browser's as it comes, by a write too, and fails as any 401 does", async () => {
+  it("tells no listener of a 401 whose session is no longer the browser's as it comes, since a page has signed a person in itself meanwhile, by a write too, and fails as any 401 does", async () => {
     const heard = vi.fn();
     const stop = onSignedOut(heard);
-    const live = vi.fn(() => false);
-    const answer = () => Promise.reject(new ApiError(401, "POST /v1/auth/logout answered 401 authentication-required.", problem(401, "authentication-required")));
-    await expect(failedWith(() => call(answer, { ofLiveSession: live }))).resolves.toEqual({ kind: "signed-out" });
-    const write = keyedWrite(answer, live);
-    expect(live).toHaveBeenCalledTimes(1);
+    let signsIn = true;
+    const answer = () => {
+      if (signsIn) {
+        signedInOnPage();
+      }
+      return Promise.reject(new ApiError(401, "POST /v1/auth/logout answered 401 authentication-required.", problem(401, "authentication-required")));
+    };
+    await expect(failedWith(() => call(answer))).resolves.toEqual({ kind: "signed-out" });
+    const write = keyedWrite(answer);
     await expect(failedWith(write.run)).resolves.toEqual({ kind: "signed-out" });
     expect(heard).not.toHaveBeenCalled();
-    live.mockReturnValue(true);
+    // The next try of the same write begins after that sign-in: its 401 is of the session that lives.
+    signsIn = false;
     await failedWith(write.run);
     expect(heard).toHaveBeenCalledTimes(1);
     stop();

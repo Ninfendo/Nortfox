@@ -34,7 +34,9 @@
 // fails, though the app has not read it: signedInHere says so, for the page
 // of a new NortFox ID's secret, whose "Logga in" logs it out. The tab hears
 // of that sign-in too, and whose it was (app/person-actions.tsx): an older
-// logout was of the session that it replaced.
+// logout was of the session that it replaced, and so is what an older read
+// of the session answers, which never names the person before again (issue
+// #233; app/session.tsx).
 //
 // The page keeps its own language, Swedish when it was signed out, until
 // the app reads that session, but the server writes its refusals in the
@@ -57,7 +59,7 @@
 // starts while one runs, in either way. The form takes no focus as it
 // shows: focus stays on the radio, whose arrows move between the two ways.
 
-import type { Invitation, Session, User } from "@nortfox/client";
+import type { Invitation, Session } from "@nortfox/client";
 import { message, type Language } from "@nortfox/i18n";
 import { Button } from "@nortfox/ui";
 import { useEffect, useRef, useState } from "react";
@@ -134,8 +136,8 @@ export function useJoining({
   const [failures, setFailures] = useState(0);
   const [replaced, setReplaced] = useState<Session | undefined>(undefined);
   const [signedInHere, setSignedInHere] = useState(false);
-  // The person that the page's sign-in signed in, once read; none when that read failed. Undefined before such a sign-in.
-  const own = useRef<Promise<User | undefined> | undefined>(undefined);
+  // The session that the page's sign-in made, once read; none when that read failed. Undefined before such a sign-in.
+  const own = useRef<Promise<Session | undefined> | undefined>(undefined);
   // The session as last rendered, which a sign-in that runs meanwhile replaces.
   const live = useRef(session);
   useEffect(() => {
@@ -154,7 +156,7 @@ export function useJoining({
   };
   /** Loads the texts of the person whom the page's sign-in signed in, beside what shows; `unknown` is the language when the page could not read whose session it is. */
   const loadTexts = (unknown: Language) => {
-    void own.current?.then((user) => loadForRefusal(user?.language ?? unknown));
+    void own.current?.then((made) => loadForRefusal(made?.user.language ?? unknown));
   };
   const fail = (failure: Failure) => {
     if (failure.kind === "signed-out" || (failure.kind === "refused" && failure.problem.code === "sign-in-required")) {
@@ -168,8 +170,8 @@ export function useJoining({
     show(actionMessage(failure, message("invitation.not-accepted")), isMendable(failure));
   };
 
-  /** Whose session the browser has now. */
-  const whose = async () => (await call((options) => client.getSession(options))).user;
+  /** The session that the browser has now. */
+  const whose = () => call((options) => client.getSession(options));
 
   const run = async () => {
     let person: string;
@@ -209,21 +211,20 @@ export function useJoining({
       setAccepting(true);
       setReplaced(live.current);
       setSignedInHere(true);
-      own.current = whose().catch(() => undefined);
-      // The tab's logout so far was of the session that this one replaced.
-      actions.signedInHere(own.current.then((user) => user?.id));
+      // What the tab had asked or kept so far was of the session that this one replaced.
+      own.current = actions.signedInHere(whose);
       await run();
     },
     acceptAgain: async () => {
       setAccepting(true);
       let now: string;
       try {
-        now = (await whose()).id;
+        now = (await whose()).user.id;
       } catch (error) {
         fail(failureOf(error));
         return;
       }
-      if (now === (await own.current)?.id) {
+      if (now === (await own.current)?.user.id) {
         await run();
       } else {
         signInFirst();

@@ -12,7 +12,7 @@
 // gets one text. The token, the URI and the key are kept nowhere. The
 // people, the company and the token are made up.
 
-import type { Invitation, InvitationAcceptance, LoginMethods, Operations, Session } from "@nortfox/client";
+import type { Invitation, InvitationAcceptance, LoginMethods, Operations, Profile, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
 import { encode } from "uqr";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -21,6 +21,7 @@ import { ANOTHER_IN_COMPANY, COMPANY, COMPANY_B, MY_APPEARANCE, SESSION, SIGNED_
 import { held as heldWrite } from "../../test/held.ts";
 import { expectNowhere } from "../../test/nowhere.ts";
 import { renderApp, renderAppInHistory } from "../../test/render-app.tsx";
+import { openUserMenu } from "../../test/user-menu.ts";
 import { CallFailed } from "../api/call.ts";
 import { SKELETON_AFTER_MS } from "../app/loading.tsx";
 import { TAB_CHANNEL } from "../app/tabs.ts";
@@ -776,6 +777,28 @@ describe("Skapa ett nytt NortFox ID (W3)", () => {
     await tabComesBack(calls);
     expect(logoutFailed().elements()).toEqual([]);
     await expect.element(page.getByRole("button", { name: t("outside.sign-in-again") })).toHaveFocus();
+  });
+
+  it.each([
+    ["nobody signed in", undefined],
+    ["the same person signed in, in no company", NORA],
+    ["the same person signed in, in a company", { ...NORA, company: COMPANY_B }],
+    ["the same person signed in, in the company that they choose", { ...NORA, company: COMPANY }],
+  ])("shows the failed logout of the session that the page's own sign-in made no more, on a page opened with %s, when that person has chosen a company in another tab before this tab first reads that session (#238)", async (_case, session) => {
+    const logout = vi.fn<Operations["logout"]>(() => Promise.reject(refusal(500, "internal-error", "Made-up detail.")));
+    const { browser, calls } = await newIdentityAfterSignIn(refusal(422, "already-member", "Made-up detail of already-member."), { session, logout });
+    const signInAgain = page.getByRole("button", { name: t("outside.sign-in-again") });
+    await signInAgain.click();
+    await expect.element(logoutFailed()).toBeVisible();
+    (retryButton().element() as HTMLElement).focus();
+    browser.session = { ...NORA, company: COMPANY };
+    await tabComesBack(calls);
+    expect(logoutFailed().elements()).toEqual([]);
+    await expect.element(signInAgain).toHaveFocus();
+    // The next logout is of the session that the tab has read, with a key of its own.
+    await signInAgain.click();
+    await expect.poll(() => logout.mock.calls.length).toBe(2);
+    expect(logout.mock.calls[1]?.[0].idempotencyKey).not.toBe(logout.mock.calls[0]?.[0].idempotencyKey);
   });
 
   it.each([
@@ -1583,6 +1606,191 @@ describe("a failed acceptance after the page's own sign-in (W3)", () => {
     expect(whoIsSignedIn().elements()).toEqual([]);
     expect(page.getByText(SESSION.user.email).elements()).toEqual([]);
     expect(page.getByText(ANOTHER_IN_COMPANY.user.email).elements()).toEqual([]);
+  });
+
+  it.each([
+    ["the tab's return", () => window.dispatchEvent(new Event("focus"))],
+    [
+      "another tab's news",
+      () => {
+        const other = new BroadcastChannel(TAB_CHANNEL);
+        other.postMessage({ news: "company" });
+        other.close();
+      },
+    ],
+  ])("never names the person before when a read of the session, for %s, answers after the page's own sign-in: that read is made again, and the page then names the person who signed in (#233)", async (_why, asks) => {
+    const old = deferred<Session>();
+    const { client, browser, calls } = invitationClient({ session: ANOTHER_IN_COMPANY, acceptInvitation: () => Promise.reject(refusal(500, "internal-error", "Made-up detail.")) });
+    // The next read is held, and "held" once it is: a click may give the window its focus, whose own read comes before.
+    let hold: "next" | "held" | undefined;
+    const reads = () => calls.filter((call) => call === "getSession").length;
+    await renderApp(
+      eachReadAnew(
+        fakeClient({
+          ...client,
+          getSession: (options) => {
+            const answer = client.getSession(options);
+            if (hold === "next") {
+              hold = "held";
+              return old.promise;
+            }
+            return answer;
+          },
+        }),
+      ),
+      address,
+    );
+    await expect.element(whoIsSignedIn().getByText(ANOTHER_IN_COMPANY.user.email)).toBeVisible();
+    await existingWay().click();
+    hold = "next";
+    asks();
+    await expect.poll(() => hold).toBe("held");
+    const asked = reads();
+    await signInHere();
+    await expect.element(notAccepted()).toBeVisible();
+    // The page has read whose session its sign-in made, and the tab has not: it names no one.
+    expect(reads()).toBe(asked + 1);
+    expect(whoIsSignedIn().elements()).toEqual([]);
+    const news = vi.fn();
+    const other = new BroadcastChannel(TAB_CHANNEL);
+    other.addEventListener("message", news);
+    old.resolve(ANOTHER_IN_COMPANY);
+    await expect.element(whoIsSignedIn().getByText(NORA.user.email)).toBeVisible();
+    expect(reads()).toBe(asked + 2);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    other.close();
+    expect(news).not.toHaveBeenCalled();
+    expect(page.getByText(ANOTHER_IN_COMPANY.user.email).elements()).toEqual([]);
+    await expect.element(notAccepted()).toBeVisible();
+    expect(browser.session).toBe(NORA);
+  });
+
+  it("goes to the picker, not to the login page, when a read of the session that the page's own sign-in replaced finds it ended after the acceptance (#233)", async () => {
+    const old = deferred<Session>();
+    const fresh = deferred<Session>();
+    const { client, browser, calls } = invitationClient({ session: ANOTHER_IN_COMPANY });
+    let held: "old" | undefined;
+    const app = await renderApp(
+      fakeClient({
+        ...client,
+        getSession: (options) => {
+          if (held === "old") {
+            held = undefined;
+            calls.push("the old read");
+            return old.promise;
+          }
+          if (browser.accepter === NORA) {
+            calls.push("the read after the acceptance");
+            return fresh.promise;
+          }
+          return client.getSession(options);
+        },
+      }),
+      address,
+    );
+    await existingWay().click();
+    held = "old";
+    window.dispatchEvent(new Event("focus"));
+    await expect.poll(() => calls).toContain("the old read");
+    await signInHere();
+    await expect.poll(() => calls).toContain("the read after the acceptance");
+    old.reject(SIGNED_OUT());
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(app.location()).toBe(address);
+    fresh.resolve(NORA);
+    await expect.element(joined()).toBeVisible();
+    expect(app.location()).toBe("/companies");
+    await expect.element(page.getByRole("heading", { level: 1, name: t("companies.title") })).toBeVisible();
+  });
+
+  it.each([
+    [
+      "a choice of a company",
+      "/companies",
+      () => page.getByRole("button", { name: new RegExp(`^${COMPANY_B.name}`, "u") }).click(),
+      { user: ANOTHER_IN_COMPANY.user, method: ANOTHER_IN_COMPANY.method, company: COMPANY_B },
+    ],
+    [
+      "a change of the language",
+      "/",
+      async () => {
+        await expect.element(page.getByRole("button", { name: t("frame.open-menu"), exact: true })).toBeVisible();
+        await openUserMenu(ANOTHER_IN_COMPANY.user.name);
+        await page.getByRole("menuitem", { name: new RegExp(`^${t("user-menu.language")}`, "u") }).click();
+        await page.getByRole("menuitemradio", { name: t("language.en") }).click();
+      },
+      ANOTHER_IN_COMPANY,
+    ],
+  ])("never names the person before when %s that they started answers after the page's own sign-in (#233)", async (_what, path, start, after) => {
+    const answer = deferred<undefined>();
+    const sent = vi.fn();
+    const held = async <T,>(value: T): Promise<T> => {
+      sent();
+      await answer.promise;
+      return value;
+    };
+    const { client, calls } = invitationClient({
+      session: ANOTHER_IN_COMPANY,
+      acceptInvitation: () => Promise.reject(refusal(500, "internal-error", "Made-up detail.")),
+      getMe: () => Promise.resolve(meIn(ANOTHER_IN_COMPANY, [])),
+      getMyAppearance: () => Promise.resolve(MY_APPEARANCE),
+      listCompanies: () => Promise.resolve(companiesPage([COMPANY, COMPANY_B])),
+      selectCompany: () => held(after),
+      updateMe: () => held({ user: { ...after.user, language: "en" }, twoStep: "new_device_90_days", oidcLinks: [] } as unknown as Profile),
+    });
+    await renderAppInHistory(client, path);
+    await start();
+    await expect.poll(() => sent.mock.calls.length).toBe(1);
+    history.pushState(null, "", address);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await expect.element(whoIsSignedIn().getByText(ANOTHER_IN_COMPANY.user.email)).toBeVisible();
+    await existingWay().click();
+    await signInHere();
+    await expect.element(notAccepted()).toBeVisible();
+    expect(whoIsSignedIn().elements()).toEqual([]);
+    const reads = calls.filter((call) => call === "getSession").length;
+    answer.resolve(undefined);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(page.getByText(ANOTHER_IN_COMPANY.user.email).elements()).toEqual([]);
+    expect(document.documentElement.lang).toBe("sv");
+    await expect.element(notAccepted()).toBeVisible();
+    expect(calls.filter((call) => call === "getSession")).toHaveLength(reads);
+  });
+
+  it.each([
+    ["the same person", NORA],
+    ["another person", ANOTHER_IN_COMPANY],
+  ])("leaves the picker as it is when a logout of %s that started before the page's own sign-in gets its 401 after the acceptance: that session is not the one that lives (#238)", async (_case, before) => {
+    const logout = heldWrite<undefined>();
+    const { client, browser, calls } = invitationClient({ session: before, logout: logout.call });
+    const app = await renderApp(client, address);
+    await whoIsSignedIn().getByRole("button", { name: t("session.logout") }).click();
+    await expect.poll(() => logout.keys.length).toBe(1);
+    await existingWay().click();
+    await signInHere();
+    await expect.element(joined()).toBeVisible();
+    const reads = calls.filter((call) => call === "getSession").length;
+    const news = vi.fn();
+    const other = new BroadcastChannel(TAB_CHANNEL);
+    other.addEventListener("message", news);
+    logout.answer().reject(SIGNED_OUT());
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    other.close();
+    await expect.element(joined()).toBeVisible();
+    expect(app.location()).toBe("/companies");
+    expect(news).not.toHaveBeenCalled();
+    expect(calls.filter((call) => call === "getSession")).toHaveLength(reads);
+    expect(browser.session).toBe(NORA);
+    // The old logout is over: the button logs the new session out, with a key of its own.
+    const logoutButton = page.getByRole("button", { name: t("session.logout") });
+    await expect.element(logoutButton).not.toHaveAttribute("aria-busy");
+    await logoutButton.click();
+    await expect.poll(() => logout.keys.length).toBe(2);
+    expect(logout.keys[1]).not.toBe(logout.keys[0]);
+    // A 401 of the session that lives ends it.
+    logout.answer().reject(SIGNED_OUT());
+    await expect.element(signInButton()).toBeVisible();
+    expect(app.location()).toBe("/login");
   });
 
   it("takes the last acceptance's refusal away as the next sign-in is sent: its own refusal stands alone, and none stands over its code step", async () => {

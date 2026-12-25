@@ -4,7 +4,8 @@
 // call a signal that gives up after 30 seconds (D18), and turns what went
 // wrong into one of the kinds that docs/design/rules.md section 5 tells
 // apart. A 401 means the session has ended: the page signs out (D32), but
-// for a call whose session is no longer the browser's (ofLiveSession). A
+// for a call that began before a page signed a person in itself, whose
+// session that sign-in replaced (signedInOnPage). A
 // write that takes an idempotency key gets one key, made once, so "Försök
 // igen" sends the same key (keyedWrite). The writes before sign-in take no
 // key, so their "Försök igen" is a new call.
@@ -40,9 +41,30 @@ export class CallFailed extends Error {
   }
 }
 
+/**
+ * How many times a page has signed a person in itself and accepted with that
+ * session first, as the invitation page does. Such a sign-in replaces the
+ * browser's session, and the tab reads the new one later: until it has, and
+ * after, what a call that began before says of the session is of the one
+ * replaced. A 401, a read of the session, a choice of a company and a logout
+ * each ask this one count (sessionOfNow; session.tsx, person-actions.tsx).
+ */
+let ownSignIns = 0;
+
+/** A page has signed a person in itself: the browser's session is another one from now on, though the tab has not read it. */
+export function signedInOnPage(): void {
+  ownSignIns += 1;
+}
+
+/** For a call that begins now: a way to ask, as it ends, whether no page has signed a person in itself since, so that it speaks of the browser's session still. */
+export function sessionOfNow(): () => boolean {
+  const at = ownSignIns;
+  return () => ownSignIns === at;
+}
+
 const signedOutListeners = new Set<() => void>();
 
-/** Hears each 401 of any call whose session is the browser's, until the function it gives back is called. */
+/** Hears each 401 of any call but one whose session a page's own sign-in has replaced, until the function it gives back is called. */
 export function onSignedOut(listener: () => void): () => void {
   signedOutListeners.add(listener);
   return () => {
@@ -66,14 +88,12 @@ function failureOfAnswer(error: ApiError): Failure {
  * Runs `send` with a signal that gives up after 30 seconds, or when the
  * caller's own signal aborts. Gives the answer, or throws CallFailed with
  * the kind of failure. The caller's own abort comes through as it is: the
- * caller gave up, so nothing failed. `ofLiveSession`, asked as a 401 comes,
- * says whether the call's session is the browser's still; without it, it is.
- * The 401 of a session that a new sign-in has replaced signs no one out.
+ * caller gave up, so nothing failed. A 401 signs the page out, but not when
+ * a page has signed a person in itself since the call began: it is of the
+ * session that this sign-in replaced.
  */
-export async function call<T>(
-  send: (options: { readonly signal: AbortSignal }) => Promise<T>,
-  options: { readonly signal?: AbortSignal; readonly ofLiveSession?: (() => boolean) | undefined } = {},
-): Promise<T> {
+export async function call<T>(send: (options: { readonly signal: AbortSignal }) => Promise<T>, options: { readonly signal?: AbortSignal } = {}): Promise<T> {
+  const ofLiveSession = sessionOfNow();
   const controller = new AbortController();
   // An object, so the check in catch reads what the timer wrote.
   const ended = { byTimeout: false };
@@ -93,7 +113,7 @@ export async function call<T>(
     }
     if (error instanceof ApiError) {
       const failure = failureOfAnswer(error);
-      if (failure.kind === "signed-out" && options.ofLiveSession?.() !== false) {
+      if (failure.kind === "signed-out" && ofLiveSession()) {
         for (const listener of [...signedOutListeners]) {
           listener();
         }
@@ -139,8 +159,8 @@ export interface KeyedWrite<T> {
   readonly run: () => Promise<T>;
 }
 
-/** A write whose key is made once, so a retry with "Försök igen" sends the same key and gets the first answer; `ofLiveSession` as call() takes it. */
-export function keyedWrite<T>(send: (options: { readonly signal: AbortSignal; readonly idempotencyKey: string }) => Promise<T>, ofLiveSession?: () => boolean): KeyedWrite<T> {
+/** A write whose key is made once, so a retry with "Försök igen" sends the same key and gets the first answer. */
+export function keyedWrite<T>(send: (options: { readonly signal: AbortSignal; readonly idempotencyKey: string }) => Promise<T>): KeyedWrite<T> {
   const key = crypto.randomUUID();
-  return { key, run: () => call(({ signal }) => send({ signal, idempotencyKey: key }), { ofLiveSession }) };
+  return { key, run: () => call(({ signal }) => send({ signal, idempotencyKey: key })) };
 }

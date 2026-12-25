@@ -3,8 +3,14 @@
 // The browser's session (plan 2.1): the app reads it with getSession at
 // start, again after a sign-in, and when the person asks to try again. A
 // company choice gives the session in selectCompany's answer, which the page
-// takes as it is (plan 2.5). A 401 of any call ends it on the page (D32),
-// and so does a logout. The data cache is TanStack Query's, one cache for
+// takes as it is (plan 2.5). A 401 of a call ends it on the page (D32),
+// and so does a logout. A page may sign a person in itself and tell the
+// session only later, as the invitation page does, which accepts first: that
+// sign-in replaces the browser's session, and moves no page and tells no
+// tab. What a call that began before it says is then of the session that it
+// replaced, and changes nothing here (sessionOfNow, api/call.ts): a 401 ends
+// no session, a choice's answer is dropped, and a read is made again, as it
+// was asked, so no news is lost (issue #233). The data cache is TanStack Query's, one cache for
 // each person and company: a new person or company, or the end of the
 // session, drops the old cache, and nothing of it is kept anywhere else
 // (D19). The session is the browser's, so a sign-in, a choice and a logout
@@ -40,7 +46,7 @@
 import type { Session, User } from "@nortfox/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { call, failureOf, onSignedOut, type Failure } from "../api/call.ts";
+import { call, failureOf, onSignedOut, sessionOfNow, type Failure } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
 import { openTabs, type Tabs } from "./tabs.ts";
 
@@ -89,9 +95,9 @@ export interface SessionApi {
 export interface Choosing {
   /**
    * Whether the session may take the choice's answer: no later choice of
-   * the tab's, no logout of its own and no end of the session came after
-   * the choice started. An answer after them is older than they are, and
-   * is dropped.
+   * the tab's, no logout of its own, no end of the session and no sign-in
+   * that a page made itself came after the choice started. An answer after
+   * them is older than they are, and is dropped.
    */
   readonly current: () => boolean;
   /**
@@ -229,6 +235,7 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
      */
     const once = async (why: Why): Promise<void> => {
       reading.current += 1;
+      const ofLiveSession = sessionOfNow();
       const at = { sets: sets.current, starts: starts.current, users: users.current, leaves: leaves.current };
       let next: SessionState | undefined;
       try {
@@ -238,8 +245,8 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
         next = failure.kind === "signed-out" ? { status: "signed-out" } : why === "news" ? { status: "failed", failure } : undefined;
       }
       reading.current -= 1;
-      // A choice started, or the person's data changed, while the read ran: the read is made again, as it was asked.
-      if (sets.current === at.sets && (starts.current !== at.starts || users.current !== at.users)) {
+      // A choice started, the person's data changed, or a page signed a person in itself, while the read ran: the read is made again, as it was asked.
+      if (sets.current === at.sets && (starts.current !== at.starts || users.current !== at.users || !ofLiveSession())) {
         queue(why);
         readAgain();
         return;
@@ -349,10 +356,11 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
   const choosing = useCallback((): Choosing => {
     starts.current += 1;
     choices.current += 1;
+    const ofLiveSession = sessionOfNow();
     const at = { starts: starts.current, ends: ends.current };
     const later = () => starts.current !== at.starts && ends.current === at.ends;
     return {
-      current: () => starts.current === at.starts && ends.current === at.ends,
+      current: () => starts.current === at.starts && ends.current === at.ends && ofLiveSession(),
       later,
       done: (took) => {
         choices.current -= 1;
