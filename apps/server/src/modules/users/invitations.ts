@@ -13,8 +13,9 @@
 // another.
 //
 // - inviteUser, "Lägg till användare": an invited member, and an invitation
-//   to the address with the first and the last name. An address that a member of the company
-//   has, or that an open invitation of it goes to, is refused (already-member).
+//   to the address with the first and the last name. An address that a
+//   member of the company has, or that an open invitation of it goes to, is
+//   refused (already-member).
 //   It takes the company's turn of its invitations first, so two invitations
 //   of one company take turns, and the second of two to one address at once
 //   finds the first's and is refused too. The turn is not the company's row,

@@ -15,10 +15,11 @@
 //   NortFox ID", which needs a session; or a new identity, "Skapa ett nytt
 //   NortFox ID", whose id the server picks, with the first and the last name,
 //   the invitation's address, the password and a pending TOTP secret, sealed
-//   with the install key and bound to the identity and the secret's row. The transaction
-//   reads the live link (resolve.ts), enters the link's company with it,
-//   and locks the member's row first, as every change of a member does, so
-//   a new invitation or a removal of the member either came first or waits.
+//   with the install key and bound to the identity and the secret's row. The
+//   transaction reads the live link (resolve.ts), enters the link's company
+//   with it, and locks the member's row first, as every change of a member
+//   does, so a new invitation or a removal of the member either came first
+//   or waits.
 //   It finds the member still invited. Then the database uses the link once,
 //   with the new identity, and finds it stopped when a newer invitation or
 //   a removal came first; the invitation is accepted, the membership active

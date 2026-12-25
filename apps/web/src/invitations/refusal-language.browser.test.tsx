@@ -28,6 +28,8 @@ const { t: english } = translator("en", en);
 
 const INVITATION: Invitation = {
   name: "Nora Vik",
+  firstName: "Nora",
+  lastName: "Vik",
   email: "nora.vik@example.org",
   expiresAt: "2026-12-30T10:00:00.000Z",
   companyName: COMPANY.name,
@@ -46,7 +48,7 @@ const TOO_SHORT = () => refusal(400, "invalid-request", english("problem.invalid
 
 /** acceptInvitation's answer to a new NortFox ID: its TOTP secret. */
 const CREATED: InvitationAcceptance = {
-  user: { ...SESSION.user, name: INVITATION.name, email: INVITATION.email },
+  user: { ...SESSION.user, name: INVITATION.name, firstName: "Nora", lastName: "Vik", email: INVITATION.email },
   membership: { id: "7c9e1a3b-5d7f-4b9d-8e0a-2c4e6a8b0d1f", companyId: COMPANY.id, userId: SESSION.user.id, status: "active", idleTimeout: 120, workEmail: INVITATION.email, roles: [], programs: [], programsAdministered: [] },
   totpEnrolment: { otpauthUri: "otpauth://totp/NortFox:nora.vik%40example.org?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=NortFox" },
 };
@@ -208,7 +210,7 @@ describe("a refusal of the server's after the page's own sign-in", () => {
     await join();
     await create();
     await expect.element(page.getByText(tooShort(english))).toBeVisible();
-    const name = page.getByLabelText(t("invitation.name"));
+    const name = page.getByLabelText(t("invitation.first-name"));
     await name.click();
     file.resolve({ en });
     await expect.element(page.getByText(tooShort(t))).toBeVisible();
