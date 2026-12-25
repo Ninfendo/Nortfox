@@ -26,7 +26,7 @@
 // is Swedish when it has shown none.
 
 import { sv, translator, type Catalogue, type Language, type Translator } from "@nortfox/i18n";
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { loadChunk, loadQuietly } from "./chunk-reload.tsx";
 import { useSession } from "./session.tsx";
 
@@ -140,8 +140,7 @@ export function TextsProvider({ children }: { readonly children: ReactNode }) {
   if (now !== undefined && (shown.texts !== now || shown.person !== person)) {
     setShown({ person, texts: now });
   }
-  // A layout effect, so a file that waits for a page's hold on the reload is dropped before that page's own effects end the hold (chunk-reload.tsx).
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (now !== undefined) {
       return undefined;
     }
