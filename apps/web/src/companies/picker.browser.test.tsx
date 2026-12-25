@@ -18,8 +18,10 @@
 // by the row's menu; the stop stays on the row with focus when Senaste
 // comes after Alla företag or grows after a leave. Enter chooses: selectCompany with
 // a key, whose answer the session takes as it is, and the page lands on
-// Startsida, with no second render of the picker. A failure of a row shows
-// under the row that the person used alone. The search takes at most the
+// Startsida, with no second render of the picker. A choice that ends once
+// the person has gone on to Hantera NortFox ID leaves them there. A failure
+// of a row shows under the row that the person used alone. The search takes
+// at most the
 // 200 characters that listCompanies takes, and a failure of the lists
 // keeps it: a refusal shows the server's text, on the field when its
 // pointer is the query. A failure of Senaste hides no search's matches.
@@ -477,6 +479,24 @@ describe("the company picker's page", () => {
     expect(place.bottom).toBeLessThanOrEqual(page.getByRole("button", { name: t("session.logout") }).element().getBoundingClientRect().top);
     await entry.click();
     await expect.element(page.getByRole("heading", { level: 1, name: "Hantera ditt NortFox ID", exact: true })).toBeVisible();
+    expect(app.location()).toBe("/me");
+  });
+
+  it("a choice that ends after the person has gone on to Hantera NortFox ID leaves them there, in the chosen company (login.md, section 5)", async () => {
+    const answer = deferred<Session>();
+    const { client, selectCompany } = pickerClient([COMPANY, COMPANY_B]);
+    selectCompany.mockImplementation(() => answer.promise);
+    const app = await renderApp(client, "/companies");
+    await rowOf(COMPANY_B.name).click();
+    await expect.element(rowOf(COMPANY_B.name)).toHaveAttribute("aria-busy", "true");
+    await page.getByRole("link", { name: "Hantera NortFox ID", exact: true }).click();
+    const profile = page.getByRole("heading", { level: 1, name: "Hantera ditt NortFox ID", exact: true });
+    await expect.element(profile).toBeVisible();
+    await expect.element(page.getByRole("link", { name: "Tillbaka till Välj företag", exact: true })).toBeVisible();
+    answer.resolve({ ...SESSION, company: COMPANY_B });
+    // The tab takes the company, so the link back leads to it, and the page stays.
+    await expect.element(page.getByRole("link", { name: `Tillbaka till ${COMPANY_B.name}`, exact: true })).toBeVisible();
+    await expect.element(profile).toBeVisible();
     expect(app.location()).toBe("/me");
   });
 

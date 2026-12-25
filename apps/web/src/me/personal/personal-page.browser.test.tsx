@@ -7,15 +7,18 @@
 // the page never holds its last four digits, which a hidden text says. While
 // getMe loads, a skeleton shows after 300 ms; a
 // failure shows the server-failed look with "Försök igen", whose focus goes
-// to the section's heading. Språk is the session's language, as in the user
-// menu. Values of any length break in their place on a phone. The changes,
-// and so "Ändra", come with part 2. The people are made up, with the test
-// values of scripts/fixtures/test-values.txt.
+// to the section's heading, and a later one leaves the rows and says that
+// they may be old. Språk is the session's language, as in the user menu.
+// Values of any length break in their place on a phone, and with a large
+// font in the browser a value stands under its label, where it has room.
+// The changes, and so "Ändra", come with part 2. The people are made up,
+// with the test values of scripts/fixtures/test-values.txt.
 
 import type { Me, Profile, Session } from "@nortfox/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { SESSION, SESSION_IN_COMPANY, deferred, meIn, refusal } from "../../../test/fake-client.ts";
+import { setDefaultFontSize } from "../../../test/font-size.ts";
 import { dropped, goOffline, goOnline } from "../../../test/online.ts";
 import { BESIDE_THE_PROFILE, ME_TEXTS, profileClient } from "../../../test/profile.ts";
 import { renderApp } from "../../../test/render-app.tsx";
@@ -47,6 +50,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  await setDefaultFontSize(16);
   await page.viewport(1280, 800);
   vi.restoreAllMocks();
   window.dispatchEvent(new Event("online"));
@@ -161,6 +165,36 @@ describe("Personuppgifter", () => {
     }
   });
 
+  it.each([
+    // The browser's font size, the window's width, and whether the card has room for a value beside its label.
+    [16, 767, false],
+    [16, 768, true],
+    [16, 1280, true],
+    [20, 1280, true],
+    [20, 768, false],
+    [24, 768, false],
+    [24, 820, false],
+    [24, 1280, false],
+    [32, 1024, false],
+    [32, 1280, false],
+  ])("with a browser font of %i px in a window of %i px, a value stands beside its label only where the card has room for both, and nothing scrolls sideways", async (font, width, beside) => {
+    await setDefaultFontSize(font);
+    await page.viewport(width, 800);
+    await renderApp(profileClient(SESSION, { getMe: () => Promise.resolve({ ...meIn(SESSION, []), personalIdentityNumber: PERSONNUMMER, mobile: MOBILE }) }), "/me");
+    await expect.poll(() => rows().length).toBe(5);
+    expect(Number.parseFloat(getComputedStyle(document.documentElement).fontSize)).toBe(font);
+    for (const row of document.querySelectorAll("#content dl > div")) {
+      const [label, value] = [row.querySelector("dt"), row.querySelector("dd")].map((part) => part?.getBoundingClientRect());
+      const text = row.textContent;
+      // Room for a personnummer's date with its dots and its lock on one line, and nothing outside the card.
+      expect(value?.width, text).toBeGreaterThan(10 * font);
+      expect(row.scrollWidth, text).toBeLessThanOrEqual(row.clientWidth);
+      expect((value?.left ?? 0) >= (label?.right ?? Infinity), text).toBe(beside);
+      expect((value?.top ?? 0) >= (label?.bottom ?? Infinity), text).toBe(!beside);
+    }
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+  });
+
   it("shows a skeleton once getMe has taken 300 ms, and not before (rules.md, section 5)", async () => {
     const me = deferred<Me>();
     await renderApp(profileClient(SESSION, { getMe: () => me.promise }), "/me");
@@ -203,6 +237,23 @@ describe("Personuppgifter", () => {
     again.resolve(meIn(SESSION, []));
     await expect.poll(() => rows().length).toBe(5);
     expect(page.getByRole("alert").elements()).toEqual([]);
+  });
+
+  it("a later getMe that fails, as when the tab comes back, leaves the rows, and says that they may be old, not that they could not be shown (rules.md, section 5)", async () => {
+    const getMe = vi.fn<() => Promise<Me>>(() => Promise.resolve({ ...meIn(SESSION, []), mobile: MOBILE }));
+    await renderApp(profileClient(SESSION, { getMe }), "/me");
+    await expect.poll(() => rows()[3]).toEqual({ label: "Mobilnummer", value: MOBILE });
+    getMe.mockImplementation(() => Promise.reject(refusal(500, "internal-error", t("problem.internal-error"))));
+    window.dispatchEvent(new Event("focus"));
+    const look = page.getByRole("alert");
+    await expect.element(look).toBeVisible();
+    expect(look.element().textContent).toContain("Servern svarade inte som väntat. Det som visas kan vara gammalt.");
+    expect(look.element().textContent).not.toContain("kunde inte visas");
+    expect(rows()[3]).toEqual({ label: "Mobilnummer", value: MOBILE });
+    getMe.mockImplementation(() => Promise.resolve(meIn(SESSION, [])));
+    await page.getByRole("button", { name: t("outside.retry") }).click();
+    await expect.poll(() => rows()[3]).toEqual({ label: "Mobilnummer", value: "Inte tillagt" });
+    expect(look.elements()).toEqual([]);
   });
 
   it("Försök igen gives its focus to the section's heading when the rows come in the look's place (rules.md, section 9)", async () => {

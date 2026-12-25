@@ -6,7 +6,8 @@
 // with the person's whole name and "Logga ut", the heading, and the side
 // menu, whose links are the issue's sections that are built, in its order,
 // and which is the Select "Avsnitt" under 768 px. A name of any length
-// leaves the link back and "Logga ut" their places. A chosen section's
+// leaves the link back and "Logga ut" their places, and with a large font
+// in the browser no section scrolls the page sideways. A chosen section's
 // heading takes focus, and the first load moves none. Focus in the side
 // menu goes along when the one takes the other's place. What a logout or a
 // change of the language ended with after the move from the frame shows
@@ -17,6 +18,7 @@ import { meEn, meSv } from "@nortfox/i18n/me";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { COMPANY, NO_METHODS, SESSION, SESSION_IN_COMPANY, refusal } from "../../test/fake-client.ts";
+import { setDefaultFontSize } from "../../test/font-size.ts";
 import { held } from "../../test/held.ts";
 import { goOffline, goOnline } from "../../test/online.ts";
 import { BESIDE_THE_PROFILE, ME_TEXTS, profileClient } from "../../test/profile.ts";
@@ -64,6 +66,7 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.restoreAllMocks();
   window.dispatchEvent(new Event("online"));
+  await setDefaultFontSize(16);
   await page.viewport(1280, 800);
   document.documentElement.lang = "sv";
 });
@@ -117,6 +120,16 @@ describe("the page of Hantera NortFox ID", () => {
     expect(box(back(LONG_COMPANY.name)).width).toBeGreaterThan(150);
     // The bar's line runs under the whole name.
     expect(box(heading(1, t("me.page.title"))).top).toBeGreaterThan(box(greeting(name)).bottom);
+  });
+
+  it.each(SECTIONS.flatMap(([path]) => [320, 768].map((width) => [path, width] as const)))("a word of a section that is wider than its place, as with a browser font of 32 px, breaks there, and scrolls nothing sideways: %s at %i px", async (path, width) => {
+    await setDefaultFontSize(32);
+    await page.viewport(width, 800);
+    await renderApp(profileClient(SESSION_IN_COMPANY, CALLS), path);
+    await expect.element(heading(1, t("me.page.title"))).toBeVisible();
+    // What the section reads has come.
+    await expect.poll(() => document.querySelectorAll("#content dl, #content p").length).toBeGreaterThan(1);
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
   });
 
   it("the side menu's links are exactly the test's own list, in order, the current one with aria-current (E3)", async () => {
@@ -426,6 +439,8 @@ describe("Avsnitt, under 768 px", () => {
     (select().element() as HTMLElement).focus();
     await userEvent.keyboard("{Enter}");
     await expect.element(page.getByRole("option", { name: NAMES[0], exact: true })).toHaveFocus();
+    // The list has the control's name, which a screen reader reads as the focus comes into it.
+    await expect.element(page.getByRole("listbox", { name: "Avsnitt", exact: true })).toBeVisible();
     await userEvent.keyboard("{ArrowDown}{Escape}");
     await expect.element(select()).toHaveFocus();
     expect(app.location()).toBe("/me");

@@ -16,6 +16,7 @@ export const meEn = {
   "me.page.welcome": "Welcome {name}",
   "me.page.logout": "Log out",
   "me.page.offline": "You are offline. Changing your details needs a connection.",
+  "me.page.old": "The server did not answer as expected. What is shown may be out of date.",
   "me.page.title": "Manage your NortFox ID",
   "me.page.section": "Section",
   "me.title.section": "{section} | Manage NortFox ID",

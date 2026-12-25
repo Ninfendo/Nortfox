@@ -81,6 +81,11 @@ export function SelectValue({ className, ...props }: WithClassName<SelectPrimiti
   return <SelectPrimitive.Value data-slot="select-value" {...props} className={cn("cn-select-value", className)} />;
 }
 
+export interface SelectContentProps extends WithClassName<SelectPrimitive.Popup.Props> {
+  /** The open list's name, which its control's label is: the focus goes into the list, and ARIA asks a name of every listbox. */
+  readonly "aria-label": string;
+}
+
 /**
  * The open list, over its control, with an arrow at an end that has more.
  * Its options stand in the group class, which holds each style's gutter. It
@@ -88,7 +93,7 @@ export function SelectValue({ className, ...props }: WithClassName<SelectPrimiti
  * never shows through its options. Its edge is a shadow, which a contrast
  * theme drops, so it has an outline there.
  */
-export function SelectContent({ className, children, ...props }: WithClassName<SelectPrimitive.Popup.Props>) {
+export function SelectContent({ className, children, "aria-label": label, ...props }: SelectContentProps) {
   return (
     <SelectPrimitive.Portal>
       <SelectPrimitive.Positioner sideOffset={4} className="isolate z-50">
@@ -104,7 +109,9 @@ export function SelectContent({ className, children, ...props }: WithClassName<S
           <SelectPrimitive.ScrollUpArrow data-slot="select-scroll-up-button" className="cn-select-scroll-up-button top-0 w-full">
             <ChevronUpIcon aria-hidden />
           </SelectPrimitive.ScrollUpArrow>
-          <SelectPrimitive.List className="cn-select-group">{children}</SelectPrimitive.List>
+          <SelectPrimitive.List aria-label={label} className="cn-select-group">
+            {children}
+          </SelectPrimitive.List>
           <SelectPrimitive.ScrollDownArrow data-slot="select-scroll-down-button" className="cn-select-scroll-down-button bottom-0 w-full">
             <ChevronDownIcon aria-hidden />
           </SelectPrimitive.ScrollDownArrow>

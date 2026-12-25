@@ -5,8 +5,10 @@
 // ms, "Kräver anslutning" while it waits for the connection, the
 // server-failed look with "Försök igen", or the server's refusal, when it
 // failed, and what it gave once it has come, which stays, with the thin
-// line above it, while it is read again. When a try with "Försök igen"
-// succeeds, the look goes, and its focus to the section's heading.
+// line above it, while it is read again. It stays too when that later read
+// fails, and the look above it then says that it may be old, not that it
+// could not be shown. When a try with "Försök igen" succeeds, the look
+// goes, and its focus to the section's heading.
 
 import type { UseQueryResult } from "@tanstack/react-query";
 import type { ReactNode } from "react";
@@ -19,7 +21,7 @@ import { useSectionHeading } from "./section-heading.ts";
 
 export interface ReadPlaceProps<T> {
   readonly read: UseQueryResult<T>;
-  /** What did not happen, for the server-failed look. */
+  /** What did not happen, for the server-failed look of a read that has given nothing yet. */
   readonly failedText: string;
   /** What the read gave, as the section shows it. */
   readonly children: (data: T) => ReactNode;
@@ -37,7 +39,7 @@ export function ReadPlace<T>({ read, failedText, children }: ReadPlaceProps<T>) 
         <GivesFocus to={heading}>
           <RowFailure
             failure={failure}
-            failedText={failedText}
+            failedText={read.data === undefined ? failedText : t("me.page.old")}
             busy={retrying}
             onRetry={() => {
               void read.refetch();

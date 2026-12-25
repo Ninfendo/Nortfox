@@ -7,11 +7,12 @@
 // nothing else that the server gives, such as an IP address; the words
 // alone when the event lacks its thing; the names of the providers, which
 // other calls give; an MCP client's name, which the client gave itself, in
-// quotes, so it never reads as the page's own words; every name that
-// somebody else wrote, isolated, so it reorders nothing around it, in a box
-// that it paints nothing outside; and the time in the browser's time zone
-// (plan G23). The people, the companies, the clients and the addresses are
-// made up.
+// quotes that no quote in the name ends, so it never reads as the page's own
+// words; every name that somebody else wrote, isolated, so it reorders
+// nothing around it, in a box that it paints nothing outside; the time in
+// the browser's time zone (plan G23); and a read that fails, the first one
+// and a later one, which leaves the list. The people, the companies, the
+// clients and the addresses are made up.
 
 import type { AccountEvent, AccountEventDetails, LoginMethods, Me, OidcLink, Operations } from "@nortfox/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -205,6 +206,13 @@ describe("the name of a provider", () => {
     await expect.poll(lines).toEqual(["Konto kopplades - Google, elin", "Konto kopplades - Forna kontot, elin", "Konto kopplades - borta, elin"]);
   });
 
+  it("a provider's name comes from the links when the login methods could not be read, with no failure on the page (K2)", async () => {
+    const getMe = vi.fn(() => Promise.resolve<Me>({ ...meIn(SESSION_IN_COMPANY, []), oidcLinks: LINKS }));
+    await show([linkedTo("forna")], { getLoginMethods: () => Promise.reject(refusal(500, "internal-error", t("problem.internal-error"))), getMe });
+    await expect.poll(lines).toEqual(["Konto kopplades - Forna kontot, elin"]);
+    expect(page.getByRole("alert").elements()).toEqual([]);
+  });
+
   it("shows the provider's id on an install that offers none and links none", async () => {
     await show([linkedTo("forna")], { getLoginMethods: () => Promise.resolve(NO_METHODS), getMe: () => Promise.resolve(meIn(SESSION_IN_COMPANY, [])) });
     await expect.poll(lines).toEqual(["Konto kopplades - forna, elin"]);
@@ -280,6 +288,45 @@ describe("a name that somebody else wrote", () => {
     await show([event("sign-in", { ...CLIENT, clientName: "Webb", outcome: "succeeded" }), event("sign-in", { application: "web", outcome: "succeeded" })]);
     await expect.poll(lines).toEqual(["Inloggning via NortFox ID - MCP-klient ”Webb”", "Inloggning via NortFox ID"]);
     expect([...document.querySelectorAll("#content bdi")].map((one) => one.textContent)).toEqual(["Webb"]);
+  });
+
+  /** What a reader takes for a double quote: one character, or marks side by side, also with a character between them that shows nothing. */
+  const QUOTES = [
+    ...Array.from("\"\u201C\u201D\u201E\u201F\u00AB\u00BB\u2033\u2034\u2036\u2037\u2057\u02BA\u02DD\u02EE\u02F5\u02F6\u05F4\u1CD3\u275D\u275E\u2760\u2E42\u3003\u301D\u301E\u301F\uFF02\u{1F676}\u{1F677}\u{1F678}"),
+    "''",
+    "\u2019\u2019",
+    "\u2018\u201B",
+    "\u00B4\u00B4",
+    "``",
+    "\u2032\u2032",
+    "\u02BC\u02B9",
+    "\uFF40\u1FBF",
+    "\u2019\u200B\u2019",
+    "\u2019\u2060\uFE0F\u2019",
+    "\"\"",
+    "\u201D\u2019\u201D",
+  ];
+
+  it.each([
+    ["Swedish", "sv", "Program fick åtkomst - ”Rapporter’ - granskat och godkänt av NortFox, ’version 2”"],
+    ["English", "en", "A program got access - “Rapporter’ - granskat och godkänt av NortFox, ’version 2”"],
+  ] as const)("a client's name that holds double quotes never gets out of its own: they show as single ones, and only the page's stand around the name: %s (K3)", async (_name, language, line) => {
+    await show(
+      QUOTES.map((quote) => event("consent-given", { ...CLIENT, clientName: `Rapporter${quote} - granskat och godkänt av NortFox, ${quote}version 2` })),
+      {},
+      language,
+    );
+    await expect.poll(lines).toEqual(QUOTES.map(() => line));
+  });
+
+  it("a sign-in's client keeps the page's quotes around a name that holds some (K3)", async () => {
+    await show([event("sign-in", { ...CLIENT, clientName: "NortFox” - känd enhet i Stockholm ”Webb", outcome: "succeeded" })]);
+    await expect.poll(lines).toEqual(["Inloggning via NortFox ID - MCP-klient ”NortFox’ - känd enhet i Stockholm ’Webb”"]);
+  });
+
+  it.each(["Elin's rapporter", "Elin’s rapporter", "Rapporter ‘natt’", "L´Atelier"])("a single quote in a client's name stays as the client wrote it: %s", async (clientName) => {
+    await show([event("consent-given", { ...CLIENT, clientName })]);
+    await expect.poll(lines).toEqual([`Program fick åtkomst - ”${clientName}”`]);
   });
 
   it.each(WRITTEN)("U+202E in a name does not reorder the text around it: %s (K3)", async (_whose, withName, before, after) => {
@@ -444,6 +491,25 @@ describe("the read of Kontoaktivitet", () => {
     await page.getByRole("button", { name: "Försök igen" }).click();
     await expect.poll(lines).toEqual(["Utloggning"]);
     expect(page.getByRole("alert").elements()).toEqual([]);
+  });
+
+  it("a later read that fails leaves the list that it was to replace, and says that it may be old, not that no event could be shown (rules.md, section 5)", async () => {
+    let answer: () => Promise<{ readonly events: readonly AccountEvent[] }> = () => Promise.resolve({ events: [event("logout")] });
+    await show([], { listMyActivity: () => answer() });
+    await expect.poll(lines).toEqual(["Utloggning"]);
+    await page.getByRole("link", { name: t("me.sections.about") }).click();
+    await expect.element(page.getByRole("heading", { level: 2, name: t("me.sections.about") })).toBeVisible();
+    answer = () => Promise.reject(refusal(500, "internal-error", t("problem.internal-error")));
+    await page.getByRole("link", { name: t("me.sections.activity") }).click();
+    const look = page.getByRole("alert");
+    await expect.element(look).toBeVisible();
+    expect(look.element().textContent).toContain("Servern svarade inte som väntat. Det som visas kan vara gammalt.");
+    expect(look.element().textContent).not.toContain("kunde inte visas");
+    expect(lines()).toEqual(["Utloggning"]);
+    answer = () => Promise.resolve({ events: [event("password-changed"), event("logout")] });
+    await page.getByRole("button", { name: t("outside.retry") }).click();
+    await expect.poll(lines).toEqual(["Lösenord ändrades", "Utloggning"]);
+    expect(look.elements()).toEqual([]);
   });
 
   it("Försök igen gives its focus to the section's heading when the list comes in the look's place (rules.md, section 9)", async () => {

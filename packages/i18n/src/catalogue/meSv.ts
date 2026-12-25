@@ -14,15 +14,16 @@
 // provisional, and is marked so in a comment above its group.
 
 export const meSv = {
-  // The page: the link back, the greeting, "Logga ut", the heading and the
-  // sections' names are established. Provisional: the link back to the
-  // picker, "Avsnitt", the offline bar's text and the form of the document's
-  // title.
+  // The page: the greeting, "Logga ut", the heading and the sections' names
+  // are established. Provisional: both links back, "Avsnitt", the offline
+  // bar's text, what the server-failed look says over what an earlier read
+  // gave, and the form of the document's title.
   "me.page.back-to-company": "Tillbaka till {company}",
   "me.page.back-to-picker": "Tillbaka till Välj företag",
   "me.page.welcome": "Välkommen {name}",
   "me.page.logout": "Logga ut",
   "me.page.offline": "Du är offline. Att ändra dina uppgifter kräver anslutning.",
+  "me.page.old": "Servern svarade inte som väntat. Det som visas kan vara gammalt.",
   "me.page.title": "Hantera ditt NortFox ID",
   "me.page.section": "Avsnitt",
   "me.title.section": "{section} | Hantera NortFox ID",

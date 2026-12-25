@@ -110,7 +110,7 @@ export function ProfileLayout({ session, section, children }: ProfileLayoutProps
           <SideMenu section={section} />
           <main id="content" tabIndex={-1} className="min-w-0 outline-none">
             <section key={section.path} aria-labelledby={headingId} className="flex flex-col gap-4">
-              <h2 ref={heading} id={headingId} tabIndex={-1} className="text-xl font-semibold outline-none">
+              <h2 ref={heading} id={headingId} tabIndex={-1} className="text-xl font-semibold wrap-anywhere outline-none">
                 {texts.text(section.heading)}
               </h2>
               <SectionHeadingProvider value={heading}>{children}</SectionHeadingProvider>
@@ -224,7 +224,7 @@ function SectionSelect({ section }: { readonly section: Section }) {
         <SelectTrigger id={id} className="w-full">
           <SelectValue />
         </SelectTrigger>
-        <SelectContent>
+        <SelectContent aria-label={t("me.page.section")}>
           {SECTIONS.map(({ path, name }) => (
             <SelectItem key={path} value={path}>
               {texts.text(name)}

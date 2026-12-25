@@ -12,7 +12,9 @@
 // before it draws it, so no element holds the rest. The rows show the values
 // only: the changes, with "Ändra", come next in slice 2g. getMe is read
 // again when the tab comes back, since another tab may have changed the
-// person's details (app/session.tsx).
+// person's details (app/session.tsx). A value stands beside its label where
+// the card has room for both, which it measures in the browser's own font
+// size, and under it elsewhere and below 768 px.
 
 import type { Me, Session } from "@nortfox/client";
 import type { Language } from "@nortfox/i18n";
@@ -68,20 +70,25 @@ function Details({ me, language }: { readonly me: Me; readonly language: Languag
 
 /** The heading over a card. */
 function CardHeading({ children }: { readonly children: string }) {
-  return <h3 className="text-base font-semibold [dl+&]:mt-2">{children}</h3>;
+  return <h3 className="text-base font-semibold wrap-anywhere [dl+&]:mt-2">{children}</h3>;
 }
 
-/** A card of rows. */
+/** A card of rows, by whose width they lay themselves out. */
 function Card({ children }: { readonly children: ReactNode }) {
-  return <dl className="flex flex-col divide-y divide-border rounded-lg border border-border bg-card text-card-foreground">{children}</dl>;
+  return <dl className="@container flex flex-col divide-y divide-border rounded-lg border border-border bg-card text-card-foreground">{children}</dl>;
 }
 
-/** A row of a card: its label, and its value beside it, or under it below 768 px. */
+/**
+ * A row of a card: its label, and its value beside it, or under it below 768
+ * px and in a card narrower than 28rem. The label's column grows with the
+ * browser's font size, and the window does not, so with a large font the
+ * window's width alone would leave the value no room.
+ */
 function Row({ label, children }: { readonly label: string; readonly children: ReactNode }) {
   return (
-    <div className="grid grid-cols-[12rem_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1 p-4 max-[768px]:grid-cols-1">
+    <div className="grid grid-cols-1 items-baseline gap-x-4 gap-y-1 p-4 wrap-anywhere min-[768px]:@md:grid-cols-[12rem_minmax(0,1fr)]">
       <dt className="text-muted-foreground">{label}</dt>
-      <dd className="wrap-anywhere">{children}</dd>
+      <dd>{children}</dd>
     </div>
   );
 }

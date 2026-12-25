@@ -5,7 +5,9 @@
 // thing that the event is about, after " - ", as on the established page.
 // An event about nothing else, and one that lacks its thing, has the words
 // alone. An MCP client's name, which the client gave itself, stands in
-// quotes, so a client named "Webb" never reads as the page's own words.
+// quotes, so a client named "Webb" never reads as the page's own words, and
+// a double quote in the name shows as a single one, so no name ends its
+// quotes itself.
 // What a person, a client or a provider's account is named is isolated, in
 // a box of its own, so no character in it reorders the text around it or
 // paints over it (shared/isolated.tsx).
@@ -28,11 +30,22 @@ type ThingOf = (details: AccountEventDetails, context: Context) => ReactNode;
 
 const nothing: ThingOf = () => undefined;
 
-/** A client's name, in quotes. */
+/**
+ * The marks that a reader takes for a double quote: Unicode's quotation
+ * marks and their ornaments, and the marks that its list of look-alikes (UTS
+ * 39) gives for one. That list's letters of other scripts are left alone.
+ */
+const DOUBLE = "\"\\u00AB\\u00BB\\u02BA\\u02DD\\u02EE\\u02F5\\u02F6\\u05F4\\u1CD3\\u201C-\\u201F\\u2033\\u2034\\u2036\\u2037\\u2057\\u275D\\u275E\\u2760\\u2E42\\u3003\\u301D-\\u301F\\uFF02\\u{1F676}-\\u{1F678}";
+/** The same for a single one, of which two side by side read as a double one. */
+const SINGLE = "'`\\u00B4\\u02B9\\u02BB-\\u02BE\\u02C8\\u02CA\\u02CB\\u02F4\\u0374\\u0384\\u055A\\u055B\\u055D\\u05F3\\u07F4\\u07F5\\u1FBD\\u1FBF\\u1FEF\\u1FFD\\u1FFE\\u2018-\\u201B\\u2032\\u2035\\u2039\\u203A\\u275B\\u275C\\u275F\\u2CFF\\uA78B\\uA78C\\uFF07\\uFF40";
+/** What reads as a double quote: marks side by side, also with a character between them that shows nothing, or one double one. */
+const DOUBLE_QUOTE = new RegExp(`[${SINGLE}${DOUBLE}](?:\\p{Default_Ignorable_Code_Point}*[${SINGLE}${DOUBLE}])+|[${DOUBLE}]`, "gu");
+
+/** A client's name, in quotes, which are the line's only double ones: one in the name shows as a single quote, as a quote inside a quote is written. */
 const client: ThingOf = ({ clientName }, { texts }) =>
   clientName === undefined ? undefined : (
     <Isolated text={texts.t("me.activity.client-name", { name: VALUE })} inBox>
-      {clientName}
+      {clientName.replaceAll(DOUBLE_QUOTE, "’")}
     </Isolated>
   );
 

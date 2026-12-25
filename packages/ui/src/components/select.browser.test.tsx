@@ -36,7 +36,7 @@ function Choice({ chosen, items = ITEMS }: { readonly chosen: Chosen; readonly i
         <SelectTrigger id="choice" className="w-48">
           <SelectValue />
         </SelectTrigger>
-        <SelectContent className="max-w-96">
+        <SelectContent aria-label={LABEL} className="max-w-96">
           {Object.entries(items).map(([one, text]) => (
             <SelectItem key={one} value={one}>
               {text}
@@ -79,6 +79,15 @@ describe("Select", () => {
     await expect.element(control).toHaveTextContent(ITEMS.sv);
     await expect.element(control).toHaveClass("cn-select-trigger", "w-48");
     await expect.element(control).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("the open list has its caller's name, as ARIA asks of a listbox, and the box around it, which is no part of the control, has none", async () => {
+    const control = await shown();
+    await control.click();
+    await expect.element(page.getByRole("listbox", { name: LABEL, exact: true })).toBeVisible();
+    expect(popup().getAttribute("role")).toBe("presentation");
+    expect(popup().hasAttribute("aria-label")).toBe(false);
+    expect([...popup().classList]).toEqual(expect.arrayContaining(["cn-select-content", "max-w-96"]));
   });
 
   it.each(["{ArrowDown}", "{ArrowUp}", "{ArrowLeft}", "{ArrowRight}", "{Home}", "{End}"])(
@@ -150,7 +159,7 @@ describe("Select", () => {
           <SelectTrigger aria-label={LABEL}>
             <SelectValue />
           </SelectTrigger>
-          <SelectContent>
+          <SelectContent aria-label={LABEL}>
             <SelectItem value="sv">{ITEMS.sv}</SelectItem>
             <SelectItem value="en">{ITEMS.en}</SelectItem>
           </SelectContent>
@@ -293,7 +302,7 @@ describe("Select", () => {
           <SelectTrigger aria-label={LABEL}>
             <SelectValue />
           </SelectTrigger>
-          <SelectContent>
+          <SelectContent aria-label={LABEL}>
             {many.map((value) => (
               <SelectItem key={value} value={value}>
                 {value}

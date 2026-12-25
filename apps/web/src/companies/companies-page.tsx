@@ -21,7 +21,9 @@
 // while a search loads, so a screen reader reads the new count. Choosing a
 // row lands on Startsida,
 // in one move with the new session, so the picker does not render again in
-// the new company.
+// the new company. A choice that ends after the person has left the page, as
+// for Hantera NortFox ID, still chooses the company, and moves the person
+// nowhere: they stay on the page that they went to.
 // What went wrong with a row's action shows under the row the person used
 // alone, though the company may stand in both lists, and it is the failure
 // of the last action the person took there; the page that a move to an
@@ -57,7 +59,7 @@ import type { Message } from "@nortfox/i18n";
 import { FieldError, Input, Spinner } from "@nortfox/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { CircleCheck } from "lucide-react";
-import { startTransition, useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { startTransition, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { Link } from "react-router";
 import { useGo } from "../app/go.tsx";
 import { LanguageLooks } from "../app/language-looks.tsx";
@@ -155,13 +157,23 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
   }
   const [left, setLeft] = useState<readonly string[]>([]);
   const [leftName, setLeftName] = useState<string | undefined>(undefined);
+  // Whether the page still shows: a choice that runs may end after the person has gone on to another page.
+  const shows = useRef(false);
+  useLayoutEffect(() => {
+    shows.current = true;
+    return () => {
+      shows.current = false;
+    };
+  }, []);
   // The move to Startsida and the new session are one update: the router
   // moves in a transition, so the session alone would first render this
   // page again in the new company.
   const onChosen = useCallback(
     (chosen: Session) => {
       startTransition(() => {
-        go("/");
+        if (shows.current) {
+          go("/");
+        }
         chose(chosen);
       });
     },
