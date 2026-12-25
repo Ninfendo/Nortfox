@@ -10,6 +10,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import { withFonts } from "../test/look.ts";
 import { Amount, NumberFormProvider } from "./amount.tsx";
 
 afterEach(async () => {
@@ -89,7 +90,7 @@ describe("Amount", () => {
     expect(amount(screen).textContent).toBe("1,234.50");
   });
 
-  it("does not wrap at 360 px, in a cell narrower than itself, and has digits of one width in the number font", async () => {
+  it("does not wrap at 360 px, in a cell narrower than itself, and has digits of one width", async () => {
     await page.viewport(360, 740);
     const screen = await render(
       <NumberFormProvider value="space-comma">
@@ -99,13 +100,25 @@ describe("Amount", () => {
       </NumberFormProvider>,
     );
     expect(amount(screen).getClientRects()).toHaveLength(1);
-    const style = getComputedStyle(amount(screen));
-    expect(style.fontVariantNumeric).toBe("tabular-nums");
-    expect(style.fontFamily).toContain("Inter");
+    expect(getComputedStyle(amount(screen)).fontVariantNumeric).toBe("tabular-nums");
     expect(amount(screen).classList.contains("text-sm")).toBe(true);
   });
 
   it("needs the number form of the screen", async () => {
     await expect(render(<Amount minor={1n} currency="SEK" />)).rejects.toThrow("An amount needs a NumberFormProvider.");
+  });
+});
+
+describe("Amount beside a text in another font", () => {
+  withFonts({ body: "lora", heading: "lora", numbers: "inter" });
+
+  it("takes the number font, not the text's (rules.md, section 1, Tabular digits)", async () => {
+    const screen = await render(
+      <NumberFormProvider value="space-comma">
+        <Amount minor={123450n} currency="SEK" allSek />
+      </NumberFormProvider>,
+    );
+    expect(getComputedStyle(document.body).fontFamily).toContain("Lora");
+    expect(getComputedStyle(amount(screen)).fontFamily).toMatch(/^"?Inter/u);
   });
 });

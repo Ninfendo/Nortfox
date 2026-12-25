@@ -6,18 +6,20 @@
 // default follows the browser's languages, the first that is Swedish or
 // English, and hears a change of them; a fixed form does not. A change
 // writes every amount on the screen anew at once, with no navigation, and
-// is saved like the look. "Återställ" gives the browser's form back.
+// is saved like the look. "Återställ" gives the browser's form back. A
+// switch of company keeps the person's form, as it keeps the look.
 
-import type { MyAppearance } from "@nortfox/client";
+import type { MyAppearance, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
 import { Amount } from "@nortfox/ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { appearanceServer, ownAppearance } from "../../test/appearance-server.ts";
-import { deferred, refusal } from "../../test/fake-client.ts";
+import { ANOTHER_IN_COMPANY, SESSION_IN_B, SESSION_IN_COMPANY, deferred, meIn, refusal } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { holdSaveWait } from "../../test/save-wait.ts";
 import { openPanel, setting } from "../../test/switcher.ts";
+import { TAB_CHANNEL } from "../app/tabs.ts";
 import type { MenuItem } from "../frame/menu.ts";
 
 const { t } = translator("sv", sv);
@@ -47,6 +49,13 @@ const checked = () => setting("Talformat").getByRole("radio").elements().map((ra
 /** Gives the browser these languages. */
 function speak(...languages: string[]): void {
   vi.spyOn(navigator, "languages", "get").mockReturnValue(languages);
+}
+
+/** Another tab changed the session: this one reads it. */
+function newsFromAnotherTab(): void {
+  const other = new BroadcastChannel(TAB_CHANNEL);
+  other.postMessage({ news: "company" });
+  other.close();
 }
 
 /** Shows the page with its amounts and the panel. */
@@ -147,15 +156,36 @@ describe("Talformat (F1)", () => {
     expect(performance.getEntriesByType("navigation")).toHaveLength(loads);
   });
 
-  it("lets a person mark an example, as every other amount, though it stands in a radio's label", async () => {
-    await show();
-    const example = setting("Talformat").element().querySelectorAll("[data-slot=amount]")[1];
-    const selection = getSelection();
-    if (example === undefined || selection === null) {
+  it.each([
+    ["first character to its last", 1, "-1234,50"],
+    ["last character to its first", 1, "-1234,50"],
+    ["first character to its last", 2, "-1,234.50"],
+    ["last character to its first", 2, "-1,234.50"],
+  ] as const)("lets the mouse mark an example, as every other amount, from its %s, and chooses and saves nothing: choice %i", async (way, at, text) => {
+    speak("sv-SE");
+    const wait = holdSaveWait();
+    // On the page, which does not slide in as the panel does: the mouse finds the example where it is measured.
+    await renderApp(appearanceServer().client, "/settings/appearance");
+    await expect.element(choice(0)).toBeVisible();
+    // The look and its fonts come after the first paint, and move what is measured.
+    await expect.poll(() => document.documentElement.classList.contains("style-nova"), { timeout: 10_000 }).toBe(true);
+    await document.fonts.ready;
+    const example = setting("Talformat").element().querySelectorAll("[data-slot=amount]")[at];
+    if (example === undefined) {
       throw new Error("No example shows.");
     }
-    selection.selectAllChildren(example);
-    expect(selection.toString()).toBe("-1234,50");
+    example.scrollIntoView({ block: "center" });
+    const { width, height } = example.getBoundingClientRect();
+    const ends = [{ x: 1, y: height / 2 }, { x: width - 1, y: height / 2 }];
+    // Forced: the mouse goes down where it is told to, whatever lies there, as a person's does.
+    const [sourcePosition, targetPosition] = way.startsWith("first") ? ends : ends.toReversed();
+    await userEvent.dragAndDrop(example, example, { sourcePosition, targetPosition, force: true });
+    expect(getSelection()?.toString()).toBe(text);
+    expect(checked()).toEqual(["true", "false", "false"]);
+    expect(wait.lengths()).toEqual([]);
+    // A click that marks nothing chooses the form that it is on.
+    await userEvent.click(example);
+    expect(checked()).toEqual([false, at === 1, at === 2].map(String));
   });
 
   it("goes back to the browser's form with Återställ", async () => {
@@ -175,6 +205,40 @@ describe("Talformat (F1)", () => {
     expect(amounts()[0]).toBe("-1,234.50");
     read.resolve(ownAppearance({ numberFormat: "space-comma" }));
     await expect.poll(() => amounts()[0]).toBe("-1 234,50");
+  });
+
+  it.each([
+    ["while the new frame's read runs", SESSION_IN_B, () => new Promise<never>(() => undefined), "-1 234,50"],
+    ["when that read fails", SESSION_IN_B, () => Promise.reject(refusal(500, "internal-error", t("problem.internal-error"))), "-1 234,50"],
+    ["and never gives it to another person", ANOTHER_IN_COMPANY, () => new Promise<never>(() => undefined), "-1,234.50"],
+  ] as const)("holds over a switch of company %s", async (_when, next, answer, form) => {
+    speak("en-US");
+    const forms: string[] = [];
+    let session: Session = SESSION_IN_COMPANY;
+    const getMyAppearance = vi.fn<() => Promise<MyAppearance>>(() => Promise.resolve(ownAppearance({ numberFormat: "space-comma" })));
+    const { client } = appearanceServer(undefined, { getSession: () => Promise.resolve(session), getMe: () => Promise.resolve(meIn(session, [])), getMyAppearance });
+    await renderApp(client, "/", { menu: MENU, pages: PAGES });
+    await expect.element(page.getByTestId("amounts")).toBeVisible();
+    await expect.poll(() => amounts()[0]).toBe("-1 234,50");
+    const first = page.getByTestId("amounts").element();
+    // Every form that the first amount shows from now on, in the old frame and in the new one.
+    const watch = new MutationObserver(() => {
+      const amount = document.querySelector("[data-testid=amounts] [data-slot=amount]");
+      if (amount !== null && forms.at(-1) !== seen(amount)) {
+        forms.push(seen(amount));
+      }
+    });
+    watch.observe(document.body, { childList: true, subtree: true, characterData: true });
+    getMyAppearance.mockImplementation(answer);
+    getMyAppearance.mockClear();
+    session = next;
+    newsFromAnotherTab();
+    await expect.poll(() => getMyAppearance.mock.calls.length).toBeGreaterThan(0);
+    await expect.poll(() => page.getByTestId("amounts").element() !== first).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    watch.disconnect();
+    expect(amounts()).toEqual([form, form === "-1 234,50" ? "420 000,00 EUR" : "420,000.00 EUR"]);
+    expect(forms).toEqual([form]);
   });
 
   it("shows a refused value on its control", async () => {

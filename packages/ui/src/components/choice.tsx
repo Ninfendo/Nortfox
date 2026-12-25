@@ -6,17 +6,78 @@ import { Radio as RadioPrimitive } from "@base-ui/react/radio";
 import { RadioGroup as RadioGroupPrimitive } from "@base-ui/react/radio-group";
 import { Switch as SwitchPrimitive } from "@base-ui/react/switch";
 import { CheckIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { createContext, use, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { cn, type WithClassName } from "../cn.ts";
 import { Label } from "./field.tsx";
+
+/** What a radio takes from its group: the value that the caller holds, and whether a radio with that value is there. */
+interface Held {
+  /** undefined in a group that holds its own value. */
+  readonly value: unknown;
+  readonly there: boolean;
+  /** The radio with that value says that it is there, until the function it gets back is called. */
+  readonly stand: () => () => void;
+}
+
+/** undefined for a radio in no group. */
+const HeldContext = createContext<Held | undefined>(undefined);
 
 /**
  * A radio group: one Tab stop, the arrow keys move and choose, and each item
  * says aria-checked, as every control of the theme switcher does
  * (docs/design/theming.md).
+ * Base UI keeps the Tab stop on the radio that had focus last. A value that
+ * the caller holds may change from outside the group, as with "Återställ" or
+ * another setting's lock: Tab would then come to a radio that is not chosen,
+ * or that cannot be, whose arrows may go nowhere. So the chosen radio is the
+ * Tab stop of such a group, and Base UI's own holds while none is chosen, or
+ * while the chosen one is not there, as when a filter hides it.
+ * Base UI also takes the controls of a side panel out of the Tab order while
+ * focus is outside it, and later gives each its old tabindex back, so the
+ * radio that was chosen before a change meanwhile, such as another tab's,
+ * would be a second Tab stop: it is none again as soon as that happens.
  */
-export function RadioGroup({ className, ...props }: WithClassName<RadioGroupPrimitive.Props>) {
-  return <RadioGroupPrimitive data-slot="radio-group" {...props} className={cn("cn-radio-group w-full", className)} />;
+export function RadioGroup({ className, ...props }: WithClassName<Omit<RadioGroupPrimitive.Props, "ref">>) {
+  const value: unknown = props.value;
+  const root = useRef<HTMLDivElement>(null);
+  const [standing, setStanding] = useState(0);
+  const stand = useCallback(() => {
+    setStanding((count) => count + 1);
+    return () => {
+      setStanding((count) => count - 1);
+    };
+  }, []);
+  const there = standing > 0;
+  const held = useMemo<Held>(() => ({ value, there, stand }), [value, there, stand]);
+  useLayoutEffect(() => {
+    const group = root.current;
+    if (!there || group === null) {
+      return undefined;
+    }
+    const observer = new MutationObserver(() => {
+      for (const radio of group.querySelectorAll<HTMLElement>('[role=radio][aria-checked=false][tabindex="0"]')) {
+        radio.tabIndex = -1;
+      }
+    });
+    observer.observe(group, { subtree: true, attributes: true, attributeFilter: ["tabindex"] });
+    return () => {
+      observer.disconnect();
+    };
+  }, [there]);
+  return (
+    <HeldContext value={held}>
+      <RadioGroupPrimitive data-slot="radio-group" {...props} ref={root} className={cn("cn-radio-group w-full", className)} />
+    </HeldContext>
+  );
+}
+
+/** A radio of Base UI, but the Tab stop of a group whose value the caller holds is its chosen radio, when that is there. */
+function Radio(props: RadioPrimitive.Root.Props) {
+  const held = use(HeldContext);
+  const stand = held?.value !== undefined && held.value === props.value ? held.stand : undefined;
+  const chosen = stand !== undefined;
+  useLayoutEffect(() => stand?.(), [stand]);
+  return held?.there === true ? <RadioPrimitive.Root tabIndex={chosen ? 0 : -1} {...props} /> : <RadioPrimitive.Root {...props} />;
 }
 
 /**
@@ -27,7 +88,7 @@ export function RadioGroup({ className, ...props }: WithClassName<RadioGroupPrim
  */
 export function RadioGroupItem({ className, ...props }: WithClassName<RadioPrimitive.Root.Props>) {
   return (
-    <RadioPrimitive.Root
+    <Radio
       data-slot="radio-group-item"
       {...props}
       className={cn(
@@ -38,7 +99,7 @@ export function RadioGroupItem({ className, ...props }: WithClassName<RadioPrimi
       <RadioPrimitive.Indicator data-slot="radio-group-indicator" className="cn-radio-group-indicator">
         <span className="cn-radio-group-indicator-icon forced-colors:bg-[CanvasText] forced-colors:forced-color-adjust-none" />
       </RadioPrimitive.Indicator>
-    </RadioPrimitive.Root>
+    </Radio>
   );
 }
 
@@ -63,7 +124,7 @@ export function RadioOption({ className, children, ...props }: WithClassName<Rad
  */
 export function RadioTile({ picture, className, children, ...props }: WithClassName<RadioPrimitive.Root.Props> & { readonly picture: ReactNode }) {
   return (
-    <RadioPrimitive.Root
+    <Radio
       data-slot="radio-tile"
       {...props}
       className={cn(
@@ -81,7 +142,7 @@ export function RadioTile({ picture, className, children, ...props }: WithClassN
       >
         <CheckIcon aria-hidden className="size-3" />
       </RadioPrimitive.Indicator>
-    </RadioPrimitive.Root>
+    </Radio>
   );
 }
 
@@ -95,7 +156,7 @@ export function RadioTile({ picture, className, children, ...props }: WithClassN
  */
 export function RadioSwatch({ name, colours, className, ...props }: WithClassName<RadioPrimitive.Root.Props> & { readonly name: string; readonly colours: readonly string[] }) {
   return (
-    <RadioPrimitive.Root
+    <Radio
       data-slot="radio-swatch"
       aria-label={name}
       title={name}
@@ -110,7 +171,7 @@ export function RadioSwatch({ name, colours, className, ...props }: WithClassNam
           <span key={`shade-${String(at)}`} className="flex-1" style={{ backgroundColor: colour }} />
         ))}
       </span>
-    </RadioPrimitive.Root>
+    </Radio>
   );
 }
 

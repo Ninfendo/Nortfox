@@ -40,6 +40,33 @@ describe("every shipped colour combination", () => {
   });
 });
 
+// Every link has one colour, --link (docs/design/theming.md), wherever it
+// stands: on the page, on a popup or a side panel, which paint the popover,
+// and on a card. In dark the last two are lighter than the page.
+
+describe("a link", () => {
+  it("holds 4.5:1 on the page, on a popup or a side panel, and on a card, in every shipped base and theme colour and mode", () => {
+    const failures: string[] = [];
+    let checked = 0;
+    for (const base of BASE_COLOURS) {
+      for (const accent of [base, ...HUES]) {
+        const resolved = resolveAppearance({ ...DEFAULT_APPEARANCE, base, accent, mode: "system" });
+        for (const mode of resolved.modes) {
+          for (const surface of ["background", "popover", "card"]) {
+            const ratio = pairRatio(resolved[mode].tokens, { foreground: "link", background: surface }, false);
+            checked += 1;
+            if (ratio < 4.5) {
+              failures.push(`${base}/${accent}/${mode} on ${surface}: ${ratio.toFixed(3)}`);
+            }
+          }
+        }
+      }
+    }
+    expect(checked).toBe(7 * 18 * 2 * 3);
+    expect(failures).toEqual([]);
+  });
+});
+
 // The sidebar's secondary text, such as the company's organisation number
 // in the switcher (docs/design/app-shell.md): the sidebar's foreground at
 // 80 % over the sidebar, as the CSS mix of packages/ui's theme.css paints

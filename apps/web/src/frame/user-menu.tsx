@@ -5,31 +5,31 @@
 // person's initials, name and current company, not the e-mail address;
 // collapsed to its icons, the initials alone, with the rest for a screen
 // reader and as a tooltip, which takes no pointer, while the menu is
-// closed. It opens upward as a
-// menu, 272 px wide, with focus on its first
+// closed. It opens upward as a menu, 272 px wide, with focus on its first
 // item at every open, a click's too: the header with the name, the company,
 // and "Systemadministratör" as a badge where the person is one there, which
 // getMe's membership tells, so no badge shows until it answers or when it
 // fails; then "Utseende", which opens the side panel (appearance/panel.tsx),
-// or on "Mitt utseende", which has the same controls, puts focus on the
-// page's content; "Språk" with the current language, "Kortkommandon" with
-// ?, a separator, and "Logga ut från NortFox". "Hantera NortFox ID" comes
-// with slice 2g. "Språk" expands two radio
-// items in the same menu, Svenska and Engelska: choosing one saves it at
-// once with updateMe, loads its texts, changes the screen with no reload,
-// and closes the menu; the frame confirms it in a status, and shows a
-// failure at the top of its content area (frame.tsx). While a change runs,
-// the menu shows the language chosen last, and the change waits for the one
-// that runs (person-actions.tsx, which keeps the language and the logout
-// above the routes). While either runs, its entry keeps its label, with a
-// spinner in place of its icon and aria-busy (rules.md, section 5): the
-// logout takes no click then, and Språk still does. The language is the person's, in every company. Under
-// 768 px the menu is in the sheet, and choosing Utseende, a language or the
-// logout closes the sheet too, so the confirmation or the failure at the top of the
-// content area is seen, and focus goes to the sheet's toggle, "Öppna menyn"
-// (app-shell.md: choosing an item closes it). While the browser is offline,
-// Språk's items and the logout say "Kräver anslutning" and send nothing. The
-// button takes the ring of the sidebar's other controls.
+// or, when its controls are on the screen already, takes focus to them: to
+// the open panel's "Stäng", or on "Mitt utseende" to the page's content;
+// "Språk" with the current language, "Kortkommandon" with ?, a separator,
+// and "Logga ut från NortFox". "Hantera NortFox ID" comes with slice 2g.
+// "Språk" expands two radio items in the same menu, Svenska and Engelska:
+// choosing one saves it at once with updateMe, loads its texts, changes the
+// screen with no reload, and closes the menu; the frame confirms it in a
+// status, and shows a failure at the top of its content area (frame.tsx).
+// While a change runs, the menu shows the language chosen last, and the
+// change waits for the one that runs (person-actions.tsx, which keeps the
+// language and the logout above the routes). While either runs, its entry
+// keeps its label, with a spinner in place of its icon and aria-busy
+// (rules.md, section 5): the logout takes no click then, and Språk still
+// does. The language is the person's, in every company. Under 768 px the
+// menu is in the sheet, and choosing Utseende, a language or the logout
+// closes the sheet too, so the confirmation or the failure at the top of
+// the content area is seen, and focus goes to the sheet's toggle, "Öppna
+// menyn" (app-shell.md: choosing an item closes it). While the browser is
+// offline, Språk's items and the logout say "Kräver anslutning" and send
+// nothing. The button takes the ring of the sidebar's other controls.
 
 import type { Me } from "@nortfox/client";
 import type { Language } from "@nortfox/i18n";
@@ -66,8 +66,8 @@ export interface UserMenuProps {
   readonly me: Me | undefined;
   readonly language: LanguageChange;
   readonly logout: Logout;
-  /** Opens the side panel "Utseende"; undefined on the page that has its controls. */
-  readonly openAppearance: (() => void) | undefined;
+  /** Opens the side panel "Utseende", unless its controls are on the screen already: then it gives what takes focus there. */
+  readonly openAppearance: () => HTMLElement | null;
   /** The menu's button, which the side panel gives focus back to. */
   readonly buttonRef: RefObject<HTMLButtonElement | null>;
   /** The sheet's toggle, "Öppna menyn", where focus goes when a choice in the menu closed the sheet. */
@@ -83,8 +83,8 @@ export function UserMenu({ session, me, language, logout, openAppearance, button
   const [open, setOpen] = useState(false);
   // Whether a choice closed the sheet as well as the menu: focus goes to the sheet's toggle then.
   const sheetClosed = useRef(false);
-  // Whether Utseende was chosen on the page that has its controls: focus goes to the page's content then.
-  const toContent = useRef(false);
+  // Where focus goes when Utseende was chosen with its controls on the screen already.
+  const toAppearance = useRef<HTMLElement>(null);
   /** Closes the sheet under 768 px, when the menu stands in it, since choosing an item closes it. */
   const leaveSheet = () => {
     if (openNarrow) {
@@ -145,9 +145,10 @@ export function UserMenu({ session, me, language, logout, openAppearance, button
         finalFocus={() => {
           const closed = sheetClosed.current;
           sheetClosed.current = false;
-          if (toContent.current) {
-            toContent.current = false;
-            document.getElementById("content")?.focus();
+          const there = toAppearance.current;
+          toAppearance.current = null;
+          if (there !== null) {
+            there.focus();
             return false;
           }
           return closed ? toggle.current : true;
@@ -165,11 +166,7 @@ export function UserMenu({ session, me, language, logout, openAppearance, button
             ref={first}
             onClick={() => {
               leaveSheet();
-              if (openAppearance === undefined) {
-                toContent.current = true;
-              } else {
-                openAppearance();
-              }
+              toAppearance.current = openAppearance();
             }}
           >
             <Palette aria-hidden />

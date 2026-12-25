@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { sv, translator } from "@nortfox/i18n";
+import { useState, type ComponentType } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
@@ -48,6 +49,113 @@ describe("RadioGroup", () => {
     expect(changed).toHaveBeenLastCalledWith("dark", expect.anything());
     await page.getByRole("radio", { name: SYSTEM }).click();
     expect(changed).toHaveBeenLastCalledWith("system", expect.anything());
+  });
+});
+
+/** One radio, drawn in one of the four ways, by its value and its name. */
+type Radio = ComponentType<{ readonly value: string; readonly name: string }>;
+
+const RADIOS: readonly (readonly [string, Radio])[] = [
+  ["RadioGroupItem", ({ value, name }) => <RadioGroupItem value={value} aria-label={name} />],
+  ["RadioOption", ({ value, name }) => <RadioOption value={value}>{name}</RadioOption>],
+  [
+    "RadioTile",
+    ({ value, name }) => (
+      <RadioTile value={value} picture={<svg />}>
+        {name}
+      </RadioTile>
+    ),
+  ],
+  ["RadioSwatch", ({ value, name }) => <RadioSwatch value={value} name={name} colours={[RED_FILL]} />],
+];
+
+describe.each(RADIOS)("the Tab stop of a group of %s whose value the caller holds", (_name, One) => {
+  /** A group between two buttons, the first of which gives it the value light from outside; `without` leaves a radio out. */
+  function Group({ without }: { readonly without?: string }) {
+    const [value, setValue] = useState("light");
+    const radios = [
+      ["light", LIGHT],
+      ["dark", DARK],
+      ["system", SYSTEM],
+    ] as const;
+    return (
+      <>
+        <button
+          type="button"
+          data-testid="outside"
+          className="block size-6"
+          onClick={() => {
+            setValue("light");
+          }}
+        />
+        <RadioGroup
+          aria-label={MODE}
+          value={value}
+          onValueChange={(chosen) => {
+            setValue(String(chosen));
+          }}
+        >
+          {radios.map(([id, name]) => (id === without ? null : <One key={id} value={id} name={name} />))}
+        </RadioGroup>
+        <button type="button" data-testid="after" className="block size-6" />
+      </>
+    );
+  }
+
+  const radio = (name: string) => page.getByRole("radio", { name, exact: true });
+  const stops = () =>
+    page
+      .getByRole("radio")
+      .elements()
+      .map((one) => (one as HTMLElement).tabIndex);
+
+  it("follows the value when it changes from outside the group, and the arrows move from there", async () => {
+    await render(<Group />);
+    await radio(SYSTEM).click();
+    await expect.element(radio(SYSTEM)).toBeChecked();
+    expect(stops()).toEqual([-1, -1, 0]);
+    await page.getByTestId("outside").click();
+    await expect.element(radio(LIGHT)).toBeChecked();
+    expect(stops()).toEqual([0, -1, -1]);
+    await userEvent.keyboard("{Tab}");
+    await expect.element(radio(LIGHT)).toHaveFocus();
+    await userEvent.keyboard("{ArrowRight}");
+    await expect.element(radio(DARK)).toHaveFocus();
+    await expect.element(radio(DARK)).toBeChecked();
+    // One stop: Tab leaves the group.
+    await userEvent.keyboard("{Tab}");
+    await expect.element(page.getByTestId("after")).toHaveFocus();
+  });
+
+  it("is Base UI's own in a group that holds its value, and for a radio in no group", async () => {
+    const screen = await render(
+      <RadioGroup aria-label={MODE} defaultValue="dark">
+        <One value="light" name={LIGHT} />
+        <One value="dark" name={DARK} />
+      </RadioGroup>,
+    );
+    expect(stops()).toEqual([-1, 0]);
+    await screen.rerender(<One value="light" name={LIGHT} />);
+    expect(stops()).toEqual([0]);
+  });
+
+  it("holds when a panel gives the radio that was chosen its old tabindex back", async () => {
+    await render(<Group />);
+    // As Base UI does with a side panel's controls, once focus comes into it again after the value changed.
+    for (const name of [SYSTEM, LIGHT]) {
+      radio(name).element().setAttribute("tabindex", "0");
+    }
+    await expect.poll(stops).toEqual([0, -1, -1]);
+  });
+
+  it("stays in the group when the radio that has the value is not there, as when a filter hides it", async () => {
+    const screen = await render(<Group />);
+    await radio(DARK).click();
+    await expect.element(radio(DARK)).toBeChecked();
+    await screen.rerender(<Group without="dark" />);
+    expect(stops().toSorted((one, other) => one - other)).toEqual([-1, 0]);
+    await screen.rerender(<Group />);
+    expect(stops()).toEqual([-1, 0, -1]);
   });
 });
 

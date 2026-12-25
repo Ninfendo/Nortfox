@@ -146,8 +146,9 @@ export default function Frame({ session, moved, sidebar, panel, menu = MENU, pag
   // The logout and the language are the person's: kept above the routes, so a move to another company keeps a call that runs.
   const { logout, language } = usePersonActions();
   const appearance = useAppearance();
-  // The person's look, on every page of the frame: the root puts it on the page.
-  usePersonLook(session.user.id, appearance.values);
+  // The person's look, on every page of the frame: the root puts it on the page. The amounts take their form from the
+  // same values, so a switch of company keeps the form too.
+  const look = usePersonLook(session.user.id, appearance.values);
   const { online } = useOnline();
   const me = useQuery({ queryKey: ME_QUERY_KEY, queryFn: ({ signal }) => call((options) => client.getMe(options), { signal }) });
   const meFailure = useReadFailure(me);
@@ -159,6 +160,7 @@ export default function Frame({ session, moved, sidebar, panel, menu = MENU, pag
   const switcherButton = useRef<HTMLButtonElement>(null);
   const userButton = useRef<HTMLButtonElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
+  const panelClose = useRef<HTMLButtonElement>(null);
   // The switch's button went with the old frame: focus would fall to the page.
   useEffect(() => {
     const mine = switchedTo === key;
@@ -195,7 +197,7 @@ export default function Frame({ session, moved, sidebar, panel, menu = MENU, pag
   const title = current === undefined ? "" : textOf(texts, current.label);
   return (
     <AppearanceContext value={appearance}>
-    <NumberFormOf setting={appearance.values?.numberFormat ?? "browser"}>
+    <NumberFormOf setting={look?.numberFormat ?? "browser"}>
     <SidebarProvider narrowQuery={NARROW_SCREEN} open={sidebar.open} onOpenChange={sidebar.onOpenChange} className="h-svh overflow-hidden">
       <Shortcuts page={title} keys={keysOf(current)} appearance={appearance} toggle={toggle} panel={panel}>
       <a
@@ -218,13 +220,16 @@ export default function Frame({ session, moved, sidebar, panel, menu = MENU, pag
               me={me.data}
               language={language}
               logout={logout}
-              openAppearance={
-                onAppearancePage
-                  ? undefined
-                  : () => {
-                      panel.onOpenChange(true);
-                    }
-              }
+              openAppearance={() => {
+                if (onAppearancePage) {
+                  return document.getElementById("content");
+                }
+                if (panel.open) {
+                  return panelClose.current;
+                }
+                panel.onOpenChange(true);
+                return null;
+              }}
               buttonRef={userButton}
               toggle={toggle}
             />
@@ -262,7 +267,7 @@ export default function Frame({ session, moved, sidebar, panel, menu = MENU, pag
           </Routes>
         </main>
       </SidebarInset>
-      <AppearancePanel open={panel.open} onOpenChange={panel.onOpenChange} onItsPage={onAppearancePage} opener={userButton} toggle={toggle} />
+      <AppearancePanel open={panel.open} onOpenChange={panel.onOpenChange} onItsPage={onAppearancePage} closeRef={panelClose} opener={userButton} toggle={toggle} />
       </Shortcuts>
     </SidebarProvider>
     </NumberFormOf>

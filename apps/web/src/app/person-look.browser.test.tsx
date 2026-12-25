@@ -8,7 +8,8 @@
 // default look stays, and so it does when that read fails. A switch of
 // company keeps the look with no other one between, also while the new
 // frame reads the appearance again and when that read fails, but another
-// person never sees the last one's. A file of the look that did not load
+// person never sees the last one's, nor a change of it that is not saved.
+// A file of the look that did not load
 // is asked for again once the browser is online. A menu of glass paints the
 // sidebar as the blend that the engine's contrast check computes.
 
@@ -21,7 +22,9 @@ import { page } from "vitest/browser";
 import { setColourScheme } from "../../test/colour-scheme.ts";
 import { ANOTHER_IN_COMPANY, COMPANY, COMPANY_B, NO_METHODS, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, companiesPage, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
-import { chooseInUserMenu } from "../../test/user-menu.ts";
+import { holdSaveWait } from "../../test/save-wait.ts";
+import { openPanel, option } from "../../test/switcher.ts";
+import { chooseInUserMenu, userMenuButton } from "../../test/user-menu.ts";
 import { keepAppearance, lookOf } from "./look.ts";
 import { TAB_CHANNEL } from "./tabs.ts";
 
@@ -65,7 +68,7 @@ const DEFAULT_LIGHT = lookFor(DEFAULT_APPEARANCE, "light");
 const expectLook = (look: ReturnType<typeof lookFor>) => expect.poll(shownLook, { timeout: 10_000 }).toEqual(look);
 
 /** A client whose session and appearance the test moves, as another tab's news and the switcher move them. */
-function lookClient(first: () => Promise<MyAppearance>) {
+function lookClient(first: () => Promise<MyAppearance>, more: Parameters<typeof fakeClient>[0] = {}) {
   let session: () => Promise<Session> = () => Promise.resolve(SESSION_IN_COMPANY);
   let appearance = first;
   const getMyAppearance = vi.fn(() => appearance());
@@ -94,6 +97,7 @@ function lookClient(first: () => Promise<MyAppearance>) {
         session = () => Promise.resolve(SESSION_IN_B);
         return Promise.resolve(SESSION_IN_B);
       },
+      ...more,
     }),
   };
 }
@@ -126,6 +130,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await setColourScheme("light");
 });
 
@@ -138,7 +143,8 @@ describe("the person's look (plan 2.10)", () => {
     await chooseInUserMenu(t("session.logout"));
     await expect.element(page.getByRole("button", { name: t("login.submit") })).toBeVisible();
     await expectLook(DEFAULT_LIGHT);
-    expect([...document.querySelectorAll("link[data-nortfox-font]")].map((link) => link.getAttribute("data-nortfox-font"))).toEqual(["inter"]);
+    const fonts = () => [...document.querySelectorAll("link[data-nortfox-font]")].map((link) => link.getAttribute("data-nortfox-font"));
+    await expect.poll(fonts).toEqual(["inter"]);
   });
 
   it("shows the default look on the company picker's page, in the browser's mode, and the person's again in the frame", async () => {
@@ -205,8 +211,41 @@ describe("the person's look (plan 2.10)", () => {
     await expectLook(lookFor(HERS, "dark"));
     answers(() => new Promise<never>(() => undefined));
     become(ANOTHER_IN_COMPANY);
-    await expect.element(page.getByRole("button", { name: new RegExp(`^${ANOTHER_IN_COMPANY.user.name}`, "u") })).toBeVisible();
+    await expect.element(userMenuButton(ANOTHER_IN_COMPANY.user.name)).toBeVisible();
     await expectLook(DEFAULT_LIGHT);
+  });
+
+  it.each([
+    ["waits for its save", "is not answered"],
+    ["waits for its save", "fails"],
+    ["is being saved", "is not answered"],
+    ["could not be saved", "is not answered"],
+    ["could not be saved", "fails"],
+  ])("shows nothing of the last person's change that %s to another person, whose own read %s", async (change, read) => {
+    const wait = holdSaveWait();
+    const updateMyAppearance = vi.fn<() => Promise<MyAppearance>>(() => new Promise<never>(() => undefined));
+    if (change === "could not be saved") {
+      updateMyAppearance.mockImplementation(() => Promise.reject(new TypeError("Failed to fetch")));
+    }
+    const { client, become, answers } = lookClient(() => Promise.resolve(own({ ...HERS, mode: "light" })), { updateMyAppearance });
+    await renderApp(client);
+    await openPanel();
+    await option("Läge", "Mörkt").click();
+    await expectLook(lookFor(HERS, "dark"));
+    if (change !== "waits for its save") {
+      wait.end();
+      await expect.poll(() => updateMyAppearance.mock.calls.length).toBe(1);
+    }
+    if (change === "could not be saved") {
+      await expect.element(page.getByText(/^Kunde inte spara\./u)).toBeVisible();
+    }
+    answers(() => (read === "fails" ? Promise.reject(refusal(500, "internal-error", t("problem.internal-error"))) : new Promise<never>(() => undefined)));
+    become(ANOTHER_IN_COMPANY);
+    await expect.element(userMenuButton(ANOTHER_IN_COMPANY.user.name)).toBeVisible();
+    await expectLook(DEFAULT_LIGHT);
+    // Nothing of the change is sent for the other person either.
+    wait.end();
+    expect(updateMyAppearance).toHaveBeenCalledTimes(change === "waits for its save" ? 0 : 1);
   });
 });
 
@@ -227,7 +266,8 @@ describe("keepAppearance", () => {
     });
     const stop = keepAppearance({ ...DEFAULT_APPEARANCE, style: "vega" });
     await expect.poll(() => spy.mock.calls.length).toBeGreaterThan(0);
-    await expect.poll(() => document.querySelectorAll("link[data-nortfox-style]").length).toBe(1);
+    // The link goes once its 404 has come, which takes a busy machine more than a moment.
+    await expect.poll(() => document.querySelectorAll("link[data-nortfox-style]").length, { timeout: 10_000 }).toBe(1);
     // The old style stays, whole.
     expect([...root.classList]).toContain("style-nova");
     spy.mockRestore();

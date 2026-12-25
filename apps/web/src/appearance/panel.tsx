@@ -6,7 +6,12 @@
 // leaves the panel, and a click on the page does not close it. Its header,
 // with the save's status line and "Stäng", and its footer stay in view while
 // the settings scroll. Under 768 px it covers the screen as a modal sheet.
-// It opens with focus on "Stäng". Esc closes the menu or the dialog that is
+// When the window goes under 768 px while the panel is open, it becomes that
+// sheet if the person is in it. With focus elsewhere, on the page or in a
+// dialog over it, it closes: a sheet would cover what the person uses, with
+// focus behind it.
+// It opens with focus on "Stäng", which "Utseende" in the user menu gives
+// focus to again while it is open. Esc closes the menu or the dialog that is
 // open over it first. When it closes with focus in it, focus goes to the
 // user menu's button, or to the sheet's toggle where that button is in the
 // closed sheet; focus elsewhere on the page stays there.
@@ -37,17 +42,18 @@ export interface AppearancePanelProps {
   readonly onOpenChange: (open: boolean) => void;
   /** Whether the frame shows the page with the same controls. */
   readonly onItsPage: boolean;
+  /** Its "Stäng". */
+  readonly closeRef: RefObject<HTMLButtonElement | null>;
   /** The user menu's button, which gets focus when the panel closes. */
   readonly opener: RefObject<HTMLButtonElement | null>;
   /** The sheet's toggle, "Öppna menyn", which gets it when the button is in the closed sheet. */
   readonly toggle: RefObject<HTMLButtonElement | null>;
 }
 
-export function AppearancePanel({ open, onOpenChange, onItsPage, opener, toggle }: AppearancePanelProps) {
+export function AppearancePanel({ open, onOpenChange, onItsPage, closeRef, opener, toggle }: AppearancePanelProps) {
   const { t } = useTexts();
   const { narrow } = useSidebar();
   const { status } = useFrameAppearance();
-  const close = useRef<HTMLButtonElement>(null);
   // Whether it was open already as the frame came, in a company that the person switched to.
   const kept = useRef(open);
   useEffect(() => {
@@ -60,6 +66,14 @@ export function AppearancePanel({ open, onOpenChange, onItsPage, opener, toggle 
       document.getElementById("content")?.focus();
     }
   }, [onItsPage]);
+  const wasNarrow = useRef(narrow);
+  useLayoutEffect(() => {
+    const cameUnder = narrow && !wasNarrow.current;
+    wasNarrow.current = narrow;
+    if (cameUnder && open && !focusInside()) {
+      onOpenChange(false);
+    }
+  }, [narrow, open, onOpenChange]);
   return (
     <Dialog
       open={open}
@@ -71,14 +85,14 @@ export function AppearancePanel({ open, onOpenChange, onItsPage, opener, toggle 
         side="right"
         showCloseButton={false}
         data-slot={SLOT}
-        initialFocus={() => (kept.current && !narrow ? false : close.current)}
+        initialFocus={() => (kept.current && !narrow ? false : closeRef.current)}
         finalFocus={() => (document.activeElement === document.body || focusInside() ? (opener.current ?? toggle.current ?? false) : false)}
         className={narrow ? "w-full max-w-none gap-0 border-0" : "w-[420px] max-w-none gap-0"}
       >
         <div className="flex shrink-0 flex-col gap-1 border-b border-border px-4 py-3">
           <div className="flex items-center justify-between gap-4">
             <SheetTitle>{t("appearance.title")}</SheetTitle>
-            <DialogClose ref={close} render={<Button type="button" variant="ghost" size="sm" />}>
+            <DialogClose ref={closeRef} render={<Button type="button" variant="ghost" size="sm" />}>
               <X aria-hidden />
               {t("dialog.close")}
             </DialogClose>

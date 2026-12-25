@@ -8,10 +8,12 @@
 // 26 fonts and each of the 8 styles loads from the install, one after
 // another: the fixture fails the test on a request to another origin and on
 // a violation of the CSP (G1). axe finds nothing on the panel and on the
-// page, in light and in dark, also with every lock's reason on them. With no
-// saved Talformat, amounts have the form of the browser's language, which
-// comes from Playwright's locale here. The stylist is a person of its own
-// (support/global-setup.ts), so no other spec sees what these save.
+// page, in light and in dark, also in a hue on a tinted base and with the
+// reasons on them of square corners, the glass menu's accent, the number
+// font and, in dark, the inverted menu. With no saved Talformat, amounts
+// have the form of the browser's language, which comes from Playwright's
+// locale here. The stylist is a person of its own (support/global-setup.ts),
+// so no other spec sees what these save.
 
 import AxeBuilder from "@axe-core/playwright";
 import { sv, translator } from "@nortfox/i18n";
@@ -153,16 +155,32 @@ for (const mode of ["light", "dark"] as const) {
     // Four runs of axe over every control, each after a load.
     test.setTimeout(90_000);
     await signInStylist(page);
-    // The default look, and then one where each lock holds, with its reason on the page.
-    for (const values of [{ mode }, { mode, style: "lyra", menu: "inverted-translucent", body: "playfair-display" }] as const) {
+    // The default look, and then a hue on a tinted base, whose shades the contrast check moves, with four settings that
+    // the look decides: each has its reason on the page.
+    const reasons = [
+      t("appearance.lock.lyra-square-corners"),
+      t("appearance.lock.translucent-menu-accent"),
+      t("appearance.numbers-in-inter", { font: t("appearance.font.raleway") }),
+      ...(mode === "dark" ? [t("appearance.lock.dark-inverted-menu")] : []),
+    ];
+    for (const { values, shown } of [
+      { values: { mode }, shown: [] },
+      { values: { mode, base: "olive", accent: "red", style: "lyra", menu: "inverted-translucent", body: "raleway" }, shown: reasons },
+    ] as const) {
       await saveAppearance(page, values);
       await page.goto("/");
       await expect.poll(async () => (await look(page)).dark).toBe(mode === "dark");
       await openPanel(page);
       await expect(setting(page, FORMAT)).toBeVisible();
+      for (const reason of shown) {
+        await expect(panel(page).getByText(reason, { exact: true })).toBeVisible();
+      }
       expect(await violations(page), `the side panel with ${JSON.stringify(values)}`).toEqual([]);
       await gotoAppearance(page);
       await expect.poll(async () => (await look(page)).dark).toBe(mode === "dark");
+      for (const reason of shown) {
+        await expect(page.locator("#content").getByText(reason, { exact: true })).toBeVisible();
+      }
       expect(await violations(page), `Mitt utseende with ${JSON.stringify(values)}`).toEqual([]);
     }
     await resetAppearance(page);

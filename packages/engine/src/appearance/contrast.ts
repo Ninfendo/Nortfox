@@ -67,7 +67,9 @@ export const CONTRAST_PAIRS: readonly ContrastPair[] = [
   ...[1, 2, 3, 4, 5].map((index) => adjusted(`chart-${String(index)}`, "card", 3)),
   adjusted("primary-foreground", "primary", 4.5),
   adjusted("sidebar-primary-foreground", "sidebar-primary", 4.5),
+  // A link stands on the page, and on a popup and a side panel, which are lighter than the page in dark.
   adjusted("link", "background", 4.5),
+  adjusted("link", "popover", 4.5),
   adjusted("destructive-ink", "destructive-tint", 4.5),
   adjusted("ok-ink", "ok-tint", 4.5),
   adjusted("warning-ink", "warning-tint", 4.5),

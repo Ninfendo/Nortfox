@@ -2,15 +2,16 @@
 
 // The fonts of the theme switcher (issue #13, I9; docs/design/theming.md,
 // Typsnitt; rules.md, section 1, Tabular digits). A body font with no
-// tabular digits, such as Raleway, gives the numbers Inter: an amount
-// cell's computed font is Inter, with digits of one width, and a note under
-// Brödtext says so, with the font's name. The heading font is every
-// heading's: the page's title, a dialog's and the panel's, and inherit is
-// the body font. That each of the 26 fonts' files loads is
+// tabular digits, such as Raleway, gives the numbers Inter: the computed
+// font of an amount in a table's cell is Inter, with digits of one width,
+// and a note under Brödtext says so, with the font's name. The heading font
+// is every heading's: the page's title, a dialog's and the panel's, and
+// inherit is the body font. That each of the 26 fonts' files loads is
 // e2e/appearance.spec.ts's.
 
 import { FONTS } from "@nortfox/engine";
 import { sv, translator, type TextKey } from "@nortfox/i18n";
+import { Amount } from "@nortfox/ui";
 import { beforeEach, describe, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { appearanceServer, ownAppearance } from "../../test/appearance-server.ts";
@@ -29,8 +30,8 @@ const PAGES = {
     <table>
       <tbody>
         <tr>
-          <td data-testid="amount" className="font-num tabular-nums">
-            1234,50
+          <td>
+            <Amount data-testid="amount" minor={123450n} currency="SEK" allSek />
           </td>
         </tr>
       </tbody>
@@ -58,6 +59,7 @@ describe("the body font (I9)", () => {
     await option("Typsnitt Brödtext", "Raleway").click();
     await expect.poll(() => fontOf(document.body)).toBe("Raleway");
     expect(fontOf(amount())).toBe("Inter");
+    expect(getComputedStyle(amount()).fontVariantNumeric).toBe("tabular-nums");
     const note = page.getByText(`Raleway ${NOTE}`);
     await expect.element(note).toBeVisible();
     const described = (setting("Typsnitt Brödtext").element().getAttribute("aria-describedby") ?? "").split(" ").map((id) => document.getElementById(id)?.textContent);

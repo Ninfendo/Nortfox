@@ -7,9 +7,12 @@
 // for the connection, or its failure with "Försök igen"), and the footer's
 // two parts, whose values they are and "Återställ". The footer tells
 // nothing until the values have come. The frame reads the values once, and
-// both take them from there (app/appearance.ts).
+// both take them from there (app/appearance.ts). When "Försök igen" has
+// read the values, the button goes with the failure: the first setting,
+// Läge, takes the focus that it had.
 
 import { Button } from "@nortfox/ui";
+import { useLayoutEffect, useRef } from "react";
 import { useFrameAppearance } from "../app/appearance.ts";
 import { Loading } from "../app/loading.tsx";
 import { useTexts } from "../app/texts.tsx";
@@ -20,11 +23,34 @@ export function Switcher({ level }: { readonly level: 2 | 3 }) {
   const { t } = useTexts();
   const appearance = useFrameAppearance();
   const { values, failure, waits, retry, retrying } = appearance;
+  const controls = useRef<HTMLDivElement>(null);
+  const retried = useRef(false);
+  const shown = values !== undefined;
+  useLayoutEffect(() => {
+    if (!shown || !retried.current) {
+      return;
+    }
+    retried.current = false;
+    // Focus that the person moved on meanwhile stays where it is.
+    if (document.activeElement === document.body) {
+      controls.current?.querySelector<HTMLElement>("[role=radio][aria-checked=true]")?.focus();
+    }
+  }, [shown]);
   if (values !== undefined) {
-    return <AppearanceControls appearance={appearance} values={values} level={level} />;
+    return <AppearanceControls appearance={appearance} values={values} level={level} ref={controls} />;
   }
   if (failure !== undefined) {
-    return <RowFailure failure={failure} failedText={t("appearance.look-failed")} onRetry={retry} busy={retrying} />;
+    return (
+      <RowFailure
+        failure={failure}
+        failedText={t("appearance.look-failed")}
+        onRetry={() => {
+          retried.current = true;
+          retry();
+        }}
+        busy={retrying}
+      />
+    );
   }
   return waits ? (
     <p role="status" className="text-sm text-muted-foreground">

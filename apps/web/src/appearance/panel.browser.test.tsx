@@ -17,13 +17,13 @@
 // frame or changes. What the panel saves is appearance/save.browser.test.tsx.
 
 import type { AppearanceValues, MyAppearance, Session } from "@nortfox/client";
-import { APPEARANCE_SETTINGS, BASE_COLOURS, DEFAULT_APPEARANCE, HUES } from "@nortfox/engine";
+import { APPEARANCE_SETTINGS, BASE_COLOURS, DEFAULT_APPEARANCE, HUES, SHADCN_THEMES } from "@nortfox/engine";
 import { sv, translator, type TextKey } from "@nortfox/i18n";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { appearanceServer, ownAppearance } from "../../test/appearance-server.ts";
 import { setColourScheme } from "../../test/colour-scheme.ts";
-import { motionEnded } from "../../test/contrast.ts";
+import { motionEnded, textContrast } from "../../test/contrast.ts";
 import { ANOTHER_IN_COMPANY, COMPANY, COMPANY_B, SESSION_IN_B, SESSION_IN_COMPANY, companiesPage, deferred, meIn, refusal } from "../../test/fake-client.ts";
 import { dropped, goOffline, goOnline } from "../../test/online.ts";
 import { renderApp } from "../../test/render-app.tsx";
@@ -82,6 +82,35 @@ function optionsOf(id: (typeof SETTINGS)[number][1]): string[] {
   }
   return APPEARANCE_SETTINGS[id].map((value) => (value === "inherit" ? t("appearance.heading.inherit") : word(`${String(NAMES[id])}.${value}`)));
 }
+
+/** An option of a setting, by the two names. */
+type Choice = readonly [string, string];
+
+/** Choices that move the value in force of a setting from outside its group; the option in force of the setting before it; and its own, with the one that ArrowRight gives. */
+const MOVED: readonly { readonly of: string; readonly saved: Partial<AppearanceValues>; readonly choices: readonly (Choice | "Återställ")[]; readonly before: Choice; readonly stop: readonly [string, string, string] }[] = [
+  {
+    of: "Hörn, once Rhea has no Stora",
+    saved: {},
+    choices: [
+      ["Hörn", "Stora"],
+      ["Stil", "Rhea"],
+    ],
+    before: ["Diagramfärger", "Neutral"],
+    stop: ["Hörn", "Stilens", "Inga"],
+  },
+  {
+    of: "Meny Färg, once Mörkt has no inverted menu",
+    saved: {},
+    choices: [
+      ["Meny Färg", "Inverterat glas"],
+      ["Läge", "Mörkt"],
+    ],
+    before: ["Tabeller Radfärg", "Åtgärd"],
+    stop: ["Meny Färg", "Glas", "Standard"],
+  },
+  { of: "Stil, after Återställ", saved: {}, choices: [["Stil", "Sera"], "Återställ"], before: ["Läge", "Ljust"], stop: ["Stil", "Nova", "Maia"] },
+  { of: "Basfärg, after Återställ from saved values", saved: { base: "taupe", accent: "taupe" }, choices: ["Återställ"], before: ["Stil", "Nova"], stop: ["Basfärg", "Neutral", "Sten"] },
+];
 
 /** The name that `labelled` takes from the elements that aria-labelledby gives, or from aria-label. */
 function nameOf(labelled: Element): string {
@@ -158,6 +187,41 @@ describe.each(["the panel", "Mitt utseende"] as const)("the switcher in %s (I33)
     await userEvent.keyboard("{Tab}");
     await expect.element(option("Basfärg", "Neutral")).toHaveFocus();
     await expect.poll(() => updateMyAppearance.mock.calls.length).toBe(1);
+  });
+
+  it.each(MOVED)("has the Tab stop on the value in force, whose arrows move on from it, also when another choice changed it: $of", async ({ saved, choices, before, stop: [name, chosen, next] }) => {
+    await show(place, ownAppearance(saved));
+    for (const choice of choices) {
+      if (choice === "Återställ") {
+        await page.getByRole("button", { name: choice }).click();
+      } else {
+        const [changed, to] = choice;
+        await option(changed, to).click();
+      }
+    }
+    await expect.element(option(name, chosen)).toBeChecked();
+    (option(...before).element() as HTMLElement).focus();
+    await userEvent.keyboard("{Tab}");
+    await expect.element(option(name, chosen)).toHaveFocus();
+    await userEvent.keyboard("{ArrowRight}");
+    await expect.element(option(name, next)).toHaveFocus();
+    await expect.element(option(name, next)).toBeChecked();
+  });
+
+  it("has one Tab stop in each group, on the value in force, also when another tab's values came while focus was elsewhere", async () => {
+    const { updateMyAppearance } = await show(place);
+    const content = document.getElementById("content");
+    content?.focus();
+    expect(document.activeElement).toBe(content);
+    // Another tab saves, and this one reads the values when it gains focus.
+    await updateMyAppearance({ ...DEFAULT_APPEARANCE, style: "sera", base: "olive", accent: "red", body: "lora" }, { idempotencyKey: "made-up" });
+    window.dispatchEvent(new Event("focus"));
+    await expect.element(option("Stil", "Sera")).toBeChecked();
+    // Back into the switcher, whose controls Base UI takes out of the Tab order while focus is outside the panel.
+    (page.getByRole("button", { name: "Återställ" }).element() as HTMLElement).focus();
+    const those = (which: string) => groups().map((group) => [...group.querySelectorAll(`[role=radio]${which}`)].map((radio) => `${nameOf(group)}: ${nameOf(radio) || radio.textContent}`));
+    await expect.poll(() => those('[tabindex="0"]')).toEqual(those("[aria-checked=true]"));
+    expect(those('[tabindex="0"]')).toContainEqual(["Stil: Sera"]);
   });
 
   it("names each swatch with its colour, and writes the chosen name beside the heading", async () => {
@@ -268,7 +332,21 @@ describe.each(["the panel", "Mitt utseende"] as const)("the switcher in %s (I33)
     await expect.element(page.getByText("Egna inställningar")).toBeVisible();
   });
 
-  it("shows the failure of a first read in place of the controls, and the controls once Försök igen has read the values", async () => {
+  it("draws each choice of Diagramfärger in the shades that the look gives a chart, and not in others", async () => {
+    // Gul's three lightest shades fail 3:1 on a card in light, so the look's differ from the theme data's.
+    await show(place, ownAppearance({ chart: "yellow" }));
+    const shades = () => [...option("Diagramfärger", "Gul").element().querySelectorAll("[data-slot=radio-swatch-fill] > span")].map((shade) => getComputedStyle(shade).backgroundColor);
+    const charts = () => [1, 2, 3, 4, 5].map((at) => document.documentElement.style.getPropertyValue(`--chart-${String(at)}`));
+    expect(shades()).toEqual(charts());
+    expect(shades()).not.toContain(SHADCN_THEMES.yellow.light["chart-1"]);
+    await option("Läge", "Mörkt").click();
+    await expect.poll(shades).toEqual(charts());
+  });
+
+  it.each([
+    ["Läge, whose place the button had", false],
+    ["where the person moved it meanwhile", true],
+  ])("shows the failure of a first read in place of the controls, and the controls once Försök igen has read the values, with focus on %s", async (_where, moves) => {
     let answer = deferred<MyAppearance>();
     const server = appearanceServer(undefined, { getMyAppearance: () => answer.promise });
     await renderApp(server.client, place === "the panel" ? "/" : PAGE);
@@ -283,10 +361,17 @@ describe.each(["the panel", "Mitt utseende"] as const)("the switcher in %s (I33)
     const alert = page.getByRole("alert");
     await expect.element(alert.getByText(t("appearance.look-failed"))).toBeVisible();
     answer = deferred<MyAppearance>();
-    await alert.getByRole("button", { name: t("outside.retry") }).click();
-    answer.resolve(ownAppearance({ style: "mira" }));
+    const retry = alert.getByRole("button", { name: t("outside.retry") });
+    await retry.click();
+    await expect.element(retry).toHaveFocus();
+    const start = page.getByRole("link", { name: t("start.title") });
+    if (moves) {
+      (start.element() as HTMLElement).focus();
+    }
+    answer.resolve(ownAppearance({ style: "mira", mode: "dark" }));
     await expect.element(option("Stil", "Mira")).toBeChecked();
     expect(page.getByRole("alert").elements()).toEqual([]);
+    await expect.element(moves ? start : option("Läge", "Mörkt")).toHaveFocus();
   });
 });
 
@@ -324,6 +409,33 @@ describe("the side panel", () => {
     await userEvent.keyboard("{Escape}");
     await expect.element(panel()).not.toBeInTheDocument();
     await expect.element(start).toHaveFocus();
+  });
+
+  it("takes focus to Stäng when Utseende is chosen in the user menu while it is open already, also after a switch of company", async () => {
+    const { client } = movingServer();
+    await renderApp(client, "/");
+    await openPanel();
+    await chooseInUserMenu("Utseende");
+    await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+    await expect.element(closePanel()).toHaveFocus();
+    await switcher().click();
+    await page.getByRole("option", { name: startOfName(COMPANY_B.name) }).click();
+    await expect.element(switcher(COMPANY_B.name)).toHaveFocus();
+    await chooseInUserMenu("Utseende");
+    await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+    await expect.element(closePanel()).toHaveFocus();
+    await expect.element(panel()).toBeVisible();
+  });
+
+  it("has a link that holds 4.5:1 on it in every mode, also in a theme colour whose link is lighter there than on the page (WCAG 2.2, 1.4.3)", async () => {
+    await show("the panel", ownAppearance({ accent: "red", base: "olive" }));
+    await motionEnded();
+    const link = panel().getByRole("link", { name: "Öppna som sida" });
+    expect(textContrast(link.element())).toBeGreaterThanOrEqual(4.5);
+    await option("Läge", "Mörkt").click();
+    await expect.poll(() => document.documentElement.classList.contains("dark")).toBe(true);
+    await motionEnded();
+    expect(textContrast(link.element())).toBeGreaterThanOrEqual(4.5);
   });
 
   it("lets Tab leave it at both ends and come back, and stays open", async () => {
@@ -405,6 +517,53 @@ describe("the side panel", () => {
     }
     await closePanel().click();
     await expect.element(panel()).not.toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: t("frame.open-menu") })).toHaveFocus();
+  });
+
+  it("becomes the sheet when the window goes under 768 px with focus in it, whose settings Tab still reaches, and the panel again", async () => {
+    await show("the panel");
+    (option("Läge", "Ljust").element() as HTMLElement).focus();
+    await page.viewport(683, 768);
+    await expect.poll(() => panel().element().getBoundingClientRect().width).toBe(683);
+    await expect.element(option("Läge", "Ljust")).toHaveFocus();
+    await userEvent.keyboard("{Tab}");
+    await expect.element(option("Stil", "Nova")).toHaveFocus();
+    await page.viewport(1280, 800);
+    await expect.poll(() => panel().element().getBoundingClientRect().width).toBe(420);
+    await userEvent.keyboard("{Tab}");
+    await expect.element(option("Basfärg", "Neutral")).toHaveFocus();
+  });
+
+  it.each(["the page's content", "the menu's toggle"])("closes when the window goes under 768 px with focus on %s, which keeps it, so no sheet covers what the person uses", async (where) => {
+    await show("the panel");
+    const toggle = page.getByRole("button", { name: t("frame.menu"), exact: true });
+    const used = where === "the menu's toggle" ? toggle.element() : document.getElementById("content");
+    (used as HTMLElement).focus();
+    await page.viewport(683, 768);
+    await expect.element(panel()).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(used);
+    expect(used?.closest("[aria-hidden=true], [inert]")).toBeNull();
+    // It does not come back by itself, and opens as the sheet, whose settings Tab reaches.
+    await page.viewport(1280, 800);
+    await expect.element(userMenuButton()).toBeVisible();
+    expect(panel().elements()).toEqual([]);
+    await page.viewport(683, 768);
+    await openPanel();
+    await expect.element(closePanel()).toHaveFocus();
+    await userEvent.keyboard("{Tab}");
+    await expect.element(option("Läge", "Ljust")).toHaveFocus();
+  });
+
+  it("closes when the window goes under 768 px while Kortkommandon is open over it, so no dialog stands under another", async () => {
+    await show("the panel");
+    await userEvent.keyboard("?");
+    const shortcuts = page.getByRole("dialog", { name: t("shortcuts.title") });
+    await expect.element(shortcuts.getByRole("button", { name: t("dialog.close") })).toHaveFocus();
+    await page.viewport(683, 768);
+    await expect.element(panel()).not.toBeInTheDocument();
+    await expect.element(shortcuts.getByRole("button", { name: t("dialog.close") })).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(shortcuts).not.toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: t("frame.open-menu") })).toHaveFocus();
   });
 

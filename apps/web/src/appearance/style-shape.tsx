@@ -5,8 +5,9 @@
 // button, at half their size, with the corners, the height and the shadow
 // that the style's own file gives them (packages/ui/vendor/shadcn, at the
 // base colours' radius of 10 px). It is drawn in the page's own colours, so
-// it shows the style's shape alone. The numbers are a picture of those
-// files, not a rule: no screen reads them.
+// it shows the style's shape alone, and in the system's own with a contrast
+// theme, which takes a background's colour away. The numbers are a picture
+// of those files, not a rule: no screen reads them.
 
 import type { Style } from "@nortfox/engine";
 import { cn } from "@nortfox/ui";
@@ -29,7 +30,7 @@ const SHAPES: Readonly<Record<Style, Shape>> = {
   mira: { card: 5, control: 4, height: 14, shadow: false },
   luma: { card: 13, control: 9, height: 18, shadow: true },
   sera: { card: 0, control: 0, height: 20, shadow: true },
-  rhea: { card: 9, control: 8, height: 16, shadow: true },
+  rhea: { card: 12, control: 8, height: 16, shadow: true },
 };
 
 export function StyleShape({ of }: { readonly of: Style }) {
@@ -37,10 +38,10 @@ export function StyleShape({ of }: { readonly of: Style }) {
   const part = { borderRadius: control, height };
   return (
     <span className={cn("flex h-12 w-full max-w-[72px] flex-col justify-center gap-1.5 border border-border bg-card p-2", shadow && "shadow-sm")} style={{ borderRadius: card }}>
-      <span className="h-1 w-8 shrink-0 rounded-full bg-muted-foreground" />
+      <span className="h-1 w-8 shrink-0 rounded-full bg-muted-foreground forced-colors:bg-[CanvasText]" />
       <span className="flex gap-1">
         <span className="min-w-0 flex-1 border border-input" style={part} />
-        <span className="w-5 shrink-0 bg-primary" style={part} />
+        <span className="w-5 shrink-0 bg-primary forced-colors:bg-[CanvasText]" style={part} />
       </span>
     </span>
   );

@@ -227,7 +227,8 @@ export const sv = {
   // the dialog's line, its keys and their actions, and "Kortkommandon med
   // en tangent" are app-shell.md's; the switch's name is provisional
   // there. The keys' own signs are texts too, so no screen holds a literal.
-  // A failed change of the language, a failed read of the switch, and the
+  // A failed change of the language, a failed read of the switch and of the
+  // theme switcher's values ("Utseendet kunde inte visas."), and the
   // offline bars of the frame and of the company picker are NortFox's own,
   // provisional. The status of a save is theming.md's.
   "user-menu.language": "Språk",

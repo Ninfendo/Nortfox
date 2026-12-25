@@ -26,8 +26,8 @@
 // until a company can set a style (slice 4g), so the default is the answer
 // of getMyAppearance then.
 // A change of the person, a logout among them, drops what waits: no change
-// of the last person's is sent for the next. A session that could not be
-// read is no change of the person.
+// of the last person's is sent for the next, or shows to them. A session
+// that could not be read is no change of the person.
 
 import type { AppearanceValues, FieldProblem, MyAppearance } from "@nortfox/client";
 import { DEFAULT_APPEARANCE } from "@nortfox/engine";
@@ -84,6 +84,12 @@ interface Saves {
   due: Write | undefined;
 }
 
+/** What shows of the changes, and the person whose changes they are. */
+interface Kept {
+  readonly person: string | undefined;
+  readonly shown: ShownChanges;
+}
+
 const NO_CHANGES: ShownChanges = { changed: undefined, source: undefined, status: undefined, problems: [] };
 /** The change of a write, shown while it waits and runs. */
 const showing = ({ values, source }: Write): ShownChanges => ({ changed: values, source, status: "saving", problems: [] });
@@ -97,7 +103,13 @@ export function AppearanceChangesProvider({ children }: { readonly children: Rea
   const cache = useQueryClient();
   const { state } = useSession();
   const person = personOf(state);
-  const [shown, setShown] = useState<ShownChanges>(NO_CHANGES);
+  const [kept, setKept] = useState<Kept>({ person, shown: NO_CHANGES });
+  // Another person, or none: React renders again before anything below does, so no part of the page ever sees the last
+  // one's change.
+  if (person !== undefined && person !== kept.person) {
+    setKept({ person, shown: NO_CHANGES });
+  }
+  const { shown } = kept;
   const saves = useRef<Saves>(newSaves());
   // The cache of the company that the tab shows, for a save that ends after a move.
   const cacheNow = useRef(cache);
@@ -113,7 +125,6 @@ export function AppearanceChangesProvider({ children }: { readonly children: Rea
     personNow.current = person;
     saveWait.stop(saves.current.wait);
     saves.current = newSaves();
-    setShown(NO_CHANGES);
   }, [person]);
   useEffect(
     () => () => {
@@ -122,6 +133,9 @@ export function AppearanceChangesProvider({ children }: { readonly children: Rea
     [],
   );
   const ways = useMemo(() => {
+    const setShown = (next: ShownChanges) => {
+      setKept((last) => ({ ...last, shown: next }));
+    };
     const save = async (mine: Saves, write: Write): Promise<void> => {
       mine.running = true;
       let saved: MyAppearance | undefined;

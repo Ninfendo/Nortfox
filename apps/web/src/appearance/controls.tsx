@@ -16,8 +16,9 @@
 // them. In System, which may be light or dark, an inverted menu can be
 // picked, and the reason says what dark does while it is.
 // Each base colour offers its own grey as the theme colour and for the
-// charts, so a change of the base takes a grey along. The swatches are the
-// theme data's own colours in the mode that the page shows. Talformat stands
+// charts, so a change of the base takes a grey along. The swatches show the
+// mode that the page shows: a hue as the theme data has it, and a chart's
+// five shades as the look gives them, after the AA adjustment. Talformat stands
 // last. Its examples are one made-up amount, drawn as every amount is, each
 // in its own choice's form: the default's in the form that the browser gives
 // now.
@@ -27,7 +28,7 @@ import { APPEARANCE_SETTINGS, HUES, SHADCN_THEMES, resolveAppearance, type Appea
 import type { TextKey } from "@nortfox/i18n";
 import { Amount, cn, FieldDescription, FieldError, RadioGroup, RadioOption, RadioSwatch, RadioTile, useMediaQuery } from "@nortfox/ui";
 import { Lock } from "lucide-react";
-import { useId, type ReactNode } from "react";
+import { useId, type ReactNode, type Ref } from "react";
 import type { Appearance } from "../app/appearance.ts";
 import { DARK_SCHEME } from "../app/look.ts";
 import { NumberFormOf } from "../app/number-format.tsx";
@@ -191,17 +192,26 @@ function swatchOf(colour: ThemeColour, mode: ModeName): readonly string[] {
   return [isHue(colour) ? SHADCN_THEMES[colour][mode].primary : SHADCN_THEMES[colour][mode]["muted-foreground"]];
 }
 
-/** The five shades that a chart in the colour has. */
-function chartOf(colour: ThemeColour, mode: ModeName): readonly string[] {
-  const shades = SHADCN_THEMES[colour][mode];
-  return [shades["chart-1"], shades["chart-2"], shades["chart-3"], shades["chart-4"], shades["chart-5"]];
+/** The tokens of a chart's five shades. */
+const CHART_TOKENS = ["chart-1", "chart-2", "chart-3", "chart-4", "chart-5"] as const;
+
+/** The five shades that a chart has with these values and the chart colour `chart`: the look's, after the AA adjustment. */
+function chartOf(values: AppearanceValues, chart: ThemeColour, mode: ModeName): readonly string[] {
+  const { tokens } = resolveAppearance({ ...values, chart })[mode];
+  return CHART_TOKENS.map((token) => String(tokens[token]));
 }
 
-/** Talformat's example, in the form of the choice that it stands at. It can be marked and copied, as every amount can. */
+/**
+ * Talformat's example, in the form of the choice that it stands at. It can be
+ * marked and copied, as every amount can: it lies over the radio's hit area,
+ * so a drag may start at its first character. The label around it is
+ * selectable too, since the browser then takes a drag over its text as no
+ * click on it, and the form is not chosen.
+ */
 function Example({ of }: { readonly of: AppearanceValues["numberFormat"] }) {
   return (
     <NumberFormOf setting={of}>
-      <Amount minor={-123450n} currency="SEK" allSek className="select-text" />
+      <Amount minor={-123450n} currency="SEK" allSek className="relative z-10" />
     </NumberFormOf>
   );
 }
@@ -211,9 +221,10 @@ export interface AppearanceControlsProps {
   readonly values: AppearanceValues;
   /** The level of a setting's heading: 2 under a page's title, 3 under the panel's. */
   readonly level: 2 | 3;
+  readonly ref: Ref<HTMLDivElement>;
 }
 
-export function AppearanceControls({ appearance, values, level }: AppearanceControlsProps) {
+export function AppearanceControls({ appearance, values, level, ref }: AppearanceControlsProps) {
   const texts = useTexts();
   const { t } = texts;
   const dark = useMediaQuery(DARK_SCHEME);
@@ -242,7 +253,7 @@ export function AppearanceControls({ appearance, values, level }: AppearanceCont
   const accentLock = lock(["translucent-menu-accent"]);
   const bodyName = word(`font.${values.body}`);
   return (
-    <div className="flex flex-col gap-6">
+    <div ref={ref} className="flex flex-col gap-6">
       <Setting heading={t("appearance.setting.mode")} level={level} error={errorOf("mode")}>
         {(named) => <Options named={named} ids={APPEARANCE_SETTINGS.mode} value={values.mode} name={(id) => word(`mode.${id}`)} onChoose={(id) => { change({ mode: id }); }} columns="short" />}
       </Setting>
@@ -283,7 +294,7 @@ export function AppearanceControls({ appearance, values, level }: AppearanceCont
             value={resolved.chart}
             name={colour}
             onChoose={(chart) => { change({ chart }); }}
-            colours={(id) => chartOf(id, mode)}
+            colours={(id) => chartOf(values, id, mode)}
           />
         )}
       </Setting>
@@ -384,7 +395,7 @@ export function AppearanceControls({ appearance, values, level }: AppearanceCont
         {(named) => (
           <Choices named={named} value={values.numberFormat} onChoose={(numberFormat) => { change({ numberFormat }); }} className="grid gap-y-1">
             {APPEARANCE_SETTINGS.numberFormat.map((id) => (
-              <RadioOption key={id} value={id}>
+              <RadioOption key={id} value={id} className="select-text">
                 {id === "browser" && <>{t("appearance.number-format.browser")} </>}
                 <Example of={id} />
               </RadioOption>

@@ -11,10 +11,10 @@
 // and in place of a change that waits. The wait itself, the queue and the
 // moves to other companies are frame/shortcuts.browser.test.tsx's.
 
-import type { MyAppearance } from "@nortfox/client";
-import { DEFAULT_APPEARANCE } from "@nortfox/engine";
+import type { AppearanceValues, MyAppearance } from "@nortfox/client";
+import { APPEARANCE_SETTINGS, DEFAULT_APPEARANCE } from "@nortfox/engine";
 import { sv, translator } from "@nortfox/i18n";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { appearanceServer, ownAppearance } from "../../test/appearance-server.ts";
 import { deferred, refusal } from "../../test/fake-client.ts";
@@ -31,10 +31,44 @@ const FAILED = "Kunde inte spara. Ändringen gäller i den här webbläsaren til
 
 const root = () => document.documentElement;
 const isDark = () => root().classList.contains("dark");
+/** The address of "Mitt utseende". */
+const PAGE = "/settings/appearance";
 const token = (name: string) => root().style.getPropertyValue(name);
 /** The status line of the save, in the panel or on the page. */
 const status = () => page.getByRole("status").filter({ hasText: /^(Sparar\.|Sparat\.|Kunde inte spara\..*)$/u });
 const resetButton = () => page.getByRole("button", { name: "Återställ" });
+
+/** A choice of each setting of the switcher, and what it saves. */
+const CHOICES: readonly (readonly [name: string, choice: string, changed: Partial<AppearanceValues>])[] = [
+  ["Läge", "System", { mode: "system" }],
+  ["Stil", "Vega", { style: "vega" }],
+  // The base colour's own grey, which the theme colour and the chart colours are, moves with it (theming.md).
+  ["Basfärg", "Sten", { base: "stone", accent: "stone", chart: "stone" }],
+  ["Temafärg", "Himmelsblå", { accent: "sky" }],
+  ["Diagramfärger", "Ros", { chart: "rose" }],
+  ["Hörn", "Små", { radius: "small" }],
+  ["Tabeller Täthet", "Standard", { density: "standard" }],
+  ["Tabeller Radfärg", "Alla", { rowTint: "all" }],
+  ["Meny Färg", "Inverterad", { menu: "inverted" }],
+  ["Meny Accent", "Tydlig", { menuAccent: "bold" }],
+  ["Typsnitt Brödtext", "Lora", { body: "lora" }],
+  ["Typsnitt Rubriker", "Geist", { heading: "geist" }],
+  ["Talformat", "-1,234.50", { numberFormat: "comma-point" }],
+];
+
+// The first page of the file loads the app's files and the style's, which Tailwind compiles then, and draws every
+// control for the first time. On a busy machine that alone takes longer than a test may, so no test pays for it.
+beforeAll(async () => {
+  const { shown } = await renderApp(appearanceServer().client, PAGE);
+  await vi.waitFor(
+    () => {
+      expect(setting("Läge").elements()).toHaveLength(1);
+      expect([...root().classList]).toContain("style-nova");
+    },
+    { timeout: 50_000 },
+  );
+  await shown.unmount();
+}, 60_000);
 
 beforeEach(async () => {
   await page.viewport(1280, 800);
@@ -45,10 +79,17 @@ afterEach(() => {
   window.dispatchEvent(new Event("online"));
 });
 
-/** Opens the panel for a person who has saved `saved`. */
+/** Opens the panel for a person of `server`. */
 async function openFor(server: ReturnType<typeof appearanceServer>) {
   const app = await renderApp(server.client, "/");
   await openPanel();
+  return app;
+}
+
+/** Shows "Mitt utseende" for a person of `server`: the same controls, with no menu to open first, which a busy machine takes seconds for. */
+async function pageFor(server: ReturnType<typeof appearanceServer>) {
+  const app = await renderApp(server.client, PAGE);
+  await expect.element(setting("Läge")).toBeVisible();
   return app;
 }
 
@@ -56,7 +97,7 @@ describe("a choice in the theme switcher", () => {
   it("applies at once with no navigation, and is saved once after 400 ms, with every value and a key (I4, D33)", async () => {
     const wait = holdSaveWait();
     const server = appearanceServer();
-    const { location } = await openFor(server);
+    const { location } = await pageFor(server);
     const loads = performance.getEntriesByType("navigation").length;
     await option("Läge", "Mörkt").click();
     expect(isDark()).toBe(true);
@@ -77,52 +118,26 @@ describe("a choice in the theme switcher", () => {
     const [values, options] = server.updateMyAppearance.mock.calls[0] ?? [];
     expect(values).toEqual({ ...DEFAULT_APPEARANCE, mode: "dark", radius: "large", accent: "green" });
     expect(options?.idempotencyKey).toMatch(UUID);
-    expect(location()).toBe("/");
+    expect(location()).toBe(PAGE);
     expect(performance.getEntriesByType("navigation")).toHaveLength(loads);
   });
 
-  it("saves the choice of each setting as that setting's value", async () => {
+  // A test for each setting: a choice changes the look of the whole page, and thirteen of them in one test take a busy
+  // machine longer than a test may.
+  it.each(CHOICES)("saves the choice of %s, %s, as its value, and every other value as it was", async (name, choice, changed) => {
     const wait = holdSaveWait();
     const server = appearanceServer();
-    await openFor(server);
-    for (const [name, choice] of [
-      ["Läge", "System"],
-      ["Stil", "Vega"],
-      ["Basfärg", "Sten"],
-      ["Temafärg", "Himmelsblå"],
-      ["Diagramfärger", "Ros"],
-      ["Hörn", "Små"],
-      ["Tabeller Täthet", "Standard"],
-      ["Tabeller Radfärg", "Alla"],
-      ["Meny Färg", "Inverterad"],
-      ["Meny Accent", "Tydlig"],
-      ["Typsnitt Brödtext", "Lora"],
-      ["Typsnitt Rubriker", "Geist"],
-      ["Talformat", "-1,234.50"],
-    ] as const) {
-      await option(name, choice).click();
-      await expect.element(option(name, choice), { message: name }).toBeChecked();
-    }
+    await pageFor(server);
+    await option(name, choice).click();
+    await expect.element(option(name, choice)).toBeChecked();
     wait.end();
     await expect.element(status()).toHaveTextContent("Sparat.");
-    expect(server.updateMyAppearance.mock.calls.map(([values]) => values)).toEqual([
-      {
-        ...DEFAULT_APPEARANCE,
-        mode: "system",
-        style: "vega",
-        base: "stone",
-        accent: "sky",
-        chart: "rose",
-        radius: "small",
-        density: "standard",
-        rowTint: "all",
-        menu: "inverted",
-        menuAccent: "bold",
-        body: "lora",
-        heading: "geist",
-        numberFormat: "comma-point",
-      },
-    ]);
+    expect(server.updateMyAppearance.mock.calls.map(([values]) => values)).toEqual([{ ...DEFAULT_APPEARANCE, ...changed }]);
+  });
+
+  it("has such a test for each of its settings", () => {
+    expect(new Set(CHOICES.flatMap(([, , changed]) => Object.keys(changed)))).toEqual(new Set(Object.keys(APPEARANCE_SETTINGS)));
+    expect(CHOICES).toHaveLength(Object.keys(APPEARANCE_SETTINGS).length);
   });
 
   it("gives each save a key of its own", async () => {
@@ -145,12 +160,7 @@ describe("a choice in the theme switcher", () => {
     const detail = "Fältet /style måste vara ett av: vega, nova.";
     const updateMyAppearance = vi.fn<() => Promise<MyAppearance>>(() => Promise.reject(refusal(400, "invalid-value", "Made up", { errors: [{ pointer: "/style", code: "invalid-value", detail }] })));
     const server = appearanceServer(undefined, { updateMyAppearance });
-    if (place === "the panel") {
-      await openFor(server);
-    } else {
-      await renderApp(server.client, "/settings/appearance");
-      await expect.element(setting("Stil")).toBeVisible();
-    }
+    await (place === "the panel" ? openFor(server) : pageFor(server));
     await option("Stil", "Maia").click();
     wait.end();
     const alert = page.getByRole("alert");
