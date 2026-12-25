@@ -1687,6 +1687,19 @@ describe("a change of the session's company on the page", () => {
     expect(getAuthorizationRequest).toHaveBeenCalledTimes(1);
   });
 
+  it("reads nothing when the session gets a company once the first deny has been answered: the answer used the request up, and the line of a page that leaves stays (#239)", async () => {
+    const { browser, calls, getAuthorizationRequest } = await withNoCompany();
+    getAuthorizationRequest.mockRejectedValue(refusal(422, "authorization-request-invalid", "Made-up detail."));
+    aSecondPasses();
+    await denyButton().click();
+    await expect.element(leavingLine()).toBeVisible();
+    browser.session = SESSION_IN_COMPANY;
+    await tabReads(calls, newsOfACompany);
+    await expect.element(leavingLine()).toBeVisible();
+    expect(startAgain().elements()).toEqual([]);
+    expect(getAuthorizationRequest).toHaveBeenCalledTimes(1);
+  });
+
   it("ends the read for the session's new company when a deny is sent while it runs: the answer uses the request up, and the read could then only say that it is gone", async () => {
     const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
     const deny = held<{ redirectTo: string }>();
