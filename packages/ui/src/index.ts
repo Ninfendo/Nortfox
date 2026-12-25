@@ -54,7 +54,7 @@ export {
   TooltipTrigger,
 } from "./components/popover.tsx";
 export { UiProvider } from "./components/provider.tsx";
-export { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./components/select.tsx";
+export { Select, SelectContent, SelectItem, SelectTrigger, SelectValue, type SelectItemProps, type SelectProps } from "./components/select.tsx";
 export {
   NARROW_SCREEN,
   Sidebar,

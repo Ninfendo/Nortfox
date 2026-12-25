@@ -3,15 +3,37 @@
 
 import { Select as SelectPrimitive } from "@base-ui/react/select";
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react";
+import { flushSync } from "react-dom";
 import { cn, type WithClassName } from "../cn.ts";
+
+export interface SelectProps<Value> extends Omit<SelectPrimitive.Root.Props<Value>, "value" | "defaultValue" | "onValueChange"> {
+  /** The value that is chosen, which the caller holds, and one of the options'. */
+  readonly value: Value;
+  /** Another value is chosen: never the one that is chosen already. */
+  readonly onValueChange: (value: Value) => void;
+}
 
 /**
  * One choice of a few, such as the profile page's "Avsnitt": a closed
  * control that opens a list. Only a choice in the open list, with Enter,
  * the space bar or a press, changes the value: no key on the closed control
- * does, since a choice may save or move at once.
+ * does, since a choice may save or move at once. For the same reason a
+ * choice of the option that is chosen already only closes the list.
  */
-export const Select = SelectPrimitive.Root;
+export function Select<Value>({ value, onValueChange, ...props }: SelectProps<Value>) {
+  return (
+    <SelectPrimitive.Root
+      {...props}
+      value={value}
+      onValueChange={(chosen) => {
+        // Base UI's type has null for a select whose choice can be cleared, which none here can.
+        if (chosen !== null && chosen !== value) {
+          onValueChange(chosen);
+        }
+      }}
+    />
+  );
+}
 
 /**
  * Whether a key types a character, so it is no name of a key and no
@@ -28,11 +50,19 @@ export function SelectTrigger({ className, children, ...props }: Omit<WithClassN
       data-slot="select-trigger"
       data-size="default"
       {...props}
-      // Base UI would choose the option that starts with the letter, with the list closed. The letter opens the list, as Enter does.
+      // With the list closed, Base UI would choose the option that starts with the letter. So the letter opens the list first, as
+      // Enter does, and Base UI then takes it as a letter typed in the open list: it moves the highlight, and changes no value.
+      // The next letter may come here too, before the list has the focus.
       onKeyDown={(event) => {
-        if (types(event)) {
-          event.preventBaseUIHandler();
-          event.currentTarget.click();
+        const control = event.currentTarget;
+        const closed = () => control.getAttribute("aria-expanded") !== "true";
+        if (types(event) && closed()) {
+          flushSync(() => {
+            control.click();
+          });
+          if (closed()) {
+            event.preventBaseUIHandler();
+          }
         }
       }}
       className={cn(
@@ -51,7 +81,13 @@ export function SelectValue({ className, ...props }: WithClassName<SelectPrimiti
   return <SelectPrimitive.Value data-slot="select-value" {...props} className={cn("cn-select-value", className)} />;
 }
 
-/** The open list, over its control, with an arrow at an end that has more. Its options stand in the group class, which holds each style's gutter. */
+/**
+ * The open list, over its control, with an arrow at an end that has more.
+ * Its options stand in the group class, which holds each style's gutter. It
+ * is opaque in every look, without shadcn's menu of glass, so what it covers
+ * never shows through its options. Its edge is a shadow, which a contrast
+ * theme drops, so it has an outline there.
+ */
 export function SelectContent({ className, children, ...props }: WithClassName<SelectPrimitive.Popup.Props>) {
   return (
     <SelectPrimitive.Portal>
@@ -61,7 +97,7 @@ export function SelectContent({ className, children, ...props }: WithClassName<S
           data-align-trigger
           {...props}
           className={cn(
-            "cn-select-content cn-select-content-logical cn-menu-target cn-menu-translucent relative isolate z-50 max-h-(--available-height) w-(--anchor-width) origin-(--transform-origin) overflow-x-hidden overflow-y-auto data-[align-trigger=true]:animate-none",
+            "cn-select-content cn-select-content-logical cn-menu-target relative isolate z-50 max-h-(--available-height) w-(--anchor-width) origin-(--transform-origin) overflow-x-hidden overflow-y-auto data-[align-trigger=true]:animate-none forced-colors:outline",
             className,
           )}
         >
@@ -78,12 +114,22 @@ export function SelectContent({ className, children, ...props }: WithClassName<S
   );
 }
 
-/** One option, with a check when it is the chosen one. */
-export function SelectItem({ className, children, ...props }: WithClassName<SelectPrimitive.Item.Props>) {
+export interface SelectItemProps extends Omit<WithClassName<SelectPrimitive.Item.Props>, "children" | "label"> {
+  /** The option's text, by whose letters the keys find it. */
+  readonly children: string;
+}
+
+/**
+ * One option, with a check when it is the chosen one. Its text is Base UI's
+ * label too: without one, the keys would go on finding the option by the
+ * text it had when the list first opened.
+ */
+export function SelectItem({ className, children, ...props }: SelectItemProps) {
   return (
     <SelectPrimitive.Item
       data-slot="select-item"
       {...props}
+      label={children}
       className={cn(
         "cn-select-item relative flex w-full cursor-default items-center select-none data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0",
         className,

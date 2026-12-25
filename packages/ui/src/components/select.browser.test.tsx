@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { sv, translator } from "@nortfox/i18n";
-import { describe, expect, it, vi } from "vitest";
+import { useState } from "react";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
+import { setForcedColours } from "../../test/forced-colours.ts";
 import { FieldLabel } from "./field.tsx";
 import { UiProvider } from "./provider.tsx";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./select.tsx";
@@ -15,38 +17,61 @@ const LABEL = t("user-menu.language");
 const ITEMS = { sv: t("language.sv"), en: t("language.en"), menu: t("frame.menu") };
 
 /** What a select tells its caller: the value that is chosen. */
-type Chosen = (value: string | null) => void;
+type Chosen = (value: string) => void;
 
-/** A labelled select with three options, of which Svenska is chosen. */
-async function shown(chosen: Chosen = vi.fn()) {
-  await render(
+/** A labelled select whose caller holds its value, which is Svenska's to begin with. */
+function Choice({ chosen, items = ITEMS }: { readonly chosen: Chosen; readonly items?: Readonly<Record<string, string>> }) {
+  const [value, setValue] = useState("sv");
+  return (
     <UiProvider>
       <FieldLabel htmlFor="choice">{LABEL}</FieldLabel>
       <Select
-        items={ITEMS}
-        defaultValue="sv"
-        onValueChange={(value) => {
-          chosen(value);
+        items={items}
+        value={value}
+        onValueChange={(next) => {
+          setValue(next);
+          chosen(next);
         }}
       >
         <SelectTrigger id="choice" className="w-48">
           <SelectValue />
         </SelectTrigger>
         <SelectContent className="max-w-96">
-          {Object.entries(ITEMS).map(([value, text]) => (
-            <SelectItem key={value} value={value}>
+          {Object.entries(items).map(([one, text]) => (
+            <SelectItem key={one} value={one}>
               {text}
             </SelectItem>
           ))}
         </SelectContent>
       </Select>
-    </UiProvider>,
+    </UiProvider>
   );
-  return page.getByRole("combobox", { name: LABEL });
+}
+
+const trigger = () => page.getByRole("combobox", { name: LABEL });
+
+/** Shows the select with its three options. */
+async function shown(chosen: Chosen = vi.fn()) {
+  await render(<Choice chosen={chosen} />);
+  return trigger();
 }
 
 const list = () => page.getByRole("listbox");
 const option = (name: string) => page.getByRole("option", { name, exact: true });
+
+/** The popup of the open list. */
+const popup = () => list().element().closest("[data-slot=select-content]") ?? document.body;
+
+/** Presses letters with no time between them: the next one comes before the open list has the focus. */
+function typeAtOnce(letters: string): void {
+  for (const key of letters) {
+    document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  }
+}
+
+afterEach(async () => {
+  await setForcedColours("none");
+});
 
 describe("Select", () => {
   it("the label names the control", async () => {
@@ -79,6 +104,113 @@ describe("Select", () => {
     expect(chosen).not.toHaveBeenCalled();
     expect(control.element().textContent).toBe(ITEMS.sv);
     await expect.element(option(ITEMS.sv)).toHaveAttribute("aria-selected", "true");
+  });
+
+  it.each([
+    ["e", ITEMS.en],
+    ["E", ITEMS.en],
+    ["m", ITEMS.menu],
+    ["s", ITEMS.sv],
+    // No option starts with it: the list opens on the chosen one.
+    ["x", ITEMS.sv],
+  ])("the letter that opens the list also moves the highlight to the option that starts with it, which Enter then chooses: %s (plan, G21)", async (letter, name) => {
+    const chosen = vi.fn<Chosen>();
+    const control = await shown(chosen);
+    await userEvent.tab();
+    await userEvent.keyboard(letter);
+    await expect.element(option(name)).toHaveFocus();
+    expect(chosen).not.toHaveBeenCalled();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(control).toHaveTextContent(name);
+  });
+
+  const TOWNS = { sv: "Svedala", kalmar: "Kalmar", karlstad: "Karlstad", kiruna: "Kiruna" } as const;
+
+  it.each([
+    ["karls", TOWNS.karlstad],
+    ["ki", TOWNS.kiruna],
+    // The same letter again goes to the next one that starts with it.
+    ["kk", TOWNS.karlstad],
+  ])("letters typed fast on the closed control look for one option together, also before the open list has the focus: %s", async (letters, name) => {
+    const chosen = vi.fn<Chosen>();
+    await render(<Choice chosen={chosen} items={TOWNS} />);
+    await userEvent.tab();
+    await expect.element(trigger()).toHaveFocus();
+    typeAtOnce(letters);
+    await expect.element(option(name)).toHaveFocus();
+    await expect.element(trigger()).toHaveAttribute("aria-expanded", "true");
+    expect(chosen).not.toHaveBeenCalled();
+  });
+
+  it("a letter on a control whose list does not open chooses nothing", async () => {
+    const chosen = vi.fn<Chosen>();
+    await render(
+      <UiProvider>
+        <Select items={ITEMS} value="sv" open={false} onValueChange={chosen}>
+          <SelectTrigger aria-label={LABEL}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="sv">{ITEMS.sv}</SelectItem>
+            <SelectItem value="en">{ITEMS.en}</SelectItem>
+          </SelectContent>
+        </Select>
+      </UiProvider>,
+    );
+    await userEvent.tab();
+    await userEvent.keyboard("e");
+    await expect.element(trigger()).toHaveAttribute("aria-expanded", "false");
+    expect(chosen).not.toHaveBeenCalled();
+  });
+
+  it("the letters follow the options' texts when those change, as when the page changes its language", async () => {
+    const app = await render(<Choice chosen={vi.fn()} items={{ sv: "Bil", en: "Cykel" }} />);
+    await trigger().click();
+    await expect.element(option("Cykel")).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(list()).not.toBeInTheDocument();
+    await app.rerender(<Choice chosen={vi.fn()} items={{ sv: "Vagn", en: "Hoj" }} />);
+    await trigger().click();
+    await expect.element(option("Vagn")).toHaveFocus();
+    await userEvent.keyboard("h");
+    await expect.element(option("Hoj")).toHaveFocus();
+    // The old text's letter finds nothing.
+    await userEvent.keyboard("b");
+    await expect.element(option("Hoj")).toHaveFocus();
+  });
+
+  it("a choice of the option that is chosen already closes the list, and tells the caller nothing", async () => {
+    const chosen = vi.fn<Chosen>();
+    const control = await shown(chosen);
+    await control.click();
+    await option(ITEMS.sv).click();
+    await expect.element(list()).not.toBeInTheDocument();
+    await control.click();
+    await expect.element(option(ITEMS.sv)).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(list()).not.toBeInTheDocument();
+    expect(chosen).not.toHaveBeenCalled();
+  });
+
+  it("the open list is opaque, so nothing behind it shows through", async () => {
+    document.documentElement.style.setProperty("--popover", "rgb(250, 250, 250)");
+    onTestFinished(() => {
+      document.documentElement.style.removeProperty("--popover");
+    });
+    const control = await shown();
+    await control.click();
+    await expect.element(list()).toBeVisible();
+    expect(getComputedStyle(popup()).backgroundColor).toBe("rgb(250, 250, 250)");
+  });
+
+  it("the open list has an edge in a contrast theme, which drops its shadow", async () => {
+    await setForcedColours("active");
+    const control = await shown();
+    await control.click();
+    await expect.element(list()).toBeVisible();
+    const { boxShadow, outlineStyle, outlineWidth } = getComputedStyle(popup());
+    expect([boxShadow, outlineStyle]).toEqual(["none", "solid"]);
+    expect(Number.parseFloat(outlineWidth)).toBeGreaterThanOrEqual(1);
   });
 
   it("a letter with a modifier key is the browser's, and opens nothing", async () => {
@@ -157,7 +289,7 @@ describe("Select", () => {
     const many = Array.from({ length: 200 }, (_, index) => String(index + 1));
     await render(
       <UiProvider>
-        <Select defaultValue="1">
+        <Select value="1" onValueChange={vi.fn()}>
           <SelectTrigger aria-label={LABEL}>
             <SelectValue />
           </SelectTrigger>
