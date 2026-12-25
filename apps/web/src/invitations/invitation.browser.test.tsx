@@ -20,6 +20,7 @@ import { page, userEvent } from "vitest/browser";
 import { ANOTHER_IN_COMPANY, COMPANY, COMPANY_B, MY_APPEARANCE, SESSION, SIGNED_OUT, companiesPage, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
 import { held as heldWrite } from "../../test/held.ts";
 import { expectNowhere } from "../../test/nowhere.ts";
+import { dropped, goOffline, goOnline } from "../../test/online.ts";
 import { renderApp, renderAppInHistory } from "../../test/render-app.tsx";
 import { openUserMenu } from "../../test/user-menu.ts";
 import { CallFailed } from "../api/call.ts";
@@ -962,7 +963,7 @@ describe("Skapa ett nytt NortFox ID (W3)", () => {
     expect(page.getByRole("img", { name: t("invitation.qr-code") }).elements()).toEqual([]);
   });
 
-  it("keeps the secret through the failed look of a session that cannot be read after another tab's news, which takes the page away", async () => {
+  it("keeps the secret through the failed look of a session that cannot be read after another tab's news, which hides the page", async () => {
     let used = false;
     let unreadable = false;
     const { client } = invitationClient({
@@ -1606,6 +1607,100 @@ describe("a failed acceptance after the page's own sign-in (W3)", () => {
     expect(whoIsSignedIn().elements()).toEqual([]);
     expect(page.getByText(SESSION.user.email).elements()).toEqual([]);
     expect(page.getByText(ANOTHER_IN_COMPANY.user.email).elements()).toEqual([]);
+  });
+
+  it("names no one while the session cannot be read, and gives focus to the heading when the person and their logout have gone meanwhile (#231)", async () => {
+    const session: { live: Session | undefined; readable: boolean } = { live: ANOTHER_IN_COMPANY, readable: true };
+    const { client } = invitationClient({
+      getSession: () =>
+        session.readable ? (session.live === undefined ? Promise.reject(SIGNED_OUT()) : Promise.resolve(session.live)) : Promise.reject(refusal(500, "internal-error", "Made-up detail.")),
+    });
+    await renderApp(client, address);
+    await expect.element(whoIsSignedIn().getByText(ANOTHER_IN_COMPANY.user.email)).toBeVisible();
+    (whoIsSignedIn().getByRole("button", { name: t("session.logout") }).element() as HTMLElement).focus();
+    session.readable = false;
+    const other = new BroadcastChannel(TAB_CHANNEL);
+    other.postMessage({ news: "signed-out" });
+    other.close();
+    await expect.element(page.getByRole("alert").getByText(t("app.session-failed"))).toBeVisible();
+    expect(whoIsSignedIn().elements()).toEqual([]);
+    expect(page.getByText(ANOTHER_IN_COMPANY.user.email).elements().filter((one) => one.checkVisibility())).toEqual([]);
+    session.live = undefined;
+    session.readable = true;
+    await retryButton().click();
+    await expect.element(heading()).toHaveFocus();
+    expect(page.getByText(ANOTHER_IN_COMPANY.user.email).elements()).toEqual([]);
+  });
+
+  it.each([
+    ["the server failed", "the server fails", "that person", NORA],
+    ["the server failed", "the browser is offline", "that person", NORA],
+    ["the browser went offline", "the server fails", "that person", NORA],
+    ["the server failed", "the server fails", "another person", SESSION],
+  ])("keeps an acceptance that failed since %s, with its choice and its Försök igen, hidden, while the session cannot be read since %s, and then names %s (#231)", async (first, why, _who, after) => {
+    const { client, browser, calls } = invitationClient({ session: ANOTHER_IN_COMPANY });
+    let readable = true;
+    let fails = true;
+    await renderApp(
+      fakeClient({
+        ...client,
+        getSession: (options) => (readable ? client.getSession(options) : Promise.reject(why === "the server fails" ? refusal(500, "internal-error", "Made-up detail.") : dropped())),
+        acceptInvitation: (input, options) => {
+          if (fails) {
+            calls.push("the failed acceptance");
+            if (first === "the server failed") {
+              return Promise.reject(refusal(500, "internal-error", "Made-up detail."));
+            }
+            goOffline();
+            return Promise.reject(dropped());
+          }
+          return client.acceptInvitation(input, options);
+        },
+      }),
+      address,
+    );
+    await existingWay().click();
+    await signInHere();
+    const said = () => (first === "the server failed" ? notAccepted() : page.getByText(t("invitation.not-accepted"), { exact: true }));
+    await expect.element(said()).toBeVisible();
+    await expect.element(retryButton()).toBeVisible();
+    goOnline();
+    readable = false;
+    if (why === "the browser is offline") {
+      goOffline();
+    }
+    const other = new BroadcastChannel(TAB_CHANNEL);
+    other.postMessage({ news: "signed-in" });
+    other.close();
+    const look = why === "the server fails" ? page.getByRole("alert").getByText(t("app.session-failed")) : page.getByRole("status").getByText(t("app.session-offline"));
+    await expect.element(look).toBeVisible();
+    // Nothing of the page shows or is read out, the person of the session read last among it.
+    expect(page.getByRole("radio").elements()).toEqual([]);
+    expect(page.getByRole("main").element().textContent).not.toContain(ANOTHER_IN_COMPANY.user.name);
+    expect(page.getByText(t("signed-in.as", { name: ANOTHER_IN_COMPANY.user.name })).elements().filter((one) => one.checkVisibility())).toEqual([]);
+    browser.session = after;
+    readable = true;
+    fails = false;
+    if (why === "the server fails") {
+      await retryButton().click();
+    } else {
+      goOnline();
+    }
+    await expect.element(said()).toBeVisible();
+    await expect.element(existingWay()).toHaveAttribute("aria-checked", "true");
+    await expect.element(whoIsSignedIn().getByText(after.user.email)).toBeVisible();
+    expect(calls.filter((call) => call === "getInvitation")).toHaveLength(1);
+    await retryButton().click();
+    if (after === NORA) {
+      await expect.element(joined()).toBeVisible();
+      expect(browser.accepter).toBe(NORA);
+    } else {
+      // The session is not the one that the page made: the page asks for the sign-in again.
+      await expect.element(signInButton()).toBeVisible();
+      expect(calls).not.toContain("acceptInvitation");
+    }
+    expect(calls.filter((call) => call === "loginWithPassword")).toHaveLength(1);
+    expect(calls.filter((call) => call === "the failed acceptance")).toHaveLength(1);
   });
 
   it.each([

@@ -12,7 +12,8 @@ import { sv, translator } from "@nortfox/i18n";
 import { describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { COMPANY, MY_APPEARANCE, NO_METHODS, SESSION, SESSION_IN_COMPANY, SIGNED_OUT, companiesPage, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
-import { renderApp } from "../../test/render-app.tsx";
+import { renderApp, renderAppInHistory } from "../../test/render-app.tsx";
+import { TAB_CHANNEL } from "./tabs.ts";
 
 const { t } = translator("sv", sv);
 
@@ -150,5 +151,113 @@ describe("the pages that slice 2c's links open (plan 2.17, part 6)", () => {
       expect(app.location(), session.company?.name ?? "no company").toBe(at);
       await app.shown.unmount();
     }
+  });
+});
+
+describe("a page that a change of the session leaves as it is, when the session cannot be read after another tab's news (#231)", () => {
+  /** Each such page, how a person comes to a field of it, the field, and where the page starts. */
+  const KEPT = [
+    [
+      "/invitations/nfi_MadeUpInvitationTokenOfTheRouterTest_000001",
+      () => page.getByRole("radio", { name: t("invitation.new-identity") }).click(),
+      () => page.getByLabelText(t("invitation.password"), { exact: true }),
+      () => page.getByRole("heading", { level: 1, name: t("invitation.title", { company: COMPANY.name }) }),
+    ],
+    [
+      "/password-reset/nfp_MadeUpResetTokenOfTheRouterTest_0000000001",
+      () => Promise.resolve(),
+      () => page.getByLabelText(t("reset.new-password"), { exact: true }),
+      () => page.getByLabelText(t("reset.new-password"), { exact: true }),
+    ],
+    ["/login/forgot", () => Promise.resolve(), () => page.getByLabelText(t("forgot.email")), () => page.getByLabelText(t("forgot.email"))],
+    ["/login/recovery", () => Promise.resolve(), () => page.getByLabelText(t("recovery.code")), () => page.getByLabelText(t("recovery.email"))],
+  ] as const;
+  const look = () => page.getByRole("alert").getByText(t("app.session-failed"));
+  const retry = () => page.getByRole("button", { name: t("outside.retry") });
+
+  /** A browser with nobody signed in, whose session the test makes unreadable. */
+  function keptClient() {
+    const browser: { session: Session | undefined; readable: boolean } = { session: undefined, readable: true };
+    const getSession = vi.fn(() => (browser.readable ? (browser.session === undefined ? Promise.reject(SIGNED_OUT()) : Promise.resolve(browser.session)) : Promise.reject(refusal(500, "internal-error", "Made-up detail."))));
+    return { browser, getSession, client: fakeClient({ getSession, ...PAGES_READ, ...LINK_PAGES_READ }) };
+  }
+
+  /** Another tab tells of a sign-in, and this tab cannot read the session. */
+  async function failsToRead(browser: { readable: boolean }): Promise<void> {
+    browser.readable = false;
+    const other = new BroadcastChannel(TAB_CHANNEL);
+    other.postMessage({ news: "signed-in" });
+    await expect.element(look()).toBeVisible();
+    other.close();
+  }
+
+  it.each(KEPT)("keeps %s with what was filled in and the focus, through a try that fails too, and a person who has signed in", async (at, opens, field) => {
+    const { browser, getSession, client } = keptClient();
+    const app = await renderApp(client, at);
+    await expect.element(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await opens();
+    await field().fill("made-up text");
+    await failsToRead(browser);
+    expect(page.getByRole("heading").elements()).toEqual([]);
+    expect(field().elements().filter((one) => one.checkVisibility())).toEqual([]);
+    const reads = getSession.mock.calls.length;
+    await retry().click();
+    await expect.poll(() => getSession.mock.calls.length).toBe(reads + 1);
+    await expect.element(retry()).not.toHaveAttribute("aria-busy");
+    await expect.element(look()).toBeVisible();
+    await expect.element(retry()).toHaveFocus();
+    browser.session = SESSION_IN_COMPANY;
+    browser.readable = true;
+    await retry().click();
+    await expect.element(field()).toBeVisible();
+    await expect.element(field()).toHaveValue("made-up text");
+    await expect.element(field()).toHaveFocus();
+    expect(look().elements()).toEqual([]);
+    expect(app.location()).toBe(at);
+  });
+
+  it.each(KEPT)("gives focus to the start of %s when it was nowhere on the page", async (at, _opens, _field, start) => {
+    const { browser, client } = keptClient();
+    await renderApp(client, at);
+    await expect.element(start()).toHaveFocus();
+    (start().element() as HTMLElement).blur();
+    await failsToRead(browser);
+    browser.readable = true;
+    await retry().click();
+    await expect.element(start()).toHaveFocus();
+  });
+
+  it("drops the page once the person goes to another address under the look, so it starts anew when they come back", async () => {
+    const { browser, client } = keptClient();
+    const app = await renderAppInHistory(client, "/login/recovery");
+    const email = page.getByLabelText(t("recovery.email"));
+    await email.fill("elin@example.com");
+    await failsToRead(browser);
+    const goTo = (path: string) => {
+      history.pushState(null, "", path);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    };
+    goTo("/login/forgot");
+    await expect.poll(app.location).toBe("/login/forgot");
+    await expect.element(look()).toBeVisible();
+    // Neither page is there: this one has not shown yet.
+    expect(page.getByLabelText(t("forgot.email")).elements()).toEqual([]);
+    expect(email.elements()).toEqual([]);
+    goTo("/login/recovery");
+    await expect.poll(app.location).toBe("/login/recovery");
+    browser.readable = true;
+    await retry().click();
+    await expect.element(email).toHaveValue("");
+  });
+
+  it("shows the look alone when the first read of the session fails", async () => {
+    const { browser, client } = keptClient();
+    browser.readable = false;
+    await renderApp(client, "/login/recovery");
+    await expect.element(look()).toBeVisible();
+    expect(page.getByLabelText(t("recovery.email")).elements()).toEqual([]);
+    browser.readable = true;
+    await retry().click();
+    await expect.element(page.getByLabelText(t("recovery.email"))).toHaveFocus();
   });
 });

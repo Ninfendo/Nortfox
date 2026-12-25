@@ -19,14 +19,11 @@
 // would take the place of the login page at the tab's next read. Offline,
 // that logout needs a connection.
 // The router keeps the secret in memory while its address shows (secret,
-// onSecret): when the session cannot be read after another tab's news, the
-// app's failed look takes the page away, and the page then shows the secret
-// again from there, not the used link. Once the person has left the page
-// for another address, it is gone, also when the browser shows the page
-// again as it was, from its back-forward cache (router.tsx): the used
-// link's text stands there then. acceptInvitation takes no key, so a lost
-// answer cannot be read again: "Försök igen" is a new call, which then gets
-// the dead link's text.
+// onSecret). Once the person has left the page for another address, it is
+// gone, also when the browser shows the page again as it was, from its
+// back-forward cache (router.tsx): the used link's text stands there then.
+// acceptInvitation takes no key, so a lost answer cannot be read again:
+// "Försök igen" is a new call, which then gets the dead link's text.
 //
 // "Koppla ihop med befintligt NortFox ID" signs the person in on the page,
 // with the password and the code only: another sign-in would leave the page
@@ -47,12 +44,13 @@
 // takes focus from the choice.
 //
 // A change of the session leaves the page as it is (router.tsx), with its
-// token, its choice and its step: a tab that comes back reads the session,
-// and finds the one that the page's own sign-in made. The page then names
-// that person. Until such a read it names no one, once its sign-in has
-// replaced the session it had read, whoever's that was, and it keeps its
-// language. When "Logga ut från NortFox" goes with the session it ended,
-// focus moves to the heading.
+// token, its choice and its step, also while the session cannot be read
+// (app/kept-page.tsx): a tab that comes back reads the session, and finds
+// the one that the page's own sign-in made. The page then names that
+// person. Until such a read it names no one, once its sign-in has replaced
+// the session it had read, whoever's that was, and it keeps its language.
+// When "Logga ut från NortFox" goes with the session it ended, focus moves
+// to the heading.
 //
 // "Skapa NortFox ID" and "Försök igen" after it check the fields before they
 // send: an empty one shows its text, takes focus, and nothing is sent.
@@ -115,7 +113,6 @@ export interface InvitationPageProps {
 type Read = { readonly status: "loading" } | { readonly status: "shown"; readonly invitation: Invitation } | { readonly status: "failed"; readonly failure: Failure } | { readonly status: "gone" };
 
 export default function InvitationPage({ session, onLand, secret, onSecret }: InvitationPageProps): ReactElement {
-  // The failed look of a session that cannot be read takes the page away: the secret that it showed stays, and the used link is not read again.
   return secret === undefined ? (
     <InvitationRead session={session} onLand={onLand} onSecret={onSecret} />
   ) : (
