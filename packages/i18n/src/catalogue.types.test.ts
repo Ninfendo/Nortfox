@@ -9,11 +9,15 @@
 
 import { describe, expect, it } from "vitest";
 import { en } from "./catalogue/en.ts";
+import { meEn } from "./catalogue/meEn.ts";
+import { meSv } from "./catalogue/meSv.ts";
 import { sv } from "./catalogue/sv.ts";
+import { withMeTexts } from "./me.ts";
 import { message, translator } from "./translate.ts";
-import type { Catalogue } from "./types.ts";
+import type { Catalogue, MeCatalogue } from "./types.ts";
 
 type Lacking = Omit<typeof en, "health.checking">;
+type MeLacking = Omit<typeof meEn, "me.page.title">;
 
 describe("the catalogues' types", () => {
   it("take the real catalogues", () => {
@@ -57,5 +61,34 @@ describe("the catalogues' types", () => {
     expect(() => t("health.up", { versions: "1" })).toThrow('The text health.up needs the value "version".');
     // @ts-expect-error A text with no placeholder takes no values.
     expect(t("health.checking", { version: "1" })).toBe("Kontrollerar servern…");
+  });
+
+  it("hold the catalogues of Hantera NortFox ID to each other too", () => {
+    const swedish: MeCatalogue = meSv;
+    const english: MeCatalogue = meEn;
+    expect(Object.keys(english)).toEqual(Object.keys(swedish));
+    const lacking = { ...meEn } as MeLacking;
+    // @ts-expect-error A key missing in meEn is a type error.
+    const refused: MeCatalogue = lacking;
+    expect(refused).toBe(lacking);
+    // @ts-expect-error An extra key in meEn is a type error.
+    const extra = { ...meEn, "me.page.elsewhere": "A text that the source does not have." } satisfies MeCatalogue;
+    expect(extra).toHaveProperty(["me.page.elsewhere"]);
+  });
+
+  it("refuse a me. key to a translator that does not hold those texts, which may not have loaded", () => {
+    const texts = translator("sv", sv);
+    // @ts-expect-error The first file's translator takes no me. key.
+    expect(() => texts.t("me.page.title")).toThrow("The catalogue has no text me.page.title.");
+    // @ts-expect-error Nor a message of one.
+    expect(() => texts.text(message("me.page.title"))).toThrow("The catalogue has no text me.page.title.");
+  });
+
+  it("hold a me. key's values to its placeholders", () => {
+    const { t } = withMeTexts(translator("sv", sv));
+    // @ts-expect-error A placeholder needs its value.
+    expect(() => t("me.page.back-to-company")).toThrow('The text me.page.back-to-company needs the value "company".');
+    // @ts-expect-error A key that no catalogue has is a type error.
+    expect(() => t("me.page.nowhere")).toThrow("The catalogue has no text me.page.nowhere.");
   });
 });

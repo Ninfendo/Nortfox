@@ -10,7 +10,10 @@
 // - no CSS file loads from another site or holds a data: URL, which the CSP
 //   refuses (D23);
 // - the first JavaScript and CSS files that index.html loads stay within
-//   their size budgets, which slice 2d's part 3b measures and sets.
+//   their size budgets, which slice 2d's part 3b measures and sets;
+// - no first file holds a text of Hantera NortFox ID, whose catalogues load
+//   with the pages of /me (slice 2g), so its many words cost the first load
+//   nothing.
 //
 // Part 3b runs it in CI after the build.
 
@@ -84,6 +87,9 @@ const CSS_RULES: readonly { readonly pattern: RegExp; readonly why: string }[] =
   { pattern: /@import\s+(?:url\(\s*)?["']?\s*(?:[a-z][a-z0-9+.-]*:|\/\/)/i, why: "imports a stylesheet from another site" },
 ];
 
+/** A key of a text of Hantera NortFox ID, as a built file writes it: me., an area and a name, as a string. */
+const ME_KEY = /["'`]me\.[a-z-]+\.[a-z]/;
+
 /** The files that index.html loads itself: its scripts, stylesheets and preloads. */
 function initialFiles(html: string): string[] {
   const found = [...html.matchAll(/<(?:script|link)\b[^>]*?\s(?:src|href)="([^"]+)"/g)].map(([, path]) => (path ?? "").replace(/^\//, ""));
@@ -112,7 +118,13 @@ export function webDistProblems(dist: Dist, pins: FontPins, budgets: Budgets): s
   }
   const html = dist.get("index.html");
   for (const path of initialFiles(html === undefined ? "" : new TextDecoder().decode(html))) {
-    const size = dist.get(path)?.length ?? 0;
+    const file = dist.get(path);
+    const size = file?.length ?? 0;
+    if (path.endsWith(".js") && ME_KEY.test(new TextDecoder().decode(file))) {
+      problems.push(
+        `${path} holds a text of Hantera NortFox ID (a key that starts with me.): its catalogues load with the pages of /me (packages/i18n/src/me.ts), not with a file that index.html loads.`,
+      );
+    }
     const budget = path.endsWith(".js") ? budgets.initialJs : path.endsWith(".css") ? budgets.initialCss : Number.POSITIVE_INFINITY;
     if (size > budget) {
       problems.push(`${path} is ${String(size)} bytes, over the budget of ${String(budget)} for a file that index.html loads.`);
