@@ -652,6 +652,7 @@ export const sv = {
   "appearance.row-tint.action": "Åtgärd",
   "appearance.row-tint.all": "Alla",
   "appearance.number-format.browser": "Som webbläsarens språk",
+  "appearance.number-format.note": "Gäller belopp på skärmen. Filer och exporter behåller sina fasta format.",
   "appearance.lock.lyra-square-corners": "Stilen Lyra har alltid raka hörn.",
   "appearance.lock.sera-square-corners": "Stilen Sera har alltid raka hörn.",
   "appearance.lock.rhea-large-radius": "Stilen Rhea tillåter inte stora radier.",
@@ -675,6 +676,7 @@ export const sv = {
   "appearance.setting.fonts": "Typsnitt",
   "appearance.setting.body": "Brödtext",
   "appearance.setting.heading": "Rubriker",
+  "appearance.setting.number-format": "Talformat",
   // The switcher itself, in the side panel and on its page (theming.md, The switcher): the panel's name, which
   // the user menu's entry has too, the page's name, what stands for Hörn in a style with square corners, the
   // note of a font without tabular digits, whose name it gives, and the footer.

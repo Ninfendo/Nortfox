@@ -151,17 +151,43 @@ export interface AmountOptions {
   readonly allSek?: boolean;
 }
 
-/** Writes `minor`, in `currency`'s minor unit, in `form`, with the currency's code after it unless `options.allSek` leaves SEK out. */
-export function formatAmount(minor: bigint, currency: string, form: NumberForm, options: AmountOptions = {}): string {
+/** `minor` in `form`, cut before each group of three digits after the first: the minus stands in the first piece, the decimals in the last. */
+function groupsOf(minor: bigint, currency: string, form: NumberForm): string[] {
   assertMinor(minor);
   assertForm(form);
   const decimals = minorUnits(currency);
   const negative = minor < 0n;
   const digits = (negative ? -minor : minor).toString().padStart(decimals + 1, "0");
-  const whole = digits.slice(0, digits.length - decimals).replace(/\B(?=(?:[0-9]{3})+$)/gu, GROUP_SIGNS[form]);
+  const whole = digits.slice(0, digits.length - decimals);
   const fraction = decimals === 0 ? "" : `${DECIMAL_SIGNS[form]}${digits.slice(digits.length - decimals)}`;
-  const amount = `${negative ? MINUS : ""}${whole}${fraction}`;
-  return options.allSek === true && currency === "SEK" ? amount : `${amount} ${currency}`;
+  return `${negative ? MINUS : ""}${whole}`.split(/\B(?=(?:[0-9]{3})+$)/u).map((group, at, groups) => (at === groups.length - 1 ? `${group}${fraction}` : group));
+}
+
+/** What follows an amount: its currency's code, unless `options.allSek` leaves SEK out. */
+function codeAfter(currency: string, options: AmountOptions): string {
+  return options.allSek === true && currency === "SEK" ? "" : ` ${currency}`;
+}
+
+/** Writes `minor`, in `currency`'s minor unit, in `form`, with the currency's code after it unless `options.allSek` leaves SEK out. */
+export function formatAmount(minor: bigint, currency: string, form: NumberForm, options: AmountOptions = {}): string {
+  return `${groupsOf(minor, currency, form).join(GROUP_SIGNS[form])}${codeAfter(currency, options)}`;
+}
+
+/**
+ * The pieces of an amount on a screen, which draws a gap between them by
+ * layout, with no character there: in space-comma one for each group of
+ * three, the first with the minus, the last with the decimals and the
+ * currency's code. comma-point has no gap, so its amount is one piece.
+ */
+export function amountOnScreen(minor: bigint, currency: string, form: NumberForm, options: AmountOptions = {}): readonly string[] {
+  const groups = groupsOf(minor, currency, form);
+  const pieces = form === "space-comma" ? groups : [groups.join(GROUP_SIGNS[form])];
+  return pieces.map((piece, at) => (at === pieces.length - 1 ? `${piece}${codeAfter(currency, options)}` : piece));
+}
+
+/** What an amount field holds while it has focus: the digits with the decimal sign, no group sign and no code (D48). */
+export function editableAmount(minor: bigint, currency: string, form: NumberForm): string {
+  return groupsOf(minor, currency, form).join("");
 }
 
 /** Each form's text: a sign, the whole part ungrouped or in groups of three, then a decimal sign and digits. */

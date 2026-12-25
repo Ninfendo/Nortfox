@@ -7,7 +7,7 @@
 // as two different amounts.
 
 import { describe, expect, it } from "vitest";
-import { AmountFormatError, DECIMAL_SIGNS, GROUP_SIGNS, MINUS, formatAmount, minorUnits, parseAmount, type AmountFormatErrorCode } from "./amount.ts";
+import { AmountFormatError, DECIMAL_SIGNS, GROUP_SIGNS, MINUS, amountOnScreen, editableAmount, formatAmount, minorUnits, parseAmount, type AmountFormatErrorCode } from "./amount.ts";
 
 /** The code points of a text, as U+XXXX. */
 function codePoints(text: string): string[] {
@@ -159,6 +159,45 @@ describe("formatAmount", () => {
     expect(run).toThrow(AmountFormatError);
     expect(run).toThrow("An amount is a bigint of its currency's minor unit, not a number.");
     expect(run).toThrow(expect.objectContaining({ name: "AmountFormatError" }));
+  });
+});
+
+describe("amountOnScreen, the pieces of an amount between which a screen draws a gap (D47)", () => {
+  it.each([
+    [-123450n, "SEK", ["-1", "234,50"], ["-1,234.50"]],
+    [-123456789n, "SEK", ["-1", "234", "567,89"], ["-1,234,567.89"]],
+    [99999n, "SEK", ["999,99"], ["999.99"]],
+    [0n, "SEK", ["0,00"], ["0.00"]],
+    [1234567n, "JPY", ["1", "234", "567 JPY"], ["1,234,567 JPY"]],
+    [-1234567n, "KWD", ["-1", "234,567 KWD"], ["-1,234.567 KWD"]],
+  ] as const)("cuts %s %s before each group of three after the first in space-comma, and nowhere in comma-point", (minor, currency, swedish, english) => {
+    expect(amountOnScreen(minor, currency, "space-comma", { allSek: true })).toEqual(swedish);
+    expect(amountOnScreen(minor, currency, "comma-point", { allSek: true })).toEqual(english);
+  });
+
+  it("keeps the currency's code with the last piece, SEK too unless the caller says everything is SEK", () => {
+    expect(amountOnScreen(-123450n, "SEK", "space-comma")).toEqual(["-1", "234,50 SEK"]);
+    expect(amountOnScreen(-123450n, "SEK", "comma-point")).toEqual(["-1,234.50 SEK"]);
+  });
+});
+
+describe("editableAmount, the text that an amount field holds while it has focus (D48)", () => {
+  it.each([
+    [-123450n, "SEK", "-1234,50", "-1234.50"],
+    [-123456789n, "EUR", "-1234567,89", "-1234567.89"],
+    [0n, "SEK", "0,00", "0.00"],
+    [1234567n, "JPY", "1234567", "1234567"],
+    [1234567n, "KWD", "1234,567", "1234.567"],
+  ])("writes %s %s with the digits and the decimal sign alone: no group sign and no code", (minor, currency, swedish, english) => {
+    expect(editableAmount(minor, currency, "space-comma")).toBe(swedish);
+    expect(editableAmount(minor, currency, "comma-point")).toBe(english);
+  });
+
+  it("refuses what formatAmount refuses", () => {
+    const unchecked = editableAmount as (minor: unknown, currency: string, form: string) => string;
+    expect(codeOf(() => unchecked(1234.5, "SEK", "space-comma"))).toBe("not-a-bigint");
+    expect(codeOf(() => unchecked(1n, "QQQ", "space-comma"))).toBe("unknown-currency");
+    expect(() => unchecked(1n, "SEK", "browser")).toThrow('"browser" is not a number form');
   });
 });
 

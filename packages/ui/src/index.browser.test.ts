@@ -6,6 +6,10 @@ import * as ui from "./index.ts";
 describe("packages/ui", () => {
   it("offers the components, the class helper and the theme runtime", () => {
     for (const name of [
+      "Amount",
+      "AmountField",
+      "NumberFormProvider",
+      "useNumberForm",
       "Button",
       "Spinner",
       "Input",

@@ -594,6 +594,7 @@ export const en = {
   "appearance.row-tint.action": "Action",
   "appearance.row-tint.all": "All",
   "appearance.number-format.browser": "As the browser's language",
+  "appearance.number-format.note": "For amounts on screen. Files and exports keep their fixed formats.",
   "appearance.lock.lyra-square-corners": "The Lyra style always has square corners.",
   "appearance.lock.sera-square-corners": "The Sera style always has square corners.",
   "appearance.lock.rhea-large-radius": "The Rhea style does not allow large corners.",
@@ -616,6 +617,7 @@ export const en = {
   "appearance.setting.fonts": "Fonts",
   "appearance.setting.body": "Body text",
   "appearance.setting.heading": "Headings",
+  "appearance.setting.number-format": "Number format",
   // The switcher itself.
   "appearance.title": "Appearance",
   "appearance.page-title": "My appearance",

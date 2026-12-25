@@ -6,7 +6,7 @@
 // the web app loads it only for a person whose language is English, or for a
 // refusal that the server may have written in English.
 
-export { AmountFormatError, DECIMAL_SIGNS, GROUP_SIGNS, MINUS, formatAmount, minorUnits, parseAmount } from "./amount.ts";
+export { AmountFormatError, DECIMAL_SIGNS, GROUP_SIGNS, MINUS, amountOnScreen, editableAmount, formatAmount, minorUnits, parseAmount } from "./amount.ts";
 export type { AmountFormatErrorCode, AmountOptions } from "./amount.ts";
 export { catalogueProblems, DASHES } from "./check.ts";
 export type { CatalogueNames } from "./check.ts";
