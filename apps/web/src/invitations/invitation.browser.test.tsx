@@ -14,6 +14,7 @@
 
 import type { Invitation, InvitationAcceptance, LoginMethods, Operations, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
+import { en } from "@nortfox/i18n/en";
 import { encode } from "uqr";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
@@ -964,6 +965,40 @@ describe("Koppla ihop med befintligt NortFox ID (W3)", () => {
 
   it("shows already-member on the form, with the server's text", async () => {
     await renderApp(invitationClient({ acceptInvitation: () => Promise.reject(refusal(422, "already-member", "Made-up detail of already-member.")) }).client, address);
+    await existingWay().click();
+    await signInHere();
+    await expect.element(page.getByRole("alert").getByText("Made-up detail of already-member.")).toBeVisible();
+    await expect.element(signInButton()).toBeVisible();
+  });
+
+  // No other test of this file has loaded the English file, so the page loads it for the refusal.
+  it("shows in Swedish, the page's language, the refusal that the server wrote in English for the person who signed in on it", async () => {
+    const { client, browser } = invitationClient({
+      acceptInvitation: () => Promise.reject(refusal(422, "already-member", en["problem.already-member"])),
+      loginWithPassword: () => {
+        browser.session = { ...NORA, user: { ...NORA.user, language: "en" } };
+        return Promise.resolve({ outcome: "signed-in" });
+      },
+    });
+    await renderApp(client, address);
+    await existingWay().click();
+    await signInHere();
+    await expect.element(page.getByRole("alert").getByText(sv["problem.already-member"])).toBeVisible();
+    expect(page.getByText(en["problem.already-member"]).elements()).toEqual([]);
+    expect(document.documentElement.lang).toBe("sv");
+  });
+
+  it("shows the refusal too when the page cannot read whose session its sign-in made", async () => {
+    let signedIn = false;
+    const { client } = invitationClient({
+      getSession: () => Promise.reject(signedIn ? refusal(500, "internal-error", "Made-up detail.") : SIGNED_OUT()),
+      loginWithPassword: () => {
+        signedIn = true;
+        return Promise.resolve({ outcome: "signed-in" });
+      },
+      acceptInvitation: () => Promise.reject(refusal(422, "already-member", "Made-up detail of already-member.")),
+    });
+    await renderApp(client, address);
     await existingWay().click();
     await signInHere();
     await expect.element(page.getByRole("alert").getByText("Made-up detail of already-member.")).toBeVisible();

@@ -10,11 +10,9 @@
 // message, changes its language with the page, the server's own text too;
 // and while the English file loads, the page stays, in Swedish, with what
 // the person has filled in. The first test holds that file, before any test
-// loads it. A refusal that the server wrote in English for a person who
-// signed in on a Swedish page shows in Swedish. The people, the company and
-// the client are made up.
+// loads it. The people, the company and the client are made up.
 
-import type { AuthorizationRequest, Invitation, Operations, Session } from "@nortfox/client";
+import type { AuthorizationRequest, Operations, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
 import { en } from "@nortfox/i18n/en";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -147,39 +145,5 @@ describe("the consent page", () => {
     await page.getByRole("button", { name: english("session.logout") }).click();
     await expect.element(heading(t("consent.sign-in-title"))).toBeVisible();
     await expect.poll(() => document.documentElement.lang).toBe("sv");
-  });
-});
-
-describe("the invitation page", () => {
-  const INVITATION: Invitation = { name: "Nora Vik", email: "nora.vik@example.org", expiresAt: "2026-12-30T10:00:00.000Z", companyName: COMPANY.name, inviterName: "Elsa Lind" };
-
-  /** Joins with an identity on the page, whose acceptance the server refuses in `written`. */
-  async function refusedInEnglish(written: string, readable: boolean): Promise<void> {
-    let signedIn = false;
-    const { client } = signedOutBrowser({
-      getSession: () => (signedIn && readable ? Promise.resolve(ENGLISH) : Promise.reject(signedIn ? refusal(500, "internal-error", "Made-up detail.") : SIGNED_OUT())),
-      loginWithPassword: () => {
-        signedIn = true;
-        return Promise.resolve({ outcome: "signed-in" as const });
-      },
-      getInvitation: () => Promise.resolve(INVITATION),
-      acceptInvitation: () => Promise.reject(refusal(422, "already-member", written)),
-    });
-    await renderApp(client, "/invitations/nfi_MadeUpInvitationTokenOfTheLanguageTest_1");
-    await page.getByRole("radio", { name: t("invitation.existing-identity") }).click();
-    await signInHere();
-  }
-
-  it("shows in Swedish, its own language, the refusal that the server wrote in English for the person who signed in on it", async () => {
-    await refusedInEnglish(en["problem.already-member"], true);
-    await expect.element(page.getByText(sv["problem.already-member"])).toBeVisible();
-    expect(page.getByText(en["problem.already-member"]).elements()).toEqual([]);
-    expect(document.documentElement.lang).toBe("sv");
-  });
-
-  it("shows the refusal too when the page cannot read whose session its sign-in made", async () => {
-    await refusedInEnglish(sv["problem.already-member"], false);
-    await expect.element(page.getByText(sv["problem.already-member"])).toBeVisible();
-    expect(document.documentElement.lang).toBe("sv");
   });
 });

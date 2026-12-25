@@ -8,10 +8,10 @@
 // picker's page, or the session-failed look, shows there or in the frame
 // that follows; and while "Försök igen" runs, its look stays, busy, with the
 // focus of its button (rules.md, section 5), and so it does when that try
-// fails because the browser went offline. The people and the companies are
-// made up.
+// fails because the browser went offline. The logout of a session that the
+// tab has not read ends too. The people and the companies are made up.
 
-import type { Profile, Session } from "@nortfox/client";
+import type { Operations, Profile, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
 import { en } from "@nortfox/i18n/en";
 import { Component, type ReactNode } from "react";
@@ -27,6 +27,7 @@ import {
   SESSION,
   SESSION_IN_B,
   SESSION_IN_COMPANY,
+  SIGNED_OUT,
   companiesPage,
   deferred,
   fakeClient,
@@ -37,7 +38,7 @@ import { held } from "../../test/held.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { openUserMenu, userMenuButton } from "../../test/user-menu.ts";
 import { ClientContext } from "../api/client.ts";
-import { usePersonActions } from "./person-actions.tsx";
+import { PersonActionsProvider, usePersonActions } from "./person-actions.tsx";
 import { SessionProvider } from "./session.tsx";
 import { TAB_CHANNEL } from "./tabs.ts";
 import { englishFile } from "./texts.tsx";
@@ -375,6 +376,40 @@ describe("the person's actions outside the frame", () => {
     next(() => Promise.resolve({ ...SESSION_IN_COMPANY, user: { ...SESSION.user, language: "en" } }));
     await retryIn(look).click();
     await expect.element(page.getByRole("status").filter({ hasText: en["user-menu.language-is-en"] })).toBeVisible();
+  });
+});
+
+describe("the logout of a session that the tab has not read", () => {
+  // The invitation page's own sign-in makes one: the tab has read nobody signed in, so no change of the person ends the logout.
+  it.each([
+    ["succeeds", () => Promise.resolve()],
+    ["finds that the session has ended, a 401", () => Promise.reject(SIGNED_OUT())],
+  ] as const)("is over once it %s: neither busy nor failed any longer", async (_how, second) => {
+    const logout = vi.fn<Operations["logout"]>().mockRejectedValueOnce(FAILED()).mockImplementationOnce(second);
+    function Out() {
+      const { logout: out } = usePersonActions();
+      return (
+        <button type="button" data-logout={out.busy ? "busy" : out.failure === undefined ? "ready" : "failed"} onClick={() => void out.run()}>
+          {t("session.logout")}
+        </button>
+      );
+    }
+    await render(
+      <ClientContext value={fakeClient({ getSession: () => Promise.reject(SIGNED_OUT()), logout })}>
+        <SessionProvider>
+          <PersonActionsProvider>
+            <Out />
+          </PersonActionsProvider>
+        </SessionProvider>
+      </ClientContext>,
+    );
+    const button = page.getByRole("button");
+    await expect.element(button).toHaveAttribute("data-logout", "ready");
+    await button.click();
+    await expect.element(button).toHaveAttribute("data-logout", "failed");
+    await button.click();
+    await expect.poll(() => logout.mock.calls.length).toBe(2);
+    await expect.element(button).toHaveAttribute("data-logout", "ready");
   });
 });
 
