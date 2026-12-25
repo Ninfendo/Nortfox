@@ -19,6 +19,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { COMPANY, NO_METHODS, SESSION, SIGNED_OUT, companiesPage, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
+import { isNews } from "../../test/tab-news.ts";
 import { leaving } from "../api/navigate.ts";
 import { TAB_CHANNEL } from "../app/tabs.ts";
 import { messageOf } from "./login-form.tsx";
@@ -94,7 +95,9 @@ describe("the password", () => {
     const heard: unknown[] = [];
     const other = new BroadcastChannel(TAB_CHANNEL);
     other.addEventListener("message", (event: MessageEvent<unknown>) => {
-      heard.push(event.data);
+      if (isNews(event.data)) {
+        heard.push(event.data);
+      }
     });
     const { client, signIn } = loginClient({
       loginWithPassword: () => {

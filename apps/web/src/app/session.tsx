@@ -36,6 +36,10 @@
 // permissions, keeps the person as the tab has them, and reads the session
 // once the choice has ended. So neither the change nor another tab's news
 // is lost, and the screen never goes back to the old language.
+// "Fortsätt" of the idle warning reads the session too (idle.tsx): that
+// read asks nothing else, and one that fails leaves the page as it is and
+// tells why. At the tab's return the warning goes first: past the page's
+// end the page logs out, and a read then would keep the session.
 
 import type { Session, User } from "@nortfox/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -83,6 +87,10 @@ export interface SessionApi {
    * read once the choices have ended.
    */
   readonly userChanged: (user: User) => void;
+  /** "Fortsätt" of the idle warning: reads the session, and nothing else, so the server counts a call. Gives the failure, which leaves the page as it is. */
+  readonly keep: () => Promise<Failure | undefined>;
+  /** What the tab's return asks first: `check` gets the read that the return brings, and runs it, or not. Until the function that it gives back is called. */
+  readonly beforeReturn: (check: (read: () => void) => void) => () => void;
 }
 
 /** A choice of company that the tab has started. */
@@ -183,8 +191,13 @@ function newCache(): QueryClient {
   return new QueryClient({ defaultOptions: { queries: { refetchOnWindowFocus: false, retry: false } } });
 }
 
-/** Why the tab reads the session: its own read or another tab's news, the tab's return, or a leave of a company. */
-type Why = "news" | "back" | "left";
+/** Why the tab reads the session: its own read or another tab's news, the tab's return, a leave of a company, or "Fortsätt" of the idle warning. */
+type Why = "news" | "back" | "left" | "kept";
+
+/** What the tab's return does with its read of the session when nothing asks first: it runs it. */
+const atOnce = (read: () => void) => {
+  read();
+};
 
 export function SessionProvider({ children }: { readonly children: ReactNode }) {
   const client = useClient();
@@ -220,21 +233,25 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
   const shown = useRef<Shown | undefined>(undefined);
   // The tab's end of the channel to the other tabs.
   const tabs = useRef<Tabs | undefined>(undefined);
+  // What the tab's return asks before it reads the session: the idle warning.
+  const returning = useRef(atOnce);
   const reads = useMemo(() => {
     /**
      * Reads the session. A failure but a 401 shows the server-failed look,
      * whose new cache drops the old company's, since the session may have
-     * moved; a read on the tab's return or after a leave that fails keeps
-     * the page as it is, and the next call shows it.
+     * moved; a read on the tab's return, after a leave or for "Fortsätt"
+     * that fails keeps the page as it is, and the next call shows it. Gives
+     * the failure.
      */
-    const once = async (why: Why): Promise<void> => {
+    const once = async (why: Why): Promise<Failure | undefined> => {
       reading.current += 1;
       const at = { sets: sets.current, starts: starts.current, users: users.current, leaves: leaves.current };
       let next: SessionState | undefined;
+      let failure: Failure | undefined;
       try {
         next = { status: "signed-in", session: await call((options) => client.getSession(options)) };
       } catch (error) {
-        const failure = failureOf(error);
+        failure = failureOf(error);
         next = failure.kind === "signed-out" ? { status: "signed-out" } : why === "news" ? { status: "failed", failure } : undefined;
       }
       reading.current -= 1;
@@ -242,7 +259,7 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
       if (sets.current === at.sets && (starts.current !== at.starts || users.current !== at.users)) {
         queue(why);
         readAgain();
-        return;
+        return failure;
       }
       if (sets.current === at.sets && next !== undefined) {
         setState(next);
@@ -252,7 +269,9 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
         }
         if (next.status === "signed-in") {
           mine.current = next.session.user;
-          readAgainWithSession(shown.current, next.session);
+          if (why !== "kept") {
+            readAgainWithSession(shown.current, next.session);
+          }
         }
       }
       // The leaves that came before this read have their answer, unless it
@@ -264,6 +283,7 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
         leaves.current -= at.leaves;
       }
       readAgain();
+      return failure;
     };
     /** Keeps one more read for later. News wins over a return, so a failure of that read shows the failed look. */
     const queue = (why: Why) => {
@@ -314,7 +334,9 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
     tabs.current = opened;
     const back = () => {
       if (document.visibilityState === "visible") {
-        reads.run("back");
+        returning.current(() => {
+          reads.run("back");
+        });
       }
     };
     window.addEventListener("focus", back);
@@ -388,6 +410,13 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
     }
     setState((was) => (was.status === "signed-in" && was.session.user.id === user.id ? { status: "signed-in", session: { ...was.session, user } } : was));
   }, []);
+  const keep = useCallback(() => reads.once("kept"), [reads]);
+  const beforeReturn = useCallback((check: (read: () => void) => void) => {
+    returning.current = check;
+    return () => {
+      returning.current = atOnce;
+    };
+  }, []);
   const key = cacheKeyOf(state);
   // The key names the person and the company, so each gets a cache of its
   // own, which goes when the key changes or the page ends.
@@ -399,8 +428,8 @@ export function SessionProvider({ children }: { readonly children: ReactNode }) 
     };
   }, [key, cache]);
   const api = useMemo(
-    () => ({ state, read, ended, signedIn, chose, choosing, loggedOut, left, userChanged }),
-    [state, read, ended, signedIn, chose, choosing, loggedOut, left, userChanged],
+    () => ({ state, read, ended, signedIn, chose, choosing, loggedOut, left, userChanged, keep, beforeReturn }),
+    [state, read, ended, signedIn, chose, choosing, loggedOut, left, userChanged, keep, beforeReturn],
   );
   return (
     <SessionContext value={api}>

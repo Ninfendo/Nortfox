@@ -14,6 +14,10 @@
 // echo each other. The news is no server call, and holds no data: a tab
 // that hears it reads the session from the server itself (session.tsx).
 // One channel serves the tab both ways, so a tab never hears its own news.
+// The session's idle time is the browser's too, so a tab also tells when
+// each of its calls left that the server counts for it and answered with
+// success (plan 2.9, D53). The idle warning (idle.tsx) tells and hears these
+// times on an end of its own, and they make no tab read anything.
 
 /** What a tab tells the others. */
 export type TabNews = "signed-in" | "company" | "signed-out";
@@ -23,7 +27,7 @@ export const TAB_CHANNEL = "nortfox:session";
 
 const NEWS: readonly string[] = ["signed-in", "company", "signed-out"] satisfies readonly TabNews[];
 
-/** The tab's end of the channel: it tells the other tabs, and hears them until it closes. */
+/** The tab's end of the channel for its news: it tells the other tabs, and hears them until it closes. */
 export interface Tabs {
   readonly tell: (news: TabNews) => void;
   readonly close: () => void;
@@ -41,6 +45,31 @@ export function openTabs(heard: (news: TabNews) => void): Tabs {
   return {
     tell: (news) => {
       channel.postMessage({ news });
+    },
+    close: () => {
+      channel.close();
+    },
+  };
+}
+
+/** The tab's end of the channel for the times of the calls that count: it tells the other tabs one, and hears theirs until it closes. */
+export interface CallTimes {
+  readonly tell: (left: number) => void;
+  readonly close: () => void;
+}
+
+/** Opens the tab's end of the channel for the times of the calls that count, each on Date.now()'s clock, which the browser's tabs share. */
+export function openCallTimes(heard: (left: number) => void): CallTimes {
+  const channel = new BroadcastChannel(TAB_CHANNEL);
+  channel.addEventListener("message", (event: MessageEvent<unknown>) => {
+    const { data } = event;
+    if (typeof data === "object" && data !== null && "called" in data && typeof data.called === "number" && Number.isFinite(data.called)) {
+      heard(data.called);
+    }
+  });
+  return {
+    tell: (left) => {
+      channel.postMessage({ called: left });
     },
     close: () => {
       channel.close();

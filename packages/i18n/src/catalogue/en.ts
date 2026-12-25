@@ -216,6 +216,13 @@ export const en = {
   "frame.offline": "You are offline. What you see stays, but what needs the server waits until the connection is back.",
   "companies.offline": "You are offline. Choosing a company needs a connection.",
 
+  // The warning before the idle sign-out.
+  "idle.title": "You will soon be signed out",
+  "idle.left": "You will be signed out in {time} unless you continue.",
+  "idle.continue": "Continue",
+  "idle.failed": "The server did not answer as expected. Your sign-in was not extended.",
+  "idle.offline": "You are offline. Continuing needs a connection.",
+
   // The display forms.
   "form.date-range": "{from} to {to}",
 

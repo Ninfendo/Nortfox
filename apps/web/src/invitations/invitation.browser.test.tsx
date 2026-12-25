@@ -21,6 +21,7 @@ import { ANOTHER_IN_COMPANY, COMPANY, COMPANY_B, MY_APPEARANCE, SESSION, SIGNED_
 import { held as heldWrite } from "../../test/held.ts";
 import { expectNowhere } from "../../test/nowhere.ts";
 import { renderApp, renderAppInHistory } from "../../test/render-app.tsx";
+import { isNews } from "../../test/tab-news.ts";
 import { CallFailed } from "../api/call.ts";
 import { SKELETON_AFTER_MS } from "../app/loading.tsx";
 import { TAB_CHANNEL } from "../app/tabs.ts";
@@ -1101,7 +1102,9 @@ describe("Koppla ihop med befintligt NortFox ID (W3)", () => {
     const heard: unknown[] = [];
     const other = new BroadcastChannel(TAB_CHANNEL);
     other.addEventListener("message", (event: MessageEvent<unknown>) => {
-      heard.push(event.data);
+      if (isNews(event.data)) {
+        heard.push(event.data);
+      }
     });
     const app = await renderApp(client, address);
     await existingWay().click();

@@ -126,6 +126,18 @@ A dialog (440 px, 12% from the top) that lists the keys the current page serves,
 - Each screen spec says which keys its page adds. A page with no keys of its own lists only the frame's.
 - Focus starts on `Stäng`; Esc or `Stäng` closes and returns focus to the control that opened it (the user menu button when opened from the menu).
 
+## The warning before the idle sign-out
+
+A session with no call for its `Utloggning efter inaktivitet` ends (WCAG 2.2.1). Two minutes before that, on every page with a session, inside the frame or not, a dialog says so. The time and `Fortsätt` are the owner's choices of 2026-12-05 and 2026-12-04. That it shows on every page, what Esc does and the other words are provisional.
+
+- **The dialog:** an `alertdialog`, 420 px, in the middle of the window, with the backdrop. Title `Du loggas snart ut`; `Du loggas ut om 1:59 om du inte fortsätter.`, where the time changes each second and a screen reader hears it when the dialog opens; one button, `Fortsätt`, the primary, with focus. No `Avbryt` and no close button.
+- **`Fortsätt`** keeps the session with one call (`getSession`). The dialog closes, and focus returns to where it was. Esc does the same. A click beside the dialog does nothing. It is busy while the call runs.
+- **It closes by itself** when the session is kept another way: a call from another tab, or the read when the person comes back to the tab.
+- **It is the one dialog that stacks** ([rules.md](rules.md), section 8): it comes over Kortkommandon, the sheet or a menu, and leaves a dialog and a form behind it as they were. No key reaches what is behind it.
+- **When `Fortsätt` fails** the dialog stays and the time goes on: the server-failed look with `Servern svarade inte som väntat. Din inloggning förlängdes inte.`, `Försök igen` as an outline button, and `Kopiera fel-ID` when the answer has an error id. Offline: the bar `Du är offline. Att fortsätta kräver anslutning.`, and `Fortsätt` is `aria-disabled` with `Kräver anslutning`.
+- **With no answer** the page logs out, drops its data and shows the login page, also when that logout fails. A page that stays when its session ends, such as the invitation page, stays here too ([screens/login.md](screens/login.md)).
+- **The time is counted** from the last call that the server counts, in any tab, and the page ends a minute early, so never after the server: the server notes a request at most once a minute. Typing with no call does not count. A tab that is not shown ends half a minute later, and one that is shown again after its end logs out at once.
+
 ## Reserved
 
 - **Messages and bell:** the place at the right end of the top bar.
