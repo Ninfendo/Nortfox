@@ -47,7 +47,8 @@
 #   same stack: it signs in on the login page as the person that
 #   mcp-login.ts set up, with a TOTP code, and logs out; it makes companies,
 #   invites other made-up people, whose links it reads from the mail sink,
-#   and drives the company picker, the frame, a switch and a second tab.
+#   and drives the company picker, the frame, a switch, a second tab and the
+#   theme switcher.
 #
 # The server sends its mail to a mail sink, Mailpit, in the stack
 # (compose.yaml, plan D40), whose web API this machine reads on 127.0.0.1.

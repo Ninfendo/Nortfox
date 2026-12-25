@@ -2,7 +2,8 @@
 
 // Phone width through Caddy (issue #13, I36; plan 2.15; docs/design/
 // app-shell.md, The frame at phone width; D54). At 360 px no page scrolls
-// sideways: the login page, the company picker's page and the frame. The
+// sideways: the login page, the company picker's page, the frame, the side
+// panel "Utseende", which covers the screen there, and "Mitt utseende". The
 // frame's content area scrolls on its own inside a frame that clips, so the
 // check reads every part that scrolls on its own too, and a page 600 px wide
 // in the content area makes it fail. Under 768 px the sidebar is a sheet over
@@ -16,6 +17,7 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "./support/fixture.ts";
 import { startOf } from "./support/frame.ts";
 import { signIn, world } from "./support/people.ts";
+import { gotoAppearance, openPanel, panel, signInStylist } from "./support/switcher.ts";
 
 const { t } = translator("sv", sv);
 
@@ -81,6 +83,19 @@ test("scrolls no page sideways at 360 px, and opens the sidebar as a sheet over 
   await page.keyboard.press("Escape");
   await expect(sheet).toBeHidden();
   await expect(open).toBeFocused();
+});
+
+test("scrolls neither the side panel Utseende nor Mitt utseende sideways at 360 px, and the panel covers the screen (I36)", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await signInStylist(page);
+  await openPanel(page);
+  // Once its slide in has run.
+  await expect.poll(() => panel(page).boundingBox()).toEqual({ x: 0, y: 0, width: 360, height: 740 });
+  await expect(panel(page).getByRole("button", { name: t("dialog.close") })).toBeInViewport();
+  await expect(panel(page).getByRole("button", { name: t("appearance.reset") })).toBeInViewport();
+  expect(await sidewaysScrollers(page)).toEqual([]);
+  await gotoAppearance(page);
+  expect(await sidewaysScrollers(page)).toEqual([]);
 });
 
 test("is a sheet at 767 px and the sidebar at 768 px (I36, D54)", async ({ page }) => {

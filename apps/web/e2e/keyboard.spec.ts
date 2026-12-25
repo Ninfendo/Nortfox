@@ -8,16 +8,18 @@
 // --ring; in the sidebar the sidebar's own ring, a box-shadow in
 // --sidebar-ring, with no outline beside it. A fainter shadow that a style
 // adds, such as Nova's ring at half its colour, does not count. So it is in
-// the frame, on the login page, on the company picker's page and in the
-// switcher's popover. The company switcher puts focus in its search, Down
+// the frame, on the login page, on the company picker's page, in the
+// switcher's popover, in the side panel "Utseende" and on "Mitt utseende",
+// where each setting is one Tab stop. The company switcher puts focus in its search, Down
 // moves, Esc closes it, and focus goes back to the switcher; Enter chooses.
 
 import { sv, translator } from "@nortfox/i18n";
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./support/fixture.ts";
-import { startOf } from "./support/frame.ts";
+import { startOf, userMenuButton } from "./support/frame.ts";
 import { motionEnded } from "./support/motion.ts";
 import { signIn, world } from "./support/people.ts";
+import { gotoAppearance, panel, setting, signInStylist } from "./support/switcher.ts";
 
 const { t } = translator("sv", sv);
 
@@ -67,10 +69,14 @@ async function focused(page: Page): Promise<Focused | undefined> {
       .map((one) => /^(.+?)\s+0px\s+0px\s+0px\s+([\d.]+)px$/u.exec(one))
       .filter((match) => match !== null)
       .map((match) => ({ colour: match[1] ?? "", spread: Number(match[2]) }));
-    // A field shows no text of its own: its label names it.
-    const label = element instanceof HTMLInputElement ? element.labels?.[0] : undefined;
+    // A field shows no text of its own: its label names it. A radio of the theme switcher is named with its setting too: many have the same name.
+    const label = element instanceof HTMLInputElement ? element.labels?.[0] : (element.closest("label") ?? undefined);
+    const group = (element.closest("[role=radiogroup]")?.getAttribute("aria-labelledby") ?? "")
+      .split(" ")
+      .map((id) => document.getElementById(id)?.innerText ?? "")
+      .join(" ");
     return {
-      what: `${element.tagName.toLowerCase()} ${element.getAttribute("aria-label") ?? (label ?? element).innerText.trim().slice(0, 40)}`,
+      what: `${element.tagName.toLowerCase()} ${group}${element.getAttribute("aria-label") ?? (label ?? element).innerText.trim().slice(0, 40)}`,
       inSidebar: element.closest("[data-sidebar=sidebar]") !== null,
       outline: { style: style.outlineStyle, width: Number.parseFloat(style.outlineWidth), offset: style.outlineOffset, colour: style.outlineColor },
       shadows,
@@ -154,9 +160,9 @@ test("puts the skip link first, and one ring of at least 2 px in its full colour
       break;
     }
   }
-  // The skip link, the switcher, Startsida, the user menu and the toggle at least, three of them in the sidebar.
-  expect(walked.seen.length).toBeGreaterThanOrEqual(5);
-  expect(walked.inSidebar).toBeGreaterThanOrEqual(3);
+  // The skip link, the switcher, Startsida, Mitt utseende, the user menu and the toggle at least, four of them in the sidebar.
+  expect(walked.seen.length).toBeGreaterThanOrEqual(6);
+  expect(walked.inSidebar).toBeGreaterThanOrEqual(4);
   expect(walked.weak).toEqual([]);
   // The check sees a lost outline outside the sidebar, and a sidebar ring at half its colour: each fails it.
   for (const [control, lose] of [
@@ -220,6 +226,35 @@ test("shows that ring on every control that Tab reaches on the login page, on th
   await note(page, popover);
   expect(popover.seen).toHaveLength(2);
   expect(popover.weak).toEqual([]);
+});
+
+test("shows that ring on every control of the side panel Utseende and of Mitt utseende, each setting one Tab stop (I37)", async ({ page }) => {
+  await signInStylist(page);
+  // Opened with the keyboard, as "Utseende" is the user menu's first entry: focus is on "Stäng", with its ring.
+  await userMenuButton(page, world().stylist.name).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menuitem", { name: startOf(t("appearance.title")) })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(setting(page, t("appearance.setting.mode"))).toBeVisible();
+  await expect(panel(page).getByRole("button", { name: t("dialog.close") })).toBeFocused();
+  const inPanel = newWalk();
+  // From "Stäng" to the panel's last control: thirteen settings, the link to the page and "Återställ".
+  while (await panel(page).evaluate((element) => element.contains(document.activeElement))) {
+    expect(await note(page, inPanel)).toBe(true);
+    await page.keyboard.press("Tab");
+  }
+  expect(inPanel.seen).toHaveLength(16);
+  expect(inPanel.weak).toEqual([]);
+  await gotoAppearance(page);
+  await page.locator("#content").focus();
+  const onPage = newWalk();
+  await page.keyboard.press("Tab");
+  while (await page.locator("#content").evaluate((element) => element.contains(document.activeElement))) {
+    expect(await note(page, onPage)).toBe(true);
+    await page.keyboard.press("Tab");
+  }
+  expect(onPage.seen).toHaveLength(14);
+  expect(onPage.weak).toEqual([]);
 });
 
 test("puts focus in the switcher's search, moves with Down, closes with Esc back to the switcher, and chooses with Enter (I37)", async ({ page }) => {
