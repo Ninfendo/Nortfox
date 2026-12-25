@@ -141,6 +141,7 @@ describe("the files the guard reads", () => {
     ["packages/engine/src/money.ts", true],
     ["packages/i18n/src/amount.ts", true],
     ["packages/i18n/src/catalogue/en.ts", true],
+    ["packages/i18n/src/catalogue/meEn.ts", true],
     ["packages/i18n/src/amount.property.test.ts", false],
     ["apps/server/src/api/operation.test.ts", false],
     ["apps/server/src/later/page.test.tsx", true],
@@ -809,6 +810,9 @@ describe("the membership guard", () => {
 describe("the texts of the catalogues (#129)", () => {
   const EN = "packages/i18n/src/catalogue/en.ts";
   const SV = "packages/i18n/src/catalogue/sv.ts";
+  /** The words of Hantera NortFox ID, which load with its pages: each object has its file's own name. */
+  const ME_EN = "packages/i18n/src/catalogue/meEn.ts";
+  const ME_SV = "packages/i18n/src/catalogue/meSv.ts";
 
   /** A catalogue's object, as en.ts writes it, with `value` as the text of one key. */
   function catalogue(value: string): string[] {
@@ -817,7 +821,7 @@ describe("the texts of the catalogues (#129)", () => {
 
   it("names its reason, and takes the catalogues of the repository", () => {
     expect(CATALOGUE_TEXTS.why.length).toBeGreaterThan(40);
-    expect(tracked.filter((path) => CATALOGUE_TEXTS.files.test(path))).toEqual(expect.arrayContaining([EN, SV]));
+    expect(tracked.filter((path) => CATALOGUE_TEXTS.files.test(path))).toEqual(expect.arrayContaining([EN, SV, ME_EN, ME_SV]));
   });
 
   it.each([
@@ -837,6 +841,11 @@ describe("the texts of the catalogues (#129)", () => {
 
   it("reads the texts of sv.ts too, whose object is as const alone", () => {
     expect(problemsWith(SV, 'export const sv = { "x.y": "Set up two-step sign-in" } as const;')).toEqual([]);
+  });
+
+  it("reads the texts of Hantera NortFox ID's catalogues, each under its file's name", () => {
+    expect(problemsWith(ME_EN, 'export const meEn = { "me.x": "Set up two-step sign-in" } as const satisfies MeCatalogue;')).toEqual([]);
+    expect(problemsWith(ME_SV, 'export const meSv = { "me.x": "Set up two-step sign-in" } as const;')).toEqual([]);
   });
 
   it("keeps each line's number after a text over two lines", () => {

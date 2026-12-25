@@ -4,13 +4,14 @@
 // 2.1; D6, D8, D45 and D46). Before the sign-in, on the login page and after
 // a logout they are Swedish (D8); once the person has signed in, they are
 // in the person's language, which "Språk" in the user menu changes. Every
-// screen reads them with useTexts(). The Swedish catalogue is in the first
-// file. The English one is a file of its own, loaded only for a person whose
-// language is English, or for a refusal that the server may have written in
-// English. For a person it loads through loadChunk, so a file that fails
-// after an upgrade reloads the page once (D46), but not while a page holds
-// what a reload would lose, nor once no English texts are wanted any more,
-// as after that person's logout (chunk-reload.tsx). No page shows two
+// screen reads them with useTexts(), but those of Hantera NortFox ID, which
+// add their own words to them (me/texts.ts). The Swedish catalogue is in the
+// first file. The English one is a file of its own, loaded only for a person
+// whose language is English, or for a refusal that the server may have
+// written in English. For a person it loads through loadChunk, so a file
+// that fails after an upgrade reloads the page once (D46), but not while a
+// page holds what a reload would lose, nor once no English texts are wanted
+// any more, as after that person's logout (chunk-reload.tsx). No page shows two
 // languages: until the catalogue of a person who has just signed in has
 // come, no text shows, as while the session is read, but on a page that
 // stays when the session changes and shows already, which keeps the language

@@ -14,6 +14,10 @@
 // only (app-shell.md: a switch reloads data, not the app). An address that
 // the session's routes lack goes to the session's start, through go.tsx,
 // which takes a path of the app only.
+// Hantera NortFox ID, the pages of /me, stands before the signed-in
+// catch-all, with a company and with none, in a file of its own
+// (me/routes.tsx; slice 2g). It is outside the frame, and nothing of its
+// address is kept for a person who is signed out.
 // The pages that slice 2c's links open stand before each state's catch-all,
 // signed out and signed in, so each keeps its address and its query, which
 // hold the request's id or the link's token (plan 2.17, part 6): the
@@ -103,6 +107,8 @@ export const pageFiles = {
 };
 const CompaniesPage = lazyPage(() => pageFiles.companies());
 const Frame = lazyPage(() => pageFiles.frame());
+/** Hantera NortFox ID, the pages of /me, with their words. */
+const MeRoutes = lazyPage(() => import("../me/routes.tsx"));
 
 /** The pages that slice 2c's links open, each in a file of its own too. */
 const ConsentPage = lazyPage(() => import("../oauth/consent-page.tsx"));
@@ -431,6 +437,14 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
             element={
               <InFile name="recovery">
                 <RecoveryPage onLand={land} />
+              </InFile>
+            }
+          />
+          <Route
+            path="/me/*"
+            element={
+              <InFile name="me">
+                <MeRoutes session={session} />
               </InFile>
             }
           />

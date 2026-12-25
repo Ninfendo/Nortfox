@@ -10,9 +10,11 @@
 // item at every open, a click's too: the header with the name, the company,
 // and "Systemadministratör" as a badge where the person is one there, which
 // getMe's membership tells, so no badge shows until it answers or when it
-// fails; then "Språk" with the current language, "Kortkommandon" with ?, a
+// fails; then "Hantera NortFox ID", which opens the person's own page, /me
+// (slice 2g), "Språk" with the current language, "Kortkommandon" with ?, a
 // separator, and "Logga ut från NortFox". "Utseende" comes with slice 2d's
-// part 5, and "Hantera NortFox ID" with slice 2g. "Språk" expands two radio
+// part 5, between the first two. The page of /me stands outside the frame,
+// so the menu, and the sheet under 768 px, go with the frame. "Språk" expands two radio
 // items in the same menu, Svenska and Engelska: choosing one saves it at
 // once with updateMe, loads its texts, changes the screen with no reload,
 // and closes the menu; the frame confirms it in a status, and shows a
@@ -49,8 +51,9 @@ import {
   TooltipTrigger,
   useSidebar,
 } from "@nortfox/ui";
-import { ChevronsUpDown, Keyboard, Languages, LogOut } from "lucide-react";
+import { ChevronsUpDown, Keyboard, Languages, LogOut, UserRoundCog } from "lucide-react";
 import { useId, useRef, useState, type RefObject } from "react";
+import { useGo } from "../app/go.tsx";
 import { useOnline } from "../app/online.ts";
 import type { LanguageChange, Logout } from "../app/person-actions.tsx";
 import { useTexts } from "../app/texts.tsx";
@@ -73,6 +76,7 @@ export function UserMenu({ session, me, language, logout, toggle }: UserMenuProp
   const { online } = useOnline();
   const { openNarrow, setOpenNarrow, state, narrow } = useSidebar();
   const openShortcuts = useOpenShortcuts();
+  const go = useGo();
   const button = useRef<HTMLButtonElement>(null);
   const first = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -133,7 +137,7 @@ export function UserMenu({ session, me, language, logout, toggle }: UserMenuProp
       <MenuContent
         side="top"
         align="start"
-        // Every open, a click's too, puts focus on the first item, Språk (app-shell.md).
+        // Every open, a click's too, puts focus on the first item, Hantera NortFox ID (app-shell.md).
         initialFocus={() => first.current}
         finalFocus={() => {
           const closed = sheetClosed.current;
@@ -151,6 +155,14 @@ export function UserMenu({ session, me, language, logout, toggle }: UserMenuProp
         <MenuGroup>
           <MenuItem
             ref={first}
+            onClick={() => {
+              go("/me");
+            }}
+          >
+            <UserRoundCog aria-hidden />
+            <span className="flex-1">{t("user-menu.nortfox-id")}</span>
+          </MenuItem>
+          <MenuItem
             closeOnClick={false}
             aria-expanded={languages}
             aria-busy={language.chosen !== undefined || undefined}

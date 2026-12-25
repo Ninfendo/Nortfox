@@ -4,8 +4,9 @@
 // router keys by the person and the company, as it keeps the switcher's
 // choice (choose.tsx): "Logga ut från NortFox" and Språk's change of the
 // language (user-menu.tsx). Both are the person's, in every company. The
-// frame and the company picker's page show them, so a call that runs when
-// the tab goes to the picker or to another company, by its own switch, by
+// frame, the company picker's page and Hantera NortFox ID (me/) show them,
+// so a call that runs when the tab goes to the picker, to /me or to another
+// company, by its own switch, by
 // another tab's or by a read on its return, ends in the place that the move
 // brings: a failure shows at the top of its content area, with "Försök
 // igen", and a change of the language is confirmed there; the
@@ -17,8 +18,8 @@
 // stays too when that try fails because the browser went offline, whose own
 // look is the offline bar's: "Försök igen" keeps its place and its focus,
 // and its key. The confirmation of a change of the language shows in one
-// place, the frame's or the picker's: it goes when the person moves to the
-// other. A change of the person, a logout among them, drops it all: a
+// place, the frame's, the picker's or Hantera NortFox ID's: it goes when the
+// person moves to another. A change of the person, a logout among them, drops it all: a
 // failure or a language that comes after one changes nothing. A logout that
 // succeeds then still ends the browser's session, whoever's it is, since its
 // answer clears the cookie that the tabs share. A logout that gets a 401
@@ -82,8 +83,8 @@ export interface FailedChange {
   readonly retrying: boolean;
 }
 
-/** Where a page confirms a change of the language: the frame's content area, or the company picker's page. */
-export type LooksPlace = "frame" | "picker";
+/** Where a page confirms a change of the language: the frame's content area, the company picker's page, or the pages of Hantera NortFox ID. */
+export type LooksPlace = "frame" | "picker" | "profile";
 
 /** A change of the language: its call, the language chosen while it runs, the change that failed, and the language it set last, which the page confirms (language-looks.tsx). */
 export interface LanguageChange {

@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Kontoaktivitet through Caddy (issue #148, K1; docs/design/screens/
+// profile.md, section 3). A person of the spec's own, at example.org, signs
+// in with a wrong password and then with the right one and a TOTP code, and
+// changes the password through the client, in the same session, since the
+// screen for it is part 3's. Kontoaktivitet shows the three, newest first,
+// each on a card of its own with its time under it, in the words of the
+// issue's table, and the failed sign-in reads as failed in words. The texts
+// come from the catalogues.
+
+import { randomUUID } from "node:crypto";
+import { expect, test } from "./support/fixture.ts";
+import { invite, joinWithNewIdentity, newAddress, ownerClient } from "./support/invite.ts";
+import { roomFor } from "./support/pace.ts";
+import { signInHere } from "./support/pages.ts";
+import { sessionOf, world } from "./support/people.ts";
+import { meTexts, sideMenu } from "./support/profile.ts";
+import { Jar, SESSION_COOKIE } from "./support/stack.ts";
+
+const { t } = meTexts;
+
+/** A date and a time, as rules.md writes them. */
+const INSTANT = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/u;
+
+test("a sign-in, a failed sign-in and a password change, newest first, in the table's words (K1)", async ({ page }) => {
+  const email = newAddress("sam.strand");
+  const link = await invite(await ownerClient(), world().alfa, "Sam Strand", email);
+  const sam = await joinWithNewIdentity(link, "Sam Strand", email, "sams lösenord i webbsviten");
+
+  await page.goto("/login");
+  await page.getByLabel(t("login.identifier")).fill(email);
+  await page.getByLabel(t("login.password"), { exact: true }).fill("inte sams lösenord");
+  await roomFor(1);
+  const answered = page.waitForResponse((answer) => new URL(answer.url()).pathname === "/v1/auth/password");
+  await page.getByRole("button", { name: t("login.submit") }).click();
+  expect((await answered).status()).toBe(422);
+  await expect(page.getByRole("alert")).toBeVisible();
+  await signInHere(page, sam, () => expect(page.getByRole("heading", { name: t("companies.title") })).toBeVisible());
+  const client = new Jar({ [SESSION_COOKIE]: await sessionOf(page) }).client();
+  await client.changePassword({ oldPassword: sam.password, newPassword: "sams nya lösenord i webbsviten" }, { idempotencyKey: randomUUID() });
+
+  // The change keeps the session that made it, so the browser is still signed in.
+  await page.getByRole("link", { name: t("user-menu.nortfox-id"), exact: true }).click();
+  await sideMenu(page).getByRole("link", { name: t("me.sections.activity"), exact: true }).click();
+  await expect(page.getByRole("heading", { level: 2, name: t("me.sections.activity"), exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 3, name: t("me.activity.title"), exact: true })).toBeVisible();
+  await expect(page.getByText(t("me.activity.intro"), { exact: true })).toBeVisible();
+  const list = page.getByRole("main").getByRole("list");
+  // The three newest cards.
+  const three = [t("me.activity.kind.password-changed"), t("me.activity.sign-in.succeeded"), t("me.activity.sign-in.failed")];
+  for (const [index, event] of three.entries()) {
+    const card = list.getByRole("listitem").nth(index);
+    await expect(card.locator("p")).toHaveText(event);
+    await expect(card.locator("time")).toHaveText(INSTANT);
+  }
+  await expect(page.getByRole("table")).toHaveCount(0);
+  // Nothing of the person's passwords stands in the list.
+  expect(await list.innerText()).not.toContain("lösenord i webbsviten");
+});

@@ -8,11 +8,24 @@
 import { describe, expect, it } from "vitest";
 import { catalogueProblems, DASHES } from "./check.ts";
 import { en } from "./catalogue/en.ts";
+import { meEn } from "./catalogue/meEn.ts";
+import { meSv } from "./catalogue/meSv.ts";
 import { sv } from "./catalogue/sv.ts";
+
+// The words of Hantera NortFox ID stand in catalogues of their own, which
+// load with its pages (me.ts): each key there starts with me., and no key
+// of the first file's catalogues does, so no text has two places.
+describe("the keys of the first file and of Hantera NortFox ID", () => {
+  it("stand apart: each key of its catalogues starts with me., and no key of the others does", () => {
+    expect(Object.keys(meSv).filter((key) => !key.startsWith("me."))).toEqual([]);
+    expect(Object.keys(sv).filter((key) => key.startsWith("me."))).toEqual([]);
+  });
+});
 
 describe("catalogueProblems", () => {
   it("finds nothing in the real catalogues", () => {
     expect(catalogueProblems(sv, en)).toEqual([]);
+    expect(catalogueProblems(meSv, meEn)).toEqual([]);
   });
 
   it("finds a key that only the source has", () => {

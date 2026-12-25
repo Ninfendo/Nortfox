@@ -5,9 +5,10 @@
 // (stack.ts). A reset ends every session of its person and forgets every
 // device, and the other specs share the global setup's people and their
 // device cookies, so the specs of the reset and the invitation pages use
-// people of their own, at new example.org addresses. Each call that the
-// server limits before sign-in waits for its room (pace.ts). Everything is
-// made up.
+// people of their own, at new example.org addresses. So do the specs of
+// Hantera NortFox ID (issue #148) that need a person with no company, or
+// that change a password. Each call that the server limits before sign-in
+// waits for its room (pace.ts). Everything is made up.
 
 import { randomUUID } from "node:crypto";
 import type { Company, Operations } from "@nortfox/client";
@@ -60,4 +61,29 @@ export async function joinWithNewIdentity(link: string, name: string, email: str
     throw new Error(`The new NortFox ID of ${email} got no TOTP secret.`);
   }
   return { name, email, password, totpSecret: secret, totpStepUsed: 0 };
+}
+
+/**
+ * The person, a member of one company, once they have left it through the
+ * client: a NortFox ID with no company. The helper signs the person in with
+ * the password and a TOTP code, in a browser of its own, so the spec's own
+ * sign-in takes a later code than the step that comes back.
+ */
+export async function withoutCompany(someone: Someone): Promise<Someone> {
+  const client = new Jar().client();
+  await roomFor(1);
+  const { challenge } = await client.loginWithPassword({ identifier: someone.email, password: someone.password });
+  if (challenge === undefined) {
+    throw new Error(`The sign-in of ${someone.email} asked for no TOTP code, which a first sign-in does.`);
+  }
+  await roomFor(1);
+  const fresh = await freshCode(someone);
+  await client.verifyTotp({ challenge, code: fresh.code });
+  const { items } = await client.listCompanies();
+  const [only] = items;
+  if (only === undefined || items.length > 1) {
+    throw new Error(`${someone.email} is a member of ${String(items.length)} companies, not of one.`);
+  }
+  await client.leaveCompany({ companyId: only.company.id }, key());
+  return { ...someone, totpStepUsed: fresh.step };
 }

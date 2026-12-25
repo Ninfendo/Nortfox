@@ -332,7 +332,7 @@ const TEXT_SUFFIX = /(?:Label|Text|Title)$/u;
 /** An attribute's name that TEXT_NAME or TEXT_SUFFIX holds. */
 const isTextAttribute = (name) => TEXT_NAME.test(name.toLowerCase()) || TEXT_SUFFIX.test(name);
 
-const textMessage = 'Screen text comes from packages/i18n: write t("key"), with the key\'s text in catalogue/sv.ts and catalogue/en.ts.';
+const textMessage = 'Screen text comes from packages/i18n: write t("key"), with the key\'s text in catalogue/sv.ts and catalogue/en.ts, or in meSv.ts and meEn.ts for a key that starts with "me.".';
 const keyMessage = "Name the text's key in t() as a plain string, so the type check sees every key.";
 const htmlMessage = "dangerouslySetInnerHTML puts HTML from a value on the page. Render text and elements instead.";
 const dashMessage = "A screen text holds no en dash or em dash, and no character reference (docs/design/README.md). Write the hyphen-minus, a comma or the word.";

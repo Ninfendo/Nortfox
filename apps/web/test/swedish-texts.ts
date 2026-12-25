@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The Swedish texts that the page shows, for a test of a screen in English:
-// no page shows two languages (src/app/texts.tsx).
+// no page shows two languages (src/app/texts.tsx). The words of the pages
+// of /me, which load with those pages, are among them.
 
 import { sv } from "@nortfox/i18n";
 import { en } from "@nortfox/i18n/en";
+import { meEn, meSv } from "@nortfox/i18n/me";
 import { SESSION } from "./fake-client.ts";
+
+const SWEDISH = { ...sv, ...meSv };
+const ENGLISH = { ...en, ...meEn };
 
 /** What the page shows or reads out: each piece of its text, and each element's label, placeholder and title, but for the person's name. */
 function shownWords(): string {
@@ -25,11 +30,11 @@ function holds(words: string, part: string): boolean {
   return new RegExp(`(?<!\\p{L})${part.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}(?!\\p{L})`, "u").test(words);
 }
 
-/** The keys of the Swedish texts that the page shows: each text of the catalogue that is another in English, by its parts between placeholders of more than one letter. */
+/** The keys of the Swedish texts that the page shows: each text of the catalogues that is another in English, by its parts between placeholders of more than one letter. */
 export function swedishTexts(): string[] {
   const words = shownWords();
-  return Object.entries(sv).flatMap(([key, text]) => {
-    const other: unknown = en[key as keyof typeof en];
+  return Object.entries(SWEDISH).flatMap(([key, text]) => {
+    const other: unknown = ENGLISH[key as keyof typeof ENGLISH];
     if (typeof text !== "string" || text === other) {
       return [];
     }
