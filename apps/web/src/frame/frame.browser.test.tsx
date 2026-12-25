@@ -324,6 +324,33 @@ describe("the frame", () => {
     expect(tooltip()).toBeNull();
   });
 
+  // The switcher's tooltip lies over Meny, which stands beside the collapsed sidebar.
+  it.each([
+    ["the pointer comes from the switcher", () => switcher().hover()],
+    [
+      "Esc closed the switcher, so focus is back on it",
+      async () => {
+        await switcher().click();
+        await expect.element(page.getByRole("dialog")).toBeVisible();
+        await page.getByRole("heading", { name: t("start.title"), level: 1 }).hover();
+        await userEvent.keyboard("{Escape}");
+        await expect.element(switcher()).toHaveFocus();
+      },
+    ],
+  ] as const)("opens the collapsed sidebar at the first click on Meny while the switcher's names show as a tooltip: %s", async (_when, showNames) => {
+    await page.viewport(1280, 800);
+    await renderApp(rechoiceClient([], []).client, "/");
+    const menuToggle = toggle(t("frame.menu"));
+    await menuToggle.click();
+    await expect.poll(() => document.querySelector("[data-slot=sidebar-container]")?.getBoundingClientRect().width).toBe(56);
+    await showNames();
+    await expect.poll(() => document.querySelector("[data-slot=tooltip-content]")?.textContent).toBe(`${COMPANY.name}${COMPANY.organizationNumber}`);
+    await motionEnded();
+    await menuToggle.click({ timeout: 2000 });
+    await expect.element(menuToggle).toHaveAttribute("aria-expanded", "true");
+    await expect.poll(() => document.querySelector("[data-slot=tooltip-content]")).toBeNull();
+  });
+
   it.each([360, 1280])("shows a failed logout of the user menu in full at the top of the content area at %i px, and Försök igen sends it again", async (width) => {
     await page.viewport(width, 740);
     let fail = true;

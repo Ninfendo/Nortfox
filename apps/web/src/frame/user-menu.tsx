@@ -4,7 +4,8 @@
 // docs/design/app-shell.md, User menu; D7 and D54). Its button shows the
 // person's initials, name and current company, not the e-mail address;
 // collapsed to its icons, the initials alone, with the rest for a screen
-// reader and as a tooltip while the menu is closed. It opens upward as a
+// reader and as a tooltip, which takes no pointer, while the menu is
+// closed. It opens upward as a
 // menu, 272 px wide, with focus on its first
 // item at every open, a click's too: the header with the name, the company,
 // and "Systemadministratör" as a badge where the person is one there, which
@@ -104,7 +105,7 @@ export function UserMenu({ session, me, language, logout, toggle }: UserMenuProp
         }
       }}
     >
-      <Tooltip disabled={open || state === "expanded" || narrow}>
+      <Tooltip disabled={open || state === "expanded" || narrow} disableHoverablePopup>
         <MenuTrigger
           ref={button}
           render={

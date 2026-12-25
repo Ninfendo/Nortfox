@@ -5,8 +5,8 @@
 // blended on a canvas as the browser blends them, so a translucent fill,
 // such as an outline button's in dark, counts over the tint behind it. So
 // does the opacity of the element and of each element around it, such as
-// that of a menu's item that cannot be chosen: it blends all that the
-// element paints with what is behind it.
+// that of the label of a menu's item that cannot be chosen: it blends all
+// that the element paints with what is behind it.
 
 import { expect } from "vitest";
 

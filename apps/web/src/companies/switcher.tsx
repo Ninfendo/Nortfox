@@ -30,7 +30,8 @@
 // chooses one company at a time. When the sidebar is
 // collapsed to its icons, the button shows the initials alone, and keeps
 // the name and the number for a screen reader and as a tooltip while the
-// popover is closed. While the lists load, a
+// popover is closed. The tooltip lies over "Meny", so it takes no pointer:
+// a click there reaches the toggle. While the lists load, a
 // skeleton shows after 300 ms; each opening reads them again, and the rows
 // it showed stay where they are, with the thin line above them (rules.md,
 // section 5). While the browser is offline, each row and "Alla företag" say
@@ -71,7 +72,7 @@ export function CompanySwitcher({ company, choice, choose, buttonRef }: CompanyS
   }, []);
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <Tooltip disabled={open || state === "expanded" || narrow}>
+      <Tooltip disabled={open || state === "expanded" || narrow} disableHoverablePopup>
         <PopoverTrigger
           ref={buttonRef}
           render={
