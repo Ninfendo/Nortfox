@@ -4,9 +4,9 @@
 // an exchange rate with four decimals, a percent with a space before %, an
 // account without grouping, an organisation number with the hyphen after
 // six digits, an ISO date, a period (2026-11), a range with the word "till",
-// a 24-hour time, an instant in Stockholm's time (of the years 0001 to
-// 9999, in four digits), and a voucher number such as A142, with an
-// asterisk on a preview (A143*). A number's decimal sign
+// a 24-hour time, an instant in Stockholm's time or in a time zone given (of
+// the years 0001 to 9999, in four digits), and a voucher number such as
+// A142, with an asterisk on a preview (A143*). A number's decimal sign
 // follows Talformat; every other form is the same in both. Each takes the
 // value as the API gives it, and refuses one of another form. Files and
 // exports never call these forms.
@@ -131,63 +131,80 @@ function isInstant(text: string): boolean {
   return date !== undefined && calendarOf(date)?.day !== undefined;
 }
 
+/** The time zone of an instant that no other one is given for. */
+const STOCKHOLM = "Europe/Stockholm";
+
+/** The clocks that have been read, by their time zone: making one costs far more than reading it. */
+const clocks = new Map<string, Intl.DateTimeFormat>();
+
 /**
- * Stockholm's era, date and time of an instant, 24 hours. Intl writes the
- * year with no padding and counts the years before 1 back from 1 in an era
- * of their own, so 0000 (1 BC) would show as the year 1 without the era.
+ * The clock of a time zone: the era, the date and the time of an instant
+ * there, 24 hours. Intl writes the year with no padding and counts the
+ * years before 1 back from 1 in an era of their own, so 0000 (1 BC) would
+ * show as the year 1 without the era.
  */
-const STOCKHOLM = new Intl.DateTimeFormat("sv-SE", {
-  timeZone: "Europe/Stockholm",
-  era: "short",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-  hourCycle: "h23",
-});
-
-/** The parts of a date in Stockholm's time, by their type. */
-type StockholmParts = Readonly<Record<"era" | "year" | "month" | "day" | "hour" | "minute", string>>;
-
-/** The parts of `date` in Stockholm's time, as STOCKHOLM writes them. */
-function partsOf(date: Date): StockholmParts {
-  return Object.fromEntries(STOCKHOLM.formatToParts(date).map((part) => [part.type, part.value])) as StockholmParts;
+function clockOf(zone: string): Intl.DateTimeFormat {
+  const clock =
+    clocks.get(zone) ??
+    new Intl.DateTimeFormat("sv-SE", {
+      timeZone: zone,
+      era: "short",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    });
+  clocks.set(zone, clock);
+  return clock;
 }
 
-/** The era of the years from 1 on, as STOCKHOLM writes it. */
-const COMMON_ERA = partsOf(new Date(0)).era;
+/** The parts of a date in a time zone, by their type. */
+type InstantParts = Readonly<Record<"era" | "year" | "month" | "day" | "hour" | "minute", string>>;
+
+/** The parts of `date` in a time zone, as its clock writes them. */
+function partsOf(date: Date, zone: string): InstantParts {
+  return Object.fromEntries(
+    clockOf(zone)
+      .formatToParts(date)
+      .map((part) => [part.type, part.value]),
+  ) as InstantParts;
+}
+
+/** The era of the years from 1 on, as every clock writes it. */
+const COMMON_ERA = partsOf(new Date(0), STOCKHOLM).era;
 
 /** The last year that ISO 8601's four digits write. */
 const LAST_YEAR = 9999;
 
 /**
- * The parts of an instant in Stockholm's time, with the year in four
- * digits. An instant whose year in Stockholm is outside 0001 to 9999 is
- * refused: four digits cannot write it, and the year 0000 would show as 1.
+ * The parts of an instant in a time zone, with the year in four digits. An
+ * instant whose year there is outside 0001 to 9999 is refused: four digits
+ * cannot write it, and the year 0000 would show as 1.
  */
-function stockholmParts(instant: Date | string): StockholmParts {
+function instantParts(instant: Date | string, zone: string): InstantParts {
   const date = typeof instant === "string" && isInstant(instant) ? new Date(instant) : instant;
   const shown = typeof instant === "string" ? `"${instant}"` : "The date";
   if (!(date instanceof Date) || Number.isNaN(date.getTime())) {
     throw new FormError(`${shown} is not an instant: a date and a time with its offset from UTC, such as 2026-11-01T13:05:00Z.`);
   }
-  const parts = partsOf(date);
+  const parts = partsOf(date, zone);
   if (parts.era !== COMMON_ERA || Number(parts.year) > LAST_YEAR) {
-    throw new FormError(`${shown} is not an instant of the years 0001 to 9999 in Stockholm's time.`);
+    throw new FormError(`${shown} is an instant outside the years 0001 to 9999 in ${zone}.`);
   }
   return { ...parts, year: parts.year.padStart(4, "0") };
 }
 
 /** The time of an instant in Stockholm, 24 hours: 14:05. */
 export function formatTime(instant: Date | string): string {
-  const parts = stockholmParts(instant);
+  const parts = instantParts(instant, STOCKHOLM);
   return `${parts.hour}:${parts.minute}`;
 }
 
-/** The date and the time of an instant in Stockholm: 2026-11-01 14:05. */
-export function formatInstant(instant: Date | string): string {
-  const parts = stockholmParts(instant);
+/** The date and the time of an instant, in Stockholm or in the time zone given, such as the browser's: 2026-11-01 14:05. */
+export function formatInstant(instant: Date | string, zone = STOCKHOLM): string {
+  const parts = instantParts(instant, zone);
   return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`;
 }
 

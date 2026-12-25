@@ -150,9 +150,9 @@
   }
 }
 
-/* Base UI's scroll area hides the native scroll bar with this rule, in a
-   <style> element of its own, which the CSP refuses. UiProvider turns that
-   element off, so the rule is here. */
+/* Base UI's scroll area, and a select's list with scroll arrows, hide the
+   native scroll bar with this rule, in a <style> element of their own, which
+   the CSP refuses. UiProvider turns that element off, so the rule is here. */
 .base-ui-disable-scrollbar {
   scrollbar-width: none;
 }

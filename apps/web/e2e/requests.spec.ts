@@ -6,13 +6,15 @@
 // origin, the fonts, the styles and the code too, and the page comes with
 // the CSP of D23. The login page's half is login.spec.ts's, each font's and
 // each style's appearance.spec.ts's, and slice 2d's part 6 runs its own
-// pages. The fixture fails each test on a
-// request to another origin and on a violation of the CSP (G1).
+// pages. The sections of Hantera NortFox ID have a test of their own here
+// (issue #148, X8). The fixture fails each test on a request to another
+// origin and on a violation of the CSP (G1).
 
 import { sv, translator } from "@nortfox/i18n";
 import { expect, test } from "./support/fixture.ts";
 import { chooseInUserMenu, startOf } from "./support/frame.ts";
 import { signIn, world } from "./support/people.ts";
+import { PROFILE_SECTIONS, showsSection, sideMenu } from "./support/profile.ts";
 import { APPEARANCE_PATH, panel, setting } from "./support/switcher.ts";
 
 const { t } = translator("sv", sv);
@@ -50,8 +52,28 @@ test("makes every request of the picker and the frame to the install's own origi
   expect(requests.length).toBeGreaterThan(picker);
   expect(requests.filter((url) => new URL(url).origin !== site)).toEqual([]);
   // The page itself, as Caddy serves it at each address.
-  for (const path of ["/companies", "/", APPEARANCE_PATH]) {
+  for (const path of ["/companies", "/", APPEARANCE_PATH, "/me", "/me/activity", "/me/about"]) {
     const answer = await page.request.get(path);
     expect(answer.headers()["content-security-policy"], path).toBe(CSP);
   }
+});
+
+test("every profile page asks only the install (X8)", async ({ page, baseURL }) => {
+  const site = new URL(String(baseURL)).origin;
+  await signIn(page, "owner");
+  const requests: string[] = [];
+  page.on("request", (request) => requests.push(request.url()));
+  await page.getByRole("link", { name: t("user-menu.nortfox-id"), exact: true }).click();
+  // Each section from the side menu, and then by its address, which loads its code and its words again.
+  for (const section of PROFILE_SECTIONS) {
+    const before = requests.length;
+    await sideMenu(page).getByRole("link", { name: section.name, exact: true }).click();
+    await showsSection(page, section);
+    const answer = await page.goto(section.path);
+    expect(answer?.headers()["content-security-policy"], section.path).toBe(CSP);
+    await showsSection(page, section);
+    await page.waitForLoadState("networkidle");
+    expect(requests.length, section.path).toBeGreaterThan(before + 3);
+  }
+  expect(requests.filter((url) => new URL(url).origin !== site)).toEqual([]);
 });

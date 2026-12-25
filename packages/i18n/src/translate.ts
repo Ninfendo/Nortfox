@@ -9,33 +9,36 @@
 // The catalogues stay apart: the server imports both, and the web app the
 // Swedish one at once and the English one only when the person's language
 // is English. So a translator is made from its language and its catalogue.
+// The texts of Hantera NortFox ID stand in catalogues of their own, which
+// load with its pages (me.ts), so a translator and a message say which keys
+// they hold: those of every page, when they say nothing.
 
 import type { Language } from "./languages.ts";
-import type { Catalogue, CountText, TextKey, ValuesArgument } from "./types.ts";
+import type { AnyTextKey, Catalogue, CountText, TextKey, ValuesArgument } from "./types.ts";
 
 /**
  * A text to write later, in a language not known yet: its key and its
  * values. The server's refusals carry one, and the surface writes it in the
  * request's language.
  */
-export interface Message {
-  readonly key: TextKey;
+export interface Message<Keys extends AnyTextKey = TextKey> {
+  readonly key: Keys;
   readonly values?: Readonly<Record<string, string | number>>;
 }
 
 /** Writes a key's text with its values. */
-export type Translate = <K extends TextKey>(key: K, ...values: ValuesArgument<K>) => string;
+export type Translate<Keys extends AnyTextKey = TextKey> = <K extends Keys>(key: K, ...values: ValuesArgument<K>) => string;
 
 /** The texts of one language. */
-export interface Translator {
+export interface Translator<Keys extends AnyTextKey = TextKey> {
   readonly language: Language;
-  readonly t: Translate;
+  readonly t: Translate<Keys>;
   /** Writes a message in this translator's language. */
-  text(message: Message): string;
+  text(message: Message<Keys>): string;
 }
 
 /** A message of a key's text and its values. The type check holds the values to the text's placeholders. */
-export function message<K extends TextKey>(key: K, ...values: ValuesArgument<K>): Message {
+export function message<K extends AnyTextKey>(key: K, ...values: ValuesArgument<K>): Message<K> {
   const [given] = values as readonly [Readonly<Record<string, string | number>>?];
   return given === undefined ? { key } : { key, values: given };
 }

@@ -110,7 +110,7 @@ API: `GET /search?q=&types=`.
 Bottom of the sidebar: initials, name and the current company. Opens upward as a menu (`role="menu"`, 272 px, focus on the first item, Up/Down/Home/End move, Esc closes and returns focus to the button, Tab closes):
 
 - **Header:** the name; the current company; `Systemadministratör` as a badge where the person is one there. No other role.
-- `Hantera NortFox ID` (`user-round-cog`): opens [screens/profile.md](screens/profile.md). Added in plan slice 2g; 2d leaves it out.
+- `Hantera NortFox ID` (`user-round-cog`): opens [screens/profile.md](screens/profile.md), outside the frame. The first item, so it has the focus when the menu opens.
 - `Utseende` (`palette`): opens the appearance side panel ([theming.md](theming.md#the-switcher-per-user)). Mitt utseende has the same icon in the sidebar.
 - `Språk` (`languages`) with the current language on the right. Activating it expands two radio items in the same menu, `Svenska` and `Engelska` (`menuitemradio`). Choosing one saves at once, holds in every company, closes the menu and confirms `Språket är engelska. Det gäller i alla företag.` It is the same value as `Språk` in Hantera NortFox ID.
 - `Kortkommandon` (`keyboard`) with `?` on the right.

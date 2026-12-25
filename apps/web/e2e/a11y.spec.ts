@@ -10,7 +10,9 @@
 // the browser is offline; and so is the server-failed look in the frame and
 // in Kortkommandon, whose person's values the page could not read. The login
 // page's run is login.spec.ts's, the side panel's and Mitt utseende's is
-// appearance.spec.ts's, and part 6's pages have their own.
+// appearance.spec.ts's, and part 6's pages have their own. The sections of
+// Hantera NortFox ID are checked at 320 and at 1280 px, with "Avsnitt" open
+// too (issue #148, X7).
 
 import AxeBuilder from "@axe-core/playwright";
 import type { Company } from "@nortfox/client";
@@ -20,7 +22,9 @@ import { resetAppearance, saveAppearance } from "./support/appearance.ts";
 import { expect, test } from "./support/fixture.ts";
 import { chooseInUserMenu, startOf, userMenuButton } from "./support/frame.ts";
 import { motionEnded } from "./support/motion.ts";
+import { expectNoAxeViolations } from "./support/pages.ts";
 import { signIn, world } from "./support/people.ts";
+import { PROFILE_SECTIONS, sectionSelect, showsSection } from "./support/profile.ts";
 
 const { t } = translator("sv", sv);
 
@@ -126,3 +130,19 @@ for (const scheme of ["light", "dark"] as const) {
     });
   });
 }
+
+test("axe finds nothing on each section of Hantera NortFox ID, in light and dark, at 320 and 1280 px, with the four tags (X7)", async ({ page }) => {
+  await signIn(page, "owner");
+  for (const width of [320, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const section of PROFILE_SECTIONS) {
+      await page.goto(section.path);
+      await showsSection(page, section);
+      await expectNoAxeViolations(page);
+    }
+  }
+  await page.setViewportSize({ width: 320, height: 800 });
+  await sectionSelect(page).click();
+  await expect(page.getByRole("option").first()).toBeVisible();
+  await expectNoAxeViolations(page);
+});

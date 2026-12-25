@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Om NortFox ID (docs/design/screens/profile.md, section 5): what a NortFox
+// ID is, in two paragraphs. It makes no call.
+
+import { useMeTexts } from "../texts.ts";
+
+export function AboutPage() {
+  const { t } = useMeTexts();
+  return (
+    <>
+      <p>{t("me.about.what")}</p>
+      <p>{t("me.about.yours")}</p>
+    </>
+  );
+}

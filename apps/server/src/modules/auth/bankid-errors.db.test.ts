@@ -16,9 +16,11 @@
 // order as it is when NortFox failed it meanwhile, and its error rows by the
 // table. A claim holds the order for its whole ask and the write of its
 // answer, so a slow answer of BankID's, or a write of it that waits for the
-// database, lets no second collect ask (the lease, 0020); the ask starts
+// database within the lease, lets no second collect ask (0020); the ask starts
 // within a second of the claim or not at all, and a lease that no note
-// follows ends by itself. The people are made up, each personnummer is one
+// follows ends by itself. A collect that takes such a lease over does not
+// fail the order on BankID's invalidParameters, so the signature that the
+// first collect got is kept (0022; issue #222). The people are made up, each personnummer is one
 // of the fixture guard's list, and each address is of the documentation
 // ranges.
 
@@ -30,6 +32,8 @@ import { testCertificates } from "../../../test/bankid-certificates.ts";
 import {
   BANKID_NUMBERS,
   bankIdSignIn,
+  cancelLogin,
+  cancelVerification,
   collectLogin,
   collectVerification,
   freeNumber,
@@ -44,9 +48,9 @@ import { standIn, type StandIn } from "../../../test/bankid-stand-in.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
 import { deleteIdentity } from "../../../test/identities.ts";
 import { expectNoTokensButIssuedFromSignInApps } from "../../../test/oauth.ts";
-import { SECOND, addSignInIdentity, expectNoSecretsAtRestFromSignInApps, jsonOf, setCookiesOf, signInApp, testClock, type SignInApp, type TestClock, type TestIdentity } from "../../../test/sign-in.ts";
+import { SECOND, addSignInIdentity, expectNoSecretsAtRestFromSignInApps, jsonOf, setCookiesOf, signInApp, testClock, untilSomeoneWaitsForLock, type SignInApp, type TestClock, type TestIdentity } from "../../../test/sign-in.ts";
 import { tokenHash } from "../../auth/tokens.ts";
-import type { BankIdProvider, BankIdStarted } from "./bankid/provider.ts";
+import { qrData, type BankIdProvider, type BankIdStarted } from "./bankid/provider.ts";
 import { bankIdCredentials, relyingParty } from "./bankid/relying-party.ts";
 
 /** What a later collect of an order that NortFox failed on its own error reports, with its new error id: no error of the provider's. */
@@ -184,6 +188,8 @@ describe("BankID's errors", () => {
     readonly answer: BankIdOrderAnswer;
     readonly started: BankIdStarted;
     readonly collect: (through?: SignInApp, body?: Readonly<Record<string, unknown>>) => Promise<Response>;
+    /** The person's Avbryt, through `standServer`. */
+    readonly cancel: () => Promise<Response>;
     /** The personnummer that may sign it: the session's person's, for a verification. */
     readonly number: string;
   }
@@ -214,6 +220,7 @@ describe("BankID's errors", () => {
         answer,
         started: lastStart(standServer),
         collect: (through = standServer, body = {}) => collectLogin(through, answer.orderId, answer.login, {}, body),
+        cancel: () => cancelLogin(standServer, answer.orderId, answer.login),
         number: person.personalIdentityNumber,
       };
     }
@@ -228,6 +235,7 @@ describe("BankID's errors", () => {
       answer,
       started: lastStart(standServer),
       collect: (through = standServer, body = {}) => collectVerification(through, session, answer.orderId, undefined, body),
+      cancel: () => cancelVerification(standServer, session, answer.orderId),
       number: personalIdentityNumber,
     };
   }
@@ -744,12 +752,483 @@ describe("BankID's errors", () => {
     });
   });
 
+  // The second guard, on top of the lease (issue #222). A write of BankID's answer that waits past the lease lets a second collect take the
+  // order over and ask again, and BankID, which answers a completed or a failed order once, refuses it with invalidParameters. The claim tells
+  // that it took over a lease that no note ended, so that refusal fails nothing: the collect answers from the order as it is, and the write of
+  // the first still ends the order.
+  describe("a takeover of a lease that no note ended", () => {
+    /** What a takeover reports of BankID's refusal: the call, the code, the source and the status, and nothing of its details. */
+    const ANSWERED_BEFORE = "The BankID provider's collect failed: invalidParameters (bankid), status 400.";
+
+    const KINDS = ["other-device", "this-device"] as const;
+
+    /** The write of BankID's complete answer, by the order's purpose, and the write of a failed one. */
+    const COMPLETES: Readonly<Record<Way, RegExp>> = { "a sign-in": /access\.complete_bankid_login\(/, "a verification": /access\.complete_bankid_verification\(/ };
+    const FAILS = /access\.fail_bankid_order\(/;
+
+    /** The address that the start came from, and, for an order for this device, that BankID saw the device at. */
+    const DEVICE = "203.0.113.87";
+
+    /** How many sessions the active identity with the personnummer has. */
+    async function sessionsOf(number: string): Promise<number> {
+      const found = await superuser.query<{ count: number }>(
+        `SELECT count(*)::integer AS count FROM access.sessions AS s JOIN access.identities AS i ON i.id = s.identity_id
+         WHERE i.personal_identity_number = $1 AND i.status = 'active'`,
+        [number],
+      );
+      return found.rows[0]?.count ?? 0;
+    }
+
+    /** Whether an answer sets a session cookie. */
+    const opensSession = (answer: Response): boolean => "__Host-nortfox-session" in setCookiesOf(answer);
+
+    /**
+     * Runs `meanwhile` while the first collect of an order, through a server
+     * of its own on the same database, waits at the database with its write
+     * of BankID's answer, `write`. Then the write goes on, or already once
+     * `meanwhile` calls `letGo`. Gives the first collect's answer. Its server
+     * reports nothing.
+     */
+    async function whileItWaits(order: Started, write: RegExp, meanwhile: (letGo: () => Promise<Response>) => Promise<void>): Promise<Response> {
+      const holding = appPoolHolding(db, 2, write);
+      const firstServer = signInApp(holding.database, { clock, options: { bankId: relyingParty(stand.endpoint, stand.credentials) } });
+      const first = order.collect(firstServer);
+      try {
+        await untilAtGate(holding.gate, first);
+        await meanwhile(() => {
+          holding.gate.open();
+          return first;
+        });
+      } finally {
+        holding.gate.open();
+        await first;
+        await holding.pool.end();
+      }
+      await firstServer.app.afterAnswer.idle();
+      expect(firstServer.reports).toEqual([]);
+      return first;
+    }
+
+    /** What the second server, `standServer`, reported since `from`, once its work after the answers is done. */
+    async function reportedSince(from: number): Promise<string[]> {
+      await standServer.app.afterAnswer.idle();
+      return reportsSince(standServer, from);
+    }
+
+    it.each(cross(WAYS, KINDS))("answers pending when BankID gave its complete answer to a collect whose write still waits, and the order completes with the person's signature: %s, %s", async (way, kind) => {
+      const order = await startOf(way, kind, DEVICE);
+      const { from, answer, started, collect, number } = order;
+      const qrAt = (seconds: number): object => (kind === "other-device" ? { qrData: qrData(started.qrStartToken, started.qrStartSecret, seconds) } : {});
+      const sessions = await sessionsOf(number);
+      const reports = standServer.reports.length;
+      stand.hint(started.orderRef, "userSign");
+      moveTo(from, 2);
+      expect(await jsonOf(await collect())).toEqual({ status: "pending", hintCode: "userSign", ...qrAt(2) });
+      stand.complete(started.orderRef, number, `::ffff:${DEVICE}`);
+      moveTo(from, 4);
+      let done = await whileItWaits(order, COMPLETES[way], async () => {
+        // The first claim, at 4.0, holds the order to 25.0, and the pace's two seconds run from there.
+        moveTo(from, 26.999);
+        expect(await jsonOf(await collect())).toMatchObject({ status: "pending", hintCode: "userSign" });
+        expect(requestsOf("collect", started.orderRef)).toBe(2);
+        moveTo(from, 27);
+        const second = await collect();
+        expect(await jsonOf(second.clone())).toEqual({ status: "pending", hintCode: "userSign", ...qrAt(27) });
+        expect(opensSession(second)).toBe(false);
+        expect(requestsOf("collect", started.orderRef)).toBe(3);
+        expect(await orderRow(answer.orderId)).toMatchObject({ status: "pending", hint_code: "userSign", failed_on_own_error: false });
+        expect(await reportedSince(reports)).toEqual([ANSWERED_BEFORE]);
+        // The takeover's own claim is a lease as any other: the next collect asks nothing.
+        moveTo(from, 28);
+        expect(await jsonOf(await collect())).toEqual({ status: "pending", hintCode: "userSign", ...qrAt(28) });
+        expect(requestsOf("collect", started.orderRef)).toBe(3);
+      });
+      if (kind === "this-device") {
+        // The first collect's write holds the signed order until its nonce comes.
+        expect(await jsonOf(done)).toEqual({ status: "pending" });
+        done = await collect(standServer, { nonce: nonceIn(stand.orders.get(started.orderRef)?.start["returnUrl"]) });
+      }
+      expect(await jsonOf(done.clone())).toEqual({ status: "complete" });
+      expect(opensSession(done)).toBe(way === "a sign-in");
+      expect(await sessionsOf(number)).toBe(sessions + (way === "a sign-in" ? 1 : 0));
+      expect(await orderRow(answer.orderId)).toMatchObject({ status: "complete", failed_on_own_error: false });
+      expect(requestsOf("collect", started.orderRef)).toBe(3);
+      expect(await reportedSince(reports)).toEqual([]);
+    });
+
+    // The wait that issue #222 names: another transaction's lock. A verification's claim locks the person's identity itself, so only a sign-in's claim passes this one.
+    it("answers pending while the first collect's write waits for another transaction's lock on the person's identity, and the sign-in then completes", async () => {
+      const { from, answer, started, collect, number } = await startOf("a sign-in", "other-device", DEVICE);
+      const reports = standServer.reports.length;
+      const sessions = await sessionsOf(number);
+      const otherPool = appPool(db, 2);
+      const firstServer = signInApp(otherPool.database, { clock, options: { bankId: relyingParty(stand.endpoint, stand.credentials) } });
+      stand.complete(started.orderRef, number, "198.51.100.87");
+      moveTo(from, 2);
+      let first: Promise<Response> | undefined;
+      await superuser.query("BEGIN");
+      try {
+        await superuser.query("SELECT 1 FROM access.identities WHERE personal_identity_number = $1 AND status = 'active' FOR UPDATE", [number]);
+        first = collect(firstServer);
+        await untilSomeoneWaitsForLock(app);
+        moveTo(from, 25);
+        expect(await jsonOf(await collect())).toEqual({ status: "pending", qrData: qrData(started.qrStartToken, started.qrStartSecret, 25) });
+        expect(requestsOf("collect", started.orderRef)).toBe(2);
+      } finally {
+        await superuser.query("COMMIT");
+        await first;
+        await otherPool.pool.end();
+      }
+      const done = await first;
+      expect(await jsonOf(done.clone())).toEqual({ status: "complete" });
+      expect(opensSession(done)).toBe(true);
+      expect(await sessionsOf(number)).toBe(sessions + 1);
+      expect(await orderRow(answer.orderId)).toMatchObject({ status: "complete", failed_on_own_error: false });
+      expect(await reportedSince(reports)).toEqual([ANSWERED_BEFORE]);
+      expect(firstServer.reports).toEqual([]);
+    });
+
+    it.each(WAYS)("answers pending when BankID gave its failed answer to a collect whose write still waits, and the order fails with BankID's code: %s", async (way) => {
+      const order = await startOf(way);
+      const { from, answer, started, collect } = order;
+      const reports = standServer.reports.length;
+      stand.fail(started.orderRef, "userCancel");
+      moveTo(from, 2);
+      const failed = await whileItWaits(order, FAILS, async () => {
+        moveTo(from, 25);
+        expect(await jsonOf(await collect())).toEqual({ status: "pending", qrData: qrData(started.qrStartToken, started.qrStartSecret, 25) });
+        expect(requestsOf("collect", started.orderRef)).toBe(2);
+        expect(await reportedSince(reports)).toEqual([ANSWERED_BEFORE]);
+      });
+      expect(await jsonOf(failed)).toEqual({ status: "failed", hintCode: "userCancel" });
+      expect(await orderRow(answer.orderId)).toMatchObject({ status: "failed", hint_code: "userCancel", failed_on_own_error: false });
+      moveTo(from, 60);
+      expect(await jsonOf(await collect())).toEqual({ status: "failed", hintCode: "userCancel" });
+      expect(requestsOf("collect", started.orderRef)).toBe(2);
+      expect(await reportedSince(reports)).toEqual([]);
+    });
+
+    it.each(WAYS)("answers pending until the order's end when no write ever comes, as after a crash with BankID's complete answer, and then as any order past its end: %s", async (way) => {
+      const { from, answer, started, collect, number } = await startOf(way);
+      const reports = standServer.reports.length;
+      const crashing = appPoolRewriting(db, 2, (text) => (COMPLETES[way].test(text) ? "SELECT access.no_write_here()" : text));
+      const crash = signInApp(crashing.database, { clock, options: { bankId: relyingParty(stand.endpoint, stand.credentials) } });
+      stand.complete(started.orderRef, number, "198.51.100.87");
+      try {
+        moveTo(from, 2);
+        expect((await collect(crash)).status).toBe(500);
+      } finally {
+        await crashing.pool.end();
+      }
+      // The crash's lease ends at 23.0. Each takeover holds the order as long, asks once and reports once: nothing has ended the doubt since.
+      for (const [seconds, asked] of [
+        [24.999, 1],
+        [25, 2],
+        [47.999, 2],
+        [48, 3],
+        [599.999, 4],
+      ] as const) {
+        moveTo(from, seconds);
+        const before = requestsOf("collect", started.orderRef);
+        expect(await jsonOf(await collect()), String(seconds)).toEqual({ status: "pending", qrData: qrData(started.qrStartToken, started.qrStartSecret, seconds) });
+        expect(requestsOf("collect", started.orderRef), String(seconds)).toBe(asked);
+        expect(await reportedSince(reports), String(seconds)).toEqual(asked > before ? [ANSWERED_BEFORE] : []);
+      }
+      moveTo(from, 600);
+      expect(await problemIn(await collect())).toMatchObject(
+        way === "a sign-in" ? { status: 422, code: "sign-in-failed" } : { status: 422, code: "verification-failed", pointer: "/orderId" },
+      );
+      expect(requestsOf("collect", started.orderRef)).toBe(4);
+      expect(await reportedSince(reports)).toEqual([]);
+      expect(await orderRow(answer.orderId)).toMatchObject({ status: "pending", failed_on_own_error: false });
+    });
+
+    // BankID's pending answer shows that no earlier ask got the order's end, so the next refusal is NortFox's own fault again.
+    it.each(WAYS)("reads invalidParameters as NortFox's own error again once BankID has answered a takeover pending: %s", async (way) => {
+      const { from, answer, started, collect } = await startOf(way);
+      const reports = standServer.reports.length;
+      const crashing = appPoolRewriting(db, 2, (text) => (text.includes("access.note_bankid_pending(") ? "SELECT access.no_note_here() AS count" : text));
+      const crash = signInApp(crashing.database, { clock, options: { bankId: relyingParty(stand.endpoint, stand.credentials) } });
+      try {
+        moveTo(from, 2);
+        expect((await collect(crash)).status).toBe(500);
+      } finally {
+        await crashing.pool.end();
+      }
+      moveTo(from, 25);
+      expect(await jsonOf(await collect())).toMatchObject({ status: "pending", hintCode: "outstandingTransaction" });
+      moveTo(from, 27);
+      stand.answerNext(400, bankIdError("invalidParameters"));
+      expect(await problemIn(await collect())).toMatchObject({ status: 500, code: "internal-error" });
+      expect(await orderRow(answer.orderId)).toMatchObject({ status: "failed", hint_code: null, failed_on_own_error: true });
+      expect(requestsOf("collect", started.orderRef)).toBe(3);
+      expect(await reportedSince(reports)).toEqual([ANSWERED_BEFORE]);
+    });
+
+    // BankID's maintenance answer says nothing of the order, so the first collect's answer may still be on its way.
+    it.each(WAYS)("still answers pending at the ask after a takeover that BankID's maintenance answered, and the order completes: %s", async (way) => {
+      const order = await startOf(way);
+      const { from, answer, started, collect, number } = order;
+      const reports = standServer.reports.length;
+      stand.complete(started.orderRef, number, "198.51.100.87");
+      moveTo(from, 2);
+      const done = await whileItWaits(order, COMPLETES[way], async () => {
+        moveTo(from, 25);
+        stand.answerNext(503, bankIdError("maintenance"));
+        expect(await jsonOf(await collect())).toMatchObject({ status: "pending" });
+        expect(await reportedSince(reports)).toEqual([]);
+        // The maintenance answer ended the takeover's lease, so the next ask comes two seconds after it.
+        moveTo(from, 27);
+        expect(await jsonOf(await collect())).toMatchObject({ status: "pending" });
+        expect(requestsOf("collect", started.orderRef)).toBe(3);
+        expect(await reportedSince(reports)).toEqual([ANSWERED_BEFORE]);
+      });
+      expect(await jsonOf(done)).toEqual({ status: "complete" });
+      expect(await orderRow(answer.orderId)).toMatchObject({ status: "complete", failed_on_own_error: false });
+    });
+
+    it.each(
+      cross(WAYS, [
+        ["unauthorized", 401, { status: 500, code: "internal-error" }, true],
+        ["requestTimeout", 408, { status: 502, code: "bankid-failed" }, false],
+      ] as const),
+    )("answers every other error of BankID's at a takeover by the table: %s, %s", async (way, [code, status, problem, ownError]) => {
+      const { from, answer, collect } = await startOf(way);
+      const reports = standServer.reports.length;
+      const crashing = appPoolRewriting(db, 2, (text) => (text.includes("access.note_bankid_pending(") ? "SELECT access.no_note_here() AS count" : text));
+      const crash = signInApp(crashing.database, { clock, options: { bankId: relyingParty(stand.endpoint, stand.credentials) } });
+      try {
+        moveTo(from, 2);
+        expect((await collect(crash)).status).toBe(500);
+      } finally {
+        await crashing.pool.end();
+      }
+      moveTo(from, 25);
+      stand.answerNext(status, bankIdError(code));
+      expect(await problemIn(await collect())).toMatchObject(problem);
+      expect(await orderRow(answer.orderId)).toMatchObject({ status: "failed", hint_code: null, failed_on_own_error: ownError });
+      expect(await reportedSince(reports)).toEqual([`The BankID provider's collect failed: ${code} (bankid), status ${String(status)}.`]);
+    });
+
+    it.each(cross(WAYS, KINDS))("answers from the order as the first collect's write left it, when that write came while the takeover asked BankID: %s, %s", async (way, kind) => {
+      const order = await startOf(way, kind, DEVICE);
+      const { from, answer, started, collect, number } = order;
+      const sessions = await sessionsOf(number);
+      const reports = standServer.reports.length;
+      stand.complete(started.orderRef, number, `::ffff:${DEVICE}`);
+      moveTo(from, 2);
+      const done = await whileItWaits(order, COMPLETES[way], async (letGo) => {
+        moveTo(from, 25);
+        const held = stand.holdNext();
+        const second = collect();
+        await held.reached;
+        await letGo();
+        held.release();
+        const after = await second;
+        expect(opensSession(after)).toBe(false);
+        if (kind === "this-device") {
+          // Signed and held until its nonce comes: pending, with no hint code and nothing about the person.
+          expect(await jsonOf(after)).toEqual({ status: "pending" });
+        } else if (way === "a sign-in") {
+          // Used, as its session opened: the same answer as any later collect's.
+          expect(await problemIn(after)).toMatchObject({ status: 422, code: "sign-in-failed" });
+        } else {
+          expect(await jsonOf(after)).toEqual({ status: "complete" });
+        }
+      });
+      expect(await jsonOf(done)).toEqual({ status: kind === "this-device" ? "pending" : "complete" });
+      expect(await orderRow(answer.orderId)).toMatchObject({ status: kind === "this-device" ? "signed" : "complete" });
+      expect(await sessionsOf(number)).toBe(sessions + (way === "a sign-in" && kind === "other-device" ? 1 : 0));
+      expect(await reportedSince(reports)).toEqual([ANSWERED_BEFORE]);
+    });
+
+    /** BankID's answers that leave an order as it is: how the stand-in gives each to the takeover, and what the takeover then reports. */
+    const AS_IT_IS: readonly { readonly name: string; readonly status: number; readonly body: (orderRef: string) => unknown; readonly reported: readonly string[] }[] = [
+      { name: "invalidParameters", status: 400, body: () => bankIdError("invalidParameters"), reported: [ANSWERED_BEFORE] },
+      { name: "maintenance", status: 503, body: () => bankIdError("maintenance"), reported: [] },
+      { name: "pending", status: 200, body: (orderRef) => ({ orderRef, status: "pending", hintCode: "userSign" }), reported: [] },
+    ];
+
+    // The first write holds the signed order while the takeover asks. A later collect with the nonce would complete it, so the takeover that brought it does.
+    it.each(cross(WAYS, AS_IT_IS).map(([way, given]) => [way, given.name, given] as const))("completes an order for this device with the nonce that the takeover brought, when the first collect's write came while the takeover asked BankID: %s, answered %s", async (way, _name, given) => {
+      const order = await startOf(way, "this-device", DEVICE);
+      const { from, answer, started, collect, number } = order;
+      const nonce = nonceIn(stand.orders.get(started.orderRef)?.start["returnUrl"]);
+      const sessions = await sessionsOf(number);
+      const reports = standServer.reports.length;
+      stand.complete(started.orderRef, number, `::ffff:${DEVICE}`);
+      moveTo(from, 2);
+      const first = await whileItWaits(order, COMPLETES[way], async (letGo) => {
+        moveTo(from, 25);
+        const held = stand.holdNext({ status: given.status, body: given.body(started.orderRef) });
+        const second = collect(standServer, { nonce });
+        await held.reached;
+        await letGo();
+        expect(await orderRow(answer.orderId)).toMatchObject({ status: "signed" });
+        held.release();
+        const after = await second;
+        expect(await jsonOf(after.clone())).toEqual({ status: "complete" });
+        expect(opensSession(after)).toBe(way === "a sign-in");
+      });
+      // The first collect brought no nonce, so it left the order held.
+      expect(await jsonOf(first.clone())).toEqual({ status: "pending" });
+      expect(opensSession(first)).toBe(false);
+      expect(await orderRow(answer.orderId)).toMatchObject({ status: "complete", hint_code: null, failed_on_own_error: false });
+      expect(requestsOf("collect", started.orderRef)).toBe(2);
+      // The nonce completes the order once: a later collect with it opens no other session.
+      moveTo(from, 60);
+      const later = await collect(standServer, { nonce });
+      expect(opensSession(later)).toBe(false);
+      if (way === "a sign-in") {
+        expect(await problemIn(later)).toMatchObject({ status: 422, code: "sign-in-failed" });
+      } else {
+        expect(await jsonOf(later)).toEqual({ status: "complete" });
+      }
+      expect(await sessionsOf(number)).toBe(sessions + (way === "a sign-in" ? 1 : 0));
+      expect(await reportedSince(reports)).toEqual(given.reported);
+    });
+
+    it.each(cross(WAYS, AS_IT_IS).map(([way, given]) => [way, given.name, given] as const))("completes nothing with the nonce that the takeover brought, when the first collect's write held the order and the order then ended while the takeover asked BankID: %s, answered %s", async (way, _name, given) => {
+      const order = await startOf(way, "this-device", DEVICE);
+      const { from, answer, started, collect, number } = order;
+      const nonce = nonceIn(stand.orders.get(started.orderRef)?.start["returnUrl"]);
+      const sessions = await sessionsOf(number);
+      const reports = standServer.reports.length;
+      stand.complete(started.orderRef, number, `::ffff:${DEVICE}`);
+      moveTo(from, 576);
+      await whileItWaits(order, COMPLETES[way], async (letGo) => {
+        moveTo(from, 599);
+        const held = stand.holdNext({ status: given.status, body: given.body(started.orderRef) });
+        const second = collect(standServer, { nonce });
+        await held.reached;
+        await letGo();
+        moveTo(from, 600);
+        held.release();
+        const after = await second;
+        expect(await problemIn(after.clone())).toMatchObject({ status: 422, code: way === "a sign-in" ? "sign-in-failed" : "verification-failed" });
+        expect(opensSession(after)).toBe(false);
+      });
+      expect(await orderRow(answer.orderId)).toMatchObject({ status: "signed" });
+      expect(await sessionsOf(number)).toBe(sessions);
+      expect(await reportedSince(reports)).toEqual(given.reported);
+    });
+
+    it.each(WAYS)("answers pending with the QR data of the second in which BankID answered the takeover, not of its claim: %s", async (way) => {
+      const order = await startOf(way);
+      const { from, started, collect, number } = order;
+      const reports = standServer.reports.length;
+      stand.complete(started.orderRef, number, "198.51.100.87");
+      moveTo(from, 2);
+      const first = await whileItWaits(order, COMPLETES[way], async () => {
+        moveTo(from, 25);
+        const held = stand.holdNext();
+        const second = collect();
+        await held.reached;
+        moveTo(from, 32);
+        held.release();
+        expect(await jsonOf(await second)).toEqual({ status: "pending", qrData: qrData(started.qrStartToken, started.qrStartSecret, 32) });
+        expect(await reportedSince(reports)).toEqual([ANSWERED_BEFORE]);
+      });
+      expect(await jsonOf(first)).toEqual({ status: "complete" });
+    });
+
+    it.each(WAYS)("answers pending with the hint code that the order keeps now, when the first collect's note of it came while the takeover asked BankID: %s", async (way) => {
+      const order = await startOf(way);
+      const { from, answer, started, collect } = order;
+      const reports = standServer.reports.length;
+      stand.hint(started.orderRef, "userSign");
+      moveTo(from, 2);
+      const first = await whileItWaits(order, /access\.note_bankid_pending\(/, async (letGo) => {
+        moveTo(from, 25);
+        expect(await orderRow(answer.orderId)).toMatchObject({ status: "pending", hint_code: null });
+        const held = stand.holdNext({ status: 400, body: bankIdError("invalidParameters") });
+        const second = collect();
+        await held.reached;
+        await letGo();
+        held.release();
+        expect(await jsonOf(await second)).toEqual({ status: "pending", hintCode: "userSign", qrData: qrData(started.qrStartToken, started.qrStartSecret, 25) });
+        expect(await reportedSince(reports)).toEqual([ANSWERED_BEFORE]);
+      });
+      expect(await jsonOf(first)).toMatchObject({ status: "pending", hintCode: "userSign" });
+      expect(await orderRow(answer.orderId)).toMatchObject({ status: "pending", hint_code: "userSign", failed_on_own_error: false });
+    });
+
+    it.each(WAYS)("leaves an order that its person cancelled while the takeover asked BankID failed, for both collects: %s", async (way) => {
+      const order = await startOf(way);
+      const { from, answer, started, collect, cancel, number } = order;
+      const sessions = await sessionsOf(number);
+      const reports = standServer.reports.length;
+      stand.complete(started.orderRef, number, "198.51.100.87");
+      moveTo(from, 2);
+      const first = await whileItWaits(order, COMPLETES[way], async () => {
+        moveTo(from, 25);
+        const held = stand.holdNext();
+        const second = collect();
+        await held.reached;
+        expect((await cancel()).status).toBe(204);
+        held.release();
+        expect(await jsonOf(await second)).toEqual({ status: "failed" });
+      });
+      expect(await jsonOf(first)).toEqual({ status: "failed" });
+      expect(await orderRow(answer.orderId)).toMatchObject({ status: "failed", hint_code: null, failed_on_own_error: false });
+      expect(await sessionsOf(number)).toBe(sessions);
+      expect((await reportedSince(reports)).sort()).toEqual(["The BankID provider's cancel failed: invalidParameters (bankid), status 400.", ANSWERED_BEFORE]);
+    });
+
+    it.each(WAYS)("answers an order that ended while the takeover asked BankID as any order past its end: %s", async (way) => {
+      const order = await startOf(way);
+      const { from, started, collect, number } = order;
+      const reports = standServer.reports.length;
+      stand.complete(started.orderRef, number, "198.51.100.87");
+      moveTo(from, 576);
+      await whileItWaits(order, COMPLETES[way], async () => {
+        moveTo(from, 599);
+        const held = stand.holdNext();
+        const second = collect();
+        await held.reached;
+        moveTo(from, 600);
+        held.release();
+        expect(await problemIn(await second)).toMatchObject({ status: 422, code: way === "a sign-in" ? "sign-in-failed" : "verification-failed" });
+        expect(requestsOf("collect", started.orderRef)).toBe(2);
+      });
+      expect(await reportedSince(reports)).toEqual([ANSWERED_BEFORE]);
+    });
+
+    // BankID answers a completed order once. Should it ever answer both asks complete, the order's one conditional update still lets one write complete it.
+    it.each(WAYS)("completes the order once, with one session, when BankID answers both collects complete: %s", async (way) => {
+      const order = await startOf(way);
+      const { from, answer, started, collect, number } = order;
+      const sessions = await sessionsOf(number);
+      stand.complete(started.orderRef, number, "198.51.100.87");
+      moveTo(from, 2);
+      const first = await whileItWaits(order, COMPLETES[way], async () => {
+        moveTo(from, 25);
+        stand.answerNext(200, {
+          orderRef: started.orderRef,
+          status: "complete",
+          completionData: { user: { personalNumber: number.replace("-", "") }, device: { ipAddress: "198.51.100.87" } },
+        });
+        const second = await collect();
+        expect(await jsonOf(second.clone())).toEqual({ status: "complete" });
+        expect(opensSession(second)).toBe(way === "a sign-in");
+      });
+      expect(opensSession(first)).toBe(false);
+      if (way === "a sign-in") {
+        expect(await problemIn(first)).toMatchObject({ status: 422, code: "sign-in-failed" });
+      } else {
+        expect(await jsonOf(first)).toEqual({ status: "complete" });
+      }
+      expect(await sessionsOf(number)).toBe(sessions + (way === "a sign-in" ? 1 : 0));
+      expect(await orderRow(answer.orderId)).toMatchObject({ status: "complete" });
+    });
+  });
+
   it("leaves no token in an answer or a report, and no secret in clear in the database", async () => {
     expect(standServer.providerStarts.length).toBeGreaterThan(0);
     for (const target of [standServer, impatient, expired, otherRoot, broken]) {
       target.reports.splice(0);
     }
     expectNoTokensButIssuedFromSignInApps();
-    await expectNoSecretsAtRestFromSignInApps(db, { deviceAddresses: ["::ffff:203.0.113.82", "198.51.100.83", "198.51.100.86"] });
+    await expectNoSecretsAtRestFromSignInApps(db, { deviceAddresses: ["::ffff:203.0.113.82", "::ffff:203.0.113.87", "198.51.100.83", "198.51.100.86", "198.51.100.87"] });
   });
 });

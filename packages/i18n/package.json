@@ -16,6 +16,11 @@
       "@nortfox/source": "./src/catalogue/en.ts",
       "types": "./dist/catalogue/en.d.ts",
       "default": "./dist/catalogue/en.js"
+    },
+    "./me": {
+      "@nortfox/source": "./src/me.ts",
+      "types": "./dist/me.d.ts",
+      "default": "./dist/me.js"
     }
   },
   "scripts": {
