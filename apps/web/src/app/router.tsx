@@ -167,7 +167,7 @@ const STAYS = ["/invitations/:token", "/password-reset/:token", "/login/forgot",
 const OF_THE_PERSON = "/oauth/authorize";
 
 /** The addresses that close the side panel "Utseende": every page outside the frame, and the page with the panel's controls. */
-const NO_PANEL = ["/companies", OF_THE_PERSON, ...STAYS, APPEARANCE_PATH] as const;
+const NO_PANEL = ["/companies", "/me/*", OF_THE_PERSON, ...STAYS, APPEARANCE_PATH] as const;
 
 /**
  * The person and the company of the routes, and the address where they last

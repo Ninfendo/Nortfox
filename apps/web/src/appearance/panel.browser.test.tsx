@@ -14,7 +14,8 @@
 // it before the panel. Under 768 px it covers the screen as a modal sheet,
 // with its header and its footer in view. It stays open when the company
 // changes, with focus on the switcher, and closes when the person leaves the
-// frame or changes. What the panel saves is appearance/save.browser.test.tsx.
+// frame, for the company picker or for Hantera NortFox ID, and when the
+// person changes. What the panel saves is appearance/save.browser.test.tsx.
 
 import type { AppearanceValues, MyAppearance, Session } from "@nortfox/client";
 import { APPEARANCE_SETTINGS, BASE_COLOURS, DEFAULT_APPEARANCE, HUES, SHADCN_THEMES } from "@nortfox/engine";
@@ -861,6 +862,17 @@ describe("the side panel", () => {
     await expect.element(panel()).not.toBeInTheDocument();
     await page.getByRole("region", { name: t("companies.all") }).getByRole("button", { name: startOfName(COMPANY_B.name) }).click();
     await expect.element(switcher(COMPANY_B.name)).toBeVisible();
+    expect(panel().elements()).toEqual([]);
+  });
+
+  it("closes when the person leaves the frame for Hantera NortFox ID, and does not come back with the frame", async () => {
+    await renderApp(movingServer().client, "/");
+    await openPanel();
+    await chooseInUserMenu(t("user-menu.nortfox-id"));
+    await expect.element(page.getByRole("heading", { level: 1, name: "Hantera ditt NortFox ID" })).toBeVisible();
+    await expect.element(panel()).not.toBeInTheDocument();
+    await page.getByRole("link", { name: `Tillbaka till ${COMPANY.name}` }).click();
+    await expect.element(userMenuButton()).toBeVisible();
     expect(panel().elements()).toEqual([]);
   });
 });
