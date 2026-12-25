@@ -92,7 +92,7 @@ const KINDS: readonly (readonly [AccountEvent["kind"], AccountEventDetails, stri
   ["logout", {}, "Utloggning", []],
   ["password-changed", { ipAddress: ADDRESS }, "Lösenordet ändrat", [IP]],
   ["password-reset", { ipAddress: ADDRESS }, "Lösenordet återställt", [IP]],
-  ["email-changed", { ipAddress: ADDRESS }, "Personlig e-post ändrad", [IP]],
+  ["email-changed", { ipAddress: ADDRESS }, "E-postadress ändrades", [IP]],
   ["mobile-changed", { ipAddress: ADDRESS }, "Mobilnummer ändrat", [IP]],
   ["personal-identity-number-added", { ipAddress: ADDRESS }, "Personnummer tillagt", [IP]],
   ["totp-changed", { ipAddress: ADDRESS }, "Autentiseringsapp bytt", [IP]],

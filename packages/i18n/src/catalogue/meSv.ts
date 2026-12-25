@@ -9,16 +9,18 @@
 // hold here too. The object has the file's own name, by which the membership
 // guard knows a catalogue (scripts/guards/membership.ts).
 //
-// The issue marks the established words. Every other word is provisional
-// until the owner's look at the established identity page, and is marked so
-// in a comment above its group.
+// The issue marks the established words, which the owner saw on the
+// established identity page. Every other word is NortFox's own and
+// provisional, and is marked so in a comment above its group.
 
 export const meSv = {
-  // The page: the link back, "Logga ut", the heading and the sections' names
-  // are established. Provisional: the link back to the picker, "Avsnitt",
-  // the offline bar's text and the form of the document's title.
+  // The page: the link back, the greeting, "Logga ut", the heading and the
+  // sections' names are established. Provisional: the link back to the
+  // picker, "Avsnitt", the offline bar's text and the form of the document's
+  // title.
   "me.page.back-to-company": "Tillbaka till {company}",
   "me.page.back-to-picker": "Tillbaka till Välj företag",
+  "me.page.welcome": "Välkommen {name}",
   "me.page.logout": "Logga ut",
   "me.page.offline": "Du är offline. Att ändra dina uppgifter kräver anslutning.",
   "me.page.title": "Hantera ditt NortFox ID",
@@ -28,12 +30,15 @@ export const meSv = {
   "me.sections.activity": "Kontoaktivitet",
   "me.sections.about": "Om NortFox ID",
 
-  // Personuppgifter: the heading and the rows' names are established.
-  // Provisional: "Inte tillagt", the locked personnummer's text and the
-  // server-failed look's.
+  // Personuppgifter: the headings, the rows' names and why the personnummer
+  // is locked are established, the last without its condition, since a
+  // personnummer never changes here. Provisional: "Inte tillagt", what a
+  // screen reader reads in place of the personnummer's last four digits, and
+  // the server-failed look's text.
   "me.personal.title": "Personuppgifter & inställningar",
   "me.personal.pin": "Personnummer",
-  "me.personal.pin-locked": "Ett personnummer kan inte ändras.",
+  "me.personal.pin-hidden": "De fyra sista siffrorna visas inte.",
+  "me.personal.pin-locked": "Du kan inte ändra ditt personnummer.",
   "me.personal.name": "Namn",
   "me.personal.email": "Personlig e-post",
   "me.personal.mobile": "Mobilnummer",
@@ -61,7 +66,7 @@ export const meSv = {
   "me.activity.kind.recovery-locked": "Återställning spärrad",
   "me.activity.kind.logout": "Utloggning",
   "me.activity.kind.password-changed": "Lösenordet ändrat",
-  "me.activity.kind.email-changed": "Personlig e-post ändrad",
+  "me.activity.kind.email-changed": "E-postadress ändrades",
   "me.activity.kind.mobile-changed": "Mobilnummer ändrat",
   "me.activity.kind.personal-identity-number-added": "Personnummer tillagt",
   "me.activity.kind.totp-changed": "Autentiseringsapp bytt",
@@ -111,7 +116,10 @@ export const meSv = {
   "me.activity.token.access": "Åtkomstnyckel",
   "me.activity.token.refresh": "Förnyelsenyckel",
 
-  // Om NortFox ID. Provisional.
-  "me.about.what": "Ett NortFox ID är din personliga inloggning. Med samma inloggning når du alla företag där du är användare.",
-  "me.about.yours": "Uppgifterna här gäller dig, inte ett visst företag. Det du gör i ett företag sparas i företagets historik med ditt namn.",
+  // Om NortFox ID. Established. The second text leaves out its end, on full
+  // control over who reaches the person's data: a company's system
+  // administrators decide that here.
+  "me.about.what":
+    "NortFox ID är ditt personliga konto i NortFox. Det är huvudsakligen kopplat till dig som person snarare än till ditt företag. Genom att samla allt på ett ställe slipper du hålla ordning på olika inloggningar, även om du arbetar i flera olika företag.",
+  "me.about.yours": "Du använder NortFox ID för att logga in och hantera dina personuppgifter.",
 } as const;

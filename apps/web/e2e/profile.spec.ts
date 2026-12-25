@@ -5,12 +5,13 @@
 // page). The user menu's first entry opens Personuppgifter, and the company
 // picker offers the same entry, also to a person with no company, who
 // reaches every section from there. Each section has the document's title.
-// The page has its heading, the name and the e-mail, the side menu in the
-// issue's order, one link back, to the company's Startsida or to the
-// company picker's page, and "Logga ut". The issue's list of sections
-// stands here as literals: a part that builds a section adds its line. The
-// person with no company is one of the spec's own, at example.org, invited
-// and then gone from the company. The texts come from the catalogues.
+// The page greets the person by name in its top bar, and has its heading,
+// the side menu in the issue's order, one link back, to the company's
+// Startsida or to the company picker's page, and "Logga ut". The issue's
+// list of sections stands here as literals: a part that builds a section
+// adds its line. The person with no company is one of the spec's own, at
+// example.org, invited and then gone from the company. The texts come from
+// the catalogues.
 
 import type { Page } from "@playwright/test";
 import { expect, test } from "./support/fixture.ts";
@@ -73,9 +74,7 @@ test("the picker offers the entry with no company (E1)", async ({ page }) => {
   await page.getByRole("link", { name: t("user-menu.nortfox-id"), exact: true }).click();
   await expect(page).toHaveURL(/\/me$/u);
   await expect(page.getByRole("heading", { level: 1, name: t("me.page.title"), exact: true })).toBeVisible();
-  const banner = page.getByRole("banner");
-  await expect(banner.getByText(kim.name, { exact: true })).toBeVisible();
-  await expect(banner.getByText(kim.email, { exact: true })).toBeVisible();
+  await expect(page.getByRole("banner").getByText(t("me.page.welcome", { name: kim.name }), { exact: true })).toBeVisible();
 });
 
 test("a person with no company reaches every section of the spec's own list, each with its title (E2)", async ({ page }) => {
@@ -104,13 +103,12 @@ test("a person with no company reaches every section of the spec's own list, eac
   await expect(page).toHaveTitle(before);
 });
 
-test("the heading, and the side menu exactly the spec's own list in order, with aria-current (E3)", async ({ page }) => {
+test("the greeting, the heading, and the side menu exactly the spec's own list in order, with aria-current (E3)", async ({ page }) => {
   const { owner } = world();
   await inTheCompany(page);
   await chooseInUserMenu(page, owner.name, t("user-menu.nortfox-id"));
   await expect(page.getByRole("heading", { level: 1, name: t("me.page.title"), exact: true })).toBeVisible();
-  await expect(page.getByRole("banner").getByText(owner.name, { exact: true })).toBeVisible();
-  await expect(page.getByRole("banner").getByText(owner.email, { exact: true })).toBeVisible();
+  await expect(page.getByRole("banner").getByText(t("me.page.welcome", { name: owner.name }), { exact: true })).toBeVisible();
   const links = sideMenu(page).getByRole("link");
   await expect(links).toHaveText(SECTIONS.map(({ name }) => name));
   const current = sideMenu(page).locator("[aria-current=page]");

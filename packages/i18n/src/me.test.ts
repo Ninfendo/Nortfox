@@ -35,6 +35,15 @@ describe("the texts of Hantera NortFox ID", () => {
     expect(swedish.text(message("health.answered", { status: 503 }))).toBe("Servern svarade med status 503.");
   });
 
+  it("name the personal e-mail address as the recovery screen does, which changes the same address", () => {
+    expect([meSv["me.personal.email"], sv["recovery.personal-email"]]).toEqual(["Personlig e-post", "Personlig e-post"]);
+    expect([meEn["me.personal.email"], en["recovery.personal-email"]]).toEqual(["Personal email", "Personal email"]);
+    // No text of the two screens names it another way.
+    const texts = [...Object.entries(meEn), ...Object.entries(en).filter(([key]) => key.startsWith("recovery."))].map(([key, text]) => `${key}: ${JSON.stringify(text)}`);
+    expect(texts.filter((text) => /personal e-mail/iu.test(text))).toEqual([]);
+    expect(texts.filter((text) => /personal email/iu.test(text)).length).toBeGreaterThanOrEqual(6);
+  });
+
   it("are no part of the package's first entry, which the web app's first file holds", () => {
     const words = new Set<unknown>(Object.values(i18n).flatMap((one) => (typeof one === "object" ? Object.keys(one) : [])));
     expect(words).toContain("outside.skip");

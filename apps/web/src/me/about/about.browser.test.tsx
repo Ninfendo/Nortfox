@@ -12,12 +12,12 @@ import "../routes.tsx";
 
 const PARAGRAPHS = {
   sv: [
-    "Ett NortFox ID är din personliga inloggning. Med samma inloggning når du alla företag där du är användare.",
-    "Uppgifterna här gäller dig, inte ett visst företag. Det du gör i ett företag sparas i företagets historik med ditt namn.",
+    "NortFox ID är ditt personliga konto i NortFox. Det är huvudsakligen kopplat till dig som person snarare än till ditt företag. Genom att samla allt på ett ställe slipper du hålla ordning på olika inloggningar, även om du arbetar i flera olika företag.",
+    "Du använder NortFox ID för att logga in och hantera dina personuppgifter.",
   ],
   en: [
-    "A NortFox ID is your personal sign-in. With the same sign-in you reach every company where you are a user.",
-    "The details here are about you, not about a company. What you do in a company is kept in the company's history with your name.",
+    "NortFox ID is your personal account in NortFox. It is mainly tied to you as a person rather than to your company. By keeping everything in one place, you do not have to keep track of different sign-ins, even if you work in several companies.",
+    "You use NortFox ID to sign in and manage your personal information.",
   ],
 } as const;
 

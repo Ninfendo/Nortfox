@@ -2,31 +2,34 @@
 
 // The English texts of Hantera NortFox ID, the pages of /me: each key of
 // meSv.ts, in English. The type check refuses a missing key, an extra key
-// and another shape of a text (types.ts), and check.ts the rest. Every
-// English word is provisional until the established English words are known
-// (issue #148, open point 1).
+// and another shape of a text (types.ts), and check.ts the rest. The
+// established English words are those that the issue lists under "Words",
+// each marked here in a comment above its group. Every other English word is
+// provisional (issue #148, open point 1).
 
 import type { MeCatalogue } from "../types.ts";
 
 export const meEn = {
-  // The page.
+  // The page: the heading and the sections' names are established.
   "me.page.back-to-company": "Back to {company}",
   "me.page.back-to-picker": "Back to Choose a company",
+  "me.page.welcome": "Welcome {name}",
   "me.page.logout": "Log out",
   "me.page.offline": "You are offline. Changing your details needs a connection.",
   "me.page.title": "Manage your NortFox ID",
   "me.page.section": "Section",
   "me.title.section": "{section} | Manage NortFox ID",
-  "me.sections.personal": "Personal details",
+  "me.sections.personal": "Personal information",
   "me.sections.activity": "Account activity",
   "me.sections.about": "About NortFox ID",
 
-  // Personal details.
-  "me.personal.title": "Personal details & settings",
+  // Personal information: "Name", "Personal email", "Mobile number" and "Account settings" are established.
+  "me.personal.title": "Personal information & settings",
   "me.personal.pin": "Personal identity number",
-  "me.personal.pin-locked": "A personal identity number cannot be changed.",
+  "me.personal.pin-hidden": "The last four digits are not shown.",
+  "me.personal.pin-locked": "You cannot change your personal identity number.",
   "me.personal.name": "Name",
-  "me.personal.email": "Personal e-mail",
+  "me.personal.email": "Personal email",
   "me.personal.mobile": "Mobile number",
   "me.personal.missing": "Not added",
   "me.personal.settings": "Account settings",
@@ -50,7 +53,7 @@ export const meEn = {
   "me.activity.kind.recovery-locked": "Recovery locked",
   "me.activity.kind.logout": "Logout",
   "me.activity.kind.password-changed": "Password changed",
-  "me.activity.kind.email-changed": "Personal e-mail changed",
+  "me.activity.kind.email-changed": "Email address changed",
   "me.activity.kind.mobile-changed": "Mobile number changed",
   "me.activity.kind.personal-identity-number-added": "Personal identity number added",
   "me.activity.kind.totp-changed": "Authenticator app replaced",
@@ -99,6 +102,7 @@ export const meEn = {
   "me.activity.token.refresh": "Refresh key",
 
   // About NortFox ID.
-  "me.about.what": "A NortFox ID is your personal sign-in. With the same sign-in you reach every company where you are a user.",
-  "me.about.yours": "The details here are about you, not about a company. What you do in a company is kept in the company's history with your name.",
+  "me.about.what":
+    "NortFox ID is your personal account in NortFox. It is mainly tied to you as a person rather than to your company. By keeping everything in one place, you do not have to keep track of different sign-ins, even if you work in several companies.",
+  "me.about.yours": "You use NortFox ID to sign in and manage your personal information.",
 } as const satisfies MeCatalogue;

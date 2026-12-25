@@ -6,16 +6,18 @@
 // no shortcuts of the frame. A skip link leads past the top bar and the side
 // menu to the section. The top bar, which does not stick, so it never
 // covers what has focus, has one link back, to the company's Startsida or,
-// with no company, to the company picker's page, and "Logga ut", the tab's
-// one logout (app/logout.tsx). A company name that is wider than its place
-// ends in an ellipsis, and a tip shows it whole then, on hover and on
-// focus. Below the top bar stand the page's looks: the offline bar, a
-// logout that failed, and what a change of the language ended with, also
-// one that the person started in the frame (app/person-actions.tsx). Then
-// the heading with the person's name and personal e-mail, from the session,
-// which a change of them updates at once. The side menu lists the sections
-// of sections.ts, the current one marked. Under 768 px, the frame's own
-// breakpoint, the Select "Avsnitt" takes its place, and the focus that the
+// with no company, to the company picker's page, the greeting with the
+// person's name, from the session, which a change of it updates at once, and
+// "Logga ut", the tab's one logout (app/logout.tsx). A company name that is
+// wider than its place ends in an ellipsis, and a tip shows it whole then,
+// on hover and on focus. A person's name shows whole: it breaks in at most
+// half the bar, and under 768 px on a line of its own, so the link back and
+// "Logga ut" keep their places. Below the top bar stand the page's looks:
+// the offline bar, a logout that failed, and what a change of the language
+// ended with, also one that the person started in the frame
+// (app/person-actions.tsx). Then the heading. The side menu lists the
+// sections of sections.ts, the current one marked. Under 768 px, the frame's
+// own breakpoint, the Select "Avsnitt" takes its place, and the focus that the
 // one had goes to the other. A chosen section's heading takes focus, so a
 // screen reader reads it and Tab goes on into the section; the first section
 // of a visit moves no focus, as a page that loads does. The heading also
@@ -90,8 +92,9 @@ export function ProfileLayout({ session, section, children }: ProfileLayoutProps
           {t("outside.skip")}
         </a>
         <header>
-          <div className="flex h-[52px] items-center justify-between gap-4 border-b border-border px-4">
+          <div className="grid min-h-[52px] grid-cols-[minmax(0,1fr)_fit-content(50%)_auto] items-center gap-x-4 gap-y-1 border-b border-border px-4 py-2 max-[768px]:grid-cols-[minmax(0,1fr)_auto]">
             <BackLink company={company} />
+            <p className="text-right wrap-anywhere max-[768px]:col-span-2 max-[768px]:row-start-2 max-[768px]:text-left">{t("me.page.welcome", { name: user.name })}</p>
             <Button type="button" variant="outline" busy={logout.busy} disabledReason={reason} onClick={() => void logout.run()}>
               {t("me.page.logout")}
             </Button>
@@ -100,11 +103,7 @@ export function ProfileLayout({ session, section, children }: ProfileLayoutProps
             {!online && <OfflineBar text={t("me.page.offline")} />}
             <LogoutFailure logout={logout} disabledReason={reason} />
             <LanguageLooks language={language} place="profile" focusAfter={heading} />
-            <div>
-              <h1 className="text-2xl font-semibold">{t("me.page.title")}</h1>
-              <p className="mt-1 wrap-anywhere">{user.name}</p>
-              <p className="text-muted-foreground wrap-anywhere">{user.email}</p>
-            </div>
+            <h1 className="text-2xl font-semibold">{t("me.page.title")}</h1>
           </div>
         </header>
         <div className="mx-auto grid w-full max-w-[960px] grid-cols-[13rem_minmax(0,1fr)] gap-x-8 gap-y-6 px-4 py-6 max-[768px]:grid-cols-1">
@@ -139,7 +138,7 @@ function BackLink({ company }: { readonly company: Company | undefined }) {
       }}
     >
       <TooltipTrigger
-        render={<Link to={appPath(company === undefined ? "/companies" : "/")} className="flex min-w-0 items-center gap-2 rounded-sm text-link underline-offset-4 hover:underline" />}
+        render={<Link to={appPath(company === undefined ? "/companies" : "/")} className="flex max-w-full min-w-0 items-center gap-2 justify-self-start rounded-sm text-link underline-offset-4 hover:underline" />}
       >
         <ArrowLeft aria-hidden className="size-4 shrink-0" />
         <span ref={words} className="truncate">

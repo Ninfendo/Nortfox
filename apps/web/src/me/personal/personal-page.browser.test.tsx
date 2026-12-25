@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Personuppgifter (issue #148; docs/design/screens/profile.md, section 1),
-// as part 1 of the slice builds it: the rows in order with getMe's values,
-// read-only. A personnummer that is set shows with the field-level lock of
-// rules.md, section 4. While getMe loads, a skeleton shows after 300 ms; a
+// as part 1 of the slice builds it: the rows in order under their headings,
+// with getMe's values, read-only. A personnummer that is set shows as its
+// date and four dots, with the field-level lock of rules.md, section 4, and
+// the page never holds its last four digits, which a hidden text says. While
+// getMe loads, a skeleton shows after 300 ms; a
 // failure shows the server-failed look with "Försök igen", whose focus goes
 // to the section's heading. Språk is the session's language, as in the user
 // menu. Values of any length break in their place on a phone. The changes,
@@ -23,6 +25,10 @@ const { t } = ME_TEXTS.sv;
 const english = ME_TEXTS.en;
 
 const PERSONNUMMER = "19900101-2385";
+/** What the row says of it: the date and four dots, the hidden text, and the lock's reason. */
+const HIDDEN = "De fyra sista siffrorna visas inte.";
+const REASON = "Du kan inte ändra ditt personnummer.";
+const SHOWN_PERSONNUMMER = `19900101•••• ${HIDDEN}${REASON}`;
 const MOBILE = "070-174 06 07";
 
 /** The rows of a card, in order: each label with its value, and all that the row shows. */
@@ -48,35 +54,64 @@ afterEach(async () => {
 });
 
 describe("Personuppgifter", () => {
-  it("Personuppgifter shows its rows in order with their values from getMe, read-only, with no Ändra (E3)", async () => {
+  it("Personuppgifter shows its rows under its heading, in order with their values from getMe, read-only, with no Ändra (E3)", async () => {
     // getMe's person has another name than the session's, so the rows are seen to read getMe.
     const me: Me = { ...meIn(SESSION, []), user: { ...SESSION.user, name: "Elin Sten Kilvant Ek", email: "elin.ek@example.com" }, personalIdentityNumber: PERSONNUMMER, mobile: MOBILE };
     await renderApp(profileClient(SESSION, { getMe: () => Promise.resolve(me) }), "/me");
     await expect.element(page.getByRole("heading", { level: 2, name: "Personuppgifter & inställningar", exact: true })).toBeVisible();
     await expect.poll(rows).toEqual([
-      { label: "Personnummer", value: `${PERSONNUMMER}${t("me.personal.pin-locked")}` },
+      { label: "Personnummer", value: SHOWN_PERSONNUMMER },
       { label: "Namn", value: "Elin Sten Kilvant Ek" },
       { label: "Personlig e-post", value: "elin.ek@example.com" },
       { label: "Mobilnummer", value: MOBILE },
       { label: "Språk", value: "Svenska" },
     ]);
-    await expect.element(page.getByRole("heading", { level: 3, name: "Kontoinställningar", exact: true })).toBeVisible();
+    // Each heading stands over its own card: the four rows, and Språk.
     const content = document.querySelector("#content");
+    expect([...(content?.querySelectorAll("h3, dl") ?? [])].map((one) => (one.tagName === "H3" ? one.textContent : one.children.length))).toEqual(["Personuppgifter", 4, "Kontoinställningar", 1]);
     expect(content?.querySelectorAll("button, input, select, a, [role=button], [role=combobox]")).toHaveLength(0);
   });
 
   it("a personnummer that is set has the field-level lock: its value as text on --muted with the lock icon, and the reason under it (rules.md, section 4)", async () => {
     await renderApp(profileClient(SESSION, { getMe: () => Promise.resolve({ ...meIn(SESSION, []), personalIdentityNumber: PERSONNUMMER }) }), "/me");
-    const value = page.getByText(PERSONNUMMER, { exact: true });
-    await expect.element(value).toBeVisible();
-    const locked = value.element().parentElement;
+    const reason = page.getByText(REASON, { exact: true });
+    await expect.element(reason).toBeVisible();
+    const locked = document.querySelector("#content svg.lucide-lock")?.parentElement;
+    expect(locked?.textContent).toBe(`19900101•••• ${HIDDEN}`);
     expect(locked?.querySelector("svg.lucide-lock")?.getAttribute("aria-hidden")).toBe("true");
     const muted = document.createElement("div");
     muted.className = "bg-muted";
     document.body.append(muted);
     expect(getComputedStyle(locked ?? document.body).backgroundColor).toBe(getComputedStyle(muted).backgroundColor);
     muted.remove();
-    await expect.element(page.getByText("Ett personnummer kan inte ändras.", { exact: true })).toBeVisible();
+    expect(reason.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(locked?.getBoundingClientRect().bottom ?? Infinity);
+  });
+
+  it("a set personnummer shows its date and four dots, with the hidden text and the lock's reason, and the page's HTML does not hold its last four digits (U6's half)", async () => {
+    await renderApp(profileClient(SESSION, { getMe: () => Promise.resolve({ ...meIn(SESSION, []), personalIdentityNumber: PERSONNUMMER }) }), "/me");
+    await expect.poll(() => rows()[0]).toEqual({ label: "Personnummer", value: SHOWN_PERSONNUMMER });
+    // Nowhere in the document: not in a text, in an attribute or in a hidden element.
+    expect(document.body.outerHTML).not.toContain(PERSONNUMMER.slice(-4));
+    // A screen reader reads the hidden text in the dots' place.
+    expect(page.getByText("••••", { exact: true }).element().getAttribute("aria-hidden")).toBe("true");
+    const hidden = page.getByText(HIDDEN, { exact: true }).element();
+    expect(hidden.closest("[aria-hidden=true]")).toBeNull();
+    const { width, height } = hidden.getBoundingClientRect();
+    expect([width, height]).toEqual([1, 1]);
+  });
+
+  it("shows the page's words in English to a person whose language is English (issue #148, Words)", async () => {
+    const session: Session = { ...SESSION, user: { ...SESSION.user, language: "en" } };
+    await renderApp(profileClient(session, { getMe: () => Promise.resolve({ ...meIn(session, []), personalIdentityNumber: PERSONNUMMER }) }), "/me");
+    await expect.element(page.getByRole("heading", { level: 2, name: "Personal information & settings", exact: true })).toBeVisible();
+    await expect.poll(rows).toEqual([
+      { label: "Personal identity number", value: "19900101•••• The last four digits are not shown.You cannot change your personal identity number." },
+      { label: "Name", value: SESSION.user.name },
+      { label: "Personal email", value: SESSION.user.email },
+      { label: "Mobile number", value: "Not added" },
+      { label: "Language", value: "English" },
+    ]);
+    expect(page.getByRole("heading", { level: 3 }).elements().map((one) => one.textContent)).toEqual(["Personal information", "Account settings"]);
   });
 
   it("says Inte tillagt where the person has no personnummer and no mobile number, with no lock", async () => {

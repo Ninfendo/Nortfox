@@ -2,10 +2,11 @@
 
 // The page that every section of Hantera NortFox ID shares (issue #148, E3's
 // screen half and E4's half; docs/design/screens/profile.md, The page):
-// outside the company frame, a top bar with one link back and "Logga ut",
-// the heading with the person's name and personal e-mail, and the side
+// outside the company frame, a top bar with one link back, the greeting
+// with the person's whole name and "Logga ut", the heading, and the side
 // menu, whose links are the issue's sections that are built, in its order,
-// and which is the Select "Avsnitt" under 768 px. A chosen section's
+// and which is the Select "Avsnitt" under 768 px. A name of any length
+// leaves the link back and "Logga ut" their places. A chosen section's
 // heading takes focus, and the first load moves none. Focus in the side
 // menu goes along when the one takes the other's place. What a logout or a
 // change of the language ended with after the move from the frame shows
@@ -48,6 +49,8 @@ const menu = () => page.getByRole("navigation", { name: t("me.page.section") });
 const select = () => page.getByRole("combobox", { name: t("me.page.section") });
 const back = (company = COMPANY.name) => page.getByRole("link", { name: t("me.page.back-to-company", { company }), exact: true });
 const logoutButton = () => page.getByRole("button", { name: t("me.page.logout"), exact: true });
+const greeting = (name = SESSION.user.name) => page.getByText(`Välkommen ${name}`, { exact: true });
+const box = (part: { readonly element: () => Element }) => part.element().getBoundingClientRect();
 /** What Personuppgifter's row Språk says, the last of its rows. */
 const languageRow = () => [...document.querySelectorAll("#content dd")].at(-1)?.textContent;
 const focus = (control: { readonly element: () => Element }) => {
@@ -66,15 +69,54 @@ afterEach(async () => {
 });
 
 describe("the page of Hantera NortFox ID", () => {
-  it("the heading, the name and the e-mail (E3)", async () => {
-    await renderApp(profileClient(), "/me");
+  it("the greeting with the person's whole name, and the heading with nothing under it (E3)", async () => {
+    // getMe never answers: the name is the session's, which a change updates at once.
+    await renderApp(profileClient(SESSION, { getMe: () => new Promise(() => undefined) }), "/me");
     await expect.element(heading(1, "Hantera ditt NortFox ID")).toBeVisible();
-    await expect.element(page.getByText(SESSION.user.name, { exact: true }).first()).toBeVisible();
-    await expect.element(page.getByText(SESSION.user.email, { exact: true }).first()).toBeVisible();
-    // From the session, which a change updates at once: they show before getMe has answered.
-    const banner = page.getByRole("banner").element();
-    expect(banner.textContent).toContain(SESSION.user.name);
-    expect(banner.textContent).toContain(SESSION.user.email);
+    await expect.element(greeting()).toBeVisible();
+    // The top bar's words in order, and then the heading: no name, address or other line under it.
+    expect(page.getByRole("banner").element().textContent).toBe(`Tillbaka till Välj företagVälkommen ${SESSION.user.name}Logga utHantera ditt NortFox ID`);
+  });
+
+  it("the greeting stands beside Logga ut from 768 px, and on a line of its own under it below (issue, Where the pages sit 3)", async () => {
+    await page.viewport(768, 800);
+    await renderApp(profileClient(SESSION_IN_COMPANY), "/me");
+    await expect.element(greeting()).toBeVisible();
+    const middle = (part: { readonly element: () => Element }) => (box(part).top + box(part).bottom) / 2;
+    expect(middle(greeting())).toBeCloseTo(middle(logoutButton()), 0);
+    expect(box(greeting()).right).toBeLessThanOrEqual(box(logoutButton()).left);
+    expect(box(back()).right).toBeLessThanOrEqual(box(greeting()).left);
+    await page.viewport(767, 800);
+    await expect.poll(() => box(greeting()).top).toBeGreaterThanOrEqual(box(logoutButton()).bottom);
+    expect(middle(back())).toBeCloseTo(middle(logoutButton()), 0);
+    expect(box(heading(1, t("me.page.title"))).top).toBeGreaterThanOrEqual(box(greeting()).bottom);
+  });
+
+  it.each(
+    [320, 360, 768, 1280].flatMap((width) => [
+      ["of one word", width, "Elin".repeat(50)] as const,
+      ["of many words", width, "Elin Sten ".repeat(20).trim()] as const,
+    ]),
+  )("a name of 200 characters, %s, breaks in its place, scrolls nothing sideways, and leaves the link back and Logga ut theirs: at %i px (X5's half)", async (_words, width, name) => {
+    await page.viewport(width, 800);
+    const session: Session = { ...SESSION, company: LONG_COMPANY, user: { ...SESSION.user, name } };
+    await renderApp(profileClient(session), "/me");
+    await expect.element(greeting(name)).toBeVisible();
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+    const parts = [back(LONG_COMPANY.name), greeting(name), logoutButton()];
+    for (const part of parts) {
+      expect(box(part).left).toBeGreaterThanOrEqual(0);
+      expect(box(part).right).toBeLessThanOrEqual(width);
+      expect(part.element().scrollWidth).toBeLessThanOrEqual(part.element().clientWidth);
+      for (const other of parts) {
+        const apart = box(part).right <= box(other).left || box(other).right <= box(part).left || box(part).bottom <= box(other).top || box(other).bottom <= box(part).top;
+        expect(part === other || apart).toBe(true);
+      }
+    }
+    // Room for the icon and some words of the link back, however long the name is.
+    expect(box(back(LONG_COMPANY.name)).width).toBeGreaterThan(150);
+    // The bar's line runs under the whole name.
+    expect(box(heading(1, t("me.page.title"))).top).toBeGreaterThan(box(greeting(name)).bottom);
   });
 
   it("the side menu's links are exactly the test's own list, in order, the current one with aria-current (E3)", async () => {
@@ -215,7 +257,7 @@ describe("the page of Hantera NortFox ID", () => {
     await expect.element(heading(1, english.t("me.page.title"))).toBeVisible();
     await expect.element(page.getByRole("status").filter({ hasText: english.t("user-menu.language-is-en") })).toBeVisible();
     expect(document.documentElement.lang).toBe("en");
-    // Personal details, and then Account activity and About NortFox ID.
+    // Personal information, and then Account activity and About NortFox ID.
     await expect.element(heading(2, meEn["me.personal.title"])).toBeVisible();
     expect(swedishTexts()).toEqual([]);
     // getMe has answered with the old language, and Språk says the new one all the same.
@@ -259,9 +301,12 @@ describe("the page of Hantera NortFox ID", () => {
   ] as const)("shows no Swedish text to a person whose language is %s: %s", async (language, path) => {
     const session: Session = { ...SESSION_IN_COMPANY, user: { ...SESSION.user, language } };
     await renderApp(profileClient(session, CALLS), path);
-    await expect.element(heading(1, english.t("me.page.title"))).toBeVisible();
+    await expect.element(heading(1, "Manage your NortFox ID")).toBeVisible();
     await expect.poll(() => document.querySelector("[aria-busy=true]")).toBeNull();
     expect(swedishTexts()).toEqual([]);
+    await expect.element(page.getByText(`Welcome ${SESSION.user.name}`, { exact: true })).toBeVisible();
+    // The established English names of the sections that are built (issue #148, Words).
+    expect(page.getByRole("navigation").getByRole("link").elements().map((link) => link.textContent)).toEqual(["Personal information", "Account activity", "About NortFox ID"]);
   });
 
   it("the back link's name holds the whole company name, and a tip shows it whole where the ellipsis cuts it, on hover and on focus", async () => {
