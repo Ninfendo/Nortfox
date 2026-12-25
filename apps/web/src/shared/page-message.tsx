@@ -12,6 +12,9 @@
 // shows the page's bar, so neither gives a message. While "Försök igen"
 // runs, a page keeps the message with the button busy, so focus stays on
 // it, and a try that then fails offline leaves both. The bar is here too.
+// A page keeps the message with no language (said.ts), and it shows in the
+// page's language, also when that changes while it stands. Focus moves to a
+// message once, not again when its language changes.
 // A message can stand alone, in the form's place, when only a new call is
 // left to make: "Försök igen" is then the view's primary, also under a
 // warning, and busy while it runs.
@@ -19,29 +22,31 @@
 // link's, in the refusal's look: focus moves to it when an action brought
 // it.
 
+import type { Message } from "@nortfox/i18n";
 import { Button } from "@nortfox/ui";
-import { CircleAlert, Clock, WifiOff } from "lucide-react";
+import { CircleAlert, Clock } from "lucide-react";
 import { useEffect, useRef, type Ref } from "react";
 import type { Failure } from "../api/call.ts";
 import { ServerFailed } from "../app/failure.tsx";
+import { OfflineBar as Bar } from "../app/offline-bar.tsx";
+import { useTexts } from "../app/texts.tsx";
 import type { FormMessage } from "../login/login-form.tsx";
-import { texts } from "../texts.ts";
+import { refusalSaid, wordsOf, type Said } from "./said.ts";
 
 /** The message of an action's failure: `notDone` says what did not happen when the server failed. */
-export function actionMessage(failure: Failure, notDone: string): FormMessage | undefined {
-  const { t } = texts;
+export function actionMessage(failure: Failure, notDone: Message): FormMessage | undefined {
   switch (failure.kind) {
     case "signed-out":
     case "offline":
       return undefined;
     case "not-allowed":
-      return { look: "refusal", text: failure.problem.detail };
+      return { look: "refusal", text: refusalSaid(failure.problem) };
     case "refused":
-      return { look: failure.status === 429 || failure.status === 503 ? "warning" : "refusal", text: failure.problem.detail };
+      return { look: failure.status === 429 || failure.status === 503 ? "warning" : "refusal", text: refusalSaid(failure.problem) };
     case "server-failed":
-      return { look: "server", text: t("outside.server-failed-then", { what: notDone }), errorId: failure.errorId };
+      return { look: "server", text: { why: "outside.server-failed-then", notDone }, errorId: failure.errorId };
     case "timeout":
-      return { look: "server", text: t("outside.timeout-then", { what: notDone }) };
+      return { look: "server", text: { why: "outside.timeout-then", notDone } };
   }
 }
 
@@ -58,7 +63,8 @@ export interface PageMessageProps {
 }
 
 /** A refusal's or a warning's look: the tint, the icon and the text, an alert that can take focus. */
-function Look({ look, text, ref }: { readonly look: "refusal" | "warning"; readonly text: string; readonly ref: Ref<HTMLDivElement> }) {
+function Look({ look, text, ref }: { readonly look: "refusal" | "warning"; readonly text: Said; readonly ref: Ref<HTMLDivElement> }) {
+  const texts = useTexts();
   return (
     <div
       ref={ref}
@@ -68,23 +74,24 @@ function Look({ look, text, ref }: { readonly look: "refusal" | "warning"; reado
       className={
         look === "warning"
           ? "flex items-start gap-2 rounded-lg bg-warning-tint p-3 text-warning-ink"
-          : "flex items-start gap-2 rounded-lg bg-[var(--destructive-tint)] p-3 text-[var(--destructive-ink)]"
+          : "flex items-start gap-2 rounded-lg bg-destructive-tint p-3 text-destructive-ink"
       }
     >
       {look === "warning" ? <Clock aria-hidden className="mt-0.5 size-4 shrink-0" /> : <CircleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />}
-      <span className="min-w-0">{text}</span>
+      <span className="min-w-0">{wordsOf(text, texts)}</span>
     </div>
   );
 }
 
 /** The message, which takes focus when it shows. In a form, the server-failed look's "Försök igen" is an outline button, so the form keeps its one primary. */
 export function PageMessage({ message, onRetry, disabledReason, alone = false, busy }: PageMessageProps) {
+  const texts = useTexts();
   const own = useRef<HTMLDivElement>(null);
   useEffect(() => {
     own.current?.focus();
   }, [message]);
   if (message.look === "server") {
-    return <ServerFailed ref={own} text={message.text} errorId={message.errorId} inForm={!alone} busy={busy} disabledReason={disabledReason} onRetry={onRetry} />;
+    return <ServerFailed ref={own} text={wordsOf(message.text, texts)} errorId={message.errorId} inForm={!alone} busy={busy} disabledReason={disabledReason} onRetry={onRetry} />;
   }
   return (
     <>
@@ -99,7 +106,7 @@ export function PageMessage({ message, onRetry, disabledReason, alone = false, b
 }
 
 export interface PageRefusalProps {
-  readonly text: string;
+  readonly text: Message;
   /** Whether focus moves to it as it shows: when an action brought it, not when the page loads with it (login.md, sections 1 and 7). */
   readonly takesFocus?: boolean | undefined;
 }
@@ -117,10 +124,6 @@ export function PageRefusal({ text, takesFocus = true }: PageRefusalProps) {
 
 /** The bar of a page outside the app while the browser is offline (login.md, section 1). */
 export function OfflineBar({ online }: { readonly online: boolean }) {
-  return online ? null : (
-    <p role="status" className="flex items-start gap-2 rounded-lg bg-warning-tint p-3 text-warning-ink">
-      <WifiOff aria-hidden className="mt-0.5 size-4 shrink-0" />
-      <span>{texts.t("outside.offline")}</span>
-    </p>
-  );
+  const { t } = useTexts();
+  return online ? null : <Bar text={t("outside.offline")} />;
 }

@@ -20,8 +20,8 @@
 // consent page, /oauth/authorize, the invitation page,
 // /invitations/<token>, the reset page, /password-reset/<token>, the reset
 // request, /login/forgot, and the recovery screen, /login/recovery. Each is
-// a code-split file of its own. Slice 2f adds
-// its own routes before the catch-alls too. The last four are about one
+// a code-split file of its own. Slice 2f adds its own routes before the
+// catch-alls too. The last four are about one
 // person, whoever is signed in, and hold what a change of the session must
 // not drop: a form half filled in, the second step of a recovery, or an
 // acceptance that runs or has failed. So they stay as they are when the
@@ -29,8 +29,7 @@
 // The consent page asks for one person's answer, so it mounts anew with the
 // person. It stays as it is when the session's company changes, such as by a
 // choice in another tab: the person picks the answer's company on the page.
-// A page outside the app may send the person
-// on, with a notice for the next page (landing.ts): the router keeps it in
+// A page outside the app may send the person on, with a notice for the next page (landing.ts): the router keeps it in
 // memory, takes the person there as soon as the session's routes hold that
 // page, and drops it once the person leaves the page that gave it or the
 // page that shows it. A landing given before a read of the session waits
@@ -52,43 +51,103 @@
 // acceptance. When the page shows again, the router gives it back the
 // secret, or the notice that waits for the login page: a used link, or a
 // change already made, never shows as a form. What the person had filled in
-// is gone then.
+// is gone then. The texts of a person who has just signed in may have to
+// come: such a page stays meanwhile, in the language that it had, and then
+// follows the session's.
 // React Router writes a pathname whose escapes do not decode to the
 // console, whole, in production too, and an address may hold a token. So
 // the routes read such a pathname with its percent signs escaped
 // (ReadableRoutes): it decodes to what the address holds, and the server
 // refuses the token.
-// While the session is read, nothing shows. When it cannot be read, the
-// server-failed look shows, and its "Försök igen" is busy while the session
-// is read again: one read at a time (plan 2.9).
+// While the session is read, while the texts of a person who has just
+// signed in come, and while a page's file comes, the page shows nothing for
+// 300 ms and then a skeleton (loading.tsx; rules.md, section 5), or "Kräver
+// anslutning" while the browser is offline and the texts or the page's file
+// have not come. So it does after a move inside the app too, which leaves
+// the old page at once: each page in a file of its own has a Suspense of
+// its own, by its key, since React would keep one that two pages had on the
+// old page until the file came, and the click would seem to do nothing.
+// When the session cannot be read, the server-failed look shows, and its
+// "Försök igen" is busy while the session is read again: one read at a time
+// (plan 2.9). When the browser's going offline kept it from being read, the
+// offline bar shows instead, and the session is read again once the browser
+// is online (rules.md, section 5).
 
 import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Route, createRoutesFromElements, matchPath, useLocation, useRoutes } from "react-router";
-import { errorIdOf } from "../api/call.ts";
+import { errorIdOf, type Failure } from "../api/call.ts";
 import { LoginPage } from "../login/login-page.tsx";
 import type { FrameProps } from "../frame/frame.tsx";
 import type { NewSecret } from "../invitations/invitation-page.tsx";
-import { texts } from "../texts.ts";
 import { lazyPage } from "./chunk-reload.tsx";
 import { ServerFailed } from "./failure.tsx";
 import { GoTo } from "./go.tsx";
 import type { Landing } from "./landing.ts";
+import { PageLoading } from "./loading.tsx";
+import { OfflineBar } from "./offline-bar.tsx";
+import { useOnline } from "./online.ts";
 import { OutsidePage } from "./outside.tsx";
 import { keyOf, useSession, type SessionState } from "./session.tsx";
+import { useTexts, useTextsReady } from "./texts.tsx";
 
 /**
  * The company picker's page and the frame, each in a file of its own, so
  * the first file holds the login page and stays within its budget
  * (scripts/guards/web-dist-cli.ts): the picker's lists, its menus and the
- * switcher load after the sign-in.
+ * switcher load after the sign-in. A test replaces them, as it does
+ * `englishFile`.
  */
-const CompaniesPage = lazyPage(() => import("../companies/companies-page.tsx"));
+export const pageFiles = {
+  companies: () => import("../companies/companies-page.tsx"),
+  frame: () => import("../frame/frame.tsx"),
+};
+const CompaniesPage = lazyPage(() => pageFiles.companies());
+const Frame = lazyPage(() => pageFiles.frame());
+
+/** The pages that slice 2c's links open, each in a file of its own too. */
 const ConsentPage = lazyPage(() => import("../oauth/consent-page.tsx"));
 const InvitationPage = lazyPage(() => import("../invitations/invitation-page.tsx"));
 const ResetPage = lazyPage(() => import("../password-reset/reset-page.tsx"));
 const ForgotPage = lazyPage(() => import("../login/forgot-page.tsx"));
 const RecoveryPage = lazyPage(() => import("../login/recovery-page.tsx"));
-const Frame = lazyPage(() => import("../frame/frame.tsx"));
+
+/** A page whose file, or whose person's texts, have not come: while the browser is offline they come once the browser is online again (chunk-reload.tsx). The words are in the language that the page showed last. */
+function FileLoading() {
+  const { t } = useTexts();
+  const { online } = useOnline();
+  return <PageLoading waitsFor={online ? undefined : t("outside.needs-connection")} />;
+}
+
+/** The session could not be read, since the browser went offline: the offline bar, until the browser is online and the session is read again. */
+function SessionWaits({ failure }: { readonly failure: Failure }) {
+  const { read } = useSession();
+  const { t } = useTexts();
+  const { online, recheck } = useOnline();
+  // Each such failure is read again once: at once when the browser came back meanwhile, or else when it does.
+  useEffect(() => {
+    if (navigator.onLine) {
+      void read();
+    } else {
+      recheck();
+    }
+  }, [online, failure, read, recheck]);
+  return online ? (
+    <PageLoading />
+  ) : (
+    <OutsidePage>
+      <OfflineBar text={t("outside.offline")} />
+    </OutsidePage>
+  );
+}
+
+/** A page in a file of its own: its place loads until the file has come. Its key keeps the old page from staying on the screen meanwhile. */
+function InFile({ name, children }: { readonly name: string; readonly children: ReactNode }) {
+  return (
+    <Suspense key={name} fallback={<FileLoading />}>
+      {children}
+    </Suspense>
+  );
+}
 
 /** The pages that a change of the session leaves as they are. */
 const STAYS = ["/invitations/:token", "/password-reset/:token", "/login/forgot", "/login/recovery"] as const;
@@ -144,6 +203,8 @@ function ReadableRoutes({ children }: { readonly children: ReactNode }) {
 /** The routes; a test may give the frame its own menu, pages and place (FrameProps). */
 export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
   const { state, read } = useSession();
+  const { t } = useTexts();
+  const textsReady = useTextsReady();
   const { pathname, search } = useLocation();
   const [moved, setMoved] = useState<Moved>({ key: undefined, at: undefined });
   // The frame goes with its company, but the person's choice of the sidebar stays: a switch reloads data, not the app.
@@ -214,6 +275,13 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
   const waiting = given !== undefined && !given.landed && given.path === "/login" ? given.notice : undefined;
   // The same key signed out and signed in, so React keeps the page.
   const stays = STAYS.some((path) => matchPath(path, pathname) !== null) ? pathname : undefined;
+  // Such a page stays also while the texts of a person who has just signed in come: it keeps the language that it has until then.
+  const [shownThere, setShownThere] = useState<string | undefined>(undefined);
+  const showsThere = state.status !== "signed-out" && state.status !== "signed-in" ? undefined : textsReady ? stays : shownThere;
+  // React renders again at once with the new state, before the routes render.
+  if (shownThere !== showsThere) {
+    setShownThere(showsThere);
+  }
   // A busy button takes no click, so the session is read once at a time.
   const retry = () => {
     setRetrying(true);
@@ -221,13 +289,20 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
       setRetrying(false);
     });
   };
+  if (state.status === "loading") {
+    return <PageLoading />;
+  }
+  // While the catalogue of a person who has just signed in loads, no text of a page shows (texts.tsx), but of one that stays and shows already.
+  if (!textsReady && (stays === undefined || showsThere !== stays)) {
+    return <FileLoading />;
+  }
   switch (state.status) {
-    case "loading":
-      return null;
     case "failed":
-      return (
+      return state.failure.kind === "offline" ? (
+        <SessionWaits failure={state.failure} />
+      ) : (
         <OutsidePage>
-          <ServerFailed text={texts.t("app.session-failed")} errorId={errorIdOf(state.failure)} busy={retrying} onRetry={retry} />
+          <ServerFailed text={t("app.session-failed")} errorId={errorIdOf(state.failure)} busy={retrying} onRetry={retry} />
         </OutsidePage>
       );
     case "signed-out":
@@ -240,41 +315,41 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
           <Route
             path="/oauth/authorize"
             element={
-              <Suspense fallback={null}>
+              <InFile name="consent">
                 <ConsentPage refusalShown={refusedAt === search} onRefusalShown={refusalShown} />
-              </Suspense>
+              </InFile>
             }
           />
           <Route
             path="/invitations/:token"
             element={
-              <Suspense fallback={null}>
+              <InFile name="invitation">
                 <InvitationPage onLand={land} secret={secretHere} onSecret={keepSecret} />
-              </Suspense>
+              </InFile>
             }
           />
           <Route
             path="/password-reset/:token"
             element={
-              <Suspense fallback={null}>
+              <InFile name="reset">
                 <ResetPage onLand={land} />
-              </Suspense>
+              </InFile>
             }
           />
           <Route
             path="/login/forgot"
             element={
-              <Suspense fallback={null}>
+              <InFile name="forgot">
                 <ForgotPage />
-              </Suspense>
+              </InFile>
             }
           />
           <Route
             path="/login/recovery"
             element={
-              <Suspense fallback={null}>
+              <InFile name="recovery">
                 <RecoveryPage onLand={land} />
-              </Suspense>
+              </InFile>
             }
           />
           <Route path="*" element={<GoTo to="/login" replace />} />
@@ -300,49 +375,49 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
           <Route
             path="/companies"
             element={
-              <Suspense fallback={null}>
+              <InFile name="companies">
                 <CompaniesPage session={session} notice={noticeOn("/companies")} />
-              </Suspense>
+              </InFile>
             }
           />
           <Route
             path="/oauth/authorize"
             element={
-              <Suspense fallback={null}>
+              <InFile name="consent">
                 <ConsentPage session={session} />
-              </Suspense>
+              </InFile>
             }
           />
           <Route
             path="/invitations/:token"
             element={
-              <Suspense fallback={null}>
+              <InFile name="invitation">
                 <InvitationPage session={session} onLand={land} secret={secretHere} onSecret={keepSecret} />
-              </Suspense>
+              </InFile>
             }
           />
           <Route
             path="/password-reset/:token"
             element={
-              <Suspense fallback={null}>
+              <InFile name="reset">
                 <ResetPage session={session} onLand={land} notice={waiting} />
-              </Suspense>
+              </InFile>
             }
           />
           <Route
             path="/login/forgot"
             element={
-              <Suspense fallback={null}>
+              <InFile name="forgot">
                 <ForgotPage />
-              </Suspense>
+              </InFile>
             }
           />
           <Route
             path="/login/recovery"
             element={
-              <Suspense fallback={null}>
+              <InFile name="recovery">
                 <RecoveryPage onLand={land} notice={waiting} />
-              </Suspense>
+              </InFile>
             }
           />
           {company === undefined ? (
@@ -351,7 +426,7 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
             <Route
               path="*"
               element={
-                <Suspense fallback={null}>
+                <InFile name="frame">
                   <Frame
                     session={{ ...session, company }}
                     moved={moved.at === pathname}
@@ -365,7 +440,7 @@ export function AppRoutes({ frame = {} }: { readonly frame?: FrameProps }) {
                     pages={frame.pages}
                     place={frame.place}
                   />
-                </Suspense>
+                </InFile>
               }
             />
           )}

@@ -12,10 +12,10 @@
 // scrolls sideways; only the picker's rows cut a long company name.
 
 import type { ReactNode } from "react";
-import { texts } from "../texts.ts";
+import { useTexts } from "./texts.tsx";
 
 export function OutsidePage({ children, wide = false, consent = false }: { readonly children: ReactNode; readonly wide?: boolean; readonly consent?: boolean }) {
-  const { t } = texts;
+  const { t } = useTexts();
   return (
     <div className="min-h-svh bg-background text-foreground">
       <a

@@ -194,6 +194,28 @@ export const en = {
   "recovery.email-done": "Your personal e-mail is changed. Sign in as usual.",
   "recovery.not-changed": "Nothing is changed.",
 
+  // The user menu, Språk and Kortkommandon (app-shell.md).
+  "user-menu.language": "Language",
+  "user-menu.shortcuts": "Keyboard shortcuts",
+  "language.sv": "Swedish",
+  "language.en": "English",
+  "user-menu.language-is-sv": "The language is Swedish. It applies in every company.",
+  "user-menu.language-is-en": "The language is English. It applies in every company.",
+  "user-menu.language-failed": "The server did not answer as expected. The language did not change.",
+  "shortcuts.title": "Keyboard shortcuts",
+  "shortcuts.intro": "The keys that {page} has. Letters work when you are not typing in a field.",
+  "shortcuts.key.help": "?",
+  "shortcuts.key.close": "Esc",
+  "shortcuts.action.help": "Show keyboard shortcuts",
+  "shortcuts.action.close": "Close a dialog, panel or menu",
+  "shortcuts.single-key": "Single-key shortcuts",
+  "appearance.saving": "Saving.",
+  "appearance.saved": "Saved.",
+  "appearance.save-failed": "Could not save. The change applies in this browser until it is saved.",
+  "appearance.read-failed": "The server did not answer as expected. The setting could not be shown.",
+  "frame.offline": "You are offline. What you see stays, but what needs the server waits until the connection is back.",
+  "companies.offline": "You are offline. Choosing a company needs a connection.",
+
   // The display forms.
   "form.date-range": "{from} to {to}",
 
@@ -218,6 +240,7 @@ export const en = {
   "problem.answer-shown-once": "The first answer to this idempotency key held a secret, which is shown only once. answer gives the rest of it, such as the id of what it made. If the secret is lost, end what it made and send the request again with a new key.",
   "problem.too-many-attempts": "Too many failed attempts. Wait the seconds that Retry-After gives before the next one.",
   "problem.too-many-requests": "Too many requests from this address. Wait the seconds that Retry-After gives before the next one.",
+  "problem.too-many-requests.login-cookie": "Too many requests for this browser's BankID sign-in. Wait the seconds that Retry-After gives before the next one.",
   "problem.server-busy": "The server checks as many passwords as it can at once. Send the request again after the seconds that Retry-After gives.",
   "problem.internal-error": "The server failed. The answer holds nothing of the error. The server has logged it under the error's id, errorId.",
   "problem.sign-in-failed": "The sign-in failed: the identifier or the password is wrong.",
@@ -264,6 +287,9 @@ export const en = {
   "problem.bankid-login-required": "A BankID verification needs a session from a BankID login. Give the password as the verification instead.",
   "problem.password-verification-required": "BankID may not approve this change: a change that gives out another way to sign in needs the password.",
   "problem.bankid-session-not-allowed": "A session from a BankID login makes no API token, registers no client, gives no client a new secret and approves no MCP client. Sign in with the password to do it.",
+  "problem.bankid-already-in-progress": "BankID already has an order in progress for this personnummer. End it in the BankID app, or wait until it has run out, and try again.",
+  "problem.bankid-failed": "The BankID order failed: BankID answered with an error, could not be reached, or answered in a form that the server cannot read. Start a new order.",
+  "problem.bankid-unavailable": "BankID is down for maintenance. Try again after the seconds that Retry-After gives.",
   "problem.oidc-not-configured": "This install has no OIDC provider of that id set up, so a sign-in or a link with it does not work here.",
   "problem.oidc-link-failed": "The link failed: the provider's answer fits no link that this session started for this provider within 10 minutes and has not used, or the provider refused its code. Start the link again.",
   "problem.oidc-account-taken": "Another NortFox ID has linked this account of the provider.",
@@ -382,6 +408,15 @@ export const en = {
   "mail.reset.link": "Choose a new password",
   "mail.reset.terms": "The link holds for {minutes} minutes and works once. The new password signs you out in every browser.",
   "mail.reset.unexpected": "If you did not ask for a new password, you can ignore this message. Nothing changes without the link.",
+
+  // The text that the BankID app shows for each action (issue section 7).
+  "bankid.app-text.login": "Log in to NortFox",
+  "bankid.app-text.name": "Approve the change of name on your NortFox ID",
+  "bankid.app-text.mobile": "Approve the change of mobile number on your NortFox ID",
+  "bankid.app-text.mobile-removed": "Approve the removal of the mobile number from your NortFox ID",
+  "bankid.app-text.login-data": "Approve the change of your NortFox ID",
+  "bankid.app-text.unlink": "Approve unlinking a linked account from your NortFox ID",
+  "bankid.app-text.deletion": "Approve the deletion of your NortFox ID",
 
   // The permissions' labels (provisional).
   "permission.company:read": "Read the company",

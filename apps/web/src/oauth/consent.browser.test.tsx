@@ -1036,7 +1036,7 @@ describe("the refusals", () => {
   it.each([
     ["Logga ut från NortFox, beside Godkänn: Försök igen is no second primary", SESSION, t("session.logout"), [t("consent.approve")]],
     ["Logga in med lösenord, whose view has no other primary", { ...SESSION, method: "bankid" as const }, t("consent.sign-in-with-password"), [t("outside.retry")]],
-    ["Logga ut från NortFox beside the BankID refusal", { ...SESSION, method: "bankid" as const }, t("session.logout"), []],
+    ["Logga ut från NortFox in the BankID refusal's view, where it shows once, above the refusal", { ...SESSION, method: "bankid" as const }, t("session.logout"), [t("outside.retry")]],
   ] as const)("keeps one primary at most in the view after a failed logout of %s (login.md, section 1)", async (_case, session, button, expected) => {
     const logout = vi.fn<Operations["logout"]>(() => Promise.reject(refusal(500, "internal-error", "Made-up detail.")));
     await renderApp(consentClient({ session, logout }).client, address());

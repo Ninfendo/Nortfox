@@ -100,7 +100,9 @@ services:
   # Caddy puts each client's address in X-Forwarded-For, which the server
   # reads with NORTFOX_TRUST_PROXY. The mail settings may be left out, as a
   # group; a password's file for the mail server comes as a secret of
-  # compose.override.yaml (deploy/README.md).
+  # compose.override.yaml (deploy/README.md). So may BankID's three settings,
+  # as a group, and the test-install mark; the BankID certificate and its
+  # passphrase's file come as secrets of compose.override.yaml too.
   server:
     build:
       context: ..
@@ -114,6 +116,10 @@ services:
       NORTFOX_SMTP_URL: ${NORTFOX_SMTP_URL:-}
       NORTFOX_SMTP_PASSWORD_FILE: ${NORTFOX_SMTP_PASSWORD_FILE:-}
       NORTFOX_MAIL_FROM: ${NORTFOX_MAIL_FROM:-}
+      NORTFOX_BANKID_ENVIRONMENT: ${NORTFOX_BANKID_ENVIRONMENT:-}
+      NORTFOX_BANKID_CERTIFICATE_FILE: ${NORTFOX_BANKID_CERTIFICATE_FILE:-}
+      NORTFOX_BANKID_PASSPHRASE_FILE: ${NORTFOX_BANKID_PASSPHRASE_FILE:-}
+      NORTFOX_TEST_INSTALL: ${NORTFOX_TEST_INSTALL:-}
     secrets:
       - app-password
       - install-key

@@ -278,7 +278,7 @@ export function SidebarGroupLabel({ className, ...props }: ComponentProps<"div">
       data-slot="sidebar-group-label"
       data-sidebar="group-label"
       {...props}
-      className={cn("cn-sidebar-group-label flex shrink-0 items-center outline-hidden group-data-[collapsible=icon]:pointer-events-none [&>svg]:shrink-0", className)}
+      className={cn("cn-sidebar-group-label flex shrink-0 items-center outline-none group-data-[collapsible=icon]:pointer-events-none [&>svg]:shrink-0", className)}
     />
   );
 }
@@ -292,7 +292,7 @@ export function SidebarMenuItem({ className, ...props }: ComponentProps<"li">) {
 }
 
 const sidebarMenuButtonVariants = cva(
-  "cn-sidebar-menu-button peer/menu-button group/menu-button flex w-full items-center overflow-hidden outline-hidden disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0 [&>span:last-child]:truncate",
+  "cn-sidebar-menu-button peer/menu-button group/menu-button flex w-full items-center overflow-hidden outline-none disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0 [&>span:last-child]:truncate",
   {
     variants: {
       size: {

@@ -8,8 +8,8 @@ Pages: `/login` (with BankID), `/companies`, `/oauth/authorize`, `/invitations/<
 
 ## 1. What holds for every page
 
-- **Standalone.** No app frame. The default look: Nova, Neutral, Inter with headings inherited, compact. Light by default; dark is designed and checked for AA as well (open point: following the browser's dark setting).
-- **Swedish** until the person has signed in. No language control for now.
+- **Standalone.** No app frame. The default look: Nova, Neutral, Inter with headings inherited, compact, with the mode System: each page follows the browser's dark setting, light or dark, and changes with it, with no reload. The owner chose this on 2026-12-05. Both modes hold AA's pairs in [../theming.md](../theming.md#aa-adjustments). Two gaps are known, both under the 3:1 of [README.md](../README.md) rule 5, since `input` and `ring` are adjusted against `background` alone: in dark mode a field's border is 2.76:1 on the card and on a popover, and in light mode the focus ring is 2.55:1 on the server-failed look's tint.
+- **Swedish** until the person has signed in, and then the person's language, also on the pages of sections 6 to 9 when the person signs in in another tab. No language control for now.
 - **Layout.** The word `NortFox` centred at the top (text, not a link). Below it one column:
 
   | Width | Column | Gutters | Card |
@@ -26,9 +26,9 @@ Pages: `/login` (with BankID), `/companies`, `/oauth/authorize`, `/invitations/<
   - The server failed: `--destructive-tint`, `server-off`, what did not happen (`Servern svarade inte som väntat. Du är inte inloggad.`), `Försök igen` (outline, so `Logga in` stays the one primary), and `Kopiera fel-ID` only when the answer carries an error id. A timeout after 30 seconds has no error id: `Servern svarade inte inom 30 sekunder. Du är inte inloggad.` and `Försök igen` only.
   - `Försök igen` of an approval, a denial, an acceptance, a reset request, a reset or a recovery is busy while it runs. Its message stays until the answer comes, so focus stays on the button, also when that try fails offline.
   - `Försök igen` of a new NortFox ID, a reset request, a reset or a recovery checks the fields first, as the form's own button does. An empty field shows its text and takes focus, the message goes, and nothing is sent; so does a text that is no recovery code, and a mailed code with fewer than six digits (section 9). Spaces alone count as empty, except in a password. The server checks every other value, such as the form of an address or the length of a password, and its text shows on the field.
-  - A failed logout belongs to the person who tried it: its message goes once the page has read another person's session. `Försök igen` sends the same key until the page has read the session again, and a new key after that, since the server answers a repeated key with its first answer and would leave the new session as it is.
+  - A failed logout belongs to the person who tried it: its message goes once the page has read another person's session, or a session of the same person in another company. A page shows it in one place, whichever of its buttons logged out. `Försök igen` sends the same key until the page has read the session again, and a new key after that, since the server answers a repeated key with its first answer and would leave the new session as it is.
   - When the consent page or the invitation page cannot read what it shows, `Försök igen` is the view's one primary, also under a 429's or a 503's text.
-  - Offline: a bar at the top, `Du är offline. Inloggning kräver anslutning.`, and every sign-in action is `aria-disabled` with the reason `Kräver anslutning`. On the pages of sections 6 to 9 so is every other action that sends a call, `Försök igen` and `Logga ut från NortFox` too, and the bar stands over a page's one text as well, such as a dead link's.
+  - Offline: a bar at the top, `Du är offline. Inloggning kräver anslutning.`, and every sign-in action is `aria-disabled` with the reason `Kräver anslutning`. On the pages of sections 6 to 9 so is every other action that sends a call, `Försök igen` and `Logga ut från NortFox` too, and the bar stands over a page's one text as well, such as a dead link's. The company picker's bar has its own words (section 5).
 - **E-mail addresses** are sent as typed, less the spaces around them. The fields of sections 8 and 9 are text fields with an address's keyboard, never `type="email"`: with that type Chromium gives a domain with å, ä or ö as `xn--…`, which the server refuses.
 - **Contrast themes.** Under the system's forced colours the chosen radio still shows its dot, so what is chosen is in view there too. A QR code stays black on white (section 2).
 - **Loading.** A skeleton only after 300 ms. A busy button keeps its label and gains a spinner.
@@ -158,6 +158,7 @@ After every login, as a page of its own, without the frame. Also opened from the
 - **Keyboard.** The rows are one Tab stop (roving): Up and Down move, Enter chooses. The row's menu button follows its row in the Tab order. Esc closes the menu and returns focus to its button.
 - **Choosing** a row calls `selectCompany` and lands on Startsida. `company-not-available` shows under the row (`Du har inte längre tillgång till företaget.`) and the row stays.
 - **Leaving.** Success removes the row from both lists and confirms `Du är bortkopplad från {företag}.` `last-system-administrator` shows the you-may-not look under the row with the server's text, and the row stays. Leaving the company the session is in ends the session, and the login page shows.
+- **Offline:** the bar at the top says `Du är offline. Att välja ett företag kräver anslutning.` The rows, `Koppla bort användaren` and `Logga ut från NortFox` are `aria-disabled` with the reason `Kräver anslutning`.
 - **No company:** `Ditt NortFox ID har inte tillgång till något företag ännu.` The only ways on are `Hantera NortFox ID` (from 2g) and `Logga ut från NortFox`. **No hits:** `Inget företag matchar ”{text}”.`
 
 ## 6. The consent page for AI clients (`/oauth/authorize?request=<id>`)
@@ -181,7 +182,7 @@ NortFox's own page. An AI client asks to work in NortFox for its person, who app
 
 **Errors.**
 - `authorization-request-invalid`, `answer-shown-once`, or no id: `Begäran gäller inte längre. Gå tillbaka till programmet och börja om.`
-- `bankid-session-not-allowed`: the you-may-not look, `Du är inloggad med BankID. Ett program kan bara få åtkomst när du har loggat in med lösenord.` and `Logga in med lösenord`, which logs out and shows the form for the same request.
+- `bankid-session-not-allowed`: the you-may-not look, `Du är inloggad med BankID. Ett program kan bara få åtkomst när du har loggat in med lösenord.` and `Logga in med lösenord`, which logs out and shows the form for the same request. A failed logout shows above it, also one of `Logga ut från NortFox`.
 - No company: `Du har inte tillgång till något företag, så programmet kan inte få åtkomst.` and only `Avböj`.
 - `company-not-available`: `Du har inte längre tillgång till företaget. Välj ett annat.` at the company list, focus on the refused company. When the person has chosen another company while the approval ran, `Programmet har inte fått åtkomst.` shows above the buttons instead, and no company is marked: the text at the list would speak of the one chosen now.
 - `scope-not-requested`: `En av behörigheterna hör inte till begäran. Godkänn igen.` at the scopes, focus on the first.
@@ -292,7 +293,6 @@ For a signed-out person whose NortFox ID has no personnummer, to change the pers
 ## Open points
 
 - The order of the methods, the button text for BankID and the company row's contents, after the owner has seen the reference's pages.
-- Whether a signed-out page follows the browser's dark setting.
 - Whether the login page has a language control.
 - Whether several empty or refused fields also give a summary at the top of the form, with links to the fields (section 1; the pages show none).
 - `Verifiera` on the reset page reads as if a code was typed. If the link stays, `Spara lösenord` would read better.
@@ -300,4 +300,4 @@ For a signed-out person whose NortFox ID has no personnummer, to change the pers
 
 ## Provisional words
 
-Working words, to replace when a source gives better ones: `E-post eller personnummer`, `Lösenord` (as a label), `eller`, `Kod`, `Tillbaka` (step 2), `Logga in med BankID`, `Öppna BankID på den här enheten`, `Använd BankID på en annan enhet`, `Förläng tiden`, `Tid kvar`, `Verifiera med lösenord`, `Verifiera` (BankID step), `Avbryt` (BankID), `Logga in med {name}`, `Logga in med Google`, `Logga in med Microsoft`, `Välj företag`, `Visar 40 av 312 företag.`, `Hämtar fler företag.`, `Ge ett program åtkomst`, `Programmet ber om åtkomst till`, the scope labels, `Avböj`, `Godkänn`, `Välj ett företag.`, `Inbjudan`, `Inbjudan till {företag}`, `Hur vill du gå med?`, `Namn`, `Skapa NortFox ID`, `Kolla din e-post`, `Skicka`, `30 sekunder kvar. Välj Förläng tiden för att få mer tid.`, `Använd återställningskod`, `Återställningskod`, `Fortsätt`, every notice and refusal text written here that is not the server's.
+Working words, to replace when a source gives better ones: `E-post eller personnummer`, `Lösenord` (as a label), `eller`, `Kod`, `Tillbaka` (step 2), `Logga in med BankID`, `Öppna BankID på den här enheten`, `Använd BankID på en annan enhet`, `Förläng tiden`, `Tid kvar`, `Verifiera med lösenord`, `Verifiera` (BankID step), `Avbryt` (BankID), `Logga in med {name}`, `Logga in med Google`, `Logga in med Microsoft`, `Välj företag`, `Visar 40 av 312 företag.`, `Hämtar fler företag.`, `Du är offline. Att välja ett företag kräver anslutning.`, `Ge ett program åtkomst`, `Programmet ber om åtkomst till`, the scope labels, `Avböj`, `Godkänn`, `Välj ett företag.`, `Inbjudan`, `Inbjudan till {företag}`, `Hur vill du gå med?`, `Namn`, `Skapa NortFox ID`, `Kolla din e-post`, `Skicka`, `30 sekunder kvar. Välj Förläng tiden för att få mer tid.`, `Använd återställningskod`, `Återställningskod`, `Fortsätt`, every notice and refusal text written here that is not the server's.

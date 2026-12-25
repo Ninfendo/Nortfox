@@ -24,7 +24,9 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import { InstallKey } from "./auth/install-key.ts";
+import { testCertificates } from "../test/bankid-certificates.ts";
 import { installKeyOf, serverConfig } from "./config.ts";
+import { bankIdProviderOf } from "./modules/auth/bankid/settings.ts";
 
 const SECRET = "4b6d8f0a2c4e6b8d0f1a3c5e7b9d1f3a5c7e9b0d2f4a6c8e0b1d3f5a7c9e1b3d";
 const FILE = "/run/secrets/install-key";
@@ -276,37 +278,151 @@ describe("NORTFOX_TRUST_PROXY", () => {
   });
 });
 
-// F9's second half (the plan's 2c line on a missing provider): no BankID
-// provider ships before slice 2f, so an install has none, and every BankID
-// operation refuses with bankid-not-configured (modules/auth/bankid.db.test.ts).
-// The fake provider of the tests is test support only: no setting selects it,
-// no file of the build imports it, and the build that the server image
-// copies holds none of it.
+// PL2 (slice 2f, part 4; issue section 1, item 7): the real BankID provider
+// is in the code, and an install has one only with its three BankID
+// settings (modules/auth/bankid/settings.ts, whose test holds each
+// refusal). With none of them it has none, and every BankID operation
+// refuses with bankid-not-configured (modules/auth/bankid.db.test.ts). The
+// fake provider and the stand-in of the tests are test support only: no
+// setting selects either, no setting sets BankID's address or its root, no
+// file of the build imports them, and the build that the server image copies
+// holds none of them. NORTFOX_BANKID_PROVIDER is gone, and any value stops
+// the start.
 describe("the BankID provider", () => {
   const SERVER = fileURLToPath(new URL("..", import.meta.url));
-  /** The names of the fake provider of the tests: its file, apps/server/test/bankid.ts, and its class. */
-  const FAKE_NAMES = /FakeBankId|test\/bankid/;
+  /** The names of the fake provider and the stand-in of the tests: their files in apps/server/test, the fake's class and the stand-in's maker. */
+  const FAKE_NAMES = /FakeBankId|test\/bankid|\bstandIn\b/;
+  /**
+   * The limit of the test that builds the server. The compiler is a process of
+   * its own, which reads 158 files, writes 154 and uses about 2 seconds of the
+   * CPU. The rest is waiting for the CPU and the disk: with the CPU at 95 to
+   * 100 %, eight compiles took 19 to 109 seconds, 64 in the mean, so 60
+   * seconds is too short (#201).
+   */
+  const BUILD_TIMEOUT = 300_000;
+  /** The certificate and passphrase files of an install with BankID set up, as made-up paths. */
+  const CERTIFICATE = "/run/secrets/bankid-certificate";
+  const PASSPHRASE = "/run/secrets/bankid-passphrase";
+  const BANKID = { NORTFOX_BANKID_ENVIRONMENT: "production", NORTFOX_BANKID_CERTIFICATE_FILE: CERTIFICATE, NORTFOX_BANKID_PASSPHRASE_FILE: PASSPHRASE };
 
-  it("is none: an install has no BankID provider", () => {
-    expect(serverConfig(ENV, files(`7\n${SECRET}\n`)).bankId).toBeUndefined();
-    expect(serverConfig({ ...ENV, NORTFOX_BANKID_PROVIDER: "" }, files(`7\n${SECRET}\n`)).bankId).toBeUndefined();
+  /** The readers of an install with the install secret, and the stand-in's client certificate as its BankID certificate. */
+  function bankIdFiles(): { readonly text: (path: string) => string; readonly bytes: (path: string) => Buffer } {
+    const client = testCertificates().client();
+    return {
+      text: (path) => (path === PASSPHRASE ? `${client.passphrase}\n` : files(`7\n${SECRET}\n`)(path)),
+      bytes: (path) => {
+        if (path !== CERTIFICATE) {
+          throw new Error(`ENOENT: no such file, open '${path}'`);
+        }
+        return Buffer.from(client.pfx);
+      },
+    };
+  }
+
+  it("with none of the three settings the install has no provider", () => {
+    for (const env of [ENV, { ...ENV, NORTFOX_BANKID_ENVIRONMENT: "", NORTFOX_BANKID_CERTIFICATE_FILE: "", NORTFOX_BANKID_PASSPHRASE_FILE: "", NORTFOX_BANKID_PROVIDER: "" }]) {
+      const config = serverConfig(env, files(`7\n${SECRET}\n`));
+      expect(config.bankId).toBeUndefined();
+      expect(config.bankIdCertificateEnd).toBeUndefined();
+    }
   });
 
-  it.each(["fake", "test", "FakeBankId", "../test/bankid.ts", "apps/server/test/bankid.ts", "mock", "1", "bankid"])(
-    "no configuration value selects the fake provider: NORTFOX_BANKID_PROVIDER=%s stops the start",
+  it("reads the BankID certificate from the disk as bytes, and its passphrase as text, by default", { timeout: 60_000 }, () => {
+    const client = testCertificates().client();
+    const folder = mkdtempSync(join(tmpdir(), "nortfox-config-"));
+    try {
+      const paths = { key: join(folder, "install-key"), certificate: join(folder, "bankid-certificate.p12"), passphrase: join(folder, "bankid-passphrase") };
+      writeFileSync(paths.key, `12\n${SECRET}\n`, { mode: 0o600 });
+      writeFileSync(paths.certificate, client.pfx, { mode: 0o600 });
+      writeFileSync(paths.passphrase, `${client.passphrase}\n`, { mode: 0o600 });
+      const config = serverConfig({
+        ...ENV,
+        NORTFOX_SECRET_KEY_FILE: paths.key,
+        NORTFOX_BANKID_ENVIRONMENT: "production",
+        NORTFOX_BANKID_CERTIFICATE_FILE: paths.certificate,
+        NORTFOX_BANKID_PASSPHRASE_FILE: paths.passphrase,
+      });
+      expect(config.bankId).toBeDefined();
+      expect(config.bankIdCertificateEnd?.getTime()).toBeGreaterThan(Date.now());
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
+  it("with the three settings the install has the provider, and the end of its certificate", { timeout: 60_000 }, () => {
+    const { text, bytes } = bankIdFiles();
+    const config = serverConfig({ ...ENV, ...BANKID }, text, undefined, bytes);
+    expect(Object.keys(config.bankId ?? {}).sort()).toEqual(["cancel", "collect", "start"]);
+    expect(config.bankIdCertificateEnd?.getTime()).toBeGreaterThan(Date.now());
+  });
+
+  it.each(["fake", "test", "FakeBankId", "../test/bankid.ts", "apps/server/test/bankid.ts", "apps/server/test/bankid-stand-in.ts", "stand-in", "mock", "1", "bankid"])(
+    "NORTFOX_BANKID_PROVIDER stops the start and names the new settings: NORTFOX_BANKID_PROVIDER=%s",
     (value) => {
       expect(failure({ ...ENV, NORTFOX_BANKID_PROVIDER: value }, `7\n${SECRET}\n`)).toBe(
-        "NORTFOX_BANKID_PROVIDER names a BankID provider, and this version of NortFox ships none: leave it unset. Without one, BankID does not work, and the other sign-ins do.",
+        "NORTFOX_BANKID_PROVIDER is gone. An install sets up BankID with NORTFOX_BANKID_ENVIRONMENT, NORTFOX_BANKID_CERTIFICATE_FILE and NORTFOX_BANKID_PASSPHRASE_FILE, " +
+          "and marks a test install with NORTFOX_TEST_INSTALL (deploy/README.md). Unset NORTFOX_BANKID_PROVIDER.",
       );
     },
   );
 
-  it("is read from no other setting", () => {
-    const fakeEverywhere = Object.fromEntries(["NORTFOX_BANKID", "NORTFOX_BANKID_FAKE", "BANKID_PROVIDER", "NORTFOX_TEST_BANKID"].map((name) => [name, "fake"]));
-    expect(serverConfig({ ...ENV, ...fakeEverywhere }, files(`7\n${SECRET}\n`)).bankId).toBeUndefined();
+  it("no setting selects the fake or the stand-in, and no setting sets BankID's address, its root or the time-out of a call, which a collect's lease counts on: BankID reads its four settings and the gone one, and no other, and with the three the server reads no setting that it does not read without them, but those", { timeout: 60_000 }, () => {
+    const elsewhere = Object.fromEntries(
+      ["NORTFOX_BANKID", "NORTFOX_BANKID_FAKE", "BANKID_PROVIDER", "NORTFOX_TEST_BANKID", "NORTFOX_BANKID_URL", "NORTFOX_BANKID_BASE_URL", "NORTFOX_BANKID_ROOT", "NORTFOX_BANKID_CA_FILE", "NORTFOX_BANKID_STAND_IN", "NORTFOX_BANKID_TIMEOUT_MS"].map(
+        (name) => [name, name.endsWith("URL") ? "https://127.0.0.1:8443/rp/v6.0/" : name.endsWith("_MS") ? "60000" : "fake"],
+      ),
+    );
+    // With none of the three, none of the others gives a provider.
+    expect(serverConfig({ ...ENV, ...elsewhere }, files(`7\n${SECRET}\n`)).bankId).toBeUndefined();
+    // With the three, the server reads only BankID's own settings: none of the others, whatever its name, can point it at another service or another root, or change the time-out of a call (relying-party.ts, REQUEST_TIMEOUT_MS), which the lease of a collect's ask counts on (orders.ts, BANKID_ASK_LEASE_MS).
+    const OWN = ["NORTFOX_BANKID_CERTIFICATE_FILE", "NORTFOX_BANKID_ENVIRONMENT", "NORTFOX_BANKID_PASSPHRASE_FILE", "NORTFOX_BANKID_PROVIDER", "NORTFOX_TEST_INSTALL"];
+    /** The names that a call reads from the settings, sorted, through a recorder that counts a look, an `in` and a list of the names as reads. */
+    function namesRead(settings: Readonly<Record<string, string | undefined>>, call: (env: Readonly<Record<string, string | undefined>>) => void): string[] {
+      const read = new Set<string>();
+      const record = (name: string | symbol): void => {
+        read.add(typeof name === "string" ? name : "(a symbol)");
+      };
+      call(
+        new Proxy(settings, {
+          get: (target, name) => {
+            record(name);
+            return typeof name === "string" ? target[name] : undefined;
+          },
+          has: (target, name) => {
+            record(name);
+            return Reflect.has(target, name);
+          },
+          ownKeys: (target) => {
+            record("(the list of every name)");
+            return Reflect.ownKeys(target);
+          },
+        }),
+      );
+      return [...read].sort();
+    }
+    const { text, bytes } = bankIdFiles();
+    const withBankId = { ...ENV, ...BANKID, ...elsewhere };
+    // BankID's own reader reads its four settings and the gone one, and no other: the whole set, with no filter of the names.
+    expect(
+      namesRead(withBankId, (env) => {
+        expect(bankIdProviderOf(env, text, bytes)).toBeDefined();
+      }),
+    ).toEqual(OWN);
+    // The server reads no setting with the three that it does not read without them, but BankID's own: a setting that only an install with BankID reads would be one that sets something of BankID.
+    const without = namesRead({ ...ENV, ...elsewhere }, (env) => {
+      expect(serverConfig(env, text, undefined, bytes).bankId).toBeUndefined();
+    });
+    const withThree = namesRead(withBankId, (env) => {
+      expect(serverConfig(env, text, undefined, bytes).bankId).toBeDefined();
+    });
+    expect(withThree).toEqual([...new Set([...without, ...OWN])].sort());
+    // And with or without the three, of the names that hold BANKID or TEST, the server reads BankID's own alone, none of the others above.
+    for (const names of [without, withThree]) {
+      expect(names.filter((name) => /BANKID|TEST/.test(name))).toEqual(OWN);
+    }
   });
 
-  it("no file of the build imports the fake: no file under apps/server/src but a test names apps/server/test/bankid.ts or the fake's class", () => {
+  it("no file of the build imports the fake or the stand-in: no file under apps/server/src but a test names a file of apps/server/test/bankid*.ts, the fake's class or the stand-in's maker", () => {
     const sources = readdirSync(join(SERVER, "src"), { recursive: true, encoding: "utf8" }).filter((path) => path.endsWith(".ts") && !path.endsWith(".test.ts"));
     expect(sources.length).toBeGreaterThan(50);
     const naming = sources.filter((path) => FAKE_NAMES.test(readFileSync(join(SERVER, "src", path), "utf8")));
@@ -316,7 +432,7 @@ describe("the BankID provider", () => {
     expect(tests.some((path) => /test\/bankid\.ts["']/.test(readFileSync(join(SERVER, "src", path), "utf8")))).toBe(true);
   });
 
-  it("the build that the server image copies holds no fake: it compiles apps/server/src alone, without its tests, and a build made now names no fake", async () => {
+  it("the build that the server image copies compiles apps/server/src alone, without its tests", () => {
     const build = JSON.parse(readFileSync(join(SERVER, "tsconfig.build.json"), "utf8").replace(/^\s*\/\/.*$/gm, "")) as {
       readonly compilerOptions: { readonly rootDir: string; readonly outDir: string };
       readonly include: readonly string[];
@@ -328,26 +444,27 @@ describe("the BankID provider", () => {
     const dockerfile = readFileSync(join(SERVER, "..", "..", "deploy", "server", "Dockerfile"), "utf8");
     expect(dockerfile).toContain("COPY --from=build /nortfox/apps/server/dist apps/server/dist");
     expect(dockerfile).not.toMatch(/apps\/server\/test/);
+  });
+
+  it("the build that the server image copies holds no fake: a build made now names no fake", { timeout: BUILD_TIMEOUT }, async () => {
     // The build of the sources as they are now, with the build's own configuration, into a folder of the test's: the same files as
     // apps/server/dist, also where no build ran before the tests, as in CI. pnpm typecheck and pnpm build check the types; this reads the output.
-    const out = mkdtempSync(join(tmpdir(), "nortfox-build-"));
+    // No type changes the output, so the compiler reads none but the sources' own (#201): every package's is package.d.ts, which holds none.
+    // It still follows each import of one file by another. So it reads 158 files, not 555, and its output is the same, byte for byte.
+    const folder = mkdtempSync(join(tmpdir(), "nortfox-build-"));
     try {
+      writeFileSync(join(folder, "package.d.ts"), "export {};\n");
+      writeFileSync(
+        join(folder, "tsconfig.json"),
+        JSON.stringify({
+          extends: join(SERVER, "tsconfig.build.json"),
+          compilerOptions: { outDir: "dist", noCheck: true, lib: ["es5"], types: [], paths: { "*": ["./package.d.ts"] }, declaration: false, declarationMap: false, sourceMap: false },
+        }),
+      );
       const typescript = createRequire(join(SERVER, "package.json")).resolve("typescript/package.json");
       const tsc = join(dirname(typescript), (JSON.parse(readFileSync(typescript, "utf8")) as { readonly bin: { readonly tsc: string } }).bin.tsc);
-      await promisify(execFile)(process.execPath, [
-        tsc,
-        "-p",
-        join(SERVER, "tsconfig.build.json"),
-        "--outDir",
-        out,
-        "--noCheck",
-        "--declaration",
-        "false",
-        "--declarationMap",
-        "false",
-        "--sourceMap",
-        "false",
-      ]);
+      await promisify(execFile)(process.execPath, [tsc, "-p", folder]);
+      const out = join(folder, "dist");
       const built = readdirSync(out, { recursive: true, encoding: "utf8" }).filter((path) => path.endsWith(".js"));
       expect(built).toContain("main.js");
       expect(built.length).toBeGreaterThan(50);
@@ -356,10 +473,9 @@ describe("the BankID provider", () => {
         expect(readFileSync(join(out, path), "utf8"), path).not.toMatch(FAKE_NAMES);
       }
     } finally {
-      rmSync(out, { recursive: true, force: true });
+      rmSync(folder, { recursive: true, force: true });
     }
-    // The compiler takes half a second alone, and longer while the other test files run beside it.
-  }, 60_000);
+  });
 });
 
 // The install's OIDC providers (plan 2.17; the owner's choice S): a JSON

@@ -276,10 +276,14 @@ function ownCommandProblems(at: At, service: string): string[] {
     );
 }
 
+/** The server's BankID settings and the test-install mark, each of which the compose file passes on from deploy/.env, and gives no value of its own. */
+const SERVER_BANKID_SETTINGS = ["NORTFOX_BANKID_ENVIRONMENT", "NORTFOX_BANKID_CERTIFICATE_FILE", "NORTFOX_BANKID_PASSPHRASE_FILE", "NORTFOX_TEST_INSTALL"] as const;
+
 /**
  * What is wrong with the server service: the server's image, as the app
  * role, with the install secret and the public origin, reading the
- * client's address from the hop that Caddy adds, with the app role's
+ * client's address from the hop that Caddy adds, with BankID's settings and
+ * the test-install mark from deploy/.env alone, with the app role's
  * password and the install secret as its only secrets, once the migrations
  * are applied.
  */
@@ -317,6 +321,19 @@ function serverServiceProblems(at: At): string[] {
     environment("NORTFOX_TRUST_PROXY") === '"1"',
     'services.server.environment.NORTFOX_TRUST_PROXY must be "1": Caddy stands in front of the server, ' +
       "so the server reads each request's address from the hop that Caddy adds to X-Forwarded-For.",
+  );
+  // BankID's settings come from the install's deploy/.env, or stay unset (slice 2f, part 4).
+  for (const name of SERVER_BANKID_SETTINGS) {
+    need(
+      environment(name) === `\${${name}:-}`,
+      `services.server.environment.${name} must be \${${name}:-}: the install's deploy/.env sets it or leaves it unset, ` +
+        "and the compose file gives it no value of its own, so no install gets BankID's test environment or the test-install mark by default.",
+    );
+  }
+  need(
+    environment("NORTFOX_BANKID_PROVIDER") === undefined,
+    "services.server.environment sets NORTFOX_BANKID_PROVIDER, which is gone: the server does not start with it. " +
+      "BankID's settings are NORTFOX_BANKID_ENVIRONMENT, NORTFOX_BANKID_CERTIFICATE_FILE and NORTFOX_BANKID_PASSPHRASE_FILE.",
   );
   need(
     sameLines(trimmed(at("services", "server", "secrets")), ["- app-password", "- install-key"]),

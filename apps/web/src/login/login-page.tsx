@@ -14,29 +14,29 @@
 // notice that the router gives the page shows above the form.
 
 import type { LoginMethods } from "@nortfox/client";
-import type { Message } from "@nortfox/i18n";
-import { CircleCheck, WifiOff } from "lucide-react";
+import { message, type Message } from "@nortfox/i18n";
+import { CircleCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 import { call } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
+import { OfflineBar } from "../app/offline-bar.tsx";
 import { useOnline } from "../app/online.ts";
 import { OutsidePage } from "../app/outside.tsx";
 import { useSession } from "../app/session.tsx";
-import { texts } from "../texts.ts";
+import { useTexts } from "../app/texts.tsx";
 import { LoginForm } from "./login-form.tsx";
 import { SignInButtons, hasSignInButtons } from "./sign-in-buttons.tsx";
 
 /** The text of a refused OIDC sign-in's code (the contract's OIDC_LOGIN_REFUSALS), or none for any other value. */
-export function oidcRefusalText(code: string | null): string | undefined {
-  const { t } = texts;
+export function oidcRefusalText(code: string | null): Message | undefined {
   switch (code) {
     case "oidc-not-configured":
-      return t("oidc-login-refusal.oidc-not-configured");
+      return message("oidc-login-refusal.oidc-not-configured");
     case "sign-in-failed":
-      return t("oidc-login-refusal.sign-in-failed");
+      return message("oidc-login-refusal.sign-in-failed");
     case "oidc-account-not-linked":
-      return t("oidc-login-refusal.oidc-account-not-linked");
+      return message("oidc-login-refusal.oidc-account-not-linked");
     case null:
     default:
       return undefined;
@@ -49,6 +49,7 @@ export interface LoginPageProps {
 }
 
 export function LoginPage({ notice }: LoginPageProps) {
+  const texts = useTexts();
   const { t } = texts;
   const client = useClient();
   const { signedIn } = useSession();
@@ -66,12 +67,7 @@ export function LoginPage({ notice }: LoginPageProps) {
 
   return (
     <OutsidePage>
-      {!online && (
-        <p role="status" className="flex items-start gap-2 rounded-lg bg-warning-tint p-3 text-warning-ink">
-          <WifiOff aria-hidden className="mt-0.5 size-4 shrink-0" />
-          <span>{t("outside.offline")}</span>
-        </p>
-      )}
+      {!online && <OfflineBar text={t("outside.offline")} />}
       {notice !== undefined && (
         <p role="status" className="flex items-start gap-2 rounded-lg bg-ok-tint p-3 text-ok-ink">
           <CircleCheck aria-hidden className="mt-0.5 size-4 shrink-0" />

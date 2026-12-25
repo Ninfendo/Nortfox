@@ -4,7 +4,7 @@
  * The registry guard reads each entry as data and names what is wrong with
  * it. The registry's test runs it on the registry. It fails an entry with no
  * permission or no MCP tool text, a write without a required
- * Idempotency-Key header, a mark it does not know, credentials in security
+ * Idempotency-Key header (but a keyless one of its two), a mark it does not know, credentials in security
  * that its permission does not ask for, a scope where no token calls the
  * operation or none where one does, a secret in the answer of an operation
  * that a token may call, an operation that needs an actor and takes a
@@ -16,7 +16,7 @@ import { z } from "zod";
 import { personalPointers, secretPointers } from "./fields.ts";
 import { IDEMPOTENCY_KEY_ARGUMENT, IDEMPOTENCY_KEY_HEADER } from "./idempotency-key.ts";
 import { jsonSchemaOf, type JsonSchema } from "./json-schema.ts";
-import { COMPANY_SOURCES, METHODS, NONE, OPEN_PERMISSIONS, PUBLIC, SIGNED_IN, VERIFIES, securityOf } from "./operation.ts";
+import { BANKID_MARKS, COMPANY_SOURCES, METHODS, NONE, OPEN_PERMISSIONS, PUBLIC, SIGNED_IN, VERIFIES, securityOf } from "./operation.ts";
 import { SCOPES } from "./scopes.ts";
 
 const ID = /^[a-z][A-Za-z0-9]{0,63}$/;
@@ -25,8 +25,24 @@ const PARAMETER = String.raw`\{[a-z][A-Za-z0-9]*\}`;
 /** /v1, a word, and then words or {parameter} segments. */
 const PATH = new RegExp(`^/v1/${WORD}(/(${WORD}|${PARAMETER}))*$`);
 
-/** The marks of x-nortfox, in the order they are read. */
-const MARKS = ["permission", "scope", "tool", "assistant", "writes", "list", "session", "company", "personalOutput", "secretOutput", "verifies"];
+/** The marks of x-nortfox, in the order they are read. The last ones are optional: an entry without one has none of it. */
+const MARKS = ["permission", "scope", "tool", "assistant", "writes", "list", "session", "company", "personalOutput", "secretOutput", "verifies", "bankId", "keyless"];
+
+/**
+ * The operations that may take no idempotency key (slice 2f, the owner's
+ * answer N4): the BankID verification's collect and cancel, which change an
+ * order at most once, so a retry runs again. Another operation that wants the
+ * mark changes this list in its own pull request, with its own review.
+ */
+const KEYLESS_OPERATIONS: ReadonlySet<string> = new Set(["collectBankIdVerification", "cancelBankIdVerification"]);
+
+/** The operations that ask BankID and answer its errors, with the bankId mark each has (slice 2f, plan F28). */
+const BANKID_MARKED: ReadonlyMap<string, string> = new Map([
+  ["startBankIdLogin", "start"],
+  ["startBankIdVerification", "start"],
+  ["collectBankIdLogin", "collect"],
+  ["collectBankIdVerification", "collect"],
+]);
 
 /** The fields of a body that carry a password or a code of the person's, which an operation that needs an actor checks before it runs. */
 const VERIFYING_FIELDS: readonly string[] = ["verification", "password", "oldPassword", "code"];
@@ -180,7 +196,40 @@ function markProblems(name: string, meta: Entry, permissions: ReadonlySet<string
   if (verifies !== null && !(VERIFIES as readonly unknown[]).includes(verifies)) {
     problems.push(`${name} verifies ${shown(verifies)}. It is "password", "code" or null.`);
   }
-  return problems;
+  return [...problems, ...bankIdMarkProblems(name, meta), ...keylessMarkProblems(name, meta)];
+}
+
+/** What is wrong with the keyless mark: it is true, and only the two operations of KEYLESS_OPERATIONS have it, each a signed-in write. */
+function keylessMarkProblems(name: string, meta: Entry): string[] {
+  if (!Object.hasOwn(meta, "keyless")) {
+    return [];
+  }
+  const mark = meta["keyless"];
+  if (mark !== true) {
+    return [`${name} has the keyless mark ${shown(mark)}. It is true, or absent.`];
+  }
+  if (!KEYLESS_OPERATIONS.has(name)) {
+    return [`${name} has the keyless mark, which only collectBankIdVerification and cancelBankIdVerification have.`];
+  }
+  return meta["writes"] === true && meta["permission"] === SIGNED_IN
+    ? []
+    : [`${name} has the keyless mark, which only a signed-in write has: a write that runs before sign-in takes no key anyway, and a read none.`];
+}
+
+/** What is wrong with the bankId mark: it is "start" or "collect", and only the two starts and the two collects have it, each its own. */
+function bankIdMarkProblems(name: string, meta: Entry): string[] {
+  if (!Object.hasOwn(meta, "bankId")) {
+    return [];
+  }
+  const mark = meta["bankId"];
+  if (!(BANKID_MARKS as readonly unknown[]).includes(mark)) {
+    return [`${name} has the bankId mark ${shown(mark)}. It is "start" or "collect".`];
+  }
+  const own = BANKID_MARKED.get(name);
+  if (own === undefined) {
+    return [`${name} has the bankId mark ${shown(mark)}, which only startBankIdLogin, startBankIdVerification, collectBankIdLogin and collectBankIdVerification have.`];
+  }
+  return mark === own ? [] : [`${name} has the bankId mark ${shown(mark)}. Its mark is ${JSON.stringify(own)}.`];
 }
 
 /** Why an operation names no scope, or undefined for one that a token may call by a scope. */
@@ -274,11 +323,14 @@ function securityProblems(name: string, entry: Entry, meta: Entry): string[] {
     : [`${name} needs an actor, so its security is ${JSON.stringify(wanted)}, not ${shown(security)}.`];
 }
 
-/** What is wrong with a write's key: a write takes one, unless it runs before sign-in, which takes none. */
+/** What is wrong with a write's key: a write takes one, unless it runs before sign-in or carries the keyless mark, which take none. */
 function keyProblems(name: string, entry: Entry, meta: unknown): string[] {
   const header = keyHeader(field(entry, "request", "headers"));
   if (field(meta, "permission") === NONE) {
     return header === undefined ? [] : [`${name} runs before sign-in, so it takes no idempotency key, but it declares the ${IDEMPOTENCY_KEY_HEADER} header.`];
+  }
+  if (field(meta, "keyless") === true) {
+    return header === undefined ? [] : [`${name} is keyless, so it takes no idempotency key, but it declares the ${IDEMPOTENCY_KEY_HEADER} header.`];
   }
   return field(meta, "writes") === true && header !== "required" ? [`${name} writes, but takes no required ${IDEMPOTENCY_KEY_HEADER} header.`] : [];
 }

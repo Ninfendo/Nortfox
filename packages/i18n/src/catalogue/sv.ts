@@ -221,6 +221,36 @@ export const sv = {
   "recovery.email-done": "Din personliga e-post är ändrad. Logga in som vanligt.",
   "recovery.not-changed": "Inget är ändrat.",
 
+  // The user menu at the bottom of the sidebar, Språk and Kortkommandon
+  // (app-shell.md, User menu and Kortkommandon; plan 2.8). "Språk",
+  // "Svenska", "Engelska", "Kortkommandon", the confirmation of the language,
+  // the dialog's line, its keys and their actions, and "Kortkommandon med
+  // en tangent" are app-shell.md's; the switch's name is provisional
+  // there. The keys' own signs are texts too, so no screen holds a literal.
+  // A failed change of the language, a failed read of the switch, and the
+  // offline bars of the frame and of the company picker are NortFox's own,
+  // provisional. The status of a save is theming.md's.
+  "user-menu.language": "Språk",
+  "user-menu.shortcuts": "Kortkommandon",
+  "language.sv": "Svenska",
+  "language.en": "Engelska",
+  "user-menu.language-is-sv": "Språket är svenska. Det gäller i alla företag.",
+  "user-menu.language-is-en": "Språket är engelska. Det gäller i alla företag.",
+  "user-menu.language-failed": "Servern svarade inte som väntat. Språket ändrades inte.",
+  "shortcuts.title": "Kortkommandon",
+  "shortcuts.intro": "Tangenterna som {page} har. Bokstäver fungerar när du inte skriver i ett fält.",
+  "shortcuts.key.help": "?",
+  "shortcuts.key.close": "Esc",
+  "shortcuts.action.help": "Visa kortkommandon",
+  "shortcuts.action.close": "Stäng dialog, panel eller meny",
+  "shortcuts.single-key": "Kortkommandon med en tangent",
+  "appearance.saving": "Sparar.",
+  "appearance.saved": "Sparat.",
+  "appearance.save-failed": "Kunde inte spara. Ändringen gäller i den här webbläsaren tills den sparas.",
+  "appearance.read-failed": "Servern svarade inte som väntat. Inställningen kunde inte visas.",
+  "frame.offline": "Du är offline. Det du ser finns kvar, men det som kräver servern väntar tills anslutningen är tillbaka.",
+  "companies.offline": "Du är offline. Att välja ett företag kräver anslutning.",
+
   // The display forms of docs/design/rules.md, section 1.
   "form.date-range": "{from} till {to}",
 
@@ -247,6 +277,7 @@ export const sv = {
   "problem.answer-shown-once": "Det första svaret på den här idempotensnyckeln innehöll en hemlighet, som bara visas en gång. answer ger resten av svaret, till exempel id för det som skapades. Har hemligheten kommit bort, avsluta det som skapades och skicka begäran igen med en ny nyckel.",
   "problem.too-many-attempts": "För många misslyckade försök. Vänta så många sekunder som Retry-After anger innan nästa.",
   "problem.too-many-requests": "För många begäranden från den här adressen. Vänta så många sekunder som Retry-After anger innan nästa.",
+  "problem.too-many-requests.login-cookie": "För många begäranden för den här webbläsarens BankID-inloggning. Vänta så många sekunder som Retry-After anger innan nästa.",
   "problem.server-busy": "Servern kontrollerar så många lösenord som den kan på en gång. Skicka begäran igen efter så många sekunder som Retry-After anger.",
   "problem.internal-error": "Servern misslyckades. Svaret innehåller ingenting om felet. Servern har loggat det under felets id, errorId.",
   "problem.sign-in-failed": "Inloggningen misslyckades: e-postadressen, personnumret eller lösenordet är fel.",
@@ -293,6 +324,9 @@ export const sv = {
   "problem.bankid-login-required": "En verifiering med BankID kräver en session från en inloggning med BankID. Ange lösenordet som verifiering i stället.",
   "problem.password-verification-required": "BankID får inte godkänna den här ändringen: en ändring som ger ut ett annat sätt att logga in kräver lösenordet.",
   "problem.bankid-session-not-allowed": "En session från en inloggning med BankID skapar ingen API-token, registrerar ingen klient, ger ingen klient en ny hemlighet och godkänner ingen MCP-klient. Logga in med lösenordet för att göra det.",
+  "problem.bankid-already-in-progress": "BankID har redan en order för det här personnumret som pågår. Avsluta den i BankID-appen, eller vänta tills den har gått ut, och försök igen.",
+  "problem.bankid-failed": "BankID-ordern misslyckades: BankID svarade med ett fel, gick inte att nå eller svarade i en form som servern inte kan läsa. Starta en ny order.",
+  "problem.bankid-unavailable": "BankID har underhåll just nu. Försök igen efter så många sekunder som Retry-After anger.",
   "problem.oidc-not-configured": "Den här installationen har ingen OIDC-leverantör med det id:t, så en inloggning eller en koppling med den fungerar inte här.",
   "problem.oidc-link-failed": "Kopplingen misslyckades: leverantörens svar passar ingen koppling som den här sessionen startade för leverantören inom 10 minuter och inte har använt, eller så avvisade leverantören sin kod. Starta kopplingen igen.",
   "problem.oidc-account-taken": "Ett annat NortFox ID har kopplat det här kontot hos leverantören.",
@@ -421,6 +455,19 @@ export const sv = {
   "mail.reset.link": "Återställ lösenord",
   "mail.reset.terms": "Länken gäller i {minutes} minuter och fungerar en gång. Det nya lösenordet loggar ut dig i alla webbläsare.",
   "mail.reset.unexpected": "Har du inte bett om ett nytt lösenord kan du bortse från det här meddelandet. Ingenting ändras utan länken.",
+
+  // The text that the BankID app shows for each action (slice 2f, issue
+  // section 7, the owner's answer 7): short and fixed, with no personal data
+  // and no value of the change. The login's is always in Swedish; a
+  // verification's is in the person's language. login-data is updateMe's
+  // text for the name with the mobile number or its removal.
+  "bankid.app-text.login": "Logga in på NortFox",
+  "bankid.app-text.name": "Godkänn ändring av namn på ditt NortFox ID",
+  "bankid.app-text.mobile": "Godkänn ändring av mobilnummer på ditt NortFox ID",
+  "bankid.app-text.mobile-removed": "Godkänn borttagning av mobilnummer på ditt NortFox ID",
+  "bankid.app-text.login-data": "Godkänn ändring av ditt NortFox ID",
+  "bankid.app-text.unlink": "Godkänn bortkoppling av ett kopplat konto från ditt NortFox ID",
+  "bankid.app-text.deletion": "Godkänn borttagning av ditt NortFox ID",
 
   // The permissions' labels (plan D37): the catalogue's own words, which a
   // server test checks against the contract, and NortFox's own words for the

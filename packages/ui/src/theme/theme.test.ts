@@ -25,4 +25,19 @@ describe("theme.css", () => {
     expect(theme).toContain("  --color-nav-active-bg: var(--nav-active-bg);\n");
     expect(theme).toContain("  --color-nav-active-fg: var(--nav-active-fg);\n");
   });
+
+  it("gives the destructive tint, its ink and its solid fill, and the link, Tailwind colours of their own (plan 2.10), with one link colour", () => {
+    expect(theme).toContain("  --color-destructive-tint: var(--destructive-tint);\n");
+    expect(theme).toContain("  --color-destructive-ink: var(--destructive-ink);\n");
+    expect(theme).toContain("  --color-destructive-solid: var(--destructive-solid);\n");
+    expect(theme).toContain("  --color-link: var(--link);\n");
+    expect(theme.split("--color-link:")).toHaveLength(2);
+  });
+
+  it("puts a ring of 2 px in --ring, 2 px from the edge, on whatever has the keyboard's focus (plan 2.15, rules.md section 9)", () => {
+    const base = theme.indexOf("@layer base {");
+    const ring = theme.search(/ {2}:focus-visible \{\n {4}outline: 2px solid var\(--ring\);\n {4}outline-offset: 2px;\n {2}\}\n\}/u);
+    expect(base).toBeGreaterThan(0);
+    expect(ring).toBeGreaterThan(base);
+  });
 });

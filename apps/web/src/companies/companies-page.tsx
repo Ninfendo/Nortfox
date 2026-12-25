@@ -26,36 +26,50 @@
 // earlier choice's company brings shows the later choice's failure under
 // its row (choose.tsx). A second choice while one
 // runs starts nothing and hides no failure, and so does a second leave; a
-// choice and a leave may run at once, each failure under its own row. A
+// choice and a leave may run at once, each failure under its own row. While
+// one runs, its row, or the row's menu button, is busy with a spinner. A
 // leave takes the row away, and the focus of its menu with it: focus goes
-// to the row now in its place, or the one before it, or to the search
-// field, or, after the last company, to the page's heading. After a leave
+// to the row now in its place in the same list, or the one before it, or
+// to the search field, or, after the last company, to the page's heading. After a leave
 // the session is read (leave.tsx), so the login page follows only when the
 // leave ended the session. A failure of the lists stands in their place,
 // and the search stays; a failure of "Senaste" counts only while it shows.
 // A person with no company sees the empty state, and focus that the search
 // field had goes to the page's heading. After a leave during a search with
 // no match left, the whole list's total decides between the empty state and
-// the search's "Inget företag matchar". After "Koppla ihop med befintligt
-// NortFox ID" on the invitation page, a notice under the heading says that
-// the person is now in the company (login.md, section 7); the router gives
-// it (router.tsx).
+// the search's "Inget företag matchar". While the lists load, a skeleton
+// shows after 300 ms, and a thin line above them while they are read again.
+// While the
+// browser is offline, a bar at the top says so, as on the login page, and
+// the rows, the leave and the logout say "Kräver anslutning"; a read that the
+// network dropped keeps the rows (list-failure.tsx). A logout or a
+// change of the language that the person started in the frame, and that runs
+// when the tab comes here, ends here (person-actions.tsx): its failure, or
+// the change's confirmation, shows above the lists. After "Koppla ihop med
+// befintligt NortFox ID" on the invitation page, a notice under the heading
+// says that the person is now in the company (login.md, section 7); the
+// router gives it (router.tsx).
 
 import type { CompanyChoice, CompanySummary, Session } from "@nortfox/client";
 import type { Message } from "@nortfox/i18n";
-import { FieldError, Input } from "@nortfox/ui";
+import { FieldError, Input, Spinner } from "@nortfox/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { CircleCheck } from "lucide-react";
 import { startTransition, useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { useGo } from "../app/go.tsx";
+import { LanguageLooks } from "../app/language-looks.tsx";
+import { Loading, Refreshing } from "../app/loading.tsx";
 import { LogoutButton } from "../app/logout.tsx";
+import { OfflineBar } from "../app/offline-bar.tsx";
+import { useOnline } from "../app/online.ts";
 import { OutsidePage } from "../app/outside.tsx";
+import { usePersonActions } from "../app/person-actions.tsx";
 import { useSession } from "../app/session.tsx";
-import { texts } from "../texts.ts";
+import { useTexts } from "../app/texts.tsx";
 import { refusalTextOf, useChoose } from "./choose.tsx";
 import { CompanyName } from "./company-name.tsx";
 import { RowMenu, useLeave } from "./leave.tsx";
-import { ListFailure, listFailureOf, queryProblemOf } from "./list-failure.tsx";
+import { ListFailure, ListsOffline, queryProblemOf, useListReads } from "./list-failure.tsx";
 import { PAGE_ROWS, SEARCH_MAX_LENGTH, useCompanyPages, useCompanyTotal, useRecentCompanies, useSearch } from "./lists.ts";
 import { RowFailure } from "./row-failure.tsx";
 
@@ -78,11 +92,17 @@ interface Acted {
 
 export default function CompaniesPage({ session, notice }: { readonly session: Session; readonly notice?: Message | undefined }) {
   const { user } = session;
+  const texts = useTexts();
+  const { t } = texts;
+  const { online } = useOnline();
+  // "Språk" is in the frame's user menu, but a change that runs when the tab comes here ends here.
+  const { language } = usePersonActions();
   const heading = useRef<HTMLHeadingElement>(null);
   return (
     <OutsidePage wide>
+      {!online && <OfflineBar text={t("companies.offline")} />}
       <h1 ref={heading} tabIndex={-1} className="text-2xl font-semibold outline-none">
-        {texts.t("companies.title")}
+        {t("companies.title")}
       </h1>
       {notice !== undefined && (
         <p role="status" className="flex items-start gap-2 rounded-lg bg-ok-tint p-3 text-ok-ink">
@@ -90,9 +110,10 @@ export default function CompaniesPage({ session, notice }: { readonly session: S
           <span className="min-w-0">{texts.text(notice)}</span>
         </p>
       )}
-      <p className="text-muted-foreground">
+      <p className="text-muted-foreground wrap-anywhere">
         {user.name}, {user.email}
       </p>
+      <LanguageLooks language={language} place="picker" />
       <LogoutButton />
       <Picker heading={heading} />
     </OutsidePage>
@@ -100,7 +121,9 @@ export default function CompaniesPage({ session, notice }: { readonly session: S
 }
 
 function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | null> }) {
+  const texts = useTexts();
   const { t } = texts;
+  const { online } = useOnline();
   const go = useGo();
   const cache = useQueryClient();
   const { chose } = useSession();
@@ -175,15 +198,17 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
   };
   const found = rows.findIndex((row) => row.key === active.key);
   const current = found >= 0 ? found : Math.min(active.index, Math.max(rows.length - 1, 0));
-  // The index of the row whose leave the person chose last, until that leave has taken the row away.
-  const leftFrom = useRef<number | undefined>(undefined);
-  const lastRow = rows.length - 1;
+  // The list and the place in it of the row whose leave the person chose last, until that leave has taken the row
+  // away. A company can stand in both lists, and both its rows go: the row now in its place is in the same list (#211).
+  const leftFrom = useRef<{ readonly list: "recent" | "all"; readonly place: number } | undefined>(undefined);
   useEffect(() => {
-    const index = leftFrom.current;
+    const from = leftFrom.current;
     leftFrom.current = undefined;
     // Focus that the person put elsewhere meanwhile stays there.
-    if (index !== undefined && document.activeElement === document.body) {
-      (rowButtons.current[Math.min(index, lastRow)] ?? searchRef.current ?? heading.current)?.focus();
+    if (from !== undefined && document.activeElement === document.body) {
+      const [offset, length] = from.list === "recent" ? [0, recentRows.length] : [recentRows.length, allRows.length];
+      const row = length > 0 ? rowButtons.current[offset + Math.min(from.place, length - 1)] : undefined;
+      (row ?? searchRef.current ?? heading.current)?.focus();
     }
   }, [left]);
   useEffect(() => {
@@ -215,8 +240,9 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
     };
   }, [hasNextPage, isFetchingNextPage, fetchNextPage, dataUpdatedAt]);
 
-  const listFailure = listFailureOf(recent, pages, searching);
-  const queryProblem = queryProblemOf(listFailure);
+  const { failure: listFailure, retrying, waits } = useListReads(recent, pages, query);
+  const queryProblem = queryProblemOf(listFailure, texts);
+  const reason = online ? undefined : t("outside.needs-connection");
   // A search with no match after a leave may hide that the person has no
   // company left: the whole list's total decides, and until it answers the
   // page says neither. When it cannot be read, the search's line shows.
@@ -261,7 +287,7 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
       }
     }
   };
-  const list = (shown: readonly Row[], offset: number) => (
+  const list = (name: "recent" | "all", shown: readonly Row[], offset: number) => (
     <ul className="flex flex-col gap-1">
       {shown.map((row, place) => {
         const index = offset + place;
@@ -271,16 +297,17 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
         // The row's last action: a choice and a leave of the same row show the failure of the one that started last.
         const used = choseHere && leftHere ? acted.last : choseHere ? "choose" : leftHere ? "leave" : undefined;
         const chosen = choseHere ? choice : undefined;
-        const departed = leftHere && departure?.companyId === company.id ? departure : undefined;
-        const failure = used === "choose" ? chosen?.failure : used === "leave" ? departed?.failure : undefined;
+        const departed = departure?.at === row.key ? departure : undefined;
+        const action = used === "choose" ? chosen : used === "leave" ? departed : undefined;
         const startChoice = () => {
-          if (choose(company.id, undefined, row.key)) {
+          // While the browser is offline, the row says why it chooses nothing (rules.md, section 5).
+          if (online && choose(company.id, undefined, row.key)) {
             setActed((was) => ({ ...was, last: "choose" }));
           }
         };
         const startLeave = () => {
-          if (leave(company)) {
-            leftFrom.current = index;
+          if (leave(company, row.key)) {
+            leftFrom.current = { list: name, place };
             setActed((was) => ({ ...was, leave: row.key, last: "leave" }));
           }
         };
@@ -298,22 +325,27 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
                 }}
                 onKeyDown={onRowKey(index)}
                 onClick={startChoice}
-                aria-busy={chosen !== undefined && chosen.failure === undefined ? true : undefined}
-                className="flex min-w-0 flex-1 items-center gap-3 rounded-md p-2 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                aria-busy={chosen?.running === true || undefined}
+                aria-disabled={reason !== undefined || undefined}
+                aria-describedby={reason === undefined ? undefined : `${searchId}-offline`}
+                className="flex min-w-0 flex-1 items-center gap-3 rounded-md p-2 text-left not-aria-disabled:hover:bg-muted"
               >
-                <CompanyName choice={row.choice} />
+                <CompanyName choice={row.choice} reason={reason} />
+                {chosen?.running === true && <Spinner />}
               </button>
               <RowMenu
                 company={company}
+                running={departed?.running === true}
                 tabIndex={index === current ? 0 : -1}
                 onLeave={startLeave}
               />
             </div>
-            {failure !== undefined && (
+            {action?.failure !== undefined && (
               <RowFailure
-                failure={failure}
+                failure={action.failure}
+                busy={action.running}
                 failedText={used === "choose" ? t("companies.choose-failed") : t("companies.leave-failed")}
-                refusalText={refusalTextOf}
+                refusalText={(code) => refusalTextOf(code, texts)}
                 onRetry={used === "choose" ? startChoice : startLeave}
               />
             )}
@@ -324,10 +356,15 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
   );
 
   const shownCount = allRows.length;
+  // The lists load: a skeleton once they have taken 300 ms, and a line while they are read again (rules.md, section 5).
+  const loading = listFailure === undefined && pages.isPending && !waits;
   const lists =
     listFailure === undefined ? (
       <>
-        {recentRows.length > 0 && <Section title={t("companies.recent")}>{list(recentRows, 0)}</Section>}
+        <Refreshing active={pages.isRefetching || recent.isRefetching} />
+        {loading && <Loading />}
+        {waits && <ListsOffline />}
+        {recentRows.length > 0 && <Section title={t("companies.recent")}>{list("recent", recentRows, 0)}</Section>}
         {listed && (
           <Section
             title={t("companies.all")}
@@ -338,7 +375,7 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
               </p>
             }
           >
-            {noMatch ? <p>{t("companies.no-match", { text: query })}</p> : list(allRows, recentRows.length)}
+            {noMatch ? <p className="wrap-anywhere">{t("companies.no-match", { text: query })}</p> : list("all", allRows, recentRows.length)}
             <div ref={more} />
           </Section>
         )}
@@ -346,6 +383,8 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
     ) : (
       <ListFailure
         failure={listFailure}
+        retrying={retrying}
+        search={searchRef}
         onRetry={() => {
           void recent.refetch();
           void pages.refetch();
@@ -378,10 +417,15 @@ function Picker({ heading }: { readonly heading: RefObject<HTMLHeadingElement | 
           <FieldError id={`${searchId}-error`}>{queryProblem}</FieldError>
         </div>
       )}
-      <p role="status" className="text-sm text-muted-foreground">
+      <p role="status" className="text-sm text-muted-foreground wrap-anywhere">
         {leftName !== undefined && t("companies.left", { company: leftName })}
       </p>
-      <div ref={rowsBox} className="contents">
+      {reason !== undefined && (
+        <span id={`${searchId}-offline`} hidden>
+          {reason}
+        </span>
+      )}
+      <div ref={rowsBox} aria-busy={loading || undefined} className="relative flex flex-col gap-4">
         {empty ? <p>{t("companies.none")}</p> : lists}
       </div>
     </div>

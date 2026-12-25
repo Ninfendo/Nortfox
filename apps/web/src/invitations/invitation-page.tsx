@@ -64,22 +64,25 @@
 // memory, in no storage, history state or log.
 
 import type { Invitation, Session } from "@nortfox/client";
+import { message } from "@nortfox/i18n";
 import { Button, RadioGroup, RadioGroupItem } from "@nortfox/ui";
-import { useEffect, useId, useRef, useState, type ReactElement } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactElement } from "react";
 import { useParams } from "react-router";
 import { call, failureOf, type Failure } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
 import type { Land } from "../app/landing.ts";
+import { PageLoading } from "../app/loading.tsx";
 import { useOnline } from "../app/online.ts";
 import { OutsidePage } from "../app/outside.tsx";
+import { useTexts } from "../app/texts.tsx";
 import type { FormMessage } from "../login/login-form.tsx";
 import { PasswordField, TextField } from "../shared/fields.tsx";
 import { FocusedHeading } from "../shared/focused-heading.tsx";
 import { OfflineBar, PageMessage, PageRefusal, actionMessage } from "../shared/page-message.tsx";
 import { QrCode } from "../shared/qr-code.tsx";
+import { fieldSaid, type Said } from "../shared/said.ts";
 import { SignInAgain } from "../shared/sign-in-again.tsx";
 import { SignedInAs } from "../shared/signed-in-as.tsx";
-import { texts } from "../texts.ts";
 import { ExistingIdentity, useJoining } from "./existing-identity.tsx";
 import { isGone } from "./link.ts";
 
@@ -116,7 +119,7 @@ export default function InvitationPage({ session, onLand, secret, onSecret }: In
 
 /** The invitation, read with the token of the address. */
 function InvitationRead({ session, onLand, onSecret }: Omit<InvitationPageProps, "secret">) {
-  const { t } = texts;
+  const { t } = useTexts();
   const client = useClient();
   const params = useParams();
   const { online, recheck } = useOnline();
@@ -145,6 +148,8 @@ function InvitationRead({ session, onLand, onSecret }: Omit<InvitationPageProps,
       controller.abort();
     };
   }, [client, token, tries, recheck]);
+  // One message for each failure, which takes focus once.
+  const notRead = useMemo(() => (read.status === "failed" ? actionMessage(read.failure, message("invitation.not-read")) : undefined), [read]);
   // A read that failed offline runs again once the browser is back: the bar goes by itself (rules.md, section 5).
   if (online && read.status === "failed" && read.failure.kind === "offline") {
     setRead({ status: "loading" });
@@ -152,18 +157,17 @@ function InvitationRead({ session, onLand, onSecret }: Omit<InvitationPageProps,
   }
   switch (read.status) {
     case "loading":
-      return null;
+      return <PageLoading />;
     case "gone":
       return <LinkGone />;
-    case "failed": {
-      const shown = actionMessage(read.failure, t("invitation.not-read"));
+    case "failed":
       return (
         <OutsidePage>
           <OfflineBar online={online} />
           <FocusedHeading level={1} text={t("invitation.heading")} />
-          {shown !== undefined && (
+          {notRead !== undefined && (
             <PageMessage
-              message={shown}
+              message={notRead}
               alone
               disabledReason={online ? undefined : t("outside.needs-connection")}
               onRetry={() => {
@@ -174,7 +178,6 @@ function InvitationRead({ session, onLand, onSecret }: Omit<InvitationPageProps,
           )}
         </OutsidePage>
       );
-    }
     case "shown":
       return <Invited session={session} token={token} invitation={read.invitation} onLand={onLand} onSecret={onSecret} />;
   }
@@ -186,13 +189,13 @@ function InvitationRead({ session, onLand, onSecret }: Omit<InvitationPageProps,
  * invitation was read, an action brought the text, and focus moves to it.
  */
 function LinkGone({ company }: { readonly company?: string | undefined }) {
-  const { t } = texts;
+  const { t } = useTexts();
   const { online } = useOnline();
   return (
     <OutsidePage>
       <OfflineBar online={online} />
       {company === undefined ? <FocusedHeading level={1} text={t("invitation.heading")} /> : <h1 className="text-2xl font-semibold">{t("invitation.title", { company })}</h1>}
-      <PageRefusal text={t("invitation.link-invalid")} takesFocus={company !== undefined} />
+      <PageRefusal text={message("invitation.link-invalid")} takesFocus={company !== undefined} />
     </OutsidePage>
   );
 }
@@ -214,7 +217,7 @@ function Invited({
   readonly onLand: Land;
   readonly onSecret: (secret: NewSecret) => void;
 }) {
-  const { t } = texts;
+  const { t } = useTexts();
   const { online, recheck } = useOnline();
   const groupLabel = useId();
   const [way, setWay] = useState<Way | undefined>(undefined);
@@ -308,11 +311,11 @@ function NewIdentity({
   readonly onCreated: (uri: string) => void;
   readonly onGone: (gone: true) => void;
 }) {
-  const { t } = texts;
+  const { t } = useTexts();
   const client = useClient();
   const [name, setName] = useState(invitation.name);
   const [password, setPassword] = useState("");
-  const [errors, setErrors] = useState<Partial<Record<NewField, string>>>({});
+  const [errors, setErrors] = useState<Partial<Record<NewField, Said>>>({});
   const [shown, setShown] = useState<FormMessage | undefined>(undefined);
   const nameInput = useRef<HTMLInputElement>(null);
   const passwordInput = useRef<HTMLInputElement>(null);
@@ -332,7 +335,7 @@ function NewIdentity({
       const uri = accepted.totpEnrolment?.otpauthUri;
       if (uri === undefined) {
         // A new NortFox ID always gets its secret; an answer without one is the server's failure.
-        setShown(actionMessage({ kind: "server-failed" }, t("invitation.not-accepted")));
+        setShown(actionMessage({ kind: "server-failed" }, message("invitation.not-accepted")));
         return;
       }
       onCreated(uri);
@@ -346,11 +349,11 @@ function NewIdentity({
         onOffline();
       }
       const problems = failure.kind === "refused" ? (failure.problem.errors ?? []) : [];
-      const onFields: Partial<Record<NewField, string>> = {};
+      const onFields: Partial<Record<NewField, Said>> = {};
       for (const problem of problems) {
         const field = FIELD_OF[problem.pointer];
         if (field !== undefined) {
-          onFields[field] = problem.detail;
+          onFields[field] = fieldSaid(problem);
         }
       }
       const [first] = Object.keys(onFields) as NewField[];
@@ -360,7 +363,7 @@ function NewIdentity({
         focusOn(first);
         return;
       }
-      setShown((now) => actionMessage(failure, t("invitation.not-accepted")) ?? now);
+      setShown((now) => actionMessage(failure, message("invitation.not-accepted")) ?? now);
     } finally {
       onBusy(false);
     }
@@ -368,9 +371,9 @@ function NewIdentity({
 
   /** Sends the form once its fields hold what they must, from its button or, with `again`, from "Försök igen"; else says what is missing, on the fields. */
   const submit = (again: boolean) => {
-    const missing: Partial<Record<NewField, string>> = {
-      ...(name.trim() === "" ? { name: t("invitation.name-missing") } : {}),
-      ...(password === "" ? { password: t("invitation.password-missing") } : {}),
+    const missing: Partial<Record<NewField, Said>> = {
+      ...(name.trim() === "" ? { name: message("invitation.name-missing") } : {}),
+      ...(password === "" ? { password: message("invitation.password-missing") } : {}),
     };
     const [first] = Object.keys(missing) as NewField[];
     if (first !== undefined) {
@@ -438,7 +441,7 @@ function keyOf(uri: string): { readonly key: string; readonly grouped: string } 
 
 /** The new NortFox ID's TOTP secret, shown once: the QR code, the key, "Kopiera", and then "Logga in", which logs a live session out first (logsOut). */
 function SecretShownOnce({ uri, logsOut, onLand }: { readonly uri: string; readonly logsOut: boolean; readonly onLand: Land }) {
-  const { t } = texts;
+  const { t } = useTexts();
   const { online, recheck } = useOnline();
   const { key, grouped } = keyOf(uri);
   return (

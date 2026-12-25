@@ -45,8 +45,8 @@ export function SignInButton({ brand, logo = false, label, className, ...props }
       variant="outline"
       data-sign-in={brand ?? "provider"}
       className={cn(
-        "relative h-10 w-full text-sm font-medium",
-        brand === undefined && "h-auto min-h-10 px-10 py-2 whitespace-normal",
+        "relative h-10 w-full px-10 text-sm font-medium",
+        brand === undefined && "h-auto min-h-10 py-2 whitespace-normal",
         branded !== undefined && BRAND_COLOURS[branded],
         className,
       )}

@@ -14,7 +14,7 @@
 // text from one that the page would pick by the problem's code.
 
 import type { LoginMethods, Operations, Session } from "@nortfox/client";
-import { sv, translator } from "@nortfox/i18n";
+import { message, sv, translator } from "@nortfox/i18n";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { COMPANY, NO_METHODS, SESSION, SIGNED_OUT, companiesPage, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
@@ -371,11 +371,11 @@ describe("the refusals", () => {
 
   it("give each failure its look, or none: the server failed and a timeout say what did not happen", () => {
     const problem = { type: "about:blank", title: "Made up", status: 422, detail: "Made-up detail of sign-in-failed.", code: "sign-in-failed" };
-    expect(messageOf({ kind: "refused", status: 422, problem })).toEqual({ look: "refusal", text: problem.detail });
-    expect(messageOf({ kind: "refused", status: 429, problem })).toEqual({ look: "warning", text: problem.detail });
-    expect(messageOf({ kind: "not-allowed", problem })).toEqual({ look: "refusal", text: problem.detail });
-    expect(messageOf({ kind: "server-failed", errorId: ERROR_ID })).toEqual({ look: "server", text: t("outside.server-failed"), errorId: ERROR_ID });
-    expect(messageOf({ kind: "timeout" })).toEqual({ look: "server", text: t("outside.timeout") });
+    expect(messageOf({ kind: "refused", status: 422, problem })).toEqual({ look: "refusal", text: { written: problem.detail, keys: "problem.sign-in-failed" } });
+    expect(messageOf({ kind: "refused", status: 429, problem })).toEqual({ look: "warning", text: { written: problem.detail, keys: "problem.sign-in-failed" } });
+    expect(messageOf({ kind: "not-allowed", problem })).toEqual({ look: "refusal", text: { written: problem.detail, keys: "problem.sign-in-failed" } });
+    expect(messageOf({ kind: "server-failed", errorId: ERROR_ID })).toEqual({ look: "server", text: message("outside.server-failed"), errorId: ERROR_ID });
+    expect(messageOf({ kind: "timeout" })).toEqual({ look: "server", text: message("outside.timeout") });
     expect(messageOf({ kind: "offline" })).toBeUndefined();
     expect(messageOf({ kind: "signed-out" })).toBeUndefined();
   });

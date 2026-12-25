@@ -53,10 +53,11 @@ import { useClient } from "../api/client.ts";
 import type { Land } from "../app/landing.ts";
 import { useOnline } from "../app/online.ts";
 import { OutsidePage } from "../app/outside.tsx";
+import { useTexts } from "../app/texts.tsx";
 import { ChangedInPlace } from "../password-reset/reset-page.tsx";
 import { CodeField, EmailField, TextField } from "../shared/fields.tsx";
 import { OfflineBar, PageMessage, actionMessage } from "../shared/page-message.tsx";
-import { texts } from "../texts.ts";
+import { fieldSaid, type Said } from "../shared/said.ts";
 import { BackToLogin } from "./forgot-page.tsx";
 import type { FormMessage } from "./login-form.tsx";
 
@@ -85,6 +86,7 @@ export function groupedRecoveryCode(text: string): string {
 }
 
 export default function RecoveryPage({ onLand, notice }: RecoveryPageProps) {
+  const texts = useTexts();
   const { t } = texts;
   const client = useClient();
   const { online, recheck } = useOnline();
@@ -104,7 +106,7 @@ export default function RecoveryPage({ onLand, notice }: RecoveryPageProps) {
   const [values, setValues] = useState<Record<RecoveryField, string>>({ identifier: "", recoveryCode: "", mobile: "", email: "", emailCode: "" });
   const [change, setChange] = useState<"mobile" | "email">("mobile");
   const [step, setStep] = useState<Step>({ name: "change" });
-  const [errors, setErrors] = useState<Partial<Record<RecoveryField, string>>>({});
+  const [errors, setErrors] = useState<Partial<Record<RecoveryField, Said>>>({});
   const [shown, setShown] = useState<FormMessage | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(notice);
@@ -129,17 +131,17 @@ export default function RecoveryPage({ onLand, notice }: RecoveryPageProps) {
     }
     const code = failure.kind === "refused" ? failure.problem.code : undefined;
     const problems = failure.kind === "refused" ? (failure.problem.errors ?? []) : [];
-    const onFields: Partial<Record<RecoveryField, string>> = {};
+    const onFields: Partial<Record<RecoveryField, Said>> = {};
     for (const problem of problems) {
       const field = FIELD_OF[problem.pointer];
       if (field !== undefined) {
-        onFields[field] = problem.detail;
+        onFields[field] = fieldSaid(problem);
       }
     }
     if (code === "verification-failed") {
-      onFields.emailCode = t("recovery.email-code-wrong");
+      onFields.emailCode = message("recovery.email-code-wrong");
     }
-    const refused = Object.entries(onFields) as [RecoveryField, string][];
+    const refused = Object.entries(onFields) as [RecoveryField, Said][];
     const here = refused.filter(([field]) => inputs[field].current !== null);
     if (here[0] !== undefined) {
       setErrors(Object.fromEntries(here));
@@ -148,8 +150,8 @@ export default function RecoveryPage({ onLand, notice }: RecoveryPageProps) {
       return;
     }
     // The person chose the other change, or went back to the first step, while the call ran.
-    const text = code === "recovery-failed" ? t("recovery.failed") : refused[0]?.[1];
-    setShown((now) => (text === undefined ? (actionMessage(failure, t("recovery.not-changed")) ?? now) : { look: "refusal", text }));
+    const text = code === "recovery-failed" ? message("recovery.failed") : refused[0]?.[1];
+    setShown((now) => (text === undefined ? (actionMessage(failure, message("recovery.not-changed")) ?? now) : { look: "refusal", text }));
   };
 
   /** Sends the step: `again` from "Försök igen", whose message and focus stay while it runs, and after a try that fails offline. */
@@ -198,16 +200,16 @@ export default function RecoveryPage({ onLand, notice }: RecoveryPageProps) {
 
   /** Sends the step, from its button or, with `again`, from "Försök igen", once its fields hold what they must; else says what is missing, on the fields. */
   const submit = (again: boolean) => {
-    const missing: Partial<Record<RecoveryField, string>> =
+    const missing: Partial<Record<RecoveryField, Said>> =
       step.name === "emailCode"
         ? values.emailCode.length === 6
           ? {}
-          : { emailCode: t("recovery.email-code-missing") }
+          : { emailCode: message("recovery.email-code-missing") }
         : {
-            ...(values.identifier.trim() === "" ? { identifier: t("recovery.email-missing") } : {}),
-            ...(values.recoveryCode.trim() === "" ? { recoveryCode: t("recovery.code-missing") } : recoveryCodeOf(values.recoveryCode) === undefined ? { recoveryCode: t("recovery.code-form") } : {}),
-            ...(change === "mobile" && values.mobile.trim() === "" ? { mobile: t("recovery.new-mobile-missing") } : {}),
-            ...(change === "email" && values.email.trim() === "" ? { email: t("recovery.new-email-missing") } : {}),
+            ...(values.identifier.trim() === "" ? { identifier: message("recovery.email-missing") } : {}),
+            ...(values.recoveryCode.trim() === "" ? { recoveryCode: message("recovery.code-missing") } : recoveryCodeOf(values.recoveryCode) === undefined ? { recoveryCode: message("recovery.code-form") } : {}),
+            ...(change === "mobile" && values.mobile.trim() === "" ? { mobile: message("recovery.new-mobile-missing") } : {}),
+            ...(change === "email" && values.email.trim() === "" ? { email: message("recovery.new-email-missing") } : {}),
           };
     const [first] = Object.keys(missing) as RecoveryField[];
     if (first !== undefined) {

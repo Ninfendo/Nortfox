@@ -17,7 +17,7 @@ import { sv, translator } from "@nortfox/i18n";
 import { encode } from "uqr";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { ANOTHER_IN_COMPANY, COMPANY, SESSION, SIGNED_OUT, companiesPage, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
+import { ANOTHER_IN_COMPANY, COMPANY, MY_APPEARANCE, SESSION, SIGNED_OUT, companiesPage, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
 import { expectNowhere } from "../../test/nowhere.ts";
 import { renderApp, renderAppInHistory } from "../../test/render-app.tsx";
 import { CallFailed } from "../api/call.ts";
@@ -1901,7 +1901,11 @@ describe("the picker's notice, and offline", () => {
 
   it("keeps the picker's notice until the person leaves the picker: it is gone when the picker shows again", async () => {
     const selectCompany = vi.fn<Operations["selectCompany"]>();
-    const { client, browser } = invitationClient({ selectCompany, getMe: () => Promise.resolve(meIn({ ...NORA, company: COMPANY }, [])) });
+    const { client, browser } = invitationClient({
+      selectCompany,
+      getMe: () => Promise.resolve(meIn({ ...NORA, company: COMPANY }, [])),
+      getMyAppearance: () => Promise.resolve(MY_APPEARANCE),
+    });
     selectCompany.mockImplementation(() => {
       browser.session = { ...NORA, company: COMPANY };
       return Promise.resolve(browser.session);

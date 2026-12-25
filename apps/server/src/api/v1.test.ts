@@ -4,13 +4,13 @@
 // reads data. Each field problem points into the operation's flat input, so a
 // query parameter is at /<name>. Names are case-sensitive, and so are paths.
 
-import { defineOperation } from "@nortfox/contract";
+import { PUBLIC, defineOperation } from "@nortfox/contract";
 import { randomUUID } from "node:crypto";
 import { request as httpRequest } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import { z } from "zod";
-import { FINGERPRINT_KEY, TEST_REGISTRY, bearer, buildTestApp, gate, personOf, principalOf, problemIn, testHandlers, testResolver, untouchedDatabase } from "../../test/api.ts";
+import { FINGERPRINT_KEY, TEST_PUBLIC_ORIGIN, TEST_REGISTRY, bearer, buildTestApp, gate, personOf, principalOf, problemIn, testHandlers, testResolver, untouchedDatabase } from "../../test/api.ts";
 import { FAILING_LETTER, SHAPES_REGISTRY, fakeDatabase, shapeLog, shapesHandlers, type FakeDatabase, type ShapeLog } from "../../test/shapes.ts";
 import type { Database } from "../db/database.ts";
 import { startServer } from "../start.ts";
@@ -270,6 +270,38 @@ describe("the paths and the methods", () => {
     expect(database.asked).toEqual([]);
   });
 
+  // A path segment that is the route's own parameter, as in /v1/users/:memberId, is one more text in the parameter's
+  // place, and the route runs each of its steps once: the resolver is asked once. Hono 4's TrieRouter matched such a
+  // segment both as itself and as the parameter, so each step before the last ran once more for each such segment,
+  // and the limit of an operation that runs before sign-in counted the request more than once (rate-limit.test.ts).
+  it("runs each step of a route once when a path segment is the route's own parameter", async () => {
+    const asked: string[] = [];
+    const resolve = testResolver(TOKENS);
+    const hono = buildTestApp({
+      database: untouchedDatabase(),
+      resolve: (request, surface) => {
+        asked.push(new URL(request.url).pathname);
+        return resolve(request, surface);
+      },
+      allowedOrigins: [TEST_PUBLIC_ORIGIN],
+    }).hono;
+    const withParameters = TEST_REGISTRY.filter((operation) => operation.path.includes("{") && operation["x-nortfox"].permission !== PUBLIC);
+    expect(withParameters.length).toBeGreaterThan(20);
+    for (const operation of withParameters) {
+      const method = operation.method.toUpperCase();
+      const path = operation.getRoutingPath();
+      const init = method === "GET" ? {} : { body: "{}" };
+      asked.length = 0;
+      const response = await hono.request(path, { method, headers: { ...bearer("reader"), origin: TEST_PUBLIC_ORIGIN, "content-type": "application/json" }, ...init });
+      expect(asked, `${method} ${path}`).toEqual([path]);
+      expect(response.status, `${method} ${path}`).toBe(400);
+    }
+    asked.length = 0;
+    const response = await hono.request("/v1/users/:memberId", { headers: bearer("reader") });
+    expect(await fieldProblems(response)).toEqual([{ code: "bad-format", detail: "Fältet /memberId har inte formatet uuid.", pointer: "/memberId", data: { format: "uuid" } }]);
+    expect(asked).toEqual(["/v1/users/:memberId"]);
+  });
+
   it("answers a success with plain JSON", async () => {
     const response = await app().request("/v1/health");
     expect(response.status).toBe(200);
@@ -338,6 +370,74 @@ describe("an error the server did not expect", () => {
     expect(response.status).toBe(500);
     const answered = await problemIn(response);
     expect(logged.mock.calls).toEqual([[`The server failed, error id ${String(answered.errorId)}: ${errorReport(error)}`]]);
+  });
+
+  // Hono 5 wraps a thrown value that is not an Error in a plain Error, with the value as its own cause, and with the
+  // value as its message when it is a string and an empty message otherwise. Every other Error is reported as it was
+  // thrown: one whose cause is an Error, one of another class, one whose message is not its string cause, one with no
+  // cause, and one with a message and a cause that is neither an Error nor a string.
+  it.each([
+    new Error(SECRET, { cause: new Error(SECRET) }),
+    new TypeError(SECRET, { cause: SECRET }),
+    new Error("another text", { cause: SECRET }),
+    new Error("", { cause: new Error(SECRET) }),
+    new Error(),
+    new Error(SECRET, { cause: { detail: SECRET } }),
+  ])(
+    "reports an Error %#, with a cause or without one, as it was thrown, also when it reaches the app's own handler",
+    async (thrown) => {
+      const reported: unknown[] = [];
+      const resolve = () => Promise.reject(thrown);
+      const hono = buildTestApp({ database: untouchedDatabase(), resolve, report: (error) => reported.push(error) }).hono;
+      const response = await hono.request("/v1/company", { headers: bearer("reader") });
+      expect(await problemIn(response)).toEqual(INTERNAL);
+      expect(reported).toHaveLength(1);
+      expect(reported[0]).toBe(thrown);
+    },
+  );
+
+  // A value that is not an Error, thrown where no step of NortFox's catches it: by the resolver, which /v1 and /mcp
+  // ask first, or by a route outside them. The app answers it as any error it did not expect, and the reporter gets
+  // the value as it was thrown, so the safe report names only its type (report.ts), never a string's text. Hono 4
+  // let such a value out of app.fetch, so no report was made. Hono 5 gives it to the app's own handler, wrapped in
+  // an Error whose message is the value when it is a string.
+  describe("a thrown value that is not an Error", () => {
+    const THROWN: readonly unknown[] = [SECRET, { detail: SECRET }, undefined];
+
+    function throwing(thrown: unknown): () => never {
+      return () => {
+        throw thrown;
+      };
+    }
+
+    it.each(THROWN)("answers 500 on /v1 and /mcp when the resolver throws %j, and reports the value as it was thrown", async (thrown) => {
+      const reported: unknown[] = [];
+      const hono = buildTestApp({ database: untouchedDatabase(), resolve: throwing(thrown), report: (error) => reported.push(error) }).hono;
+      for (const path of ["/v1/company", "/mcp"]) {
+        const response = await hono.request(path, { headers: bearer("reader") });
+        expect(response.status).toBe(500);
+        expect(await problemIn(response)).toEqual(INTERNAL);
+      }
+      expect(reported).toStrictEqual([thrown, thrown]);
+    });
+
+    it.each(THROWN)("answers 500 for %j thrown outside /v1 too, and reports the value as it was thrown", async (thrown) => {
+      const reported: unknown[] = [];
+      const hono = buildTestApp({ database: untouchedDatabase(), resolve: testResolver(TOKENS), report: (error) => reported.push(error) }).hono;
+      hono.get("/broken", throwing(thrown));
+      const response = await hono.request("/broken");
+      expect(response.status).toBe(500);
+      expect(await problemIn(response)).toEqual(INTERNAL);
+      expect(reported).toStrictEqual([thrown]);
+    });
+
+    it("logs only the type of a thrown string to console.error, never its text", async () => {
+      const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const hono = buildTestApp({ database: untouchedDatabase(), resolve: throwing(SECRET) }).hono;
+      const response = await hono.request("/v1/company", { headers: bearer("reader") });
+      const answered = await problemIn(response);
+      expect(logged.mock.calls).toEqual([[`The server failed, error id ${String(answered.errorId)}: a thrown string, which is not an Error`]]);
+    });
   });
 });
 

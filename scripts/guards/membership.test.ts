@@ -678,6 +678,18 @@ describe("the membership guard", () => {
       expect(problemsWith(HANDLER, line)).toEqual([`${HANDLER}:1: ${importsTest(specifier)}`]);
     });
 
+    // PL2 (slice 2f, part 4): with the real BankID provider in the code, no
+    // file that the build ships loads the fake provider or the stand-in of
+    // BankID's relying party API, which live in apps/server/test.
+    it.each([
+      ["the fake BankID provider", 'import { FakeBankId } from "../../../../test/bankid.ts";', "../../../../test/bankid.ts"],
+      ["the stand-in of BankID's relying party API", 'import { standIn } from "../../../../test/bankid-stand-in.ts";', "../../../../test/bankid-stand-in.ts"],
+      ["the stand-in, by a dynamic import", 'const { standIn } = await import("../../../../test/bankid-stand-in.ts");', "../../../../test/bankid-stand-in.ts"],
+    ])("fails a file of the BankID provider that loads %s", (_case, line, specifier) => {
+      const settings = "apps/server/src/modules/auth/bankid/settings.ts";
+      expect(problemsWith(settings, line)).toEqual([`${settings}:1: ${importsTest(specifier)}`]);
+    });
+
     it("names the line of the path, with the import over two lines", () => {
       expect(problemsWith(HANDLER, "import { asMember } from", '  "../../../test/memberships.ts";')).toEqual([`${HANDLER}:2: ${importsTest("../../../test/memberships.ts")}`]);
     });

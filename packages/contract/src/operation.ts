@@ -117,6 +117,17 @@ export const VERIFIES = ["password", "code"] as const;
 
 export type Verifies = (typeof VERIFIES)[number];
 
+/**
+ * The BankID mark (slice 2f, plan F28): an operation that asks BankID and
+ * answers BankID's errors. A start or a collect can answer 502
+ * bankid-failed; a start also 503 bankid-unavailable, with Retry-After, while
+ * BankID is down for maintenance. The registry guard allows it only on the
+ * two starts and the two collects.
+ */
+export const BANKID_MARKS = ["start", "collect"] as const;
+
+export type BankIdMark = (typeof BANKID_MARKS)[number];
+
 /** NortFox's own parts of a registry entry, in x-nortfox. */
 export interface OperationMeta {
   /** The permission the actor needs: "public", "none", "signed-in" or a key of PERMISSIONS. */
@@ -131,7 +142,7 @@ export interface OperationMeta {
   readonly tool: string;
   /** Whether the AI assistant may call it. Closed unless the entry opens it. */
   readonly assistant: boolean;
-  /** Whether it writes. A write takes an idempotency key, unless it runs before sign-in. */
+  /** Whether it writes. A write takes an idempotency key, unless it runs before sign-in or carries the keyless mark. */
   readonly writes: boolean;
   /** Whether it is a list: it takes limit and cursor, and answers a page. */
   readonly list: boolean;
@@ -153,6 +164,14 @@ export interface OperationMeta {
   readonly secretOutput: readonly string[];
   /** What it checks of the person's before it runs (VERIFIES), or null for none. */
   readonly verifies: Verifies | null;
+  /** For an operation that asks BankID and answers its errors: "start" or "collect" (BANKID_MARKS). Absent on every other operation. */
+  readonly bankId?: BankIdMark;
+  /**
+   * For a signed-in write that takes no idempotency key: true (slice 2f, the
+   * owner's answer N4). The registry guard allows it only on the BankID
+   * verification's collect and cancel. Absent on every other operation.
+   */
+  readonly keyless?: true;
 }
 
 /** An object schema, for the path parameters, a query or a body. */
@@ -243,6 +262,10 @@ interface Texts {
   readonly company?: CompanySource;
   /** What a signed-in operation checks of the person's before it runs: a password or a code. None by default. */
   readonly verifies?: Verifies;
+  /** Marks a BankID start or collect, which answers BankID's errors (BANKID_MARKS). None by default. */
+  readonly bankId?: BankIdMark;
+  /** Marks a signed-in write that takes no idempotency key, which the registry guard allows only on the BankID verification's collect and cancel. None by default. */
+  readonly keyless?: true;
 }
 
 export interface OperationDefinition<
@@ -277,9 +300,16 @@ const REFUSALS = {
   413: "The body is larger than 1 MiB.",
   415: "The body is not application/json.",
   422: "A rule refused the request, or a write's idempotency key belongs to another request.",
-  429: "Too many attempts, or too many requests from one address: wait the seconds that Retry-After gives before the next one.",
+  429: "Too many attempts, or too many requests from one address, or with one login cookie at the BankID sign-in: wait the seconds that Retry-After gives before the next one.",
   500: "The server failed. The answer holds no detail of the error.",
+  502: "BankID failed the order, could not be reached, or answered out of its form (bankid-failed). The order has failed, so start a new one: do not send the request again.",
   503: "The server checks as many passwords as it can at once: send the request again after the seconds that Retry-After gives.",
+} as const;
+
+/** The 503 of a BankID start: BankID's maintenance, beside the busy server for one that runs before sign-in. */
+const BANKID_MAINTENANCE = {
+  alone: "BankID is down for maintenance (bankid-unavailable): send the request again after the seconds that Retry-After gives.",
+  busy: "BankID is down for maintenance (bankid-unavailable), or the server checks as many passwords as it can at once (server-busy): send the request again after the seconds that Retry-After gives.",
 } as const;
 
 type RefusalStatus = keyof typeof REFUSALS;
@@ -308,12 +338,17 @@ interface RefusalTexts {
   readonly challenge: () => string;
   readonly bearer: boolean;
   readonly secret: boolean;
+  /** For a BankID start, the text of its 503: BankID's maintenance alone, or beside the busy server. */
+  readonly maintenance: string | undefined;
 }
 
 /** The description of a refusal, by its status and the operation's texts. */
 function refusalText(status: RefusalStatus, texts: RefusalTexts): string {
   if (status === 403) {
     return `${REFUSALS[403]}: ${texts.forbidden.join("; or ")}.`;
+  }
+  if (status === 503 && texts.maintenance !== undefined) {
+    return texts.maintenance;
   }
   return status === 409 && texts.secret ? `${REFUSALS[409].slice(0, -1)}; ${SHOWN_ONCE}.` : REFUSALS[status];
 }
@@ -415,10 +450,10 @@ function forbiddenCauses(meta: OperationMeta, method: Method): string[] {
   ];
 }
 
-/** Whether a call of an operation takes an idempotency key: a write does, unless it runs before sign-in. */
+/** Whether a call of an operation takes an idempotency key: a write does, unless it runs before sign-in or carries the keyless mark. */
 export function takesIdempotencyKey(operation: Pick<Operation, "x-nortfox">): boolean {
-  const { writes, permission } = operation["x-nortfox"];
-  return writes && permission !== NONE;
+  const { writes, permission, keyless } = operation["x-nortfox"];
+  return writes && permission !== NONE && keyless !== true;
 }
 
 /**
@@ -450,12 +485,14 @@ export function idempotencyKeyDescription(operation: Pick<Operation, "x-nortfox"
  * which only an operation that runs before sign-in and answers 303 may be
  * (the registry guard), is a browser's top-level navigation, such as the
  * OIDC sign-in's start and callback: its handler sends the browser with 303
- * to a page that shows a refusal by a rule, so it never answers 422.
+ * to a page that shows a refusal by a rule, so it never answers 422. An
+ * operation with the bankId mark answers BankID's failure with 502, and a
+ * start BankID's maintenance with 503.
  */
 function refusals(meta: OperationMeta, method: Method, hasBody: boolean, hasParams: boolean, forbidden: readonly string[]): RefusalStatus[] {
-  const { permission, writes, verifies } = meta;
+  const { permission, writes, verifies, bankId } = meta;
   const anyone = permission === PUBLIC || permission === NONE;
-  const key = writes && permission !== NONE;
+  const key = takesIdempotencyKey({ "x-nortfox": meta });
   const navigation = method === "get" && writes;
   return [
     400,
@@ -466,7 +503,8 @@ function refusals(meta: OperationMeta, method: Method, hasBody: boolean, hasPara
     ...(hasBody ? ([413, 415] as const) : []),
     ...(permission === NONE || verifies !== null ? ([429] as const) : []),
     500,
-    ...(permission === NONE || verifies === "password" ? ([503] as const) : []),
+    ...(bankId === undefined ? [] : ([502] as const)),
+    ...(permission === NONE || verifies === "password" || bankId === "start" ? ([503] as const) : []),
   ];
 }
 
@@ -549,6 +587,8 @@ function build<Query extends Shape | undefined, Body extends Shape | undefined, 
     personalOutput: answersNoBody(status) ? [] : personalPointers(output),
     secretOutput: answersNoBody(status) ? [] : secretPointers(output),
     verifies: definition.verifies ?? null,
+    ...(definition.bankId === undefined ? {} : { bankId: definition.bankId }),
+    ...(definition.keyless === true ? { keyless: true } : {}),
   };
   const keyed = takesIdempotencyKey({ "x-nortfox": meta });
   if (keyed) {
@@ -561,6 +601,7 @@ function build<Query extends Shape | undefined, Body extends Shape | undefined, 
     challenge: () => challengeOf({ "x-nortfox": meta }),
     bearer: meta.scope !== null,
     secret: showsAnswerOnce({ "x-nortfox": meta }),
+    maintenance: meta.bankId === "start" ? BANKID_MAINTENANCE[permission === NONE ? "busy" : "alone"] : undefined,
   };
   for (const code of refusals(meta, definition.method, body !== undefined, params !== undefined, texts.forbidden)) {
     responses[code] = refusal(code, texts);

@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// axe on the company picker's page and the frame, through Caddy (issue #13,
+// I35's half; plan 2.18; D55), in light and in dark: the browser's dark
+// setting comes from Playwright's colorScheme, which the pages follow, as
+// the default look has the mode system. The frame is checked as it shows,
+// with the user menu open, with Kortkommandon open, and with the company
+// switcher open, with its rows and with none, as when it opens first while
+// the browser is offline; and so is the server-failed look in the frame and
+// in Kortkommandon. The login page's run is login.spec.ts's, slice 2d's part
+// 5 runs the side panel and Mitt utseende, and part 6 its own pages.
+
+import AxeBuilder from "@axe-core/playwright";
+import { sv, translator } from "@nortfox/i18n";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./support/fixture.ts";
+import { chooseInUserMenu, startOf, userMenuButton } from "./support/frame.ts";
+import { motionEnded } from "./support/motion.ts";
+import { signIn, world } from "./support/people.ts";
+
+const { t } = translator("sv", sv);
+
+/**
+ * What axe finds on the page, by the tags of WCAG 2.2 AA, each as its rule
+ * and its nodes, once the page's animations have ended: a menu or a
+ * dialog fades in, and axe would read its colours half way.
+ */
+async function violations(page: Page): Promise<string[]> {
+  await motionEnded(page);
+  const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
+  return results.violations.map((violation) => `${violation.id}: ${violation.nodes.map((node) => node.target.join(" ")).join(", ")}`);
+}
+
+/** Waits until the page shows the default look in the mode of the browser's scheme. */
+async function lookIn(page: Page, scheme: "light" | "dark"): Promise<void> {
+  await page.waitForFunction((dark) => document.documentElement.classList.contains("style-nova") && document.documentElement.classList.contains("dark") === dark, scheme === "dark");
+}
+
+for (const scheme of ["light", "dark"] as const) {
+  test.describe(`in ${scheme} mode`, () => {
+    test.use({ colorScheme: scheme });
+
+    test(`has no violation that axe finds on the company picker's page (I35, ${scheme})`, async ({ page }) => {
+      const { alfa } = world();
+      await signIn(page, "owner");
+      await expect(page.getByRole("region", { name: t("companies.all") }).getByRole("button", { name: startOf(alfa.name) })).toBeVisible();
+      await lookIn(page, scheme);
+      await page.waitForLoadState("networkidle");
+      expect(await violations(page)).toEqual([]);
+    });
+
+    test(`has no violation that axe finds in the frame, its user menu and Kortkommandon (I35, ${scheme})`, async ({ page }) => {
+      const { alfa, owner } = world();
+      await signIn(page, "owner");
+      await page.getByRole("region", { name: t("companies.all") }).getByRole("button", { name: startOf(alfa.name) }).click();
+      await expect(page.getByRole("heading", { level: 1, name: t("start.title") })).toBeVisible();
+      await lookIn(page, scheme);
+      await page.waitForLoadState("networkidle");
+      expect(await violations(page)).toEqual([]);
+      await userMenuButton(page, owner.name).click();
+      await expect(page.getByRole("menu")).toBeVisible();
+      expect(await violations(page)).toEqual([]);
+      await page.keyboard.press("Escape");
+      await chooseInUserMenu(page, owner.name, t("user-menu.shortcuts"));
+      await expect(page.getByRole("dialog", { name: t("shortcuts.title") })).toBeVisible();
+      await expect(page.getByRole("switch", { name: t("shortcuts.single-key") })).toBeVisible();
+      expect(await violations(page)).toEqual([]);
+    });
+
+    test(`has no violation that axe finds in the company switcher, with its rows and with none while the browser is offline (I35, ${scheme})`, async ({ page, context }) => {
+      const { alfa } = world();
+      await signIn(page, "owner");
+      await page.getByRole("region", { name: t("companies.all") }).getByRole("button", { name: startOf(alfa.name) }).click();
+      await expect(page.getByRole("heading", { level: 1, name: t("start.title") })).toBeVisible();
+      await lookIn(page, scheme);
+      await page.waitForLoadState("networkidle");
+      // The frame has read no list yet: the switcher's first opening does.
+      await context.setOffline(true);
+      const switcher = page.getByRole("button", { name: startOf(alfa.name) });
+      await switcher.click();
+      const popover = page.getByRole("dialog", { name: t("companies.switch") });
+      await expect(popover.getByRole("status")).toHaveText(t("outside.needs-connection"));
+      expect(await violations(page)).toEqual([]);
+      await context.setOffline(false);
+      await expect(popover.getByRole("option").first()).toBeVisible();
+      expect(await violations(page)).toEqual([]);
+    });
+
+    test(`has no violation that axe finds in the server-failed look, with Kopiera fel-ID, in the frame and in Kortkommandon (I35, ${scheme})`, async ({ page }) => {
+      const { alfa, owner } = world();
+      await signIn(page, "owner");
+      // getMe and getMyAppearance answer a 500 with an error id, as the server does (S2).
+      await page.route(
+        (url) => url.pathname === "/v1/me" || url.pathname === "/v1/me/appearance",
+        (route) =>
+          route.fulfill({
+            status: 500,
+            contentType: "application/problem+json",
+            body: JSON.stringify({ type: "about:blank", title: "Internal Server Error", status: 500, detail: "Made up.", code: "internal-error", errorId: "0c0ffee0-0000-4000-8000-0000000000e7" }),
+          }),
+      );
+      await page.getByRole("region", { name: t("companies.all") }).getByRole("button", { name: startOf(alfa.name) }).click();
+      const look = page.getByRole("alert").filter({ hasText: t("frame.me-failed") });
+      await expect(look.getByRole("button", { name: t("outside.copy-error-id") })).toBeVisible();
+      await lookIn(page, scheme);
+      await page.waitForLoadState("networkidle");
+      expect(await violations(page)).toEqual([]);
+      await chooseInUserMenu(page, owner.name, t("user-menu.shortcuts"));
+      const dialog = page.getByRole("dialog", { name: t("shortcuts.title") });
+      await expect(dialog.getByRole("alert").getByRole("button", { name: t("outside.copy-error-id") })).toBeVisible();
+      expect(await violations(page)).toEqual([]);
+    });
+  });
+}

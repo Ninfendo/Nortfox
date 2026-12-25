@@ -2,6 +2,7 @@
 
 import { getAppearanceCatalogue, getMyAppearance, resetMyAppearance, updateMyAppearance } from "./operations/appearance.ts";
 import {
+  cancelBankIdLogin,
   collectBankIdLogin,
   completeOidcLogin,
   completeSetup,
@@ -22,6 +23,7 @@ import { listConsents, revokeConsent } from "./operations/consents.ts";
 import { acceptInvitation, getInvitation } from "./operations/invitations.ts";
 import {
   addPersonalIdentityNumber,
+  cancelBankIdVerification,
   changePassword,
   collectBankIdVerification,
   confirmPersonalEmail,
@@ -120,8 +122,10 @@ export const REGISTRY = [
   deleteMe,
   startBankIdVerification,
   collectBankIdVerification,
+  cancelBankIdVerification,
   startBankIdLogin,
   collectBankIdLogin,
+  cancelBankIdLogin,
   confirmBankIdLogin,
   startOidcLogin,
   completeOidcLogin,

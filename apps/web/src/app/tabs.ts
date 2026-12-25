@@ -4,9 +4,13 @@
 // the browser's, so a sign-in, a company choice and a logout in one tab
 // reach its other tabs at once: the tab tells them on a BroadcastChannel,
 // once its call has succeeded. So does an end of the session that the read
-// after a leave finds, once: the leave may have ended it (D31). No other
+// after a leave finds, once: the leave may have ended it (D31). And so does
+// a 401 of the person's own logout: the session had ended, as when the
+// answer of a logout that the server took was lost and "Försök igen" met
+// the end that it made (person-actions.tsx). No other
 // 401 tells a tab. A tab that hears of an end passes it on only while a
-// leave of its own waits for that read, and then once, so two tabs never
+// leave of its own waits for that read, and then once, and no tab logs out
+// by itself, so two tabs never
 // echo each other. The news is no server call, and holds no data: a tab
 // that hears it reads the session from the server itself (session.tsx).
 // One channel serves the tab both ways, so a tab never hears its own news.

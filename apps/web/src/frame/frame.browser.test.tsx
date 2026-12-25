@@ -10,12 +10,14 @@
 // the scrim or an item gives focus back to the toggle, also where a click
 // gave the toggle no focus, as in Safari and in Firefox on macOS. From 768 px
 // the toggle "Meny" collapses the sidebar to its icons: each entry's label
-// shows as a tooltip, and the company switcher stays inside the sidebar.
+// shows as a tooltip, and so do the names on the company switcher's and the
+// user menu's buttons, which stay inside the sidebar.
 // The sidebar and the padding follow 768 px with a larger default font
 // too, where Tailwind's md, 48rem, would move.
 // The current entry is found as the routes match an address, with a
 // trailing slash or in another letter case too. A failed logout shows its
-// look in full, under the top bar. At 360 px the sheet
+// look in full, under the top bar; chosen in the sheet, it closes the sheet,
+// so nothing covers the look, and focus goes to the toggle. At 360 px the sheet
 // is min(288px, 85%) wide. An entry whose operation's permission the
 // session lacks is hidden, and its address shows the you-may-not look with
 // the permission's label and that a system administrator of the company can
@@ -30,12 +32,16 @@
 
 import type { Me, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
+import { initialsOf } from "@nortfox/ui";
 import { useQuery } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { COMPANY, COMPANY_B, SESSION_IN_COMPANY, choiceOf, companiesPage, deferred, fakeClient, madeUpCompanies, meIn, refusal } from "../../test/fake-client.ts";
+import { COMPANY, COMPANY_B, MY_APPEARANCE, SESSION, SESSION_IN_COMPANY, choiceOf, companiesPage, deferred, fakeClient, madeUpCompanies, meIn, refusal } from "../../test/fake-client.ts";
+import { motionEnded } from "../../test/contrast.ts";
 import { setDefaultFontSize } from "../../test/font-size.ts";
 import { renderApp } from "../../test/render-app.tsx";
+import { coveredOrHidden } from "../../test/seen.ts";
+import { chooseInUserMenu, userMenuButton } from "../../test/user-menu.ts";
 import { TAB_CHANNEL } from "../app/tabs.ts";
 import { StartPage } from "../start/start-page.tsx";
 import type { MenuItem } from "./menu.ts";
@@ -85,7 +91,7 @@ const usersPage = () => document.querySelector("[data-testid=users-page]");
 /** Shows the app at `path`, in COMPANY, with the given permissions and the test menu. */
 async function renderFrame(path: string, permissions: readonly string[], session: Session = SESSION_IN_COMPANY) {
   usersReads.length = 0;
-  const client = fakeClient({ getSession: () => Promise.resolve(session), getMe: () => Promise.resolve(meIn(session, permissions)) });
+  const client = fakeClient({ getSession: () => Promise.resolve(session), getMe: () => Promise.resolve(meIn(session, permissions)), getMyAppearance: () => Promise.resolve(MY_APPEARANCE) });
   return renderApp(client, path, { menu: TEST_MENU, pages: TEST_PAGES });
 }
 
@@ -104,6 +110,7 @@ function rechoiceClient(before: readonly string[], after: readonly string[]) {
   const client = fakeClient({
     getSession: () => Promise.resolve(SESSION_IN_COMPANY),
     getMe,
+    getMyAppearance: () => Promise.resolve(MY_APPEARANCE),
     listCompanies: () => Promise.resolve(companiesPage([COMPANY, COMPANY_B])),
     listRecentCompanies: () => Promise.resolve({ companies: [] }),
     selectCompany: () => {
@@ -154,9 +161,14 @@ describe("the frame", () => {
     expect(sidebar?.getBoundingClientRect().width).toBe(256);
   });
 
-  it("keeps the logout in the top bar until the user menu comes", async () => {
+  it("has no logout in the top bar, whose controls are the toggle alone, and the user menu at the bottom of the sidebar (app-shell.md)", async () => {
     await renderFrame("/", []);
-    await expect.element(page.getByRole("banner").getByRole("button", { name: t("session.logout") })).toBeVisible();
+    await expect.element(userMenuButton()).toBeVisible();
+    const bar = page.getByRole("banner");
+    expect(bar.getByRole("button", { name: t("session.logout") }).elements()).toEqual([]);
+    expect(bar.getByRole("button").elements()).toEqual([toggle(t("frame.menu")).element()]);
+    const footer = document.querySelector("[data-sidebar=footer]");
+    expect(footer?.contains(userMenuButton().element())).toBe(true);
   });
 
   it("marks the current entry with aria-current and the menu accent's active colours (I24)", async () => {
@@ -238,6 +250,28 @@ describe("the frame", () => {
     }
   });
 
+  it("keeps the user menu's button in the collapsed sidebar with the person's initials alone, and its name and company for a screen reader (app-shell.md)", async () => {
+    await page.viewport(1280, 800);
+    await renderFrame("/", []);
+    await toggle(t("frame.menu")).click();
+    await expect.poll(() => document.querySelector("[data-slot=sidebar-container]")?.getBoundingClientRect().width).toBe(56);
+    const button = userMenuButton();
+    await expect.element(button).toBeVisible();
+    await expect.element(button).toHaveAccessibleName(new RegExp(COMPANY.name, "u"));
+    const sidebar = document.querySelector("[data-slot=sidebar-container]")?.getBoundingClientRect();
+    const box = button.element().getBoundingClientRect();
+    expect(box.left).toBeGreaterThanOrEqual(sidebar?.left ?? 0);
+    expect(box.right).toBeLessThanOrEqual(sidebar?.right ?? 0);
+    expect(button.element().scrollWidth).toBeLessThanOrEqual(button.element().clientWidth);
+    // The initials show whole; the name and the company take no room.
+    const initials = [...button.element().children].find((part) => part.textContent === initialsOf(SESSION.user.name));
+    expect(initials?.getBoundingClientRect().width).toBe(32);
+    expect(initials?.checkVisibility()).toBe(true);
+    expect(button.getByText(SESSION.user.name).element().parentElement?.getBoundingClientRect().width).toBe(1);
+    await button.click();
+    await expect.element(page.getByRole("menu")).toBeVisible();
+  });
+
   it("shows each entry's label as a tooltip when the sidebar is collapsed to its icons, and none beside the labels", async () => {
     await renderFrame("/", []);
     const start = menu().getByRole("link", { name: t("start.title") });
@@ -250,23 +284,98 @@ describe("the frame", () => {
     await expect.poll(() => document.querySelector("[data-slot=tooltip-content]")?.textContent).toBe(t("start.title"));
   });
 
-  it.each([360, 1280])("shows a failed logout in full under the top bar at %i px, and Försök igen sends it again", async (width) => {
+  it.each([
+    ["the company switcher", () => page.getByRole("button", { name: new RegExp(`^${COMPANY.name}`, "u") }), "dialog", [COMPANY.name, COMPANY.organizationNumber]],
+    ["the user menu", () => userMenuButton(), "menu", [SESSION.user.name, COMPANY.name]],
+  ] as const)("shows the names of %s's button as a tooltip when the sidebar is collapsed to its icons, and none beside the names or while it is open (app-shell.md)", async (_which, control, opens, names) => {
+    await page.viewport(1280, 800);
+    const tooltip = () => document.querySelector("[data-slot=tooltip-content]");
+    await renderApp(rechoiceClient([], []).client, "/");
+    await expect.element(control()).toBeVisible();
+    await control().hover();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(tooltip()).toBeNull();
+    await toggle(t("frame.menu")).click();
+    await expect.poll(() => document.querySelector("[data-slot=sidebar-container]")?.getBoundingClientRect().width).toBe(56);
+    await control().hover();
+    await expect.poll(() => [...(tooltip()?.querySelectorAll("span") ?? [])].map((line) => line.textContent)).toEqual(names);
+    // Beside the button, not over it, once it has come to rest.
+    await motionEnded();
+    expect(tooltip()?.getBoundingClientRect().left).toBeGreaterThanOrEqual(control().element().getBoundingClientRect().right);
+    expect(tooltip()?.getBoundingClientRect().right).toBeLessThanOrEqual(1280);
+    // What the button opens names the same: no tooltip stands beside it.
+    await control().click();
+    await expect.element(page.getByRole(opens)).toBeVisible();
+    await expect.poll(tooltip).toBeNull();
+    // Also when the pointer leaves the button and comes back to it.
+    await page.getByRole(opens).hover();
+    await control().hover({ force: true });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(tooltip()).toBeNull();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(page.getByRole(opens)).not.toBeInTheDocument();
+    // In the sheet the names always show, also after the sidebar was collapsed.
+    await page.viewport(767, 800);
+    await toggle(t("frame.open-menu")).click();
+    await expect.element(control()).toBeVisible();
+    await expect.poll(tooltip).toBeNull();
+    await control().hover();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(tooltip()).toBeNull();
+  });
+
+  // The switcher's tooltip lies over Meny, which stands beside the collapsed sidebar.
+  it.each([
+    ["the pointer comes from the switcher", () => switcher().hover()],
+    [
+      "Esc closed the switcher, so focus is back on it",
+      async () => {
+        await switcher().click();
+        await expect.element(page.getByRole("dialog")).toBeVisible();
+        await page.getByRole("heading", { name: t("start.title"), level: 1 }).hover();
+        await userEvent.keyboard("{Escape}");
+        await expect.element(switcher()).toHaveFocus();
+      },
+    ],
+  ] as const)("opens the collapsed sidebar at the first click on Meny while the switcher's names show as a tooltip: %s", async (_when, showNames) => {
+    await page.viewport(1280, 800);
+    await renderApp(rechoiceClient([], []).client, "/");
+    const menuToggle = toggle(t("frame.menu"));
+    await menuToggle.click();
+    await expect.poll(() => document.querySelector("[data-slot=sidebar-container]")?.getBoundingClientRect().width).toBe(56);
+    await showNames();
+    await expect.poll(() => document.querySelector("[data-slot=tooltip-content]")?.textContent).toBe(`${COMPANY.name}${COMPANY.organizationNumber}`);
+    await motionEnded();
+    await menuToggle.click({ timeout: 2000 });
+    await expect.element(menuToggle).toHaveAttribute("aria-expanded", "true");
+    await expect.poll(() => document.querySelector("[data-slot=tooltip-content]")).toBeNull();
+  });
+
+  it.each([360, 1280])("shows a failed logout of the user menu in full at the top of the content area at %i px, and Försök igen sends it again", async (width) => {
     await page.viewport(width, 740);
     let fail = true;
     const client = fakeClient({
       getSession: () => Promise.resolve(SESSION_IN_COMPANY),
       getMe: () => Promise.resolve(meIn(SESSION_IN_COMPANY, [])),
+      getMyAppearance: () => Promise.resolve(MY_APPEARANCE),
       getLoginMethods: () => Promise.resolve({ bankId: false, oidcProviders: [], logos: [] }),
       logout: () => (fail ? Promise.reject(refusal(500, "internal-error", t("problem.internal-error"), { errorId: "0c0ffee0-0000-4000-8000-0000000000e1" })) : Promise.resolve()),
     });
     await renderApp(client, "/", { menu: TEST_MENU });
     const bar = page.getByRole("banner");
-    await bar.getByRole("button", { name: t("session.logout") }).click();
+    await chooseInUserMenu(t("session.logout"));
     const text = page.getByText(t("session.logout-failed"));
     await expect.element(text).toBeVisible();
     const header = bar.element();
     const look = page.getByRole("alert").filter({ hasText: t("session.logout-failed") }).element();
+    // Under 768 px the sheet closed when the logout was chosen in it: nothing covers the look or hides it, and focus is on Öppna menyn.
+    await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
+    expect(coveredOrHidden(look)).toEqual([]);
+    if (width < 768) {
+      await expect.element(toggle(t("frame.open-menu"))).toHaveFocus();
+    }
     expect(header.contains(look)).toBe(false);
+    expect(document.querySelector("#content")?.contains(look)).toBe(true);
     for (const box of [text.element().getBoundingClientRect(), look.getBoundingClientRect()]) {
       expect(box.top).toBeGreaterThanOrEqual(header.getBoundingClientRect().bottom);
       expect(box.bottom).toBeLessThanOrEqual(740);
@@ -342,7 +451,8 @@ describe("the frame", () => {
     await toggle(t("frame.open-menu")).click();
     await page.getByRole("dialog").getByRole("link", { name: t("companies.title") }).click();
     await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
-    expect(app.location()).toBe("/test/own");
+    // The move renders in a transition, which may come after the sheet has closed.
+    await expect.poll(() => app.location()).toBe("/test/own");
   });
 
   it("makes the sheet min(288px, 85%) wide: 288 px at 360 px, 85 % at 320 px (I36)", async () => {
@@ -477,7 +587,7 @@ describe("the frame", () => {
       usersReads.length = 0;
       const getSession = vi.fn(() => Promise.resolve(SESSION_IN_COMPANY));
       const getMe = vi.fn(() => Promise.resolve(meIn(SESSION_IN_COMPANY, ["users:read"])));
-      await renderApp(fakeClient({ getSession, getMe }), "/test/users", { menu: TEST_MENU, pages: TEST_PAGES });
+      await renderApp(fakeClient({ getSession, getMe, getMyAppearance: () => Promise.resolve(MY_APPEARANCE) }), "/test/users", { menu: TEST_MENU, pages: TEST_PAGES });
       await expect.element(page.getByTestId("users-page")).toBeVisible();
       const shown = usersPage();
       const [reads, permissionReads] = [getSession.mock.calls.length, getMe.mock.calls.length];
@@ -538,6 +648,7 @@ describe("the frame", () => {
     const client = fakeClient({
       getSession: () => Promise.resolve(SESSION_IN_COMPANY),
       getMe: () => Promise.resolve(meIn(SESSION_IN_COMPANY, [])),
+      getMyAppearance: () => Promise.resolve(MY_APPEARANCE),
       listCompanies: (input) => Promise.resolve(companiesPage([COMPANY, ...madeUpCompanies(20)].slice(0, input?.limit ?? 100), 21)),
       listRecentCompanies: () => Promise.resolve({ companies: [choiceOf(COMPANY_B), ...madeUpCompanies(2, 50).map((one) => choiceOf(one))] }),
     });
@@ -564,7 +675,7 @@ describe("the frame", () => {
       { id: "start", path: "/", label: "start.title", operation: null },
       { id: "settings", label: "menu.settings", entries: [{ id: "users", path: "/test/users", label: "permission.users:read", operation: "listUsers" }] },
     ];
-    const client = fakeClient({ getSession: () => Promise.resolve(SESSION_IN_COMPANY), getMe: () => Promise.resolve(meIn(SESSION_IN_COMPANY, [])) });
+    const client = fakeClient({ getSession: () => Promise.resolve(SESSION_IN_COMPANY), getMe: () => Promise.resolve(meIn(SESSION_IN_COMPANY, [])), getMyAppearance: () => Promise.resolve(MY_APPEARANCE) });
     await renderApp(client, "/", { menu: hidden });
     await expect.element(menu().getByRole("link", { name: t("start.title") })).toBeVisible();
     expect(menu().getByRole("group").elements()).toEqual([]);
@@ -579,7 +690,7 @@ describe("the frame", () => {
   it("shows nothing of an entry that needs a permission while the permissions load", async () => {
     usersReads.length = 0;
     const me = deferred<Me>();
-    const client = fakeClient({ getSession: () => Promise.resolve(SESSION_IN_COMPANY), getMe: () => me.promise });
+    const client = fakeClient({ getSession: () => Promise.resolve(SESSION_IN_COMPANY), getMe: () => me.promise, getMyAppearance: () => Promise.resolve(MY_APPEARANCE) });
     await renderApp(client, "/test/users", { menu: TEST_MENU, pages: TEST_PAGES });
     await expect.element(page.getByRole("heading", { level: 1, name: USERS_LABEL })).toBeVisible();
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -597,11 +708,38 @@ describe("the frame", () => {
     const client = fakeClient({
       getSession: () => Promise.resolve(SESSION_IN_COMPANY),
       getMe: () => (fail ? Promise.reject(refusal(500, "internal-error", t("problem.internal-error"))) : Promise.resolve(meIn(SESSION_IN_COMPANY, ["users:read"]))),
+      getMyAppearance: () => Promise.resolve(MY_APPEARANCE),
     });
     await renderApp(client, "/", { menu: TEST_MENU });
     await expect.element(page.getByRole("alert").getByText(t("frame.me-failed"))).toBeVisible();
     fail = false;
     await page.getByRole("button", { name: t("outside.retry") }).click();
     await expect.element(menu().getByRole("link", { name: USERS_LABEL })).toBeVisible();
+  });
+
+  it("keeps the look of a failed read of the permissions while Försök igen runs, busy with its focus, and after it fails again (rules.md, section 5)", async () => {
+    let me = deferred<Me>();
+    const getMe = vi.fn(() => me.promise);
+    await renderApp(fakeClient({ getSession: () => Promise.resolve(SESSION_IN_COMPANY), getMe, getMyAppearance: () => Promise.resolve(MY_APPEARANCE) }), "/", { menu: TEST_MENU });
+    me.reject(refusal(500, "internal-error", t("problem.internal-error")));
+    const look = page.getByRole("alert").filter({ hasText: t("frame.me-failed") });
+    const retry = look.getByRole("button", { name: t("outside.retry") });
+    await expect.element(retry).toBeVisible();
+    me = deferred<Me>();
+    (retry.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(retry).toHaveAttribute("aria-busy", "true");
+    await expect.element(retry).toHaveTextContent(t("outside.retry"));
+    await expect.element(retry).toHaveFocus();
+    expect(getMe).toHaveBeenCalledTimes(2);
+    me.reject(refusal(500, "internal-error", t("problem.internal-error")));
+    await expect.poll(() => retry.element().getAttribute("aria-busy")).toBeNull();
+    await expect.element(look).toBeVisible();
+    await expect.element(retry).toHaveFocus();
+    me = deferred<Me>();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(retry).toHaveAttribute("aria-busy", "true");
+    me.resolve(meIn(SESSION_IN_COMPANY, []));
+    await expect.element(look).not.toBeInTheDocument();
   });
 });

@@ -5,7 +5,7 @@
 // e-mail address, and "Logga ut från NortFox" as a link-style button, before
 // any action of the page. The name and the address show whole, on more
 // lines when they are wider than their place. The logout takes a key, and
-// "Försök igen" of its failure sends the same key (app/logout.tsx). That
+// "Försök igen" of its failure follows its key rule (app/logout.tsx). That
 // button is an outline one, since the page has a primary of its own, and
 // the failure goes once another person is signed in. When the logout
 // succeeds the page shows its signed-out state, as the routes give it. It
@@ -17,8 +17,9 @@
 
 import type { User } from "@nortfox/client";
 import { Button, Initials } from "@nortfox/ui";
-import { texts } from "../texts.ts";
-import { OutsideLogoutFailure, useOutsideLogout } from "./outside-logout.tsx";
+import { LogoutFailure } from "../app/logout.tsx";
+import { useTexts } from "../app/texts.tsx";
+import { useOutsideLogout } from "./outside-logout.tsx";
 
 export interface SignedInAsProps {
   /** The person the session signed in. */
@@ -27,14 +28,16 @@ export interface SignedInAsProps {
   readonly online: boolean;
   /** The logout failed while the browser says it is offline: the page reads it again, and shows its bar. */
   readonly onOffline: () => void;
+  /** Whether the page shows a failed logout in another place, whose button logs out too: the tab has one logout (app/person-actions.tsx), so its failure would show twice. */
+  readonly failureElsewhere?: boolean | undefined;
 }
 
-export function SignedInAs({ user, online, onOffline }: SignedInAsProps) {
-  const { t } = texts;
+export function SignedInAs({ user, online, onOffline, failureElsewhere = false }: SignedInAsProps) {
+  const { t } = useTexts();
   const { logout, disabledReason } = useOutsideLogout(online, onOffline);
   return (
     <section aria-label={t("signed-in.label")} className="flex flex-col gap-3">
-      <OutsideLogoutFailure logout={logout} disabledReason={disabledReason} inForm />
+      {!failureElsewhere && <LogoutFailure logout={logout} disabledReason={disabledReason} inForm />}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <Initials name={user.name} />
         <div className="flex min-w-0 flex-1 flex-col">

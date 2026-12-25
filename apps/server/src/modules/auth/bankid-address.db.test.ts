@@ -174,11 +174,16 @@ describe("the address that a BankID order starts from", () => {
     }
   });
 
-  it("keeps an IPv6 start address in its full form, without a socket's zone, which fits the sealed column", async () => {
+  // The zone names the server's own interface, and is no part of the person's address (slice 2f, part 3b): BankID gets the address without it.
+  it("keeps an IPv6 start address in its full form, without a socket's zone, which fits the sealed column, and sends BankID the address without the zone", async () => {
     for (const [name, start] of STARTS) {
       const zoned = await start(directFake, "this-device", "fe80::abcd:1234:5678:9abc%a-rather-long-zone-name-of-a-socket", {});
       expect(zoned.status, name).toBe(started(name));
+      expect(lastSent(directFake, false), name).toBe("fe80::abcd:1234:5678:9abc");
       expect(await keptAddress(zoned)).toBe("fe80:0000:0000:0000:abcd:1234:5678:9abc");
+      const other = await start(directStand, "other-device", "fe80::17%eth0", {});
+      expect(other.status, name).toBe(started(name));
+      expect(lastSent(directStand, true), name).toBe("fe80::17");
       const plain = await start(directFake, "this-device", "2001:db8::17", {});
       expect(await keptAddress(plain)).toBe("2001:0db8:0000:0000:0000:0000:0000:0017");
     }

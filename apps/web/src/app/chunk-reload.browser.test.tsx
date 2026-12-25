@@ -13,7 +13,9 @@
 // before any such file, clears nothing either. A mark from a minute or more
 // before a page load started does not count for it, so a later upgrade in
 // the same tab reloads once again. Where the browser blocks sessionStorage,
-// the page cannot mark a reload, so it shows the look at once. The page
+// the page cannot mark a reload, so it shows the look at once. While the
+// browser is offline, the page neither reloads nor shows the look: it loads
+// the file again once the browser is online (issue #13, I30). The page
 // never reloads in the test: `reloading.reload` is replaced, and each test
 // stands for a page load of its own, so `pageLoad` starts again
 // (newPageLoad); the first test reads the start that the module gave.
@@ -23,7 +25,7 @@ import { Suspense, type ComponentType, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
-import { SESSION_IN_COMPANY, deferred, fakeClient } from "../../test/fake-client.ts";
+import { MY_APPEARANCE, SESSION_IN_COMPANY, deferred, fakeClient, meIn } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { CHUNK_FLAG, ChunkGuard, LATER_UPGRADE_AFTER, MARK_HOLDS_FOR, chunkFailed, chunksLoaded, lazyPage, loadChunk, marking, pageLoad, reloading } from "./chunk-reload.tsx";
 
@@ -293,6 +295,53 @@ describe("a page in a code-split file", () => {
     expect(page.getByRole("alert").elements()).toEqual([]);
   });
 
+  /** Shows the page whose file `file` loads. */
+  const showPageOf = async (file: () => Promise<{ readonly default: ComponentType }>) => {
+    const Page = lazyPage(file);
+    await render(
+      <ChunkGuard>
+        <Suspense>
+          <Page />
+        </Suspense>
+      </ChunkGuard>,
+    );
+  };
+
+  it("neither reloads nor shows the look when its file fails while the browser is offline, marks nothing, and loads the file again once it is online (I30)", async () => {
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const file = vi.fn(failedImport);
+    await showPageOf(file);
+    await expect.poll(() => file.mock.calls.length).toBe(1);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(file).toHaveBeenCalledTimes(1);
+    expect(reload).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(CHUNK_FLAG)).toBeNull();
+    expect(pageLoad.failed).toBe(false);
+    expect(page.getByRole("alert").elements()).toEqual([]);
+    file.mockResolvedValue({ default: Start });
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event("online"));
+    await expect.element(page.getByText(t("start.title"))).toBeVisible();
+    expect(file).toHaveBeenCalledTimes(2);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("reloads once when its file, which failed while the browser was offline, fails again once it is online", async () => {
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const file = vi.fn(failedImport);
+    await showPageOf(file);
+    await expect.poll(() => file.mock.calls.length).toBe(1);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(reload).not.toHaveBeenCalled();
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event("online"));
+    await expect.poll(() => reload.mock.calls.length).toBe(1);
+    expect(sessionStorage.getItem(CHUNK_FLAG)).not.toBeNull();
+    expect(file).toHaveBeenCalledTimes(2);
+  });
+
   it("keeps the mark when its file fails after a reload, and shows the server-failed look", async () => {
     markedAgo(0);
     const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
@@ -415,8 +464,12 @@ describe("a page in a code-split file", () => {
   it("keeps the mark of a reload while the session settles, so a chunk that fails after it shows the look, with no second reload", async () => {
     markedAgo(0);
     const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
-    await renderApp(fakeClient({ getSession: () => Promise.resolve(SESSION_IN_COMPANY) }), "/");
+    const getMe = vi.fn(() => Promise.resolve(meIn(SESSION_IN_COMPANY, [])));
+    await renderApp(fakeClient({ getSession: () => Promise.resolve(SESSION_IN_COMPANY), getMe, getMyAppearance: () => Promise.resolve(MY_APPEARANCE) }), "/");
     await expect.element(page.getByRole("heading", { name: t("start.title") })).toBeVisible();
+    await expect.poll(() => getMe.mock.calls.length).toBe(1);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(page.getByRole("alert").elements()).toEqual([]);
     expect(sessionStorage.getItem(CHUNK_FLAG)).not.toBeNull();
     failChunk();
     await expect.element(page.getByRole("alert").getByText(t("app.page-failed"))).toBeVisible();

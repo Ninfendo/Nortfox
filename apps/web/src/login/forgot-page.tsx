@@ -14,6 +14,7 @@
 // text, and nothing is sent.
 // While the browser is offline the page's bar shows, over the answer too.
 
+import { message } from "@nortfox/i18n";
 import { Button } from "@nortfox/ui";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
@@ -21,28 +22,29 @@ import { call, failureOf } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
 import { useOnline } from "../app/online.ts";
 import { OutsidePage } from "../app/outside.tsx";
+import { useTexts } from "../app/texts.tsx";
 import type { FormMessage } from "./login-form.tsx";
 import { EmailField } from "../shared/fields.tsx";
 import { FocusedHeading } from "../shared/focused-heading.tsx";
 import { OfflineBar, PageMessage, actionMessage } from "../shared/page-message.tsx";
-import { texts } from "../texts.ts";
+import { fieldSaid, type Said } from "../shared/said.ts";
 
 /** The link back to the login page. */
 export function BackToLogin({ text }: { readonly text: string }) {
   return (
-    <Link to="/login" className="self-start text-[var(--link)] underline-offset-4 hover:underline">
+    <Link to="/login" className="self-start text-link underline-offset-4 hover:underline">
       {text}
     </Link>
   );
 }
 
 export default function ForgotPage() {
-  const { t } = texts;
+  const { t } = useTexts();
   const client = useClient();
   const { online, recheck } = useOnline();
   const input = useRef<HTMLInputElement>(null);
   const [email, setEmail] = useState("");
-  const [error, setError] = useState<string | undefined>(undefined);
+  const [error, setError] = useState<Said | undefined>(undefined);
   const [shown, setShown] = useState<FormMessage | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
@@ -67,11 +69,11 @@ export default function ForgotPage() {
       }
       const onField = failure.kind === "refused" ? failure.problem.errors?.find((problem) => problem.pointer === "/email") : undefined;
       if (onField !== undefined) {
-        setError(onField.detail);
+        setError(fieldSaid(onField));
         setShown(undefined);
         input.current?.focus();
       } else {
-        setShown((now) => actionMessage(failure, t("forgot.not-sent")) ?? now);
+        setShown((now) => actionMessage(failure, message("forgot.not-sent")) ?? now);
       }
     } finally {
       setBusy(false);
@@ -81,7 +83,7 @@ export default function ForgotPage() {
   /** Sends the form, from "Skicka" or, with `again`, from "Försök igen", once its field holds an address; else says what is missing, on the field. */
   const submit = (again: boolean) => {
     if (email.trim() === "") {
-      setError(t("forgot.email-missing"));
+      setError(message("forgot.email-missing"));
       setShown(undefined);
       input.current?.focus();
       return;

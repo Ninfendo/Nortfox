@@ -107,7 +107,8 @@
 //    answer-shown-once with the stored answer: a secret is shown once.
 // 9. A handler's refusal rolls back: a rule's refusal (422), fields that the
 //    handler's own check refused (400, such as a new password that is too
-//    short), too many attempts (429, with the seconds to wait), or a
+//    short), too many attempts (429, with the seconds to wait), BankID's
+//    failure (502) or maintenance (503, with the seconds to wait), or a
 //    credential that stopped naming an actor while the call ran, such as a
 //    session that a logout ended at once (401 with the operation's
 //    challenge, as for no actor). A refusal
@@ -204,16 +205,20 @@ export interface RuleRefusal {
 /**
  * How a handler refuses: by a rule (422); for a field that its own check
  * refused, such as a new password that is too short (400); for too many
- * attempts, with the whole seconds to wait (429); or for a credential that
+ * attempts, with the whole seconds to wait (429); for a credential that
  * stopped naming an actor while the call ran, such as a session that a
  * logout ended at once, which the runner answers as a call with no actor
- * (401, with the operation's challenge).
+ * (401, with the operation's challenge); or, for an operation with the
+ * bankId mark, for BankID's failure (502 bankid-failed) and BankID's
+ * maintenance at a start (503 bankid-unavailable, with the seconds to wait).
  */
 export type HandlerRefusal =
   | { readonly kind: "rule"; readonly refusal: RuleRefusal }
   | { readonly kind: "invalid"; readonly problems: readonly FieldIssue[] }
   | { readonly kind: "too-many-attempts"; readonly retryAfterSeconds: number }
-  | { readonly kind: "credential-ended" };
+  | { readonly kind: "credential-ended" }
+  | { readonly kind: "bankid-failed" }
+  | { readonly kind: "bankid-unavailable"; readonly retryAfterSeconds: number };
 
 /** What a handler gives: its output and, for an operation that serves the browser's session, its cookie effects; or its refusal. */
 export type Answer<Output> =
@@ -250,6 +255,19 @@ export function tooManyAttempts(retryAfterSeconds: number): Answer<never> {
  */
 export function credentialEnded(): Answer<never> {
   return { ok: false, refusal: { kind: "credential-ended" } };
+}
+
+/** A BankID start's or collect's refusal of BankID's failure (slice 2f): the order has failed, and is not tried again. */
+export function bankIdFailed(): Answer<never> {
+  return { ok: false, refusal: { kind: "bankid-failed" } };
+}
+
+/** A BankID start's refusal while BankID is down for maintenance: the caller waits `retryAfterSeconds`, a whole number of at least 1. */
+export function bankIdUnavailable(retryAfterSeconds: number): Answer<never> {
+  if (!Number.isInteger(retryAfterSeconds) || retryAfterSeconds < 1) {
+    throw new Error("The seconds to wait are a whole number of at least 1.");
+  }
+  return { ok: false, refusal: { kind: "bankid-unavailable", retryAfterSeconds } };
 }
 
 type ParamsOf<Op> =
@@ -314,9 +332,9 @@ export interface Services {
   /**
    * The install's BankID provider, whose errors name nothing of the
    * provider's message (modules/auth/bankid/provider.ts, guardedBankId); or
-   * undefined when the install has none, as every install has until a real
-   * provider ships (slice 2f): every BankID operation then refuses with 422
-   * bankid-not-configured.
+   * undefined when the install has none, as an install has without its three
+   * BankID settings (modules/auth/bankid/settings.ts, config.ts): every
+   * BankID operation then refuses with 422 bankid-not-configured.
    */
   readonly bankId: BankIdProvider | undefined;
   /**
@@ -693,7 +711,11 @@ export type Refusal =
   /** An attempt that comes too soon after failed ones: the caller waits `retryAfterSeconds`. */
   | { readonly kind: "too-many-attempts"; readonly retryAfterSeconds: number }
   /** The server checks as many passwords as it can at once, and its queue is full. */
-  | { readonly kind: "server-busy"; readonly retryAfterSeconds: number };
+  | { readonly kind: "server-busy"; readonly retryAfterSeconds: number }
+  /** BankID failed the order, could not be reached, or answered out of its form, at a BankID start or collect. */
+  | { readonly kind: "bankid-failed" }
+  /** BankID is down for maintenance at a BankID start: the caller waits `retryAfterSeconds`. */
+  | { readonly kind: "bankid-unavailable"; readonly retryAfterSeconds: number };
 
 /**
  * The answer to a call: its success status and output, with the cookie

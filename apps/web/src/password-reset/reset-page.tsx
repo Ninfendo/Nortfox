@@ -43,11 +43,12 @@ import type { Land } from "../app/landing.ts";
 import { useOnline } from "../app/online.ts";
 import { OutsidePage } from "../app/outside.tsx";
 import { useSession } from "../app/session.tsx";
+import { useTexts } from "../app/texts.tsx";
 import type { FormMessage } from "../login/login-form.tsx";
 import { PasswordField } from "../shared/fields.tsx";
 import { OfflineBar, PageMessage, PageRefusal, actionMessage } from "../shared/page-message.tsx";
+import { fieldSaid, type Said } from "../shared/said.ts";
 import { SignInAgain } from "../shared/sign-in-again.tsx";
-import { texts } from "../texts.ts";
 
 export interface ResetPageProps {
   /** The browser's session, or none. */
@@ -59,7 +60,7 @@ export interface ResetPageProps {
 }
 
 export default function ResetPage({ session, onLand, notice }: ResetPageProps) {
-  const { t } = texts;
+  const { t } = useTexts();
   const client = useClient();
   const { read } = useSession();
   const params = useParams();
@@ -68,7 +69,7 @@ export default function ResetPage({ session, onLand, notice }: ResetPageProps) {
   const [token] = useState(() => String(params["token"]));
   const input = useRef<HTMLInputElement>(null);
   const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | undefined>(undefined);
+  const [error, setError] = useState<Said | undefined>(undefined);
   const [shown, setShown] = useState<FormMessage | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<"gone" | "changed" | undefined>(notice === undefined ? undefined : "changed");
@@ -101,11 +102,11 @@ export default function ResetPage({ session, onLand, notice }: ResetPageProps) {
         }
         const onField = failure.kind === "refused" ? failure.problem.errors?.find((problem) => problem.pointer === "/newPassword") : undefined;
         if (onField !== undefined) {
-          setError(onField.detail);
+          setError(fieldSaid(onField));
           setShown(undefined);
           input.current?.focus();
         } else {
-          setShown((now) => actionMessage(failure, t("reset.not-changed")) ?? now);
+          setShown((now) => actionMessage(failure, message("reset.not-changed")) ?? now);
         }
       }
       setBusy(false);
@@ -123,7 +124,7 @@ export default function ResetPage({ session, onLand, notice }: ResetPageProps) {
   /** Sends the form, from "Verifiera" or, with `again`, from "Försök igen", once its field holds a password; else says what is missing, on the field. */
   const submit = (again: boolean) => {
     if (password === "") {
-      setError(t("reset.password-missing"));
+      setError(message("reset.password-missing"));
       setShown(undefined);
       input.current?.focus();
       return;
@@ -136,7 +137,7 @@ export default function ResetPage({ session, onLand, notice }: ResetPageProps) {
       <OutsidePage>
         <OfflineBar online={online} />
         <h1 className="text-2xl font-semibold">{t("reset.title")}</h1>
-        <PageRefusal text={t("reset.link-invalid")} />
+        <PageRefusal text={message("reset.link-invalid")} />
         <Link to="/login/forgot" className={buttonVariants({ variant: "default", className: "h-10 w-full" })}>
           {t("reset.ask-again")}
         </Link>

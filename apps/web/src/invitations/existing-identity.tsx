@@ -39,7 +39,7 @@
 // starts while one runs, in either way. The form takes no focus as it
 // shows: focus stays on the radio, whose arrows move between the two ways.
 
-import type { Invitation, Session } from "@nortfox/client";
+import type { Invitation, Session, User } from "@nortfox/client";
 import { message } from "@nortfox/i18n";
 import { Button } from "@nortfox/ui";
 import { useEffect, useRef, useState } from "react";
@@ -47,9 +47,9 @@ import { call, failureOf, type Failure } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
 import type { Land } from "../app/landing.ts";
 import { useSession } from "../app/session.tsx";
+import { textsOf, useTexts } from "../app/texts.tsx";
 import { LoginForm, type FormMessage } from "../login/login-form.tsx";
 import { PageMessage, actionMessage } from "../shared/page-message.tsx";
-import { texts } from "../texts.ts";
 import { isGone } from "./link.ts";
 
 /** An acceptance that failed after the page's sign-in. */
@@ -104,7 +104,6 @@ export function useJoining({
   readonly onLand: Land;
   readonly onGone: (gone: true) => void;
 }): Joining {
-  const { t } = texts;
   const client = useClient();
   const { signedIn } = useSession();
   const [signing, setSigning] = useState(false);
@@ -114,7 +113,7 @@ export function useJoining({
   const [replaced, setReplaced] = useState<Session | undefined>(undefined);
   const [signedInHere, setSignedInHere] = useState(false);
   // The person that the page's sign-in signed in, once read; none when that read failed.
-  const own = useRef<Promise<string | undefined>>(Promise.resolve(undefined));
+  const own = useRef<Promise<User | undefined>>(Promise.resolve(undefined));
   // The session as last rendered, which a sign-in that runs meanwhile replaces.
   const live = useRef(session);
   useEffect(() => {
@@ -129,9 +128,9 @@ export function useJoining({
   };
   /** The page made no session, or the browser's is not the one it made: what did not happen, above the form. */
   const signInFirst = () => {
-    show({ look: "refusal", text: t("invitation.not-accepted") }, false);
+    show({ look: "refusal", text: message("invitation.not-accepted") }, false);
   };
-  const fail = (failure: Failure) => {
+  const fail = async (failure: Failure) => {
     if (failure.kind === "signed-out" || (failure.kind === "refused" && failure.problem.code === "sign-in-required")) {
       signInFirst();
       return;
@@ -139,11 +138,19 @@ export function useJoining({
     if (failure.kind === "offline") {
       onOffline();
     }
-    show(actionMessage(failure, t("invitation.not-accepted")), isMendable(failure));
+    if (failure.kind === "refused" || failure.kind === "not-allowed") {
+      // The server wrote the refusal in the language of the person who has just signed in here, whom the page shows only
+      // after the next read of the session: with that language's texts loaded, the refusal shows in the page's own (said.ts).
+      const person = await own.current;
+      if (person !== undefined) {
+        await textsOf(person.language);
+      }
+    }
+    show(actionMessage(failure, message("invitation.not-accepted")), isMendable(failure));
   };
 
   /** Whose session the browser has now. */
-  const whose = async () => (await call((options) => client.getSession(options))).user.id;
+  const whose = async () => (await call((options) => client.getSession(options))).user;
 
   const run = async () => {
     let person: string;
@@ -154,7 +161,7 @@ export function useJoining({
       if (isGone(failure)) {
         onGone(true);
       } else {
-        fail(failure);
+        await fail(failure);
       }
       return;
     }
@@ -187,12 +194,12 @@ export function useJoining({
       setAccepting(true);
       let now: string;
       try {
-        now = await whose();
+        now = (await whose()).id;
       } catch (error) {
-        fail(failureOf(error));
+        await fail(failureOf(error));
         return;
       }
-      if (now === (await own.current)) {
+      if (now === (await own.current)?.id) {
         await run();
       } else {
         signInFirst();
@@ -214,9 +221,10 @@ export function ExistingIdentity({
   readonly online: boolean;
   readonly onOffline: () => void;
 }) {
+  const { t } = useTexts();
   const { failed, failures, signs, accept, acceptAgain } = joining;
   const busy = joining.accepting || creating;
-  const disabledReason = online ? undefined : texts.t("outside.needs-connection");
+  const disabledReason = online ? undefined : t("outside.needs-connection");
   const again = () => void acceptAgain();
   if (failed?.mendable === true) {
     return failed.shown === undefined ? (
@@ -235,7 +243,7 @@ export function ExistingIdentity({
 
 /** An acceptance that failed offline: the page's bar says why, and this what did not happen, with "Försök igen" for when the browser is back. */
 function NotAcceptedOffline({ busy, disabledReason, onRetry }: { readonly busy: boolean; readonly disabledReason: string | undefined; readonly onRetry: () => void }) {
-  const { t } = texts;
+  const { t } = useTexts();
   const own = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     own.current?.focus();

@@ -25,37 +25,40 @@
 // form, as its new NortFox ID does, can keep "Logga in" and "Försök igen"
 // busy while that call runs, also when the form shows anew meanwhile, so no
 // second sign-in starts. Such a page can also hear when an attempt starts
-// and ends (onBusy), so what it does beside the form waits for it.
+// and ends (onBusy), so what it does beside the form waits for it. The form
+// keeps its message and its errors with no language (shared/said.ts), since
+// the invitation page shows it also while the page's language changes.
 
 import { Button, Field, FieldError, FieldLabel, Input } from "@nortfox/ui";
+import { message as textOf, type Message } from "@nortfox/i18n";
 import { CircleAlert, Clock, Eye, EyeOff } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode, type SubmitEvent } from "react";
 import { Link } from "react-router";
 import { call, failureOf, type Failure } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
 import { ServerFailed } from "../app/failure.tsx";
-import { texts } from "../texts.ts";
+import { useTexts } from "../app/texts.tsx";
+import { fieldSaid, refusalSaid, wordsOf, type Said } from "../shared/said.ts";
 
 /** A message at the top of the form: a refusal, a refusal that asks to wait, or the server's failure. */
 export type FormMessage =
-  | { readonly look: "refusal" | "warning"; readonly text: string }
-  | { readonly look: "server"; readonly text: string; readonly errorId?: string | undefined };
+  | { readonly look: "refusal" | "warning"; readonly text: Said }
+  | { readonly look: "server"; readonly text: Said; readonly errorId?: string | undefined };
 
 /** The message of a failure, or none: a 401 has signed the page out, and offline shows the page's bar. */
 export function messageOf(failure: Failure): FormMessage | undefined {
-  const { t } = texts;
   switch (failure.kind) {
     case "signed-out":
     case "offline":
       return undefined;
     case "not-allowed":
-      return { look: "refusal", text: failure.problem.detail };
+      return { look: "refusal", text: refusalSaid(failure.problem) };
     case "refused":
-      return { look: failure.status === 429 || failure.status === 503 ? "warning" : "refusal", text: failure.problem.detail };
+      return { look: failure.status === 429 || failure.status === 503 ? "warning" : "refusal", text: refusalSaid(failure.problem) };
     case "server-failed":
-      return { look: "server", text: t("outside.server-failed"), errorId: failure.errorId };
+      return { look: "server", text: textOf("outside.server-failed"), errorId: failure.errorId };
     case "timeout":
-      return { look: "server", text: t("outside.timeout") };
+      return { look: "server", text: textOf("outside.timeout") };
   }
 }
 
@@ -69,7 +72,7 @@ type Focus = FieldName | "message" | undefined;
 
 export interface LoginFormProps {
   /** The text of a refusal that came back to the page by its code, shown when the form shows. */
-  readonly refusal?: string | undefined;
+  readonly refusal?: Message | undefined;
   readonly online: boolean;
   /** The browser has its session: the page reads it, and the form stays busy until it has, so a click meanwhile sends nothing. */
   readonly onSignedIn: () => Promise<void>;
@@ -92,6 +95,7 @@ export interface LoginFormProps {
 }
 
 export function LoginForm({ refusal, online, onSignedIn, onOffline, requestId, links = false, takesFocus = true, busy: pageBusy = false, onBusy }: LoginFormProps) {
+  const texts = useTexts();
   const { t } = texts;
   const client = useClient();
   const id = useId();
@@ -99,7 +103,7 @@ export function LoginForm({ refusal, online, onSignedIn, onOffline, requestId, l
   const [values, setValues] = useState<Record<FieldName, string>>({ identifier: "", password: "", code: "" });
   const [shown, setShown] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [errors, setErrors] = useState<Partial<Record<FieldName, string>>>({});
+  const [errors, setErrors] = useState<Partial<Record<FieldName, Said>>>({});
   const [message, setMessage] = useState<FormMessage | undefined>(refusal === undefined ? undefined : { look: "refusal", text: refusal });
   const [focus, setFocus] = useState<{ readonly on: Focus }>({ on: takesFocus ? (refusal === undefined ? "identifier" : "message") : undefined });
   const targets = useRef<Partial<Record<FieldName | "message", HTMLElement | null>>>({});
@@ -120,7 +124,7 @@ export function LoginForm({ refusal, online, onSignedIn, onOffline, requestId, l
     const problems = failure.kind === "refused" ? (failure.problem.errors ?? []) : [];
     const onFields = problems.filter((problem) => (fields as readonly string[]).includes(problem.pointer.slice(1)));
     if (onFields.length > 0) {
-      setErrors(Object.fromEntries(onFields.map((problem) => [problem.pointer.slice(1), problem.detail])));
+      setErrors(Object.fromEntries(onFields.map((problem) => [problem.pointer.slice(1), fieldSaid(problem)])));
       setFocus({ on: onFields[0]?.pointer.slice(1) as FieldName });
       return;
     }
@@ -162,9 +166,9 @@ export function LoginForm({ refusal, online, onSignedIn, onOffline, requestId, l
     // A busy button, and one that needs a connection, takes no click and
     // no Enter in a field: packages/ui's Button stops both (the tests send each).
     if (step.name === "password") {
-      const missing: Partial<Record<FieldName, string>> = {
-        ...(values.identifier === "" ? { identifier: t("login.identifier-missing") } : {}),
-        ...(values.password === "" ? { password: t("login.password-missing") } : {}),
+      const missing: Partial<Record<FieldName, Said>> = {
+        ...(values.identifier === "" ? { identifier: textOf("login.identifier-missing") } : {}),
+        ...(values.password === "" ? { password: textOf("login.password-missing") } : {}),
       };
       const [first] = Object.keys(missing) as FieldName[];
       if (first !== undefined) {
@@ -212,7 +216,7 @@ export function LoginForm({ refusal, online, onSignedIn, onOffline, requestId, l
           />
           {after}
         </div>
-        <FieldError id={`${id}-${name}-error`}>{error}</FieldError>
+        <FieldError id={`${id}-${name}-error`}>{error === undefined ? undefined : wordsOf(error, texts)}</FieldError>
       </Field>
     );
   };
@@ -225,7 +229,7 @@ export function LoginForm({ refusal, online, onSignedIn, onOffline, requestId, l
   return (
     <form noValidate className="flex flex-col gap-4" onSubmit={submit}>
       {message?.look === "server" && (
-        <ServerFailed ref={messageRef} text={message.text} errorId={message.errorId} inForm busy={pageBusy} disabledReason={reason} onRetry={() => void send()} />
+        <ServerFailed ref={messageRef} text={wordsOf(message.text, texts)} errorId={message.errorId} inForm busy={pageBusy} disabledReason={reason} onRetry={() => void send()} />
       )}
       {message !== undefined && message.look !== "server" && (
         <div
@@ -236,11 +240,11 @@ export function LoginForm({ refusal, online, onSignedIn, onOffline, requestId, l
           className={
             message.look === "warning"
               ? "flex items-start gap-2 rounded-lg bg-warning-tint p-3 text-warning-ink"
-              : "flex items-start gap-2 rounded-lg bg-[var(--destructive-tint)] p-3 text-[var(--destructive-ink)]"
+              : "flex items-start gap-2 rounded-lg bg-destructive-tint p-3 text-destructive-ink"
           }
         >
           {message.look === "warning" ? <Clock aria-hidden className="mt-0.5 size-4 shrink-0" /> : <CircleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />}
-          <span>{message.text}</span>
+          <span>{wordsOf(message.text, texts)}</span>
         </div>
       )}
       {step.name === "password" ? (
@@ -281,10 +285,10 @@ export function LoginForm({ refusal, online, onSignedIn, onOffline, requestId, l
       )}
       {step.name === "password" && links && (
         <p className="flex flex-col items-start gap-2">
-          <Link to="/login/forgot" className="text-[var(--link)] underline-offset-4 hover:underline">
+          <Link to="/login/forgot" className="text-link underline-offset-4 hover:underline">
             {t("login.forgot")}
           </Link>
-          <Link to="/login/recovery" className="text-[var(--link)] underline-offset-4 hover:underline">
+          <Link to="/login/recovery" className="text-link underline-offset-4 hover:underline">
             {t("login.use-recovery-code")}
           </Link>
         </p>

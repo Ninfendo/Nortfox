@@ -8,8 +8,11 @@
 // with the organisation number that no other company has. In Alfa it
 // invites a member, and in the second company an auditor, with the Revisor
 // program. Each accepts its invitation from the link that the mail sink
-// holds, with a new NortFox ID, and keeps its TOTP secret. All of it is
-// made up, at example.org.
+// holds, with a new NortFox ID, and keeps its TOTP secret. A speaker,
+// whose language session.spec.ts changes, is a person of its own, so no
+// other spec sees the change: invited to Alfa with a new NortFox ID, and to
+// the second company, whose invitation it accepts signed in, so it keeps
+// its device cookie. All of it is made up, at example.org.
 
 import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
@@ -32,6 +35,37 @@ async function invite(owner: Operations, name: string, email: string, password: 
     throw new Error(`The new NortFox ID of ${email} got no TOTP secret.`);
   }
   return { someone: { name, email, password, totpSecret: secret, totpStepUsed: 0 }, memberId: member.id };
+}
+
+/** The link of a mail to `address` that is not `old`: a later invitation's, once its mail has come. */
+async function laterLink(address: string, old: string): Promise<string> {
+  const until = Date.now() + 30_000;
+  while (Date.now() < until) {
+    const link = await mailedLink(address, "/invitations/");
+    if (link !== old) {
+      return link;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  throw new Error(`No second invitation to ${address} came to the mail sink within 30 seconds.`);
+}
+
+/** Invites a person who has a NortFox ID to the company the owner's session works in, and accepts it signed in, with a TOTP code: the person, with its step and device cookie. */
+async function inviteSignedIn(owner: Operations, someone: Someone, oldLink: string): Promise<Someone> {
+  await owner.inviteUser({ name: someone.name, email: someone.email }, key());
+  const link = await laterLink(someone.email, oldLink);
+  const jar = new Jar();
+  const client = jar.client();
+  const started = await client.loginWithPassword({ identifier: someone.email, password: someone.password });
+  if (started.challenge === undefined) {
+    throw new Error(`The sign-in of ${someone.email} answered ${started.outcome}, not the TOTP step.`);
+  }
+  const fresh = await freshCode(someone);
+  await client.verifyTotp({ challenge: started.challenge, code: fresh.code });
+  await client.acceptInvitation({ token: link.slice(link.lastIndexOf("/") + 1) });
+  const device = jar.cookies.get(DEVICE_COOKIE);
+  await client.logout(key());
+  return { ...someone, totpStepUsed: fresh.step, ...(device === undefined ? {} : { device }) };
 }
 
 export default async function globalSetup(): Promise<void> {
@@ -61,6 +95,10 @@ export default async function globalSetup(): Promise<void> {
   await owner.selectCompany({ companyId: beta.id }, key());
   const auditor = await invite(owner, "Tove Ek", "tove.ek@example.org", "tove-eks-lösenord-i-testet");
   await owner.assignProgram({ memberId: auditor.memberId, program: "auditor", full: true }, key());
+  await owner.selectCompany({ companyId: alfa.id }, key());
+  const speakerInAlfa = await invite(owner, "Ines Holm", "ines.holm@example.org", "ines-holms-lösenord-i-testet");
+  await owner.selectCompany({ companyId: beta.id }, key());
+  const speaker = await inviteSignedIn(owner, speakerInAlfa.someone, await mailedLink("ines.holm@example.org", "/invitations/"));
   await owner.logout(key());
 
   const made: World = {
@@ -77,6 +115,7 @@ export default async function globalSetup(): Promise<void> {
     },
     member: member.someone,
     auditor: auditor.someone,
+    speaker,
   };
   saveWorld(made);
   // login.spec.ts signs the owner in with a code too: it takes a later step.

@@ -2,21 +2,22 @@
 
 // I18 (the owner's choice F of 2026-12-01): what a BankID verification may
 // approve lives in one place, BANKID_VERIFIABLE, which startBankIdVerification
-// and the change both read: updateMe without the e-mail address, and deleteMe,
-// with its text for the BankID app (the owner's choice Q). unlinkOidc joins
-// with OIDC. Every other change of login data needs the password. And an
-// order's change is the body that the key's fingerprint keeps, without its
-// verification, so the order and the key name the same change.
+// and the change both read: updateMe without the e-mail address, and deleteMe.
+// unlinkOidc joins with OIDC. Each order's text for the BankID app is in
+// auth/bankid/texts.ts, whose test holds the deletion's (slice 2f, part 4).
+// Every other change of login data needs the password. And an order's change
+// is the body that the key's fingerprint keeps, without its verification, so
+// the order and the key name the same change.
 
 import { VERIFIED_CHANGES } from "@nortfox/contract";
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { BANKID_VERIFIABLE, DELETION_TEXT, bankIdRefused, changeHashOf } from "./verification.ts";
+import { BANKID_VERIFIABLE, bankIdRefused, changeHashOf } from "./verification.ts";
 
 describe("BANKID_VERIFIABLE", () => {
   it("the list of what BankID may approve is updateMe without the e-mail, unlinkOidc and deleteMe", () => {
-    expect(BANKID_VERIFIABLE).toEqual({ updateMe: { passwordOnly: "email" }, unlinkOidc: {}, deleteMe: { userVisibleData: "Godkänn borttagning av ditt NortFox ID" } });
-    expect(DELETION_TEXT).toBe("Godkänn borttagning av ditt NortFox ID");
+    // No text for the BankID app: the texts live in the catalogues (auth/bankid/texts.ts).
+    expect(BANKID_VERIFIABLE).toEqual({ updateMe: { passwordOnly: "email" }, unlinkOidc: {}, deleteMe: {} });
   });
 
   it("refuses every other change that takes a verification, by its operation: linkOidc among them", () => {

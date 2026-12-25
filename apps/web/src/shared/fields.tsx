@@ -17,7 +17,8 @@
 import { Button, Field, FieldDescription, FieldError, FieldLabel, Input } from "@nortfox/ui";
 import { Eye, EyeOff } from "lucide-react";
 import { useId, useState, type ReactNode, type Ref } from "react";
-import { texts } from "../texts.ts";
+import { useTexts } from "../app/texts.tsx";
+import { wordsOf, type Said } from "./said.ts";
 
 export interface TextFieldProps {
   readonly label: string;
@@ -35,7 +36,8 @@ export interface TextFieldProps {
   readonly autoCapitalize?: "none" | undefined;
   /** The help text under the field, which an error takes the place of. */
   readonly hint?: string | undefined;
-  readonly error?: string | undefined;
+  /** What is wrong with it, in no language yet (said.ts). */
+  readonly error?: Said | undefined;
   readonly inputRef?: Ref<HTMLInputElement> | undefined;
   readonly className?: string | undefined;
   /** What stands inside the field at its right end, such as the password's toggle. */
@@ -43,6 +45,7 @@ export interface TextFieldProps {
 }
 
 export function TextField({ label, value, onChange, onBlur, type = "text", autoComplete, inputMode, maxLength, spellCheck, autoCapitalize, hint, error, inputRef, className = "h-10", after }: TextFieldProps) {
+  const texts = useTexts();
   const id = useId();
   const below = error ?? hint;
   return (
@@ -69,7 +72,7 @@ export function TextField({ label, value, onChange, onBlur, type = "text", autoC
         />
         {after}
       </div>
-      {error !== undefined ? <FieldError id={`${id}-below`}>{error}</FieldError> : hint !== undefined && <FieldDescription id={`${id}-below`}>{hint}</FieldDescription>}
+      {error !== undefined ? <FieldError id={`${id}-below`}>{wordsOf(error, texts)}</FieldError> : hint !== undefined && <FieldDescription id={`${id}-below`}>{hint}</FieldDescription>}
     </Field>
   );
 }
@@ -94,6 +97,7 @@ export type PasswordFieldProps = Omit<TextFieldProps, "type" | "inputMode" | "af
 
 /** A password, with "Visa lösenord" inside the field on its right (rules.md, section 3). */
 export function PasswordField(props: PasswordFieldProps) {
+  const { t } = useTexts();
   const [shown, setShown] = useState(false);
   return (
     <TextField
@@ -107,7 +111,7 @@ export function PasswordField(props: PasswordFieldProps) {
           variant="ghost"
           size="icon-sm"
           className="absolute top-1/2 right-1 -translate-y-1/2"
-          aria-label={texts.t("login.show-password")}
+          aria-label={t("login.show-password")}
           aria-pressed={shown}
           onClick={() => {
             setShown(!shown);

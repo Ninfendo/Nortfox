@@ -222,4 +222,42 @@ describe("the stand-in's certificates", MAKING, () => {
     expect(otherLeaf.verify(otherRoot.publicKey)).toBe(true);
     expect(otherLeaf.verify(clientRoot.publicKey)).toBe(false);
   });
+
+  // Part 4's files, for the settings' refusals and the warning before a
+  // certificate's end. The legacy file needs OpenSSL's legacy provider in the
+  // command: this case makes it on every runner, CI's ubuntu-24.04 among
+  // them, and fails, never skips, when the command cannot.
+  it("makes the settings' files: a PKCS#12 of the legacy algorithms, one with no key, the key alone, and certificates that end in 20 and in 40 days", () => {
+    const certificates = testCertificates();
+    const clientRoot = new X509Certificate(certificates.clientRoot().cert);
+    const client = certificates.client();
+    const passphrase = client.passphrase;
+    // Node's OpenSSL 3 does not open the legacy algorithms, and openssl made the file with its legacy provider.
+    const legacy = certificates.legacyClient();
+    expect(() => createSecureContext({ pfx: legacy.pfx, passphrase })).toThrow(expect.objectContaining({ code: "ERR_CRYPTO_UNSUPPORTED_OPERATION" }) as Error);
+    const legacyInfo = spawnSync(process.env["NORTFOX_TEST_OPENSSL"] ?? "openssl", ["pkcs12", "-info", "-noout", "-legacy", "-passin", "env:NORTFOX_PASS"], {
+      input: legacy.pfx,
+      env: { ...process.env, NORTFOX_PASS: passphrase },
+    }).stderr.toString("utf8");
+    expect(legacyInfo).toMatch(/RC2|3DES|pbeWithSHA1And/);
+    expect(() => createSecureContext({ pfx: certificates.clientWithoutKey().pfx, passphrase })).toThrow("Unable to load private key from PFX data");
+    expect(() => createSecureContext({ pfx: certificates.keyAlone().pfx, passphrase })).toThrow("Unable to load certificate from PFX data");
+    for (const days of [20, 40] as const) {
+      const ending = certificates.clientEndingIn(days);
+      expect(() => createSecureContext({ pfx: ending.pfx, passphrase })).not.toThrow();
+      const leaf = new X509Certificate(
+        spawnSync(process.env["NORTFOX_TEST_OPENSSL"] ?? "openssl", ["pkcs12", "-nokeys", "-clcerts", "-passin", "env:NORTFOX_PASS"], {
+          input: ending.pfx,
+          env: { ...process.env, NORTFOX_PASS: passphrase },
+        }).stdout.toString("utf8"),
+      );
+      expect(leaf.verify(clientRoot.publicKey)).toBe(true);
+      // Made today, so it ends `days` days from now, to the minute.
+      expect(Math.abs(leaf.validToDate.getTime() - (Date.now() + days * 24 * 60 * 60 * 1000))).toBeLessThan(60 * 60 * 1000);
+    }
+    for (const pkcs12 of [legacy, certificates.clientWithoutKey(), certificates.keyAlone(), certificates.clientEndingIn(20)]) {
+      expect(readFileSync(pkcs12.file)).toEqual(pkcs12.pfx);
+      expect(inside(certificates.folder, pkcs12.file), pkcs12.file).toBe(true);
+    }
+  });
 });

@@ -8,7 +8,9 @@
 // same operations, decision 12), the API description at
 // /openapi.json, and problem details for an unknown path and for an error
 // the server did not expect. The operations that run before sign-in and the
-// OAuth routes share one limit per address (api/rate-limit.ts). createApp
+// OAuth routes share one limit per address (api/rate-limit.ts), but for the
+// BankID sign-in's collect and cancel with a login cookie: they count in the
+// bucket of their cookie, beside a looser one of the address. createApp
 // checks what it is given: the registry guard runs on the registry, each
 // operation must have exactly one handler, each compatible route must call
 // an operation of the registry that names a scope, and each allowed origin
@@ -41,7 +43,7 @@ import type { Handler } from "./api/operation.ts";
 import { mountMcp } from "./api/mcp.ts";
 import { mountOAuth } from "./api/oauth.ts";
 import { languageOf, notFound, problemResponse, serverFailed, type Reporter } from "./api/problem.ts";
-import { RequestLimiter, addressLimit } from "./api/rate-limit.ts";
+import { addressLimit, requestLimiters } from "./api/rate-limit.ts";
 import { reportSafely } from "./api/report.ts";
 import { mountV1, type V1Env } from "./api/v1.ts";
 import type { InstallKey } from "./auth/install-key.ts";
@@ -105,9 +107,10 @@ export interface AppOptions {
    */
   readonly mail?: InstallMail;
   /**
-   * The install's BankID provider. By default none, as every install has
-   * until a real provider ships (slice 2f), and the BankID operations refuse
-   * with bankid-not-configured. The tests pass their fake
+   * The install's BankID provider. By default none, as an install has
+   * without its three BankID settings (modules/auth/bankid/settings.ts,
+   * config.ts), and the BankID operations refuse with bankid-not-configured.
+   * The tests pass their fake or the real provider against the stand-in
    * (in apps/server/test), which no setting of an install selects.
    */
   readonly bankId?: BankIdProvider;
@@ -190,6 +193,23 @@ function systemClock(): Date {
 }
 
 /**
+ * What was thrown, from the error that reaches the app's own handler. Hono 5
+ * gives that handler a thrown value that is not an Error wrapped in a plain
+ * Error, whose cause is the value and whose message is the value when it is a
+ * string, and empty otherwise. The reporter gets the value as it was thrown,
+ * so the safe report names only its type, never a string's text
+ * (api/report.ts). Any other Error is reported as it is.
+ */
+function thrownValue(error: Error): unknown {
+  const wrapped =
+    Object.getPrototypeOf(error) === Error.prototype &&
+    Object.hasOwn(error, "cause") &&
+    !(error.cause instanceof Error) &&
+    error.message === (typeof error.cause === "string" ? error.cause : "");
+  return wrapped ? error.cause : error;
+}
+
+/**
  * The registry guard's problems, by registry and by the permissions it is
  * checked against. The guard is pure and walks every operation's schemas,
  * so each registry is checked once in a process: the tests build many apps
@@ -248,7 +268,7 @@ export function createApp(options: AppOptions): ServerApp {
     afterAnswer,
     allowedOrigins: allowedOrigins(options.allowedOrigins ?? []),
     trustProxy,
-    limit: addressLimit(new RequestLimiter(now), trustProxy),
+    limit: addressLimit(requestLimiters(now), trustProxy),
   };
   const callbacks = { publicOrigin: options.publicOrigin, limit: deps.limit };
   mountV1(hono, handlers, deps, [loginFormRoute(callbacks)]);
@@ -261,7 +281,8 @@ export function createApp(options: AppOptions): ServerApp {
   hono.get("/openapi.json", () => new Response(description, { headers: { "Content-Type": "application/json" } }));
   hono.notFound(() => problemResponse(notFound()));
   // An error that reaches the app's own handler: in the language of the person, once /v1 knows who acts, and in
-  // Swedish when it came before that, such as a resolver that failed.
-  hono.onError((error, c) => problemResponse(serverFailed(report, error, languageOf(c.get("principal")))));
+  // Swedish when it came before that, such as a resolver that failed. A thrown value that is not an Error comes here
+  // too, and is reported as it was thrown (thrownValue).
+  hono.onError((error, c) => problemResponse(serverFailed(report, thrownValue(error), languageOf(c.get("principal")))));
   return { hono, registry, afterAnswer };
 }

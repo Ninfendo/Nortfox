@@ -2,9 +2,10 @@
 
 // The suite's made-up people and companies (plan 2.18, D40). The global
 // setup (global-setup.ts) signs in the person that the compose test set up,
-// the owner, makes its companies through the client, and invites two more
+// the owner, makes its companies through the client, and invites three more
 // people, whose links it reads from the mail sink: a member of the first
-// company and an auditor of the second. It keeps them in a file beside the
+// company, an auditor of the second, and the speaker, a member of both,
+// whose language session.spec.ts changes. It keeps them in a file beside the
 // compose test's person, which each spec reads. A person's first sign-in in
 // a browser takes a TOTP code; signIn keeps the device cookie that it sets,
 // so a later sign-in on that device takes none (slice 2c,
@@ -41,10 +42,12 @@ export interface World {
   readonly owner: Someone;
   readonly member: Someone;
   readonly auditor: Someone;
+  /** A member of Alfa and of the second company, whose language session.spec.ts changes: no other spec signs it in. */
+  readonly speaker: Someone;
 }
 
 /** Which of the world's people. */
-export type Who = "owner" | "member" | "auditor";
+export type Who = "owner" | "member" | "auditor" | "speaker";
 
 /** The file of the world, beside the compose test's person. */
 const worldFile = (): string => join(dirname(setting("NORTFOX_E2E_PERSON")), "world.json");

@@ -66,13 +66,18 @@ const WRONG_NONCE = `nfn_${"A".repeat(43)}`;
 /** The database with a clock that moves by `ms` when the next write transaction opens: as the call's transaction of a start opens a little after the provider answered. */
 interface SlowTransactions {
   readonly database: Database;
-  /** The next write transaction, and only that one, opens `ms` later on the test clock. */
-  next(ms: number): void;
+  /** The next write transaction but the first `skip`, and only that one, opens `ms` later on the test clock. */
+  next(ms: number, skip?: number): void;
 }
 
 function slowTransactions(database: Database, clock: TestClock): SlowTransactions {
   let waiting = 0;
+  let skipping = 0;
   const late = <T>(work: () => Promise<T>): Promise<T> => {
+    if (skipping > 0) {
+      skipping -= 1;
+      return work();
+    }
     clock.advance(waiting);
     waiting = 0;
     return work();
@@ -85,8 +90,9 @@ function slowTransactions(database: Database, clock: TestClock): SlowTransaction
       lookup: (channel, work) => database.lookup(channel, work),
       end: () => database.end(),
     },
-    next: (ms) => {
+    next: (ms, skip = 0) => {
       waiting = ms;
+      skipping = skip;
     },
   };
 }
@@ -286,8 +292,9 @@ describe("the pace of a BankID order", () => {
       };
       const target = signInApp(slow.database, { clock, options: { bankId: slowProvider } });
       const from = clock.now().getTime();
-      // The call's transaction, which keeps the order, opens 1.5 seconds after BankID answered.
-      slow.next(1500);
+      // The call's transaction, which keeps the order, opens 1.5 seconds after BankID answered. A verification's start first cancels the
+      // session's own orders in a write of its own, before it asks BankID (slice 2f, part 3b), so its call's transaction is its second write.
+      slow.next(1500, way === "a verification" ? 1 : 0);
       const { answer, started, collect } = await startOf(way, target, "other-device", session);
       expect(clock.now().getTime()).toBe(from + 2100);
       const qr = (seconds: number): string => qrDataOf(started.qrStartToken, started.qrStartSecret, seconds);
@@ -398,7 +405,7 @@ describe("the pace of a BankID order", () => {
   });
 
   describe("the order as it is", () => {
-    // Part 3b drops such a code from the answer too, and reports it (S6); here the order keeps none of it.
+    // The answer leaves such a code out too, and the server reports it (S6, bankid-errors.db.test.ts); here the order keeps none of it.
     it("keeps no hint code of another form than letters, 1 to 64 of them: a later collect that may not ask answers none, and a failed order none", async () => {
       const pending = await startedLogin(server);
       const from = clock.now().getTime();

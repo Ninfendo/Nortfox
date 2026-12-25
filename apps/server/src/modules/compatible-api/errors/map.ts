@@ -71,6 +71,8 @@ function rowOf(refusal: Refusal, route: CompatibleRoute): RowOf | undefined {
     case "answer-shown-once":
     case "too-many-attempts":
     case "server-busy":
+    case "bankid-failed":
+    case "bankid-unavailable":
       return undefined;
   }
 }

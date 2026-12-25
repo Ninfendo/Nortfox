@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Utseende: a person's own appearance (issue #13, the theme switcher;
-// docs/design/theming.md; plan 2.10). The values are ids of the engine's
-// catalogue, never CSS, so each field's enum lists every value it takes and
-// anything else is refused at its pointer with 400 invalid-value. A save
-// checks the contrast pairs of theming.md after the AA adjustment, and a
-// pair that fails refuses the whole save with 422 contrast-too-low. The
-// values hold in every company. Talformat (numberFormat) is the person's own:
-// no lock and no company layer.
+// docs/design/theming.md; plan 2.10). Each setting's value is an id of the
+// engine's catalogue, never CSS, so its field's enum lists every value it
+// takes and anything else is refused at its pointer with 400 invalid-value.
+// The one-key shortcuts switch (singleKeyShortcuts) is no setting of the
+// catalogue but a boolean: another value is refused with invalid-type, and
+// a body that leaves it out with missing-field. A save checks the contrast
+// pairs of theming.md after the AA adjustment, and a pair that fails refuses
+// the whole save with 422 contrast-too-low. The values hold in every
+// company. Talformat (numberFormat) and the switch are the person's own: no
+// lock and no company layer.
 
 import {
   APPEARANCE_SETTINGS,
@@ -29,7 +32,7 @@ import {
 import { z } from "zod";
 import { NoBody, defineOperation } from "../operation.ts";
 
-/** The fields of the appearance's values, one id per setting, in theming.md's order. */
+/** The fields of the appearance's values: one id per setting, in theming.md's order, and the one-key shortcuts switch, a boolean. */
 const APPEARANCE_FIELDS = {
   style: z.enum(STYLES).meta({ description: "The style: one of shadcn's styles, which shapes every component. Lyra and Sera have no radius, and Rhea no large one." }),
   base: z.enum(BASE_COLOURS).meta({ description: "The base colour, which tints the neutral scale." }),
@@ -54,12 +57,17 @@ const APPEARANCE_FIELDS = {
       "Talformat: how amounts look on screen and how the amount input reads them. browser follows the browser's languages: the first that is Swedish or English decides, and the Swedish form holds with neither. " +
       "space-comma is the Swedish form, -1 234,50, and comma-point the English, -1,234.50. Files and exports keep their fixed formats.",
   }),
+  singleKeyShortcuts: z.boolean().meta({
+    description:
+      "Kortkommandon med en tangent: whether a shortcut of one character with no modifier, such as ?, works. true by default. Esc and the keys with Ctrl work either way. " +
+      "The person's own: no lock, no company layer, and the contrast check ignores it.",
+  }),
 } as const;
 
-/** The values of the appearance, one id per setting, in theming.md's order. */
+/** The values of the appearance, one id per setting in theming.md's order, and the one-key shortcuts switch. */
 export const AppearanceValues = z
   .strictObject(APPEARANCE_FIELDS)
-  .meta({ id: "AppearanceValues", description: "A person's appearance: one id of the catalogue for each setting. Never CSS." });
+  .meta({ id: "AppearanceValues", description: "A person's appearance: one id of the catalogue for each setting, and whether the one-key shortcuts work. Never CSS." });
 
 export type AppearanceValues = z.infer<typeof AppearanceValues>;
 
@@ -159,7 +167,8 @@ export const updateMyAppearance = defineOperation({
   tags: ["me"],
   summary: "Change your appearance",
   description:
-    "Saves the signed-in person's appearance values, every one of them, and answers them as the person's own. Each value is an id of the catalogue: any other value, CSS text among them, gets 400 invalid-value at its field. " +
+    "Saves the signed-in person's appearance values, every one of them, and answers them as the person's own. Each setting's value is an id of the catalogue: any other value, CSS text among them, gets 400 invalid-value at its field. " +
+    "singleKeyShortcuts is a boolean, and any other value gets 400 invalid-type. " +
     "The values are resolved with their locks and the AA adjustment of the colours, and each contrast pair of the modes they use is checked: a pair below its minimum refuses the save with 422 contrast-too-low, " +
     `with each failing pair in data.pairs, and nothing is saved. ${ANY_COMPANY}`,
   // The same fields as AppearanceValues, in a body of its own, which the client's generator writes as the method's input.

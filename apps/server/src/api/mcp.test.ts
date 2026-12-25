@@ -2013,7 +2013,9 @@ const HINT_CODE = {
     "or userCancel or expiredTransaction once BankID has failed the order. The order keeps BankID's last code: a collect that comes within two seconds of the last ask of BankID gives it, " +
     "and every later collect of a failed order gives BankID's failed code. BankID's answer to the start has none, so the order keeps no code until a collect first asks BankID, two seconds after the start, " +
     "and the collects before it give none. An order that NortFox failed, such as on a wrong nonce, gives none, " +
-    "and neither does an order for this device that BankID has completed while its nonce has not come.",
+    "and neither does an order for this device that BankID has completed while its nonce has not come. " +
+    "A code is letters, 1 to 64: one of another form that BankID sends is left out, and the server reports it.",
+  pattern: "^[A-Za-z]{1,64}$",
   type: "string",
 };
 
@@ -2188,9 +2190,9 @@ const BANKID_TOOLS = [
       properties: {
         orderId: { type: "string", pattern: BANKID_ORDER_PATTERN, description: "The order's id, which startBankIdVerification gave." },
         nonce: BANKID_NONCE,
-        idempotencyKey: SECRET_IDEMPOTENCY_KEY,
       },
-      required: ["orderId", "idempotencyKey"],
+      // The collect takes no idempotency key (slice 2f, the keyless mark).
+      required: ["orderId"],
       additionalProperties: false,
     },
     outputSchema: {
@@ -2208,6 +2210,20 @@ const BANKID_TOOLS = [
       additionalProperties: false,
       description: "Where a BankID verification stands.",
     },
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: "cancelBankIdVerification",
+    title: "Cancel a BankID verification",
+    description: `Cancels a BankID verification of a change of your login data. ${BROWSER_SESSION}`,
+    inputSchema: {
+      type: "object",
+      properties: { orderId: { type: "string", pattern: BANKID_ORDER_PATTERN, description: "The order's id, which startBankIdVerification gave." } },
+      // The cancel takes no idempotency key (slice 2f, the keyless mark).
+      required: ["orderId"],
+      additionalProperties: false,
+    },
+    outputSchema: NO_OUTPUT,
     annotations: { readOnlyHint: false },
   },
   {
@@ -2253,6 +2269,19 @@ const BANKID_TOOLS = [
     annotations: { readOnlyHint: false },
   },
   {
+    name: "cancelBankIdLogin",
+    title: "Cancel a BankID sign-in",
+    description: "Cancels a browser's BankID sign-in. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
+    inputSchema: {
+      type: "object",
+      properties: { orderId: { type: "string", pattern: BANKID_ORDER_PATTERN, description: "The order's id, which startBankIdLogin gave." } },
+      required: ["orderId"],
+      additionalProperties: false,
+    },
+    outputSchema: NO_OUTPUT,
+    annotations: { readOnlyHint: false },
+  },
+  {
     name: "confirmBankIdLogin",
     title: "Turn BankID on with your password",
     description: "Ends a browser's first BankID sign-in with the password. It serves the browser's sign-in, so this tool refuses every call: an MCP client signs in through OAuth.",
@@ -2289,10 +2318,21 @@ const APPEARANCE_DESCRIPTIONS: Readonly<Record<keyof typeof APPEARANCE_SETTINGS,
     "space-comma is the Swedish form, -1 234,50, and comma-point the English, -1,234.50. Files and exports keep their fixed formats.",
 };
 
-/** The appearance's values, one property per setting with every value it takes. */
-const APPEARANCE_PROPERTIES = Object.fromEntries(
-  Object.entries(APPEARANCE_SETTINGS).map(([setting, values]) => [setting, { type: "string", enum: [...values], description: APPEARANCE_DESCRIPTIONS[setting as keyof typeof APPEARANCE_SETTINGS] }]),
-);
+/** The appearance's values, one property per setting with every value it takes, and the one-key shortcuts switch, a boolean (plan 2.10). */
+const APPEARANCE_PROPERTIES = {
+  ...Object.fromEntries(
+    Object.entries(APPEARANCE_SETTINGS).map(([setting, values]) => [setting, { type: "string", enum: [...values], description: APPEARANCE_DESCRIPTIONS[setting as keyof typeof APPEARANCE_SETTINGS] }]),
+  ),
+  singleKeyShortcuts: {
+    type: "boolean",
+    description:
+      "Kortkommandon med en tangent: whether a shortcut of one character with no modifier, such as ?, works. true by default. Esc and the keys with Ctrl work either way. " +
+      "The person's own: no lock, no company layer, and the contrast check ignores it.",
+  },
+};
+
+/** The fields that a save of the appearance names: every setting's and the switch. */
+const APPEARANCE_FIELDS = [...Object.keys(APPEARANCE_SETTINGS), "singleKeyShortcuts"];
 
 const MY_APPEARANCE = {
   type: "object",
@@ -2305,9 +2345,9 @@ const MY_APPEARANCE = {
     },
     values: {
       type: "object",
-      description: "A person's appearance: one id of the catalogue for each setting. Never CSS.",
+      description: "A person's appearance: one id of the catalogue for each setting, and whether the one-key shortcuts work. Never CSS.",
       properties: APPEARANCE_PROPERTIES,
-      required: Object.keys(APPEARANCE_SETTINGS),
+      required: APPEARANCE_FIELDS,
       additionalProperties: false,
     },
   },
@@ -2353,7 +2393,7 @@ const APPEARANCE_TOOLS = [
     inputSchema: {
       type: "object",
       properties: { ...APPEARANCE_PROPERTIES, idempotencyKey: IDEMPOTENCY_KEY },
-      required: [...Object.keys(APPEARANCE_SETTINGS), "idempotencyKey"],
+      required: [...APPEARANCE_FIELDS, "idempotencyKey"],
       additionalProperties: false,
     },
     outputSchema: MY_APPEARANCE,

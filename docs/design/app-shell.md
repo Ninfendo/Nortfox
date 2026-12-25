@@ -56,7 +56,8 @@ Rules:
 - Items the user's role can't use are hidden from navigation (unlike locked records, a module you have no role for is not content). Opening such a URL directly shows the *you may not* state with the permission's label.
 - The current item has `aria-current="page"` and the active colours. The menu accent setting chooses subtle (`--sidebar-accent`) or bold (`--sidebar-primary`).
 - Count badges show work waiting for the user, nothing else.
-- The toggle collapses the sidebar to icons; labels remain as tooltips and `aria-label`s. The sidebar has no shortcut: the toggle is a named Tab stop, and the sidebar component's own key handler is not used.
+- Offline, before the person's permissions have come, `Kräver anslutning` stands where the modules would. Startsida needs no permission and shows.
+- The toggle collapses the sidebar to icons; labels remain as tooltips and `aria-label`s. The company switcher and the user menu keep both their lines so: the name with the org. number, and the name with the company. The sidebar has no shortcut: the toggle is a named Tab stop, and the sidebar component's own key handler is not used.
 
 ## The frame at phone width
 
@@ -75,6 +76,7 @@ Opens a popover (300 px, never wider than the screen less 32 px):
 - A row shows initials, name, org. number and `Systemadministratör` where the person is one in that company. No other role. The current company has a check.
 - **Alla företag**: without a search, up to 12 rows, with the count line `Visar 12 av 312 företag. Sök för att hitta fler.` when there are more. With a search, the matches instead of Senaste and Alla företag, up to 12, with `Visar 12 av 40 företag.` when there are more.
 - Footer: `Alla företag`, which opens the company picker page ([screens/login.md](screens/login.md#5-the-company-picker-companies)). `Lägg till företag` is not shown; adding a company on screen comes in a later slice.
+- Offline, the rows and the footer are `aria-disabled` and show `Kräver anslutning` (rules.md, section 5): a switch and the company picker page need the server.
 - Up/Down moves, Enter switches, Esc closes and returns focus to the switcher.
 
 Switching company reloads data, not the app: route and filters are kept where they exist in the new company, otherwise the user lands on Startsida.

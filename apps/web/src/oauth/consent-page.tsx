@@ -71,23 +71,27 @@
 // page once the browser goes back to the client.
 
 import type { AuthorizationRequest, CompanySummary, LoginMethods, Scope, Session } from "@nortfox/client";
+import { message, type Message } from "@nortfox/i18n";
 import { Button, Checkbox, FieldError, FieldLabel, Input, RadioGroup, RadioGroupItem } from "@nortfox/ui";
-import { useEffect, useId, useRef, useState, type RefObject } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
 import { useSearchParams } from "react-router";
 import { call, failureOf, keyedWrite, type Failure, type KeyedWrite } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
 import { leaveFor } from "../api/navigate.ts";
+import { PageLoading } from "../app/loading.tsx";
+import { LogoutFailure } from "../app/logout.tsx";
 import { NotAllowed } from "../app/not-allowed.tsx";
 import { useOnline } from "../app/online.ts";
 import { OutsidePage } from "../app/outside.tsx";
 import { useSession } from "../app/session.tsx";
+import { useTexts } from "../app/texts.tsx";
 import { LoginForm, type FormMessage } from "../login/login-form.tsx";
 import { oidcRefusalText } from "../login/login-page.tsx";
 import { SignInButtons, hasSignInButtons } from "../login/sign-in-buttons.tsx";
-import { OutsideLogoutFailure, useOutsideLogout } from "../shared/outside-logout.tsx";
+import { useOutsideLogout } from "../shared/outside-logout.tsx";
 import { OfflineBar, PageMessage, PageRefusal, actionMessage } from "../shared/page-message.tsx";
+import { wordsOf, type Said } from "../shared/said.ts";
 import { SignedInAs } from "../shared/signed-in-as.tsx";
-import { texts } from "../texts.ts";
 import { useGate } from "./gate.ts";
 import { isRequestId } from "./request-id.ts";
 import { SCOPE_LABELS } from "./scope-labels.ts";
@@ -147,13 +151,13 @@ export interface RequestGoneProps {
 
 /** The start-again text, in the refusal's look: the request does not work, or the address holds none (login.md, sections 1 and 6). */
 export function RequestGone({ takesFocus = false }: RequestGoneProps) {
-  const { t } = texts;
+  const { t } = useTexts();
   const { online } = useOnline();
   return (
     <OutsidePage consent>
       <OfflineBar online={online} />
       <Heading text={t("consent.title")} takesFocus={!takesFocus} />
-      <PageRefusal text={t("consent.request-invalid")} takesFocus={takesFocus} />
+      <PageRefusal text={message("consent.request-invalid")} takesFocus={takesFocus} />
     </OutsidePage>
   );
 }
@@ -169,6 +173,7 @@ export function RequestGone({ takesFocus = false }: RequestGoneProps) {
  * as a new page load would.
  */
 export function SentBack({ host }: { readonly host: string }) {
+  const { t } = useTexts();
   const { online } = useOnline();
   const [restored, setRestored] = useState(false);
   const own = useRef<HTMLParagraphElement>(null);
@@ -192,15 +197,15 @@ export function SentBack({ host }: { readonly host: string }) {
     <OutsidePage consent>
       <OfflineBar online={online} />
       <p ref={own} role="status" tabIndex={-1} className="outline-none">
-        {texts.t("consent.leaving", { host })}
+        {t("consent.leaving", { host })}
       </p>
     </OutsidePage>
   );
 }
 
 /** Signed out: the page's own login form, with every sign-in button but BankID's, each carrying the request's id (D3). */
-function SignInForRequest({ requestId, refusal }: { readonly requestId: string; readonly refusal: string | undefined }) {
-  const { t } = texts;
+function SignInForRequest({ requestId, refusal }: { readonly requestId: string; readonly refusal: Message | undefined }) {
+  const { t } = useTexts();
   const client = useClient();
   const { signedIn } = useSession();
   const { online, recheck } = useOnline();
@@ -240,7 +245,7 @@ function isGone(failure: Failure): boolean {
 
 /** Signed in: the request, or the BankID session's refusal before any click. */
 function RequestOfSession({ session, requestId }: { readonly session: Session; readonly requestId: string }) {
-  const { t } = texts;
+  const { t } = useTexts();
   const client = useClient();
   const { online, recheck } = useOnline();
   const [read, setRead] = useState<Read>({ status: "loading" });
@@ -248,6 +253,8 @@ function RequestOfSession({ session, requestId }: { readonly session: Session; r
   // Whether the read runs again by the person's "Försök igen": a request gone then takes focus to its text.
   const [retried, setRetried] = useState(false);
   const bankId = session.method === "bankid";
+  // One message for each failure, which takes focus once.
+  const notRead = useMemo(() => (read.status === "failed" ? actionMessage(read.failure, message("consent.not-read")) : undefined), [read]);
   useEffect(() => {
     if (bankId) {
       return undefined;
@@ -282,26 +289,25 @@ function RequestOfSession({ session, requestId }: { readonly session: Session; r
       <OutsidePage consent>
         <OfflineBar online={online} />
         <Heading text={t("consent.title")} />
-        <SignedInAs user={session.user} online={online} onOffline={recheck} />
+        <SignedInAs user={session.user} online={online} onOffline={recheck} failureElsewhere />
         <BankIdOffer online={online} onOffline={recheck} />
       </OutsidePage>
     );
   }
   switch (read.status) {
     case "loading":
-      return null;
+      return <PageLoading />;
     case "gone":
       return <RequestGone takesFocus={retried} />;
-    case "failed": {
-      const message = actionMessage(read.failure, t("consent.not-read"));
+    case "failed":
       return (
         <OutsidePage consent>
           <OfflineBar online={online} />
           <Heading text={t("consent.title")} />
           <SignedInAs user={session.user} online={online} onOffline={recheck} />
-          {message !== undefined && (
+          {notRead !== undefined && (
             <PageMessage
-              message={message}
+              message={notRead}
               alone
               disabledReason={online ? undefined : t("outside.needs-connection")}
               onRetry={() => {
@@ -313,7 +319,6 @@ function RequestOfSession({ session, requestId }: { readonly session: Session; r
           )}
         </OutsidePage>
       );
-    }
     case "shown":
       return <Consent session={session} requestId={requestId} request={read.request} />;
   }
@@ -336,7 +341,7 @@ export interface BankIdOfferProps {
  * offline shows the page's bar (shared/outside-logout.tsx).
  */
 export function BankIdOffer({ takesFocus = false, online, onOffline }: BankIdOfferProps) {
-  const { t } = texts;
+  const { t } = useTexts();
   const { logout, disabledReason } = useOutsideLogout(online, onOffline);
   const own = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -346,7 +351,7 @@ export function BankIdOffer({ takesFocus = false, online, onOffline }: BankIdOff
   }, [takesFocus]);
   return (
     <>
-      <OutsideLogoutFailure logout={logout} disabledReason={disabledReason} />
+      <LogoutFailure logout={logout} disabledReason={disabledReason} />
       <NotAllowed ref={own} alert>
         <p>{t("consent.bankid-session")}</p>
         <Button type="button" variant="outline" className="mt-2 h-10 self-start" busy={logout.busy} disabledReason={disabledReason} onClick={() => void logout.run()}>
@@ -365,7 +370,7 @@ export function BankIdOffer({ takesFocus = false, online, onOffline }: BankIdOff
  * more lines rather than run out at the side.
  */
 export function ConsentClient({ request }: { readonly request: Pick<AuthorizationRequest, "clientName" | "redirectHost"> }) {
-  const { t } = texts;
+  const { t } = useTexts();
   return (
     <div className="flex flex-col gap-1">
       <p className="overflow-hidden text-lg font-semibold break-words">
@@ -390,10 +395,11 @@ export function ScopeChoice({
   readonly scopes: readonly Scope[];
   readonly kept: readonly Scope[];
   readonly onKeptChange: (kept: readonly Scope[]) => void;
-  readonly error: string | undefined;
+  readonly error: Said | undefined;
   /** The choice's element: when it is refused or no scope is kept, focus goes to its first scope (focusScopeChoice). */
   readonly group?: RefObject<HTMLFieldSetElement | null> | undefined;
 }) {
+  const texts = useTexts();
   const { t } = texts;
   const errorId = useId();
   return (
@@ -410,7 +416,7 @@ export function ScopeChoice({
           {texts.text(SCOPE_LABELS[scope])}
         </label>
       ))}
-      <FieldError id={errorId}>{error}</FieldError>
+      <FieldError id={errorId}>{error === undefined ? undefined : wordsOf(error, texts)}</FieldError>
     </fieldset>
   );
 }
@@ -439,10 +445,11 @@ export function CompanyChoice({
   readonly companies: readonly CompanySummary[];
   readonly chosen: string | undefined;
   readonly onChoose: (companyId: string) => void;
-  readonly error: string | undefined;
+  readonly error: Said | undefined;
   /** The choice's element: when a company is missing or refused, focus goes there (focusCompanyChoice). */
   readonly list: RefObject<HTMLDivElement | null>;
 }) {
+  const texts = useTexts();
   const { t } = texts;
   const legendId = useId();
   const filterId = useId();
@@ -497,7 +504,7 @@ export function CompanyChoice({
           </label>
         ))}
       </RadioGroup>
-      <FieldError id={errorId}>{error}</FieldError>
+      <FieldError id={errorId}>{error === undefined ? undefined : wordsOf(error, texts)}</FieldError>
     </div>
   );
 }
@@ -521,7 +528,7 @@ export function ConsentButtons({
   /** None when the person has no company: "Avböj" alone. */
   readonly onApprove?: (() => void) | undefined;
 }) {
-  const { t } = texts;
+  const { t } = useTexts();
   const reason = online ? undefined : t("outside.needs-connection");
   return (
     <div className="flex flex-col gap-3 min-[600px]:flex-row min-[600px]:justify-end">
@@ -539,8 +546,8 @@ export function ConsentButtons({
 
 /** What went wrong with the person's choice, at its place. */
 interface ChoiceErrors {
-  readonly scopes?: string | undefined;
-  readonly company?: string | undefined;
+  readonly scopes?: Said | undefined;
+  readonly company?: Said | undefined;
 }
 
 /** What the person chose: the company, if any, and the scopes kept. */
@@ -562,7 +569,7 @@ interface ActionFailure extends Action {
 
 /** The request read: who is signed in, the client, the scopes, the companies and the buttons. */
 function Consent({ session, requestId, request }: { readonly session: Session; readonly requestId: string; readonly request: AuthorizationRequest }) {
-  const { t } = texts;
+  const { t } = useTexts();
   const client = useClient();
   const { online, recheck } = useOnline();
   const gateOpen = useGate();
@@ -607,22 +614,22 @@ function Consent({ session, requestId, request }: { readonly session: Session; r
         setOutcome("bankid");
       } else if (code === "company-not-available" && action.choice?.companyId === shownCompany.current) {
         setFailure(undefined);
-        setErrors({ company: t("consent.company-not-available") });
+        setErrors({ company: message("consent.company-not-available") });
         focusCompanyChoice(list.current);
       } else if (code === "company-not-available") {
         // The person chose another company while the approve ran: at the list, the refusal would speak of that one.
-        setFailure({ ...action, message: { look: "refusal", text: t("consent.not-approved") } });
+        setFailure({ ...action, message: { look: "refusal", text: message("consent.not-approved") } });
       } else if (code === "scope-not-requested") {
         setFailure(undefined);
-        setErrors({ scopes: t("consent.scope-not-requested") });
+        setErrors({ scopes: message("consent.scope-not-requested") });
         focusScopeChoice(scopeGroup.current);
       } else {
         if (failed.kind === "offline") {
           recheck();
         }
-        const message = actionMessage(failed, action.choice === undefined ? t("consent.not-denied") : t("consent.not-approved"));
+        const failedWith = actionMessage(failed, action.choice === undefined ? message("consent.not-denied") : message("consent.not-approved"));
         // A try that gives no message, one that failed offline, leaves the one that shows, whose "Försök igen" then sends this try's write again.
-        setFailure((now) => (message !== undefined ? { ...action, message } : now && { ...action, message: now.message }));
+        setFailure((now) => (failedWith !== undefined ? { ...action, message: failedWith } : now && { ...action, message: now.message }));
       }
     } finally {
       setRunning(undefined);
@@ -636,8 +643,8 @@ function Consent({ session, requestId, request }: { readonly session: Session; r
     const { companyId, scopes } = choice;
     if (companyId === undefined || scopes.length === 0) {
       setErrors({
-        company: companyId === undefined ? t("consent.choose-company") : undefined,
-        scopes: scopes.length === 0 ? t("consent.keep-one-scope") : undefined,
+        company: companyId === undefined ? message("consent.choose-company") : undefined,
+        scopes: scopes.length === 0 ? message("consent.keep-one-scope") : undefined,
       });
       setFailure(undefined);
       if (companyId === undefined) {
@@ -668,7 +675,7 @@ function Consent({ session, requestId, request }: { readonly session: Session; r
     <OutsidePage consent>
       <OfflineBar online={online} />
       <Heading text={t("consent.title")} />
-      <SignedInAs user={session.user} online={online} onOffline={recheck} />
+      <SignedInAs user={session.user} online={online} onOffline={recheck} failureElsewhere={outcome === "bankid"} />
       <ConsentClient request={request} />
       {outcome === "bankid" ? (
         <BankIdOffer takesFocus online={online} onOffline={recheck} />

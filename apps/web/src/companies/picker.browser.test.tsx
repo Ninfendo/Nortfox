@@ -7,7 +7,8 @@
 // sends the search at once and moves to no row of the last query, and a
 // new query that takes away the row with focus gives focus back to the
 // search field. "Senaste" comes from listRecentCompanies and hides while a
-// search runs. "Alla företag" loads more as the page scrolls, and the count
+// search runs; while it is read again, its rows stay with the thin line at
+// the top. "Alla företag" loads more as the page scrolls, and the count
 // line shows when the total is more than the rows shown, in a status that
 // stays while a search loads. A next page refused for its cursor, as after
 // a restart of the server, starts the list again and keeps its rows, once.
@@ -25,7 +26,8 @@
 // The empty state puts focus on the heading when the search field had it.
 // A failed choice or leave shows under its own row, also after a click on
 // another row while it ran. Who is signed in and the logout show in every
-// state.
+// state, and a long address or a long word of a search breaks at 360 px,
+// so the page never scrolls sideways (I36).
 
 import type { Company, CompanyChoice, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
@@ -35,6 +37,7 @@ import { page, userEvent } from "vitest/browser";
 import {
   COMPANY,
   COMPANY_B,
+  MY_APPEARANCE,
   NO_METHODS,
   SESSION,
   SIGNED_OUT,
@@ -77,6 +80,7 @@ function pickerClient(companies: readonly Company[], recent: readonly Company[] 
     listRecentCompanies,
     selectCompany,
     getMe: () => Promise.resolve(meIn(SESSION_IN_COMPANY, [])),
+    getMyAppearance: () => Promise.resolve(MY_APPEARANCE),
   });
   return { client, listCompanies, listRecentCompanies, selectCompany, getSession };
 }
@@ -183,6 +187,28 @@ describe("the company picker's page", () => {
     await userEvent.keyboard("{Enter}");
     await expect.poll(() => selectCompany.mock.calls.length).toBe(1);
     expect(selectCompany.mock.calls[0]?.[0]).toEqual({ companyId: COMPANY.id });
+  });
+
+  it("shows the thin line while Senaste alone is read again, and keeps its rows (rules.md, section 5)", async () => {
+    const { client, listRecentCompanies } = pickerClient([COMPANY, COMPANY_B], [COMPANY_B]);
+    await renderApp(client, "/companies");
+    const recent = page.getByRole("region", { name: t("companies.recent") });
+    await expect.element(recent).toBeVisible();
+    const wait = holdSearchWait();
+    await search().fill("Lambda");
+    wait.end();
+    await expect.element(recent).not.toBeInTheDocument();
+    // The search goes: Senaste is read again, and its answer is held, while Alla företag answers at once.
+    const again = deferred<{ companies: CompanyChoice[] }>();
+    listRecentCompanies.mockImplementationOnce(() => again.promise);
+    await search().fill("");
+    wait.end();
+    await expect.poll(() => listRecentCompanies.mock.calls.length).toBe(2);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(document.querySelector("[data-slot=refreshing]")).not.toBeNull();
+    await expect.element(recent.getByRole("button", { name: new RegExp(`^${COMPANY_B.name}`) })).toBeVisible();
+    again.resolve({ companies: [choiceOf(COMPANY_B)] });
+    await expect.poll(() => document.querySelector("[data-slot=refreshing]")).toBeNull();
   });
 
   it("gives focus back to the search field when a new query takes away the row that had it", async () => {
@@ -612,6 +638,7 @@ describe("the company picker's page", () => {
       listRecentCompanies: () => Promise.resolve({ companies: [] }),
       selectCompany,
       getMe: () => Promise.resolve(meIn(SESSION_IN_COMPANY, [])),
+      getMyAppearance: () => Promise.resolve(MY_APPEARANCE),
     });
     const app = await renderApp(client, "/companies");
     await rowOf(COMPANY.name).click();
@@ -711,6 +738,7 @@ describe("the company picker's page", () => {
         return keys.length === 1 ? Promise.reject(refusal(500, "internal-error", t("problem.internal-error"))) : Promise.resolve(SESSION_IN_COMPANY);
       },
       getMe: () => Promise.resolve(meIn(SESSION_IN_COMPANY, [])),
+      getMyAppearance: () => Promise.resolve(MY_APPEARANCE),
     });
     const app = await renderApp(client, "/companies");
     await rowOf(COMPANY.name).click();
@@ -797,5 +825,26 @@ describe("the company picker's page", () => {
     await expect.element(page.getByRole("alert")).toHaveAttribute("data-look", look);
     await expect.element(search()).toHaveAttribute("aria-invalid", "false");
     expect(page.getByText(t("companies.list-failed")).elements()).toEqual([]);
+  });
+
+  it("never scrolls sideways at 360 px, for a person with a long e-mail address, a search that matches nothing on a long word, and the reason of its rows while offline (I36)", async () => {
+    await page.viewport(360, 740);
+    const email = "elisabet.fjallstrom@redovisningsbyran.example.com";
+    const { client } = pickerClient([COMPANY, COMPANY_B], [COMPANY_B], { ...SESSION, user: { ...SESSION.user, email } });
+    await renderApp(client, "/companies");
+    await expect.element(rowOf(COMPANY.name)).toBeVisible();
+    await expect.element(page.getByText(email, { exact: false })).toBeVisible();
+    expect(document.documentElement.scrollWidth).toBe(360);
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    window.dispatchEvent(new Event("offline"));
+    await expect.element(rowOf(COMPANY.name)).toHaveAttribute("aria-disabled", "true");
+    expect(document.documentElement.scrollWidth).toBe(360);
+    vi.restoreAllMocks();
+    window.dispatchEvent(new Event("online"));
+    const word = "fastighetsforvaltningsaktiebolagskoncernen";
+    await search().fill(word);
+    await expect.element(page.getByText(t("companies.no-match", { text: word }))).toBeVisible();
+    expect(document.documentElement.scrollWidth).toBe(360);
+    await page.viewport(1280, 800);
   });
 });

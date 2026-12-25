@@ -4,13 +4,14 @@
 // part 6): a sign-in on the login form of the page that is open, such as
 // the consent page's or the invitation page's; the CSP that each of their
 // documents carries (D23); and axe in the browser's light and dark
-// settings (I35). A sign-in keeps the device cookie as people.ts's signIn
+// settings, which the pages follow (I35, D55). A sign-in keeps the device cookie as people.ts's signIn
 // does, so a later sign-in of the same person on that device takes no code,
 // and it waits for the room of each step that the server limits (pace.ts).
 
 import AxeBuilder from "@axe-core/playwright";
 import { sv, translator } from "@nortfox/i18n";
 import { expect, type Page, type Response } from "@playwright/test";
+import { motionEnded } from "./motion.ts";
 import { roomFor } from "./pace.ts";
 import { freshCode, remember, world, type Someone, type Who } from "./people.ts";
 import { DEVICE_COOKIE, origin } from "./stack.ts";
@@ -75,14 +76,16 @@ async function violationsOf(page: Page): Promise<string[]> {
 /**
  * Runs axe on the page in the browser's light setting and in its dark one,
  * through Playwright's colorScheme (I35, D55), and gives the browser's own
- * setting back. The pages outside the app follow the browser's setting once
- * part 4b's root puts the default look with mode system on them; until then
- * the dark run sees the light look.
+ * setting back. The pages outside the frame follow the browser's setting,
+ * so each run waits until the page shows the default look in that mode, and
+ * the dark one cannot pass on the light look.
  */
 export async function expectNoAxeViolations(page: Page): Promise<void> {
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme });
+    await page.waitForFunction((dark) => document.documentElement.classList.contains("style-nova") && document.documentElement.classList.contains("dark") === dark, colorScheme === "dark");
     await page.waitForLoadState("networkidle");
+    await motionEnded(page);
     expect(await violationsOf(page), `axe in ${colorScheme}`).toEqual([]);
   }
   await page.emulateMedia({ colorScheme: null });

@@ -6,7 +6,7 @@
 // 9). With a session live, another person's or one that the page's own
 // sign-in made, it logs that session out first, with a key, since the
 // signed-in routes have no login page, and the failed logout shows above
-// it, with "Försök igen" on the same key, as an outline button: "Logga in"
+// it (app/logout.tsx), with "Försök igen" as an outline button: "Logga in"
 // stays the one primary. When that look goes and takes focus with it, focus
 // goes to "Logga in", never to the body. That logout needs a connection:
 // offline, the button and "Försök igen" are aria-disabled with "Kräver
@@ -16,8 +16,9 @@
 
 import { Button } from "@nortfox/ui";
 import { useEffect, useRef } from "react";
-import { texts } from "../texts.ts";
-import { OutsideLogoutFailure, useOutsideLogout } from "./outside-logout.tsx";
+import { LogoutFailure } from "../app/logout.tsx";
+import { useTexts } from "../app/texts.tsx";
+import { useOutsideLogout } from "./outside-logout.tsx";
 
 export interface SignInAgainProps {
   /** Whether a session is live, which the button logs out first. */
@@ -31,6 +32,7 @@ export interface SignInAgainProps {
 }
 
 export function SignInAgain({ logsOut, online, onOffline, onClick }: SignInAgainProps) {
+  const { t } = useTexts();
   const { logout, disabledReason } = useOutsideLogout(online, onOffline);
   const own = useRef<HTMLButtonElement>(null);
   const failed = logout.failure !== undefined;
@@ -43,7 +45,7 @@ export function SignInAgain({ logsOut, online, onOffline, onClick }: SignInAgain
   }, [failed]);
   return (
     <>
-      <OutsideLogoutFailure logout={logout} disabledReason={disabledReason} inForm />
+      <LogoutFailure logout={logout} disabledReason={disabledReason} inForm />
       <Button
         ref={own}
         type="button"
@@ -57,7 +59,7 @@ export function SignInAgain({ logsOut, online, onOffline, onClick }: SignInAgain
           }
         }}
       >
-        {texts.t("outside.sign-in-again")}
+        {t("outside.sign-in-again")}
       </Button>
     </>
   );
