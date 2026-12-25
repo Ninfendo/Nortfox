@@ -9,7 +9,8 @@
 // language is English, or for a refusal that the server may have written in
 // English. For a person it loads through loadChunk, so a file that fails
 // after an upgrade reloads the page once (D46), but not while a page holds
-// what a reload would lose (chunk-reload.tsx). No page shows two
+// what a reload would lose, nor once no English texts are wanted any more,
+// as after that person's logout (chunk-reload.tsx). No page shows two
 // languages: until the catalogue of a person who has just signed in has
 // come, no text shows, as while the session is read, but on a page that
 // stays when the session changes and shows already, which keeps the language
@@ -25,7 +26,7 @@
 // is Swedish when it has shown none.
 
 import { sv, translator, type Catalogue, type Language, type Translator } from "@nortfox/i18n";
-import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { loadChunk, loadQuietly } from "./chunk-reload.tsx";
 import { useSession } from "./session.tsx";
 
@@ -73,14 +74,15 @@ function keepEnglish(en: Catalogue): Translator {
 /**
  * The texts of a language: Swedish at once, and English once its file has
  * loaded. A file that fails reloads the page, or shows the server-failed
- * look (chunk-reload.tsx), and the promise waits on.
+ * look (chunk-reload.tsx), and the promise waits on; so it does when
+ * `wanted` aborts, since nobody waits for the texts any more.
  */
-export async function textsOf(language: Language): Promise<Translator> {
+export async function textsOf(language: Language, wanted?: AbortSignal): Promise<Translator> {
   const loaded = loadedTexts(language);
   if (loaded !== undefined) {
     return loaded;
   }
-  const { en } = await loadChunk(() => englishFile.load());
+  const { en } = await loadChunk(() => englishFile.load(), wanted);
   return keepEnglish(en);
 }
 
@@ -138,10 +140,16 @@ export function TextsProvider({ children }: { readonly children: ReactNode }) {
   if (now !== undefined && (shown.texts !== now || shown.person !== person)) {
     setShown({ person, texts: now });
   }
-  useEffect(() => {
-    if (now === undefined) {
-      void textsOf(language);
+  // A layout effect, so a file that waits for a page's hold on the reload is dropped before that page's own effects end the hold (chunk-reload.tsx).
+  useLayoutEffect(() => {
+    if (now !== undefined) {
+      return undefined;
     }
+    const wanted = new AbortController();
+    void textsOf(language, wanted.signal);
+    return () => {
+      wanted.abort();
+    };
   }, [language, now]);
   // The same person keeps the texts shown while a new language loads. A new person's have to come first: meanwhile only a page that stays shows, in the texts shown last.
   const kept = shown.person === person ? shown.texts : undefined;

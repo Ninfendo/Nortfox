@@ -10,8 +10,10 @@
 // stays, with the refusal as the server wrote it: a reload would cut off an
 // acceptance, or take away a secret that shows once. So does a file of the
 // texts that fails once the tab has read that person's session: the page
-// waits with the reload while an acceptance runs or the secret shows, and
-// no longer (issue #236; app/chunk-reload.tsx). The tests hold the
+// waits with the reload while the secret shows, and from the first sign-in
+// or new NortFox ID that the person sends until they leave the page or the
+// link is gone. Once it has asked for the reload, it sends nothing more
+// (issue #236; app/chunk-reload.tsx). The tests hold the
 // English file, which the page keeps once it has come, so the last test
 // alone lets it come. The people, the company and the token are made up.
 
@@ -19,9 +21,10 @@ import type { Invitation, InvitationAcceptance, Operations, Session } from "@nor
 import { sv, translator } from "@nortfox/i18n";
 import { en } from "@nortfox/i18n/en";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { COMPANY, NO_METHODS, SESSION, SIGNED_OUT, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
+import { pressWithAStill } from "../../test/still-press.ts";
 import { CallFailed } from "../api/call.ts";
 import { CHUNK_FLAG, pageLoad, reloading } from "../app/chunk-reload.tsx";
 import { englishFile } from "../app/texts.tsx";
@@ -89,23 +92,29 @@ afterEach(() => {
   document.documentElement.lang = "sv";
 });
 
-/** The page, signed out: its own sign-in signs a person in, whose session `whose` gives; `joins` or `accepts` answers the acceptance, and `creates` the new NortFox ID. */
+/** The page, signed out: its own sign-in signs a person in, whose session `whose` gives, unless `refuses` says no; `joins` or `accepts` answers the acceptance, and `creates` the new NortFox ID. Gives a sign-in in another tab. */
 async function invitationPage({
   whose = () => Promise.resolve(inEnglish),
+  refuses = () => undefined,
   joins = FAILED,
   accepts = () => Promise.reject(joins()),
   creates = () => Promise.reject(EMAIL_TAKEN()),
 }: {
   readonly whose?: () => Promise<Session>;
+  readonly refuses?: () => Error | undefined;
   readonly joins?: () => Error;
   readonly accepts?: () => Promise<InvitationAcceptance>;
   readonly creates?: () => Promise<InvitationAcceptance>;
-}) {
+}): Promise<() => void> {
   let signedIn = false;
   const client: Partial<Operations> = {
     getSession: () => (signedIn ? whose() : Promise.reject(SIGNED_OUT())),
     getInvitation: () => Promise.resolve(INVITATION),
     loginWithPassword: () => {
+      const refused = refuses();
+      if (refused !== undefined) {
+        return Promise.reject(refused);
+      }
       signedIn = true;
       return Promise.resolve({ outcome: "signed-in" });
     },
@@ -117,6 +126,9 @@ async function invitationPage({
     },
   };
   await renderApp(fakeClient(client), "/invitations/nfi_MadeUpInvitationTokenOfTheLanguageTest_0001");
+  return () => {
+    signedIn = true;
+  };
 }
 
 const existingWay = () => page.getByRole("radio", { name: t("invitation.existing-identity") });
@@ -145,10 +157,27 @@ async function comeBackToAFailedFile(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 100));
 }
 
-/** "Skapa ett nytt NortFox ID", sent. */
-async function create(): Promise<void> {
+/** From now on each load of the English file fails at once, as Vite tells it: the file is gone after an upgrade. Gives the loads. */
+function everyLoadFails() {
+  const failing = vi.fn(async () => {
+    await Promise.resolve();
+    window.dispatchEvent(new Event("vite:preloadError", { cancelable: true }));
+    const nothing: unknown = undefined;
+    return nothing as { readonly en: typeof en };
+  });
+  englishFile.load = failing;
+  return failing;
+}
+
+/** "Skapa ett nytt NortFox ID", filled in. */
+async function fillIn(): Promise<void> {
   await page.getByRole("radio", { name: t("invitation.new-identity") }).click();
   await page.elementLocator(document.querySelector("input[autocomplete=new-password]") ?? document.body).fill("kort");
+}
+
+/** "Skapa ett nytt NortFox ID", sent. */
+async function create(): Promise<void> {
+  await fillIn();
   await page.getByRole("button", { name: t("invitation.create") }).click();
 }
 
@@ -237,10 +266,10 @@ describe("a refusal of the server's after the page's own sign-in", () => {
   });
 
   it.each([
-    ["while its key shows", "the file of the texts fails once more there", "shown", "again"],
-    ["while its key shows", "another file fails there", "shown", "another"],
-    ["while it is being made", "the file of the texts fails once more there", "making", "again"],
-  ] as const)("keeps a new NortFox ID's key when the file of the texts fails on the tab's return %s, and reloads the page once after Logga in, when %s (#236)", async (_when, _then, at, which) => {
+    ["while its key shows", "shown"],
+    ["while it is being made", "making"],
+    ["on the login page alone, which needs it no more, since its answer was slow", "late"],
+  ] as const)("keeps a new NortFox ID's key when the file of the texts fails on the tab's return %s; after Logga in nobody needs that file, so it is not asked for again and the login page stays, and a file of the login page that fails reloads the page once (#236)", async (_when, at) => {
     const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
     const created = deferred<InvitationAcceptance>();
     await invitationPage({ joins: ALREADY_MEMBER, creates: () => created.promise });
@@ -251,11 +280,16 @@ describe("a refusal of the server's after the page's own sign-in", () => {
     file = deferred();
     await create();
     const secret = page.getByRole("img", { name: t("invitation.qr-code") });
-    if (at === "shown") {
+    if (at !== "making") {
       created.resolve(CREATED);
       await expect.element(secret).toBeVisible();
     }
-    await comeBackToAFailedFile();
+    if (at === "late") {
+      window.dispatchEvent(new Event("focus"));
+      await expect.poll(() => loads.mock.calls.length).toBe(2);
+    } else {
+      await comeBackToAFailedFile();
+    }
     created.resolve(CREATED);
     await expect.element(secret).toBeVisible();
     expect(loads).toHaveBeenCalledTimes(2);
@@ -264,15 +298,17 @@ describe("a refusal of the server's after the page's own sign-in", () => {
     expect(page.getByText(t("app.page-failed")).elements()).toEqual([]);
     expect(sessionStorage.getItem(CHUNK_FLAG)).toBeNull();
     await page.getByRole("button", { name: t("outside.sign-in-again") }).click();
-    await expect.element(page.getByLabelText(t("login.identifier"))).toBeVisible();
-    // The key is gone, so the texts' file is asked for again.
-    await expect.poll(() => loads.mock.calls.length).toBe(3);
-    expect(reload).not.toHaveBeenCalled();
-    if (which === "again") {
+    const email = page.getByLabelText(t("login.identifier"));
+    await email.fill("elin@example.com");
+    if (at === "late") {
       failFile();
-    } else {
-      window.dispatchEvent(new Event("vite:preloadError", { cancelable: true }));
     }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(loads).toHaveBeenCalledTimes(2);
+    expect(reload).not.toHaveBeenCalled();
+    await expect.element(email).toHaveValue("elin@example.com");
+    // Another file, which the login page needs.
+    window.dispatchEvent(new Event("vite:preloadError", { cancelable: true }));
     await expect.poll(() => reload.mock.calls.length).toBe(1);
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(reload).toHaveBeenCalledTimes(1);
@@ -302,6 +338,70 @@ describe("a refusal of the server's after the page's own sign-in", () => {
     expect(reload).not.toHaveBeenCalled();
     failFile();
     await expect.poll(() => reload.mock.calls.length).toBe(1);
+  });
+
+  it.each([
+    ["the server failed", FAILED, "existing"],
+    ["the server refused it", ALREADY_MEMBER, "existing"],
+    ["the server refused a new NortFox ID", EMAIL_TAKEN, "new"],
+    ["the server refused a field of a new NortFox ID", TOO_SHORT, "new"],
+  ] as const)("keeps the answer of an acceptance that fails, with the page as it is, though the file of the texts failed while it ran: %s (#236)", async (_how, answer, way) => {
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    const acceptance = deferred<InvitationAcceptance>();
+    const anotherTabSignsIn = await invitationPage({ accepts: () => acceptance.promise, creates: () => acceptance.promise });
+    if (way === "new") {
+      await create();
+      anotherTabSignsIn();
+    } else {
+      await signIn();
+    }
+    await comeBackToAFailedFile();
+    everyLoadFails();
+    acceptance.reject(answer());
+    const said = answer === TOO_SHORT ? page.getByText(tooShort(english)) : page.getByRole("alert");
+    await expect.element(said).toBeVisible();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(reload).not.toHaveBeenCalled();
+    await expect.element(said).toBeVisible();
+    expect(sessionStorage.getItem(CHUNK_FLAG)).toBeNull();
+  });
+
+  it("keeps the answer of the next sign-in on the page too, and reloads the page once the person has left it for another that needs the file (#236)", async () => {
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    let refused: Error | undefined;
+    let accepts = () => Promise.reject<InvitationAcceptance>(ALREADY_MEMBER());
+    await invitationPage({ refuses: () => refused, accepts: () => accepts() });
+    await join();
+    await expect.poll(() => loads.mock.calls.length).toBe(1);
+    failFile();
+    file = deferred();
+    await comeBackToAFailedFile();
+    everyLoadFails();
+    refused = refusal(422, "sign-in-failed", "Made-up detail of sign-in-failed.");
+    await signIn();
+    await expect.element(page.getByText("Made-up detail of sign-in-failed.")).toBeVisible();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(reload).not.toHaveBeenCalled();
+    await expect.element(page.getByText("Made-up detail of sign-in-failed.")).toBeVisible();
+    refused = undefined;
+    accepts = () => Promise.resolve({ user: CREATED.user, membership: CREATED.membership });
+    await page.getByRole("button", { name: t("login.submit") }).click();
+    await expect.poll(() => reload.mock.calls.length).toBe(1);
+  });
+
+  it("sends no new NortFox ID once the page has asked for its reload: the answer would come to a page that goes, and take the key with it (#236)", async () => {
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    const creates = vi.fn(() => Promise.resolve(CREATED));
+    const anotherTabSignsIn = await invitationPage({ creates });
+    await fillIn();
+    const button = page.getByRole("button", { name: t("invitation.create") }).element();
+    anotherTabSignsIn();
+    await comeBackToAFailedFile();
+    expect(reload).toHaveBeenCalledTimes(1);
+    await pressWithAStill("mouse", button);
+    await userEvent.keyboard("{Enter}");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(creates).not.toHaveBeenCalled();
   });
 
   // The last test: the page keeps the English file once it has come.

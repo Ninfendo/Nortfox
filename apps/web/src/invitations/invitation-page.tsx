@@ -34,8 +34,11 @@
 // login page does.
 //
 // After an upgrade, a file that is gone reloads the page once. The page
-// waits with that while an acceptance runs or the secret shows, and no
-// longer (useHoldsReload, app/chunk-reload.tsx; issue #236).
+// waits with that while the secret shows, and from the first sign-in or new
+// NortFox ID that the person sends until they leave the page or the link is
+// gone: a reload would lose the secret, the answer of an acceptance that
+// runs, or the message of one that failed, with what was filled in
+// (useHoldsReload, app/chunk-reload.tsx; issue #236).
 //
 // The invitation is accepted once, so while one way sends, the other's
 // buttons are busy. A way that the person has opened stays on the page,
@@ -228,9 +231,15 @@ function Invited({
   const [opened, setOpened] = useState<readonly Way[]>([]);
   const [creating, setCreating] = useState(false);
   const [gone, setGone] = useState(false);
-  const joining = useJoining({ token, invitation, session, onOffline: recheck, onLand, onGone: setGone });
-  // A reload would cut an acceptance off: the invitation is used then, and the answer, a new NortFox ID's secret among them, is lost.
-  useHoldsReload(!gone && (creating || joining.accepting));
+  const joining = useJoining({ token, invitation, onOffline: recheck, onLand, onGone: setGone });
+  // Whether the person has sent a sign-in or a new NortFox ID here. From then on a reload would cut off the call that runs, whose
+  // answer may be the secret, or take away what it answered.
+  const [sent, setSent] = useState(false);
+  // React renders again at once with the new state, before the page shows.
+  if (!sent && (creating || joining.running)) {
+    setSent(true);
+  }
+  useHoldsReload(sent && !gone);
   if (gone) {
     return <LinkGone company={invitation.companyName} />;
   }

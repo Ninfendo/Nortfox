@@ -25,10 +25,11 @@
 import { sv, translator } from "@nortfox/i18n";
 import { Suspense, type ComponentType, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { MY_APPEARANCE, SESSION_IN_COMPANY, deferred, fakeClient, meIn } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
+import { pressWithAStill } from "../../test/still-press.ts";
 import { CHUNK_FLAG, ChunkGuard, LATER_UPGRADE_AFTER, MARK_HOLDS_FOR, chunkFailed, chunksLoaded, lazyPage, loadChunk, loadQuietly, marking, pageLoad, reloading, useHoldsReload } from "./chunk-reload.tsx";
 
 // The start of this page load as the module gave it, and as the page's
@@ -514,6 +515,27 @@ describe("a file that the page can do without", () => {
     expect(sessionStorage.getItem(CHUNK_FLAG)).not.toBe(mark);
   });
 
+  it("loads no file again that waited with a style sheet's failure once that part has gone: the page reloads for the style sheet (#236)", async () => {
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    const shown = await render(
+      <ChunkGuard>
+        <Holds text="a made-up key" />
+      </ChunkGuard>,
+    );
+    const file = vi.fn(failing);
+    void loadChunk(file);
+    await settled();
+    failChunk();
+    await shown.rerender(
+      <ChunkGuard>
+        <p>{t("start.title")}</p>
+      </ChunkGuard>,
+    );
+    await settled();
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(file).toHaveBeenCalledTimes(1);
+  });
+
   it("loads a file that failed offline again once the browser is online, also while the page holds what a reload would lose (#236)", async () => {
     const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
     const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
@@ -531,6 +553,133 @@ describe("a file that the page can do without", () => {
     await expect(loaded).resolves.toBe("a file that loads well");
     expect(pageLoad.failed).toBe(false);
     expect(reload).not.toHaveBeenCalled();
+  });
+});
+
+describe("a file that nobody waits for any more", () => {
+  /** What Vite's import gives when its file fails: it tells the page, and then gives nothing. */
+  const failing = (): Promise<string> => {
+    failChunk();
+    const nothing: unknown = undefined;
+    return Promise.resolve(nothing as string);
+  };
+
+  /** Long enough for what a failure brings to have come. */
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 50));
+
+  /** A part of the page that holds what a reload would lose. */
+  function Holds() {
+    useHoldsReload(true);
+    return <p>{t("invitation.key")}</p>;
+  }
+
+  /** The page's guard, with `part` in it. */
+  const guarded = (part: ReactNode) => <ChunkGuard>{part}</ChunkGuard>;
+
+  it.each([
+    ["while its request runs", "fails", 1],
+    ["while its request runs", "comes", 1],
+    ["while the page holds what a reload would lose, and it has failed once", "held", 1],
+    ["while the browser is offline, and it has failed once", "offline", 1],
+  ] as const)("neither reloads the page nor shows the look, nor is loaded again, when it is dropped %s, and it %s (#236)", async (_when, how, asked) => {
+    markedAgo(HOURS);
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(how !== "offline");
+    const shown = await render(guarded(how === "held" ? <Holds /> : <p>{t("start.title")}</p>));
+    const request = deferred<undefined>();
+    const file = vi.fn(async () => {
+      await request.promise;
+      return how === "comes" ? "a file that loads well" : failing();
+    });
+    const wanted = new AbortController();
+    const loaded = vi.fn();
+    void loadChunk(file, wanted.signal).then(loaded);
+    if (how === "held" || how === "offline") {
+      request.resolve(undefined);
+      await settled();
+    }
+    wanted.abort();
+    request.resolve(undefined);
+    await shown.rerender(guarded(<p>{t("start.title")}</p>));
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event("online"));
+    await settled();
+    expect(file).toHaveBeenCalledTimes(asked);
+    expect(reload).not.toHaveBeenCalled();
+    expect(loaded.mock.calls).toEqual(how === "comes" ? [["a file that loads well"]] : []);
+    await expect.element(page.getByText(t("start.title"))).toBeVisible();
+    expect(page.getByRole("alert").elements()).toEqual([]);
+    // The next file, which the page needs, is judged as ever, and so is a style sheet.
+    failChunk();
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["a file that the page waits for, at once", "file"],
+    ["a style sheet, once it has ended", "style sheet"],
+  ] as const)("still judges what else fails while it runs on: %s", async (_which, which) => {
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    await render(guarded(<p>{t("start.title")}</p>));
+    const request = deferred<undefined>();
+    const wanted = new AbortController();
+    void loadChunk(async () => {
+      await request.promise;
+      return failing();
+    }, wanted.signal);
+    wanted.abort();
+    if (which === "file") {
+      void loadChunk(failing);
+    } else {
+      failChunk();
+    }
+    await settled();
+    expect(reload).toHaveBeenCalledTimes(which === "file" ? 1 : 0);
+    request.resolve(undefined);
+    await settled();
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the way to the reload", () => {
+  it("takes no more input once the page has asked for the reload, and takes it again when the browser shows the page from its back-forward cache", async () => {
+    vi.spyOn(reloading, "reload").mockImplementation(() => {
+      // Closed before the reload is asked for.
+      expect(document.body.inert).toBe(true);
+    });
+    const pressed = vi.fn();
+    await render(
+      <ChunkGuard>
+        <button type="button" onClick={pressed}>
+          {t("outside.retry")}
+        </button>
+      </ChunkGuard>,
+    );
+    const button = page.getByRole("button", { name: t("outside.retry") }).element() as HTMLElement;
+    button.focus();
+    expect(document.body.inert).toBe(false);
+    failChunk();
+    expect(reloading.reload).toHaveBeenCalledTimes(1);
+    await pressWithAStill("mouse", button);
+    await userEvent.keyboard("{Enter}");
+    expect(pressed).not.toHaveBeenCalled();
+    window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    await pressWithAStill("mouse", button);
+    expect(pressed).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the failed look its button", async () => {
+    markedAgo(0);
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    await render(
+      <ChunkGuard>
+        <p>{t("start.title")}</p>
+      </ChunkGuard>,
+    );
+    failChunk();
+    await expect.element(page.getByRole("alert").getByText(t("app.page-failed"))).toBeVisible();
+    expect(document.body.inert).toBe(false);
+    await page.getByRole("button", { name: t("outside.retry") }).click();
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 });
 

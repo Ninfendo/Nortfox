@@ -43,6 +43,12 @@
 // a key that shows once (useHoldsReload, issue #236). Until it holds it no
 // more, nothing is judged: a script loads again then, and is judged if it
 // fails again, and a style sheet's failure is judged then.
+// A file can be wanted no more, as the English texts after that person's
+// logout: whoever asked for it says so with an AbortSignal (loadChunk). It
+// is then a file that the page can do without, and is not loaded again.
+// The page stays on the screen from the moment it asks for its reload until
+// the new page's HTML has come. It takes no input meanwhile, since the
+// answer to what a person would send is lost with the page.
 // It is the one module that reloads the page (eslint.config.js).
 
 import { lazy, useEffect, useLayoutEffect, useState, type ComponentType, type ReactNode } from "react";
@@ -149,6 +155,8 @@ export function chunkFailed(storage: MarkStorage | null = sessionMarks()): "relo
   } catch {
     return "failed";
   }
+  // The page stays until the new one comes: it takes no input meanwhile, whose answer, such as a new NortFox ID's key, would be lost.
+  document.body.inert = true;
   reloading.reload();
   return "reloaded";
 }
@@ -253,10 +261,10 @@ function freed(): void {
 
 /**
  * While `holds`, the page holds what a reload would lose and nothing brings
- * back: an acceptance that runs, or a key that shows once. A file that fails
- * meanwhile neither reloads the page nor shows the look, until `holds` is
- * false or the part of the page has gone. When another part holds it from
- * the same moment, the page holds on.
+ * back: an acceptance that runs, what it answered, or a key that shows once.
+ * A file that fails meanwhile neither reloads the page nor shows the look,
+ * until `holds` is false or the part of the page has gone. When another part
+ * holds it from the same moment, the page holds on.
  */
 export function useHoldsReload(holds: boolean): void {
   useLayoutEffect(() => {
@@ -271,6 +279,27 @@ export function useHoldsReload(holds: boolean): void {
   }, [holds]);
 }
 
+/** A file that loaded quietly has ended, well or not: its own failure is the last one heard, and goes, and what it kept waiting is judged. */
+function endedQuietly(loaded: unknown): void {
+  unjudged.quiet -= 1;
+  if (loaded === undefined) {
+    unjudged.heard.pop();
+  } else {
+    chunksLoaded();
+  }
+  settle();
+}
+
+/** Whether nobody waits for a file any more. */
+function dropped(wanted: AbortSignal | undefined): boolean {
+  return wanted?.aborted === true;
+}
+
+/** What waits on, for a page that goes or a file that nobody waits for. */
+function never(): Promise<never> {
+  return new Promise(() => undefined);
+}
+
 /**
  * A code-split file, loaded: a good load clears a mark that holds no more
  * (chunksLoaded). When the file fails, Vite tells the page with
@@ -280,9 +309,25 @@ export function useHoldsReload(holds: boolean): void {
  * and what waits for the file waits on. While the browser is offline it does
  * neither: the file is loaded again once the browser is online. So it is
  * once the page holds nothing that a reload would lose (useHoldsReload).
+ * `wanted` aborts when nobody waits for the file any more: a request that
+ * runs then goes on quietly, and the file is not loaded again.
  */
-export async function loadChunk<T>(load: () => Promise<T>): Promise<T> {
+export async function loadChunk<T>(load: () => Promise<T>, wanted?: AbortSignal): Promise<T> {
+  if (dropped(wanted)) {
+    return never();
+  }
+  let loads = true;
+  wanted?.addEventListener("abort", () => {
+    if (loads) {
+      unjudged.quiet += 1;
+    }
+  });
   const loaded: T | undefined = await load();
+  loads = false;
+  if (dropped(wanted)) {
+    endedQuietly(loaded);
+    return loaded ?? never();
+  }
   if (loaded !== undefined) {
     chunksLoaded();
     return loaded;
@@ -291,19 +336,19 @@ export async function loadChunk<T>(load: () => Promise<T>): Promise<T> {
   const own = unjudged.heard.pop();
   if (!(own ?? navigator.onLine)) {
     await onlineAgain();
-    return loadChunk(load);
+    return loadChunk(load, wanted);
   }
   if (unjudged.held > 0) {
     pageLoad.failed = true;
     await new Promise<void>((resolve) => {
       waiting.push(resolve);
     });
-    return loadChunk(load);
+    return loadChunk(load, wanted);
   }
   if (own === true) {
     judge();
   }
-  return new Promise<never>(() => undefined);
+  return never();
 }
 
 /**
@@ -314,14 +359,7 @@ export async function loadChunk<T>(load: () => Promise<T>): Promise<T> {
 export async function loadQuietly<T>(load: () => Promise<T>): Promise<T | undefined> {
   unjudged.quiet += 1;
   const loaded: T | undefined = await load();
-  unjudged.quiet -= 1;
-  if (loaded === undefined) {
-    // The file's own failure is the last one heard.
-    unjudged.heard.pop();
-  } else {
-    chunksLoaded();
-  }
-  settle();
+  endedQuietly(loaded);
   return loaded;
 }
 
@@ -352,6 +390,7 @@ export function ChunkGuard({ children }: { readonly children: ReactNode }) {
       if (event.persisted) {
         pageLoad.startedAt = Date.now();
         pageLoad.failed = false;
+        document.body.inert = false;
       }
     };
     window.addEventListener("vite:preloadError", heard);
