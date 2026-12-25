@@ -1,0 +1,367 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The page that every section of Hantera NortFox ID shares (issue #148, E3's
+// screen half and E4's half; docs/design/screens/profile.md, The page):
+// outside the company frame, a top bar with one link back and "Logga ut",
+// the heading with the person's name and personal e-mail, and the side
+// menu, whose links are the issue's sections that are built, in its order,
+// and which is the Select "Avsnitt" under 768 px. A chosen section's
+// heading takes focus, and the first load moves none. What a logout or a
+// change of the language ended with after the move from the frame shows
+// here. The people and companies are made up.
+
+import type { Company, Operations, Profile, Session } from "@nortfox/client";
+import { meEn, meSv } from "@nortfox/i18n/me";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { COMPANY, NO_METHODS, SESSION, SESSION_IN_COMPANY, refusal } from "../../test/fake-client.ts";
+import { held } from "../../test/held.ts";
+import { goOffline, goOnline } from "../../test/online.ts";
+import { BESIDE_THE_PROFILE, ME_TEXTS, profileClient } from "../../test/profile.ts";
+import { renderApp } from "../../test/render-app.tsx";
+import { swedishTexts } from "../../test/swedish-texts.ts";
+import { chooseInUserMenu, openUserMenu } from "../../test/user-menu.ts";
+
+const { t } = ME_TEXTS.sv;
+const english = ME_TEXTS.en;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+
+/** The issue's sections that are built, in its order, as literals: the address, and the key of the name. A part that adds a section adds its line. */
+const SECTIONS = [
+  ["/me", "me.sections.personal"],
+  ["/me/activity", "me.sections.activity"],
+  ["/me/about", "me.sections.about"],
+] as const;
+
+const NAMES = ["Personuppgifter", "Kontoaktivitet", "Om NortFox ID"] as const;
+
+/** The calls of the sections. */
+const CALLS: Partial<Operations> = { listMyActivity: () => Promise.resolve({ events: [] }) };
+
+/** A company whose name is wider than any top bar. */
+const LONG_COMPANY: Company = { ...COMPANY, name: "Testbolaget Förvaltning och Fastighetsutveckling i Mellersta Norrland och Södra Lappland AB" };
+
+const heading = (level: number, name: string) => page.getByRole("heading", { level, name, exact: true });
+const menu = () => page.getByRole("navigation", { name: t("me.page.section") });
+const select = () => page.getByRole("combobox", { name: t("me.page.section") });
+const back = (company = COMPANY.name) => page.getByRole("link", { name: t("me.page.back-to-company", { company }), exact: true });
+const logoutButton = () => page.getByRole("button", { name: t("me.page.logout"), exact: true });
+
+beforeEach(async () => {
+  await page.viewport(1280, 800);
+});
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  window.dispatchEvent(new Event("online"));
+  await page.viewport(1280, 800);
+  document.documentElement.lang = "sv";
+});
+
+describe("the page of Hantera NortFox ID", () => {
+  it("the heading, the name and the e-mail (E3)", async () => {
+    await renderApp(profileClient(), "/me");
+    await expect.element(heading(1, "Hantera ditt NortFox ID")).toBeVisible();
+    await expect.element(page.getByText(SESSION.user.name, { exact: true }).first()).toBeVisible();
+    await expect.element(page.getByText(SESSION.user.email, { exact: true }).first()).toBeVisible();
+    // From the session, which a change updates at once: they show before getMe has answered.
+    const banner = page.getByRole("banner").element();
+    expect(banner.textContent).toContain(SESSION.user.name);
+    expect(banner.textContent).toContain(SESSION.user.email);
+  });
+
+  it("the side menu's links are exactly the test's own list, in order, the current one with aria-current (E3)", async () => {
+    await renderApp(profileClient(SESSION_IN_COMPANY, CALLS), "/me");
+    await expect.element(menu()).toBeVisible();
+    const links = () => menu().getByRole("link").elements();
+    expect(links().map((link) => [link.getAttribute("href"), link.textContent])).toEqual(SECTIONS.map(([path, label]) => [path, meSv[label]]));
+    for (const name of [...NAMES.slice(1), ...NAMES.slice(0, 1)]) {
+      await menu().getByRole("link", { name, exact: true }).click();
+      await expect.poll(() => links().filter((link) => link.getAttribute("aria-current") === "page").map((link) => link.textContent)).toEqual([name]);
+      const current = getComputedStyle(menu().getByRole("link", { name, exact: true }).element());
+      const other = getComputedStyle(links().find((link) => link.textContent !== name) ?? document.body);
+      expect(current.backgroundColor).not.toBe(other.backgroundColor);
+    }
+  });
+
+  it("the first load moves no focus, and a chosen section's heading takes it (profile.md, The page)", async () => {
+    await renderApp(profileClient(SESSION_IN_COMPANY, CALLS), "/me/about");
+    await expect.element(heading(2, t("me.sections.about"))).toBeVisible();
+    expect(document.activeElement).toBe(document.body);
+    await menu().getByRole("link", { name: t("me.sections.activity") }).click();
+    await expect.element(heading(2, t("me.sections.activity"))).toHaveFocus();
+    await menu().getByRole("link", { name: t("me.sections.personal") }).click();
+    await expect.element(heading(2, t("me.personal.title"))).toHaveFocus();
+  });
+
+  it("the skip link is the first Tab stop, and leads past the top bar and the side menu to the section; then the link back, Logga ut and the sections, in order (rules.md, section 9)", async () => {
+    await renderApp(profileClient(SESSION_IN_COMPANY, CALLS), "/me/about");
+    await expect.element(heading(2, t("me.sections.about"))).toBeVisible();
+    const stops: (string | null)[] = [];
+    for (let stop = 0; stop < 3 + SECTIONS.length; stop += 1) {
+      await userEvent.tab();
+      stops.push(document.activeElement?.textContent ?? null);
+    }
+    expect(stops).toEqual([t("outside.skip"), t("me.page.back-to-company", { company: COMPANY.name }), t("me.page.logout"), ...NAMES]);
+    const skip = page.getByRole("link", { name: t("outside.skip") }).element();
+    expect(skip.getAttribute("href")).toBe("#content");
+    const content = document.querySelector("#content");
+    expect(content?.tagName).toBe("MAIN");
+    expect(content?.contains(heading(2, t("me.sections.about")).element())).toBe(true);
+    expect(content?.contains(menu().element())).toBe(false);
+  });
+
+  it("Tillbaka till the company goes to Startsida (E3)", async () => {
+    const app = await renderApp(profileClient(SESSION_IN_COMPANY, BESIDE_THE_PROFILE), "/me");
+    await back().click();
+    await expect.element(heading(1, t("start.title"))).toBeVisible();
+    expect(app.location()).toBe("/");
+  });
+
+  it("Tillbaka till Välj företag goes to the picker (E3)", async () => {
+    const app = await renderApp(profileClient(SESSION, BESIDE_THE_PROFILE), "/me");
+    const link = page.getByRole("link", { name: "Tillbaka till Välj företag", exact: true });
+    await link.click();
+    await expect.element(heading(1, t("companies.title"))).toBeVisible();
+    expect(app.location()).toBe("/companies");
+  });
+
+  it("Logga ut logs out with a key and shows the login page (E3)", async () => {
+    const out = held<undefined>();
+    const app = await renderApp(
+      profileClient(SESSION_IN_COMPANY, { logout: (options) => out.call(options), getLoginMethods: () => Promise.resolve(NO_METHODS) }),
+      "/me",
+    );
+    await logoutButton().click();
+    await expect.element(logoutButton()).toHaveAttribute("aria-busy", "true");
+    expect(out.keys).toHaveLength(1);
+    expect(out.keys[0]).toMatch(UUID);
+    out.answer().resolve(undefined);
+    await expect.element(page.getByRole("button", { name: t("login.submit") })).toBeVisible();
+    expect(app.location()).toBe("/login");
+  });
+
+  it("a failed logout shows below the top bar with Försök igen (E3)", async () => {
+    const out = held<undefined>();
+    await renderApp(profileClient(SESSION_IN_COMPANY, { logout: (options) => out.call(options), getLoginMethods: () => Promise.resolve(NO_METHODS) }), "/me");
+    await logoutButton().click();
+    out.answer().reject(refusal(500, "internal-error", t("problem.internal-error")));
+    const failure = page.getByRole("alert").filter({ hasText: t("session.logout-failed") });
+    await expect.element(failure).toBeVisible();
+    expect(failure.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(logoutButton().element().getBoundingClientRect().bottom);
+    expect(failure.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(heading(1, t("me.page.title")).element().getBoundingClientRect().top);
+    const retry = page.getByRole("button", { name: t("outside.retry") });
+    goOffline();
+    await expect.element(retry).toHaveAttribute("aria-disabled", "true");
+    await expect.element(retry).toHaveAccessibleDescription(t("outside.needs-connection"));
+    goOnline();
+    await expect.element(retry).not.toHaveAttribute("aria-disabled");
+    await retry.click();
+    expect(out.keys).toHaveLength(2);
+    expect(out.keys[1]).toBe(out.keys[0]);
+    out.answer().resolve(undefined);
+    await expect.element(page.getByRole("button", { name: t("login.submit") })).toBeVisible();
+  });
+
+  it("while the browser is offline, a bar below the top bar says so, and Logga ut says Kräver anslutning and sends nothing (rules.md, section 5)", async () => {
+    await renderApp(profileClient(SESSION_IN_COMPANY), "/me");
+    await expect.element(logoutButton()).toBeVisible();
+    expect(page.getByText(t("me.page.offline")).elements()).toEqual([]);
+    goOffline();
+    await expect.element(page.getByText(t("me.page.offline"))).toBeVisible();
+    await expect.element(logoutButton()).toHaveAttribute("aria-disabled", "true");
+    await expect.element(logoutButton()).toHaveAccessibleDescription(t("outside.needs-connection"));
+    logoutButton().element().dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    goOnline();
+    await expect.element(logoutButton()).not.toHaveAttribute("aria-disabled");
+    expect(page.getByText(t("me.page.offline")).elements()).toEqual([]);
+  });
+
+  /** Starts in the frame, chooses English there, and moves to /me while the change runs. */
+  async function movedWhileItRuns() {
+    const language = held<Profile>();
+    await renderApp(profileClient(SESSION_IN_COMPANY, { ...BESIDE_THE_PROFILE, updateMe: (_, options) => language.call(options) }), "/");
+    await openUserMenu();
+    await page.getByRole("menuitem", { name: new RegExp(`^${t("user-menu.language")}`, "u") }).click();
+    await page.getByRole("menuitemradio", { name: t("language.en") }).click();
+    await expect.poll(() => page.getByRole("menu").elements()).toEqual([]);
+    await chooseInUserMenu(t("user-menu.nortfox-id"));
+    await expect.element(heading(1, t("me.page.title"))).toBeVisible();
+    return language;
+  }
+
+  it("a change of the language that ends after the move is confirmed here, and the page is in one language, English", async () => {
+    const language = await movedWhileItRuns();
+    language.answer().resolve({ user: { ...SESSION.user, language: "en" }, twoStep: "new_device_90_days" });
+    await expect.element(heading(1, english.t("me.page.title"))).toBeVisible();
+    await expect.element(page.getByRole("status").filter({ hasText: english.t("user-menu.language-is-en") })).toBeVisible();
+    expect(document.documentElement.lang).toBe("en");
+    // Personal details, and then Account activity and About NortFox ID.
+    await expect.element(heading(2, meEn["me.personal.title"])).toBeVisible();
+    expect(swedishTexts()).toEqual([]);
+  });
+
+  it("a change of the language that fails after the move offers Försök igen here, with the same key", async () => {
+    const language = await movedWhileItRuns();
+    language.answer().reject(refusal(500, "internal-error", t("problem.internal-error")));
+    await expect.element(page.getByRole("alert").filter({ hasText: t("user-menu.language-failed") })).toBeVisible();
+    await page.getByRole("button", { name: t("outside.retry") }).click();
+    expect(language.keys).toHaveLength(2);
+    expect(language.keys[1]).toBe(language.keys[0]);
+    language.answer().resolve({ user: { ...SESSION.user, language: "en" }, twoStep: "new_device_90_days" });
+    await expect.element(heading(1, english.t("me.page.title"))).toBeVisible();
+  });
+
+  it("a confirmation shows in one place alone: one that the frame has shown is not here, and one from here is not in the frame", async () => {
+    const said = (text: string) => page.getByRole("status").filter({ hasText: text });
+    const updateMe = vi.fn((input: { readonly language?: "sv" | "en" }) => Promise.resolve<Profile>({ user: { ...SESSION.user, language: input.language ?? "sv" }, twoStep: "new_device_90_days" }));
+    await renderApp(profileClient(SESSION_IN_COMPANY, { ...BESIDE_THE_PROFILE, updateMe }), "/");
+    await openUserMenu();
+    await page.getByRole("menuitem", { name: new RegExp(`^${t("user-menu.language")}`, "u") }).click();
+    await page.getByRole("menuitemradio", { name: t("language.en") }).click();
+    await expect.element(said(english.t("user-menu.language-is-en"))).toBeVisible();
+    await chooseInUserMenu(english.t("user-menu.nortfox-id"));
+    await expect.element(heading(1, english.t("me.page.title"))).toBeVisible();
+    expect(said(english.t("user-menu.language-is-en")).elements()).toEqual([]);
+    await page.getByRole("link", { name: english.t("me.page.back-to-company", { company: COMPANY.name }) }).click();
+    await expect.element(heading(1, english.t("start.title"))).toBeVisible();
+    expect(said(english.t("user-menu.language-is-en")).elements()).toEqual([]);
+  });
+
+  it.each([
+    ["en", "/me"],
+    ["en", "/me/activity"],
+    ["en", "/me/about"],
+  ] as const)("shows no Swedish text to a person whose language is %s: %s", async (language, path) => {
+    const session: Session = { ...SESSION_IN_COMPANY, user: { ...SESSION.user, language } };
+    await renderApp(profileClient(session, CALLS), path);
+    await expect.element(heading(1, english.t("me.page.title"))).toBeVisible();
+    await expect.poll(() => document.querySelector("[aria-busy=true]")).toBeNull();
+    expect(swedishTexts()).toEqual([]);
+  });
+
+  it("the back link's name holds the whole company name, and a tip shows it whole where the ellipsis cuts it, on hover and on focus", async () => {
+    await page.viewport(360, 740);
+    await renderApp(profileClient({ ...SESSION, company: LONG_COMPANY }), "/me");
+    const link = back(LONG_COMPANY.name);
+    await expect.element(link).toBeVisible();
+    const text = t("me.page.back-to-company", { company: LONG_COMPANY.name });
+    // The name is cut on the screen, in one line, and "Logga ut" keeps its place beside it.
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(360);
+    expect(link.element().getBoundingClientRect().right).toBeLessThanOrEqual(logoutButton().element().getBoundingClientRect().left);
+    const tip = () => [...document.querySelectorAll("[data-slot=tooltip-content]")].map((one) => one.textContent);
+    // The pointer may stand over the link from the test before.
+    await logoutButton().hover();
+    await expect.poll(tip).toEqual([]);
+    await link.hover();
+    await expect.poll(tip).toEqual([text]);
+    // The tip stands under the link, over the heading.
+    await logoutButton().hover();
+    await expect.poll(tip).toEqual([]);
+    await userEvent.tab();
+    await userEvent.tab();
+    await expect.element(link).toHaveFocus();
+    await expect.poll(tip).toEqual([text]);
+  });
+
+  it("no tip shows over a back link whose name shows whole", async () => {
+    await renderApp(profileClient(SESSION_IN_COMPANY), "/me");
+    await back().hover();
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    expect(document.querySelectorAll("[data-slot=tooltip-content]")).toHaveLength(0);
+  });
+
+  it("no sidebar and no company switcher (E4)", async () => {
+    await renderApp(profileClient(SESSION_IN_COMPANY), "/me");
+    await expect.element(heading(1, t("me.page.title"))).toBeVisible();
+    expect(document.querySelectorAll("[data-sidebar], [data-slot^=sidebar]")).toHaveLength(0);
+    expect(page.getByRole("navigation").elements()).toHaveLength(1);
+    expect(page.getByRole("button", { name: new RegExp(COMPANY.name, "u") }).elements()).toEqual([]);
+    expect(page.getByRole("button", { name: t("frame.menu") }).elements()).toEqual([]);
+  });
+
+  it("the top bar does not stick, so it never covers what has focus (profile.md, The page)", async () => {
+    await page.viewport(1280, 200);
+    await renderApp(profileClient(SESSION_IN_COMPANY, CALLS), "/me");
+    await expect.element(heading(2, t("me.personal.title"))).toBeVisible();
+    document.scrollingElement?.scrollTo(0, 150);
+    await expect.poll(() => logoutButton().element().getBoundingClientRect().top).toBeLessThan(0);
+    document.scrollingElement?.scrollTo(0, 0);
+  });
+});
+
+describe("Avsnitt, under 768 px", () => {
+  it("stands in the side menu's place under 768 px and not from it (issue, Where the pages sit 9)", async () => {
+    await page.viewport(767, 800);
+    await renderApp(profileClient(SESSION_IN_COMPANY, CALLS), "/me");
+    await expect.element(select()).toBeVisible();
+    expect(menu().getByRole("link").elements()).toEqual([]);
+    await page.viewport(768, 800);
+    await expect.element(menu().getByRole("link", { name: NAMES[0], exact: true })).toBeVisible();
+    expect(select().elements()).toEqual([]);
+  });
+
+  it("below the breakpoint the Select Avsnitt, whose choice navigates and moves focus to the heading (U5)", async () => {
+    await page.viewport(360, 740);
+    const app = await renderApp(profileClient(SESSION_IN_COMPANY, CALLS), "/me");
+    await expect.element(select()).toHaveTextContent(t("me.sections.personal"));
+    await select().click();
+    const options = page.getByRole("option");
+    await expect.element(options.first()).toBeVisible();
+    expect(options.elements().map((option) => option.textContent)).toEqual(NAMES);
+    await page.getByRole("option", { name: t("me.sections.about") }).click();
+    await expect.element(heading(2, t("me.sections.about"))).toBeVisible();
+    expect(app.location()).toBe("/me/about");
+    await expect.poll(() => page.getByRole("listbox").elements()).toEqual([]);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await expect.element(heading(2, t("me.sections.about"))).toHaveFocus();
+    await expect.element(select()).toHaveTextContent(t("me.sections.about"));
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(360);
+  });
+
+  it("with the keys: Enter opens it, Down and Enter choose, and Esc gives focus back to it and goes nowhere", async () => {
+    await page.viewport(360, 740);
+    const app = await renderApp(profileClient(SESSION_IN_COMPANY, CALLS), "/me");
+    await expect.element(select()).toBeVisible();
+    (select().element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("option", { name: NAMES[0], exact: true })).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}{Escape}");
+    await expect.element(select()).toHaveFocus();
+    expect(app.location()).toBe("/me");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("option", { name: NAMES[0], exact: true })).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.element(page.getByRole("option", { name: NAMES[1], exact: true })).toHaveFocus();
+    expect(app.location()).toBe("/me");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(heading(2, t("me.sections.activity"))).toHaveFocus();
+    expect(app.location()).toBe("/me/activity");
+  });
+
+  it.each(["{ArrowDown}", "{ArrowUp}", "{ArrowLeft}", "{ArrowRight}", "{Home}", "{End}"])("an arrow key on the closed Avsnitt navigates nowhere: %s (U5)", async (key) => {
+    await page.viewport(360, 740);
+    const app = await renderApp(profileClient(SESSION_IN_COMPANY, CALLS), "/me/activity");
+    await expect.element(select()).toBeVisible();
+    (select().element() as HTMLElement).focus();
+    await userEvent.keyboard(key);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(app.location()).toBe("/me/activity");
+    await expect.element(select()).toHaveTextContent(t("me.sections.activity"));
+  });
+
+  it("a letter typed on the closed Avsnitt navigates nowhere: it opens the list (U5)", async () => {
+    await page.viewport(360, 740);
+    const app = await renderApp(profileClient(SESSION_IN_COMPANY, CALLS), "/me");
+    await expect.element(select()).toBeVisible();
+    (select().element() as HTMLElement).focus();
+    await userEvent.keyboard("o");
+    await expect.element(page.getByRole("listbox")).toBeVisible();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(app.location()).toBe("/me");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(select()).toHaveFocus();
+    expect(app.location()).toBe("/me");
+  });
+});

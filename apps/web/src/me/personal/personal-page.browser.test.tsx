@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Personuppgifter (issue #148; docs/design/screens/profile.md, section 1),
+// as part 1 of the slice builds it: the rows in order with getMe's values,
+// read-only. A personnummer that is set shows with the field-level lock of
+// rules.md, section 4. While getMe loads, a skeleton shows after 300 ms; a
+// failure shows the server-failed look with "Försök igen". The changes, and
+// so "Ändra", come with part 2. The people are made up, with the test
+// values of scripts/fixtures/test-values.txt.
+
+import type { Me } from "@nortfox/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { page } from "vitest/browser";
+import { SESSION, SESSION_IN_COMPANY, deferred, meIn, refusal } from "../../../test/fake-client.ts";
+import { dropped, goOffline, goOnline } from "../../../test/online.ts";
+import { BESIDE_THE_PROFILE, ME_TEXTS, profileClient } from "../../../test/profile.ts";
+import { renderApp } from "../../../test/render-app.tsx";
+import { chooseInUserMenu } from "../../../test/user-menu.ts";
+
+const { t } = ME_TEXTS.sv;
+
+const PERSONNUMMER = "19900101-2385";
+const MOBILE = "070-174 06 07";
+
+/** The rows of a card, in order: each label with its value, and all that the row shows. */
+function rows(): { readonly label: string; readonly value: string }[] {
+  return [...document.querySelectorAll("#content dl > div")].map((row) => ({
+    label: row.querySelector("dt")?.textContent ?? "",
+    value: row.querySelector("dd")?.textContent ?? "",
+  }));
+}
+
+const loading = () => document.querySelector("#content [data-slot=loading]");
+
+beforeEach(async () => {
+  await page.viewport(1280, 800);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  window.dispatchEvent(new Event("online"));
+  document.documentElement.lang = "sv";
+});
+
+describe("Personuppgifter", () => {
+  it("Personuppgifter shows its rows in order with their values from getMe, read-only, with no Ändra (E3)", async () => {
+    // getMe's person has another name than the session's, so the rows are seen to read getMe.
+    const me: Me = { ...meIn(SESSION, []), user: { ...SESSION.user, name: "Elin Sten Kilvant Ek", email: "elin.ek@example.com" }, personalIdentityNumber: PERSONNUMMER, mobile: MOBILE };
+    await renderApp(profileClient(SESSION, { getMe: () => Promise.resolve(me) }), "/me");
+    await expect.element(page.getByRole("heading", { level: 2, name: "Personuppgifter & inställningar", exact: true })).toBeVisible();
+    await expect.poll(rows).toEqual([
+      { label: "Personnummer", value: `${PERSONNUMMER}${t("me.personal.pin-locked")}` },
+      { label: "Namn", value: "Elin Sten Kilvant Ek" },
+      { label: "Personlig e-post", value: "elin.ek@example.com" },
+      { label: "Mobilnummer", value: MOBILE },
+      { label: "Språk", value: "Svenska" },
+    ]);
+    await expect.element(page.getByRole("heading", { level: 3, name: "Kontoinställningar", exact: true })).toBeVisible();
+    const content = document.querySelector("#content");
+    expect(content?.querySelectorAll("button, input, select, a, [role=button], [role=combobox]")).toHaveLength(0);
+  });
+
+  it("a personnummer that is set has the field-level lock: its value as text on --muted with the lock icon, and the reason under it (rules.md, section 4)", async () => {
+    await renderApp(profileClient(SESSION, { getMe: () => Promise.resolve({ ...meIn(SESSION, []), personalIdentityNumber: PERSONNUMMER }) }), "/me");
+    const value = page.getByText(PERSONNUMMER, { exact: true });
+    await expect.element(value).toBeVisible();
+    const locked = value.element().parentElement;
+    expect(locked?.querySelector("svg.lucide-lock")?.getAttribute("aria-hidden")).toBe("true");
+    const muted = document.createElement("div");
+    muted.className = "bg-muted";
+    document.body.append(muted);
+    expect(getComputedStyle(locked ?? document.body).backgroundColor).toBe(getComputedStyle(muted).backgroundColor);
+    muted.remove();
+    await expect.element(page.getByText("Ett personnummer kan inte ändras.", { exact: true })).toBeVisible();
+  });
+
+  it("says Inte tillagt where the person has no personnummer and no mobile number, with no lock", async () => {
+    await renderApp(profileClient(), "/me");
+    await expect.poll(rows).toEqual([
+      { label: "Personnummer", value: "Inte tillagt" },
+      { label: "Namn", value: SESSION.user.name },
+      { label: "Personlig e-post", value: SESSION.user.email },
+      { label: "Mobilnummer", value: "Inte tillagt" },
+      { label: "Språk", value: "Svenska" },
+    ]);
+    expect(document.querySelector("#content svg.lucide-lock")).toBeNull();
+  });
+
+  it("shows a skeleton once getMe has taken 300 ms, and not before (rules.md, section 5)", async () => {
+    const me = deferred<Me>();
+    await renderApp(profileClient(SESSION, { getMe: () => me.promise }), "/me");
+    await expect.element(page.getByRole("heading", { level: 2, name: t("me.personal.title"), exact: true })).toBeVisible();
+    expect(loading()).toBeNull();
+    expect(rows()).toEqual([]);
+    await expect.poll(loading).not.toBeNull();
+    expect(loading()?.closest("[aria-busy=true]")).not.toBeNull();
+    me.resolve(meIn(SESSION, []));
+    await expect.poll(() => rows().length).toBe(5);
+    expect(loading()).toBeNull();
+    expect(document.querySelector("#content [aria-busy=true]")).toBeNull();
+  });
+
+  it("shows the rows that the frame's getMe gave at once, with the thin line while they are read again", async () => {
+    const again = deferred<Me>();
+    const getMe = vi.fn(() => Promise.resolve(meIn(SESSION_IN_COMPANY, [])));
+    await renderApp(profileClient(SESSION_IN_COMPANY, { ...BESIDE_THE_PROFILE, getMe }), "/");
+    await expect.element(page.getByRole("heading", { level: 1, name: t("start.title") })).toBeVisible();
+    getMe.mockImplementation(() => again.promise);
+    await chooseInUserMenu(t("user-menu.nortfox-id"));
+    await expect.poll(() => rows()[1]).toEqual({ label: "Namn", value: SESSION.user.name });
+    expect(document.querySelector("#content [data-slot=refreshing]")).not.toBeNull();
+    again.resolve({ ...meIn(SESSION_IN_COMPANY, []), mobile: MOBILE });
+    await expect.poll(() => rows()[3]).toEqual({ label: "Mobilnummer", value: MOBILE });
+    expect(document.querySelector("#content [data-slot=refreshing]")).toBeNull();
+  });
+
+  it("a failed getMe shows the server-failed look, whose Försök igen reads it again and is busy meanwhile", async () => {
+    const again = deferred<Me>();
+    const getMe = vi.fn<() => Promise<Me>>(() => Promise.reject(refusal(500, "internal-error", t("problem.internal-error"))));
+    await renderApp(profileClient(SESSION, { getMe }), "/me");
+    await expect.element(page.getByRole("alert").filter({ hasText: t("me.personal.failed") })).toBeVisible();
+    getMe.mockImplementation(() => again.promise);
+    const retry = page.getByRole("button", { name: t("outside.retry") });
+    await retry.click();
+    await expect.element(retry).toHaveAttribute("aria-busy", "true");
+    again.resolve(meIn(SESSION, []));
+    await expect.poll(() => rows().length).toBe(5);
+    expect(page.getByRole("alert").elements()).toEqual([]);
+  });
+
+  it("says Kräver anslutning in the rows' place while the browser is offline, and reads them once it is online", async () => {
+    const first = deferred<Me>();
+    const getMe = vi.fn(() => first.promise);
+    await renderApp(profileClient(SESSION, { getMe }), "/me");
+    await expect.poll(() => getMe.mock.calls.length).toBe(1);
+    goOffline();
+    first.reject(dropped());
+    await expect.poll(() => document.querySelector("#content [role=status]")?.textContent).toBe(t("outside.needs-connection"));
+    expect(page.getByRole("alert").elements()).toEqual([]);
+    expect(rows()).toEqual([]);
+    getMe.mockImplementation(() => Promise.resolve(meIn(SESSION, [])));
+    goOnline();
+    await expect.poll(() => rows().length).toBe(5);
+    expect(document.querySelector("#content [role=status]")).toBeNull();
+  });
+
+  it("reads getMe again when the tab comes back, as another tab may have changed the person's details (plan, G9)", async () => {
+    const getMe = vi.fn<() => Promise<Me>>(() => Promise.resolve(meIn(SESSION, [])));
+    await renderApp(profileClient(SESSION, { getMe }), "/me");
+    await expect.poll(() => rows()[3]).toEqual({ label: "Mobilnummer", value: "Inte tillagt" });
+    getMe.mockImplementation(() => Promise.resolve({ ...meIn(SESSION, []), mobile: MOBILE }));
+    window.dispatchEvent(new Event("focus"));
+    await expect.poll(() => rows()[3]).toEqual({ label: "Mobilnummer", value: MOBILE });
+  });
+});

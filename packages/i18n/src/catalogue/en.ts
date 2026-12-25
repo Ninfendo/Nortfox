@@ -195,6 +195,7 @@ export const en = {
   "recovery.not-changed": "Nothing is changed.",
 
   // The user menu, Språk and Kortkommandon (app-shell.md).
+  "user-menu.nortfox-id": "Manage NortFox ID",
   "user-menu.language": "Language",
   "user-menu.shortcuts": "Keyboard shortcuts",
   "language.sv": "Swedish",

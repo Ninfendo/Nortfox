@@ -4,7 +4,9 @@
 // plan 2.5; docs/design/screens/login.md, section 5): a page of its own,
 // without the frame, after every login and from the switcher's "Alla
 // företag". Its heading, who is signed in and "Logga ut från NortFox" show
-// in every state. Focus starts in the search field; Down moves to the first
+// in every state, and so does "Hantera NortFox ID" beside who is signed in,
+// so a person with no company reaches that page too (slice 2g; me/). Focus
+// starts in the search field; Down moves to the first
 // row. Down during the search's pause moves to no row of the last query: it
 // sends the search at once, and moves once its rows have come. A new query
 // that takes away the row with focus gives focus back to the search field.
@@ -56,6 +58,7 @@ import { FieldError, Input, Spinner } from "@nortfox/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { CircleCheck } from "lucide-react";
 import { startTransition, useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { Link } from "react-router";
 import { useGo } from "../app/go.tsx";
 import { LanguageLooks } from "../app/language-looks.tsx";
 import { Loading, Refreshing } from "../app/loading.tsx";
@@ -110,9 +113,14 @@ export default function CompaniesPage({ session, notice }: { readonly session: S
           <span className="min-w-0">{texts.text(notice)}</span>
         </p>
       )}
-      <p className="text-muted-foreground wrap-anywhere">
-        {user.name}, {user.email}
-      </p>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <p className="min-w-0 text-muted-foreground wrap-anywhere">
+          {user.name}, {user.email}
+        </p>
+        <Link to="/me" className="text-link underline-offset-4 hover:underline">
+          {t("user-menu.nortfox-id")}
+        </Link>
+      </div>
       <LanguageLooks language={language} place="picker" />
       <LogoutButton />
       <Picker heading={heading} />

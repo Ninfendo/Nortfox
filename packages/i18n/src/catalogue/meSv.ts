@@ -105,6 +105,7 @@ export const meSv = {
   "me.activity.application.web": "Webb",
   "me.activity.application.mcp-client": "MCP-klient",
   "me.activity.client-name": "”{name}”",
+  "me.activity.account": "{provider}, {label}",
   "me.activity.step.password": "Lösenord",
   "me.activity.step.totp": "Kod från appen",
   "me.activity.token.access": "Åtkomstnyckel",

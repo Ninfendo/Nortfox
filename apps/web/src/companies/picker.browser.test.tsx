@@ -25,9 +25,10 @@
 // pointer is the query. A failure of Senaste hides no search's matches.
 // The empty state puts focus on the heading when the search field had it.
 // A failed choice or leave shows under its own row, also after a click on
-// another row while it ran. Who is signed in and the logout show in every
-// state, and a long address or a long word of a search breaks at 360 px,
-// so the page never scrolls sideways (I36).
+// another row while it ran. Who is signed in, the entry of Hantera NortFox
+// ID beside it (slice 2g, E1) and the logout show in every state, and a
+// long address or a long word of a search breaks at 360 px, so the page
+// never scrolls sideways (I36).
 
 import type { Company, CompanyChoice, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
@@ -441,6 +442,40 @@ describe("the company picker's page", () => {
     expect(search().elements()).toEqual([]);
     // The search field had focus while the lists loaded, and went with the empty state: focus goes to the heading.
     await expect.element(page.getByRole("heading", { level: 1, name: t("companies.title") })).toHaveFocus();
+  });
+
+  /** The lists of each state of the picker's page. */
+  const STATES = [
+    ["with companies", () => Promise.resolve(companiesPage([COMPANY, COMPANY_B]))],
+    ["with no company", () => Promise.resolve(companiesPage([]))],
+    ["while the lists load", () => new Promise<never>(() => undefined)],
+    ["when the lists failed", () => Promise.reject(refusal(500, "internal-error", t("problem.internal-error")))],
+  ] as const;
+
+  it.each(STATES)("the picker offers Hantera NortFox ID in every state, with no company too: %s (slice 2g, E1)", async (state, listCompanies) => {
+    await page.viewport(1280, 800);
+    const app = await renderApp(
+      fakeClient({ getSession: () => Promise.resolve(SESSION), listCompanies, listRecentCompanies: () => Promise.resolve({ companies: [] }), getMe: () => Promise.resolve(meIn(SESSION, [])) }),
+      "/companies",
+    );
+    const entry = page.getByRole("link", { name: "Hantera NortFox ID", exact: true });
+    await expect.element(entry).toBeVisible();
+    if (state === "with companies") {
+      await expect.element(rowOf(COMPANY.name)).toBeVisible();
+    } else if (state === "with no company") {
+      await expect.element(page.getByText(t("companies.none"))).toBeVisible();
+    } else if (state === "when the lists failed") {
+      await expect.element(page.getByText(t("companies.list-failed"))).toBeVisible();
+    }
+    // Beside who is signed in, above the logout.
+    const signedIn = page.getByText(`${SESSION.user.name}, ${SESSION.user.email}`).element().getBoundingClientRect();
+    const place = entry.element().getBoundingClientRect();
+    expect(place.top).toBeLessThan(signedIn.bottom);
+    expect(place.left).toBeGreaterThanOrEqual(signedIn.right);
+    expect(place.bottom).toBeLessThanOrEqual(page.getByRole("button", { name: t("session.logout") }).element().getBoundingClientRect().top);
+    await entry.click();
+    await expect.element(page.getByRole("heading", { level: 1, name: "Hantera ditt NortFox ID", exact: true })).toBeVisible();
+    expect(app.location()).toBe("/me");
   });
 
   it("gives focus to the heading when the empty state comes while the search field has focus", async () => {

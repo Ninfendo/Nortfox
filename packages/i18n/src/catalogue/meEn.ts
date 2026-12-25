@@ -92,6 +92,7 @@ export const meEn = {
   "me.activity.application.web": "Web",
   "me.activity.application.mcp-client": "MCP client",
   "me.activity.client-name": "“{name}”",
+  "me.activity.account": "{provider}, {label}",
   "me.activity.step.password": "Password",
   "me.activity.step.totp": "Code from the app",
   "me.activity.token.access": "Access key",

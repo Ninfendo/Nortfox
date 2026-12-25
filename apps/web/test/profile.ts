@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// What the tests of Hantera NortFox ID, the pages of /me, share (issue
+// #148): the texts that those pages show, the first file's and their own
+// (@nortfox/i18n/me), and a made-up client of the person on them. A test
+// gives the calls that its page makes beyond getSession and getMe, and any
+// other fails it.
+
+import type { Operations, Session } from "@nortfox/client";
+import { sv, translator } from "@nortfox/i18n";
+import { en } from "@nortfox/i18n/en";
+import { withMeTexts } from "@nortfox/i18n/me";
+import { MY_APPEARANCE, SESSION, companiesPage, fakeClient, meIn } from "./fake-client.ts";
+
+/** The texts of the pages of /me, by the language. */
+export const ME_TEXTS = { sv: withMeTexts(translator("sv", sv)), en: withMeTexts(translator("en", en)) } as const;
+
+/** A client of the person of `session` on the pages of /me: getSession, getMe, and what the test gives. */
+export function profileClient(session: Session = SESSION, more: Partial<Operations> = {}): Operations {
+  return fakeClient({ getSession: () => Promise.resolve(session), getMe: () => Promise.resolve(meIn(session, [])), ...more });
+}
+
+/** What the frame and the company picker's page read, for a test that comes from one of them or goes to it. */
+export const BESIDE_THE_PROFILE: Partial<Operations> = {
+  getMyAppearance: () => Promise.resolve(MY_APPEARANCE),
+  listCompanies: () => Promise.resolve(companiesPage([])),
+  listRecentCompanies: () => Promise.resolve({ companies: [] }),
+};

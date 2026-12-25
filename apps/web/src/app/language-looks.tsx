@@ -5,10 +5,11 @@
 // the page, so a screen reader reads the text that comes into it, and the
 // server-failed look of a change that failed, whose "Försök igen" sends the
 // same key and is busy while it runs. The frame shows both at the top of its
-// content area, and the company picker's page above its logout, since the
-// change may end there (issue #13, I26). A confirmation shows in one of the
-// two alone: a person who has read it in the frame does not meet it again on
-// the picker's page, nor on the way back.
+// content area, the company picker's page above its logout, and Hantera
+// NortFox ID below its top bar, since the change may end there (issue #13,
+// I26; issue #148). A confirmation shows in one of the three alone: a person
+// who has read it in the frame does not meet it again on the picker's page,
+// nor on the way back.
 
 import { useLayoutEffect } from "react";
 import { RowFailure } from "../companies/row-failure.tsx";

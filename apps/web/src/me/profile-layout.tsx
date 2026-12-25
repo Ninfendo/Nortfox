@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The page that the sections of Hantera NortFox ID share (docs/design/
+// screens/profile.md, The page; plan 2.3; issue #148). It stands outside the
+// company frame, as in the established system: no sidebar, no switcher and
+// no shortcuts of the frame. A skip link leads past the top bar and the side
+// menu to the section. The top bar, which does not stick, so it never
+// covers what has focus, has one link back, to the company's Startsida or,
+// with no company, to the company picker's page, and "Logga ut", the tab's
+// one logout (app/logout.tsx). A company name that is wider than its place
+// ends in an ellipsis, and a tip shows it whole then, on hover and on
+// focus. Below the top bar stand the page's looks: the offline bar, a
+// logout that failed, and what a change of the language ended with, also
+// one that the person started in the frame (app/person-actions.tsx). Then
+// the heading with the person's name and personal e-mail, from the session,
+// which a change of them updates at once. The side menu lists the sections
+// of sections.ts, the current one marked. Under 768 px, the frame's own
+// breakpoint, the Select "Avsnitt" takes its place. A chosen section's
+// heading takes focus, so a screen reader reads it and Tab goes on into the
+// section; the first section of a visit moves no focus, as a page that
+// loads does. The document's title names the section.
+
+import type { Company, Session } from "@nortfox/client";
+import {
+  Button,
+  Field,
+  FieldLabel,
+  NARROW_SCREEN,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+  useMediaQuery,
+} from "@nortfox/ui";
+import { ArrowLeft } from "lucide-react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { Link, NavLink } from "react-router";
+import { appPath, useGo } from "../app/go.tsx";
+import { LanguageLooks } from "../app/language-looks.tsx";
+import { LogoutFailure, useLogout } from "../app/logout.tsx";
+import { OfflineBar } from "../app/offline-bar.tsx";
+import { useOnline } from "../app/online.ts";
+import { usePersonActions } from "../app/person-actions.tsx";
+import { SECTIONS, type Section } from "./sections.ts";
+import { useDocumentTitle } from "./shared/document-title.ts";
+import { useMeTexts } from "./texts.ts";
+
+export interface ProfileLayoutProps {
+  readonly session: Session;
+  /** The section that the address names. */
+  readonly section: Section;
+  /** What the section shows under its heading. */
+  readonly children: ReactNode;
+}
+
+export function ProfileLayout({ session, section, children }: ProfileLayoutProps) {
+  const texts = useMeTexts();
+  const { t } = texts;
+  const { online } = useOnline();
+  const { language } = usePersonActions();
+  const logout = useLogout();
+  const narrow = useMediaQuery(NARROW_SCREEN);
+  const { user, company } = session;
+  const reason = online ? undefined : t("outside.needs-connection");
+  useDocumentTitle(t("me.title.section", { section: texts.text(section.name) }));
+  const headingId = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
+  // The section that showed last: a move to another one gives its heading focus, and the first one shows without.
+  const last = useRef(section);
+  useEffect(() => {
+    if (last.current !== section) {
+      last.current = section;
+      heading.current?.focus();
+    }
+  }, [section]);
+  return (
+    <TooltipProvider>
+      <div className="min-h-svh bg-background text-foreground">
+        <a
+          href="#content"
+          className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:rounded-md focus:bg-background focus:px-3 focus:py-2"
+        >
+          {t("outside.skip")}
+        </a>
+        <header>
+          <div className="flex h-[52px] items-center justify-between gap-4 border-b border-border px-4">
+            <BackLink company={company} />
+            <Button type="button" variant="outline" busy={logout.busy} disabledReason={reason} onClick={() => void logout.run()}>
+              {t("me.page.logout")}
+            </Button>
+          </div>
+          <div className="mx-auto flex w-full max-w-[960px] flex-col gap-4 px-4 pt-6">
+            {!online && <OfflineBar text={t("me.page.offline")} />}
+            <LogoutFailure logout={logout} disabledReason={reason} />
+            <LanguageLooks language={language} place="profile" />
+            <div>
+              <h1 className="text-2xl font-semibold">{t("me.page.title")}</h1>
+              <p className="mt-1 wrap-anywhere">{user.name}</p>
+              <p className="text-muted-foreground wrap-anywhere">{user.email}</p>
+            </div>
+          </div>
+        </header>
+        <div className="mx-auto grid w-full max-w-[960px] grid-cols-[13rem_minmax(0,1fr)] gap-x-8 gap-y-6 px-4 py-6 max-[768px]:grid-cols-1">
+          <nav aria-label={t("me.page.section")}>{narrow ? <SectionSelect section={section} /> : <SectionLinks />}</nav>
+          <main id="content" tabIndex={-1} className="min-w-0 outline-none">
+            <section key={section.path} aria-labelledby={headingId} className="flex flex-col gap-4">
+              <h2 ref={heading} id={headingId} tabIndex={-1} className="text-xl font-semibold outline-none">
+                {texts.text(section.heading)}
+              </h2>
+              {children}
+            </section>
+          </main>
+        </div>
+      </div>
+    </TooltipProvider>
+  );
+}
+
+/** "Tillbaka till {company}", to its Startsida, or to the company picker's page when the session has no company. */
+function BackLink({ company }: { readonly company: Company | undefined }) {
+  const { t } = useMeTexts();
+  const words = useRef<HTMLSpanElement>(null);
+  const [shown, setShown] = useState(false);
+  const text = company === undefined ? t("me.page.back-to-picker") : t("me.page.back-to-company", { company: company.name });
+  return (
+    <Tooltip
+      open={shown}
+      onOpenChange={(open) => {
+        // Only a text that the ellipsis cuts needs a tip.
+        const cut = words.current !== null && words.current.scrollWidth > words.current.clientWidth;
+        setShown(open && cut);
+      }}
+    >
+      <TooltipTrigger
+        render={<Link to={appPath(company === undefined ? "/companies" : "/")} className="flex min-w-0 items-center gap-2 rounded-sm text-link underline-offset-4 hover:underline" />}
+      >
+        <ArrowLeft aria-hidden className="size-4 shrink-0" />
+        <span ref={words} className="truncate">
+          {text}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent side="bottom" align="start">
+        <span className="wrap-anywhere">{text}</span>
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** The side menu: a link to each section, the current one marked. */
+function SectionLinks() {
+  const texts = useMeTexts();
+  return (
+    <ul className="flex flex-col gap-1">
+      {SECTIONS.map(({ path, name }) => (
+        <li key={path}>
+          <NavLink
+            to={appPath(path)}
+            // Every section's address starts with /me: without end, Personuppgifter's link would be the current one in each.
+            end
+            className="flex h-9 items-center rounded-md px-3 hover:bg-muted aria-[current=page]:bg-nav-active-bg aria-[current=page]:font-medium aria-[current=page]:text-nav-active-fg"
+          >
+            {texts.text(name)}
+          </NavLink>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** "Avsnitt", the side menu under 768 px. A choice moves to the section, whose heading takes focus, and the list that closes leaves it there. */
+function SectionSelect({ section }: { readonly section: Section }) {
+  const texts = useMeTexts();
+  const { t } = texts;
+  const go = useGo();
+  const id = useId();
+  return (
+    <Field>
+      <FieldLabel htmlFor={id}>{t("me.page.section")}</FieldLabel>
+      <Select
+        items={SECTIONS.map(({ path, name }) => ({ value: path, label: texts.text(name) }))}
+        value={section.path}
+        onValueChange={(path) => {
+          go(String(path));
+        }}
+      >
+        <SelectTrigger id={id} className="w-full">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {SECTIONS.map(({ path, name }) => (
+            <SelectItem key={path} value={path}>
+              {texts.text(name)}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </Field>
+  );
+}

@@ -229,7 +229,10 @@ export const sv = {
   // there. The keys' own signs are texts too, so no screen holds a literal.
   // A failed change of the language, a failed read of the switch, and the
   // offline bars of the frame and of the company picker are NortFox's own,
-  // provisional. The status of a save is theming.md's.
+  // provisional. The status of a save is theming.md's. The company picker's
+  // page shows the entry of the profile page too; that page's own words are
+  // meSv.ts's.
+  "user-menu.nortfox-id": "Hantera NortFox ID",
   "user-menu.language": "Språk",
   "user-menu.shortcuts": "Kortkommandon",
   "language.sv": "Svenska",
