@@ -510,7 +510,7 @@ describe("a call that fails because the browser went offline while it ran", () =
 });
 
 describe("a session that cannot be read because the browser went offline", () => {
-  const bar = () => page.getByRole("status").filter({ hasText: t("outside.offline") });
+  const bar = () => page.getByRole("status").filter({ hasText: t("app.session-offline") });
 
   it.each(["the first read", "the read that another tab's news brings"] as const)("shows the offline bar, not the server-failed look, for %s, and reads the session once more when the browser is online", async (which) => {
     await page.viewport(1280, 800);
@@ -530,6 +530,8 @@ describe("a session that cannot be read because the browser went offline", () =>
     goOffline();
     read.reject(dropped());
     await expect.element(bar()).toBeVisible();
+    // The person may be signed in: the bar says nothing of a sign-in, as the login page's does (#242).
+    expect(document.body.textContent).not.toContain(t("outside.offline"));
     expect(bar().element().getAttribute("data-look")).toBe("offline");
     expect(page.getByRole("alert").elements()).toEqual([]);
     expect(page.getByRole("button", { name: t("outside.retry") }).elements()).toEqual([]);

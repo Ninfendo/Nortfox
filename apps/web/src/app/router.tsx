@@ -136,7 +136,7 @@ function SessionWaits({ failure }: { readonly failure: Failure }) {
     <PageLoading />
   ) : (
     <OutsidePage>
-      <OfflineBar text={t("outside.offline")} />
+      <OfflineBar text={t("app.session-offline")} />
     </OutsidePage>
   );
 }
