@@ -1,15 +1,18 @@
 # Screen spec: Hantera ditt NortFox ID
 
-Applies [../rules.md](../rules.md). Where this spec differs from rules.md or [../app-shell.md](../app-shell.md), this spec wins. "The reference" means the established workflow named in [login.md](login.md). Built in plan slice 2g, right after 2d.
+Applies [../rules.md](../rules.md). Where this spec differs from rules.md or [../app-shell.md](../app-shell.md), this spec wins. "The reference" means the established workflow named in [login.md](login.md). Built in plan slice 2g, right after 2d, in parts: the page with `Personuppgifter` (read-only), `Kontoaktivitet` and `Om NortFox ID` come first. Until a part has built a section, the side menu leaves it out and its address goes to `/me`.
 
 ## The page
 
-- **Entry.** The user menu's `Hantera NortFox ID` (app-shell.md). 2d leaves the entry out; 2g adds it.
-- **Outside the company frame**, as in the reference: no sidebar and no company switcher. A slim top bar has one link back: `Tillbaka till {företag}` to that company's Startsida, or `Tillbaka till Välj företag` to the company picker when no company is chosen. The page uses the person's own style (Utseende).
-- **Second entry.** The company picker page offers `Hantera NortFox ID` beside who is signed in ([login.md](login.md#5-the-company-picker-companies)), so a person with no company can reach this page and delete the NortFox ID.
+- **Entry.** The user menu's first entry, `Hantera NortFox ID` ([../app-shell.md](../app-shell.md#user-menu)).
+- **Second entry.** The company picker page offers `Hantera NortFox ID` beside who is signed in, in every state ([login.md](login.md#5-the-company-picker-companies)), so a person with no company can reach this page and delete the NortFox ID.
+- **Addresses.** `/me` (Personuppgifter), `/me/security`, `/me/activity`, `/me/privacy`, `/me/about` and the link page below. Any other address under `/me` goes to `/me`. A signed-in visit shows the page with a company or with none, and never goes to the company picker; a signed-out one shows the login page and keeps nothing.
+- **Title.** The document's title is `{section} | Hantera NortFox ID`, with the section's name in the side menu. Leaving the page gives the old title back.
+- **Outside the company frame**, as in the reference: no sidebar, no company switcher and no one-key shortcuts. A slim top bar, which does not stick, has one link back at its left end: `Tillbaka till {företag}` to that company's Startsida, or `Tillbaka till Välj företag` to the company picker when no company is chosen. A company name that is too long ends in an ellipsis, and a tip shows it whole. At the right end stands `Logga ut`, which logs out as the frame's and the company picker's do. Below the top bar show the offline bar, a logout that failed, with `Försök igen`, and the notice of a change of language. The page uses the person's own style (Utseende), which 2g's last part adds; until then it has the default look.
 - **Header** `Hantera ditt NortFox ID`, with the name and personal e-mail under it.
-- **Side menu,** five items in this order: `Personuppgifter`, `Säkerhet`, `Kontoaktivitet`, `Data och integritet`, `Om NortFox ID`. A list of links; the current one has `aria-current="page"`. Tab moves from the menu into the section, whose heading takes focus when a section is chosen.
-- **Under 768 px** the side menu becomes a select, `Avsnitt`, above the section. One column, 16 px gutters, no sideways scroll.
+- **Side menu,** five items in this order: `Personuppgifter`, `Säkerhet`, `Kontoaktivitet`, `Data och integritet`, `Om NortFox ID`. A list of links; the current one has `aria-current="page"`. Tab moves from the menu into the section, whose heading takes focus when a section is chosen. The page's first section takes no focus.
+- **Under 768 px**, the frame's own breakpoint, the side menu becomes a select, `Avsnitt`, above the section: a list that opens over the page, with one option for each section. An arrow key or a letter on the closed select may open the list and changes nothing; a choice goes to the section, whose heading takes focus. One column, 16 px gutters, no sideways scroll.
+- **Tab order:** `Hoppa till innehållet`, the link back, `Logga ut`, the side menu, the section. The skip link leads to the section.
 - **Browser only.** Every operation here needs a browser session; an API token gets 403 `session-required`.
 - `getMe` (`GET /v1/me`) gives the name, personal e-mail, language, personnummer and mobile number when set, and the two-step setting.
 
@@ -44,7 +47,7 @@ Heading `Personuppgifter & inställningar`. One card, rows in this order. Each e
   - Operation: `addPersonalIdentityNumber`.
 - **Namn.** 1 to 200 characters on one line. Verified by the password, or BankID in a BankID session. `Namnet är sparat.` Operation: `updateMe` (`name`).
 - **Personlig e-post.** Only the password verifies it. Then a six-digit code goes to the new address, valid for 20 minutes, and the row shows `Vi har skickat en kod med sex siffror till {adress}. Den gäller i 20 minuter. Den gamla adressen gäller tills koden är rätt.`, `Verifieringskod`, `Verifiera` and `Avbryt`. One change takes at most five codes. `email-taken` shows only after the right code; with no mail set up, `mail-not-configured`. Changed on its own: a change mixing it with the name or mobile is refused whole when BankID verifies. Operations: `updateMe` (`email`), `confirmPersonalEmail`.
-- **Mobilnummer.** Verified by the password, or BankID in a BankID session. Holds at once; no code is sent. In edit mode, `Ta bort mobilnummer` removes it (also verified). Operation: `updateMe` (`mobile` or null).
+- **Mobilnummer.** With none, `Inte tillagt`. Verified by the password, or BankID in a BankID session. Holds at once; no code is sent. In edit mode, `Ta bort mobilnummer` removes it (also verified). Operation: `updateMe` (`mobile` or null).
 - **Kontoinställningar, Språk:** a radio group, `Svenska` and `Engelska`. Saves on change with no verification, holds in every company: `Sparat. Engelska gäller i alla företag.` (`role="status"`). The same value as `Språk` in the user menu. Talformat is not here; it lives in Utseende.
 
 ## 2. Säkerhet
@@ -72,14 +75,19 @@ A standalone page like those in [login.md](login.md), in the person's session. I
 
 ## 3. Kontoaktivitet
 
-`De 100 senaste händelserna för ditt NortFox ID, i alla företag. Nyast först.` A table with `Tid`, `Händelse`, `Detaljer`; under 768 px each event stacks its three cells.
+`De 100 senaste händelserna för ditt NortFox ID, i alla företag. Nyast först.` A table with `Tid`, `Händelse`, `Detaljer`; under 768 px each event stacks its three cells, each with its column's name as a label. The rows do not open. The times are in the browser's time zone, written as rules.md section 1 says.
 
 - **A sign-in** reads `Inloggning via NortFox ID`, with its outcome as a badge, `Lyckades` (ok) or `Misslyckades` (destructive), and the facts `Identifiering` (`Lösenord`, `BankID`, or the provider's name with the account's label, `Google, karin.ek@example.com`), `Andra steget` (`Kod från appen`, `Känd enhet` or `Inget`), `Applikation` and `IP-adress`. The event holds no personnummer, so the list shows none.
-- **Applikation** is `Webb` for the web app only. For an AI client it is `MCP-klient` followed by the client's name in quotes, `MCP-klient ”Räkenskapsassistenten”`, with the name isolated (`<bdi>`), so a client named `Webb` never reads like the web app and no character in a name can reorder the text around it. The same holds in every event that names a client: sign-ins, `consent-given`, `consent-revoked`, `mcp-token-revoked` and `refresh-token-reused`.
+- **Applikation** is `Webb` for the web app only. For an AI client it is `MCP-klient` followed by the client's name in quotes, `MCP-klient ”Räkenskapsassistenten”`, with the name isolated (`<bdi>`), so a client named `Webb` never reads like the web app and no character in a name can reorder the text around it. The same holds in every event that names a client: sign-ins, `consent-given`, `consent-revoked`, `mcp-token-revoked` and `refresh-token-reused`. The names of companies and tokens and an account's label are isolated too.
 - **`oidc-linked` and `oidc-unlinked`** show `Konto` (the provider's name with the account's label) and `IP-adress`.
-- **A lock** names its step and when it ends: `Steg: Kod från appen`, `Spärren upphörde 2026-11-28 11:17`.
+- **A provider's name** comes from the install's sign-in methods (`getLoginMethods`), else from the person's linked accounts (`getMe`), else the event shows the provider's id.
+- **A lock** names its step and when it ends: `Steg: Kod från appen`, then `Spärren upphör 2026-11-28 11:17` while that time is ahead, and `Spärren upphörde 2026-11-28 11:17` after it. `verification-locked` and `recovery-locked` have no step.
+- **`two-step-changed`** shows the new choice in Säkerhet's words, and `IP-adress`: `Fråga efter koden från appen: Vid varje inloggning`.
+- **A token** (`api-token-created`, `api-token-revoked`) shows `Företag`, `Namn` and `Behörigheter`; **a consent** (`consent-given`, `consent-revoked`) `Företag`, `Applikation` and `Behörigheter`; **`mcp-token-revoked`** `Företag`, `Applikation`, `Nyckel` (`Åtkomstnyckel` or `Förnyelsenyckel`) and `IP-adress`; **`refresh-token-reused`** `Applikation` and `IP-adress`; **`company-created` and `company-left`** `Företag`; **`logout`** nothing; every other event `IP-adress`.
+- **`Företag`** of a token or a consent has the company's name from `listCompanies`, and no line when the person has left the company. **`Behörigheter`** uses the consent page's labels, and a scope with no label shows as it is.
+- The list shows at once, and the names that other calls give come after it. When such a call fails, the list stays: a provider's id shows, and `Företag` has no line. A fact that an event lacks has no line, but for the second step, `Inget`.
 - **Empty:** `Inga händelser ännu.`
-- Operation: `listMyActivity`.
+- Operations: `listMyActivity`; for the names, `getLoginMethods`, `getMe` and `listCompanies`, each only when an event needs it.
 
 | Event | Händelse |
 |---|---|
@@ -118,7 +126,7 @@ A standalone page like those in [login.md](login.md), in the person's session. I
 
 ## 5. Om NortFox ID
 
-`Ett NortFox ID är din personliga inloggning. Med samma inloggning når du alla företag där du är användare.` and `Uppgifterna här gäller dig, inte ett visst företag. Det du gör i ett företag sparas i företagets historik med ditt namn.`
+`Ett NortFox ID är din personliga inloggning. Med samma inloggning når du alla företag där du är användare.` and `Uppgifterna här gäller dig, inte ett visst företag. Det du gör i ett företag sparas i företagets historik med ditt namn.` The section makes no call.
 
 ## Not in this round
 
@@ -143,4 +151,4 @@ NortFox's own where the reference's behaviour is not known: changing the passwor
 
 ## Provisional words
 
-`Spara`, `Verifiera din inloggning`, `Verifiera`, `Verifiera med BankID`, `Den här ändringen kräver ditt lösenord.`, `Lägg till personnummer`, `Ett personnummer kan inte ändras.`, `Nuvarande lösenord`, both two-step options, `Autentiseringsapp`, `Byt autentiseringsapp`, `Kopplade konton`, `Koppla`, `Koppla bort`, `Tid`, `Händelse`, `Detaljer`, `Lyckades`, `Misslyckades`, every event word above, `Radera NortFox ID`, `Använd lösenord i stället`, `Du verifierar med BankID när du väljer Verifiera.`, `Väntar på BankID.`, `BankID-verifieringen avbröts eller misslyckades. Försök igen eller använd lösenord.`, `Tillbaka till Välj företag`, `Andra steget`, `Kod från appen`, `Känd enhet`, `Inget`, `MCP-klient`, `Börja om`, `Kopplingen kunde inte slutföras. Börja om från Hantera NortFox ID.`, the text of Om NortFox ID, and every notice written here.
+`Spara`, `Verifiera din inloggning`, `Verifiera`, `Verifiera med BankID`, `Den här ändringen kräver ditt lösenord.`, `Lägg till personnummer`, `Ett personnummer kan inte ändras.`, `Nuvarande lösenord`, both two-step options, `Autentiseringsapp`, `Byt autentiseringsapp`, `Kopplade konton`, `Koppla`, `Koppla bort`, `Tid`, `Händelse`, `Detaljer`, `Lyckades`, `Misslyckades`, every event word above, `Radera NortFox ID`, `Använd lösenord i stället`, `Du verifierar med BankID när du väljer Verifiera.`, `Väntar på BankID.`, `BankID-verifieringen avbröts eller misslyckades. Försök igen eller använd lösenord.`, `Tillbaka till Välj företag`, `Avsnitt`, the form of the document's title, `Inte tillagt`, `Andra steget`, `Kod från appen`, `Känd enhet`, `Inget`, `MCP-klient`, `Steg`, `Spärren upphör`, `Spärren upphörde`, `Företag`, `Namn`, `Behörigheter`, `Nyckel`, `Åtkomstnyckel`, `Förnyelsenyckel` and `Konto` (Kontoaktivitet's terms), `Kopplat konto`, `Inga händelser ännu.`, `Du är offline. Att ändra dina uppgifter kräver anslutning.`, `Börja om`, `Kopplingen kunde inte slutföras. Börja om från Hantera NortFox ID.`, the text of Om NortFox ID, and every notice written here.
