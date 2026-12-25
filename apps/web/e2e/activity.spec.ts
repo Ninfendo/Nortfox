@@ -5,11 +5,11 @@
 // in with a wrong password and then with the right one and a TOTP code, and
 // changes the password through the client, in the same session, since the
 // screen for it is part 3's. Kontoaktivitet shows the three, newest first,
-// in the words of the issue's table, and the failed sign-in reads as failed
-// in words. The texts come from the catalogues.
+// each on a card of its own with its time under it, in the words of the
+// issue's table, and the failed sign-in reads as failed in words. The texts
+// come from the catalogues.
 
 import { randomUUID } from "node:crypto";
-import type { Locator } from "@playwright/test";
 import { expect, test } from "./support/fixture.ts";
 import { invite, joinWithNewIdentity, newAddress, ownerClient } from "./support/invite.ts";
 import { roomFor } from "./support/pace.ts";
@@ -22,19 +22,6 @@ const { t } = meTexts;
 
 /** A date and a time, as rules.md writes them. */
 const INSTANT = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/u;
-
-/** An IPv4 or an IPv6 address. */
-const ADDRESS = /^(\d{1,3}(\.\d{1,3}){3}|[0-9a-f:]*:[0-9a-f:.]*)$/u;
-
-/** Expects what a row shows: a time, the event with its outcome, and each term of its details with its value. */
-async function expectEvent(row: Locator, event: string, details: readonly (readonly [string, string | RegExp])[]): Promise<void> {
-  const cells = row.getByRole("cell");
-  await expect(cells).toHaveCount(3);
-  await expect(cells.nth(0)).toHaveText(INSTANT, { useInnerText: true });
-  await expect(cells.nth(1)).toHaveText(event, { useInnerText: true });
-  await expect(cells.nth(2).locator("dt")).toHaveText(details.map(([term]) => term));
-  await expect(cells.nth(2).locator("dd")).toHaveText(details.map(([, value]) => value));
-}
 
 test("a sign-in, a failed sign-in and a password change, newest first, in the table's words (K1)", async ({ page }) => {
   const email = newAddress("sam.strand");
@@ -57,24 +44,17 @@ test("a sign-in, a failed sign-in and a password change, newest first, in the ta
   await page.getByRole("link", { name: t("user-menu.nortfox-id"), exact: true }).click();
   await sideMenu(page).getByRole("link", { name: t("me.sections.activity"), exact: true }).click();
   await expect(page.getByRole("heading", { level: 2, name: t("me.sections.activity"), exact: true })).toBeVisible();
-  const table = page.getByRole("table");
-  await expect(table.getByRole("columnheader")).toHaveText([t("me.activity.time"), t("me.activity.event"), t("me.activity.details")]);
-  // The first row holds the columns' headers.
-  const rows = table.getByRole("row");
-  await expectEvent(rows.nth(1), t("me.activity.kind.password-changed"), [[t("me.activity.term.ip-address"), ADDRESS]]);
-  await expectEvent(rows.nth(2), `${t("me.activity.kind.sign-in")} ${t("me.activity.outcome.succeeded")}`, [
-    [t("me.activity.term.method"), t("me.activity.method.password-email")],
-    [t("me.activity.term.second-step"), t("me.activity.second-step.totp")],
-    [t("me.activity.term.application"), t("me.activity.application.web")],
-    [t("me.activity.term.ip-address"), ADDRESS],
-  ]);
-  await expectEvent(rows.nth(3), `${t("me.activity.kind.sign-in")} ${t("me.activity.outcome.failed")}`, [
-    [t("me.activity.term.method"), t("me.activity.method.password-email")],
-    [t("me.activity.term.second-step"), t("me.activity.second-step.none")],
-    [t("me.activity.term.application"), t("me.activity.application.web")],
-    [t("me.activity.term.ip-address"), ADDRESS],
-  ]);
+  await expect(page.getByRole("heading", { level: 3, name: t("me.activity.title"), exact: true })).toBeVisible();
+  await expect(page.getByText(t("me.activity.intro"), { exact: true })).toBeVisible();
+  const list = page.getByRole("main").getByRole("list");
+  // The three newest cards.
+  const three = [t("me.activity.kind.password-changed"), t("me.activity.sign-in.succeeded"), t("me.activity.sign-in.failed")];
+  for (const [index, event] of three.entries()) {
+    const card = list.getByRole("listitem").nth(index);
+    await expect(card.locator("p")).toHaveText(event);
+    await expect(card.locator("time")).toHaveText(INSTANT);
+  }
+  await expect(page.getByRole("table")).toHaveCount(0);
   // Nothing of the person's passwords stands in the list.
-  const shown = await table.innerText();
-  expect(shown).not.toContain("lösenord i webbsviten");
+  expect(await list.innerText()).not.toContain("lösenord i webbsviten");
 });

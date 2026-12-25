@@ -29,7 +29,7 @@ export interface ProfileSection {
 /** The sections that are built, in the side menu's order. */
 export const PROFILE_SECTIONS: readonly ProfileSection[] = [
   { path: "/me", name: t("me.sections.personal"), heading: t("me.personal.title"), read: t("me.personal.settings") },
-  { path: "/me/activity", name: t("me.sections.activity"), heading: t("me.sections.activity"), read: t("me.activity.kind.sign-in") },
+  { path: "/me/activity", name: t("me.sections.activity"), heading: t("me.sections.activity"), read: t("me.activity.sign-in.succeeded") },
   { path: "/me/about", name: t("me.sections.about"), heading: t("me.sections.about"), read: t("me.about.yours") },
 ];
 

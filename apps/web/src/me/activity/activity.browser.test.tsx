@@ -1,20 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Kontoaktivitet (issue #148, K2, K3 and K5; docs/design/screens/
-// profile.md, section 3): each kind of event with its words and its
-// details, as the issue's table gives them; the names of the providers and
-// the companies, which other calls give; an MCP client's name, which the
-// client gave itself, quoted and isolated, so it never reads as the web app
-// and reorders nothing around it; every name that somebody else wrote, in a
-// box that it paints nothing outside; the table's column headers, and its
-// stacked cells under 768 px, each with its header as a label; and the time
-// in the browser's time zone (plan G23). The people, the companies, the
-// clients and the addresses are made up.
+// profile.md, section 3): a list with one card for each event, under its
+// heading and its line; each kind of event with its words and the one thing
+// it is about, as the issue's table gives them, in both languages, and
+// nothing else that the server gives, such as an IP address; the words
+// alone when the event lacks its thing; the names of the providers, which
+// other calls give; an MCP client's name, which the client gave itself, in
+// quotes, so it never reads as the page's own words; every name that
+// somebody else wrote, isolated, so it reorders nothing around it, in a box
+// that it paints nothing outside; and the time in the browser's time zone
+// (plan G23). The people, the companies, the clients and the addresses are
+// made up.
 
 import type { AccountEvent, AccountEventDetails, LoginMethods, Me, OidcLink, Operations } from "@nortfox/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { COMPANY, COMPANY_B, NO_METHODS, SESSION, SESSION_IN_COMPANY, companiesPage, deferred, madeUpCompanies, meIn, refusal } from "../../../test/fake-client.ts";
+import { COMPANY, COMPANY_B, NO_METHODS, SESSION, SESSION_IN_COMPANY, deferred, meIn, refusal } from "../../../test/fake-client.ts";
 import { ME_TEXTS, profileClient } from "../../../test/profile.ts";
 import { renderApp } from "../../../test/render-app.tsx";
 
@@ -23,50 +25,35 @@ const { t } = ME_TEXTS.sv;
 /** An address of the block that is kept for documents (RFC 5737). */
 const ADDRESS = "192.0.2.7";
 const AT = "2026-11-28T10:02:00Z";
+const UNTIL = "2026-11-28T10:17:00Z";
 /** An MCP client, as it named itself. */
 const CLIENT = { application: "mcp-client", clientId: "nfk_AAAAAAAAAAAAAAAAAAAAAA", clientName: "Räkenskapsassistenten" } as const;
-const CLIENT_LINE = "MCP-klient ”Räkenskapsassistenten”";
 const IDS = { tokenId: "0c0ffee0-0000-4000-8000-0000000000b1", consentId: "0c0ffee0-0000-4000-8000-0000000000b2" } as const;
 const GOOGLE: LoginMethods = { bankId: false, oidcProviders: [{ id: "google", name: "Google", kind: "google" }], logos: [] };
 
 const event = (kind: AccountEvent["kind"], details: AccountEventDetails = {}, at = AT): AccountEvent => ({ kind, at, details });
 
-/** Shows Kontoaktivitet with the events, to a person of one company, on an install with one provider. */
-async function show(events: readonly AccountEvent[], more: Partial<Operations> = {}) {
+/** Shows Kontoaktivitet with the events, to a person of one company, on an install with one provider. Any call but these fails the test, so no list of companies is read. */
+async function show(events: readonly AccountEvent[], more: Partial<Operations> = {}, language: "sv" | "en" = "sv") {
   return renderApp(
-    profileClient(SESSION_IN_COMPANY, {
-      listMyActivity: () => Promise.resolve({ events }),
-      getLoginMethods: () => Promise.resolve(GOOGLE),
-      listCompanies: () => Promise.resolve(companiesPage([COMPANY])),
-      ...more,
-    }),
+    profileClient(
+      { ...SESSION_IN_COMPANY, user: { ...SESSION_IN_COMPANY.user, language } },
+      { listMyActivity: () => Promise.resolve({ events }), getLoginMethods: () => Promise.resolve(GOOGLE), ...more },
+    ),
     "/me/activity",
   );
 }
 
-interface ShownEvent {
-  readonly time: string;
-  readonly event: string;
-  readonly details: readonly (readonly [string, string])[];
-}
+/** The events' cards, in the list's order. */
+const cards = () => [...document.querySelectorAll<HTMLElement>("#content li")];
+/** What each card says happened, and with what. */
+const lines = () => cards().map((card) => card.querySelector("p")?.textContent);
+/** The time of each card. */
+const times = () => cards().map((card) => card.querySelector("time")?.textContent);
 
-/** The rows of the table, as it shows them, without the labels of stacked cells, which aria-hidden marks. */
-function rows(): ShownEvent[] {
-  const words = (cell: Element | null | undefined) => {
-    const copy = cell?.cloneNode(true) as Element | undefined;
-    copy?.querySelectorAll("[data-slot=cell-label]").forEach((label) => {
-      label.remove();
-    });
-    return copy?.textContent ?? "";
-  };
-  return [...document.querySelectorAll("[data-slot=table-body] [data-slot=table-row]")].map((row) => {
-    const [time, what, details] = row.querySelectorAll("[data-slot=table-cell]");
-    return { time: words(time), event: words(what), details: [...(details?.querySelectorAll("dl > div") ?? [])].map((line) => [line.querySelector("dt")?.textContent ?? "", line.querySelector("dd")?.textContent ?? ""] as const) };
-  });
-}
-
-/** The details of the only event. */
-const details = () => rows()[0]?.details;
+/** Has the browser give a time zone as its own. */
+const inTheZone = (timeZone: string) =>
+  vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockReturnValue({ ...new Intl.DateTimeFormat("sv").resolvedOptions(), timeZone });
 
 beforeEach(async () => {
   await page.viewport(1280, 800);
@@ -78,363 +65,338 @@ afterEach(async () => {
   document.documentElement.lang = "sv";
 });
 
-const IP = ["IP-adress", ADDRESS] as const;
-
-/** Each kind of event of the issue's table, one line each: its facts, its words, and its details in order. */
-const KINDS: readonly (readonly [AccountEvent["kind"], AccountEventDetails, string, readonly (readonly [string, string])[]])[] = [
-  ["sign-in", { method: "password-email", secondStep: "totp", application: "web", ipAddress: ADDRESS, outcome: "succeeded" }, "Inloggning via NortFox IDLyckades", [["Identifiering", "Lösenord"], ["Andra steget", "Kod från appen"], ["Applikation", "Webb"], IP]],
-  ["sign-in", { method: "password-personnummer", secondStep: "known-device", application: "web", ipAddress: ADDRESS, outcome: "succeeded" }, "Inloggning via NortFox IDLyckades", [["Identifiering", "Lösenord"], ["Andra steget", "Känd enhet"], ["Applikation", "Webb"], IP]],
-  ["sign-in", { method: "password-email", application: "web", ipAddress: ADDRESS, outcome: "failed" }, "Inloggning via NortFox IDMisslyckades", [["Identifiering", "Lösenord"], ["Andra steget", "Inget"], ["Applikation", "Webb"], IP]],
-  ["sign-in", { method: "bankid", ...CLIENT, outcome: "succeeded" }, "Inloggning via NortFox IDLyckades", [["Identifiering", "BankID"], ["Andra steget", "Inget"], ["Applikation", CLIENT_LINE]]],
-  ["sign-in-locked", { step: "totp", until: "2020-01-02T10:17:00Z" }, "Inloggning spärrad", [["Steg", "Kod från appen"], ["Spärren upphörde", "2020-01-02 11:17"]]],
-  ["verification-locked", { until: "2020-01-02T10:17:00Z" }, "Verifiering spärrad", [["Spärren upphörde", "2020-01-02 11:17"]]],
-  ["recovery-locked", { until: "2020-01-02T10:17:00Z" }, "Återställning spärrad", [["Spärren upphörde", "2020-01-02 11:17"]]],
-  ["logout", {}, "Utloggning", []],
-  ["password-changed", { ipAddress: ADDRESS }, "Lösenordet ändrat", [IP]],
-  ["password-reset", { ipAddress: ADDRESS }, "Lösenordet återställt", [IP]],
-  ["email-changed", { ipAddress: ADDRESS }, "E-postadress ändrades", [IP]],
-  ["mobile-changed", { ipAddress: ADDRESS }, "Mobilnummer ändrat", [IP]],
-  ["personal-identity-number-added", { ipAddress: ADDRESS }, "Personnummer tillagt", [IP]],
-  ["totp-changed", { ipAddress: ADDRESS }, "Autentiseringsapp bytt", [IP]],
-  ["two-step-changed", { twoStep: "every_login", ipAddress: ADDRESS }, "Tvåstegsverifiering ändrad", [["Fråga efter koden från appen", "Vid varje inloggning"], IP]],
-  ["two-step-changed", { twoStep: "new_device_90_days", ipAddress: ADDRESS }, "Tvåstegsverifiering ändrad", [["Fråga efter koden från appen", "På nya enheter och var 90:e dag på en känd enhet"], IP]],
-  ["recovery-code-made", { ipAddress: ADDRESS }, "Återställningskod skapad", [IP]],
-  ["recovery-code-used", { ipAddress: ADDRESS }, "Återställningskod använd", [IP]],
-  ["api-token-created", { companyId: COMPANY.id, tokenId: IDS.tokenId, name: "Nattens export", scopes: ["bookkeeping", "settings"] }, "API-nyckel skapad", [["Företag", COMPANY.name], ["Namn", "Nattens export"], ["Behörigheter", "Bokföring, Inställningar"]]],
-  ["api-token-revoked", { companyId: COMPANY.id, tokenId: IDS.tokenId, name: "Nattens export", scopes: ["bookkeeping"] }, "API-nyckel återkallad", [["Företag", COMPANY.name], ["Namn", "Nattens export"], ["Behörigheter", "Bokföring"]]],
-  ["consent-given", { companyId: COMPANY.id, consentId: IDS.consentId, scopes: ["bookkeeping"], ...CLIENT }, "Program fick åtkomst", [["Företag", COMPANY.name], ["Applikation", CLIENT_LINE], ["Behörigheter", "Bokföring"]]],
-  ["consent-revoked", { companyId: COMPANY.id, consentId: IDS.consentId, scopes: ["bookkeeping"], ...CLIENT }, "Programmets åtkomst återkallad", [["Företag", COMPANY.name], ["Applikation", CLIENT_LINE], ["Behörigheter", "Bokföring"]]],
-  ["mcp-token-revoked", { companyId: COMPANY.id, consentId: IDS.consentId, ...CLIENT, token: "access", ipAddress: ADDRESS }, "Programmets nyckel återkallad", [["Företag", COMPANY.name], ["Applikation", CLIENT_LINE], ["Nyckel", "Åtkomstnyckel"], IP]],
-  ["mcp-token-revoked", { companyId: COMPANY.id, consentId: IDS.consentId, ...CLIENT, token: "refresh", ipAddress: ADDRESS }, "Programmets nyckel återkallad", [["Företag", COMPANY.name], ["Applikation", CLIENT_LINE], ["Nyckel", "Förnyelsenyckel"], IP]],
-  ["refresh-token-reused", { clientId: CLIENT.clientId, clientName: CLIENT.clientName, ipAddress: ADDRESS }, "Återanvänd nyckel stoppad", [["Applikation", CLIENT_LINE], IP]],
-  ["company-created", { companyId: COMPANY_B.id, name: COMPANY_B.name }, "Företag skapat", [["Företag", COMPANY_B.name]]],
-  ["company-left", { companyId: COMPANY_B.id, name: COMPANY_B.name }, "Lämnade företag", [["Företag", COMPANY_B.name]]],
-  ["oidc-linked", { provider: "google", accountLabel: "elin@example.com", ipAddress: ADDRESS }, "Konto kopplat", [["Konto", "Google, elin@example.com"], IP]],
-  ["oidc-unlinked", { provider: "google", accountLabel: "elin@example.com", ipAddress: ADDRESS }, "Konto bortkopplat", [["Konto", "Google, elin@example.com"], IP]],
+/** Each kind of event of the issue's table: the facts that the server gives with it, and its line in Swedish and in English. */
+const KINDS: readonly (readonly [AccountEvent["kind"], AccountEventDetails, string, string])[] = [
+  ["sign-in", { method: "password-email", secondStep: "totp", application: "web", ipAddress: ADDRESS, outcome: "succeeded" }, "Inloggning via NortFox ID", "Sign-in with NortFox ID"],
+  ["sign-in", { method: "password-personnummer", application: "web", ipAddress: ADDRESS, outcome: "failed" }, "Misslyckad inloggning via NortFox ID", "Failed sign-in with NortFox ID"],
+  ["sign-in", { method: "bankid", ...CLIENT, ipAddress: ADDRESS, outcome: "succeeded" }, "Inloggning via NortFox ID - MCP-klient ”Räkenskapsassistenten”", "Sign-in with NortFox ID - MCP client “Räkenskapsassistenten”"],
+  ["sign-in", { method: "password-email", ...CLIENT, ipAddress: ADDRESS, outcome: "failed" }, "Misslyckad inloggning via NortFox ID - MCP-klient ”Räkenskapsassistenten”", "Failed sign-in with NortFox ID - MCP client “Räkenskapsassistenten”"],
+  ["sign-in-locked", { step: "totp", until: UNTIL }, "Inloggning spärrades", "Sign-in locked"],
+  ["verification-locked", { until: UNTIL }, "Verifiering spärrades", "Verification locked"],
+  ["recovery-locked", { until: UNTIL }, "Återställning spärrades", "Recovery locked"],
+  ["logout", {}, "Utloggning", "Logout"],
+  ["password-changed", { ipAddress: ADDRESS }, "Lösenord ändrades", "Password changed"],
+  ["password-reset", { ipAddress: ADDRESS }, "Lösenord återställdes", "Password reset"],
+  ["email-changed", { ipAddress: ADDRESS }, "E-postadress ändrades", "Email address changed"],
+  ["mobile-changed", { ipAddress: ADDRESS }, "Mobilnummer ändrades", "Mobile number changed"],
+  ["personal-identity-number-added", { ipAddress: ADDRESS }, "Personnummer lades till", "Personal identity number added"],
+  ["totp-changed", { ipAddress: ADDRESS }, "Autentiseringsapp byttes", "Authenticator app replaced"],
+  ["two-step-changed", { twoStep: "every_login", ipAddress: ADDRESS }, "Tvåstegsverifiering ändrades - Vid varje inloggning", "Two-step verification changed - At every sign-in"],
+  [
+    "two-step-changed",
+    { twoStep: "new_device_90_days", ipAddress: ADDRESS },
+    "Tvåstegsverifiering ändrades - På nya enheter och var 90:e dag på en känd enhet",
+    "Two-step verification changed - On new devices, and every 90 days on a known device",
+  ],
+  ["recovery-code-made", { ipAddress: ADDRESS }, "Återställningskod skapades", "Recovery code made"],
+  ["recovery-code-used", { ipAddress: ADDRESS }, "Återställningskod användes", "Recovery code used"],
+  ["api-token-created", { companyId: COMPANY.id, tokenId: IDS.tokenId, name: "Nattens export", scopes: ["bookkeeping", "settings"] }, "API-nyckel skapades - Nattens export", "API key made - Nattens export"],
+  ["api-token-revoked", { companyId: COMPANY.id, tokenId: IDS.tokenId, name: "Nattens export", scopes: ["bookkeeping"] }, "API-nyckel återkallades - Nattens export", "API key revoked - Nattens export"],
+  ["consent-given", { companyId: COMPANY.id, consentId: IDS.consentId, scopes: ["bookkeeping"], ...CLIENT }, "Program fick åtkomst - ”Räkenskapsassistenten”", "A program got access - “Räkenskapsassistenten”"],
+  [
+    "consent-revoked",
+    { companyId: COMPANY.id, consentId: IDS.consentId, scopes: ["bookkeeping"], ...CLIENT },
+    "Programmets åtkomst återkallades - ”Räkenskapsassistenten”",
+    "The program's access revoked - “Räkenskapsassistenten”",
+  ],
+  [
+    "mcp-token-revoked",
+    { companyId: COMPANY.id, consentId: IDS.consentId, ...CLIENT, token: "refresh", ipAddress: ADDRESS },
+    "Programmets nyckel återkallades - ”Räkenskapsassistenten”",
+    "The program's key revoked - “Räkenskapsassistenten”",
+  ],
+  ["refresh-token-reused", { clientId: CLIENT.clientId, clientName: CLIENT.clientName, ipAddress: ADDRESS }, "Återanvänd nyckel stoppades - ”Räkenskapsassistenten”", "A reused key stopped - “Räkenskapsassistenten”"],
+  ["company-created", { companyId: COMPANY_B.id, name: COMPANY_B.name }, `Företag skapades - ${COMPANY_B.name}`, `Company made - ${COMPANY_B.name}`],
+  ["company-left", { companyId: COMPANY_B.id, name: COMPANY_B.name }, `Lämnade företag - ${COMPANY_B.name}`, `Left a company - ${COMPANY_B.name}`],
+  ["oidc-linked", { provider: "google", accountLabel: "elin@example.com", ipAddress: ADDRESS }, "Konto kopplades - Google, elin@example.com", "Account linked - Google, elin@example.com"],
+  ["oidc-unlinked", { provider: "google", accountLabel: "elin@example.com", ipAddress: ADDRESS }, "Konto kopplades bort - Google, elin@example.com", "Account unlinked - Google, elin@example.com"],
 ];
 
+const LINKS: readonly OidcLink[] = [{ provider: "forna", name: "Forna kontot", kind: "oidc", accountLabel: "elin", linkedAt: AT }];
+const linkedTo = (provider: string) => event("oidc-linked", { provider, accountLabel: "elin" });
+
 describe("Kontoaktivitet's events", () => {
-  it("each kind's words and details (K2)", async () => {
-    vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockReturnValue({ ...new Intl.DateTimeFormat("sv").resolvedOptions(), timeZone: "Europe/Stockholm" });
-    await show(KINDS.map(([kind, facts]) => event(kind, facts)));
-    await expect.poll(() => rows()).toHaveLength(KINDS.length);
-    // The names of the company and the provider come after the events.
-    await expect.poll(() => rows().map(({ event: words, details: lines }) => [words, lines])).toEqual(KINDS.map(([, , words, lines]) => [words, lines]));
+  it.each([
+    ["Swedish", "sv", 2],
+    ["English", "en", 3],
+  ] as const)("each kind's words and end: %s (K2)", async (_name, language, column) => {
+    await show(KINDS.map(([kind, facts]) => event(kind, facts)), {}, language);
+    await expect.poll(() => cards()).toHaveLength(KINDS.length);
+    // The provider's name comes after the events.
+    await expect.poll(lines).toEqual(KINDS.map((kind) => kind[column]));
   });
 
   it("has a fixture of each kind of the issue's table", () => {
     expect(new Set(KINDS.map(([kind]) => kind)).size).toBe(24);
   });
 
-  it("a sign-in's outcome is a badge in words, ok or destructive (rules.md, section 6)", async () => {
-    await show([event("sign-in", { outcome: "succeeded" }), event("sign-in", { outcome: "failed" }), event("logout")]);
-    await expect.element(page.getByText("Lyckades")).toBeVisible();
-    const tints = document.createElement("div");
-    tints.innerHTML = '<i class="bg-ok-tint text-ok-ink"></i><i class="bg-destructive-tint text-destructive-ink"></i>';
-    document.body.append(tints);
-    const looks = [...tints.children].map((one) => [getComputedStyle(one).backgroundColor, getComputedStyle(one).color]);
-    tints.remove();
-    const badges = [...document.querySelectorAll("[data-slot=badge]")];
-    expect(badges.map((badge) => badge.textContent)).toEqual(["Lyckades", "Misslyckades"]);
-    expect(badges.map((badge) => [getComputedStyle(badge).backgroundColor, getComputedStyle(badge).color])).toEqual(looks);
+  it("an event that lacks its thing shows its words alone, with no hyphen after them (K2)", async () => {
+    const kinds = ["sign-in", "two-step-changed", "api-token-created", "api-token-revoked", "consent-given", "consent-revoked", "mcp-token-revoked", "refresh-token-reused", "company-created", "company-left", "oidc-linked", "oidc-unlinked"] as const;
+    await show(kinds.map((kind) => event(kind)));
+    await expect.poll(lines).toEqual([
+      "Inloggning via NortFox ID",
+      "Tvåstegsverifiering ändrades",
+      "API-nyckel skapades",
+      "API-nyckel återkallades",
+      "Program fick åtkomst",
+      "Programmets åtkomst återkallades",
+      "Programmets nyckel återkallades",
+      "Återanvänd nyckel stoppades",
+      "Företag skapades",
+      "Lämnade företag",
+      "Konto kopplades",
+      "Konto kopplades bort",
+    ]);
   });
 
-  it("a lock's step and its end, upphör ahead and upphörde after (K2)", async () => {
-    await show([event("sign-in-locked", { step: "password", until: "2999-01-02T10:17:00Z" }), event("sign-in-locked", { step: "totp", until: "2020-01-02T10:17:00Z" })]);
-    await expect.poll(() => rows().map(({ details: lines }) => lines.map(([term]) => term))).toEqual([
-      ["Steg", "Spärren upphör"],
-      ["Steg", "Spärren upphörde"],
-    ]);
-    expect(rows().map(({ details: lines }) => lines[0]?.[1])).toEqual(["Lösenord", "Kod från appen"]);
-    // "Spärren upphör 2999-01-02 11:17" is a sentence, and every other term has its colon.
-    const ends = (term: string) => getComputedStyle(page.getByText(term, { exact: true }).first().element(), "::after").content;
-    expect(ends("Steg")).toBe('":"');
-    expect(ends("Spärren upphör")).toBe("none");
-    expect(ends("Spärren upphörde")).toBe("none");
+  it("an event that lacks a part of its thing shows the part that it has (K2)", async () => {
+    await show([event("sign-in", { application: "mcp-client", outcome: "succeeded" }), event("oidc-linked", { provider: "google" })]);
+    await expect.poll(lines).toEqual(["Inloggning via NortFox ID - MCP-klient", "Konto kopplades - Google"]);
+  });
+
+  it("no event shows an IP address or a personnummer (K2)", async () => {
+    await show(KINDS.map(([kind, facts]) => event(kind, facts)));
+    await expect.poll(() => cards()).toHaveLength(KINDS.length);
+    await expect.poll(lines).toContain("Konto kopplades - Google, elin@example.com");
+    expect(document.body.outerHTML).not.toContain(ADDRESS);
+    expect(document.body.textContent).not.toMatch(/\d{6,8}-?\d{4}(?!\d)/u);
+    expect(document.body.outerHTML).not.toContain("password-personnummer");
   });
 
   it("the empty state (K2)", async () => {
-    // No event names a provider or a company, so no name is read.
+    // No event names a provider, so no name is read.
     await renderApp(profileClient(SESSION, { listMyActivity: () => Promise.resolve({ events: [] }) }), "/me/activity");
     await expect.element(page.getByText("Inga händelser ännu.")).toBeVisible();
-    await expect.element(page.getByText("De 100 senaste händelserna för ditt NortFox ID, i alla företag. Nyast först.")).toBeVisible();
-    expect(document.querySelector("[data-slot=table]")).toBeNull();
-  });
-
-  it("OIDC events and an OIDC sign-in show the provider's name and the label, isolated (K2)", async () => {
-    await show([
-      event("sign-in", { method: "oidc", application: "web", provider: "google", accountLabel: "karin.ek@example.com", outcome: "succeeded" }),
-      event("oidc-linked", { provider: "google", accountLabel: "karin.ek@example.com" }),
-      event("oidc-unlinked", { provider: "google", accountLabel: "karin.ek@example.com" }),
-    ]);
-    await expect.poll(() => rows().map(({ details: lines }) => lines[0])).toEqual([
-      ["Identifiering", "Google, karin.ek@example.com"],
-      ["Konto", "Google, karin.ek@example.com"],
-      ["Konto", "Google, karin.ek@example.com"],
-    ]);
-    expect([...document.querySelectorAll("bdi")].map((one) => one.textContent)).toEqual(Array.from({ length: 3 }, () => "karin.ek@example.com"));
-  });
-
-  const LINKS: readonly OidcLink[] = [{ provider: "forna", name: "Forna kontot", kind: "oidc", accountLabel: "elin", linkedAt: AT }];
-  const named = (provider: string) => event("oidc-linked", { provider, accountLabel: "elin" });
-
-  it("a provider's name from the login methods, else the links, else its id (K2)", async () => {
-    const getMe = vi.fn(() => Promise.resolve<Me>({ ...meIn(SESSION_IN_COMPANY, []), oidcLinks: LINKS }));
-    await show([named("google"), named("forna"), named("borta")], { getMe });
-    await expect.poll(() => rows().map(({ details: lines }) => lines[0]?.[1])).toEqual(["Google, elin", "Forna kontot, elin", "borta, elin"]);
-  });
-
-  it.each([
-    ["no event names a provider", [event("logout")], undefined, [0, 0]],
-    ["the login methods have it", [named("google")], "Google, elin", [1, 0]],
-    ["the login methods lack it", [named("google"), named("forna")], "Google, elin", [1, 1]],
-  ] as const)("reads getLoginMethods and getMe for a provider's name only when it needs them: %s (K2)", async (_case, events, shown, calls) => {
-    const getMe = vi.fn(() => Promise.resolve(meIn(SESSION_IN_COMPANY, [])));
-    const getLoginMethods = vi.fn(() => Promise.resolve(GOOGLE));
-    await show(events, { getMe, getLoginMethods });
-    await expect.poll(() => rows()).toHaveLength(events.length);
-    await expect.poll(() => details()?.[0]?.[1]).toBe(shown);
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect([getLoginMethods.mock.calls.length, getMe.mock.calls.length]).toEqual(calls);
-  });
-
-  it("reads no list of companies for a company that was made or left, whose event holds its name (K2)", async () => {
-    const listCompanies = vi.fn(() => Promise.resolve(companiesPage([COMPANY])));
-    await show([event("company-created", { companyId: COMPANY.id, name: COMPANY.name }), event("company-left", { companyId: COMPANY_B.id, name: COMPANY_B.name })], { listCompanies });
-    await expect.poll(() => rows().map(({ details: lines }) => lines)).toEqual([[["Företag", COMPANY.name]], [["Företag", COMPANY_B.name]]]);
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(listCompanies).not.toHaveBeenCalled();
-  });
-
-  it("shows the events, with a provider's id and no Företag line, when the calls that give the names fail (K2)", async () => {
-    const failed = () => Promise.reject(refusal(500, "internal-error", t("problem.internal-error")));
-    await show([named("google"), event("consent-given", { companyId: COMPANY.id, scopes: ["bookkeeping"], ...CLIENT })], { getLoginMethods: failed, getMe: failed, listCompanies: failed });
-    await expect.poll(() => rows().map(({ details: lines }) => lines)).toEqual([[["Konto", "google, elin"]], [["Applikation", CLIENT_LINE], ["Behörigheter", "Bokföring"]]]);
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(page.getByRole("alert").elements()).toEqual([]);
-  });
-
-  it("token and consent events name the company only when listCompanies lists it (K2)", async () => {
-    const left = madeUpCompanies(1)[0]?.id ?? "";
-    const listCompanies = vi.fn(() => Promise.resolve(companiesPage([COMPANY])));
-    const facts = (companyId: string) => ({ companyId, name: "Nattens export", scopes: ["bookkeeping"] });
-    await show(
-      [event("api-token-created", facts(COMPANY.id)), event("api-token-created", facts(left)), event("consent-given", { companyId: left, scopes: ["bookkeeping"], ...CLIENT }), event("mcp-token-revoked", { companyId: left, ...CLIENT, token: "access" })],
-      { listCompanies },
-    );
-    await expect.poll(() => rows().map(({ details: lines }) => lines.map(([term]) => term))).toEqual([
-      ["Företag", "Namn", "Behörigheter"],
-      ["Namn", "Behörigheter"],
-      ["Applikation", "Behörigheter"],
-      ["Applikation", "Nyckel"],
-    ]);
-    expect(details()?.[0]).toEqual(["Företag", COMPANY.name]);
-    expect(listCompanies).toHaveBeenCalledTimes(1);
-    expect(listCompanies).toHaveBeenCalledWith({ limit: 500 }, expect.anything());
-  });
-
-  it("finds a company that the list's first page lacks on the next one, from its cursor (K2)", async () => {
-    const [far = COMPANY] = madeUpCompanies(1);
-    const listCompanies = vi.fn((input: Parameters<Operations["listCompanies"]>[0]) => Promise.resolve(input?.cursor === undefined ? companiesPage([COMPANY], 2, "the-next-page") : companiesPage([far], 2)));
-    await show([event("api-token-created", { companyId: far.id, name: "Nattens export", scopes: ["bookkeeping"] })], { listCompanies });
-    await expect.poll(() => details()?.[0]).toEqual(["Företag", far.name]);
-    expect(listCompanies.mock.calls.map(([input]) => input)).toEqual([{ limit: 500 }, { limit: 500, cursor: "the-next-page" }]);
-  });
-
-  it("no event shows a personnummer (K2)", async () => {
-    // A sign-in with a personnummer says "Lösenord", as one with the e-mail address does.
-    await show(KINDS.map(([kind, facts]) => event(kind, facts)));
-    await expect.poll(() => rows()).toHaveLength(KINDS.length);
-    expect(document.body.textContent).not.toMatch(/\d{6,8}-?\d{4}(?!\d)/u);
-    expect(document.body.textContent).not.toContain("password-personnummer");
-  });
-
-  it("Behörigheter shows each scope's label, and a name with no label as it is, in bdi (K2)", async () => {
-    await show([event("api-token-created", { name: "Nattens export", scopes: ["bookkeeping", "made-up-scope", "toString", "settings"] })]);
-    await expect.poll(details).toEqual([["Namn", "Nattens export"], ["Behörigheter", "Bokföring, made-up-scope, toString, Inställningar"]]);
-    const scopes = [...document.querySelectorAll("dl > div")].at(-1);
-    expect([...(scopes?.querySelectorAll("bdi") ?? [])].map((one) => one.textContent)).toEqual(["made-up-scope", "toString"]);
+    await expect.element(page.getByRole("heading", { level: 3, name: "Senaste aktiviteten på ditt konto", exact: true })).toBeVisible();
+    expect(cards()).toEqual([]);
   });
 
   it("a kind or a value that this page has no words for, as after an upgrade, shows as the server names it", async () => {
-    await show([event("made-up-kind" as AccountEvent["kind"], { ipAddress: ADDRESS }), event("toString" as AccountEvent["kind"]), event("sign-in", { method: "made-up-method", secondStep: "constructor", application: "made-up-application" as "web" })]);
-    await expect.poll(() => rows().map(({ event: words, details: lines }) => [words, lines])).toEqual([
-      ["made-up-kind", []],
-      ["toString", []],
-      ["Inloggning via NortFox ID", [["Identifiering", "made-up-method"], ["Andra steget", "constructor"], ["Applikation", "made-up-application"]]],
-    ]);
-  });
-
-  it("an event that lacks a fact shows no line for it", async () => {
     await show([
-      event("sign-in"),
-      event("sign-in-locked"),
-      event("two-step-changed"),
-      event("api-token-created"),
-      event("consent-given"),
-      event("mcp-token-revoked"),
-      event("refresh-token-reused"),
-      event("company-created"),
-      event("oidc-linked"),
-      event("consent-given", { application: "mcp-client" }),
-      event("sign-in", { method: "oidc" }),
-      event("oidc-linked", { provider: "google" }),
+      event("made-up-kind" as AccountEvent["kind"], { name: "Nattens export" }),
+      event("toString" as AccountEvent["kind"]),
+      event("sign-in", { outcome: "made-up-outcome" as "failed" }),
+      event("sign-in", { ...CLIENT, application: "made-up-application" as "web", outcome: "succeeded" }),
+      event("sign-in", { application: "constructor" as "web", outcome: "succeeded" }),
+      event("two-step-changed", { twoStep: "made-up-choice" as "every_login" }),
     ]);
-    await expect.poll(() => rows().map(({ details: lines }) => lines)).toEqual([
-      [["Andra steget", "Inget"]], [], [], [], [], [], [], [], [],
-      [["Applikation", "MCP-klient"]],
-      [["Identifiering", "Kopplat konto"], ["Andra steget", "Inget"]],
-      [["Konto", "Google"]],
+    await expect.poll(lines).toEqual([
+      "made-up-kind",
+      "toString",
+      "made-up-outcome",
+      "Inloggning via NortFox ID - made-up-application ”Räkenskapsassistenten”",
+      "Inloggning via NortFox ID - constructor",
+      "Tvåstegsverifiering ändrades - made-up-choice",
     ]);
   });
 });
 
-describe("the name of an MCP client (K3)", () => {
-  /** The value of the line "Applikation". */
-  const application = (row: number) => document.querySelectorAll("[data-slot=table-body] [data-slot=table-row]").item(row).querySelector("dd");
-
-  /** The texts under an element, in order, but for the spaces between them. */
-  const textsOf = (element: Element | null | undefined) => {
-    const texts: Node[] = [];
-    const walker = document.createTreeWalker(element ?? document.body, NodeFilter.SHOW_TEXT);
-    while (walker.nextNode() !== null) {
-      if (walker.currentNode.textContent?.trim() !== "") {
-        texts.push(walker.currentNode);
-      }
-    }
-    return texts;
-  };
-
-  it("a client named Webb reads apart from the web app (K3)", async () => {
-    await show([event("consent-given", { ...CLIENT, clientName: "Webb" }), event("sign-in", { application: "web" })]);
-    await expect.poll(() => rows()[0]?.details).toEqual([["Applikation", "MCP-klient ”Webb”"]]);
-    expect(rows()[1]?.details).toContainEqual(["Applikation", "Webb"]);
-    expect(application(0)?.querySelector("bdi")?.textContent).toBe("Webb");
+describe("the name of a provider", () => {
+  it("oidc-linked and oidc-unlinked show the provider's name and the label (K2)", async () => {
+    const facts = { provider: "google", accountLabel: "karin.ek@example.com" } as const;
+    await show([event("oidc-linked", facts), event("oidc-unlinked", facts)]);
+    await expect.poll(lines).toEqual(["Konto kopplades - Google, karin.ek@example.com", "Konto kopplades bort - Google, karin.ek@example.com"]);
+    expect([...document.querySelectorAll("bdi")].map((one) => one.textContent)).toEqual(["karin.ek@example.com", "karin.ek@example.com"]);
   });
 
-  it("U+202E in a client's name does not reorder the text around it (K3)", async () => {
+  it("a provider's name from the login methods, else the links, else its id (K2)", async () => {
+    const getMe = vi.fn(() => Promise.resolve<Me>({ ...meIn(SESSION_IN_COMPANY, []), oidcLinks: LINKS }));
+    await show([linkedTo("google"), linkedTo("forna"), linkedTo("borta")], { getMe });
+    await expect.poll(lines).toEqual(["Konto kopplades - Google, elin", "Konto kopplades - Forna kontot, elin", "Konto kopplades - borta, elin"]);
+  });
+
+  it("shows the provider's id on an install that offers none and links none", async () => {
+    await show([linkedTo("forna")], { getLoginMethods: () => Promise.resolve(NO_METHODS), getMe: () => Promise.resolve(meIn(SESSION_IN_COMPANY, [])) });
+    await expect.poll(lines).toEqual(["Konto kopplades - forna, elin"]);
+  });
+
+  it.each([
+    // An OIDC sign-in names its provider too, which its line does not show.
+    ["no event shows a provider", [event("logout"), event("sign-in", { method: "oidc", provider: "google", accountLabel: "elin", outcome: "succeeded" })], "Utloggning", [0, 0]],
+    ["the login methods have it", [linkedTo("google")], "Konto kopplades - Google, elin", [1, 0]],
+    ["the login methods lack it", [linkedTo("google"), linkedTo("forna")], "Konto kopplades - Google, elin", [1, 1]],
+  ] as const)("reads getLoginMethods and getMe for a provider's name only when it needs them: %s (K2)", async (_case, events, first, calls) => {
+    const getMe = vi.fn(() => Promise.resolve(meIn(SESSION_IN_COMPANY, [])));
+    const getLoginMethods = vi.fn(() => Promise.resolve(GOOGLE));
+    await show(events, { getMe, getLoginMethods });
+    await expect.poll(() => cards()).toHaveLength(events.length);
+    await expect.poll(() => lines()[0]).toBe(first);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect([getLoginMethods.mock.calls.length, getMe.mock.calls.length]).toEqual(calls);
+  });
+
+  it("shows the events before the calls that give the names have answered, and with a provider's id when they fail (K2)", async () => {
+    const methods = deferred<LoginMethods>();
+    await show([linkedTo("google"), event("logout")], { getLoginMethods: () => methods.promise, getMe: () => Promise.reject(refusal(500, "internal-error", t("problem.internal-error"))) });
+    await expect.poll(lines).toEqual(["Konto kopplades - google, elin", "Utloggning"]);
+    methods.reject(refusal(500, "internal-error", t("problem.internal-error")));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(lines()).toEqual(["Konto kopplades - google, elin", "Utloggning"]);
+    expect(page.getByRole("alert").elements()).toEqual([]);
+  });
+});
+
+/** The texts under an element, in order, but for the spaces between them. */
+function textsOf(element: Element | null | undefined): Node[] {
+  const texts: Node[] = [];
+  const walker = document.createTreeWalker(element ?? document.body, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode() !== null) {
+    if (walker.currentNode.textContent?.trim() !== "") {
+      texts.push(walker.currentNode);
+    }
+  }
+  return texts;
+}
+
+/** Where a text stands. */
+function placeOf(text: Node): DOMRect {
+  const range = document.createRange();
+  range.selectNodeContents(text);
+  return range.getBoundingClientRect();
+}
+
+/** The pixels of an element, as the page paints them. */
+async function pixelsOf(element: Element): Promise<ImageData> {
+  const png = Uint8Array.from(atob(await page.screenshot({ element, save: false })), (character) => character.charCodeAt(0));
+  const image = await createImageBitmap(new Blob([png], { type: "image/png" }));
+  const context = new OffscreenCanvas(image.width, image.height).getContext("2d");
+  if (context === null) {
+    throw new Error("The browser gives no canvas.");
+  }
+  context.drawImage(image, 0, 0);
+  return context.getImageData(0, 0, image.width, image.height);
+}
+
+/** An event of each kind of name that somebody else wrote: whose it is, the event with that name, and the page's words before and after it. */
+const WRITTEN: readonly (readonly [string, (name: string) => AccountEvent, string, string])[] = [
+  ["a client's", (name) => event("sign-in", { ...CLIENT, clientName: name, outcome: "succeeded" }), "Inloggning via NortFox ID - MCP-klient ”", "”"],
+  ["a key's", (name) => event("api-token-created", { name }), "API-nyckel skapades - ", ""],
+  ["a company's", (name) => event("company-left", { companyId: COMPANY_B.id, name }), "Lämnade företag - ", ""],
+  ["an account's", (name) => event("oidc-linked", { provider: "google", accountLabel: name }), "Konto kopplades - Google, ", ""],
+];
+
+describe("a name that somebody else wrote", () => {
+  it("a client named Webb reads apart from a sign-in on the web (K3)", async () => {
+    await show([event("sign-in", { ...CLIENT, clientName: "Webb", outcome: "succeeded" }), event("sign-in", { application: "web", outcome: "succeeded" })]);
+    await expect.poll(lines).toEqual(["Inloggning via NortFox ID - MCP-klient ”Webb”", "Inloggning via NortFox ID"]);
+    expect([...document.querySelectorAll("#content bdi")].map((one) => one.textContent)).toEqual(["Webb"]);
+  });
+
+  it.each(WRITTEN)("U+202E in a name does not reorder the text around it: %s (K3)", async (_whose, withName, before, after) => {
     // RIGHT-TO-LEFT OVERRIDE, with no end: whatever follows it in the same text would show from right to left.
     const name = "\u202Etnetsissa";
-    await show([event("refresh-token-reused", { clientId: CLIENT.clientId, clientName: name, ipAddress: ADDRESS })]);
-    await expect.poll(() => application(0)?.textContent).toBe(`MCP-klient ”${name}”`);
-    const parts = textsOf(application(0));
-    const lefts = parts.map((node) => {
-      const range = document.createRange();
-      range.selectNodeContents(node);
-      return Math.round(range.getBoundingClientRect().left);
-    });
-    expect(parts.map((node) => node.textContent)).toEqual(["MCP-klient", "”", name, "”"]);
+    await show([withName(name)]);
+    await expect.poll(lines).toEqual([`${before}${name}${after}`]);
+    const parts = textsOf(cards()[0]?.querySelector("p"));
+    const lefts = parts.map((node) => Math.round(placeOf(node).left));
     expect(lefts).toEqual([...lefts].sort((one, other) => one - other));
-    // The next fact's line starts to the right of it, or on a line below.
-    expect(rows()[0]?.details[1]).toEqual(IP);
+    expect(new Set(parts.map((node) => Math.round(placeOf(node).top))).size).toBe(1);
+    // The name is isolated, and no word of the page's stands with it.
+    expect([...document.querySelectorAll("#content bdi")].map((one) => one.textContent)).toEqual([name]);
   });
 
-  it("stands on the line of the words before it, with its quotes beside it", async () => {
+  it("a client's name stands on the line of the words before it, with its quotes beside it", async () => {
     await show([event("consent-given", { ...CLIENT })]);
-    await expect.poll(() => application(0)?.textContent).toBe(CLIENT_LINE);
-    const boxes = textsOf(application(0)).map((node) => {
-      const range = document.createRange();
-      range.selectNodeContents(node);
-      return range.getBoundingClientRect();
-    });
+    await expect.poll(lines).toEqual(["Program fick åtkomst - ”Räkenskapsassistenten”"]);
+    const boxes = textsOf(cards()[0]?.querySelector("p")).map(placeOf);
     expect(new Set(boxes.map(({ top }) => Math.round(top))).size).toBe(1);
     const [, before, name, after] = boxes;
     expect(name?.left).toBeCloseTo(before?.right ?? Number.NaN, 0);
     expect(after?.left).toBeCloseTo(name?.right ?? Number.NaN, 0);
   });
-});
-
-describe("a name that somebody else wrote", () => {
-  it("the names of a company and of a token are isolated, as profile.md, section 3, says", async () => {
-    const [company, token] = ["\u202EgalobtseT", "\u202EtropxE"];
-    await show([event("api-token-created", { companyId: COMPANY.id, name: token, scopes: ["bookkeeping"] }), event("company-left", { companyId: COMPANY_B.id, name: company })], {
-      listCompanies: () => Promise.resolve(companiesPage([{ ...COMPANY, name: company }])),
-    });
-    await expect.poll(() => rows()[0]?.details.slice(0, 2)).toEqual([["Företag", company], ["Namn", token]]);
-    expect([...document.querySelectorAll("bdi")].map((one) => one.textContent)).toEqual([company, token, company]);
-  });
 
   /** A letter, or ten blocks, with as many combining marks stacked on them as a name of 100 characters holds: registration takes them. */
   const marks = (count: number) => Array.from({ length: count }, (_, index) => ["\u0301", "\u0305", "\u033F"][index % 3]).join("");
-  const LETTER = `Z${marks(98)}`;
-  const BLOCKS = `\u2588${marks(9)}`.repeat(10);
-  const facts = { companyId: COMPANY.id, scopes: ["bookkeeping"] } as const;
+  const STACKED = [
+    ["one letter", `Z${marks(98)}`],
+    ["ten blocks", `\u2588${marks(9)}`.repeat(10)],
+  ] as const;
 
-  it.each(
-    [360, 1280].flatMap((width) => [
-      ["an MCP client", LETTER, width, event("consent-given", { ...facts, ...CLIENT, clientName: LETTER })] as const,
-      ["an MCP client", BLOCKS, width, event("consent-given", { ...facts, ...CLIENT, clientName: BLOCKS })] as const,
-      ["a token", LETTER, width, event("api-token-created", { ...facts, name: LETTER })] as const,
-      ["an account", BLOCKS, width, event("oidc-linked", { provider: "google", accountLabel: BLOCKS, ipAddress: ADDRESS })] as const,
-    ]),
-  )("marks stacked on the letters of the name of %s paint nothing outside its place: %s, at %i px", async (_whose, name, width, named) => {
-    await page.viewport(width, 740);
-    await show([event("sign-in", { method: "password-email", application: "web", ipAddress: ADDRESS, outcome: "succeeded" }), named]);
-    await expect.poll(() => rows()[1]?.details.some(([, value]) => value.includes(name))).toBe(true);
-    await expect.poll(() => rows()[1]?.details[0]?.[1]).toMatch(/^(Testbolaget Lambda AB$|Google)/u);
-    await document.fonts.ready;
-    const [above, row] = document.querySelectorAll<HTMLElement>("[data-slot=table-body] [data-slot=table-row]");
-    const written = [...(row?.querySelectorAll("bdi") ?? [])].find((one) => one.textContent === name);
-    if (above === undefined || row === undefined || written === undefined) {
-      throw new Error("The page does not show the name.");
-    }
-    // The event above, the other facts, and in the name's own line its term and the page's own words before it.
-    const own = [above, ...[...row.querySelectorAll("dl > div")].flatMap((one) => (one.contains(written) ? [...one.querySelectorAll("dt, [data-slot=own-words]")] : [one]))];
-    const looks = () => Promise.all(own.map((element) => page.screenshot({ element, save: false })));
-    const withName = await looks();
-    written.style.visibility = "hidden";
-    const without = await looks();
-    // Those that look another way without the name.
-    expect(own.filter((_one, index) => withName[index] !== without[index]).map((one) => one.textContent)).toEqual([]);
-  });
+  it.each([360, 1280].flatMap((width) => WRITTEN.flatMap(([whose, withName, before]) => STACKED.map(([what, name]) => [whose, what, width, withName(name), before, name] as const))))(
+    "marks stacked on the letters of %s name paint nothing outside its place: %s, at %i px",
+    async (_whose, _what, width, named, before, name) => {
+      await page.viewport(width, 740);
+      await show([event("logout"), named, event("logout")]);
+      await expect.poll(() => lines()[1]).toContain(`${before}${name}`);
+      const list = document.querySelector("#content li")?.parentElement;
+      const written = list?.querySelector("bdi");
+      const box = written?.closest(".overflow-clip");
+      if (list === null || list === undefined || written === null || written === undefined || box === null || box === undefined) {
+        throw new Error("The page does not show the name in a box of its own.");
+      }
+      // The fonts that the page's layout asks for are there before the pictures, so nothing moves between them.
+      list.getBoundingClientRect();
+      await document.fonts.ready;
+      // The whole list, with the name and without it: the events above and below, the page's own words before the name, and the time under it.
+      const withTheName = await pixelsOf(list);
+      written.style.visibility = "hidden";
+      const without = await pixelsOf(list);
+      expect([withTheName.width, withTheName.height]).toEqual([without.width, without.height]);
+      const place = box.getBoundingClientRect();
+      const { left, top } = list.getBoundingClientRect();
+      const [x, y] = [Math.floor(left), Math.floor(top)];
+      const changed = { inside: 0, outside: 0 };
+      for (let index = 0; index < without.data.length; index += 4) {
+        // The browser gives a card's round corner a shade more or less from one picture to the next, and a mark is close to black.
+        if ([0, 1, 2].some((channel) => Math.abs((withTheName.data[index + channel] ?? 0) - (without.data[index + channel] ?? 0)) > 16)) {
+          const [column, row] = [x + ((index / 4) % without.width), y + Math.floor(index / 4 / without.width)];
+          const inside = column >= Math.floor(place.left) && column < Math.ceil(place.right) && row >= Math.floor(place.top) && row < Math.ceil(place.bottom);
+          changed[inside ? "inside" : "outside"] += 1;
+        }
+      }
+      expect(changed.inside).toBeGreaterThan(0);
+      expect(changed.outside).toBe(0);
+    },
+  );
 });
 
-describe("Kontoaktivitet's table (K5)", () => {
-  const FACTS = { method: "password-email", secondStep: "totp", application: "web", ipAddress: ADDRESS, outcome: "succeeded" } as const;
-
-  it("a table with column headers (K5)", async () => {
-    await show([event("sign-in", FACTS), event("logout")]);
-    const table = page.getByRole("table");
-    await expect.element(table).toBeVisible();
-    expect(table.getByRole("columnheader").elements().map((head) => head.textContent)).toEqual(["Tid", "Händelse", "Detaljer"]);
-    expect(table.getByRole("row").elements()).toHaveLength(3);
-    expect(table.getByRole("row").nth(1).getByRole("cell").elements()).toHaveLength(3);
-    // From 768 px the headers are the columns', and no cell has a label of its own.
-    expect([...document.querySelectorAll("[data-slot=cell-label]")].filter((label) => label.checkVisibility())).toEqual([]);
+describe("Kontoaktivitet's list (K5)", () => {
+  it.each([
+    ["Swedish", "sv", "Kontoaktivitet", "Senaste aktiviteten på ditt konto", "Här visar vi upp till de senaste 100 händelserna på ditt konto."],
+    ["English", "en", "Account activity", "Latest activity on your account", "Here we show up to the latest 100 events on your account."],
+  ] as const)("a list with one card for each event under its h3 and its line, the event in bold and the time under it, and no table: %s (K5)", async (_name, language, section, title, intro) => {
+    inTheZone("Europe/Stockholm");
+    await show([event("password-changed", { ipAddress: ADDRESS }, "2026-11-28T10:02:00Z"), event("consent-given", { ...CLIENT }, "2026-11-27T10:02:00Z")], {}, language);
+    await expect.element(page.getByRole("heading", { level: 2, name: section, exact: true })).toBeVisible();
+    const list = page.getByRole("main").getByRole("list");
+    await expect.element(list).toBeVisible();
+    expect(list.getByRole("listitem").elements()).toHaveLength(2);
+    // The heading, the line under it, and the list under both.
+    const [heading, line] = [page.getByRole("heading", { level: 3, name: title, exact: true }).element(), page.getByText(intro, { exact: true }).element()];
+    const tops = [heading, line, ...cards()].map((one) => Math.round(one.getBoundingClientRect().top));
+    expect(tops).toEqual([...tops].sort((one, other) => one - other));
+    expect(new Set(tops).size).toBe(4);
+    for (const card of cards()) {
+      // Two lines, and nothing beside them.
+      const [what, when] = [card.querySelector("p"), card.querySelector("time")];
+      expect([...card.children]).toEqual([what, when]);
+      expect(Number(what === null ? 0 : getComputedStyle(what).fontWeight)).toBeGreaterThanOrEqual(600);
+      expect(Number(when === null ? 999 : getComputedStyle(when).fontWeight)).toBeLessThanOrEqual(400);
+      expect(when?.getBoundingClientRect().top).toBeGreaterThanOrEqual(what?.getBoundingClientRect().bottom ?? Infinity);
+      // A border all around it.
+      const { borderTopWidth, borderRightWidth, borderBottomWidth, borderLeftWidth } = getComputedStyle(card);
+      expect([borderTopWidth, borderRightWidth, borderBottomWidth, borderLeftWidth]).toEqual(["1px", "1px", "1px", "1px"]);
+    }
+    expect(times()).toEqual(["2026-11-28 11:02", "2026-11-27 11:02"]);
+    expect(page.getByRole("table").elements()).toEqual([]);
+    expect(document.querySelectorAll("table, dl, [data-slot=badge]")).toHaveLength(0);
   });
 
-  it.each([360, 767])("below the breakpoint each stacked cell keeps its header as a visible label: at %i px (K5)", async (width) => {
-    await page.viewport(width, 740);
-    await show([event("sign-in", FACTS)]);
-    const cells = page.getByRole("table").getByRole("cell");
-    await expect.element(cells.first()).toBeVisible();
-    const boxes = cells.elements().map((cell) => cell.getBoundingClientRect());
-    expect(boxes).toHaveLength(3);
-    // Each stands under the one before it.
-    expect(boxes[1]?.top).toBeGreaterThanOrEqual(boxes[0]?.bottom ?? Infinity);
-    expect(boxes[2]?.top).toBeGreaterThanOrEqual(boxes[1]?.bottom ?? Infinity);
-    const labels = cells.elements().map((cell) => cell.querySelector("[data-slot=cell-label]"));
-    expect(labels.map((label) => [label?.textContent, label?.checkVisibility(), label?.getAttribute("aria-hidden")])).toEqual([
-      ["Tid", true, "true"],
-      ["Händelse", true, "true"],
-      ["Detaljer", true, "true"],
-    ]);
-    // The columns' headers stay for a screen reader, and take no place on the screen.
-    expect(page.getByRole("columnheader").elements().map((head) => head.textContent)).toEqual(["Tid", "Händelse", "Detaljer"]);
-    expect(document.querySelector("[data-slot=table-header]")?.getBoundingClientRect().height).toBeLessThanOrEqual(1);
-    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
-  });
-
-  it.each([320, 1280])("never scrolls sideways, also with a long name of a client and a long address, at %i px (X5's half)", async (width) => {
-    await page.viewport(width, 740);
-    await show([
-      event("consent-given", { companyId: COMPANY.id, ...CLIENT, clientName: `Räkenskapsassistenten${"n".repeat(100)}`, scopes: ["bookkeeping", "settings", "companyinformation", "supplierinvoice"] }),
-      event("sign-in", { method: "oidc", provider: "google", accountLabel: `${"elin.".repeat(12)}ek@example.com`, application: "web", ipAddress: "2001:db8:1234:5678:9abc:def0:1234:5678" }),
-    ]);
-    await expect.poll(() => rows()[0]?.details[0]).toEqual(["Företag", COMPANY.name]);
-    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
-    const box = document.querySelector("[data-slot=table-container]");
-    expect(box?.scrollWidth).toBeLessThanOrEqual(box?.clientWidth ?? 0);
+  it.each(WRITTEN)("a long name breaks inside its card at 320 px: %s (K5)", async (_whose, withName, before, after) => {
+    await page.viewport(320, 740);
+    const name = `Räkenskapsassistenten${"n".repeat(100)}`;
+    await show([withName(name), event("logout")]);
+    await expect.poll(() => lines()[0]).toBe(`${before}${name}${after}`);
+    const card = cards()[0];
+    const written = textsOf(card?.querySelector("bdi")).map(placeOf)[0];
+    const inside = card?.getBoundingClientRect();
+    expect(written?.left).toBeGreaterThan(inside?.left ?? Infinity);
+    expect(written?.right).toBeLessThan(inside?.right ?? 0);
+    // It stands on more than one line, whole: its box, which clips, cuts nothing of it.
+    expect(written?.height).toBeGreaterThan(30);
+    const box = card?.querySelector("bdi")?.closest<HTMLElement>(".overflow-clip");
+    expect([box?.scrollWidth, box?.scrollHeight]).toEqual([box?.clientWidth, box?.clientHeight]);
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(320);
   });
 
   it.each([
@@ -442,18 +404,16 @@ describe("Kontoaktivitet's table (K5)", () => {
     ["America/New_York", "2026-12-24 18:30"],
     ["Pacific/Auckland", "2026-12-25 12:30"],
   ])("the time in the given zone, as rules.md writes it: %s (G23)", async (timeZone, shown) => {
-    vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockReturnValue({ ...new Intl.DateTimeFormat("sv").resolvedOptions(), timeZone });
-    await show([event("sign-in-locked", { step: "totp", until: "2026-12-24T23:30:00Z" }, "2026-12-24T23:30:00Z")]);
-    await expect.poll(() => rows()[0]?.time).toBe(shown);
-    expect(details()?.[1]?.[1]).toBe(shown);
-    const at = document.querySelector("[data-slot=table-body] time");
-    expect(at?.getAttribute("datetime")).toBe("2026-12-24T23:30:00Z");
+    inTheZone(timeZone);
+    await show([event("logout", {}, "2026-12-24T23:30:00Z")]);
+    await expect.poll(times).toEqual([shown]);
+    expect(cards()[0]?.querySelector("time")?.getAttribute("datetime")).toBe("2026-12-24T23:30:00Z");
   });
 
   it("shows the list in Stockholm's time where the browser knows no time zone, which it names Etc/Unknown and then refuses (G23)", async () => {
-    vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockReturnValue({ ...new Intl.DateTimeFormat("sv").resolvedOptions(), timeZone: "Etc/Unknown" });
+    inTheZone("Etc/Unknown");
     await show([event("logout", {}, "2026-12-24T23:30:00Z")]);
-    await expect.poll(() => rows()[0]?.time).toBe("2026-12-25 00:30");
+    await expect.poll(times).toEqual(["2026-12-25 00:30"]);
   });
 });
 
@@ -463,53 +423,27 @@ describe("the read of Kontoaktivitet", () => {
     const again = deferred<{ readonly events: readonly AccountEvent[] }>();
     const listMyActivity = vi.fn<() => Promise<{ readonly events: readonly AccountEvent[] }>>(() => Promise.resolve({ events }));
     await show([], { listMyActivity });
-    await expect.poll(() => rows().map(({ event: words }) => words)).toEqual(["Utloggning"]);
+    await expect.poll(lines).toEqual(["Utloggning"]);
     await page.getByRole("link", { name: t("me.sections.about") }).click();
     await expect.element(page.getByRole("heading", { level: 2, name: t("me.sections.about") })).toBeVisible();
     listMyActivity.mockImplementation(() => again.promise);
     await page.getByRole("link", { name: t("me.sections.activity") }).click();
-    await expect.poll(() => rows().map(({ event: words }) => words)).toEqual(["Utloggning"]);
+    await expect.poll(lines).toEqual(["Utloggning"]);
     expect(document.querySelector("#content [data-slot=refreshing]")).not.toBeNull();
     events = [event("password-changed"), event("logout")];
     again.resolve({ events });
-    await expect.poll(() => rows().map(({ event: words }) => words)).toEqual(["Lösenordet ändrat", "Utloggning"]);
+    await expect.poll(lines).toEqual(["Lösenord ändrades", "Utloggning"]);
     expect(listMyActivity).toHaveBeenCalledTimes(2);
   });
 
-  it("a failed read shows the server-failed look with Försök igen, in the section's words", async () => {
+  it("a failed read shows the server-failed look with Försök igen, in the section's words (K2)", async () => {
     let fails = true;
     await show([], { listMyActivity: () => (fails ? Promise.reject(refusal(500, "internal-error", t("problem.internal-error"))) : Promise.resolve({ events: [event("logout")] })) });
     await expect.element(page.getByRole("alert").filter({ hasText: "Servern svarade inte som väntat. Händelserna kunde inte visas." })).toBeVisible();
     fails = false;
-    await page.getByRole("button", { name: t("outside.retry") }).click();
-    await expect.poll(() => rows().map(({ event: words }) => words)).toEqual(["Utloggning"]);
+    await page.getByRole("button", { name: "Försök igen" }).click();
+    await expect.poll(lines).toEqual(["Utloggning"]);
     expect(page.getByRole("alert").elements()).toEqual([]);
-  });
-
-  it.each(["comes", "fails"])("the names of companies that show stay while the names are read again for a list with one more company, and when that read %s (rules.md, section 5)", async (end) => {
-    const facts = (companyId: string) => ({ companyId, name: "Nattens export", scopes: ["bookkeeping"] });
-    let events = [event("api-token-created", facts(COMPANY.id))];
-    const again = deferred<ReturnType<typeof companiesPage>>();
-    const listCompanies = vi.fn(() => Promise.resolve(companiesPage([COMPANY])));
-    await show([], { listMyActivity: () => Promise.resolve({ events }), listCompanies });
-    const companies = () => rows().map(({ details: lines }) => lines.find(([term]) => term === "Företag")?.[1]);
-    await expect.poll(companies).toEqual([COMPANY.name]);
-    await page.getByRole("link", { name: t("me.sections.about") }).click();
-    await expect.element(page.getByRole("heading", { level: 2, name: t("me.sections.about") })).toBeVisible();
-    events = [event("api-token-created", facts(COMPANY_B.id)), ...events];
-    listCompanies.mockImplementation(() => again.promise);
-    await page.getByRole("link", { name: t("me.sections.activity") }).click();
-    await expect.poll(() => rows()).toHaveLength(2);
-    expect(companies()).toEqual([undefined, COMPANY.name]);
-    await expect.poll(() => listCompanies.mock.calls.length).toBeGreaterThan(1);
-    if (end === "comes") {
-      again.resolve(companiesPage([{ ...COMPANY, name: "Testbolaget Lambda Nya AB" }, COMPANY_B]));
-      await expect.poll(companies).toEqual([COMPANY_B.name, "Testbolaget Lambda Nya AB"]);
-      return;
-    }
-    again.reject(refusal(500, "internal-error", t("problem.internal-error")));
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(companies()).toEqual([undefined, COMPANY.name]);
   });
 
   it("Försök igen gives its focus to the section's heading when the list comes in the look's place (rules.md, section 9)", async () => {
@@ -522,10 +456,5 @@ describe("the read of Kontoaktivitet", () => {
     await userEvent.keyboard("{Enter}");
     await expect.element(page.getByText(t("me.activity.none"))).toBeVisible();
     await expect.element(page.getByRole("heading", { level: 2, name: t("me.sections.activity"), exact: true })).toHaveFocus();
-  });
-
-  it("shows no login methods of an install with none, but the event's own id", async () => {
-    await show([event("oidc-unlinked", { provider: "forna", accountLabel: "elin" })], { getLoginMethods: () => Promise.resolve(NO_METHODS), getMe: () => Promise.resolve(meIn(SESSION_IN_COMPANY, [])) });
-    await expect.poll(details).toEqual([["Konto", "forna, elin"]]);
   });
 });

@@ -132,7 +132,7 @@ describe("the web app's build guard", () => {
     ]);
   });
 
-  it.each(['{"me.page.title":"Hantera ditt NortFox ID"}', "{'me.sections.about':'Om NortFox ID'}", "{\"app.name\":`NortFox`,\"me.activity.kind.sign-in\":`Inloggning`}"])(
+  it.each(['{"me.page.title":"Hantera ditt NortFox ID"}', "{'me.sections.about':'Om NortFox ID'}", "{\"app.name\":`NortFox`,\"me.activity.sign-in.succeeded\":`Inloggning`}"])(
     "fails a first file that holds a text of Hantera NortFox ID, which loads with its pages: %s",
     (code) => {
       const dist = clean();

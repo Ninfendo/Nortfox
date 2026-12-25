@@ -23,28 +23,49 @@ export function Written({ children }: { readonly children: ReactNode }) {
   return <bdi className={OWN_BOX}>{children}</bdi>;
 }
 
-export interface IsolatedProps {
+/** The page's own words, beside such a value. */
+export function OwnWords({ children }: { readonly children: ReactNode }) {
+  return <span data-slot="own-words">{children}</span>;
+}
+
+export interface PlacedProps {
   /** The text, written with VALUE in the value's place. */
   readonly text: string;
+  readonly children: ReactNode;
+}
+
+/** The text, with its children in the place of VALUE: they isolate themselves what somebody else wrote. */
+export function Placed({ text, children }: PlacedProps) {
+  const [before, after] = text.split(VALUE);
+  return (
+    <>
+      <OwnWords>{before}</OwnWords>
+      {children}
+      {after}
+    </>
+  );
+}
+
+export interface IsolatedProps extends PlacedProps {
   /** Whether the whole text is the value's own, such as its quotes: it then stands in the box with the value, and no line breaks between them. */
   readonly inBox?: boolean | undefined;
-  readonly children: ReactNode;
 }
 
 /** The text, with its children isolated in the place of VALUE. */
 export function Isolated({ text, inBox = false, children }: IsolatedProps) {
+  if (!inBox) {
+    return (
+      <Placed text={text}>
+        <Written>{children}</Written>
+      </Placed>
+    );
+  }
   const [before, after] = text.split(VALUE);
-  return inBox ? (
+  return (
     <span className={OWN_BOX}>
       {before}
       <bdi>{children}</bdi>
       {after}
     </span>
-  ) : (
-    <>
-      <span data-slot="own-words">{before}</span>
-      <Written>{children}</Written>
-      {after}
-    </>
   );
 }

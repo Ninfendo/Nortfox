@@ -18,7 +18,3 @@ export function browserZone(): string | undefined {
   }
 }
 
-/** Whether an instant of the server's was ahead when the page read it, `readAt` in milliseconds. */
-export function isAhead(instant: string, readAt: number): boolean {
-  return Date.parse(instant) > readAt;
-}

@@ -1,25 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The words of Kontoaktivitet's events (issue #148; plan G14): one map for
-// each set of values that the contract gives, from the value to its text in
-// packages/i18n. Each map holds every value of the client's type, so a value
-// that the contract adds, and the map lacks, fails the type check, and the
-// server's own test asks for its words in both languages
-// (apps/server/src/modules/users/account-event-words.test.ts). The second
-// step is the one exception, since the client gives it as text: its map is
-// held to the catalogue's keys by event-words.browser.test.ts. The screen
+// each set of values that an event's line shows, from the value to its text
+// in packages/i18n. Each map holds every value of the client's type, so a
+// value that the contract adds, and the map lacks, fails the type check, and
+// the server's own test asks for its words in both languages
+// (apps/server/src/modules/users/account-event-words.test.ts). The screen
 // writes them with its translator's text(), since lint takes no key that is
-// built at run time. The scopes' words are the consent page's
-// (oauth/scope-labels.ts).
+// built at run time.
 
-import type { AccountEvent, AccountEventDetails, Me, Session } from "@nortfox/client";
+import type { AccountEvent, AccountEventDetails, Me } from "@nortfox/client";
 import { message, type AnyTextKey, type Message, type Translator } from "@nortfox/i18n";
 
 type Words<Value extends string> = Readonly<Record<Value, Message<AnyTextKey>>>;
 
-/** What happened. */
-export const KIND_WORDS = {
-  "sign-in": message("me.activity.kind.sign-in"),
+/** What happened, but for a sign-in. */
+const KIND_WORDS = {
   "sign-in-locked": message("me.activity.kind.sign-in-locked"),
   "verification-locked": message("me.activity.kind.verification-locked"),
   "recovery-locked": message("me.activity.kind.recovery-locked"),
@@ -43,45 +39,18 @@ export const KIND_WORDS = {
   "refresh-token-reused": message("me.activity.kind.refresh-token-reused"),
   "company-created": message("me.activity.kind.company-created"),
   "company-left": message("me.activity.kind.company-left"),
-} as const satisfies Words<AccountEvent["kind"]>;
+} as const satisfies Words<Exclude<AccountEvent["kind"], "sign-in">>;
 
-/** How a sign-in went. */
-export const OUTCOME_WORDS = {
-  succeeded: message("me.activity.outcome.succeeded"),
-  failed: message("me.activity.outcome.failed"),
+/** A sign-in, by how it went: one that failed says so in words. */
+const SIGN_IN_WORDS = {
+  succeeded: message("me.activity.sign-in.succeeded"),
+  failed: message("me.activity.sign-in.failed"),
 } as const satisfies Words<NonNullable<AccountEventDetails["outcome"]>>;
 
-/** How a person signed in. An account of a provider shows by its name, so its word is for an event that names no provider. */
-export const METHOD_WORDS = {
-  "password-email": message("me.activity.method.password-email"),
-  "password-personnummer": message("me.activity.method.password-personnummer"),
-  bankid: message("me.activity.method.bankid"),
-  oidc: message("me.activity.method.oidc"),
-} as const satisfies Words<Session["method"]>;
-
-/** The second step of a sign-in. The client gives the values as text, so no type holds this map: a test does (event-words.browser.test.ts). */
-export const SECOND_STEP_WORDS = {
-  totp: message("me.activity.second-step.totp"),
-  "known-device": message("me.activity.second-step.known-device"),
-} as const satisfies Words<"totp" | "known-device">;
-
-/** Where the person acted. */
+/** Where a sign-in was made. One on the web says nothing of it (event-line.tsx). */
 export const APPLICATION_WORDS = {
-  web: message("me.activity.application.web"),
   "mcp-client": message("me.activity.application.mcp-client"),
-} as const satisfies Words<NonNullable<AccountEventDetails["application"]>>;
-
-/** The step of a sign-in that a lock stopped. */
-export const STEP_WORDS = {
-  password: message("me.activity.step.password"),
-  totp: message("me.activity.step.totp"),
-} as const satisfies Words<NonNullable<AccountEventDetails["step"]>>;
-
-/** The kind of token that an MCP client revoked. */
-export const TOKEN_WORDS = {
-  access: message("me.activity.token.access"),
-  refresh: message("me.activity.token.refresh"),
-} as const satisfies Words<NonNullable<AccountEventDetails["token"]>>;
+} as const satisfies Words<Exclude<NonNullable<AccountEventDetails["application"]>, "web">>;
 
 /** The two-step choice, in Säkerhet's words. */
 export const TWO_STEP_WORDS = {
@@ -94,3 +63,7 @@ export function wordOf(texts: Translator<AnyTextKey>, words: Words<string>, valu
   const word = Object.hasOwn(words, value) ? words[value] : undefined;
   return word === undefined ? value : texts.text(word);
 }
+
+/** What happened, in words. A sign-in with no outcome, which the server never gives, has the words that say none. */
+export const eventWords = (texts: Translator<AnyTextKey>, { kind, details }: AccountEvent): string =>
+  kind === "sign-in" ? wordOf(texts, SIGN_IN_WORDS, details.outcome ?? "succeeded") : wordOf(texts, KIND_WORDS, kind);
