@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// The Swedish texts, the source of every text (issue #13, packages/i18n).
-// catalogue/en.ts holds the same keys in English, and the type check fails
-// on a key that one of them lacks. A text holds {name} placeholders; a
-// count text has a form for one and one for every other count. No text
-// holds an en dash or an em dash (check.ts). A word that no source gives,
-// and which waits for the owner's look at the established screens, is
-// marked "provisional" in a comment above its group.
+// The Swedish texts, the source of every text but those of Hantera NortFox
+// ID, whose keys start with me. and which stand in meSv.ts (issue #13,
+// packages/i18n). catalogue/en.ts holds the same keys in English, and the
+// type check fails on a key that one of them lacks. A text holds {name}
+// placeholders; a count text has a form for one and one for every other
+// count. No text holds an en dash or an em dash (check.ts). A word that no
+// source gives, and which waits for the owner's look at the established
+// screens, is marked "provisional" in a comment above its group.
 
 export const sv = {
   // The app.

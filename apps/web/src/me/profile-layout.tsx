@@ -10,12 +10,15 @@
 // person's name, from the session, which a change of it updates at once, and
 // "Logga ut", the tab's one logout (app/logout.tsx). A company name that is
 // wider than its place ends in an ellipsis, and a tip shows it whole then,
-// on hover and on focus. A person's name shows whole: it breaks in at most
-// half the bar, and under 768 px on a line of its own, so the link back and
-// "Logga ut" keep their places. Below the top bar stand the page's looks:
-// the offline bar, a logout that failed, and what a change of the language
-// ended with, also one that the person started in the frame
-// (app/person-actions.tsx). Then the heading. The side menu lists the
+// on hover and on focus. The words back to the picker, which are the page's
+// own, break onto more lines. A person's name shows whole: it breaks in at
+// most half the bar, and under 768 px on a line of its own, so the link back
+// and "Logga ut" keep their places. With a large font in the browser the
+// name has its own line in a wider window too, and "Logga ut" goes under the
+// link back where the two have no room beside each other. Below the top bar
+// stand the page's looks: the offline bar, a logout that failed, and what a
+// change of the language ended with, also one that the person started in the
+// frame (app/person-actions.tsx). Then the heading. The side menu lists the
 // sections of sections.ts, the current one marked. Under 768 px, the frame's
 // own breakpoint, the Select "Avsnitt" takes its place, and the focus that the
 // one had goes to the other. A chosen section's heading takes focus, so a
@@ -91,11 +94,14 @@ export function ProfileLayout({ session, section, children }: ProfileLayoutProps
         >
           {t("outside.skip")}
         </a>
-        <header>
-          <div className="grid min-h-[52px] grid-cols-[minmax(0,1fr)_fit-content(50%)_auto] items-center gap-x-4 gap-y-1 border-b border-border px-4 py-2 max-[768px]:grid-cols-[minmax(0,1fr)_auto]">
-            <BackLink company={company} />
-            <p className="text-right wrap-anywhere max-[768px]:col-span-2 max-[768px]:row-start-2 max-[768px]:text-left">{t("me.page.welcome", { name: user.name })}</p>
-            <Button type="button" variant="outline" busy={logout.busy} disabledReason={reason} onClick={() => void logout.run()}>
+        <header className="@container">
+          {/* The width in rem follows the browser's font size, and the window's does not: 42rem is less than any window of 768 px with a font of 16 px. */}
+          <div className="flex min-h-[52px] flex-wrap items-center gap-x-4 gap-y-1 border-b border-border px-4 py-2 min-[768px]:@2xl:grid min-[768px]:@2xl:grid-cols-[minmax(0,1fr)_fit-content(50%)_auto]">
+            <div className="min-w-0 flex-[1_1_8rem]">
+              <BackLink company={company} />
+            </div>
+            <p className="order-last basis-full wrap-anywhere min-[768px]:@2xl:order-none min-[768px]:@2xl:text-right">{t("me.page.welcome", { name: user.name })}</p>
+            <Button type="button" variant="outline" className="ms-auto" busy={logout.busy} disabledReason={reason} onClick={() => void logout.run()}>
               {t("me.page.logout")}
             </Button>
           </div>
@@ -132,16 +138,16 @@ function BackLink({ company }: { readonly company: Company | undefined }) {
     <Tooltip
       open={shown}
       onOpenChange={(open) => {
-        // Only a text that the ellipsis cuts needs a tip.
+        // Only a name that the ellipsis cuts needs a tip.
         const cut = words.current !== null && words.current.scrollWidth > words.current.clientWidth;
         setShown(open && cut);
       }}
     >
       <TooltipTrigger
-        render={<Link to={appPath(company === undefined ? "/companies" : "/")} className="flex max-w-full min-w-0 items-center gap-2 justify-self-start rounded-sm text-link underline-offset-4 hover:underline" />}
+        render={<Link to={appPath(company === undefined ? "/companies" : "/")} className="flex w-fit max-w-full items-center gap-2 rounded-sm text-link underline-offset-4 hover:underline" />}
       >
         <ArrowLeft aria-hidden className="size-4 shrink-0" />
-        <span ref={words} className="truncate">
+        <span ref={words} className={company === undefined ? "min-w-0 wrap-anywhere" : "truncate"}>
           {text}
         </span>
       </TooltipTrigger>

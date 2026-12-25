@@ -7,7 +7,8 @@
 // menu, whose links are the issue's sections that are built, in its order,
 // and which is the Select "Avsnitt" under 768 px. A name of any length
 // leaves the link back and "Logga ut" their places, and with a large font
-// in the browser no section scrolls the page sideways. A chosen section's
+// in the browser no section scrolls the page sideways, and the page's own
+// words show whole in the top bar and in "Avsnitt". A chosen section's
 // heading takes focus, and the first load moves none. Focus in the side
 // menu goes along when the one takes the other's place. What a logout or a
 // change of the language ended with after the move from the frame shows
@@ -45,6 +46,37 @@ const CALLS: Partial<Operations> = { listMyActivity: () => Promise.resolve({ eve
 
 /** A company whose name is wider than any top bar. */
 const LONG_COMPANY: Company = { ...COMPANY, name: "Testbolaget Förvaltning och Fastighetsutveckling i Mellersta Norrland och Södra Lappland AB" };
+
+/** Waits for the look and its fonts, since a text is as wide as its font makes it. */
+async function drawn() {
+  await expect.poll(() => document.documentElement.classList.contains("style-nova"), { timeout: 10_000 }).toBe(true);
+  // The page's layout asks for its fonts, and then they load.
+  document.body.getBoundingClientRect();
+  await document.fonts.ready;
+}
+
+/** On how many lines each word of an element stands: on 1, unless it is broken. */
+function linesOfWords(element: Element): number[] {
+  const lines: number[] = [];
+  const texts = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  while (texts.nextNode()) {
+    const text = texts.currentNode as Text;
+    for (const { index, 0: word } of text.data.matchAll(/\S+/gu)) {
+      const range = document.createRange();
+      range.setStart(text, index);
+      range.setEnd(text, index + word.length);
+      lines.push(new Set([...range.getClientRects()].map(({ top }) => Math.round(top))).size);
+    }
+  }
+  return lines;
+}
+
+/** Where an element's text stands, also past the end of its box. */
+function placeOfText(element: Element | null | undefined): DOMRect {
+  const range = document.createRange();
+  range.selectNodeContents(element ?? document.body);
+  return range.getBoundingClientRect();
+}
 
 const heading = (level: number, name: string) => page.getByRole("heading", { level, name, exact: true });
 const menu = () => page.getByRole("navigation", { name: t("me.page.section") });
@@ -129,6 +161,43 @@ describe("the page of Hantera NortFox ID", () => {
     await expect.element(heading(1, t("me.page.title"))).toBeVisible();
     // What the section reads has come.
     await expect.poll(() => document.querySelectorAll("#content dl, #content p").length).toBeGreaterThan(1);
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+  });
+
+  it.each(
+    (["sv", "en"] as const).flatMap((language) =>
+      ([[320, 16], [344, 16], [320, 24], [768, 24], [320, 32], [360, 32], [768, 32]] as const).map(([width, font]) => [language, width, font] as const),
+    ),
+  )("the link back to the picker, whose words are the page's own, shows them whole, with Logga ut at the bar's end: in %s, at %i px, with a browser font of %i px (profile.md, The page)", async (language, width, font) => {
+    await setDefaultFontSize(font);
+    await page.viewport(width, 800);
+    await renderApp(profileClient({ ...SESSION, user: { ...SESSION.user, language } }), "/me");
+    const link = page.getByRole("link", { name: ME_TEXTS[language].t("me.page.back-to-picker"), exact: true });
+    const out = page.getByRole("button", { name: ME_TEXTS[language].t("me.page.logout"), exact: true });
+    await expect.element(link).toBeVisible();
+    await drawn();
+    const words = link.element().querySelector("span");
+    expect(words?.scrollWidth).toBeLessThanOrEqual(words?.clientWidth ?? 0);
+    // Each word whole, on one line or more.
+    expect(linesOfWords(link.element())).toEqual(link.element().textContent.split(" ").map(() => 1));
+    expect(box(link).left).toBeGreaterThanOrEqual(0);
+    expect(box(link).right <= box(out).left || box(link).bottom <= box(out).top).toBe(true);
+    expect(box(out).right).toBeCloseTo(width - font, 0);
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+  });
+
+  it.each([320, 768])("with a browser font of 32 px, the link back has room for some words of a long company name, which still ends in an ellipsis: at %i px (profile.md, The page)", async (width) => {
+    await setDefaultFontSize(32);
+    await page.viewport(width, 800);
+    await renderApp(profileClient({ ...SESSION, company: LONG_COMPANY }), "/me");
+    const link = back(LONG_COMPANY.name);
+    await expect.element(link).toBeVisible();
+    await drawn();
+    const words = link.element().querySelector("span");
+    expect(words?.scrollWidth).toBeGreaterThan(words?.clientWidth ?? Infinity);
+    expect(getComputedStyle(words ?? document.body).textOverflow).toBe("ellipsis");
+    // About eight letters.
+    expect(words?.clientWidth).toBeGreaterThan(4 * 32);
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
   });
 
@@ -431,6 +500,36 @@ describe("Avsnitt, under 768 px", () => {
     await expect.element(select()).toHaveTextContent(t("me.sections.about"));
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(360);
   });
+
+  it.each((["sv", "en"] as const).flatMap((language) => [28, 32].flatMap((font) => [320, 360].map((width) => [language, font, width] as const))))(
+    "with a large font in the browser, no word of Avsnitt is cut, in the control or in its list, where each option ends before the check: in %s, with a font of %i px, at %i px",
+    async (language, font, width) => {
+      await setDefaultFontSize(font);
+      await page.viewport(width, 740);
+      const texts = ME_TEXTS[language];
+      await renderApp(profileClient({ ...SESSION_IN_COMPANY, user: { ...SESSION.user, language } }, CALLS), "/me");
+      const control = page.getByRole("combobox", { name: texts.t("me.page.section") });
+      await expect.element(control).toBeVisible();
+      await drawn();
+      const value = control.element().querySelector("[data-slot=select-value]");
+      const icon = control.element().querySelector("svg");
+      const [words, room] = [placeOfText(value), box(control)];
+      expect(value?.textContent).toBe(texts.t("me.sections.personal"));
+      expect(words.right).toBeLessThanOrEqual(icon?.getBoundingClientRect().left ?? 0);
+      expect(words.top).toBeGreaterThanOrEqual(room.top);
+      expect(words.bottom).toBeLessThanOrEqual(room.bottom);
+      await control.click();
+      const options = page.getByRole("option");
+      await expect.element(options.first()).toBeVisible();
+      expect(options.elements().map((option) => option.textContent)).toEqual(SECTIONS.map(([, key]) => texts.text({ key })));
+      const check = options.first().element().querySelector("svg")?.getBoundingClientRect();
+      for (const option of options.elements()) {
+        const text = placeOfText(option.querySelector(".cn-select-item-text"));
+        expect(text.right).toBeLessThanOrEqual(check?.left ?? 0);
+        expect(text.bottom).toBeLessThanOrEqual(option.getBoundingClientRect().bottom);
+      }
+    },
+  );
 
   it("with the keys: Enter opens it, Down and Enter choose, and Esc gives focus back to it and goes nowhere", async () => {
     await page.viewport(360, 740);

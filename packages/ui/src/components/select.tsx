@@ -43,7 +43,13 @@ export function Select<Value>({ value, onValueChange, ...props }: SelectProps<Va
 const types = (event: { readonly key: string; readonly ctrlKey: boolean; readonly metaKey: boolean; readonly altKey: boolean }): boolean =>
   event.key.length === 1 && event.key !== " " && !event.ctrlKey && !event.metaKey && !event.altKey;
 
-/** The closed control. Its label names it by its id, or an aria-label does. */
+/**
+ * The closed control. Its label names it by its id, or an aria-label does. A
+ * text that is wider than its place, as with a large font in the browser,
+ * breaks onto more lines, and the control grows from the style's height to
+ * hold them. Firefox takes no min-height by the content yet and keeps the
+ * style's height, so the lines stand close, and two of them fit there too.
+ */
 export function SelectTrigger({ className, children, ...props }: Omit<WithClassName<SelectPrimitive.Trigger.Props>, "onKeyDown">) {
   return (
     <SelectPrimitive.Trigger
@@ -66,7 +72,7 @@ export function SelectTrigger({ className, children, ...props }: Omit<WithClassN
         }
       }}
       className={cn(
-        "cn-select-trigger flex w-fit items-center justify-between whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-50 *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center [&_svg]:pointer-events-none [&_svg]:shrink-0",
+        "cn-select-trigger flex min-h-fit w-fit items-center justify-between py-0.5 leading-tight disabled:cursor-not-allowed disabled:opacity-50 *:data-[slot=select-value]:flex *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:items-center *:data-[slot=select-value]:wrap-anywhere [&_svg]:pointer-events-none [&_svg]:shrink-0",
         className,
       )}
     >
@@ -127,9 +133,10 @@ export interface SelectItemProps extends Omit<WithClassName<SelectPrimitive.Item
 }
 
 /**
- * One option, with a check when it is the chosen one. Its text is Base UI's
- * label too: without one, the keys would go on finding the option by the
- * text it had when the list first opened.
+ * One option, with a check when it is the chosen one. A text that is wider
+ * than its place breaks onto more lines, beside the check. The text is Base
+ * UI's label too: without one, the keys would go on finding the option by
+ * the text it had when the list first opened.
  */
 export function SelectItem({ className, children, ...props }: SelectItemProps) {
   return (
@@ -142,7 +149,7 @@ export function SelectItem({ className, children, ...props }: SelectItemProps) {
         className,
       )}
     >
-      <SelectPrimitive.ItemText className="cn-select-item-text shrink-0 whitespace-nowrap">{children}</SelectPrimitive.ItemText>
+      <SelectPrimitive.ItemText className="cn-select-item-text min-w-0 wrap-anywhere">{children}</SelectPrimitive.ItemText>
       <SelectPrimitive.ItemIndicator render={<span className="cn-select-item-indicator" />}>
         <CheckIcon aria-hidden className="cn-select-item-indicator-icon pointer-events-none" />
       </SelectPrimitive.ItemIndicator>

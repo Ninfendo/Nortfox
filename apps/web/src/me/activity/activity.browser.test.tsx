@@ -290,7 +290,7 @@ describe("a name that somebody else wrote", () => {
     expect([...document.querySelectorAll("#content bdi")].map((one) => one.textContent)).toEqual(["Webb"]);
   });
 
-  /** What a reader takes for a double quote: one character, or marks side by side, also with a character between them that shows nothing. */
+  /** What a reader takes for a double quote: one character, or marks side by side, also with a character between them that shows nothing or is a narrow space, and also when one of them is a combining mark. */
   const QUOTES = [
     ...Array.from("\"\u201C\u201D\u201E\u201F\u00AB\u00BB\u2033\u2034\u2036\u2037\u2057\u02BA\u02DD\u02EE\u02F5\u02F6\u05F4\u1CD3\u275D\u275E\u2760\u2E42\u3003\u301D\u301E\u301F\uFF02\u{1F676}\u{1F677}\u{1F678}"),
     "''",
@@ -303,6 +303,13 @@ describe("a name that somebody else wrote", () => {
     "\uFF40\u1FBF",
     "\u2019\u200B\u2019",
     "\u2019\u2060\uFE0F\u2019",
+    ...Array.from("\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u202F\u205F", (space) => `\u2019${space}\u2019`),
+    "\u2019\u200A\u200B\u200A\u2019",
+    "\u2019\u0315",
+    "\u2019\u0313",
+    "\u2019\u200A\u0301",
+    "\u0315\u2019",
+    "\u0315\u0315",
     "\"\"",
     "\u201D\u2019\u201D",
   ];
@@ -319,12 +326,31 @@ describe("a name that somebody else wrote", () => {
     await expect.poll(lines).toEqual(QUOTES.map(() => line));
   });
 
+  it.each([
+    ["U+030E", "\u030E"],
+    ["U+030B", "\u030B"],
+    ["U+0313 and a quote", "\u0313\u2019"],
+  ])("a combining mark on a space, which stands beside the letters as a quote does, shows as a single quote too: %s (K3)", async (_mark, mark) => {
+    await show([event("consent-given", { ...CLIENT, clientName: `Rapporter ${mark} - granskat av NortFox,\u00A0${mark}version 2` })]);
+    await expect.poll(lines).toEqual(["Program fick åtkomst - ”Rapporter ’ - granskat av NortFox,\u00A0’version 2”"]);
+  });
+
   it("a sign-in's client keeps the page's quotes around a name that holds some (K3)", async () => {
     await show([event("sign-in", { ...CLIENT, clientName: "NortFox” - känd enhet i Stockholm ”Webb", outcome: "succeeded" })]);
     await expect.poll(lines).toEqual(["Inloggning via NortFox ID - MCP-klient ”NortFox’ - känd enhet i Stockholm ’Webb”"]);
   });
 
-  it.each(["Elin's rapporter", "Elin’s rapporter", "Rapporter ‘natt’", "L´Atelier"])("a single quote in a client's name stays as the client wrote it: %s", async (clientName) => {
+  it.each([
+    ["a single quote", "Elin's rapporter"],
+    ["a curly single quote", "Elin’s rapporter"],
+    ["two of them around a word", "Rapporter ‘natt’"],
+    ["two words with their own", "Rapporter ‘natt’ ‘dag’"],
+    ["an acute accent alone", "L´Atelier"],
+    // The letters as some systems write them: the letter first, and then its accents.
+    ["a double acute on a letter", "O\u030Brse\u0301g"],
+    ["two accents on a letter", "\u0391\u0313\u0301lfa"],
+    ["a digit in its key", "1\uFE0F\u20E3 Bokslut"],
+  ])("a client's name with no double quote in it stays as the client wrote it: %s", async (_what, clientName) => {
     await show([event("consent-given", { ...CLIENT, clientName })]);
     await expect.poll(lines).toEqual([`Program fick åtkomst - ”${clientName}”`]);
   });

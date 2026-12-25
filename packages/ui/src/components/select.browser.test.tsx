@@ -201,6 +201,30 @@ describe("Select", () => {
     expect(chosen).not.toHaveBeenCalled();
   });
 
+  it("a text that is wider than its place breaks onto more lines, in the control, which grows with it, and in the list, where it ends before the check", async () => {
+    const long = `${ITEMS.sv} ${"n".repeat(40)} ${ITEMS.en}`;
+    await render(<Choice chosen={vi.fn()} items={{ sv: long, en: ITEMS.en }} />);
+    const control = trigger();
+    await expect.element(control).toHaveTextContent(long);
+    /** Where the text of an element stands, also past the end of its box. */
+    const placeOfText = (element: Element | null) => {
+      const range = document.createRange();
+      range.selectNodeContents(element ?? document.body);
+      return range.getBoundingClientRect();
+    };
+    const words = placeOfText(control.element().querySelector("[data-slot=select-value]"));
+    const room = control.element().getBoundingClientRect();
+    expect(words.height).toBeGreaterThan(32);
+    expect(words.right).toBeLessThanOrEqual(control.element().querySelector("svg")?.getBoundingClientRect().left ?? 0);
+    expect(words.top).toBeGreaterThanOrEqual(room.top);
+    expect(words.bottom).toBeLessThanOrEqual(room.bottom);
+    await control.click();
+    await expect.element(option(long)).toBeVisible();
+    const inList = placeOfText(option(long).element().querySelector(".cn-select-item-text"));
+    expect(inList.right).toBeLessThanOrEqual(option(long).element().querySelector("svg")?.getBoundingClientRect().left ?? 0);
+    expect(inList.bottom).toBeLessThanOrEqual(option(long).element().getBoundingClientRect().bottom);
+  });
+
   it("the open list is opaque, so nothing behind it shows through", async () => {
     document.documentElement.style.setProperty("--popover", "rgb(250, 250, 250)");
     onTestFinished(() => {
