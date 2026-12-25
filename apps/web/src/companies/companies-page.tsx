@@ -45,11 +45,16 @@
 // network dropped keeps the rows (list-failure.tsx). A logout or a
 // change of the language that the person started in the frame, and that runs
 // when the tab comes here, ends here (person-actions.tsx): its failure, or
-// the change's confirmation, shows above the lists.
+// the change's confirmation, shows above the lists. After "Koppla ihop med
+// befintligt NortFox ID" on the invitation page, a notice under the heading
+// says that the person is now in the company (login.md, section 7); the
+// router gives it (router.tsx).
 
 import type { CompanyChoice, CompanySummary, Session } from "@nortfox/client";
+import type { Message } from "@nortfox/i18n";
 import { FieldError, Input, Spinner } from "@nortfox/ui";
 import { useQueryClient } from "@tanstack/react-query";
+import { CircleCheck } from "lucide-react";
 import { startTransition, useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { useGo } from "../app/go.tsx";
 import { LanguageLooks } from "../app/language-looks.tsx";
@@ -85,9 +90,10 @@ interface Acted {
   readonly last: "choose" | "leave";
 }
 
-export default function CompaniesPage({ session }: { readonly session: Session }) {
+export default function CompaniesPage({ session, notice }: { readonly session: Session; readonly notice?: Message | undefined }) {
   const { user } = session;
-  const { t } = useTexts();
+  const texts = useTexts();
+  const { t } = texts;
   const { online } = useOnline();
   // "Språk" is in the frame's user menu, but a change that runs when the tab comes here ends here.
   const { language } = usePersonActions();
@@ -98,6 +104,12 @@ export default function CompaniesPage({ session }: { readonly session: Session }
       <h1 ref={heading} tabIndex={-1} className="text-2xl font-semibold outline-none">
         {t("companies.title")}
       </h1>
+      {notice !== undefined && (
+        <p role="status" className="flex items-start gap-2 rounded-lg bg-ok-tint p-3 text-ok-ink">
+          <CircleCheck aria-hidden className="mt-0.5 size-4 shrink-0" />
+          <span className="min-w-0">{texts.text(notice)}</span>
+        </p>
+      )}
       <p className="text-muted-foreground wrap-anywhere">
         {user.name}, {user.email}
       </p>

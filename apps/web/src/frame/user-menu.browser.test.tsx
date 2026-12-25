@@ -14,7 +14,8 @@
 // the menu closed and a confirmation in the frame's status. A failure shows
 // at the top of the content area, with "Försök igen" on the same key, also
 // in the frame that a move to another company brings while it runs, and so
-// does a failed logout. The same language chosen again while its change
+// does a failed logout, whose "Försök igen" sends a new key there
+// (login.md, section 1). The same language chosen again while its change
 // runs sends nothing more, and the other one is sent after it. Another
 // tab's language, read on the tab's return, leaves no confirmation or
 // failure that it makes untrue.
@@ -564,7 +565,7 @@ describe("a change of the language while another change, another tab or a move c
     other?.close();
   });
 
-  it.each(MOVES)("shows a logout that fails after %s at the top of the new company's content area, and Försök igen sends the same key", async (how) => {
+  it.each(MOVES)("shows a logout that fails after %s at the top of the new company's content area, and Försök igen sends a new key, since the tab has read the session again (login.md, section 1)", async (how) => {
     await page.viewport(1280, 800);
     const first = deferred<undefined>();
     const keys: string[] = [];
@@ -594,7 +595,8 @@ describe("a change of the language while another change, another tab or a move c
     await failed.getByRole("button", { name: t("outside.retry") }).click();
     await expect.element(page.getByRole("button", { name: t("login.submit") })).toBeVisible();
     expect(keys).toHaveLength(2);
-    expect(keys[1]).toBe(keys[0]);
+    expect(keys[1]).toMatch(UUID);
+    expect(keys[1]).not.toBe(keys[0]);
     other?.close();
   });
 

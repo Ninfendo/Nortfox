@@ -10,7 +10,7 @@
 // others, all of one size. On the login page they come before the password
 // form, each in view without scrolling at 1280 by 800 and at 360 by 640, as
 // Apple asks (login.md). The long name of a provider of the install's own
-// ends in an ellipsis, so the page never scrolls sideways. Each goes to its
+// breaks onto more lines, whole, so the page never scrolls sideways. Each goes to its
 // start through goToServer. No image's address holds an id or a name from the
 // answer. The repository holds no logo: no image is loaded as a brand's.
 
@@ -157,7 +157,7 @@ describe("the sign-in buttons", () => {
     expect(document.scrollingElement?.scrollTop).toBe(0);
   });
 
-  it("cut the long name of a provider of the install's own at 360 px, clear of its icon, so the page never scrolls sideways, and keep it whole for a screen reader (login.md, section 1)", async () => {
+  it("show the long name of a provider of the install's own whole at 360 px, on more lines and clear of its icon, so the page never scrolls sideways (login.md, sections 1 and 2)", async () => {
     await page.viewport(360, 640);
     const name = "Made Up Name ".repeat(8).slice(0, 100).trim();
     const client = fakeClient({ getSession: () => Promise.reject(SIGNED_OUT()), getLoginMethods: () => Promise.resolve({ ...METHODS, oidcProviders: [{ ...OWN, name }] }) });
@@ -170,10 +170,14 @@ describe("the sign-in buttons", () => {
     const box = button.element().getBoundingClientRect();
     const title = button.getByText(t("login.with-provider", { name })).element();
     const icon = button.element().querySelector("svg")?.getBoundingClientRect();
-    expect(title.scrollWidth).toBeGreaterThan(title.clientWidth);
+    expect(title.scrollWidth).toBeLessThanOrEqual(title.clientWidth);
+    expect(getComputedStyle(title).textOverflow).toBe("clip");
     expect(title.getBoundingClientRect().left).toBeGreaterThan(icon?.right ?? Number.POSITIVE_INFINITY);
     expect(title.getBoundingClientRect().right).toBeLessThan(box.right);
-    expect(box.height).toBe(40);
+    // The button grows with its title, whose every line is inside it.
+    expect(box.height).toBeGreaterThan(40);
+    expect(title.getBoundingClientRect().top).toBeGreaterThan(box.top);
+    expect(title.getBoundingClientRect().bottom).toBeLessThan(box.bottom);
   });
 
   it("go to each provider's start through goToServer, with its id", async () => {

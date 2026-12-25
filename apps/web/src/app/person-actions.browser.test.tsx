@@ -8,10 +8,10 @@
 // picker's page, or the session-failed look, shows there or in the frame
 // that follows; and while "Försök igen" runs, its look stays, busy, with the
 // focus of its button (rules.md, section 5), and so it does when that try
-// fails because the browser went offline. The people and the companies are
-// made up.
+// fails because the browser went offline. The logout of a session that the
+// tab has not read ends too. The people and the companies are made up.
 
-import type { Profile, Session } from "@nortfox/client";
+import type { Operations, Profile, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
 import { en } from "@nortfox/i18n/en";
 import { Component, type ReactNode } from "react";
@@ -27,6 +27,7 @@ import {
   SESSION,
   SESSION_IN_B,
   SESSION_IN_COMPANY,
+  SIGNED_OUT,
   companiesPage,
   deferred,
   fakeClient,
@@ -37,12 +38,14 @@ import { held } from "../../test/held.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { openUserMenu, userMenuButton } from "../../test/user-menu.ts";
 import { ClientContext } from "../api/client.ts";
-import { usePersonActions } from "./person-actions.tsx";
+import { PersonActionsProvider, usePersonActions } from "./person-actions.tsx";
 import { SessionProvider } from "./session.tsx";
 import { TAB_CHANNEL } from "./tabs.ts";
 import { englishFile } from "./texts.tsx";
 
 const { t } = translator("sv", sv);
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 
 /** A name that starts with `text`, as Språk's does, which shows the language on its right. */
 const starting = (text: string) => new RegExp(`^${text}`, "u");
@@ -144,6 +147,17 @@ describe("the person's actions", () => {
     expect(app.location()).toBe("/login");
   });
 
+  it("end the session on the page when a logout finds that it has ended, also once the tab has read it while the logout ran", async () => {
+    const { out, reads } = await appWith(SESSION_IN_COMPANY);
+    await chooseLogout();
+    const before = reads();
+    window.dispatchEvent(new Event("focus"));
+    await expect.poll(reads).toBe(before + 1);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    out.answer().reject(SIGNED_OUT());
+    await expect.element(page.getByRole("button", { name: t("login.submit") })).toBeVisible();
+  });
+
   it.each(["succeeds", "fails"] as const)("send a later choice of the other language when the first change %s, so the later choice wins", async (how) => {
     await page.viewport(1280, 800);
     const first = deferred<Profile>();
@@ -242,9 +256,13 @@ async function appWith(first: Session) {
   let session: () => Promise<Session> = () => Promise.resolve(first);
   const language = held<Profile>();
   const out = held<undefined>();
+  let reads = 0;
   const app = await renderApp(
     fakeClient({
-      getSession: () => session(),
+      getSession: () => {
+        reads += 1;
+        return session();
+      },
       getMe: () => session().then((now) => meIn(now, [])),
       getMyAppearance: () => Promise.resolve(MY_APPEARANCE),
       getLoginMethods: () => Promise.resolve(NO_METHODS),
@@ -259,6 +277,8 @@ async function appWith(first: Session) {
     app,
     language,
     out,
+    /** How many times the tab has read the session. */
+    reads: () => reads,
     /** Another tab changed the session: this one hears of it, and reads it. */
     news: (next: () => Promise<Session>) => {
       session = next;
@@ -300,10 +320,11 @@ const failedLanguage = () => page.getByRole("alert").filter({ hasText: t("user-m
 const retryIn = (look: ReturnType<typeof failedLogout>) => look.getByRole("button", { name: t("outside.retry") });
 
 describe("the person's actions outside the frame", () => {
-  it("show a failed Språk and a failed logout on the company picker's page, where the tab went while they ran, with Försök igen on the same key", async () => {
-    const { language, out } = await appWith(SESSION_IN_COMPANY);
+  it("show a failed Språk and a failed logout on the company picker's page, where the tab went while they ran, with Försök igen of each on its first key: the move reads no session", async () => {
+    const { language, out, reads } = await appWith(SESSION_IN_COMPANY);
     await chooseEnglish();
     await chooseLogout();
+    const before = reads();
     await goToPicker();
     // The picker's logout is the one that runs, so it is busy, and sends no second key.
     await expect.element(page.getByRole("button", { name: t("session.logout") })).toHaveAttribute("aria-busy", "true");
@@ -311,14 +332,43 @@ describe("the person's actions outside the frame", () => {
     out.answer().reject(FAILED());
     await expect.element(failedLanguage()).toBeVisible();
     await expect.element(failedLogout()).toBeVisible();
-    await retryIn(failedLanguage()).click();
-    await expect.poll(() => language.keys.length).toBe(2);
-    expect(language.keys[1]).toBe(language.keys[0]);
-    language.answer().resolve(profileIn("sv"));
-    await expect.element(failedLanguage()).not.toBeInTheDocument();
     await retryIn(failedLogout()).click();
     await expect.poll(() => out.keys.length).toBe(2);
     expect(out.keys[1]).toBe(out.keys[0]);
+    await retryIn(failedLanguage()).click();
+    await expect.poll(() => language.keys.length).toBe(2);
+    expect(language.keys[1]).toBe(language.keys[0]);
+    expect(reads()).toBe(before);
+    language.answer().resolve(profileIn("sv"));
+    await expect.element(failedLanguage()).not.toBeInTheDocument();
+    out.answer().resolve(undefined);
+    await expect.element(page.getByRole("button", { name: t("login.submit") })).toBeVisible();
+  });
+
+  it.each(["the tab has read the session again", "the session has taken a change of the language"] as const)("send a failed logout of the company picker's page again on a new key once %s", async (how) => {
+    const { language, out, reads } = await appWith(SESSION_IN_COMPANY);
+    if (how === "the session has taken a change of the language") {
+      await chooseEnglish();
+    }
+    await chooseLogout();
+    await goToPicker();
+    out.answer().reject(FAILED());
+    await expect.element(failedLogout()).toBeVisible();
+    const before = reads();
+    if (how === "the tab has read the session again") {
+      window.dispatchEvent(new Event("focus"));
+      await expect.poll(reads).toBe(before + 1);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    } else {
+      language.answer().resolve(profileIn("sv"));
+      await expect.element(page.getByRole("status").filter({ hasText: t("user-menu.language-is-sv") })).toBeVisible();
+      expect(reads()).toBe(before);
+    }
+    await retryIn(failedLogout()).click();
+    await expect.poll(() => out.keys.length).toBe(2);
+    // The session may be a new one of the same person: the old key would leave it as it is (login.md, section 1).
+    expect(out.keys[1]).toMatch(UUID);
+    expect(out.keys[1]).not.toBe(out.keys[0]);
     out.answer().resolve(undefined);
     await expect.element(page.getByRole("button", { name: t("login.submit") })).toBeVisible();
   });
@@ -374,6 +424,40 @@ describe("the person's actions outside the frame", () => {
   });
 });
 
+describe("the logout of a session that the tab has not read", () => {
+  // The invitation page's own sign-in makes one: the tab has read nobody signed in, so no change of the person ends the logout.
+  it.each([
+    ["succeeds", () => Promise.resolve()],
+    ["finds that the session has ended, a 401", () => Promise.reject(SIGNED_OUT())],
+  ] as const)("is over once it %s: neither busy nor failed any longer", async (_how, second) => {
+    const logout = vi.fn<Operations["logout"]>().mockRejectedValueOnce(FAILED()).mockImplementationOnce(second);
+    function Out() {
+      const { logout: out } = usePersonActions();
+      return (
+        <button type="button" data-logout={out.busy ? "busy" : out.failure === undefined ? "ready" : "failed"} onClick={() => void out.run()}>
+          {t("session.logout")}
+        </button>
+      );
+    }
+    await render(
+      <ClientContext value={fakeClient({ getSession: () => Promise.reject(SIGNED_OUT()), logout })}>
+        <SessionProvider>
+          <PersonActionsProvider>
+            <Out />
+          </PersonActionsProvider>
+        </SessionProvider>
+      </ClientContext>,
+    );
+    const button = page.getByRole("button");
+    await expect.element(button).toHaveAttribute("data-logout", "ready");
+    await button.click();
+    await expect.element(button).toHaveAttribute("data-logout", "failed");
+    await button.click();
+    await expect.poll(() => logout.mock.calls.length).toBe(2);
+    await expect.element(button).toHaveAttribute("data-logout", "ready");
+  });
+});
+
 describe("Försök igen of the person's actions", () => {
   it.each(["the logout", "Språk"] as const)("keeps the look of %s while it runs, busy with its label and its focus, and after it fails again", async (which) => {
     const { language, out } = await appWith(SESSION_IN_COMPANY);
@@ -414,10 +498,12 @@ describe("Försök igen of the person's actions", () => {
     expect(other.elements()).toEqual([]);
     action.answer().reject(FAILED());
     await expect.poll(() => retryIn(look).element().getAttribute("aria-busy")).toBeNull();
-    // Its key goes along too.
+    // Språk's key goes along too. The logout's does not: the tab has read the session again, which may be a new one that the old key would not end (login.md, section 1).
     await retryIn(look).click();
     await expect.poll(() => action.keys.length).toBe(3);
-    expect(new Set(action.keys).size).toBe(1);
+    expect(action.keys[1]).toBe(action.keys[0]);
+    expect(action.keys[2]).toMatch(UUID);
+    expect(action.keys[2] === action.keys[1]).toBe(which === "Språk");
   });
 
   it.each(["the logout", "Språk"] as const)("keeps the look of %s and its focus when it fails because the browser went offline, and its key once the browser is online", async (which) => {

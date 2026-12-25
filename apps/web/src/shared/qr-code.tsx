@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// A QR code that the page draws itself (plan D39; docs/design/rules.md,
+// section 3; login.md, section 2): uqr's encode gives the matrix of modules,
+// and the page draws its dark modules in JSX as one SVG path, a rectangle
+// for each run of dark modules in a row. Black on a white tile, with a quiet
+// zone of four modules, never inverted, also in dark mode: the exception of
+// docs/design/README.md, rule 2. The system's forced colours, such as a
+// dark contrast theme, change neither: they would take the tile's white and
+// leave the path's black, and no app could read the code. Never an SVG text, a data: or a blob:
+// address, so nothing loads and the CSP's img-src 'self' holds. The
+// invitation page shows the authenticator app's secret with it; slice 2f's
+// BankID view and slice 2g's profile screens use it too.
+
+import { useMemo } from "react";
+import { encode } from "uqr";
+
+/** The quiet zone around the code, in modules. */
+const QUIET_ZONE = 4;
+
+/** The path of the matrix's dark modules: one rectangle for each run of them in a row. */
+export function qrPath(rows: readonly (readonly boolean[])[]): string {
+  const parts: string[] = [];
+  rows.forEach((row, y) => {
+    let x = 0;
+    while (x < row.length) {
+      if (row[x] === true) {
+        const start = x;
+        while (row[x] === true) {
+          x += 1;
+        }
+        parts.push(`M${String(start)} ${String(y)}h${String(x - start)}v1h-${String(x - start)}z`);
+      } else {
+        x += 1;
+      }
+    }
+  });
+  return parts.join("");
+}
+
+export interface QrCodeProps {
+  /** What the code holds, such as an otpauth URI. It stays in memory, as the component's props. */
+  readonly text: string;
+  /** The code's name for a screen reader. */
+  readonly label: string;
+  /** Its width and height in pixels; 200 by default. */
+  readonly size?: number | undefined;
+}
+
+export function QrCode({ text, label, size = 200 }: QrCodeProps) {
+  const { modules, path } = useMemo(() => {
+    const code = encode(text, { border: QUIET_ZONE, ecc: "M" });
+    return { modules: code.size, path: qrPath(code.data) };
+  }, [text]);
+  return (
+    <div className="w-fit bg-white forced-color-adjust-none">
+      <svg role="img" aria-label={label} width={size} height={size} viewBox={`0 0 ${String(modules)} ${String(modules)}`} shapeRendering="crispEdges" className="block">
+        <path d={path} fill="#000" />
+      </svg>
+    </div>
+  );
+}

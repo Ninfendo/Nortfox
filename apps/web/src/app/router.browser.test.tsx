@@ -116,3 +116,39 @@ describe("the start", () => {
     await expect.poll(() => getSession.mock.calls.length).toBe(3);
   });
 });
+
+/** A request's id of the form the server gives: nfq_ and 43 characters of base64url. */
+const REQUEST_ID = "nfq_MadeUpRequestIdOfTheRouterTest_000000000001";
+
+/** The operations that the pages of slice 2c's links read, for a browser with the session given or none. */
+const LINK_PAGES_READ = {
+  getLoginMethods: () => Promise.resolve(NO_METHODS),
+  getAuthorizationRequest: () => Promise.resolve({ clientName: "Testklienten Kassaboken", redirectHost: "127.0.0.1", scopes: ["profile" as const], companies: [] }),
+  getInvitation: () => Promise.resolve({ name: "Nora Vik", email: "nora.vik@example.org", expiresAt: "2026-12-30T10:00:00.000Z", companyName: COMPANY.name, inviterName: "Elsa Lind" }),
+};
+
+/** Each page of slice 2c's links, at an address with its query, and what shows it signed out and signed in. */
+const LINK_PAGES: readonly (readonly [string, string, string])[] = [
+  [`/oauth/authorize?request=${REQUEST_ID}&error=sign-in-failed`, t("consent.sign-in-title"), t("consent.title")],
+  ["/invitations/nfi_MadeUpInvitationTokenOfTheRouterTest_000001?from=mail", t("invitation.title", { company: COMPANY.name }), t("invitation.title", { company: COMPANY.name })],
+  ["/password-reset/nfp_MadeUpResetTokenOfTheRouterTest_0000000001?from=mail", t("reset.title"), t("reset.title")],
+  ["/login/forgot?from=login", t("forgot.title"), t("forgot.title")],
+  ["/login/recovery?from=login", t("recovery.title"), t("recovery.title")],
+];
+
+describe("the pages that slice 2c's links open (plan 2.17, part 6)", () => {
+  it.each(LINK_PAGES)("keep %s with its query, signed out", async (at, signedOutHeading) => {
+    const app = await renderApp(fakeClient({ getSession: () => Promise.reject(SIGNED_OUT()), ...LINK_PAGES_READ }), at);
+    await expect.element(page.getByRole("heading", { level: 1, name: signedOutHeading })).toBeVisible();
+    expect(app.location()).toBe(at);
+  });
+
+  it.each(LINK_PAGES)("keep %s with its query, signed in with no company and in a company", async (at, _signedOutHeading, signedInHeading) => {
+    for (const session of [SESSION, SESSION_IN_COMPANY]) {
+      const app = await renderApp(fakeClient({ getSession: () => Promise.resolve(session), ...PAGES_READ, ...LINK_PAGES_READ }), at);
+      await expect.element(page.getByRole("heading", { level: 1, name: signedInHeading })).toBeVisible();
+      expect(app.location(), session.company?.name ?? "no company").toBe(at);
+      await app.shown.unmount();
+    }
+  });
+});

@@ -17,6 +17,12 @@ export function RadioGroup({ className, ...props }: WithClassName<RadioGroupPrim
   return <RadioGroupPrimitive data-slot="radio-group" {...props} className={cn("cn-radio-group w-full", className)} />;
 }
 
+/**
+ * One radio. Its dot is a background alone, and the system's forced colours,
+ * such as a contrast theme of Windows, give every background one colour: the
+ * chosen radio would look like the others. So the dot keeps a colour of its
+ * own there, the system's text colour.
+ */
 export function RadioGroupItem({ className, ...props }: WithClassName<RadioPrimitive.Root.Props>) {
   return (
     <RadioPrimitive.Root
@@ -28,7 +34,7 @@ export function RadioGroupItem({ className, ...props }: WithClassName<RadioPrimi
       )}
     >
       <RadioPrimitive.Indicator data-slot="radio-group-indicator" className="cn-radio-group-indicator">
-        <span className="cn-radio-group-indicator-icon" />
+        <span className="cn-radio-group-indicator-icon forced-colors:bg-[CanvasText] forced-colors:forced-color-adjust-none" />
       </RadioPrimitive.Indicator>
     </RadioPrimitive.Root>
   );

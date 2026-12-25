@@ -14,7 +14,7 @@
 // text from one that the page would pick by the problem's code.
 
 import type { LoginMethods, Operations, Session } from "@nortfox/client";
-import { sv, translator } from "@nortfox/i18n";
+import { message, sv, translator } from "@nortfox/i18n";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { COMPANY, NO_METHODS, SESSION, SIGNED_OUT, companiesPage, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
@@ -23,8 +23,7 @@ import { leaving } from "../api/navigate.ts";
 import { TAB_CHANNEL } from "../app/tabs.ts";
 import { messageOf } from "./login-form.tsx";
 
-const swedish = translator("sv", sv);
-const { t } = swedish;
+const { t } = translator("sv", sv);
 
 const CHALLENGE = "nfc_made-up-challenge-of-the-login-page-test-0001";
 const ERROR_ID = "0b6f3c2e-4d1a-4f8e-9c3b-2a1d0e9f8c7b";
@@ -249,6 +248,23 @@ describe("the code", () => {
   });
 });
 
+describe("the links under the form (login.md, section 3)", () => {
+  it("offer Glömt ditt lösenord? and Använd återställningskod after Logga in, in the password step and not in the code step", async () => {
+    await renderApp(loginClient({ loginWithPassword: () => Promise.resolve({ outcome: "totp-required", challenge: CHALLENGE }) }).client, "/login");
+    const forgot = page.getByRole("link", { name: t("login.forgot") });
+    const recovery = page.getByRole("link", { name: t("login.use-recovery-code") });
+    await expect.element(forgot).toHaveAttribute("href", "/login/forgot");
+    await expect.element(recovery).toHaveAttribute("href", "/login/recovery");
+    expect(submit().element().compareDocumentPosition(forgot.element()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(forgot.element().compareDocumentPosition(recovery.element()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await fillPassword();
+    await submit().click();
+    await expect.element(page.getByLabelText(t("login.code"))).toBeVisible();
+    expect(forgot.elements()).toEqual([]);
+    expect(recovery.elements()).toEqual([]);
+  });
+});
+
 describe("the refusals", () => {
   it("show 429 and 503 with the server's text, in the warning look", async () => {
     for (const [status, code, detail] of [
@@ -355,13 +371,13 @@ describe("the refusals", () => {
 
   it("give each failure its look, or none: the server failed and a timeout say what did not happen", () => {
     const problem = { type: "about:blank", title: "Made up", status: 422, detail: "Made-up detail of sign-in-failed.", code: "sign-in-failed" };
-    expect(messageOf({ kind: "refused", status: 422, problem }, swedish)).toEqual({ look: "refusal", text: problem.detail });
-    expect(messageOf({ kind: "refused", status: 429, problem }, swedish)).toEqual({ look: "warning", text: problem.detail });
-    expect(messageOf({ kind: "not-allowed", problem }, swedish)).toEqual({ look: "refusal", text: problem.detail });
-    expect(messageOf({ kind: "server-failed", errorId: ERROR_ID }, swedish)).toEqual({ look: "server", text: t("outside.server-failed"), errorId: ERROR_ID });
-    expect(messageOf({ kind: "timeout" }, swedish)).toEqual({ look: "server", text: t("outside.timeout") });
-    expect(messageOf({ kind: "offline" }, swedish)).toBeUndefined();
-    expect(messageOf({ kind: "signed-out" }, swedish)).toBeUndefined();
+    expect(messageOf({ kind: "refused", status: 422, problem })).toEqual({ look: "refusal", text: { written: problem.detail, keys: "problem.sign-in-failed" } });
+    expect(messageOf({ kind: "refused", status: 429, problem })).toEqual({ look: "warning", text: { written: problem.detail, keys: "problem.sign-in-failed" } });
+    expect(messageOf({ kind: "not-allowed", problem })).toEqual({ look: "refusal", text: { written: problem.detail, keys: "problem.sign-in-failed" } });
+    expect(messageOf({ kind: "server-failed", errorId: ERROR_ID })).toEqual({ look: "server", text: message("outside.server-failed"), errorId: ERROR_ID });
+    expect(messageOf({ kind: "timeout" })).toEqual({ look: "server", text: message("outside.timeout") });
+    expect(messageOf({ kind: "offline" })).toBeUndefined();
+    expect(messageOf({ kind: "signed-out" })).toBeUndefined();
   });
 });
 

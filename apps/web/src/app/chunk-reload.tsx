@@ -30,7 +30,9 @@
 // fails while the browser is offline tells nothing of an upgrade, and a
 // reload then would take the page away for the browser's own error page: the
 // page stays, marks nothing, and loads the file again once the browser is
-// online. It is the one module that reloads the page (eslint.config.js).
+// online. A file that the page can do without loads quietly (loadQuietly):
+// when it fails, the page goes on without it. It is the one module that
+// reloads the page (eslint.config.js).
 
 import { lazy, useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { ServerFailed } from "./failure.tsx";
@@ -207,6 +209,36 @@ export async function loadChunk<T>(load: () => Promise<T>): Promise<T> {
   return loaded;
 }
 
+/** How many files load quietly now, and the failures that ChunkGuard has heard meanwhile, which may be theirs. */
+const quiet = { loading: 0, heard: 0 };
+
+/**
+ * A code-split file that the page can do without, loaded; undefined when it
+ * fails, and the page then neither reloads nor shows the look, and marks
+ * nothing. Vite does not tell which file has failed, so ChunkGuard counts
+ * the failures that it hears while such files load: when there are more
+ * than the files that gave nothing, another file has failed too, and
+ * ChunkGuard hears of it again once they have all ended.
+ */
+export async function loadQuietly<T>(load: () => Promise<T>): Promise<T | undefined> {
+  quiet.loading += 1;
+  const loaded: T | undefined = await load();
+  quiet.loading -= 1;
+  if (loaded === undefined) {
+    quiet.heard -= 1;
+  } else {
+    chunksLoaded();
+  }
+  if (quiet.loading === 0) {
+    const others = quiet.heard > 0;
+    quiet.heard = 0;
+    if (others) {
+      window.dispatchEvent(new Event("vite:preloadError", { cancelable: true }));
+    }
+  }
+  return loaded;
+}
+
 /** A page in a code-split file (plan 2.1), as React.lazy makes it, loaded through loadChunk. */
 export function lazyPage<P extends object>(load: () => Promise<{ readonly default: ComponentType<P> }>) {
   return lazy(() => loadChunk(load));
@@ -224,6 +256,11 @@ export function ChunkGuard({ children }: { readonly children: ReactNode }) {
   useEffect(() => {
     const heard = (event: Event) => {
       event.preventDefault();
+      // It may be of a file that loads quietly: loadQuietly tells once that one has ended.
+      if (quiet.loading > 0) {
+        quiet.heard += 1;
+        return;
+      }
       // Offline, the file is loaded again once the browser is online (loadChunk).
       if (navigator.onLine && chunkFailed() === "failed") {
         setFailed(true);

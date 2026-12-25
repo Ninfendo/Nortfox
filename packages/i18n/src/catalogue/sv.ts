@@ -100,6 +100,127 @@ export const sv = {
   "not-allowed.page": "Du kan inte öppna {page}.",
   "not-allowed.needs": "Det kräver behörigheten {permission}. En systemadministratör i företaget kan ge dig den.",
 
+  // The pages that slice 2c's links open (login.md, sections 3 and 6 to 9;
+  // slice 2d, part 6). The server-failed look of an action that is not a
+  // sign-in says what did not happen, in the action's own words, after one
+  // of the two sentences of the look (rules.md, section 5). Who is signed in
+  // is rules.md's, section 3, but for the region's name. The texts that
+  // login.md gives are its own; it marks the headings, the labels and every
+  // notice and refusal that is not the server's as provisional, and so are
+  // the texts that it does not give: the region's name, the missing fields',
+  // scope-not-requested's, the QR code's name, the key's label, the failed
+  // looks' "what did not happen", and "Logga in" where a page ends with a
+  // session live.
+  "outside.server-failed-then": "Servern svarade inte som väntat. {what}",
+  "outside.timeout-then": "Servern svarade inte inom 30 sekunder. {what}",
+  "outside.sign-in-again": "Logga in",
+  "login.forgot": "Glömt ditt lösenord?",
+  "login.use-recovery-code": "Använd återställningskod",
+  "signed-in.label": "Inloggad användare",
+  "signed-in.as": "Inloggad som {name}",
+
+  // The consent page for an MCP client (login.md, section 6).
+  "consent.sign-in-title": "Logga in",
+  "consent.sign-in-intro": "Logga in för att ge ett program åtkomst till NortFox.",
+  "consent.title": "Ge ett program åtkomst",
+  "consent.sends-back-to": "Skickar dig tillbaka till",
+  "consent.client-named-itself": "Programmet har valt sitt namn själv. Lita på adressen.",
+  "consent.scopes": "Programmet ber om åtkomst till",
+  "consent.keep-one-scope": "Behåll minst en behörighet.",
+  "consent.scope-not-requested": "En av behörigheterna hör inte till begäran. Godkänn igen.",
+  "consent.companies": "Företag",
+  "consent.filter": "Filtrera företag",
+  "consent.no-filter-match": "Inget företag matchar filtret.",
+  "consent.choose-company": "Välj ett företag.",
+  "consent.company-not-available": "Du har inte längre tillgång till företaget. Välj ett annat.",
+  "consent.no-company": "Du har inte tillgång till något företag, så programmet kan inte få åtkomst.",
+  "consent.deny": "Avböj",
+  "consent.approve": "Godkänn",
+  "consent.leaving": "Skickar dig tillbaka till {host}.",
+  "consent.request-invalid": "Begäran gäller inte längre. Gå tillbaka till programmet och börja om.",
+  "consent.bankid-session": "Du är inloggad med BankID. Ett program kan bara få åtkomst när du har loggat in med lösenord.",
+  "consent.sign-in-with-password": "Logga in med lösenord",
+  "consent.not-read": "Begäran kunde inte visas.",
+  "consent.not-approved": "Programmet har inte fått åtkomst.",
+  "consent.not-denied": "Begäran är inte avböjd.",
+
+  // The invitation page (login.md, section 7), and the company picker's
+  // notice after "Koppla ihop med befintligt NortFox ID".
+  "invitation.heading": "Inbjudan",
+  "invitation.title": "Inbjudan till {company}",
+  "invitation.invited-by": "{inviter} har bjudit in dig till {company}.",
+  "invitation.sent-to": "Inbjudan skickades till {name}, {email}.",
+  "invitation.how": "Hur vill du gå med?",
+  "invitation.new-identity": "Skapa ett nytt NortFox ID",
+  "invitation.existing-identity": "Koppla ihop med befintligt NortFox ID",
+  "invitation.name": "Namn",
+  "invitation.name-missing": "Ange ditt namn.",
+  "invitation.email": "E-post",
+  "invitation.password": "Lösenord",
+  "invitation.password-hint": "Minst 12 tecken. Fler tecken ger säkrare lösenord.",
+  "invitation.password-missing": "Ange ett lösenord.",
+  "invitation.create": "Skapa NortFox ID",
+  "invitation.created": "Ditt NortFox ID är skapat",
+  "invitation.add-to-app": "Lägg till NortFox i autentiseringsappen",
+  "invitation.qr-code": "QR-kod för autentiseringsappen",
+  "invitation.key": "Nyckel",
+  "invitation.copy": "Kopiera",
+  "invitation.shown-once": "Nyckeln visas bara en gång. Lägg till den i appen innan du går vidare.",
+  "invitation.link-invalid": "Länken har blivit inaktiv. Be den som bjöd in dig att skicka en ny inbjudan.",
+  "invitation.joined": "Du är nu med i {company}.",
+  "invitation.not-read": "Inbjudan kunde inte visas.",
+  "invitation.not-accepted": "Inbjudan är inte accepterad.",
+
+  // The reset request and the reset page (login.md, section 8), and the
+  // login page's notice after a reset.
+  "forgot.title": "Glömt ditt lösenord?",
+  "forgot.intro": "Skriv din e-postadress, så skickar vi en länk där du väljer ett nytt lösenord.",
+  "forgot.email": "E-post",
+  "forgot.email-missing": "Ange din e-postadress.",
+  "forgot.send": "Skicka",
+  "forgot.back": "Tillbaka",
+  "forgot.check-title": "Kolla din e-post",
+  "forgot.check-text": "Om adressen finns hos oss har vi skickat en länk dit. Länken gäller i 20 minuter.",
+  "forgot.not-sent": "Ingen länk har skickats.",
+  "reset.title": "Återställ lösenord",
+  "reset.new-password": "Nytt lösenord",
+  "reset.password-missing": "Ange ett nytt lösenord.",
+  "reset.back": "Tillbaka",
+  "reset.verify": "Verifiera",
+  "reset.link-invalid": "Länken har gått ut eller har redan använts.",
+  "reset.ask-again": "Be om en ny länk",
+  "reset.done": "Ditt lösenord är ändrat. Logga in med det nya lösenordet.",
+  "reset.not-changed": "Lösenordet är inte ändrat.",
+
+  // The recovery screen (login.md, section 9), and the login page's notices
+  // after a recovery.
+  "recovery.title": "Använd återställningskod",
+  "recovery.intro": "Har ditt NortFox ID inget personnummer kan du byta personlig e-post eller mobilnummer med återställningskoden.",
+  "recovery.lost-app": "Har du förlorat autentiseringsappen hjälper ett nytt mobilnummer inte. Be en systemadministratör att koppla bort ditt NortFox ID och bjuda in dig på nytt.",
+  "recovery.email": "E-post",
+  "recovery.email-missing": "Ange din e-postadress.",
+  "recovery.code": "Återställningskod",
+  "recovery.code-missing": "Ange återställningskoden.",
+  "recovery.code-form": "Ange återställningskodens 26 tecken: A till Z och 2 till 7.",
+  "recovery.what": "Vad vill du ändra?",
+  "recovery.mobile": "Mobilnummer",
+  "recovery.personal-email": "Personlig e-post",
+  "recovery.new-mobile": "Nytt mobilnummer",
+  "recovery.new-mobile-missing": "Ange ett nytt mobilnummer.",
+  "recovery.new-email": "Ny personlig e-post",
+  "recovery.new-email-missing": "Ange en ny personlig e-post.",
+  "recovery.continue": "Fortsätt",
+  "recovery.back": "Tillbaka",
+  "recovery.code-sent": "Vi har skickat en kod med sex siffror till {address}. Koden gäller i 20 minuter.",
+  "recovery.email-code": "Verifieringskod",
+  "recovery.email-code-missing": "Ange koden med sex siffror.",
+  "recovery.verify": "Verifiera",
+  "recovery.failed": "E-postadressen eller återställningskoden stämmer inte.",
+  "recovery.email-code-wrong": "Koden stämmer inte.",
+  "recovery.mobile-done": "Mobilnumret är ändrat. Logga in som vanligt.",
+  "recovery.email-done": "Din personliga e-post är ändrad. Logga in som vanligt.",
+  "recovery.not-changed": "Inget är ändrat.",
+
   // The user menu at the bottom of the sidebar, Språk and Kortkommandon
   // (app-shell.md, User menu and Kortkommandon; plan 2.8). "Språk",
   // "Svenska", "Engelska", "Kortkommandon", the confirmation of the language,

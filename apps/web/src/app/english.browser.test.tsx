@@ -18,6 +18,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { COMPANY, COMPANY_B, MY_APPEARANCE, SESSION, SESSION_IN_COMPANY, choiceOf, companiesPage, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
+import { swedishTexts } from "../../test/swedish-texts.ts";
 import { chooseInUserMenu, userMenuButton } from "../../test/user-menu.ts";
 import type { MenuItem } from "../frame/menu.ts";
 import { marking, pageLoad } from "./chunk-reload.tsx";
@@ -36,37 +37,6 @@ const GUARDED: readonly MenuItem[] = [
   { id: "start", path: "/", label: "start.title", operation: null, keys: ["?", "Esc"] },
   { id: "users", path: "/test/users", label: "companies.all", operation: "listUsers", keys: ["?", "Esc"] },
 ];
-
-/** What the page shows or reads out: each piece of its text, and each element's label, placeholder and title, but for the person's name. */
-function shownWords(): string {
-  const words: string[] = [];
-  const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-  while (texts.nextNode() !== null) {
-    words.push(texts.currentNode.textContent ?? "");
-  }
-  for (const one of document.body.querySelectorAll("[aria-label], [placeholder], [title]")) {
-    words.push(...["aria-label", "placeholder", "title"].map((name) => one.getAttribute(name) ?? ""));
-  }
-  return words.join("\n").replaceAll(SESSION.user.name, "");
-}
-
-/** Whether `words` hold `part` as words of its own, not inside another word. */
-function holds(words: string, part: string): boolean {
-  return new RegExp(`(?<!\\p{L})${part.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}(?!\\p{L})`, "u").test(words);
-}
-
-/** The keys of the Swedish texts that the page shows: each text of the catalogue that is another in English, by its parts between placeholders of more than one letter. */
-function swedishTexts(): string[] {
-  const words = shownWords();
-  return Object.entries(sv).flatMap(([key, text]) => {
-    const other: unknown = en[key as keyof typeof en];
-    if (typeof text !== "string" || text === other) {
-      return [];
-    }
-    const parts = text.split(/\{[^}]+\}/u).map((part) => part.trim()).filter((part) => /\p{L}{2}/u.test(part));
-    return parts.some((part) => holds(words, part)) ? [key] : [];
-  });
-}
 
 /** The frame of the English person in COMPANY. */
 function frameClient(more: Partial<Operations> = {}, me: () => Promise<Me> = () => Promise.resolve(meIn(inEnglish(SESSION_IN_COMPANY), []))): Operations {

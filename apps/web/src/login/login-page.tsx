@@ -8,15 +8,19 @@
 // alone, with no error. A refused OIDC sign-in comes back here with its code
 // alone in error, and the form shows that code's text, which names no
 // provider (#132). After the sign-in, the page reads the session, and the
-// app shows the company picker's page.
+// app shows the company picker's page. Under the form, "Glömt ditt
+// lösenord?" opens the reset request and "Använd återställningskod" the
+// recovery screen (login.md, section 3). After a reset or a recovery, the
+// notice that the router gives the page shows above the form.
 
 import type { LoginMethods } from "@nortfox/client";
-import type { Translator } from "@nortfox/i18n";
-import { WifiOff } from "lucide-react";
+import { message, type Message } from "@nortfox/i18n";
+import { CircleCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 import { call } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
+import { OfflineBar } from "../app/offline-bar.tsx";
 import { useOnline } from "../app/online.ts";
 import { OutsidePage } from "../app/outside.tsx";
 import { useSession } from "../app/session.tsx";
@@ -25,21 +29,26 @@ import { LoginForm } from "./login-form.tsx";
 import { SignInButtons, hasSignInButtons } from "./sign-in-buttons.tsx";
 
 /** The text of a refused OIDC sign-in's code (the contract's OIDC_LOGIN_REFUSALS), or none for any other value. */
-export function oidcRefusalText(code: string | null, { t }: Translator): string | undefined {
+export function oidcRefusalText(code: string | null): Message | undefined {
   switch (code) {
     case "oidc-not-configured":
-      return t("oidc-login-refusal.oidc-not-configured");
+      return message("oidc-login-refusal.oidc-not-configured");
     case "sign-in-failed":
-      return t("oidc-login-refusal.sign-in-failed");
+      return message("oidc-login-refusal.sign-in-failed");
     case "oidc-account-not-linked":
-      return t("oidc-login-refusal.oidc-account-not-linked");
+      return message("oidc-login-refusal.oidc-account-not-linked");
     case null:
     default:
       return undefined;
   }
 }
 
-export function LoginPage() {
+export interface LoginPageProps {
+  /** A notice above the form, such as "Ditt lösenord är ändrat." after a reset (router.tsx). */
+  readonly notice?: Message | undefined;
+}
+
+export function LoginPage({ notice }: LoginPageProps) {
   const texts = useTexts();
   const { t } = texts;
   const client = useClient();
@@ -58,10 +67,11 @@ export function LoginPage() {
 
   return (
     <OutsidePage>
-      {!online && (
-        <p role="status" className="flex items-start gap-2 rounded-lg bg-warning-tint p-3 text-warning-ink">
-          <WifiOff aria-hidden className="mt-0.5 size-4 shrink-0" />
-          <span>{t("outside.offline")}</span>
+      {!online && <OfflineBar text={t("outside.offline")} />}
+      {notice !== undefined && (
+        <p role="status" className="flex items-start gap-2 rounded-lg bg-ok-tint p-3 text-ok-ink">
+          <CircleCheck aria-hidden className="mt-0.5 size-4 shrink-0" />
+          <span className="min-w-0">{texts.text(notice)}</span>
         </p>
       )}
       {methods !== undefined && hasSignInButtons(methods) && (
@@ -72,7 +82,7 @@ export function LoginPage() {
           </p>
         </>
       )}
-      <LoginForm refusal={oidcRefusalText(params.get("error"), texts)} online={online} onSignedIn={signedIn} onOffline={recheck} />
+      <LoginForm refusal={oidcRefusalText(params.get("error"))} online={online} onSignedIn={signedIn} onOffline={recheck} links />
     </OutsidePage>
   );
 }
