@@ -20,10 +20,10 @@ import { SECTIONS, type Section } from "./sections.ts";
 
 /** What each section shows under its heading. */
 const PAGES = {
-  "/me": <PersonalPage />,
-  "/me/activity": <ActivityPage />,
-  "/me/about": <AboutPage />,
-} as const satisfies Record<Section["path"], ReactNode>;
+  "/me": (session) => <PersonalPage session={session} />,
+  "/me/activity": () => <ActivityPage />,
+  "/me/about": () => <AboutPage />,
+} as const satisfies Record<Section["path"], (session: Session) => ReactNode>;
 
 export default function MeRoutes({ session }: { readonly session: Session }) {
   const { pathname } = useLocation();
@@ -33,7 +33,7 @@ export default function MeRoutes({ session }: { readonly session: Session }) {
   }
   return (
     <ProfileLayout session={session} section={section}>
-      {PAGES[section.path]}
+      {PAGES[section.path](session)}
     </ProfileLayout>
   );
 }

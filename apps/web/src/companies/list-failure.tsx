@@ -17,8 +17,9 @@
 // (app/read-failure.ts).
 
 import type { Translator } from "@nortfox/i18n";
-import { useLayoutEffect, useRef, type RefObject } from "react";
+import type { RefObject } from "react";
 import type { Failure } from "../api/call.ts";
+import { GivesFocus } from "../app/gives-focus.tsx";
 import { useReadFailure, type FailedRead, type ReadFailure } from "../app/read-failure.ts";
 import { serverTextIn } from "../app/server-text.ts";
 import { useTexts } from "../app/texts.tsx";
@@ -68,19 +69,9 @@ export function ListFailure(props: ListFailureProps) {
 
 function Look({ failure, retrying, onRetry, search }: ListFailureProps) {
   const { t } = useTexts();
-  const box = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const look = box.current;
-    // The look still stands on the page when this runs, and its button has its focus.
-    return () => {
-      if (look?.contains(document.activeElement) === true) {
-        search.current?.focus();
-      }
-    };
-  }, [search]);
   return (
-    <div ref={box}>
+    <GivesFocus to={search}>
       <RowFailure failure={failure} failedText={t("companies.list-failed")} busy={retrying} onRetry={onRetry} />
-    </div>
+    </GivesFocus>
   );
 }

@@ -2,35 +2,41 @@
 
 // Personuppgifter (docs/design/screens/profile.md, section 1): one card with
 // the person's Personnummer, Namn, Personlig e-post and Mobilnummer, from
-// getMe, and then Kontoinställningar with Språk. A personnummer is added
-// once and never changed, so one that is set shows with the field-level
-// lock of docs/design/rules.md, section 4, and its reason. The rows show
+// getMe, and then Kontoinställningar with Språk. Språk has the user menu's
+// value: the language chosen last while a change runs, else the session's,
+// which a change updates at once, when getMe may still hold the old one. A
+// personnummer is added once and never changed, so one that is set shows
+// with the field-level lock of docs/design/rules.md, section 4, and its
+// reason. The rows show
 // the values only: the changes, with "Ändra", come next in slice 2g. getMe
 // is read again when the tab comes back, since another tab may have changed
 // the person's details (app/session.tsx).
 
-import type { Me } from "@nortfox/client";
+import type { Me, Session } from "@nortfox/client";
+import type { Language } from "@nortfox/i18n";
 import { useQuery } from "@tanstack/react-query";
 import { Lock } from "lucide-react";
 import type { ReactNode } from "react";
 import { call } from "../../api/call.ts";
 import { useClient } from "../../api/client.ts";
+import { usePersonActions } from "../../app/person-actions.tsx";
 import { ME_QUERY_KEY, READ_AGAIN_WITH_SESSION } from "../../app/session.tsx";
 import { ReadPlace } from "../shared/read-place.tsx";
 import { useMeTexts } from "../texts.ts";
 
-export function PersonalPage() {
+export function PersonalPage({ session }: { readonly session: Session }) {
   const { t } = useMeTexts();
   const client = useClient();
+  const { language } = usePersonActions();
   const me = useQuery({ queryKey: ME_QUERY_KEY, queryFn: ({ signal }) => call((options) => client.getMe(options), { signal }), meta: READ_AGAIN_WITH_SESSION });
   return (
     <ReadPlace read={me} failedText={t("me.personal.failed")}>
-      {(data) => <Details me={data} />}
+      {(data) => <Details me={data} language={language.chosen ?? session.user.language} />}
     </ReadPlace>
   );
 }
 
-function Details({ me }: { readonly me: Me }) {
+function Details({ me, language }: { readonly me: Me; readonly language: Language }) {
   const { t } = useMeTexts();
   const { user, personalIdentityNumber, mobile } = me;
   return (
@@ -43,7 +49,7 @@ function Details({ me }: { readonly me: Me }) {
       </Card>
       <h3 className="mt-2 text-base font-semibold">{t("me.personal.settings")}</h3>
       <Card>
-        <Row label={t("user-menu.language")}>{user.language === "sv" ? t("language.sv") : t("language.en")}</Row>
+        <Row label={t("user-menu.language")}>{language === "sv" ? t("language.sv") : t("language.en")}</Row>
       </Card>
     </>
   );

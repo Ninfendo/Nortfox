@@ -7,13 +7,14 @@
 // client's name, which the client gave itself, stands quoted after
 // "MCP-klient", never in the application's place, so a client named "Webb"
 // does not read as the web app. What a person, a client or a provider named
-// is isolated, so no character in it reorders the text around it.
+// is isolated, in a box of its own, so no character in it reorders the text
+// around it or paints over it (shared/isolated.tsx).
 
 import type { AccountEvent, AccountEventDetails } from "@nortfox/client";
 import { formatInstant, message, type AnyTextKey, type Message, type Translator } from "@nortfox/i18n";
 import { Fragment, type ReactNode } from "react";
 import { SCOPE_LABELS } from "../../oauth/scope-labels.ts";
-import { Isolated, VALUE } from "../shared/isolated.tsx";
+import { Isolated, VALUE, Written } from "../shared/isolated.tsx";
 import { useMeTexts } from "../texts.ts";
 import { APPLICATION_WORDS, METHOD_WORDS, SECOND_STEP_WORDS, STEP_WORDS, TOKEN_WORDS, TWO_STEP_WORDS, wordOf } from "./event-words.ts";
 import { isAhead } from "./when.ts";
@@ -24,7 +25,7 @@ export interface EventContext {
   readonly providerName: (id: string) => string;
   /** The company's name, or undefined when no call gives it. */
   readonly companyName: (id: string) => string | undefined;
-  readonly zone: string;
+  readonly zone: string | undefined;
   readonly readAt: number;
 }
 
@@ -44,7 +45,7 @@ const line = (term: Message<AnyTextKey>, value: ReactNode): Line | undefined => 
 const worded = (texts: Translator<AnyTextKey>, words: Parameters<typeof wordOf>[1], value: string | undefined): string | undefined => (value === undefined ? undefined : wordOf(texts, words, value));
 
 /** A name that somebody else wrote, isolated. */
-const named = (name: string | undefined): ReactNode => (name === undefined ? undefined : <bdi>{name}</bdi>);
+const named = (name: string | undefined): ReactNode => (name === undefined ? undefined : <Written>{name}</Written>);
 
 /** The provider's name with the account's label, as "Google, elin@example.com". */
 function accountOf({ provider, accountLabel }: AccountEventDetails, texts: Translator<AnyTextKey>, { providerName }: EventContext): ReactNode {
@@ -70,7 +71,10 @@ const FACTS = {
         word
       ) : (
         <>
-          {word} <Isolated text={texts.t("me.activity.client-name", { name: VALUE })}>{clientName}</Isolated>
+          <span data-slot="own-words">{word}</span>{" "}
+          <Isolated text={texts.t("me.activity.client-name", { name: VALUE })} inBox>
+            {clientName}
+          </Isolated>
         </>
       ),
     );
@@ -99,7 +103,7 @@ function Scopes({ scopes, texts }: { readonly scopes: readonly string[]; readonl
   return scopes.map((scope, index) => (
     <Fragment key={scope}>
       {index > 0 && ", "}
-      {Object.hasOwn(SCOPE_LABELS, scope) ? wordOf(texts, SCOPE_LABELS, scope) : <bdi>{scope}</bdi>}
+      {Object.hasOwn(SCOPE_LABELS, scope) ? wordOf(texts, SCOPE_LABELS, scope) : <Written>{scope}</Written>}
     </Fragment>
   ));
 }

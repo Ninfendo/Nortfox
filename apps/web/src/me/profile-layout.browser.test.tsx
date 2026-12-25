@@ -6,7 +6,8 @@
 // the heading with the person's name and personal e-mail, and the side
 // menu, whose links are the issue's sections that are built, in its order,
 // and which is the Select "Avsnitt" under 768 px. A chosen section's
-// heading takes focus, and the first load moves none. What a logout or a
+// heading takes focus, and the first load moves none. Focus in the side
+// menu goes along when the one takes the other's place. What a logout or a
 // change of the language ended with after the move from the frame shows
 // here. The people and companies are made up.
 
@@ -18,7 +19,7 @@ import { COMPANY, NO_METHODS, SESSION, SESSION_IN_COMPANY, refusal } from "../..
 import { held } from "../../test/held.ts";
 import { goOffline, goOnline } from "../../test/online.ts";
 import { BESIDE_THE_PROFILE, ME_TEXTS, profileClient } from "../../test/profile.ts";
-import { renderApp } from "../../test/render-app.tsx";
+import { renderApp, renderAppInHistory } from "../../test/render-app.tsx";
 import { swedishTexts } from "../../test/swedish-texts.ts";
 import { chooseInUserMenu, openUserMenu } from "../../test/user-menu.ts";
 
@@ -47,6 +48,11 @@ const menu = () => page.getByRole("navigation", { name: t("me.page.section") });
 const select = () => page.getByRole("combobox", { name: t("me.page.section") });
 const back = (company = COMPANY.name) => page.getByRole("link", { name: t("me.page.back-to-company", { company }), exact: true });
 const logoutButton = () => page.getByRole("button", { name: t("me.page.logout"), exact: true });
+/** What Personuppgifter's row Språk says, the last of its rows. */
+const languageRow = () => [...document.querySelectorAll("#content dd")].at(-1)?.textContent;
+const focus = (control: { readonly element: () => Element }) => {
+  (control.element() as HTMLElement).focus();
+};
 
 beforeEach(async () => {
   await page.viewport(1280, 800);
@@ -83,6 +89,16 @@ describe("the page of Hantera NortFox ID", () => {
       const other = getComputedStyle(links().find((link) => link.textContent !== name) ?? document.body);
       expect(current.backgroundColor).not.toBe(other.backgroundColor);
     }
+  });
+
+  it.each([
+    ["/me/", NAMES[0]],
+    ["/me/activity/", NAMES[1]],
+    ["/me/about/", NAMES[2]],
+  ])("an address with a slash at its end, as a person may type it, marks its section too: %s (profile.md, The page)", async (path, name) => {
+    await renderApp(profileClient(SESSION_IN_COMPANY, CALLS), path);
+    await expect.element(menu().getByRole("link", { name, exact: true })).toHaveAttribute("aria-current", "page");
+    expect(menu().element().querySelectorAll("[aria-current]")).toHaveLength(1);
   });
 
   it("the first load moves no focus, and a chosen section's heading takes it (profile.md, The page)", async () => {
@@ -193,6 +209,8 @@ describe("the page of Hantera NortFox ID", () => {
 
   it("a change of the language that ends after the move is confirmed here, and the page is in one language, English", async () => {
     const language = await movedWhileItRuns();
+    // While it runs, the row says the language that was chosen, as the user menu does.
+    await expect.poll(languageRow).toBe(t("language.en"));
     language.answer().resolve({ user: { ...SESSION.user, language: "en" }, twoStep: "new_device_90_days" });
     await expect.element(heading(1, english.t("me.page.title"))).toBeVisible();
     await expect.element(page.getByRole("status").filter({ hasText: english.t("user-menu.language-is-en") })).toBeVisible();
@@ -200,6 +218,8 @@ describe("the page of Hantera NortFox ID", () => {
     // Personal details, and then Account activity and About NortFox ID.
     await expect.element(heading(2, meEn["me.personal.title"])).toBeVisible();
     expect(swedishTexts()).toEqual([]);
+    // getMe has answered with the old language, and Språk says the new one all the same.
+    expect(languageRow()).toBe(english.t("language.en"));
   });
 
   it("a change of the language that fails after the move offers Försök igen here, with the same key", async () => {
@@ -211,6 +231,9 @@ describe("the page of Hantera NortFox ID", () => {
     expect(language.keys[1]).toBe(language.keys[0]);
     language.answer().resolve({ user: { ...SESSION.user, language: "en" }, twoStep: "new_device_90_days" });
     await expect.element(heading(1, english.t("me.page.title"))).toBeVisible();
+    expect(languageRow()).toBe(english.t("language.en"));
+    // "Försök igen" had the focus, and has gone.
+    await expect.element(heading(2, meEn["me.personal.title"])).toHaveFocus();
   });
 
   it("a confirmation shows in one place alone: one that the frame has shown is not here, and one from here is not in the frame", async () => {
@@ -302,6 +325,37 @@ describe("Avsnitt, under 768 px", () => {
     expect(select().elements()).toEqual([]);
   });
 
+  it("focus in the side menu goes to Avsnitt when the window goes under 768 px, and from Avsnitt, closed or open, to the current section's link from 768 px", async () => {
+    await page.viewport(768, 800);
+    await renderApp(profileClient(SESSION_IN_COMPANY, CALLS), "/me/about");
+    const current = () => menu().getByRole("link", { name: NAMES[2], exact: true });
+    await expect.element(current()).toBeVisible();
+    focus(menu().getByRole("link", { name: NAMES[1], exact: true }));
+    await page.viewport(767, 800);
+    await expect.element(select()).toHaveFocus();
+    await page.viewport(768, 800);
+    await expect.element(current()).toHaveFocus();
+    await page.viewport(767, 800);
+    await expect.element(select()).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("option", { name: NAMES[2], exact: true })).toHaveFocus();
+    await page.viewport(768, 800);
+    await expect.element(current()).toHaveFocus();
+    await expect.poll(() => page.getByRole("listbox").elements()).toEqual([]);
+  });
+
+  it("focus outside the side menu stays when the window crosses 768 px", async () => {
+    await page.viewport(768, 800);
+    await renderApp(profileClient(SESSION_IN_COMPANY, CALLS), "/me/about");
+    await expect.element(menu().getByRole("link", { name: NAMES[2], exact: true })).toBeVisible();
+    for (const width of [767, 768]) {
+      focus(logoutButton());
+      await page.viewport(width, 800);
+      await expect.poll(() => select().elements().length).toBe(width === 767 ? 1 : 0);
+      await expect.element(logoutButton()).toHaveFocus();
+    }
+  });
+
   it("below the breakpoint the Select Avsnitt, whose choice navigates and moves focus to the heading (U5)", async () => {
     await page.viewport(360, 740);
     const app = await renderApp(profileClient(SESSION_IN_COMPANY, CALLS), "/me");
@@ -333,6 +387,53 @@ describe("Avsnitt, under 768 px", () => {
     await userEvent.keyboard("{Enter}");
     await expect.element(page.getByRole("option", { name: NAMES[0], exact: true })).toHaveFocus();
     await userEvent.keyboard("{ArrowDown}");
+    await expect.element(page.getByRole("option", { name: NAMES[1], exact: true })).toHaveFocus();
+    expect(app.location()).toBe("/me");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(heading(2, t("me.sections.activity"))).toHaveFocus();
+    expect(app.location()).toBe("/me/activity");
+  });
+
+  it("the browser's Back with the list open closes it, gives the scroll back, and the section's heading has focus", async () => {
+    await page.viewport(360, 740);
+    const app = await renderAppInHistory(profileClient(SESSION_IN_COMPANY, CALLS), "/me");
+    await expect.element(select()).toBeVisible();
+    const { overflow } = getComputedStyle(document.body);
+    await select().click();
+    await page.getByRole("option", { name: NAMES[2], exact: true }).click();
+    await expect.element(heading(2, t("me.sections.about"))).toHaveFocus();
+    await select().click();
+    await expect.element(page.getByRole("option", { name: NAMES[2], exact: true })).toHaveFocus();
+    history.back();
+    await expect.element(heading(2, t("me.personal.title"))).toBeVisible();
+    expect(app.location()).toBe("/me");
+    await expect.poll(() => page.getByRole("listbox").elements()).toEqual([]);
+    await expect.poll(() => getComputedStyle(document.body).overflow).toBe(overflow);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await expect.element(heading(2, t("me.personal.title"))).toHaveFocus();
+    await expect.element(select()).toHaveTextContent(NAMES[0]);
+  });
+
+  it("a choice of the section that shows closes the list, and leaves the history as it was", async () => {
+    await page.viewport(360, 740);
+    const app = await renderAppInHistory(profileClient(SESSION_IN_COMPANY, CALLS), "/me/activity");
+    await expect.element(select()).toBeVisible();
+    const entry: unknown = history.state;
+    const { length } = history;
+    await select().click();
+    await page.getByRole("option", { name: NAMES[1], exact: true }).click();
+    await expect.poll(() => page.getByRole("listbox").elements()).toEqual([]);
+    expect(history.state).toEqual(entry);
+    expect(history.length).toBe(length);
+    expect(app.location()).toBe("/me/activity");
+  });
+
+  it("letters typed on the closed Avsnitt open the list on the section that they start, and Enter goes there (plan, G21)", async () => {
+    await page.viewport(360, 740);
+    const app = await renderApp(profileClient(SESSION_IN_COMPANY, CALLS), "/me");
+    await expect.element(select()).toBeVisible();
+    focus(select());
+    await userEvent.keyboard("kon");
     await expect.element(page.getByRole("option", { name: NAMES[1], exact: true })).toHaveFocus();
     expect(app.location()).toBe("/me");
     await userEvent.keyboard("{Enter}");

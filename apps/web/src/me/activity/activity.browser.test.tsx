@@ -5,14 +5,15 @@
 // details, as the issue's table gives them; the names of the providers and
 // the companies, which other calls give; an MCP client's name, which the
 // client gave itself, quoted and isolated, so it never reads as the web app
-// and reorders nothing around it; the table's column headers, and its
+// and reorders nothing around it; every name that somebody else wrote, in a
+// box that it paints nothing outside; the table's column headers, and its
 // stacked cells under 768 px, each with its header as a label; and the time
 // in the browser's time zone (plan G23). The people, the companies, the
 // clients and the addresses are made up.
 
 import type { AccountEvent, AccountEventDetails, LoginMethods, Me, OidcLink, Operations } from "@nortfox/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { COMPANY, COMPANY_B, NO_METHODS, SESSION, SESSION_IN_COMPANY, companiesPage, deferred, madeUpCompanies, meIn, refusal } from "../../../test/fake-client.ts";
 import { ME_TEXTS, profileClient } from "../../../test/profile.ts";
 import { renderApp } from "../../../test/render-app.tsx";
@@ -183,13 +184,26 @@ describe("Kontoaktivitet's events", () => {
     await expect.poll(() => rows().map(({ details: lines }) => lines[0]?.[1])).toEqual(["Google, elin", "Forna kontot, elin", "borta, elin"]);
   });
 
-  it("reads getMe for a provider's name only when the login methods lack it, and neither when no event names a provider (K2)", async () => {
+  it.each([
+    ["no event names a provider", [event("logout")], undefined, [0, 0]],
+    ["the login methods have it", [named("google")], "Google, elin", [1, 0]],
+    ["the login methods lack it", [named("google"), named("forna")], "Google, elin", [1, 1]],
+  ] as const)("reads getLoginMethods and getMe for a provider's name only when it needs them: %s (K2)", async (_case, events, shown, calls) => {
     const getMe = vi.fn(() => Promise.resolve(meIn(SESSION_IN_COMPANY, [])));
     const getLoginMethods = vi.fn(() => Promise.resolve(GOOGLE));
-    await show([event("logout")], { getMe, getLoginMethods });
-    await expect.poll(() => rows()).toHaveLength(1);
+    await show(events, { getMe, getLoginMethods });
+    await expect.poll(() => rows()).toHaveLength(events.length);
+    await expect.poll(() => details()?.[0]?.[1]).toBe(shown);
     await new Promise((resolve) => setTimeout(resolve, 100));
-    expect([getMe.mock.calls.length, getLoginMethods.mock.calls.length]).toEqual([0, 0]);
+    expect([getLoginMethods.mock.calls.length, getMe.mock.calls.length]).toEqual(calls);
+  });
+
+  it("reads no list of companies for a company that was made or left, whose event holds its name (K2)", async () => {
+    const listCompanies = vi.fn(() => Promise.resolve(companiesPage([COMPANY])));
+    await show([event("company-created", { companyId: COMPANY.id, name: COMPANY.name }), event("company-left", { companyId: COMPANY_B.id, name: COMPANY_B.name })], { listCompanies });
+    await expect.poll(() => rows().map(({ details: lines }) => lines)).toEqual([[["Företag", COMPANY.name]], [["Företag", COMPANY_B.name]]]);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(listCompanies).not.toHaveBeenCalled();
   });
 
   it("shows the events, with a provider's id and no Företag line, when the calls that give the names fail (K2)", async () => {
@@ -279,6 +293,18 @@ describe("the name of an MCP client (K3)", () => {
   /** The value of the line "Applikation". */
   const application = (row: number) => document.querySelectorAll("[data-slot=table-body] [data-slot=table-row]").item(row).querySelector("dd");
 
+  /** The texts under an element, in order, but for the spaces between them. */
+  const textsOf = (element: Element | null | undefined) => {
+    const texts: Node[] = [];
+    const walker = document.createTreeWalker(element ?? document.body, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode() !== null) {
+      if (walker.currentNode.textContent?.trim() !== "") {
+        texts.push(walker.currentNode);
+      }
+    }
+    return texts;
+  };
+
   it("a client named Webb reads apart from the web app (K3)", async () => {
     await show([event("consent-given", { ...CLIENT, clientName: "Webb" }), event("sign-in", { application: "web" })]);
     await expect.poll(() => rows()[0]?.details).toEqual([["Applikation", "MCP-klient ”Webb”"]]);
@@ -291,7 +317,7 @@ describe("the name of an MCP client (K3)", () => {
     const name = "\u202Etnetsissa";
     await show([event("refresh-token-reused", { clientId: CLIENT.clientId, clientName: name, ipAddress: ADDRESS })]);
     await expect.poll(() => application(0)?.textContent).toBe(`MCP-klient ”${name}”`);
-    const parts = [...(application(0)?.childNodes ?? [])].filter((node) => node.textContent !== "" && node.textContent !== " ");
+    const parts = textsOf(application(0));
     const lefts = parts.map((node) => {
       const range = document.createRange();
       range.selectNodeContents(node);
@@ -301,6 +327,65 @@ describe("the name of an MCP client (K3)", () => {
     expect(lefts).toEqual([...lefts].sort((one, other) => one - other));
     // The next fact's line starts to the right of it, or on a line below.
     expect(rows()[0]?.details[1]).toEqual(IP);
+  });
+
+  it("stands on the line of the words before it, with its quotes beside it", async () => {
+    await show([event("consent-given", { ...CLIENT })]);
+    await expect.poll(() => application(0)?.textContent).toBe(CLIENT_LINE);
+    const boxes = textsOf(application(0)).map((node) => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return range.getBoundingClientRect();
+    });
+    expect(new Set(boxes.map(({ top }) => Math.round(top))).size).toBe(1);
+    const [, before, name, after] = boxes;
+    expect(name?.left).toBeCloseTo(before?.right ?? Number.NaN, 0);
+    expect(after?.left).toBeCloseTo(name?.right ?? Number.NaN, 0);
+  });
+});
+
+describe("a name that somebody else wrote", () => {
+  it("the names of a company and of a token are isolated, as profile.md, section 3, says", async () => {
+    const [company, token] = ["\u202EgalobtseT", "\u202EtropxE"];
+    await show([event("api-token-created", { companyId: COMPANY.id, name: token, scopes: ["bookkeeping"] }), event("company-left", { companyId: COMPANY_B.id, name: company })], {
+      listCompanies: () => Promise.resolve(companiesPage([{ ...COMPANY, name: company }])),
+    });
+    await expect.poll(() => rows()[0]?.details.slice(0, 2)).toEqual([["Företag", company], ["Namn", token]]);
+    expect([...document.querySelectorAll("bdi")].map((one) => one.textContent)).toEqual([company, token, company]);
+  });
+
+  /** A letter, or ten blocks, with as many combining marks stacked on them as a name of 100 characters holds: registration takes them. */
+  const marks = (count: number) => Array.from({ length: count }, (_, index) => ["\u0301", "\u0305", "\u033F"][index % 3]).join("");
+  const LETTER = `Z${marks(98)}`;
+  const BLOCKS = `\u2588${marks(9)}`.repeat(10);
+  const facts = { companyId: COMPANY.id, scopes: ["bookkeeping"] } as const;
+
+  it.each(
+    [360, 1280].flatMap((width) => [
+      ["an MCP client", LETTER, width, event("consent-given", { ...facts, ...CLIENT, clientName: LETTER })] as const,
+      ["an MCP client", BLOCKS, width, event("consent-given", { ...facts, ...CLIENT, clientName: BLOCKS })] as const,
+      ["a token", LETTER, width, event("api-token-created", { ...facts, name: LETTER })] as const,
+      ["an account", BLOCKS, width, event("oidc-linked", { provider: "google", accountLabel: BLOCKS, ipAddress: ADDRESS })] as const,
+    ]),
+  )("marks stacked on the letters of the name of %s paint nothing outside its place: %s, at %i px", async (_whose, name, width, named) => {
+    await page.viewport(width, 740);
+    await show([event("sign-in", { method: "password-email", application: "web", ipAddress: ADDRESS, outcome: "succeeded" }), named]);
+    await expect.poll(() => rows()[1]?.details.some(([, value]) => value.includes(name))).toBe(true);
+    await expect.poll(() => rows()[1]?.details[0]?.[1]).toMatch(/^(Testbolaget Lambda AB$|Google)/u);
+    await document.fonts.ready;
+    const [above, row] = document.querySelectorAll<HTMLElement>("[data-slot=table-body] [data-slot=table-row]");
+    const written = [...(row?.querySelectorAll("bdi") ?? [])].find((one) => one.textContent === name);
+    if (above === undefined || row === undefined || written === undefined) {
+      throw new Error("The page does not show the name.");
+    }
+    // The event above, the other facts, and in the name's own line its term and the page's own words before it.
+    const own = [above, ...[...row.querySelectorAll("dl > div")].flatMap((one) => (one.contains(written) ? [...one.querySelectorAll("dt, [data-slot=own-words]")] : [one]))];
+    const looks = () => Promise.all(own.map((element) => page.screenshot({ element, save: false })));
+    const withName = await looks();
+    written.style.visibility = "hidden";
+    const without = await looks();
+    // Those that look another way without the name.
+    expect(own.filter((_one, index) => withName[index] !== without[index]).map((one) => one.textContent)).toEqual([]);
   });
 });
 
@@ -364,6 +449,12 @@ describe("Kontoaktivitet's table (K5)", () => {
     const at = document.querySelector("[data-slot=table-body] time");
     expect(at?.getAttribute("datetime")).toBe("2026-12-24T23:30:00Z");
   });
+
+  it("shows the list in Stockholm's time where the browser knows no time zone, which it names Etc/Unknown and then refuses (G23)", async () => {
+    vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockReturnValue({ ...new Intl.DateTimeFormat("sv").resolvedOptions(), timeZone: "Etc/Unknown" });
+    await show([event("logout", {}, "2026-12-24T23:30:00Z")]);
+    await expect.poll(() => rows()[0]?.time).toBe("2026-12-25 00:30");
+  });
 });
 
 describe("the read of Kontoaktivitet", () => {
@@ -393,6 +484,44 @@ describe("the read of Kontoaktivitet", () => {
     await page.getByRole("button", { name: t("outside.retry") }).click();
     await expect.poll(() => rows().map(({ event: words }) => words)).toEqual(["Utloggning"]);
     expect(page.getByRole("alert").elements()).toEqual([]);
+  });
+
+  it.each(["comes", "fails"])("the names of companies that show stay while the names are read again for a list with one more company, and when that read %s (rules.md, section 5)", async (end) => {
+    const facts = (companyId: string) => ({ companyId, name: "Nattens export", scopes: ["bookkeeping"] });
+    let events = [event("api-token-created", facts(COMPANY.id))];
+    const again = deferred<ReturnType<typeof companiesPage>>();
+    const listCompanies = vi.fn(() => Promise.resolve(companiesPage([COMPANY])));
+    await show([], { listMyActivity: () => Promise.resolve({ events }), listCompanies });
+    const companies = () => rows().map(({ details: lines }) => lines.find(([term]) => term === "Företag")?.[1]);
+    await expect.poll(companies).toEqual([COMPANY.name]);
+    await page.getByRole("link", { name: t("me.sections.about") }).click();
+    await expect.element(page.getByRole("heading", { level: 2, name: t("me.sections.about") })).toBeVisible();
+    events = [event("api-token-created", facts(COMPANY_B.id)), ...events];
+    listCompanies.mockImplementation(() => again.promise);
+    await page.getByRole("link", { name: t("me.sections.activity") }).click();
+    await expect.poll(() => rows()).toHaveLength(2);
+    expect(companies()).toEqual([undefined, COMPANY.name]);
+    await expect.poll(() => listCompanies.mock.calls.length).toBeGreaterThan(1);
+    if (end === "comes") {
+      again.resolve(companiesPage([{ ...COMPANY, name: "Testbolaget Lambda Nya AB" }, COMPANY_B]));
+      await expect.poll(companies).toEqual([COMPANY_B.name, "Testbolaget Lambda Nya AB"]);
+      return;
+    }
+    again.reject(refusal(500, "internal-error", t("problem.internal-error")));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(companies()).toEqual([undefined, COMPANY.name]);
+  });
+
+  it("Försök igen gives its focus to the section's heading when the list comes in the look's place (rules.md, section 9)", async () => {
+    let fails = true;
+    await show([], { listMyActivity: () => (fails ? Promise.reject(refusal(500, "internal-error", t("problem.internal-error"))) : Promise.resolve({ events: [] })) });
+    const retry = page.getByRole("button", { name: t("outside.retry") });
+    await expect.element(retry).toBeVisible();
+    fails = false;
+    (retry.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText(t("me.activity.none"))).toBeVisible();
+    await expect.element(page.getByRole("heading", { level: 2, name: t("me.sections.activity"), exact: true })).toHaveFocus();
   });
 
   it("shows no login methods of an install with none, but the event's own id", async () => {

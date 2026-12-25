@@ -4,20 +4,23 @@
 // as part 1 of the slice builds it: the rows in order with getMe's values,
 // read-only. A personnummer that is set shows with the field-level lock of
 // rules.md, section 4. While getMe loads, a skeleton shows after 300 ms; a
-// failure shows the server-failed look with "Försök igen". The changes, and
-// so "Ändra", come with part 2. The people are made up, with the test
+// failure shows the server-failed look with "Försök igen", whose focus goes
+// to the section's heading. Språk is the session's language, as in the user
+// menu. Values of any length break in their place on a phone. The changes,
+// and so "Ändra", come with part 2. The people are made up, with the test
 // values of scripts/fixtures/test-values.txt.
 
-import type { Me } from "@nortfox/client";
+import type { Me, Profile, Session } from "@nortfox/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { SESSION, SESSION_IN_COMPANY, deferred, meIn, refusal } from "../../../test/fake-client.ts";
 import { dropped, goOffline, goOnline } from "../../../test/online.ts";
 import { BESIDE_THE_PROFILE, ME_TEXTS, profileClient } from "../../../test/profile.ts";
 import { renderApp } from "../../../test/render-app.tsx";
-import { chooseInUserMenu } from "../../../test/user-menu.ts";
+import { chooseInUserMenu, openUserMenu } from "../../../test/user-menu.ts";
 
 const { t } = ME_TEXTS.sv;
+const english = ME_TEXTS.en;
 
 const PERSONNUMMER = "19900101-2385";
 const MOBILE = "070-174 06 07";
@@ -31,12 +34,14 @@ function rows(): { readonly label: string; readonly value: string }[] {
 }
 
 const loading = () => document.querySelector("#content [data-slot=loading]");
+const heading = () => page.getByRole("heading", { level: 2, name: t("me.personal.title"), exact: true });
 
 beforeEach(async () => {
   await page.viewport(1280, 800);
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await page.viewport(1280, 800);
   vi.restoreAllMocks();
   window.dispatchEvent(new Event("online"));
   document.documentElement.lang = "sv";
@@ -86,6 +91,41 @@ describe("Personuppgifter", () => {
     expect(document.querySelector("#content svg.lucide-lock")).toBeNull();
   });
 
+  it("Språk is the user menu's value, the session's language, so it follows a change at once, whatever getMe has answered (issue #148)", async () => {
+    const again = deferred<Me>();
+    const getMe = vi.fn(() => Promise.resolve(meIn(SESSION_IN_COMPANY, [])));
+    const updateMe = () => Promise.resolve<Profile>({ user: { ...SESSION.user, language: "en" }, twoStep: "new_device_90_days" });
+    await renderApp(profileClient(SESSION_IN_COMPANY, { ...BESIDE_THE_PROFILE, getMe, updateMe }), "/");
+    await expect.element(page.getByRole("heading", { level: 1, name: t("start.title") })).toBeVisible();
+    await expect.poll(() => getMe.mock.calls.length).toBe(1);
+    await openUserMenu();
+    await page.getByRole("menuitem", { name: new RegExp(`^${t("user-menu.language")}`, "u") }).click();
+    await page.getByRole("menuitemradio", { name: t("language.en") }).click();
+    await expect.element(page.getByRole("status").filter({ hasText: english.t("user-menu.language-is-en") })).toBeVisible();
+    // The frame's getMe answered before the change, and the page's own read of it waits.
+    getMe.mockImplementation(() => again.promise);
+    await chooseInUserMenu(english.t("user-menu.nortfox-id"));
+    await expect.poll(rows).toContainEqual({ label: "Name", value: SESSION.user.name });
+    expect(rows().at(-1)).toEqual({ label: "Language", value: "English" });
+    // An answer from before the change is no newer than the session.
+    again.resolve({ ...meIn(SESSION_IN_COMPANY, []), mobile: MOBILE });
+    await expect.poll(rows).toContainEqual({ label: "Mobile number", value: MOBILE });
+    expect(rows().at(-1)).toEqual({ label: "Language", value: "English" });
+  });
+
+  it.each([320, 360])("a name, an address and a number of any length break in their place, and each value stands under its label, at %i px (X5's half)", async (width) => {
+    await page.viewport(width, 740);
+    const user = { ...SESSION.user, name: "Elin".repeat(50), email: `${"elin.".repeat(40)}ek@example.com` };
+    const session: Session = { ...SESSION, user };
+    await renderApp(profileClient(session, { getMe: () => Promise.resolve({ ...meIn(session, []), personalIdentityNumber: PERSONNUMMER, mobile: "0".repeat(50) }) }), "/me");
+    await expect.poll(rows).toContainEqual({ label: "Namn", value: user.name });
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+    for (const row of document.querySelectorAll("#content dl > div")) {
+      const [label, value] = [row.querySelector("dt"), row.querySelector("dd")].map((part) => part?.getBoundingClientRect());
+      expect(value?.top, row.textContent).toBeGreaterThanOrEqual(label?.bottom ?? Infinity);
+    }
+  });
+
   it("shows a skeleton once getMe has taken 300 ms, and not before (rules.md, section 5)", async () => {
     const me = deferred<Me>();
     await renderApp(profileClient(SESSION, { getMe: () => me.promise }), "/me");
@@ -128,6 +168,53 @@ describe("Personuppgifter", () => {
     again.resolve(meIn(SESSION, []));
     await expect.poll(() => rows().length).toBe(5);
     expect(page.getByRole("alert").elements()).toEqual([]);
+  });
+
+  it("Försök igen gives its focus to the section's heading when the rows come in the look's place (rules.md, section 9)", async () => {
+    const again = deferred<Me>();
+    const getMe = vi.fn<() => Promise<Me>>(() => Promise.reject(refusal(500, "internal-error", t("problem.internal-error"))));
+    await renderApp(profileClient(SESSION, { getMe }), "/me");
+    const retry = page.getByRole("button", { name: t("outside.retry") });
+    await expect.element(retry).toBeVisible();
+    getMe.mockImplementation(() => again.promise);
+    (retry.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(retry).toHaveAttribute("aria-busy", "true");
+    // The look keeps the focus until it goes.
+    await expect.element(retry).toHaveFocus();
+    again.resolve(meIn(SESSION, []));
+    await expect.poll(() => rows().length).toBe(5);
+    await expect.element(heading()).toHaveFocus();
+  });
+
+  it("Försök igen gives its focus to the section's heading when the try ends in a refusal, whose look has no button", async () => {
+    const again = deferred<Me>();
+    const getMe = vi.fn<() => Promise<Me>>(() => Promise.reject(refusal(500, "internal-error", t("problem.internal-error"))));
+    await renderApp(profileClient(SESSION, { getMe }), "/me");
+    const retry = page.getByRole("button", { name: t("outside.retry") });
+    await expect.element(retry).toBeVisible();
+    getMe.mockImplementation(() => again.promise);
+    (retry.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(retry).toHaveAttribute("aria-busy", "true");
+    again.reject(refusal(429, "too-many-attempts", t("problem.too-many-attempts")));
+    await expect.poll(() => document.querySelector("#content [role=alert]")?.getAttribute("data-look")).toBe("warning");
+    await expect.element(heading()).toHaveFocus();
+  });
+
+  it("a person who has moved on while Försök igen ran keeps the focus where it is", async () => {
+    const again = deferred<Me>();
+    const getMe = vi.fn<() => Promise<Me>>(() => Promise.reject(refusal(500, "internal-error", t("problem.internal-error"))));
+    await renderApp(profileClient(SESSION, { getMe }), "/me");
+    const retry = page.getByRole("button", { name: t("outside.retry") });
+    await expect.element(retry).toBeVisible();
+    getMe.mockImplementation(() => again.promise);
+    await retry.click();
+    const link = page.getByRole("link", { name: t("me.sections.about") });
+    (link.element() as HTMLElement).focus();
+    again.resolve(meIn(SESSION, []));
+    await expect.poll(() => rows().length).toBe(5);
+    await expect.element(link).toHaveFocus();
   });
 
   it("says Kräver anslutning in the rows' place while the browser is offline, and reads them once it is online", async () => {

@@ -74,7 +74,7 @@ test("a sign-in, a failed sign-in and a password change, newest first, in the ta
     [t("me.activity.term.application"), t("me.activity.application.web")],
     [t("me.activity.term.ip-address"), ADDRESS],
   ]);
-  // No personnummer stands in the list, and nothing of the person's passwords.
+  // Nothing of the person's passwords stands in the list.
   const shown = await table.innerText();
   expect(shown).not.toContain("lösenord i webbsviten");
 });

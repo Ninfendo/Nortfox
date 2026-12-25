@@ -5,7 +5,9 @@
 // packages/i18n. Each map holds every value of the client's type, so a value
 // that the contract adds, and the map lacks, fails the type check, and the
 // server's own test asks for its words in both languages
-// (apps/server/src/modules/users/account-event-words.test.ts). The screen
+// (apps/server/src/modules/users/account-event-words.test.ts). The second
+// step is the one exception, since the client gives it as text: its map is
+// held to the catalogue's keys by event-words.browser.test.ts. The screen
 // writes them with its translator's text(), since lint takes no key that is
 // built at run time. The scopes' words are the consent page's
 // (oauth/scope-labels.ts).
@@ -57,7 +59,7 @@ export const METHOD_WORDS = {
   oidc: message("me.activity.method.oidc"),
 } as const satisfies Words<Session["method"]>;
 
-/** The second step of a sign-in. The client gives the values as text. */
+/** The second step of a sign-in. The client gives the values as text, so no type holds this map: a test does (event-words.browser.test.ts). */
 export const SECOND_STEP_WORDS = {
   totp: message("me.activity.second-step.totp"),
   "known-device": message("me.activity.second-step.known-device"),

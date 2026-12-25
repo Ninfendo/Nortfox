@@ -11,12 +11,20 @@
 // who has read it in the frame does not meet it again on the picker's page,
 // nor on the way back.
 
-import { useLayoutEffect } from "react";
+import { useLayoutEffect, type RefObject } from "react";
 import { RowFailure } from "../companies/row-failure.tsx";
+import { GivesFocus } from "./gives-focus.tsx";
 import type { LanguageChange, LooksPlace } from "./person-actions.tsx";
 import { useTexts } from "./texts.tsx";
 
-export function LanguageLooks({ language, place }: { readonly language: LanguageChange; readonly place: LooksPlace }) {
+export interface LanguageLooksProps {
+  readonly language: LanguageChange;
+  readonly place: LooksPlace;
+  /** What takes the focus of "Försök igen" when that succeeds and its look goes. */
+  readonly focusAfter?: RefObject<HTMLElement | null> | undefined;
+}
+
+export function LanguageLooks({ language, place, focusAfter }: LanguageLooksProps) {
   const { t } = useTexts();
   const { confirmed, failed, shownAt } = language;
   // Before the page paints: a confirmation that the other place has shown goes.
@@ -30,7 +38,11 @@ export function LanguageLooks({ language, place }: { readonly language: Language
         {said === "sv" && t("user-menu.language-is-sv")}
         {said === "en" && t("user-menu.language-is-en")}
       </p>
-      {failed !== undefined && <RowFailure failure={failed.failure} failedText={t("user-menu.language-failed")} busy={failed.retrying} onRetry={failed.retry} />}
+      {failed !== undefined && (
+        <GivesFocus to={focusAfter}>
+          <RowFailure failure={failed.failure} failedText={t("user-menu.language-failed")} busy={failed.retrying} onRetry={failed.retry} />
+        </GivesFocus>
+      )}
     </>
   );
 }

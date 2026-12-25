@@ -15,10 +15,12 @@
 // the heading with the person's name and personal e-mail, from the session,
 // which a change of them updates at once. The side menu lists the sections
 // of sections.ts, the current one marked. Under 768 px, the frame's own
-// breakpoint, the Select "Avsnitt" takes its place. A chosen section's
-// heading takes focus, so a screen reader reads it and Tab goes on into the
-// section; the first section of a visit moves no focus, as a page that
-// loads does. The document's title names the section.
+// breakpoint, the Select "Avsnitt" takes its place, and the focus that the
+// one had goes to the other. A chosen section's heading takes focus, so a
+// screen reader reads it and Tab goes on into the section; the first section
+// of a visit moves no focus, as a page that loads does. The heading also
+// takes the focus of a look that goes, such as a failed read's "Försök igen"
+// that succeeded. The document's title names the section.
 
 import type { Company, Session } from "@nortfox/client";
 import {
@@ -38,8 +40,8 @@ import {
   useMediaQuery,
 } from "@nortfox/ui";
 import { ArrowLeft } from "lucide-react";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { Link, NavLink } from "react-router";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Link } from "react-router";
 import { appPath, useGo } from "../app/go.tsx";
 import { LanguageLooks } from "../app/language-looks.tsx";
 import { LogoutFailure, useLogout } from "../app/logout.tsx";
@@ -48,6 +50,7 @@ import { useOnline } from "../app/online.ts";
 import { usePersonActions } from "../app/person-actions.tsx";
 import { SECTIONS, type Section } from "./sections.ts";
 import { useDocumentTitle } from "./shared/document-title.ts";
+import { SectionHeadingProvider } from "./shared/section-heading.ts";
 import { useMeTexts } from "./texts.ts";
 
 export interface ProfileLayoutProps {
@@ -64,7 +67,6 @@ export function ProfileLayout({ session, section, children }: ProfileLayoutProps
   const { online } = useOnline();
   const { language } = usePersonActions();
   const logout = useLogout();
-  const narrow = useMediaQuery(NARROW_SCREEN);
   const { user, company } = session;
   const reason = online ? undefined : t("outside.needs-connection");
   useDocumentTitle(t("me.title.section", { section: texts.text(section.name) }));
@@ -97,7 +99,7 @@ export function ProfileLayout({ session, section, children }: ProfileLayoutProps
           <div className="mx-auto flex w-full max-w-[960px] flex-col gap-4 px-4 pt-6">
             {!online && <OfflineBar text={t("me.page.offline")} />}
             <LogoutFailure logout={logout} disabledReason={reason} />
-            <LanguageLooks language={language} place="profile" />
+            <LanguageLooks language={language} place="profile" focusAfter={heading} />
             <div>
               <h1 className="text-2xl font-semibold">{t("me.page.title")}</h1>
               <p className="mt-1 wrap-anywhere">{user.name}</p>
@@ -106,13 +108,13 @@ export function ProfileLayout({ session, section, children }: ProfileLayoutProps
           </div>
         </header>
         <div className="mx-auto grid w-full max-w-[960px] grid-cols-[13rem_minmax(0,1fr)] gap-x-8 gap-y-6 px-4 py-6 max-[768px]:grid-cols-1">
-          <nav aria-label={t("me.page.section")}>{narrow ? <SectionSelect section={section} /> : <SectionLinks />}</nav>
+          <SideMenu section={section} />
           <main id="content" tabIndex={-1} className="min-w-0 outline-none">
             <section key={section.path} aria-labelledby={headingId} className="flex flex-col gap-4">
               <h2 ref={heading} id={headingId} tabIndex={-1} className="text-xl font-semibold outline-none">
                 {texts.text(section.heading)}
               </h2>
-              {children}
+              <SectionHeadingProvider value={heading}>{children}</SectionHeadingProvider>
             </section>
           </main>
         </div>
@@ -151,28 +153,66 @@ function BackLink({ company }: { readonly company: Company | undefined }) {
   );
 }
 
-/** The side menu: a link to each section, the current one marked. */
-function SectionLinks() {
+/**
+ * The side menu: the sections' links, or "Avsnitt" under 768 px. When the
+ * window crosses that width, as when a phone is turned or the page is
+ * zoomed, the one goes with the focus in it, and the focus would fall to
+ * the page's body: the other takes it, on "Avsnitt" or on the current
+ * section's link.
+ */
+function SideMenu({ section }: { readonly section: Section }) {
+  const { t } = useMeTexts();
+  const narrow = useMediaQuery(NARROW_SCREEN);
+  const menu = useRef<HTMLElement>(null);
+  // Whether the focus came last to the side menu, or to the open list of "Avsnitt", whose events React brings here from its portal. A control that goes tells no blur, and one keeps its focus while the window has none.
+  const focused = useRef(false);
+  useLayoutEffect(() => {
+    if (focused.current && document.activeElement === document.body) {
+      menu.current?.querySelector<HTMLElement>("[role=combobox], [aria-current=page]")?.focus();
+    }
+  }, [narrow]);
+  return (
+    <nav
+      ref={menu}
+      aria-label={t("me.page.section")}
+      onFocus={() => {
+        focused.current = true;
+      }}
+      onBlur={(event) => {
+        focused.current = event.target === document.activeElement;
+      }}
+    >
+      {narrow ? <SectionSelect section={section} /> : <SectionLinks section={section} />}
+    </nav>
+  );
+}
+
+/** A link to each section, the current one marked: the one that the router found, also at an address with a slash at its end, which a NavLink takes for another. */
+function SectionLinks({ section }: { readonly section: Section }) {
   const texts = useMeTexts();
   return (
     <ul className="flex flex-col gap-1">
       {SECTIONS.map(({ path, name }) => (
         <li key={path}>
-          <NavLink
+          <Link
             to={appPath(path)}
-            // Every section's address starts with /me: without end, Personuppgifter's link would be the current one in each.
-            end
+            aria-current={path === section.path ? "page" : undefined}
             className="flex h-9 items-center rounded-md px-3 hover:bg-muted aria-[current=page]:bg-nav-active-bg aria-[current=page]:font-medium aria-[current=page]:text-nav-active-fg"
           >
             {texts.text(name)}
-          </NavLink>
+          </Link>
         </li>
       ))}
     </ul>
   );
 }
 
-/** "Avsnitt", the side menu under 768 px. A choice moves to the section, whose heading takes focus, and the list that closes leaves it there. */
+/**
+ * "Avsnitt", the side menu under 768 px. A choice moves to the section, whose
+ * heading takes focus, and the list that closes leaves it there. Each section
+ * has a Select of its own, so a list that stands open while the browser's
+ * Back brings another section goes with the one before.
+ */
 function SectionSelect({ section }: { readonly section: Section }) {
   const texts = useMeTexts();
   const { t } = texts;
@@ -181,13 +221,7 @@ function SectionSelect({ section }: { readonly section: Section }) {
   return (
     <Field>
       <FieldLabel htmlFor={id}>{t("me.page.section")}</FieldLabel>
-      <Select
-        items={SECTIONS.map(({ path, name }) => ({ value: path, label: texts.text(name) }))}
-        value={section.path}
-        onValueChange={(path) => {
-          go(String(path));
-        }}
-      >
+      <Select key={section.path} items={SECTIONS.map(({ path, name }) => ({ value: path, label: texts.text(name) }))} value={section.path} onValueChange={(path: Section["path"]) => { go(path); }}>
         <SelectTrigger id={id} className="w-full">
           <SelectValue />
         </SelectTrigger>

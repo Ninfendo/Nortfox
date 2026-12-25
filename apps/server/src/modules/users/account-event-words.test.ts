@@ -7,7 +7,9 @@
 // names the kinds and most values, and the server's own type the two values
 // of the second step: a slice that adds one fails here until the words are
 // there. The web app's own maps from a value to its text fail the type check
-// for the same reason (apps/web/src/me/activity/event-words.ts).
+// for the same reason (apps/web/src/me/activity/event-words.ts), but for the
+// second step's, which the client gives as text: the web app's own test
+// holds that map to these catalogues (event-words.browser.test.ts there).
 
 import { ACCOUNT_EVENT_KINDS, AccountEventDetails, SIGN_IN_METHODS } from "@nortfox/contract";
 import { meEn, meSv } from "@nortfox/i18n/me";

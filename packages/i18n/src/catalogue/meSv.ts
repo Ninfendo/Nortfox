@@ -46,8 +46,8 @@ export const meSv = {
   "me.security.two-step.new_device_90_days": "På nya enheter och var 90:e dag på en känd enhet",
   "me.security.two-step.every_login": "Vid varje inloggning",
 
-  // Kontoaktivitet. Provisional: the columns' heads, the empty state and the
-  // server-failed look's text.
+  // Kontoaktivitet. Provisional: the intro, the columns' heads, the empty
+  // state and the server-failed look's text.
   "me.activity.intro": "De 100 senaste händelserna för ditt NortFox ID, i alla företag. Nyast först.",
   "me.activity.none": "Inga händelser ännu.",
   "me.activity.failed": "Servern svarade inte som väntat. Händelserna kunde inte visas.",
