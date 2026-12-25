@@ -113,9 +113,9 @@ In the gap rows, "On screen" writes the gap as a space; the page held no charact
 - **Optional fields** are marked `(valfritt)`. Required fields are not marked. In grids (voucher rows), nothing is marked and the row is validated.
 - **Help text** sits under the field, one sentence at most, linked with `aria-describedby`.
 - **Inline errors** replace the help text under the field: icon plus text in `--destructive-ink`, field border `--destructive-ink`, `aria-invalid="true"`. The text says what to do: `Konto 1930 finns redan i kontoplanen. Välj ett annat nummer.`
-- **Validation** runs on blur and on submit. What happens on submit follows the screen spec: by default focus moves to the first error, and more than one error adds a summary at the top of the form, with links to the fields. On the voucher form this is open.
+- **Validation** runs on blur and on submit. An amount field's error comes and goes once the mouse is up, so the button under the field does not move away from the click that leaves the field. What happens on submit follows the screen spec: by default focus moves to the first error, and more than one error adds a summary at the top of the form, with links to the fields. On the voucher form this is open.
 - **Server validation (422)** maps to fields through the API error's field pointer. Where errors without a field show follows the screen spec.
-- **Field width follows content:** date 128 px, account 88 px, amount 144 px right-aligned, text fills.
+- **Field width follows content:** date 128 px, account 88 px, amount 144 px right-aligned, text fills. An amount field is wider when the amount it holds needs it, so no digit, minus or currency code is ever outside it.
 - **Tab order** equals visual order, unless the screen spec gives a measured Tab path. Whether `Ctrl Enter` (`Cmd Enter`) runs the form's primary action follows the screen spec.
 - **Field order** follows the workflow of the task, as defined in each screen spec.
 
