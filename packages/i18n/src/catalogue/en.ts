@@ -166,9 +166,11 @@ export const en = {
   "reset.done": "Your password is changed. Sign in with the new password.",
   "reset.not-changed": "The password is not changed.",
 
-  // The recovery screen.
+  // The recovery screen. "Personal email" and "Mobile number" are the
+  // established names of the two fields, as on Hantera NortFox ID (issue
+  // #148, Words).
   "recovery.title": "Use a recovery code",
-  "recovery.intro": "If your NortFox ID has no personal identity number, you can change your personal e-mail or mobile number with the recovery code.",
+  "recovery.intro": "If your NortFox ID has no personal identity number, you can change your personal email or mobile number with the recovery code.",
   "recovery.lost-app": "If you have lost the authenticator app, a new mobile number does not help. Ask a system administrator to disconnect your NortFox ID and invite you again.",
   "recovery.email": "E-mail",
   "recovery.email-missing": "Enter your e-mail address.",
@@ -177,11 +179,11 @@ export const en = {
   "recovery.code-form": "Enter the 26 characters of the recovery code: A to Z and 2 to 7.",
   "recovery.what": "What do you want to change?",
   "recovery.mobile": "Mobile number",
-  "recovery.personal-email": "Personal e-mail",
+  "recovery.personal-email": "Personal email",
   "recovery.new-mobile": "New mobile number",
   "recovery.new-mobile-missing": "Enter a new mobile number.",
-  "recovery.new-email": "New personal e-mail",
-  "recovery.new-email-missing": "Enter a new personal e-mail.",
+  "recovery.new-email": "New personal email",
+  "recovery.new-email-missing": "Enter a new personal email.",
   "recovery.continue": "Continue",
   "recovery.back": "Back",
   "recovery.code-sent": "We have sent a six-digit code to {address}. The code works for 20 minutes.",
@@ -191,10 +193,11 @@ export const en = {
   "recovery.failed": "The e-mail address or the recovery code is not right.",
   "recovery.email-code-wrong": "The code is not right.",
   "recovery.mobile-done": "The mobile number is changed. Sign in as usual.",
-  "recovery.email-done": "Your personal e-mail is changed. Sign in as usual.",
+  "recovery.email-done": "Your personal email is changed. Sign in as usual.",
   "recovery.not-changed": "Nothing is changed.",
 
   // The user menu, Språk and Kortkommandon (app-shell.md).
+  "user-menu.nortfox-id": "Manage NortFox ID",
   "user-menu.language": "Language",
   "user-menu.shortcuts": "Keyboard shortcuts",
   "language.sv": "Swedish",

@@ -406,7 +406,7 @@ Only the person changes their own login data, their NortFox ID, and only in a br
 
 ## Kontoaktivitet
 
-Kontoaktivitet holds the person's own events across companies. `listMyActivity` gives them in a browser session, the 100 latest, the newest first, and only the person's own, as `AccountActivity`: `events`, each an `AccountEvent` with its `kind`, `at`, by the database's clock, and `details`, an `AccountEventDetails` with the facts that its kind gives. A token is refused `listMyActivity` with 403 `session-required`, since the events tell of the person's other companies. The kinds are NortFox's own: no page of the established system names the events.
+Kontoaktivitet holds the person's own events across companies. `listMyActivity` gives them in a browser session, the 100 latest, the newest first, and only the person's own, as `AccountActivity`: `events`, each an `AccountEvent` with its `kind`, `at`, by the database's clock, and `details`, an `AccountEventDetails` with the facts that its kind gives. A token is refused `listMyActivity` with 403 `session-required`, since the events tell of the person's other companies. The kinds are NortFox's own: the established system's page names only a few events. The web app shows an event's words, its time and the one thing it is about ([design/screens/profile.md](design/screens/profile.md#3-kontoaktivitet)), and none of its other details, which this operation gives.
 
 | Kind | When | Details |
 | --- | --- | --- |

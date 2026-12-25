@@ -132,6 +132,25 @@ describe("the web app's build guard", () => {
     ]);
   });
 
+  it.each(['{"me.page.title":"Hantera ditt NortFox ID"}', "{'me.sections.about':'Om NortFox ID'}", "{\"app.name\":`NortFox`,\"me.activity.sign-in.succeeded\":`Inloggning`}"])(
+    "fails a first file that holds a text of Hantera NortFox ID, which loads with its pages: %s",
+    (code) => {
+      const dist = clean();
+      dist.set("assets/routes-Mm9Nn0Oo.js", bytes(code));
+      expect(problems(dist)).toEqual([]);
+      dist.set("assets/index-Ab12Cd34.js", bytes(code));
+      expect(problems(dist)).toEqual([
+        "assets/index-Ab12Cd34.js holds a text of Hantera NortFox ID (a key that starts with me.): its catalogues load with the pages of /me (packages/i18n/src/me.ts), not with a file that index.html loads.",
+      ]);
+    },
+  );
+
+  it("lets a first file hold a name that only looks like such a key", () => {
+    const dist = clean();
+    dist.set("assets/index-Ab12Cd34.js", bytes('fetch("me");x="name.me.title";y={me:{page:1}};z=`me.`;'));
+    expect(problems(dist)).toEqual([]);
+  });
+
   it("measures only what is there", () => {
     const dist = clean();
     dist.delete("assets/index-Ab12Cd34.js");

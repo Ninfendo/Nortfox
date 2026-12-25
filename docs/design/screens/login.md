@@ -151,16 +151,16 @@ After RFA3, RFA17 and RFA22, and when the time has run out (`Tiden för QR-koden
 
 After every login, as a page of its own, without the frame. Also opened from the switcher's `Alla företag`.
 
-- Heading `Välj företag`, then who is signed in with `Hantera NortFox ID` and `Logga ut från NortFox`, in every state of the page, the no-company state included. `Hantera NortFox ID` is added in plan slice 2g; 2d leaves it out.
+- Heading `Välj företag`, then who is signed in with `Hantera NortFox ID` and `Logga ut från NortFox`, in every state of the page, the no-company state included. `Hantera NortFox ID` is a link to [profile.md](profile.md), whose link back leads here while no company is chosen.
 - `Sök namn eller organisationsnummer`: focus starts here. Matches the number with or without the hyphen. Down moves to the first row.
 - **Senaste:** the last three companies. Hidden while a search runs.
 - **Alla företag:** the full list, loading more as the page scrolls. The heading row carries the count, `Visar 40 av 312 företag.`, which changes as rows load (`role="status"`). `Hämtar fler företag.` while loading.
 - **A row:** initials, the name, the org. number with its hyphen, and `Systemadministratör` where the person is one. Nothing else. At the far right a menu button (`Fler val för {företag}`) with one item, `Koppla bort användaren`, which calls `leaveCompany` at once, with no confirmation.
 - **Keyboard.** The rows are one Tab stop (roving): Up and Down move, Enter chooses. The row's menu button follows its row in the Tab order. Esc closes the menu and returns focus to its button.
-- **Choosing** a row calls `selectCompany` and lands on Startsida. `company-not-available` shows under the row (`Du har inte längre tillgång till företaget.`) and the row stays.
+- **Choosing** a row calls `selectCompany` and lands on Startsida. A person who has gone on to another page before the answer comes, such as `Hantera NortFox ID`, gets the company and stays on that page. `company-not-available` shows under the row (`Du har inte längre tillgång till företaget.`) and the row stays.
 - **Leaving.** Success removes the row from both lists and confirms `Du är bortkopplad från {företag}.` `last-system-administrator` shows the you-may-not look under the row with the server's text, and the row stays. Leaving the company the session is in ends the session, and the login page shows.
 - **Offline:** the bar at the top says `Du är offline. Att välja ett företag kräver anslutning.` The rows, `Koppla bort användaren` and `Logga ut från NortFox` are `aria-disabled` with the reason `Kräver anslutning`.
-- **No company:** `Ditt NortFox ID har inte tillgång till något företag ännu.` The only ways on are `Hantera NortFox ID` (from 2g) and `Logga ut från NortFox`. **No hits:** `Inget företag matchar ”{text}”.`
+- **No company:** `Ditt NortFox ID har inte tillgång till något företag ännu.` The only ways on are `Hantera NortFox ID` and `Logga ut från NortFox`. **No hits:** `Inget företag matchar ”{text}”.`
 
 ## 6. The consent page for AI clients (`/oauth/authorize?request=<id>`)
 

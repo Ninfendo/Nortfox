@@ -9,36 +9,18 @@
 // the page, which "Öppna menyn" opens: the page behind it does not move. At
 // 767 px it is a sheet, and at 768 px the sidebar beside the content. part
 // 4a's frame.browser.test.tsx and sidebar.browser.test.tsx are the first
-// half.
+// half. And Hantera NortFox ID's sections, outside the frame (issue #148,
+// X5): at 320 and 360 px none scrolls sideways, and "Avsnitt", the Select
+// that takes the side menu's place up to 767 px, reaches each of them.
 
 import { sv, translator } from "@nortfox/i18n";
-import type { Page } from "@playwright/test";
 import { expect, test } from "./support/fixture.ts";
 import { startOf } from "./support/frame.ts";
 import { signIn, world } from "./support/people.ts";
+import { PROFILE_SECTIONS, meTexts, sectionSelect, showsSection, sideMenu } from "./support/profile.ts";
+import { sidewaysScrollers } from "./support/sideways.ts";
 
 const { t } = translator("sv", sv);
-
-/**
- * What scrolls sideways at the page's width: the document, wider than the
- * window, and each part that scrolls on its own and is wider than its box,
- * such as the frame's content area, by its id or its slot.
- */
-async function sidewaysScrollers(page: Page): Promise<string[]> {
-  return page.evaluate(() => {
-    const found: string[] = [];
-    if (document.documentElement.scrollWidth > window.innerWidth || document.body.scrollWidth > window.innerWidth) {
-      found.push("the document");
-    }
-    for (const element of document.body.querySelectorAll("*")) {
-      const { overflowX } = getComputedStyle(element);
-      if ((overflowX === "auto" || overflowX === "scroll") && element.scrollWidth > element.clientWidth) {
-        found.push(element.id === "" ? (element.getAttribute("data-slot") ?? element.tagName.toLowerCase()) : `#${element.id}`);
-      }
-    }
-    return found;
-  });
-}
 
 test("scrolls no page sideways at 360 px, and opens the sidebar as a sheet over the page (I36)", async ({ page }) => {
   const { alfa } = world();
@@ -95,5 +77,46 @@ test("is a sheet at 767 px and the sidebar at 768 px (I36, D54)", async ({ page 
   await expect(page.getByRole("button", { name: t("frame.menu"), exact: true })).toBeVisible();
   await expect(page.getByRole("navigation", { name: t("frame.menu") })).toBeVisible();
   await expect(page.getByRole("button", { name: t("frame.open-menu"), exact: true })).toHaveCount(0);
+  expect(await sidewaysScrollers(page)).toEqual([]);
+});
+
+test("no profile page scrolls sideways at 320 and 360 px, and every section is reachable (X5)", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  await signIn(page, "owner");
+  await page.getByRole("link", { name: t("user-menu.nortfox-id"), exact: true }).click();
+  const select = sectionSelect(page);
+  for (const width of [320, 360]) {
+    await page.setViewportSize({ width, height: 740 });
+    for (const section of PROFILE_SECTIONS) {
+      await select.click();
+      const options = page.getByRole("option");
+      await expect(options).toHaveText(PROFILE_SECTIONS.map(({ name }) => name));
+      expect(await sidewaysScrollers(page), `Avsnitt open at ${String(width)} px`).toEqual([]);
+      await options.filter({ hasText: section.name }).click();
+      await showsSection(page, section);
+      await expect(select).toHaveText(section.name);
+      await expect(page.getByRole("listbox")).toHaveCount(0);
+      expect(await sidewaysScrollers(page), `${section.path} at ${String(width)} px`).toEqual([]);
+    }
+  }
+  // The check sees a section that is too wide: it makes the document scroll.
+  await page.getByRole("main").evaluate((main) => {
+    const wide = document.createElement("div");
+    wide.style.width = "600px";
+    wide.style.height = "1px";
+    main.append(wide);
+  });
+  expect(await sidewaysScrollers(page)).toEqual(["the document"]);
+});
+
+test("the profile page has Avsnitt at 767 px and the side menu at 768 px (X5)", async ({ page }) => {
+  await page.setViewportSize({ width: 767, height: 800 });
+  await signIn(page, "owner");
+  await page.goto("/me/activity");
+  await expect(sectionSelect(page)).toHaveText(meTexts.t("me.sections.activity"));
+  await expect(sideMenu(page).getByRole("link")).toHaveCount(0);
+  await page.setViewportSize({ width: 768, height: 800 });
+  await expect(sideMenu(page).getByRole("link")).toHaveText(PROFILE_SECTIONS.map(({ name }) => name));
+  await expect(sectionSelect(page)).toHaveCount(0);
   expect(await sidewaysScrollers(page)).toEqual([]);
 });

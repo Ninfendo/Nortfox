@@ -4,8 +4,7 @@
 // scope's name, scope.<name>. The map holds every scope of the client's
 // Scope, so a scope that the contract adds and the map lacks fails the type
 // check. A screen writes a label with its translator's text(), since lint
-// takes no key that is built at run time. The consent page uses it, and so
-// does slice 2g's Kontoaktivitet (its G14).
+// takes no key that is built at run time. The consent page uses it.
 
 import type { Scope } from "@nortfox/client";
 import { message, type Message } from "@nortfox/i18n";
