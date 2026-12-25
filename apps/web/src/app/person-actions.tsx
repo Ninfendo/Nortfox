@@ -152,10 +152,12 @@ const NO_CHANGE: LanguageState = { running: undefined, queued: undefined, failed
  * The failed logout that shows to `person` at `here`: one that failed there,
  * and one of that person's that goes along there, since it is tried again,
  * or since the tab had not read the session as it failed. One that failed
- * in another company stays behind.
+ * in another company stays behind. While the session is not known, it stays
+ * as it is: a page that is kept hidden meanwhile keeps its message
+ * (kept-page.tsx).
  */
 function failedLogoutAt({ running, failed }: LogoutState, person: string | undefined, here: string | undefined): LogoutState["failed"] {
-  return failed?.at === here || (failed?.of.person === person && (running !== undefined || failed?.unread === true)) ? failed : undefined;
+  return person === undefined || failed?.at === here || (failed?.of.person === person && (running !== undefined || failed.unread)) ? failed : undefined;
 }
 
 /**

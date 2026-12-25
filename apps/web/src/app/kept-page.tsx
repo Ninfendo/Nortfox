@@ -10,18 +10,29 @@
 // The look comes first in the document, so the skip link's #content is the
 // look's.
 //
-// A hidden page takes no focus. When it shows again, focus goes to what a
-// call answered meanwhile, a message or a refused field; else to where it
-// was in the page; and when that has gone, to where the page starts: its
-// heading, its message or its first field. So it never falls to the body.
+// A hidden page takes no focus, so focus goes to what shows over it: the
+// look, or the place of the offline bar. The next Tab then goes on from
+// there. Else it would go on from the hidden field, past the look and out of
+// the page. So it does too when another look takes the place of the first
+// one and focus is nowhere. When the page shows again, focus goes to what a
+// call answered meanwhile, a message or a refused field that was not there
+// when the page was hidden, and that shows; else to where it was in the
+// page; and when that has gone, to where the page starts: its heading, its
+// message or its first field. So it never falls to the body.
 
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 
-/** What a call's answer brings that takes focus: a message, or a refused field. */
-const ANSWER = '[role="alert"][tabindex], [aria-invalid="true"]';
+/** What a call's answer brings that takes focus: a message, a line that stands for one (data-answer), or a refused field. */
+const ANSWER = "[role=alert][tabindex], [data-answer], [aria-invalid=true]";
 
-/** Where a page starts: the first of its heading, its message and its fields, whichever takes focus. */
+/** Where a page or a look starts: the first of its heading, its message and its fields, whichever takes focus. */
 const START = 'main [tabindex="-1"], main input';
+
+/** Moves focus to an element, when there is one and it shows, and says whether focus is on the page then. */
+function focuses(place: Element | null | undefined): boolean {
+  (place as HTMLElement | null | undefined)?.focus();
+  return document.activeElement !== document.body;
+}
 
 export interface KeptPageProps {
   /** What shows in the page's place while the session cannot be read, or undefined. */
@@ -31,24 +42,25 @@ export interface KeptPageProps {
 
 export function KeptPage({ over, children }: KeptPageProps) {
   const own = useRef<HTMLDivElement>(null);
-  // The answer that showed and the element that had focus as the page was hidden.
-  const before = useRef<{ readonly answer: Element | null | undefined; readonly focused: Element | null } | undefined>(undefined);
+  // The element that had focus as the page was hidden, and then the answers that were there.
+  const before = useRef<readonly (Element | null)[] | undefined>(undefined);
   const hidden = over !== undefined;
+  // Each look that shows, another one after a try that failed too, and the page once it shows again.
   useLayoutEffect(() => {
-    const answer = own.current?.querySelector(ANSWER);
+    // Once the page shows again, the look has gone: these are the page's own.
+    const answers = [...document.querySelectorAll(ANSWER)];
     if (hidden) {
-      before.current = { answer, focused: document.activeElement };
+      before.current ??= [document.activeElement, ...answers];
+      const look = own.current?.previousElementSibling;
+      if (look?.contains(document.activeElement) !== true) {
+        focuses(look?.querySelector(START) ?? look?.querySelector("main"));
+      }
     } else if (before.current !== undefined) {
       const was = before.current;
       before.current = undefined;
-      for (const place of [answer === was.answer ? undefined : answer, was.focused, own.current?.querySelector(START)]) {
-        (place as HTMLElement | null | undefined)?.focus();
-        if (document.activeElement !== document.body) {
-          return;
-        }
-      }
+      [...answers.filter((answer) => !was.includes(answer)), was[0], document.querySelector(START)].some(focuses);
     }
-  }, [hidden]);
+  }, [hidden, over]);
   return (
     <>
       {over}

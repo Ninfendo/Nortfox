@@ -9,13 +9,18 @@
 
 import type { Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
-import { describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
 import { COMPANY, MY_APPEARANCE, NO_METHODS, SESSION, SESSION_IN_COMPANY, SIGNED_OUT, companiesPage, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
+import { dropped, goOffline, goOnline } from "../../test/online.ts";
 import { renderApp, renderAppInHistory } from "../../test/render-app.tsx";
 import { TAB_CHANNEL } from "./tabs.ts";
 
 const { t } = translator("sv", sv);
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 const signedOut = () =>
   fakeClient({
@@ -214,6 +219,47 @@ describe("a page that a change of the session leaves as it is, when the session 
     await expect.element(field()).toHaveFocus();
     expect(look().elements()).toEqual([]);
     expect(app.location()).toBe(at);
+  });
+
+  it.each(KEPT)("moves focus from the hidden page of %s to the look over it, so the next Tab reaches Försök igen", async (at, opens, field) => {
+    const { browser, client } = keptClient();
+    await renderApp(client, at);
+    await expect.element(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await opens();
+    await field().fill("made-up text");
+    await failsToRead(browser);
+    await expect.element(page.getByRole("alert")).toHaveFocus();
+    await userEvent.keyboard("{Tab}");
+    await expect.element(retry()).toHaveFocus();
+    browser.readable = true;
+    await userEvent.keyboard("{Enter}");
+    await expect.element(field()).toHaveFocus();
+  });
+
+  it.each([
+    ["back to where it was once the browser is online", true],
+    ["on to the failed look when the session cannot be read then either, and back to where it was once it can", false],
+  ])("moves focus from the hidden page to the place of the offline bar over it, and %s", async (_then, readable) => {
+    const { browser, client } = keptClient();
+    await renderApp(fakeClient({ ...client, getSession: (options) => (navigator.onLine ? client.getSession(options) : Promise.reject(dropped())) }), "/login/recovery");
+    const code = page.getByLabelText(t("recovery.code"));
+    await code.fill("made-up text");
+    goOffline();
+    const other = new BroadcastChannel(TAB_CHANNEL);
+    other.postMessage({ news: "signed-in" });
+    other.close();
+    await expect.element(page.getByRole("status").getByText(t("app.session-offline"))).toBeVisible();
+    await expect.element(page.getByRole("main")).toHaveFocus();
+    browser.readable = readable;
+    goOnline();
+    if (!readable) {
+      await expect.element(look()).toBeVisible();
+      await expect.element(page.getByRole("alert")).toHaveFocus();
+      browser.readable = true;
+      await retry().click();
+    }
+    await expect.element(code).toHaveFocus();
+    await expect.element(code).toHaveValue("made-up text");
   });
 
   it.each(KEPT)("gives focus to the start of %s when it was nowhere on the page", async (at, _opens, _field, start) => {
