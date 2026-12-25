@@ -1653,35 +1653,59 @@ describe("a change of the session's company on the page", () => {
     expect(getAuthorizationRequest).toHaveBeenCalledTimes(3);
   });
 
-  it("leaves a deny that runs, or that has been answered, alone when the session gets a company meanwhile, and reads the request again once a deny has failed", async () => {
+  it.each([
+    ["while a deny runs", SESSION_IN_COMPANY, SESSION_IN_COMPANY],
+    ["once a deny has failed", SESSION, SESSION_IN_COMPANY],
+  ] as const)("reads nothing when the session gets a company %s, nor once the deny has been answered: its failure stays meanwhile, with its Försök igen on the same key", async (_case, whileItRuns, onceItFailed) => {
     const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
     const deny = held<{ redirectTo: string }>();
     const { browser, calls, getAuthorizationRequest } = await withNoCompany({ denyAuthorizationRequest: (_input, options) => deny.call(options) });
-    const again = deferred<AuthorizationRequest>();
-    let signal: AbortSignal | undefined;
-    getAuthorizationRequest.mockImplementation((_input, options) => {
-      signal = options?.signal;
-      return again.promise;
-    });
+    getAuthorizationRequest.mockRejectedValue(refusal(500, "internal-error", "Made-up detail."));
     aSecondPasses();
     await denyButton().click();
     await expect.element(denyButton()).toHaveAttribute("aria-busy", "true");
-    browser.session = SESSION_IN_COMPANY;
+    browser.session = whileItRuns;
     await tabReads(calls);
-    expect(getAuthorizationRequest).toHaveBeenCalledTimes(1);
-    deny.answer().reject(refusal(500, "internal-error", "Made-up detail."));
-    await expect.poll(() => getAuthorizationRequest.mock.calls.length).toBe(2);
-    await expect.element(page.getByRole("alert").getByText(serverFailed(t("consent.not-denied")))).toBeVisible();
-    // A deny sent while the read runs ends the read: the answer uses the request up, and the read could then only say that it is gone.
+    deny.answer().reject(refusal(500, "internal-error", "Made-up detail.", { errorId: ERROR_ID }));
+    const failure = page.getByRole("alert").getByText(serverFailed(t("consent.not-denied")));
+    await expect.element(failure).toBeVisible();
+    browser.session = onceItFailed;
+    await tabReads(calls);
+    await expect.element(failure).toBeVisible();
+    await expect.element(page.getByRole("button", { name: t("outside.copy-error-id") })).toBeVisible();
+    await expect.element(denyButton()).toBeVisible();
     aSecondPasses();
     await retryButton().click();
-    await expect.poll(() => signal?.aborted).toBe(true);
+    await expect.poll(() => deny.keys.length).toBe(2);
+    expect(deny.keys[1]).toBe(deny.keys[0]);
     deny.answer().resolve({ redirectTo: DENIED_TO });
     await expect.element(leavingLine()).toBeVisible();
     expect(to.mock.calls).toEqual([[DENIED_TO]]);
     browser.session = SESSION_IN_B;
     await tabReads(calls);
     await expect.element(leavingLine()).toBeVisible();
+    expect(getAuthorizationRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it("ends the read for the session's new company when a deny is sent while it runs: the answer uses the request up, and the read could then only say that it is gone", async () => {
+    const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
+    const deny = held<{ redirectTo: string }>();
+    const { browser, calls, getAuthorizationRequest } = await withNoCompany({ denyAuthorizationRequest: (_input, options) => deny.call(options) });
+    let signal: AbortSignal | undefined;
+    getAuthorizationRequest.mockImplementation((_input, options) => {
+      signal = options?.signal;
+      return new Promise(() => undefined);
+    });
+    browser.session = SESSION_IN_COMPANY;
+    await tabReads(calls);
+    expect(getAuthorizationRequest).toHaveBeenCalledTimes(2);
+    expect(signal?.aborted).toBe(false);
+    aSecondPasses();
+    await denyButton().click();
+    await expect.poll(() => signal?.aborted).toBe(true);
+    deny.answer().resolve({ redirectTo: DENIED_TO });
+    await expect.element(leavingLine()).toBeVisible();
+    expect(to.mock.calls).toEqual([[DENIED_TO]]);
     expect(getAuthorizationRequest).toHaveBeenCalledTimes(2);
   });
 });

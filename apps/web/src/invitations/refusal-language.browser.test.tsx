@@ -6,11 +6,13 @@
 // writes its refusals in the language of the person who has signed in. The
 // page shows a refusal at once, as the server wrote it, and loads that
 // person's texts beside it: once they have come, the refusal is in Swedish
-// too, in both ways to join. The tests hold the English file, which the page
-// keeps once it has come, so the last test alone lets it come. The people,
-// the company and the token are made up.
+// too, in both ways to join. When the file of those texts fails, the page
+// stays, with the refusal as the server wrote it: a reload would cut off an
+// acceptance, or take away a secret that shows once. The tests hold the
+// English file, which the page keeps once it has come, so the last test
+// alone lets it come. The people, the company and the token are made up.
 
-import type { Invitation, Operations, Session } from "@nortfox/client";
+import type { Invitation, InvitationAcceptance, Operations, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
 import { en } from "@nortfox/i18n/en";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,6 +20,7 @@ import { page } from "vitest/browser";
 import { COMPANY, SESSION, SIGNED_OUT, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { CallFailed } from "../api/call.ts";
+import { CHUNK_FLAG, reloading } from "../app/chunk-reload.tsx";
 import { englishFile } from "../app/texts.tsx";
 
 const { t } = translator("sv", sv);
@@ -41,23 +44,48 @@ const EMAIL_TAKEN = () => refusal(422, "email-taken", english("problem.email-tak
 const tooShort = (text: typeof t) => text("field.too-short-characters", { field: text("field.subject", { pointer: "/newIdentity/password" }), count: 12 });
 const TOO_SHORT = () => refusal(400, "invalid-request", english("problem.invalid-request"), { errors: [{ code: "too-short", detail: tooShort(english), pointer: "/newIdentity/password" }] });
 
+/** acceptInvitation's answer to a new NortFox ID: its TOTP secret. */
+const CREATED: InvitationAcceptance = {
+  user: { ...SESSION.user, name: INVITATION.name, email: INVITATION.email },
+  membership: { id: "7c9e1a3b-5d7f-4b9d-8e0a-2c4e6a8b0d1f", companyId: COMPANY.id, userId: SESSION.user.id, status: "active", idleTimeout: 120, workEmail: INVITATION.email, roles: [], programs: [], programsAdministered: [] },
+  totpEnrolment: { otpauthUri: "otpauth://totp/NortFox:nora.vik%40example.org?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=NortFox" },
+};
+
 const load = englishFile.load;
 let file = deferred<{ readonly en: typeof en }>();
 const loads = vi.fn(() => file.promise);
 
+/** The English file fails, as after an upgrade: Vite tells the page, and the import gives nothing. */
+function failFile(): void {
+  window.dispatchEvent(new Event("vite:preloadError", { cancelable: true }));
+  const nothing: unknown = undefined;
+  file.resolve(nothing as { readonly en: typeof en });
+}
+
 beforeEach(() => {
+  sessionStorage.removeItem(CHUNK_FLAG);
   file = deferred();
   englishFile.load = loads;
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
+  sessionStorage.removeItem(CHUNK_FLAG);
   loads.mockClear();
   englishFile.load = load;
   document.documentElement.lang = "sv";
 });
 
 /** The page, signed out: its own sign-in signs a person in, whose session `whose` gives; `joins` answers the acceptance, and `creates` the new NortFox ID. */
-async function invitationPage({ whose = () => Promise.resolve(inEnglish), joins, creates = EMAIL_TAKEN }: { readonly whose?: () => Promise<Session>; readonly joins: () => Error; readonly creates?: () => Error }) {
+async function invitationPage({
+  whose = () => Promise.resolve(inEnglish),
+  joins,
+  creates = () => Promise.reject(EMAIL_TAKEN()),
+}: {
+  readonly whose?: () => Promise<Session>;
+  readonly joins: () => Error;
+  readonly creates?: () => Promise<InvitationAcceptance>;
+}) {
   let signedIn = false;
   const client: Partial<Operations> = {
     getSession: () => (signedIn ? whose() : Promise.reject(SIGNED_OUT())),
@@ -66,7 +94,7 @@ async function invitationPage({ whose = () => Promise.resolve(inEnglish), joins,
       signedIn = true;
       return Promise.resolve({ outcome: "signed-in" });
     },
-    acceptInvitation: (input) => Promise.reject(input.newIdentity === undefined ? joins() : creates()),
+    acceptInvitation: (input) => (input.newIdentity === undefined ? Promise.reject(joins()) : creates()),
   };
   await renderApp(fakeClient(client), "/invitations/nfi_MadeUpInvitationTokenOfTheLanguageTest_0001");
 }
@@ -115,7 +143,7 @@ describe("a refusal of the server's after the page's own sign-in", () => {
     await invitationPage({
       whose: () => Promise.resolve(SESSION),
       joins: () => refusal(422, "already-member", t("problem.already-member")),
-      creates: () => refusal(422, "email-taken", t("problem.email-taken")),
+      creates: () => Promise.reject(refusal(422, "email-taken", t("problem.email-taken"))),
     });
     await join();
     await create();
@@ -123,7 +151,47 @@ describe("a refusal of the server's after the page's own sign-in", () => {
     expect(loads).not.toHaveBeenCalled();
   });
 
-  it("brings the English texts for a refusal when the page could not read whose session its sign-in made, and none for a call that gave no refusal: a file that fails too would reload the page", async () => {
+  it.each([
+    ["while a new NortFox ID is being made", FAILED, "create"],
+    ["once the new NortFox ID's secret shows", ALREADY_MEMBER, "secret"],
+  ] as const)("leaves the page as it is when the file of that person's texts fails %s: a reload would lose the secret, which shows once", async (_when, joins, at) => {
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    const created = deferred<InvitationAcceptance>();
+    await invitationPage({ joins, creates: () => created.promise });
+    await join();
+    await expect.poll(() => loads.mock.calls.length).toBe(1);
+    await create();
+    const secret = page.getByRole("img", { name: t("invitation.qr-code") });
+    if (at === "secret") {
+      created.resolve(CREATED);
+      await expect.element(secret).toBeVisible();
+    } else {
+      await expect.element(page.getByRole("button", { name: t("invitation.create") })).toHaveAttribute("aria-busy", "true");
+    }
+    failFile();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    created.resolve(CREATED);
+    await expect.element(secret).toBeVisible();
+    expect(reload).not.toHaveBeenCalled();
+    expect(page.getByText(t("app.page-failed")).elements()).toEqual([]);
+  });
+
+  it("keeps the refusal as the server wrote it, with the form free, when the file of that person's texts fails, and asks for the file again at the next refusal", async () => {
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    await invitationPage({ joins: ALREADY_MEMBER });
+    await join();
+    await expect.poll(() => loads.mock.calls.length).toBe(1);
+    failFile();
+    await create();
+    await expect.element(page.getByText(english("problem.email-taken"))).toBeVisible();
+    await expect.poll(() => loads.mock.calls.length).toBe(2);
+    await existingWay().click();
+    await expect.element(page.getByRole("alert")).toHaveTextContent(english("problem.already-member"));
+    await expect.element(page.getByRole("button", { name: t("login.submit") })).not.toHaveAttribute("aria-busy");
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("brings the English texts for a refusal when the page could not read whose session its sign-in made, and none for a call that gave no refusal: that file would fail too", async () => {
     await invitationPage({ whose: () => Promise.reject(FAILED()), joins: FAILED });
     await join();
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -136,7 +204,7 @@ describe("a refusal of the server's after the page's own sign-in", () => {
   // The last test: the page keeps the English file once it has come.
   it("turns Swedish, the page's language, in both ways once the texts have come, and leaves focus where it is", async () => {
     let creates = TOO_SHORT;
-    await invitationPage({ joins: ALREADY_MEMBER, creates: () => creates() });
+    await invitationPage({ joins: ALREADY_MEMBER, creates: () => Promise.reject(creates()) });
     await join();
     await create();
     await expect.element(page.getByText(tooShort(english))).toBeVisible();

@@ -147,6 +147,17 @@ describe("the person's actions", () => {
     expect(app.location()).toBe("/login");
   });
 
+  it("end the session on the page when a logout finds that it has ended, also once the tab has read it while the logout ran", async () => {
+    const { out, reads } = await appWith(SESSION_IN_COMPANY);
+    await chooseLogout();
+    const before = reads();
+    window.dispatchEvent(new Event("focus"));
+    await expect.poll(reads).toBe(before + 1);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    out.answer().reject(SIGNED_OUT());
+    await expect.element(page.getByRole("button", { name: t("login.submit") })).toBeVisible();
+  });
+
   it.each(["succeeds", "fails"] as const)("send a later choice of the other language when the first change %s, so the later choice wins", async (how) => {
     await page.viewport(1280, 800);
     const first = deferred<Profile>();

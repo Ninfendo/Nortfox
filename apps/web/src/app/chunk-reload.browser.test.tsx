@@ -15,10 +15,12 @@
 // the same tab reloads once again. Where the browser blocks sessionStorage,
 // the page cannot mark a reload, so it shows the look at once. While the
 // browser is offline, the page neither reloads nor shows the look: it loads
-// the file again once the browser is online (issue #13, I30). The page
-// never reloads in the test: `reloading.reload` is replaced, and each test
-// stands for a page load of its own, so `pageLoad` starts again
-// (newPageLoad); the first test reads the start that the module gave.
+// the file again once the browser is online (issue #13, I30). A file that
+// the page can do without neither reloads the page nor shows the look when
+// it fails. The page never reloads in the test: `reloading.reload` is
+// replaced, and each test stands for a page load of its own, so `pageLoad`
+// starts again (newPageLoad); the first test reads the start that the
+// module gave.
 
 import { sv, translator } from "@nortfox/i18n";
 import { Suspense, type ComponentType, type ReactNode } from "react";
@@ -27,7 +29,7 @@ import { page } from "vitest/browser";
 import { render } from "vitest-browser-react";
 import { MY_APPEARANCE, SESSION_IN_COMPANY, deferred, fakeClient, meIn } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
-import { CHUNK_FLAG, ChunkGuard, LATER_UPGRADE_AFTER, MARK_HOLDS_FOR, chunkFailed, chunksLoaded, lazyPage, loadChunk, marking, pageLoad, reloading } from "./chunk-reload.tsx";
+import { CHUNK_FLAG, ChunkGuard, LATER_UPGRADE_AFTER, MARK_HOLDS_FOR, chunkFailed, chunksLoaded, lazyPage, loadChunk, loadQuietly, marking, pageLoad, reloading } from "./chunk-reload.tsx";
 
 // The start of this page load as the module gave it, and as the page's
 // clocks give it now, before any test sets it (newPageLoad).
@@ -244,6 +246,93 @@ describe("ChunkGuard", () => {
     vi.spyOn(Date, "now").mockReturnValue(startedAt + HOURS);
     window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
     expect(pageLoad).toEqual({ startedAt, failed: true });
+  });
+});
+
+describe("a file that the page can do without", () => {
+  /** What the import of a file gives, held: it comes, or it fails, as Vite tells it. */
+  function heldFile() {
+    const file = deferred<string>();
+    return {
+      load: () => file.promise,
+      comes: () => {
+        file.resolve("made-up file");
+      },
+      fails: () => {
+        failChunk();
+        const nothing: unknown = undefined;
+        file.resolve(nothing as string);
+      },
+    };
+  }
+
+  /** The page's guard, with a page in it. */
+  async function guarded() {
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    await render(
+      <ChunkGuard>
+        <p>{t("start.title")}</p>
+      </ChunkGuard>,
+    );
+    return reload;
+  }
+
+  it("gives what it holds, and clears the mark a minute after the reload", async () => {
+    markedAgo(MARK_HOLDS_FOR);
+    await expect(loadQuietly(() => Promise.resolve("made-up file"))).resolves.toBe("made-up file");
+    expect(sessionStorage.getItem(CHUNK_FLAG)).toBeNull();
+  });
+
+  it("gives nothing when it fails, and the page stays with no reload, no look and no mark; a file that fails after it reloads the page", async () => {
+    const reload = await guarded();
+    const file = heldFile();
+    const loaded = loadQuietly(file.load);
+    file.fails();
+    await expect(loaded).resolves.toBeUndefined();
+    await expect.element(page.getByText(t("start.title"))).toBeVisible();
+    expect(reload).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(CHUNK_FLAG)).toBeNull();
+    expect(pageLoad.failed).toBe(false);
+    failChunk();
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["comes", "comes"],
+    ["comes", "fails"],
+    ["fails", "fails"],
+  ] as const)("reloads the page for another file that fails while two such files load, once both have ended: the first %s, and the second %s", async (first, second) => {
+    const reload = await guarded();
+    const files = [heldFile(), heldFile()] as const;
+    const loaded = files.map((file) => loadQuietly(file.load));
+    failChunk();
+    files[0][first]();
+    await loaded[0];
+    expect(reload).not.toHaveBeenCalled();
+    files[1][second]();
+    await loaded[1];
+    expect(reload).toHaveBeenCalledTimes(1);
+    // Nothing is left over: the next such file that fails is alone, and the page stays.
+    const next = heldFile();
+    const last = loadQuietly(next.load);
+    next.fails();
+    await last;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await expect.element(page.getByText(t("start.title"))).toBeVisible();
+    expect(page.getByRole("alert").elements()).toEqual([]);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("reloads the page for another file that fails at the same moment as two such files", async () => {
+    const reload = await guarded();
+    const files = [heldFile(), heldFile()];
+    const loaded = files.map((file) => loadQuietly(file.load));
+    failChunk();
+    for (const file of files) {
+      file.fails();
+    }
+    await Promise.all(loaded);
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 });
 

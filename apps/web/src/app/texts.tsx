@@ -6,23 +6,26 @@
 // in the person's language, which "Språk" in the user menu changes. Every
 // screen reads them with useTexts(). The Swedish catalogue is in the first
 // file. The English one is a file of its own, loaded only for a person whose
-// language is English, through loadChunk, so a file that fails after an
-// upgrade reloads the page once (D46). No page shows two languages: until
-// the catalogue of a person who has just signed in has come, no text shows,
-// as while the session is read, but on a page that stays when the session
-// changes and shows already, which keeps the language that it has until then
-// (router.tsx); a change of the language keeps the texts shown until the new
-// ones have come. A page may load a catalogue beside its own, for a refusal
-// that the server wrote in that language: the texts show again once it has
-// come, so the refusal is then found in it (server-text.ts). <html lang>
-// follows the texts, and the direction stays ltr (D6). Another tab takes a
-// change of the language at its next read of the session (D41). A read of
-// the session that fails is no logout: its look keeps the language of the
-// person whom the page showed last, and is Swedish when it has shown none.
+// language is English, or for a refusal that the server may have written in
+// English. For a person it loads through loadChunk, so a file that fails
+// after an upgrade reloads the page once (D46). No page shows two
+// languages: until the catalogue of a person who has just signed in has
+// come, no text shows, as while the session is read, but on a page that
+// stays when the session changes and shows already, which keeps the language
+// that it has until then (router.tsx); a change of the language keeps the
+// texts shown until the new ones have come. A page may load a catalogue
+// beside its own, for a refusal that the server wrote in that language: the
+// texts show again once it has come, so the refusal is then found in it
+// (server-text.ts). When that file fails, the page stays, with the refusal
+// as the server wrote it. <html lang> follows the texts, and the direction
+// stays ltr (D6). Another tab takes a change of the language at its next
+// read of the session (D41). A read of the session that fails is no logout:
+// its look keeps the language of the person whom the page showed last, and
+// is Swedish when it has shown none.
 
 import { sv, translator, type Catalogue, type Language, type Translator } from "@nortfox/i18n";
 import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
-import { loadChunk } from "./chunk-reload.tsx";
+import { loadChunk, loadQuietly } from "./chunk-reload.tsx";
 import { useSession } from "./session.tsx";
 
 /** The Swedish texts, the screens' before the sign-in (D8). */
@@ -57,6 +60,15 @@ export function catalogueOf(language: Language): Catalogue | undefined {
   return language === "sv" ? sv : english?.catalogue;
 }
 
+/** Keeps the English texts, whose file has come, and tells each TextsProvider. */
+function keepEnglish(en: Catalogue): Translator {
+  english ??= { texts: translator("en", en), catalogue: en };
+  for (const hearer of hearers) {
+    hearer();
+  }
+  return english.texts;
+}
+
 /**
  * The texts of a language: Swedish at once, and English once its file has
  * loaded. A file that fails reloads the page, or shows the server-failed
@@ -68,11 +80,22 @@ export async function textsOf(language: Language): Promise<Translator> {
     return loaded;
   }
   const { en } = await loadChunk(() => englishFile.load());
-  english ??= { texts: translator("en", en), catalogue: en };
-  for (const hearer of hearers) {
-    hearer();
+  return keepEnglish(en);
+}
+
+/**
+ * Loads the texts of a language that the server may have written a refusal
+ * in, beside the page's own, so the refusal shows in the page's language
+ * (server-text.ts). The page can do without them: a file that fails leaves
+ * it as it is (loadQuietly).
+ */
+export async function loadForRefusal(language: Language): Promise<void> {
+  if (loadedTexts(language) === undefined) {
+    const file = await loadQuietly(() => englishFile.load());
+    if (file !== undefined) {
+      keepEnglish(file.en);
+    }
   }
-  return english.texts;
 }
 
 /** The texts that the screens show, and whether they are the session's: false while a new person's catalogue loads. */

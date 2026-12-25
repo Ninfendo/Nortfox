@@ -86,6 +86,22 @@ describe("call", () => {
     expect(heard).toHaveBeenCalledTimes(1);
   });
 
+  it("tells no listener of a 401 whose session is no longer the browser's as it comes, by a write too, and fails as any 401 does", async () => {
+    const heard = vi.fn();
+    const stop = onSignedOut(heard);
+    const live = vi.fn(() => false);
+    const answer = () => Promise.reject(new ApiError(401, "POST /v1/auth/logout answered 401 authentication-required.", problem(401, "authentication-required")));
+    await expect(failedWith(() => call(answer, { ofLiveSession: live }))).resolves.toEqual({ kind: "signed-out" });
+    const write = keyedWrite(answer, live);
+    expect(live).toHaveBeenCalledTimes(1);
+    await expect(failedWith(write.run)).resolves.toEqual({ kind: "signed-out" });
+    expect(heard).not.toHaveBeenCalled();
+    live.mockReturnValue(true);
+    await failedWith(write.run);
+    expect(heard).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
   it("tells a 403 as the you-may-not kind, with its problem", async () => {
     const refused = problem(403, "permission-missing");
     await expect(failedWith(() => call(() => Promise.reject(new ApiError(403, "answered 403.", refused))))).resolves.toEqual({ kind: "not-allowed", problem: refused });

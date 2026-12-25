@@ -44,9 +44,10 @@
 // said.ts). It could wait for them instead, for a second at most, but then
 // each person would wait on a slow read, also those whose refusal is in the
 // page's language already. Now nobody waits, and the one who sees another
-// language for a moment is a person who has chosen it. The texts load once
-// the acceptance has failed, since a file that fails may reload the page,
-// which must not cut off an acceptance that runs. When the page could not
+// language for a moment is a person who has chosen it. When the file of
+// those texts fails, the page stays, with the refusal as the server wrote
+// it (loadForRefusal): a reload could cut off the next acceptance, or take
+// away a new NortFox ID's secret, which shows once. When the page could not
 // read whose session it is, a refusal brings the English texts, the only
 // others; a call that got no answer brings none, since that file would fail
 // with it.
@@ -65,7 +66,7 @@ import { useClient } from "../api/client.ts";
 import type { Land } from "../app/landing.ts";
 import { usePersonActions } from "../app/person-actions.tsx";
 import { useSession } from "../app/session.tsx";
-import { textsOf, useTexts } from "../app/texts.tsx";
+import { loadForRefusal, useTexts } from "../app/texts.tsx";
 import { LoginForm, type FormMessage } from "../login/login-form.tsx";
 import { PageMessage, actionMessage } from "../shared/page-message.tsx";
 import { isGone } from "./link.ts";
@@ -153,7 +154,7 @@ export function useJoining({
   };
   /** Loads the texts of the person whom the page's sign-in signed in, beside what shows; `unknown` is the language when the page could not read whose session it is. */
   const loadTexts = (unknown: Language) => {
-    void own.current?.then((user) => textsOf(user?.language ?? unknown));
+    void own.current?.then((user) => loadForRefusal(user?.language ?? unknown));
   };
   const fail = (failure: Failure) => {
     if (failure.kind === "signed-out" || (failure.kind === "refused" && failure.problem.code === "sign-in-required")) {

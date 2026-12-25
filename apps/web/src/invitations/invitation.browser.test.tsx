@@ -650,8 +650,8 @@ describe("Skapa ett nytt NortFox ID (W3)", () => {
     await expect.element(page.getByRole("img", { name: t("invitation.qr-code") })).toBeVisible();
   }
 
-  /** The page's own sign-in makes Nora's session, the acceptance with it fails, and she then makes a new NortFox ID. With a session live before, the person starts to log that one out first. */
-  async function newIdentityAfterSignIn(refused: Error, methods: Partial<Operations> = {}, before?: Session) {
+  /** The page's own sign-in makes Nora's session, the acceptance with it fails, and she then makes a new NortFox ID. The person starts to log a session `before` out first, but not one that `methods` gives. */
+  async function newIdentityAfterSignIn(refused: Error, methods: Parameters<typeof invitationClient>[0] = {}, before?: Session) {
     const { client, browser, calls } = invitationClient({
       session: before,
       acceptInvitation: (input) => (input.newIdentity === undefined ? Promise.reject(refused) : Promise.resolve(accepted(URI))),
@@ -756,8 +756,13 @@ describe("Skapa ett nytt NortFox ID (W3)", () => {
     await expect.element(page.getByLabelText(t("login.identifier"))).toBeVisible();
   });
 
-  it("keeps the failed logout of the session that the page's own sign-in made, and focus on its Försök igen, when the tab reads that session, and shows it no longer once that person has chosen a company in another tab", async () => {
+  it.each([
+    ["nobody signed in", undefined],
+    ["the same person signed in, in no company", NORA],
+    ["the same person signed in, in a company", { ...NORA, company: COMPANY_B }],
+  ])("keeps the failed logout of the session that the page's own sign-in made, on a page opened with %s, and focus on its Försök igen, when the tab reads that session, and shows it no longer once that person has chosen a company in another tab", async (_case, session) => {
     const { browser, calls } = await newIdentityAfterSignIn(refusal(422, "already-member", "Made-up detail of already-member."), {
+      session,
       logout: () => Promise.reject(refusal(500, "internal-error", "Made-up detail.")),
     });
     await page.getByRole("button", { name: t("outside.sign-in-again") }).click();
@@ -846,9 +851,12 @@ describe("Skapa ett nytt NortFox ID (W3)", () => {
     await expect.element(page.getByLabelText(t("login.identifier"))).toBeVisible();
   });
 
-  it("logs out the session that the page's own sign-in made also when a logout that ran meanwhile then finds its own session ended: that 401 is not of the new one", async () => {
+  it.each([
+    ["the same person", NORA],
+    ["another person", ANOTHER_IN_COMPANY],
+  ])("logs out the session that the page's own sign-in made also when a logout of %s that ran meanwhile then finds its own session ended: that 401 is not of the new one, whose logout goes on when the tab reads its session, and shows its failure", async (_case, before) => {
     const logout = heldWrite<undefined>();
-    await newIdentityAfterSignIn(refusal(422, "already-member", "Made-up detail of already-member."), { logout: logout.call }, NORA);
+    const { calls } = await newIdentityAfterSignIn(refusal(422, "already-member", "Made-up detail of already-member."), { logout: logout.call }, before);
     const signInAgain = page.getByRole("button", { name: t("outside.sign-in-again") });
     await expect.element(signInAgain).toHaveAttribute("aria-busy", "true");
     logout.answer().reject(SIGNED_OUT());
@@ -857,6 +865,12 @@ describe("Skapa ett nytt NortFox ID (W3)", () => {
     await signInAgain.click();
     await expect.poll(() => logout.keys.length).toBe(2);
     expect(logout.keys[1]).not.toBe(logout.keys[0]);
+    await tabComesBack(calls);
+    await expect.element(signInAgain).toHaveAttribute("aria-busy", "true");
+    logout.answer().reject(refusal(500, "internal-error", "Made-up detail."));
+    await expect.element(logoutFailed()).toBeVisible();
+    await retryButton().click();
+    await expect.poll(() => logout.keys.length).toBe(3);
     logout.answer().resolve(undefined);
     await expect.element(page.getByLabelText(t("login.identifier"))).toBeVisible();
   });

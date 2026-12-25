@@ -36,12 +36,15 @@
 // The invitation page signs a person in itself, and the tab reads that
 // session only later (signedInHere). What the tab keeps of a failed logout
 // goes at that sign-in, which replaced its session. One that still runs
-// keeps the button busy until it ends, and its failure shows only when the
-// same person has signed in. The logout of the new session is its person's:
-// when the tab reads that person's session, the logout goes on, and its
-// failure shows. A read that finds another person, or nobody, drops it. So
-// does every read when the page could not tell whose session its sign-in
-// made: no one sees a failure that may be another person's.
+// keeps the button busy until it ends, or until the tab reads a session of
+// another person than the one that it logs out, and its failure shows only
+// when the same person has signed in. A 401 that it gets before the tab has
+// read the new session says nothing of that one: the page stays as it is,
+// and the other tabs hear nothing. The logout of the new session is its
+// person's: when the tab reads that person's session, the logout goes on,
+// and its failure shows. A read that finds another person, or nobody, drops
+// it. So does every read when the page could not tell whose session its
+// sign-in made: no one sees a failure that may be another person's.
 // The language: a choice saves it with updateMe and a key, which "Försök
 // igen" sends again. The new language's texts load before the session takes
 // the answer, so the screen changes in one update. While a change runs, the
@@ -192,7 +195,8 @@ export function PersonActionsProvider({ children }: { readonly children: ReactNo
     logoutNow.current = { running: theirs(logoutNow.current.running), failed: theirs(logoutNow.current.failed) };
     setLogoutState(logoutNow.current);
   }, [state, person]);
-  // On a move, what ended before it goes, so it does not show again when the tab comes back.
+  // On a move, what ended before it goes, so it does not show again when the tab comes back. A session that the tab takes
+  // with no move counts too: from then on, a logout that failed before the tab had read its session is at home there.
   useLayoutEffect(() => {
     shownAt.current = here;
     if (here === undefined) {
@@ -205,7 +209,7 @@ export function PersonActionsProvider({ children }: { readonly children: ReactNo
     languageNow.current = { ...change, failed: arrived(change.failed, here, change.running !== undefined), confirmed: arrived(change.confirmed, here) };
     setLogoutState(logoutNow.current);
     setLanguageState(languageNow.current);
-  }, [here, person]);
+  }, [state, here, person]);
   // The session's language changed, by this tab's own change or another tab's: what it makes untrue goes.
   useLayoutEffect(() => {
     if (current === undefined) {
@@ -249,22 +253,26 @@ export function PersonActionsProvider({ children }: { readonly children: ReactNo
     const logout = async (): Promise<void> => {
       const { failed } = logoutNow.current;
       const of = live.current;
-      const run: LogoutRun = { keyed: failed?.of === of ? failed.keyed : keyedWrite((options) => client.logout(options)), of };
+      /** Whether a 401 speaks of the browser's live session: not once a page's own sign-in has replaced the logout's, until the tab has read the new one. */
+      const ofLiveSession = () => live.current.read || live.current === of;
+      const run: LogoutRun = { keyed: failed?.of === of ? failed.keyed : keyedWrite((options) => client.logout(options), ofLiveSession), of };
       setLogout({ running: run, failed });
-      /** The session has ended. The page of a session that the tab had not read had nobody signed in, so no change of the person ends its logout. */
-      const out = () => {
-        loggedOut();
+      /** The logout's session has ended, and `wasLive` says whether it was the browser's. The tab's person may not change with it, so the logout ends here. */
+      const out = (wasLive: boolean) => {
+        if (wasLive) {
+          loggedOut();
+        }
         if (logoutNow.current.running === run) {
           setLogout(NO_LOGOUT);
         }
       };
       try {
         await run.keyed.run();
-        out();
+        out(true);
       } catch (error) {
         const failure = failureOf(error);
         if (failure.kind === "signed-out") {
-          out();
+          out(ofLiveSession());
         } else if (logoutNow.current.running === run) {
           // Else a new person came meanwhile: the logout was another's. So it was when another person, or one not known, has signed in on a page.
           const now = live.current;

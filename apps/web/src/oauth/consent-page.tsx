@@ -11,7 +11,8 @@
 // and the action that runs, when the session's company alone changes, such
 // as by a choice in another tab (router.tsx). Only a request that came with
 // no company, whose page then says that the person has none, is read again
-// in place for the session's new company, and not while an answer runs.
+// in place for the session's new company, and not while an answer runs or
+// the message of one that failed shows.
 //
 // Signed out, the page signs the person in on its own form, the login
 // page's, with every sign-in button but BankID's: a session from a BankID
@@ -611,8 +612,9 @@ function Consent({
   const [failure, setFailure] = useState<ActionFailure | undefined>(undefined);
   const [outcome, setOutcome] = useState<"gone" | "bankid" | "sent-back" | undefined>(undefined);
   const noCompany = request.companies.length === 0;
-  // That the person has no company may be untrue once the session has another one. An answer uses the request up, so none is read beside or after one.
-  const readAgain = noCompany && running === undefined && outcome === undefined ? onReadAgain : undefined;
+  // That the person has no company may be untrue once the session has another one. An answer uses the request up, so nothing is read
+  // beside or after one; nor while a failed one's message shows, which a read that fails too would take away with its "Försök igen".
+  const readAgain = noCompany && running === undefined && outcome === undefined && failure === undefined ? onReadAgain : undefined;
   useEffect(() => readAgain?.(), [readAgain]);
 
   /** Takes a changed choice: what was wrong with the part that changed goes, and so does a failed approve's message, whose "Försök igen" would send the old choice. */
