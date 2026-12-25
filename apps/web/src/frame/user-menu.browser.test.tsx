@@ -37,6 +37,8 @@ import { renderApp } from "../../test/render-app.tsx";
 import { coveredOrHidden } from "../../test/seen.ts";
 import { openUserMenu, userMenuButton } from "../../test/user-menu.ts";
 import { TAB_CHANNEL } from "../app/tabs.ts";
+// The file of the pages of /me is there before the first test, so no test's wait holds its load.
+import "../me/routes.tsx";
 
 const { t } = translator("sv", sv);
 const english = translator("en", en);

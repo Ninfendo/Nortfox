@@ -4,12 +4,15 @@
 // #148): the texts that those pages show, the first file's and their own
 // (@nortfox/i18n/me), and a made-up client of the person on them. A test
 // gives the calls that its page makes beyond getSession and getMe, and any
-// other fails it.
+// other fails it. The pages load in a file of their own, and this module
+// imports that file, so it is there before the first test, and no test's
+// wait holds the load.
 
 import type { Operations, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
 import { en } from "@nortfox/i18n/en";
 import { withMeTexts } from "@nortfox/i18n/me";
+import "../src/me/routes.tsx";
 import { MY_APPEARANCE, SESSION, companiesPage, fakeClient, meIn } from "./fake-client.ts";
 
 /** The texts of the pages of /me, by the language. */

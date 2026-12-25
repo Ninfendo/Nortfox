@@ -116,6 +116,7 @@ describe("Kontoaktivitet's events", () => {
   it("each kind's words and details (K2)", async () => {
     vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockReturnValue({ ...new Intl.DateTimeFormat("sv").resolvedOptions(), timeZone: "Europe/Stockholm" });
     await show(KINDS.map(([kind, facts]) => event(kind, facts)));
+    await expect.poll(() => rows()).toHaveLength(KINDS.length);
     // The names of the company and the provider come after the events.
     await expect.poll(() => rows().map(({ event: words, details: lines }) => [words, lines])).toEqual(KINDS.map(([, , words, lines]) => [words, lines]));
   });

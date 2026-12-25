@@ -7,6 +7,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import { SESSION, fakeClient } from "../../../test/fake-client.ts";
 import { renderApp } from "../../../test/render-app.tsx";
+// The file of the pages of /me is there before the first test, so no test's wait holds its load.
+import "../routes.tsx";
 
 const PARAGRAPHS = {
   sv: [

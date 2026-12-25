@@ -355,10 +355,11 @@ test("each profile page with the keyboard alone, in the issue's order and focus 
   await page.keyboard.press("Escape");
   await expect(page.getByRole("listbox")).toHaveCount(0);
   await expect(select).toBeFocused();
-  for (const section of PROFILE_SECTIONS.slice(1)) {
+  for (const [before, section] of PROFILE_SECTIONS.slice(1).entries()) {
     await select.focus();
     await page.keyboard.press("Enter");
-    await expect(page.getByRole("listbox")).toBeVisible();
+    // The list opens on the section that shows, and Down moves from there: a key before that moves nowhere.
+    await expect(page.getByRole("option", { name: names[before] ?? "", exact: true })).toBeFocused();
     await page.keyboard.press("ArrowDown");
     await expect(page.getByRole("option", { name: section.name, exact: true })).toBeFocused();
     await page.keyboard.press("Enter");

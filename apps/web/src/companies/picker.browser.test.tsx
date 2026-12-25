@@ -54,6 +54,8 @@ import {
 import { renderApp } from "../../test/render-app.tsx";
 import { holdSearchWait } from "../../test/search-wait.ts";
 import { SEARCH_MAX_LENGTH, SEARCH_PAUSE_MS, searchWait } from "./lists.ts";
+// The file of the pages of /me is there before the first test, so no test's wait holds its load.
+import "../me/routes.tsx";
 
 const { t } = translator("sv", sv);
 
