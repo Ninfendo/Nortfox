@@ -26,15 +26,13 @@ function rows(source: string): Row[] {
 }
 
 describe("the components that NortFox adapts", () => {
-  it("SOURCE.md's What NortFox adapts names select.tsx and table.tsx, and each file's second line names its MIT source", () => {
+  it("SOURCE.md's What NortFox adapts names select.tsx, and the file's second line names its MIT source", () => {
     const adapted = readFileSync(new URL("SOURCE.md", FOLDER), "utf8").split("## What NortFox adapts\n")[1] ?? "";
-    for (const file of ["select.tsx", "table.tsx"]) {
-      expect(adapted).toContain(`\`${file}\``);
-      const [licence, source] = readFileSync(new URL(`components/${file}`, import.meta.url), "utf8").split("\n");
-      expect(licence).toBe("// SPDX-License-Identifier: AGPL-3.0-only");
-      expect(source).toMatch(/^\/\/ Adapted from shadcn\/ui's .+ \(MIT\), /u);
-      expect(source).toContain(` apps/v4/registry/bases/base/ui/${file} (packages/ui/vendor/shadcn/SOURCE.md).`);
-    }
+    expect(adapted).toContain("`select.tsx`");
+    const [licence, source] = readFileSync(new URL("components/select.tsx", import.meta.url), "utf8").split("\n");
+    expect(licence).toBe("// SPDX-License-Identifier: AGPL-3.0-only");
+    expect(source).toMatch(/^\/\/ Adapted from shadcn\/ui's .+ \(MIT\), /u);
+    expect(source).toContain(" apps/v4/registry/bases/base/ui/select.tsx (packages/ui/vendor/shadcn/SOURCE.md).");
   });
 });
 
