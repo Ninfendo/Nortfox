@@ -42,16 +42,21 @@
 //   the write have passed, and the note of a pending answer sets the last ask
 //   back to the answer's time (the lease, 0020). The ask starts within that
 //   second of the claim's time, or not at all, so its time-out ends ten
-//   seconds before the lease. A collect that does not ask answers pending,
+//   seconds before the lease. When the write of a complete or a failed answer
+//   waits past the lease, a second collect's claim takes the order over, and
+//   the claim tells so (0022). A collect that does not ask answers pending,
 //   with the hint code that the order kept, and for
 //   another device the QR data of its own second. Pending gives BankID's hint
 //   code, which the order keeps, and for another device fresh QR data; failed
 //   fails the order, which keeps BankID's failed code for every later
 //   collect. An order that NortFox failed keeps none, and a code that the
 //   order cannot keep is left out of the answer and reported
-//   (bankid/orders.ts). When NortFox failed the order while this collect
-//   asked, such as on a wrong nonce, the collect answers the order as it is
-//   for BankID's pending, failed and maintenance answers.
+//   (bankid/orders.ts). When the order moved while this collect asked, such
+//   as when NortFox failed it on a wrong nonce, the collect answers the order
+//   as it is for BankID's pending, failed and maintenance answers. On the
+//   pending and maintenance answers, a held order goes on with the nonce that
+//   this collect brought. BankID's failed answer fails a held order as it
+//   fails a pending one.
 //   The provider's error answers by the table of bankid/errors.ts: BankID's
 //   failure fails the order, asks BankID's cancel and gets 502
 //   bankid-failed; BankID's maintenance answers pending with the kept code,
@@ -59,7 +64,14 @@
 //   of NortFox's own fails the order with the own-error mark and answers 500,
 //   reported once, and each later collect of it answers 500 again. On an
 //   order that NortFox failed meanwhile, BankID's failure still answers 502,
-//   and asks no cancel, and an error of NortFox's own 500, with no mark.
+//   and asks no cancel, and an error of NortFox's own 500, with no mark. But
+//   BankID's invalidParameters at a collect that took the order over fails
+//   nothing, since BankID may have given the order's end to the earlier
+//   collect: it is reported, and the collect answers the order as it is now,
+//   pending with the kept hint code and fresh QR data while nothing has moved
+//   it, and as any later collect does once the earlier collect's write has:
+//   an order that it held goes on with the nonce of this one. While nothing
+//   has moved it, that write then ends the order, or its 10 minutes do.
 //   Complete: an order for this device first checks the device's address
 //   (bankid/address.ts): BankID saw it at another address than the order's
 //   public start address of the same family, and the order fails, with 422
@@ -140,10 +152,11 @@ import {
   startAddress,
   thisDeviceStart,
   type AddressSource,
+  type Ask,
   type QrSource,
 } from "./bankid/orders.ts";
 import { cancelEachAtBankId, cancelOrder, cancelOwnOrders } from "./bankid-cancel.ts";
-import { MAINTENANCE_LIMIT, answeringStart, cancelAtBankId, errorAnswerOf, ownErrorAgain, reportLater } from "./bankid/errors.ts";
+import { MAINTENANCE_LIMIT, answeringStart, cancelAtBankId, collectErrorAnswerOf, ownErrorAgain, reportLater, type AskClaim } from "./bankid/errors.ts";
 import type { BankIdCollected, BankIdProvider } from "./bankid/provider.ts";
 import { loginText } from "./bankid/texts.ts";
 import { checkAttempt, countPasswordAttempt, failedAttempt, rightAttempt, type Login, type PasswordAttempt } from "./login.ts";
@@ -344,13 +357,14 @@ async function failOrder(call: NoneCall, order: LoginOrder, at: Date, hintCode: 
 /**
  * Claims the right to ask the provider about a pending order, in a
  * transaction of its own: two seconds after the order last asked (plan F23),
- * for a lease that holds it until `lease` (0020).
+ * for a lease that holds it until `lease` (0020). Null for no claim; a claim
+ * tells whether it took over a lease that no note ended (0022).
  */
-async function claimAsk(call: NoneCall, order: LoginOrder, at: Date, lease: Date): Promise<boolean> {
+async function claimAsk(call: NoneCall, order: LoginOrder, at: Date, lease: Date): Promise<AskClaim | null> {
   return call.database.write({ channel: call.channel }, async (tx) => {
-    const claimed = await tx.query<{ claimed: boolean }>("SELECT access.claim_bankid_collect($1, $2, $3) AS claimed", [order.order_id, at, lease]);
+    const claimed = await tx.query<{ claim: AskClaim | null }>("SELECT access.claim_bankid_collect($1, $2, $3) AS claim", [order.order_id, at, lease]);
     // A SELECT of one function call gives one row.
-    return commit((claimed.rows as [{ readonly claimed: boolean }])[0].claimed);
+    return commit((claimed.rows as [{ readonly claim: AskClaim | null }])[0].claim);
   });
 }
 
@@ -410,8 +424,8 @@ export const collectBankIdLoginHandler = handleNone(collectBankIdLogin, async (c
   if (login === undefined) {
     return refused(ORDER_FAILED);
   }
-  const current = (): Promise<LoginOrder | undefined> => database.read({ channel }, async (tx) => commit(await loginOrder(tx, params.orderId, login, at)));
-  const order = await current();
+  const current = (asOf: Date): Promise<LoginOrder | undefined> => database.read({ channel }, async (tx) => commit(await loginOrder(tx, params.orderId, login, asOf)));
+  const order = await current(at);
   if (order === undefined) {
     return refused(ORDER_FAILED);
   }
@@ -427,7 +441,7 @@ export const collectBankIdLoginHandler = handleNone(collectBankIdLogin, async (c
     switch (completed) {
       case "used":
         // A collect at the same time moved the order on first: as it is now, or none.
-        return settledAnswer(await current());
+        return settledAnswer(await current(at));
       case "unknown":
         return refused(UNKNOWN_PERSON);
       case "held":
@@ -438,12 +452,12 @@ export const collectBankIdLoginHandler = handleNone(collectBankIdLogin, async (c
         return ok({ status: "complete" }, [{ kind: "set-session", token: completed.session }]);
     }
   };
-  if (order.status === "signed" && nonce !== undefined) {
-    return answerOf(await useSignedLogin(call, order, login, nonce, at));
-  }
+  // An order as it is, which asks the provider nothing: a held one goes on with the nonce that this collect brought, and any other settles.
+  const asItIs = async (found: LoginOrder | undefined, asOf: Date): Promise<Answer<BankIdLoginStatus>> =>
+    found?.status === "signed" && nonce !== undefined ? answerOf(await useSignedLogin(call, found, login, nonce, asOf)) : settledAnswer(found);
   if (order.status !== "pending") {
-    // A held order without its nonce, a failed order, and one at the password step ask the provider nothing more.
-    return settledAnswer(order);
+    // A held order, a failed one, and one at the password step ask the provider nothing more.
+    return asItIs(order, at);
   }
   // The pace: a collect asks the provider two seconds after the order last asked, and one that may not answers from the order as it is.
   // The claim holds the order until its ask's answer is written, or the provider's time-out and the write's ten seconds have passed (the
@@ -451,29 +465,31 @@ export const collectBankIdLoginHandler = handleNone(collectBankIdLogin, async (c
   // long the claim waited for the database.
   const claimed = call.now();
   const lease = leaseEnd(claimed);
-  if (!(await claimAsk(call, order, claimed, lease)) || !askStartsInTime(claimed, call.now())) {
+  const claim = await claimAsk(call, order, claimed, lease);
+  if (claim === null || !askStartsInTime(claimed, call.now())) {
     return ok(pendingAnswer(services.installKey, order, order.hint_code, at));
   }
   let collected: BankIdCollected;
   try {
     collected = await provider.collect(order.order_ref);
   } catch (error) {
-    return collectFailed(call, provider, order, error, lease, async () => settledAnswer(await current()));
+    return collectFailed(call, provider, order, error, { claim, lease }, { current, asItIs });
   }
   const answered = call.now();
   switch (collected.status) {
     case "pending": {
       const hintCode = keptHintCode(collected.hintCode, "pending", call.later);
-      // An order that NortFox failed meanwhile, such as on a wrong nonce or a cancel, answers as it is.
+      // An order that moved meanwhile, such as one that NortFox failed on a wrong nonce or a cancel, answers as it is.
       if ((await notePending(call, order, hintCode, false, lease, answered)) === null) {
-        return settledAnswer(await current());
+        return asItIs(await current(answered), answered);
       }
       return ok(pendingAnswer(services.installKey, order, hintCode, answered));
     }
     case "failed": {
       const hintCode = keptHintCode(collected.hintCode, "failed", call.later);
       if (!(await failOrder(call, order, at, hintCode))) {
-        return settledAnswer(await current());
+        // A held order fails too, so this one has failed already, or waits at the password step, or works no more.
+        return settledAnswer(await current(at));
       }
       return ok({ status: "failed", ...(hintCode === null ? {} : { hintCode }) });
     }
@@ -485,6 +501,12 @@ export const collectBankIdLoginHandler = handleNone(collectBankIdLogin, async (c
       return answerOf(await completeLogin(call, order, collected.personalIdentityNumber, login, nonce, at));
   }
 });
+
+/** How a collect reads its order again, and answers it as it is then. */
+interface OrderNow {
+  readonly current: (asOf: Date) => Promise<LoginOrder | undefined>;
+  readonly asItIs: (found: LoginOrder | undefined, asOf: Date) => Promise<Answer<BankIdLoginStatus>>;
+}
 
 /** Fails the order on BankID's failure, asks BankID's cancel when this collect failed it, and answers 502 bankid-failed. */
 async function failedAtBankId(call: NoneCall, provider: BankIdProvider, order: LoginOrder, at: Date): Promise<Answer<never>> {
@@ -501,24 +523,34 @@ async function failedAtBankId(call: NoneCall, provider: BankIdProvider, order: L
  * a row fails the order as BankID's failure does, with BankID's cancel and
  * 502. An error of NortFox's own fails the order with the own-error mark, and
  * is thrown on, so the surface answers 500 and reports it once. An order that
- * NortFox failed meanwhile answers as it is (`asItIs`) on BankID's
- * maintenance; BankID's failure still answers 502, with no cancel, and an
- * error of NortFox's own 500, with no mark.
+ * moved meanwhile, such as one that NortFox failed, answers as it is
+ * (`orderNow`) on BankID's maintenance; BankID's failure still answers 502,
+ * with no cancel, and an error of NortFox's own 500, with no mark. When BankID
+ * may have given the order's end to the collect whose lease this one took
+ * over, the error is reported and changes nothing: the order answers as it is
+ * now, pending until that collect's write or the order's end, and as any
+ * later collect once that write has come.
  */
 async function collectFailed(
   call: NoneCall,
   provider: BankIdProvider,
   order: LoginOrder,
   error: unknown,
-  lease: Date,
-  asItIs: () => Promise<Answer<BankIdLoginStatus>>,
+  ask: Ask,
+  { current, asItIs }: OrderNow,
 ): Promise<Answer<BankIdLoginStatus>> {
   const at = call.now();
-  switch (errorAnswerOf(error)) {
+  switch (collectErrorAnswerOf(error, ask.claim)) {
+    case "answered-before": {
+      reportLater(call.later, error);
+      const now = await current(at);
+      // Pending still: the collect whose lease this one took over has not written BankID's answer yet.
+      return now?.status === "pending" ? ok(pendingAnswer(call.services.installKey, now, now.hint_code, at)) : asItIs(now, at);
+    }
     case "maintenance": {
-      const counted = await notePending(call, order, null, true, lease, at);
+      const counted = await notePending(call, order, null, true, ask.lease, at);
       if (counted === null) {
-        return asItIs();
+        return asItIs(await current(at), at);
       }
       if (counted < MAINTENANCE_LIMIT) {
         return ok(pendingAnswer(call.services.installKey, order, order.hint_code, at));

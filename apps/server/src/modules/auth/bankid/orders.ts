@@ -19,14 +19,17 @@
 // the order for its whole ask and the write of its answer: its lease ends at
 // the claim's time plus a second, the provider's time-out and ten seconds for
 // the write, the ask starts within that second or not at all, and the note of
-// a pending answer sets the last ask back to the answer's time (0020). A hint
-// code that the order cannot keep, of another
-// form or a pending order's code for a failed one, is left out of the answer
-// too, and reported (issue section 6).
+// a pending answer sets the last ask back to the answer's time (0020). A
+// write that waits longer lets a second collect take the lease over, and its
+// claim tells so (0022): then BankID's invalidParameters fails nothing, and
+// the first collect's write still ends the order (bankid/errors.ts). A hint
+// code that the order cannot keep, of another form or a pending order's code
+// for a failed one, is left out of the answer too, and reported (issue
+// section 6).
 
 import { BANKID_RETURN_URL_MAX, HINT_CODE_FORM, fieldIssue, type BankIdKind, type BankIdOrder, type FieldIssue } from "@nortfox/contract";
 import type { Later, RuleRefusal } from "../../../api/operation.ts";
-import { reportLater } from "./errors.ts";
+import { reportLater, type AskClaim } from "./errors.ts";
 import type { InstallKey } from "../../../auth/install-key.ts";
 import { open, seal } from "../../../auth/secret-box.ts";
 import { newToken, tokenHash } from "../../../auth/tokens.ts";
@@ -111,9 +114,11 @@ export const BANKID_ASK_START_MS = 1000;
  * How long a claim's lease holds the order after the provider's time-out, for
  * NortFox's own write of the answer: as long as the time-out itself. A
  * complete or a failed answer has no note: its write moves the order out of
- * pending, and BankID answers such an order once. So a second collect may not
- * ask while that write waits for the database, or BankID would answer it
- * invalidParameters, and the order would fail on NortFox's own error.
+ * pending, and BankID answers such an order once. So a second collect does not
+ * ask while that write waits for the database this long. A write that waits
+ * longer, as behind another transaction's lock, lets one ask, and BankID
+ * answers it invalidParameters: its claim took the lease over, so the order
+ * does not fail (collectErrorAnswerOf, errors.ts).
  */
 export const BANKID_ANSWER_WRITE_MS = 10_000;
 
@@ -121,12 +126,19 @@ export const BANKID_ANSWER_WRITE_MS = 10_000;
  * How long a collect's claim holds the order while it asks the provider and
  * writes the answer: the second its ask may wait to start, the provider's own
  * time-out (relying-party.ts), and the answer's write, so no second collect
- * asks before the first has written its answer or has failed. The note of a
- * pending answer sets the last ask back to the answer's time, and the write
- * of any other answer moves the order out of pending, so only a lease that
- * nothing follows, as after a crash, lasts to its end.
+ * asks before the lease ends. The note of a pending answer sets the last ask
+ * back to the answer's time, and the write of any other answer moves the
+ * order out of pending. So a lease lasts to its end only when neither comes
+ * within it: after a crash, or when the write waits longer. The next claim
+ * then takes it over (0022).
  */
 export const BANKID_ASK_LEASE_MS = BANKID_ASK_START_MS + REQUEST_TIMEOUT_MS + BANKID_ANSWER_WRITE_MS;
+
+/** A collect's claimed ask of the provider: what its claim gave, and the end of its lease. */
+export interface Ask {
+  readonly claim: AskClaim;
+  readonly lease: Date;
+}
 
 /** The end of the lease of a claim at `at`. */
 export function leaseEnd(at: Date): Date {
