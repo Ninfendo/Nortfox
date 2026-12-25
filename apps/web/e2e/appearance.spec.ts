@@ -150,6 +150,8 @@ test("each font loads, and each style, from the install's own origin (I9, I38)",
 
 for (const mode of ["light", "dark"] as const) {
   test(`has no violation that axe finds on the side panel and on Mitt utseende (I35, ${mode})`, async ({ page }) => {
+    // Four runs of axe over every control, each after a load.
+    test.setTimeout(90_000);
     await signInStylist(page);
     // The default look, and then one where each lock holds, with its reason on the page.
     for (const values of [{ mode }, { mode, style: "lyra", menu: "inverted-translucent", body: "playfair-display" }] as const) {
