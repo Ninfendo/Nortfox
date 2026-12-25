@@ -2,17 +2,21 @@
 
 // axe on the company picker's page and the frame, through Caddy (issue #13,
 // I35's half; plan 2.18; D55), in light and in dark: the browser's dark
-// setting comes from Playwright's colorScheme, which the pages follow, as
-// the default look has the mode system. The frame is checked as it shows,
+// setting comes from Playwright's colorScheme, which the picker's page
+// follows, and so does the frame of a person who has saved Läge System
+// (support/appearance.ts). The frame is checked as it shows,
 // with the user menu open, with Kortkommandon open, and with the company
 // switcher open, with its rows and with none, as when it opens first while
 // the browser is offline; and so is the server-failed look in the frame and
-// in Kortkommandon. The login page's run is login.spec.ts's, slice 2d's part
-// 5 runs the side panel and Mitt utseende, and part 6 its own pages.
+// in Kortkommandon, whose person's values the page could not read. The login
+// page's run is login.spec.ts's, the side panel's and Mitt utseende's is
+// appearance.spec.ts's, and part 6's pages have their own.
 
 import AxeBuilder from "@axe-core/playwright";
+import type { Company } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
 import type { Page } from "@playwright/test";
+import { resetAppearance, saveAppearance } from "./support/appearance.ts";
 import { expect, test } from "./support/fixture.ts";
 import { chooseInUserMenu, startOf, userMenuButton } from "./support/frame.ts";
 import { motionEnded } from "./support/motion.ts";
@@ -29,6 +33,15 @@ async function violations(page: Page): Promise<string[]> {
   await motionEnded(page);
   const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
   return results.violations.map((violation) => `${violation.id}: ${violation.nodes.map((node) => node.target.join(" ")).join(", ")}`);
+}
+
+/** Chooses the company on the picker's page, and has the person's look follow the browser's scheme, which the frame shows then. */
+async function frameThatFollows(page: Page, company: Company): Promise<void> {
+  await page.getByRole("region", { name: t("companies.all") }).getByRole("button", { name: startOf(company.name) }).click();
+  await expect(page.getByRole("heading", { level: 1, name: t("start.title") })).toBeVisible();
+  await saveAppearance(page, { mode: "system" });
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1, name: t("start.title") })).toBeVisible();
 }
 
 /** Waits until the page shows the default look in the mode of the browser's scheme. */
@@ -52,10 +65,10 @@ for (const scheme of ["light", "dark"] as const) {
     test(`has no violation that axe finds in the frame, its user menu and Kortkommandon (I35, ${scheme})`, async ({ page }) => {
       const { alfa, owner } = world();
       await signIn(page, "owner");
-      await page.getByRole("region", { name: t("companies.all") }).getByRole("button", { name: startOf(alfa.name) }).click();
-      await expect(page.getByRole("heading", { level: 1, name: t("start.title") })).toBeVisible();
-      await lookIn(page, scheme);
+      await frameThatFollows(page, alfa);
+      // The person's own look, once it has been read: until then the frame shows the default one, in the same scheme.
       await page.waitForLoadState("networkidle");
+      await lookIn(page, scheme);
       expect(await violations(page)).toEqual([]);
       await userMenuButton(page, owner.name).click();
       await expect(page.getByRole("menu")).toBeVisible();
@@ -65,15 +78,15 @@ for (const scheme of ["light", "dark"] as const) {
       await expect(page.getByRole("dialog", { name: t("shortcuts.title") })).toBeVisible();
       await expect(page.getByRole("switch", { name: t("shortcuts.single-key") })).toBeVisible();
       expect(await violations(page)).toEqual([]);
+      await resetAppearance(page);
     });
 
     test(`has no violation that axe finds in the company switcher, with its rows and with none while the browser is offline (I35, ${scheme})`, async ({ page, context }) => {
       const { alfa } = world();
       await signIn(page, "owner");
-      await page.getByRole("region", { name: t("companies.all") }).getByRole("button", { name: startOf(alfa.name) }).click();
-      await expect(page.getByRole("heading", { level: 1, name: t("start.title") })).toBeVisible();
-      await lookIn(page, scheme);
+      await frameThatFollows(page, alfa);
       await page.waitForLoadState("networkidle");
+      await lookIn(page, scheme);
       // The frame has read no list yet: the switcher's first opening does.
       await context.setOffline(true);
       const switcher = page.getByRole("button", { name: startOf(alfa.name) });
@@ -84,6 +97,7 @@ for (const scheme of ["light", "dark"] as const) {
       await context.setOffline(false);
       await expect(popover.getByRole("option").first()).toBeVisible();
       expect(await violations(page)).toEqual([]);
+      await resetAppearance(page);
     });
 
     test(`has no violation that axe finds in the server-failed look, with Kopiera fel-ID, in the frame and in Kortkommandon (I35, ${scheme})`, async ({ page }) => {

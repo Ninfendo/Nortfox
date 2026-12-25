@@ -100,6 +100,9 @@ export const NO_METHODS: LoginMethods = { bankId: false, oidcProviders: [], logo
 /** getMyAppearance of a person who has saved no values: the default, with the one-key shortcuts on, which the frame reads at its start. */
 export const MY_APPEARANCE: MyAppearance = { source: "company", values: DEFAULT_APPEARANCE };
 
+/** getMyAppearance of a person who has chosen Läge System, and nothing else: the frame follows the browser's dark setting, as the pages outside it do. */
+export const SYSTEM_APPEARANCE: MyAppearance = { source: "own", values: { ...DEFAULT_APPEARANCE, mode: "system" } };
+
 /** A promise and the functions that settle it, for a call that the test answers later. */
 export function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (error: unknown) => void } {
   let resolve: (value: T) => void = () => undefined;

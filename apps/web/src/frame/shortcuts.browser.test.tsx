@@ -33,7 +33,7 @@ import { Component, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-react";
-import { ANOTHER_IN_COMPANY, MY_APPEARANCE, SESSION_IN_B, SESSION_IN_COMPANY, companiesPage, COMPANY, COMPANY_B, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
+import { ANOTHER_IN_COMPANY, MY_APPEARANCE, SYSTEM_APPEARANCE, SESSION_IN_B, SESSION_IN_COMPANY, companiesPage, COMPANY, COMPANY_B, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
 import { setColourScheme } from "../../test/colour-scheme.ts";
 import { setForcedColours } from "../../test/forced-colours.ts";
 import { renderApp } from "../../test/render-app.tsx";
@@ -584,7 +584,7 @@ describe("Kortkommandon", () => {
     await setColourScheme(scheme);
     await setForcedColours("active");
     try {
-      const { client } = shortcutsClient();
+      const { client } = shortcutsClient(() => Promise.resolve(SYSTEM_APPEARANCE));
       await frameAt("/", client);
       await chooseInUserMenu(t("user-menu.shortcuts"));
       await expect.element(singleKey()).toBeVisible();

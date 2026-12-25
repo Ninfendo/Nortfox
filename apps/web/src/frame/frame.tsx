@@ -79,6 +79,7 @@ import { LogoutFailure } from "../app/logout.tsx";
 import { NotAllowed } from "../app/not-allowed.tsx";
 import { useOnline } from "../app/online.ts";
 import { usePersonActions } from "../app/person-actions.tsx";
+import { usePersonLook } from "../app/person-look.tsx";
 import { useReadFailure } from "../app/read-failure.ts";
 import { keyOf, ME_QUERY_KEY, useSession } from "../app/session.tsx";
 import { useTexts } from "../app/texts.tsx";
@@ -135,6 +136,8 @@ export default function Frame({ session, moved, sidebar, menu = MENU, pages = PA
   // The logout and the language are the person's: kept above the routes, so a move to another company keeps a call that runs.
   const { logout, language } = usePersonActions();
   const appearance = useAppearance();
+  // The person's look, on every page of the frame: the root puts it on the page.
+  usePersonLook(session.user.id, appearance.values);
   const { online } = useOnline();
   const me = useQuery({ queryKey: ME_QUERY_KEY, queryFn: ({ signal }) => call((options) => client.getMe(options), { signal }) });
   const meFailure = useReadFailure(me);
