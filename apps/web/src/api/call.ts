@@ -3,7 +3,8 @@
 // Every call of the web app goes through call() (plan 2.1). It gives the
 // call a signal that gives up after 30 seconds (D18), and turns what went
 // wrong into one of the kinds that docs/design/rules.md section 5 tells
-// apart. A 401 means the session has ended: the page signs out (D32). A
+// apart. A 401 means the session has ended: the page signs out (D32), but
+// for a call whose session is no longer the browser's (ofLiveSession). A
 // write that takes an idempotency key gets one key, made once, so "Försök
 // igen" sends the same key (keyedWrite). The writes before sign-in take no
 // key, so their "Försök igen" is a new call.
@@ -41,7 +42,7 @@ export class CallFailed extends Error {
 
 const signedOutListeners = new Set<() => void>();
 
-/** Hears each 401 of any call, until the function it gives back is called. */
+/** Hears each 401 of any call whose session is the browser's, until the function it gives back is called. */
 export function onSignedOut(listener: () => void): () => void {
   signedOutListeners.add(listener);
   return () => {
@@ -65,9 +66,14 @@ function failureOfAnswer(error: ApiError): Failure {
  * Runs `send` with a signal that gives up after 30 seconds, or when the
  * caller's own signal aborts. Gives the answer, or throws CallFailed with
  * the kind of failure. The caller's own abort comes through as it is: the
- * caller gave up, so nothing failed.
+ * caller gave up, so nothing failed. `ofLiveSession`, asked as a 401 comes,
+ * says whether the call's session is the browser's still; without it, it is.
+ * The 401 of a session that a new sign-in has replaced signs no one out.
  */
-export async function call<T>(send: (options: { readonly signal: AbortSignal }) => Promise<T>, options: { readonly signal?: AbortSignal } = {}): Promise<T> {
+export async function call<T>(
+  send: (options: { readonly signal: AbortSignal }) => Promise<T>,
+  options: { readonly signal?: AbortSignal; readonly ofLiveSession?: (() => boolean) | undefined } = {},
+): Promise<T> {
   const controller = new AbortController();
   // An object, so the check in catch reads what the timer wrote.
   const ended = { byTimeout: false };
@@ -87,7 +93,7 @@ export async function call<T>(send: (options: { readonly signal: AbortSignal }) 
     }
     if (error instanceof ApiError) {
       const failure = failureOfAnswer(error);
-      if (failure.kind === "signed-out") {
+      if (failure.kind === "signed-out" && options.ofLiveSession?.() !== false) {
         for (const listener of [...signedOutListeners]) {
           listener();
         }
@@ -112,6 +118,16 @@ export function failureOf(error: unknown): Failure {
   return error instanceof CallFailed ? error.failure : { kind: "server-failed" };
 }
 
+/**
+ * The failure to show after a try that failed with `failure`, where `shown`
+ * showed while it ran: a try that failed because the browser went offline has
+ * no look of its own but the offline bar (docs/design/rules.md, section 5), so
+ * what showed stays, with its "Försök igen" and the focus on it.
+ */
+export function failureAfter(shown: Failure | undefined, failure: Failure): Failure {
+  return failure.kind === "offline" ? (shown ?? failure) : failure;
+}
+
 /** The error id of a failure: a 500's, when the answer gave one. */
 export function errorIdOf(failure: Failure): string | undefined {
   return failure.kind === "server-failed" ? failure.errorId : undefined;
@@ -123,8 +139,8 @@ export interface KeyedWrite<T> {
   readonly run: () => Promise<T>;
 }
 
-/** A write whose key is made once, so a retry with "Försök igen" sends the same key and gets the first answer. */
-export function keyedWrite<T>(send: (options: { readonly signal: AbortSignal; readonly idempotencyKey: string }) => Promise<T>): KeyedWrite<T> {
+/** A write whose key is made once, so a retry with "Försök igen" sends the same key and gets the first answer; `ofLiveSession` as call() takes it. */
+export function keyedWrite<T>(send: (options: { readonly signal: AbortSignal; readonly idempotencyKey: string }) => Promise<T>, ofLiveSession?: () => boolean): KeyedWrite<T> {
   const key = crypto.randomUUID();
-  return { key, run: () => call(({ signal }) => send({ signal, idempotencyKey: key })) };
+  return { key, run: () => call(({ signal }) => send({ signal, idempotencyKey: key }), { ofLiveSession }) };
 }

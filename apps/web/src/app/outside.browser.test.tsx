@@ -89,6 +89,25 @@ describe("the frame of the pages outside the app", () => {
     expect(document.documentElement.clientWidth - box.right).toBe((width - cardWidth) / 2);
   });
 
+  it.each([
+    [599, 567],
+    [600, 520],
+    [1280, 520],
+  ])("gives the consent page its column of 520 px from 600 px: at %i px it is %i px wide (login.md, section 1)", async (width, cardWidth) => {
+    await page.viewport(width, 800);
+    await render(
+      <OutsidePage consent>
+        <div data-content />
+      </OutsidePage>,
+    );
+    const card = document.querySelector("main")?.firstElementChild;
+    if (!(card instanceof HTMLElement)) {
+      throw new Error("The frame has no card.");
+    }
+    expect(card.getBoundingClientRect().width).toBe(cardWidth);
+    expect(getComputedStyle(card).borderTopWidth).toBe(width < 600 ? "0px" : "1px");
+  });
+
   it("shows the skip link when it has focus, as the first Tab stop", async () => {
     await renderFrame(1280, 800);
     const skip = page.getByRole("link", { name: t("outside.skip") }).element();

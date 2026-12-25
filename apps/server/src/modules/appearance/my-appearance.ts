@@ -18,6 +18,8 @@
 //   waits for the first's row and then writes its own, so one of them stays
 //   whole. The locks hold when the values are used, never here: a saved value
 //   comes back when its lock goes.
+// - The one-key shortcuts switch, single_key_shortcuts, is saved with the
+//   values and read back with them; it is on with no row (plan 2.10).
 // - A reset deletes the row.
 //
 // A value that the catalogue no longer holds, which a later release could
@@ -48,19 +50,23 @@ const COLUMNS: Readonly<Record<AppearanceSetting, string>> = {
 
 const SETTINGS = Object.keys(APPEARANCE_SETTINGS) as AppearanceSetting[];
 
-/** The values of a row: each column's id, or the default's where the catalogue no longer holds the id. */
-function valuesOf(row: Readonly<Record<string, string>>): AppearanceValues {
-  return Object.fromEntries(
+/** A row of access.appearances: each setting's column, and the one-key shortcuts switch. */
+type Row = Readonly<Record<string, string | boolean>>;
+
+/** The values of a row: each column's id, or the default's where the catalogue no longer holds the id, and the switch. */
+function valuesOf(row: Row): AppearanceValues {
+  const ids = Object.fromEntries(
     SETTINGS.map((setting) => {
       const stored = String(row[COLUMNS[setting]]);
       return [setting, isAppearanceValue(setting, stored) ? stored : DEFAULT_APPEARANCE[setting]];
     }),
-  ) as unknown as AppearanceValues;
+  );
+  return { ...ids, singleKeyShortcuts: row["single_key_shortcuts"] === true } as unknown as AppearanceValues;
 }
 
 /** The person's saved values, or undefined when the person has none. */
 async function savedValues(tx: Queryable, personId: string): Promise<AppearanceValues | undefined> {
-  const found = await tx.query<Record<string, string>>(`SELECT ${SETTINGS.map((setting) => COLUMNS[setting]).join(", ")} FROM access.appearances WHERE identity_id = $1`, [personId]);
+  const found = await tx.query<Row>(`SELECT ${SETTINGS.map((setting) => COLUMNS[setting]).join(", ")}, single_key_shortcuts FROM access.appearances WHERE identity_id = $1`, [personId]);
   const [row] = found.rows;
   return row === undefined ? undefined : valuesOf(row);
 }
@@ -70,10 +76,11 @@ export const getMyAppearanceHandler = handlePerson(getMyAppearance, async ({ con
   return ok(saved === undefined ? { source: "company" as const, values: DEFAULT_APPEARANCE } : { source: "own" as const, values: saved });
 });
 
-/** The statement that saves every value of the person's row, made or changed. */
-const SAVE = `INSERT INTO access.appearances (identity_id, ${SETTINGS.map((setting) => COLUMNS[setting]).join(", ")}, updated_at)
-  VALUES ($1, ${SETTINGS.map((_, index) => `$${String(index + 2)}`).join(", ")}, $${String(SETTINGS.length + 2)})
-  ON CONFLICT (identity_id) DO UPDATE SET ${SETTINGS.map((setting) => `${COLUMNS[setting]} = EXCLUDED.${COLUMNS[setting]}`).join(", ")}, updated_at = EXCLUDED.updated_at`;
+/** The statement that saves every value of the person's row, made or changed, the switch among them. */
+const SAVE = `INSERT INTO access.appearances (identity_id, ${SETTINGS.map((setting) => COLUMNS[setting]).join(", ")}, single_key_shortcuts, updated_at)
+  VALUES ($1, ${SETTINGS.map((_, index) => `$${String(index + 2)}`).join(", ")}, $${String(SETTINGS.length + 2)}, $${String(SETTINGS.length + 3)})
+  ON CONFLICT (identity_id) DO UPDATE SET ${SETTINGS.map((setting) => `${COLUMNS[setting]} = EXCLUDED.${COLUMNS[setting]}`).join(", ")},
+    single_key_shortcuts = EXCLUDED.single_key_shortcuts, updated_at = EXCLUDED.updated_at`;
 
 export const updateMyAppearanceHandler = handlePerson(updateMyAppearance, async ({ context, tx, now, services }, { body }) => {
   const failures = contrastFailures(resolveAppearance(body, services.appearance));
@@ -84,7 +91,7 @@ export const updateMyAppearanceHandler = handlePerson(updateMyAppearance, async 
       data: { pairs: failures.map(({ mode, foreground, background, ratio, minimum }) => ({ mode, foreground, background, ratio, minimum })) },
     });
   }
-  await tx.query(SAVE, [context.personId, ...SETTINGS.map((setting) => body[setting]), now()]);
+  await tx.query(SAVE, [context.personId, ...SETTINGS.map((setting) => body[setting]), body.singleKeyShortcuts, now()]);
   return ok({ source: "own" as const, values: body });
 });
 

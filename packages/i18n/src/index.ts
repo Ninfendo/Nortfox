@@ -3,7 +3,8 @@
 // packages/i18n: the texts in Swedish and English, and the forms of amounts,
 // dates and numbers on screen (issue #13). It imports nothing from the
 // repository. The English catalogue is its own entry, @nortfox/i18n/en, so
-// the web app loads it only for a person whose language is English.
+// the web app loads it only for a person whose language is English, or for a
+// refusal that the server may have written in English.
 
 export { AmountFormatError, DECIMAL_SIGNS, GROUP_SIGNS, MINUS, formatAmount, minorUnits, parseAmount } from "./amount.ts";
 export type { AmountFormatErrorCode, AmountOptions } from "./amount.ts";

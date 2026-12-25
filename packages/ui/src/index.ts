@@ -9,7 +9,7 @@ export { BRANDS, BrandLogo, type Brand } from "./brands/logo.tsx";
 export { SignInButton, type SignInButtonProps } from "./brands/sign-in-button.tsx";
 export { cn, type WithClassName } from "./cn.ts";
 export { Button, buttonVariants, type ButtonProps } from "./components/button.tsx";
-export { Checkbox, RadioGroup, RadioGroupItem } from "./components/choice.tsx";
+export { Checkbox, RadioGroup, RadioGroupItem, Switch } from "./components/choice.tsx";
 export {
   Combobox,
   ComboboxContent,
@@ -40,7 +40,7 @@ export {
 export { Alert, AlertAction, AlertDescription, AlertTitle, Badge, badgeVariants, ScrollArea, ScrollBar, Separator, Skeleton } from "./components/display.tsx";
 export { Field, FieldContent, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet, Input, Label } from "./components/field.tsx";
 export { Initials, initialsOf } from "./components/initials.tsx";
-export { Menu, MenuContent, MenuGroup, MenuItem, MenuLabel, MenuSeparator, MenuShortcut, MenuTrigger } from "./components/menu.tsx";
+export { Menu, MenuContent, MenuGroup, MenuItem, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuReason, MenuSeparator, MenuShortcut, MenuTrigger } from "./components/menu.tsx";
 export {
   Popover,
   PopoverContent,

@@ -19,26 +19,40 @@
 // at its foot opens the picker's page. A failure of the lists stands in their
 // place, and the search stays; a failure of "Senaste" counts only while it
 // shows, so not during a search. While the failure shows, no row and no
-// count line show, and the keys reach no row. A switch calls selectCompany
-// with a key; the frame takes the session it answers. The frame keeps the
+// count line show, and the keys reach no row. The active row has a fill,
+// and in a contrast theme an outline. A switch calls selectCompany
+// with a key, and its row is busy with a spinner while it runs; the frame
+// takes the session it answers. The frame keeps the
 // choice: a switch that fails after the popover closed, or after the sheet
 // closed, shows its failure once the popover opens again, and "Försök
 // igen" sends the same key. So does the frame that a move to an earlier
 // choice's company brings (choose.tsx). Each opening is a list of its own, which
 // chooses one company at a time. When the sidebar is
 // collapsed to its icons, the button shows the initials alone, and keeps
-// the name and the number for a screen reader.
+// the name and the number for a screen reader and as a tooltip while the
+// popover is closed. The tooltip lies over "Meny", so it takes no pointer:
+// a click there reaches the toggle. While the lists load, a
+// skeleton shows after 300 ms; each opening reads them again, and the rows
+// it showed stay where they are, with the thin line above them (rules.md,
+// section 5). While the browser is offline, each row and "Alla företag" say
+// "Kräver anslutning" and do nothing; a read that the network dropped keeps
+// the rows, and where "Alla företag" has none yet the same words stand, as a
+// status beside the listbox, which holds rows alone, or in its place when
+// it has no row at all (list-failure.tsx).
 
 import type { Company, CompanyChoice } from "@nortfox/client";
-import { FieldError, initialsOf, Popover, PopoverContent, PopoverTrigger } from "@nortfox/ui";
+import { FieldError, initialsOf, Popover, PopoverContent, PopoverTrigger, Spinner, Tooltip, TooltipTrigger, useSidebar } from "@nortfox/ui";
 import { CheckIcon, ChevronsUpDown } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type Ref, type RefObject } from "react";
 import { Link } from "react-router";
-import { texts } from "../texts.ts";
+import { Loading, Refreshing } from "../app/loading.tsx";
+import { useOnline } from "../app/online.ts";
+import { useTexts } from "../app/texts.tsx";
 import { refusalTextOf, type Chooser, type ChoiceList } from "./choose.tsx";
 import { CompanyName } from "./company-name.tsx";
-import { ListFailure, listFailureOf, queryProblemOf } from "./list-failure.tsx";
+import { ListFailure, ListsOffline, queryProblemOf, useListReads } from "./list-failure.tsx";
 import { POPOVER_ROWS, SEARCH_MAX_LENGTH, useCompanyPages, useRecentCompanies, useSearch } from "./lists.ts";
+import { NamesTip } from "./names-tip.tsx";
 import { RowFailure } from "./row-failure.tsx";
 
 export interface CompanySwitcherProps extends Chooser {
@@ -49,6 +63,8 @@ export interface CompanySwitcherProps extends Chooser {
 }
 
 export function CompanySwitcher({ company, choice, choose, buttonRef }: CompanySwitcherProps) {
+  const { t } = useTexts();
+  const { state, narrow } = useSidebar();
   const [open, setOpen] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const close = useCallback(() => {
@@ -56,28 +72,35 @@ export function CompanySwitcher({ company, choice, choose, buttonRef }: CompanyS
   }, []);
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger
-        ref={buttonRef}
-        render={
-          <button
-            type="button"
-            className="flex w-full min-w-0 items-center gap-2 overflow-hidden rounded-md p-2 text-left outline-none group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0.5 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
-          />
-        }
-      >
-        <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-md bg-sidebar-primary text-xs font-medium text-sidebar-primary-foreground">
-          {initialsOf(company.name)}
-        </span>
-        <span className="flex min-w-0 flex-1 flex-col group-data-[collapsible=icon]:sr-only">
-          <span className="truncate text-sm font-medium">{company.name}</span>
-          <span className="truncate text-xs text-sidebar-secondary">{company.organizationNumber}</span>
-        </span>
-        <ChevronsUpDown aria-hidden className="size-4 shrink-0 group-data-[collapsible=icon]:hidden" />
-      </PopoverTrigger>
+      <Tooltip disabled={open || state === "expanded" || narrow} disableHoverablePopup>
+        <PopoverTrigger
+          ref={buttonRef}
+          render={
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  className="flex w-full min-w-0 items-center gap-2 overflow-hidden rounded-md p-2 text-left outline-none group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0.5 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+                />
+              }
+            />
+          }
+        >
+          <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-md bg-sidebar-primary text-xs font-medium text-sidebar-primary-foreground">
+            {initialsOf(company.name)}
+          </span>
+          <span className="flex min-w-0 flex-1 flex-col group-data-[collapsible=icon]:sr-only">
+            <span className="truncate text-sm font-medium">{company.name}</span>
+            <span className="truncate text-xs text-sidebar-secondary">{company.organizationNumber}</span>
+          </span>
+          <ChevronsUpDown aria-hidden className="size-4 shrink-0 group-data-[collapsible=icon]:hidden" />
+        </PopoverTrigger>
+        <NamesTip name={company.name} more={company.organizationNumber} />
+      </Tooltip>
       <PopoverContent
         align="start"
         initialFocus={search}
-        aria-label={texts.t("companies.switch")}
+        aria-label={t("companies.switch")}
         className="flex max-h-(--available-height) w-[300px] max-w-[calc(100vw-2rem)] flex-col gap-2 overflow-y-auto p-2"
       >
         <Lists company={company} choice={choice} choose={choose} close={close} search={search} />
@@ -105,8 +128,18 @@ interface ListsProps extends Chooser {
 }
 
 function Lists({ company, choice, choose, close, search }: ListsProps) {
+  const texts = useTexts();
   const { t } = texts;
+  const { online } = useOnline();
   const id = useId();
+  // While the browser is offline, a row and the foot say why they do nothing (rules.md, section 5).
+  const reason = online ? undefined : t("outside.needs-connection");
+  const why = reason === undefined ? undefined : `${id}-offline`;
+  const pick = ({ key, choice: { company: picked } }: Option) => {
+    if (online) {
+      choose(picked.id, list, key);
+    }
+  };
   const { typed, setTyped, query, flush } = useSearch();
   const searching = query !== "";
   const recent = useRecentCompanies(!searching);
@@ -116,14 +149,16 @@ function Lists({ company, choice, choose, close, search }: ListsProps) {
   // The active row, by its key: when Senaste comes after Alla företag, the
   // rows of Alla företag move down, and the active row moves with them.
   const [active, setActive] = useState<string | undefined>(undefined);
-  const listFailure = listFailureOf(recent, pages, searching);
-  const queryProblem = queryProblemOf(listFailure);
+  const { failure: listFailure, retrying, waits } = useListReads(recent, pages, query);
+  const queryProblem = queryProblemOf(listFailure, texts);
   // While a failure stands in place of the lists, no row shows: the keys reach none, and no count line shows.
   const shown = listFailure === undefined;
   const recentRows = optionsOf("recent", searching || !shown ? [] : (recent.data ?? []));
   const first = shown ? pages.data?.pages[0] : undefined;
   const allRows = optionsOf("all", first?.items ?? []);
   const options = [...recentRows, ...allRows];
+  // A listbox holds rows alone: while the lists wait for the connection with no row to show, there is none.
+  const listbox = shown && !(waits && options.length === 0);
   const at = options.findIndex((option) => option.key === active);
   const activeOption = options[at];
   const optionId = (key: string) => `${id}-option-${key}`;
@@ -149,12 +184,14 @@ function Lists({ company, choice, choose, close, search }: ListsProps) {
       setActive(options[Math.max(at - 1, 0)]?.key);
     } else if (event.key === "Enter" && activeOption !== undefined) {
       event.preventDefault();
-      choose(activeOption.choice.company.id, list);
+      pick(activeOption);
     }
   };
   const rows = (shownRows: readonly Option[]) =>
-    shownRows.map(({ key, choice: one }) => {
+    shownRows.map((option) => {
+      const { key, choice: one } = option;
       const current = one.company.id === company.id;
+      const running = choice?.running === true && choice.at === key;
       return (
         <div
           key={key}
@@ -162,15 +199,20 @@ function Lists({ company, choice, choose, close, search }: ListsProps) {
           role="option"
           aria-selected={key === active}
           aria-checked={current}
+          aria-busy={running || undefined}
+          aria-disabled={reason !== undefined || undefined}
+          aria-describedby={why}
           onClick={() => {
-            choose(one.company.id, list);
+            pick(option);
           }}
           onPointerMove={() => {
             setActive(key);
           }}
-          className="flex cursor-default items-center gap-2 rounded-md p-2 aria-selected:bg-accent aria-selected:text-accent-foreground"
+          // A contrast theme takes the fill away. Focus stays in the search, so the active row has no ring of its own there.
+          className="flex cursor-default items-center gap-2 rounded-md p-2 aria-selected:bg-accent aria-selected:text-accent-foreground forced-colors:aria-selected:outline-2 forced-colors:aria-selected:-outline-offset-2 forced-colors:aria-selected:outline-[Highlight]"
         >
-          <CompanyName choice={one} />
+          <CompanyName choice={one} reason={reason} />
+          {running && <Spinner />}
           {current && <CheckIcon aria-hidden className="size-4 shrink-0" />}
         </div>
       );
@@ -190,13 +232,13 @@ function Lists({ company, choice, choose, close, search }: ListsProps) {
         ref={search}
         type="text"
         role="combobox"
-        aria-expanded={shown}
-        aria-controls={shown ? `${id}-list` : undefined}
+        aria-expanded={listbox}
+        aria-controls={listbox ? `${id}-list` : undefined}
         aria-autocomplete="list"
         aria-activedescendant={activeId}
         aria-label={t("companies.search")}
         aria-invalid={queryProblem !== undefined}
-        aria-describedby={queryProblem === undefined ? undefined : `${id}-error`}
+        aria-describedby={queryProblem !== undefined ? `${id}-error` : waits ? `${id}-waits` : undefined}
         placeholder={t("companies.search")}
         value={typed}
         maxLength={SEARCH_MAX_LENGTH}
@@ -205,26 +247,42 @@ function Lists({ company, choice, choose, close, search }: ListsProps) {
           setActive(undefined);
         }}
         onKeyDown={onKey}
-        className="h-9 w-full min-w-0 shrink-0 rounded-md border border-input bg-transparent px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring aria-invalid:border-destructive"
+        className="h-9 w-full min-w-0 shrink-0 rounded-md border border-input bg-transparent px-3 text-sm placeholder:text-muted-foreground aria-invalid:border-destructive"
       />
       <FieldError id={`${id}-error`} className="px-2">
         {queryProblem}
       </FieldError>
-      {listFailure !== undefined ? (
+      {listFailure !== undefined && (
         <ListFailure
           failure={listFailure}
+          retrying={retrying}
+          search={search}
           onRetry={() => {
             void recent.refetch();
             void pages.refetch();
           }}
         />
-      ) : (
-        <div id={`${id}-list`} role="listbox" aria-label={t("companies.switch")} className="flex max-h-[60svh] min-h-0 flex-col gap-1 overflow-y-auto">
-          {recentRows.length > 0 && group("recent", t("companies.recent"), recentRows)}
-          {searching ? rows(allRows) : allRows.length > 0 && group("all", t("companies.all"), allRows)}
+      )}
+      {listbox && (
+        <div className="relative flex min-h-0 flex-col">
+          <Refreshing active={pages.isRefetching || recent.isRefetching} />
+          <div
+            id={`${id}-list`}
+            role="listbox"
+            aria-label={t("companies.switch")}
+            aria-busy={(pages.isPending && !waits) || undefined}
+            // A list that scrolls would else be a Tab stop of the browser's own, where no key chooses a row: the search has the keys.
+            tabIndex={-1}
+            className="flex max-h-[60svh] min-h-0 flex-col gap-1 overflow-y-auto"
+          >
+            {pages.isPending && !waits && <Loading />}
+            {recentRows.length > 0 && group("recent", t("companies.recent"), recentRows)}
+            {searching ? rows(allRows) : allRows.length > 0 && group("all", t("companies.all"), allRows)}
+          </div>
         </div>
       )}
-      {searching && total === 0 && <p className="px-2 text-sm">{t("companies.no-match", { text: query })}</p>}
+      {waits && <ListsOffline id={`${id}-waits`} />}
+      {searching && total === 0 && <p className="px-2 text-sm wrap-anywhere">{t("companies.no-match", { text: query })}</p>}
       {total !== undefined && total > allRows.length && (
         <p className="px-2 text-xs text-muted-foreground">
           {searching ? t("companies.count", { shown: allRows.length, total }) : t("companies.count-search-more", { shown: allRows.length, total })}
@@ -234,14 +292,35 @@ function Lists({ company, choice, choose, close, search }: ListsProps) {
         <RowFailure
           failure={choice.failure}
           failedText={t("companies.choose-failed")}
-          refusalText={refusalTextOf}
+          refusalText={(code) => refusalTextOf(code, texts)}
+          busy={choice.running}
           onRetry={() => {
-            choose(choice.companyId, list);
+            choose(choice.companyId, list, choice.at);
           }}
         />
       )}
-      <Link to="/companies" className="rounded-md p-2 text-sm font-medium hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
-        {t("companies.all")}
+      {reason !== undefined && (
+        <span id={why} hidden>
+          {reason}
+        </span>
+      )}
+      <Link
+        to="/companies"
+        aria-disabled={reason !== undefined || undefined}
+        aria-describedby={why}
+        onClick={(event) => {
+          if (reason !== undefined) {
+            event.preventDefault();
+          }
+        }}
+        className="flex items-center gap-2 rounded-md p-2 text-sm font-medium not-aria-disabled:hover:bg-accent"
+      >
+        <span className="flex-1">{t("companies.all")}</span>
+        {reason !== undefined && (
+          <span aria-hidden className="text-xs font-normal text-muted-foreground">
+            {reason}
+          </span>
+        )}
       </Link>
     </>
   );

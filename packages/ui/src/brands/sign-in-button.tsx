@@ -9,7 +9,10 @@
 // the button of a provider of the install's own. Every sign-in button is 40
 // px tall and fills the column, so none is smaller than another, with its
 // logo or icon 12 px from the left edge and its title in the middle. The
-// caller passes the title, in the screen's language.
+// install gives its own provider's name, up to 100 characters: a title that
+// is wider than its button breaks onto more lines, clear of the key, and
+// the button grows with it. The caller passes the title, in the screen's
+// language.
 
 import { KeyRound } from "lucide-react";
 import { cn } from "../cn.ts";
@@ -41,11 +44,16 @@ export function SignInButton({ brand, logo = false, label, className, ...props }
       type="button"
       variant="outline"
       data-sign-in={brand ?? "provider"}
-      className={cn("relative h-10 w-full text-sm font-medium", branded !== undefined && BRAND_COLOURS[branded], className)}
+      className={cn(
+        "relative h-10 w-full px-10 text-sm font-medium",
+        brand === undefined && "h-auto min-h-10 py-2 whitespace-normal",
+        branded !== undefined && BRAND_COLOURS[branded],
+        className,
+      )}
       {...props}
     >
       <span className="absolute left-3 flex items-center">{branded === undefined ? <KeyRound aria-hidden className="size-5" /> : <BrandLogo brand={branded} />}</span>
-      <span>{label}</span>
+      <span className="min-w-0 text-center break-words">{label}</span>
     </Button>
   );
 }

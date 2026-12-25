@@ -129,4 +129,35 @@ describe("SignInButton", () => {
     await button.click();
     expect(action).toHaveBeenCalledTimes(1);
   });
+
+  it.each([
+    ["of several words", "Ekonomiförbundets gemensamma inloggningstjänst"],
+    ["of 100 characters and no space", "Inloggningstjänsten".repeat(6).slice(0, 100)],
+  ])("shows the whole title of a provider of the install's own on more lines for a name %s, inside the button and clear of its key, which stays in the middle", async (_case, name) => {
+    const label = t("login.with-provider", { name });
+    await render(
+      <div className="w-[320px]">
+        <SignInButton label={label} />
+      </div>,
+    );
+    const button = page.getByRole("button", { name: label }).element();
+    const box = button.getBoundingClientRect();
+    const title = page.getByText(label, { exact: true }).element().getBoundingClientRect();
+    const key = button.querySelector("svg")?.getBoundingClientRect() ?? new DOMRect();
+    expect(box.width).toBe(320);
+    expect(box.height).toBeGreaterThan(40);
+    expect(title.left).toBeGreaterThanOrEqual(key.right);
+    expect([title.right < box.right, title.top > box.top, title.bottom < box.bottom]).toEqual([true, true, true]);
+    expect(key.top + key.height / 2).toBeCloseTo(box.top + box.height / 2, 0);
+  });
+
+  it("is 40 px tall for a provider of the install's own whose title fits on one line, as the brands' buttons are", async () => {
+    const label = t("login.with-provider", { name: "Testbyrån" });
+    await render(
+      <div className="w-[320px]">
+        <SignInButton label={label} />
+      </div>,
+    );
+    expect(page.getByRole("button", { name: label }).element().getBoundingClientRect().height).toBe(40);
+  });
 });

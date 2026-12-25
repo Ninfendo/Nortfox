@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The fields of the pages outside the app that are not the login form's
+// (docs/design/rules.md, section 3; login.md, section 1): the label above,
+// 40 px tall, the help text under the field, and an inline error in its
+// place, with aria-invalid and the error as the field's description. The
+// password field has the show and hide toggle "Visa lösenord" with
+// aria-pressed, and a new password its hint. The one-time code field keeps
+// six digits and drops every other character, as typed or pasted. No secret
+// is checked for spelling: a browser's checker may send the text it checks
+// to a server, so the password, the one-time code and the recovery code say
+// spellcheck="false". An e-mail address's field is a text field with an
+// address's keyboard (EmailField), never type="email". The invitation page,
+// the reset page and the recovery screen use them; slice 2g's G19 may move
+// the login form onto them.
+
+import { Button, Field, FieldDescription, FieldError, FieldLabel, Input } from "@nortfox/ui";
+import { Eye, EyeOff } from "lucide-react";
+import { useId, useState, type ReactNode, type Ref } from "react";
+import { useTexts } from "../app/texts.tsx";
+import { wordsOf, type Said } from "./said.ts";
+
+export interface TextFieldProps {
+  readonly label: string;
+  readonly value: string;
+  readonly onChange: (value: string) => void;
+  readonly onBlur?: (() => void) | undefined;
+  /** Never "email": use EmailField, which keeps the address as typed. */
+  readonly type?: "text" | "tel" | "password" | undefined;
+  readonly autoComplete?: string | undefined;
+  readonly inputMode?: "numeric" | "email" | "tel" | undefined;
+  readonly maxLength?: number | undefined;
+  /** False for a secret, which the browser's spell checker must not read, and for an address; the browser's own choice by default. */
+  readonly spellCheck?: false | undefined;
+  /** "none" for text whose first letter the browser must leave as typed; the browser's own choice by default. */
+  readonly autoCapitalize?: "none" | undefined;
+  /** The help text under the field, which an error takes the place of. */
+  readonly hint?: string | undefined;
+  /** What is wrong with it, in no language yet (said.ts). */
+  readonly error?: Said | undefined;
+  readonly inputRef?: Ref<HTMLInputElement> | undefined;
+  readonly className?: string | undefined;
+  /** What stands inside the field at its right end, such as the password's toggle. */
+  readonly after?: ReactNode;
+}
+
+export function TextField({ label, value, onChange, onBlur, type = "text", autoComplete, inputMode, maxLength, spellCheck, autoCapitalize, hint, error, inputRef, className = "h-10", after }: TextFieldProps) {
+  const texts = useTexts();
+  const id = useId();
+  const below = error ?? hint;
+  return (
+    <Field data-invalid={error !== undefined}>
+      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      <div className="relative">
+        <Input
+          ref={inputRef}
+          id={id}
+          className={className}
+          type={type}
+          autoComplete={autoComplete}
+          inputMode={inputMode}
+          maxLength={maxLength}
+          spellCheck={spellCheck}
+          autoCapitalize={autoCapitalize}
+          value={value}
+          aria-invalid={error !== undefined}
+          aria-describedby={below === undefined ? undefined : `${id}-below`}
+          onChange={(event) => {
+            onChange(event.target.value);
+          }}
+          onBlur={onBlur}
+        />
+        {after}
+      </div>
+      {error !== undefined ? <FieldError id={`${id}-below`}>{wordsOf(error, texts)}</FieldError> : hint !== undefined && <FieldDescription id={`${id}-below`}>{hint}</FieldDescription>}
+    </Field>
+  );
+}
+
+export type EmailFieldProps = Omit<TextFieldProps, "type" | "inputMode" | "after" | "autoComplete" | "className" | "spellCheck" | "autoCapitalize">;
+
+/**
+ * An e-mail address, as the person types it. With type="email" Chromium
+ * gives the field's value with a domain of å, ä or ö as xn--..., which the
+ * server refuses (the contract's address.ts). That type also drops the
+ * spaces around the address, and a text field keeps them, so the page trims
+ * the address that it sends.
+ */
+export function EmailField(props: EmailFieldProps) {
+  return <TextField {...props} autoComplete="email" inputMode="email" autoCapitalize="none" spellCheck={false} />;
+}
+
+export type PasswordFieldProps = Omit<TextFieldProps, "type" | "inputMode" | "after" | "autoComplete" | "className" | "spellCheck" | "autoCapitalize"> & {
+  /** current-password where the person gives the password, new-password where they choose one. */
+  readonly autoComplete: "current-password" | "new-password";
+};
+
+/** A password, with "Visa lösenord" inside the field on its right (rules.md, section 3). */
+export function PasswordField(props: PasswordFieldProps) {
+  const { t } = useTexts();
+  const [shown, setShown] = useState(false);
+  return (
+    <TextField
+      {...props}
+      type={shown ? "text" : "password"}
+      spellCheck={false}
+      className="h-10 pe-10"
+      after={
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="absolute top-1/2 right-1 -translate-y-1/2"
+          aria-label={t("login.show-password")}
+          aria-pressed={shown}
+          onClick={() => {
+            setShown(!shown);
+          }}
+        >
+          {shown ? <EyeOff aria-hidden /> : <Eye aria-hidden />}
+        </Button>
+      }
+    />
+  );
+}
+
+export type CodeFieldProps = Omit<TextFieldProps, "type" | "inputMode" | "after" | "autoComplete" | "className" | "maxLength" | "spellCheck" | "autoCapitalize">;
+
+/** A one-time code of six digits: one field, every other character dropped, a pasted code taken whole (rules.md, section 3). */
+export function CodeField({ onChange, ...props }: CodeFieldProps) {
+  return (
+    <TextField
+      {...props}
+      autoComplete="one-time-code"
+      inputMode="numeric"
+      spellCheck={false}
+      className="h-10 font-num tabular-nums tracking-wider"
+      onChange={(value) => {
+        onChange(value.replace(/\D/gu, "").slice(0, 6));
+      }}
+    />
+  );
+}

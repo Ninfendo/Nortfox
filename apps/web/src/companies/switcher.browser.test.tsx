@@ -5,16 +5,16 @@
 // initials, name and organisation number. It opens a popover, 300 px wide
 // and never wider than the screen less 32 px (D54), with focus in its
 // search; on a short screen its search, its count line and its foot stay
-// in view, and the list scrolls between them. Without a search it shows
-// "Senaste" and up to 12 rows of "Alla
-// företag", with the count line when there are more; with one, the matches,
-// up to 12. The current company has a check, and the count line shows only
+// in view, and the list scrolls between them, and is no Tab stop. Without a
+// search it shows "Senaste" and up to 12 rows of "Alla företag", with the
+// count line when there are more; with one, the matches, up to 12. The current company has a check, and the count line shows only
 // while there are more rows than it shows. Up and Down move, and the active
 // row stays in view, and stays the same row when Senaste comes after Alla
 // företag; Enter switches. During the search's pause Up, Down and
 // Enter send the search at once and reach no row of the last query. Esc
 // closes and gives focus back to the switcher, and "Alla företag" at its
-// foot opens the picker's page. The
+// foot opens the picker's page. An opening reads the lists again, with the
+// rows it showed and the thin line at the top while it does. The
 // search takes at most the 200 characters that listCompanies takes, and a
 // refusal whose pointer is the query shows on it. A failure of Senaste
 // hides no search's matches. While a failure stands in place of the lists,
@@ -27,13 +27,15 @@
 
 import type { Company, RecentCompanies, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
-import { initialsOf } from "@nortfox/ui";
+import { initialsOf, SidebarProvider } from "@nortfox/ui";
 import { Component, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { MemoryRouter, useLocation } from "react-router";
 import { render } from "vitest-browser-react";
+import { setColourScheme } from "../../test/colour-scheme.ts";
 import { COMPANY, COMPANY_B, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, choiceOf, companiesPage, deferred, fakeClient, madeUpCompanies, refusal } from "../../test/fake-client.ts";
+import { setForcedColours } from "../../test/forced-colours.ts";
 import { holdSearchWait } from "../../test/search-wait.ts";
 import { renderSession } from "../../test/session-probe.tsx";
 import { ClientContext } from "../api/client.ts";
@@ -57,7 +59,11 @@ function Shown({ onChosen }: { readonly onChosen: (session: Session) => void }) 
   // The frame keeps the switcher's choice (frame.tsx).
   const { choice, choose } = useChoose("switcher", onChosen);
   here = location.pathname;
-  return state.status === "signed-in" && state.session.company !== undefined ? <CompanySwitcher company={state.session.company} choice={choice} choose={choose} /> : null;
+  return state.status === "signed-in" && state.session.company !== undefined ? (
+    <SidebarProvider className="contents">
+      <CompanySwitcher company={state.session.company} choice={choice} choose={choose} />
+    </SidebarProvider>
+  ) : null;
 }
 
 /** The switcher of a person with the given companies, in a session that works in COMPANY. */
@@ -106,6 +112,56 @@ describe("the company switcher", () => {
     await expect.element(switcher()).toHaveTextContent(`${initialsOf(COMPANY.name)}${COMPANY.name}${COMPANY.organizationNumber}`);
     await open();
     await expect.element(page.getByRole("dialog", { name: t("companies.switch") })).toBeVisible();
+  });
+
+  it("breaks a long word of a search that matches nothing, so its popover never scrolls sideways", async () => {
+    await page.viewport(360, 740);
+    await renderSwitcher([COMPANY, COMPANY_B]);
+    await open();
+    const word = "fastighetsforvaltningsaktiebolagskoncernen".repeat(2);
+    await search().fill(word);
+    await expect.element(page.getByText(t("companies.no-match", { text: word }))).toBeVisible();
+    const popover = page.getByRole("dialog", { name: t("companies.switch") }).element();
+    expect(popover.scrollWidth).toBe(popover.clientWidth);
+    expect(document.documentElement.scrollWidth).toBe(360);
+  });
+
+  it("shows its focus with an outline in the system's own colour in a contrast theme, which drops the ring that a shadow draws (rules.md, section 9)", async () => {
+    await setForcedColours("active");
+    try {
+      await renderSwitcher([COMPANY, COMPANY_B]);
+      await expect.element(switcher()).toBeVisible();
+      await userEvent.tab();
+      await expect.element(switcher()).toHaveFocus();
+      const style = getComputedStyle(switcher().element());
+      expect([style.outlineStyle, style.outlineWidth, style.boxShadow]).toEqual(["solid", "2px", "none"]);
+    } finally {
+      await setForcedColours("none");
+    }
+  });
+
+  it.each(["light", "dark"] as const)("marks the row that Enter chooses with an outline in a %s contrast theme, which takes the row's own colours away", async (scheme) => {
+    await setColourScheme(scheme);
+    await setForcedColours("active");
+    try {
+      await renderSwitcher([COMPANY, COMPANY_B]);
+      await open();
+      await expect.element(option(COMPANY_B.name)).toBeVisible();
+      await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+      await expect.element(option(COMPANY_B.name)).toHaveAttribute("aria-selected", "true");
+      const outlineOf = (name: string) => {
+        const { outlineStyle, outlineWidth, outlineOffset } = getComputedStyle(option(name).element());
+        return [outlineStyle, outlineWidth, outlineOffset];
+      };
+      // Inside the row, so the list that scrolls cuts none of it.
+      expect(outlineOf(COMPANY_B.name)).toEqual(["solid", "2px", "-2px"]);
+      expect(outlineOf(COMPANY.name)[0]).toBe("none");
+      await setForcedColours("none");
+      await expect.poll(() => outlineOf(COMPANY_B.name)[0]).toBe("none");
+    } finally {
+      await setForcedColours("none");
+      await setColourScheme("light");
+    }
   });
 
   it("lists Senaste and 12 rows of Alla företag, with the count line, and a check on the current company", async () => {
@@ -307,6 +363,24 @@ describe("the company switcher", () => {
     await expect.element(switcher()).toHaveFocus();
   });
 
+  it("keeps the rows it showed while it reads the lists again at its next opening, with the thin line at the top (rules.md, section 5)", async () => {
+    const { listCompanies } = await renderSwitcher([COMPANY, COMPANY_B]);
+    await open();
+    await expect.element(option(COMPANY_B.name)).toBeVisible();
+    expect(document.querySelector("[data-slot=refreshing]")).toBeNull();
+    await userEvent.keyboard("{Escape}");
+    await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
+    const again = deferred<ReturnType<typeof companiesPage>>();
+    listCompanies.mockImplementationOnce(() => again.promise);
+    await open();
+    await expect.poll(() => listCompanies.mock.calls.length).toBe(2);
+    await expect.element(option(COMPANY_B.name)).toBeVisible();
+    const line = () => page.getByRole("dialog", { name: t("companies.switch") }).element().querySelector("[data-slot=refreshing]");
+    await expect.poll(line).not.toBeNull();
+    again.resolve(companiesPage([COMPANY, COMPANY_B]));
+    await expect.poll(line).toBeNull();
+  });
+
   it("opens the picker's page from Alla företag at its foot", async () => {
     await renderSwitcher([COMPANY, COMPANY_B]);
     await open();
@@ -348,6 +422,19 @@ describe("the company switcher", () => {
     expect(search().element().getBoundingClientRect().height).toBe(36);
     const list = page.getByRole("listbox").element();
     expect(list.scrollHeight).toBeGreaterThan(list.clientHeight);
+  });
+
+  it("goes from its search to Alla företag with Tab, and back, past a list that scrolls, whose rows Up and Down reach (rules.md, section 9)", async () => {
+    await page.viewport(1280, 400);
+    await renderSwitcher([COMPANY, ...madeUpCompanies(13)], [COMPANY_B]);
+    await open();
+    await expect.poll(() => page.getByRole("option").elements().length).toBe(13);
+    const list = page.getByRole("listbox").element();
+    expect(list.scrollHeight).toBeGreaterThan(list.clientHeight);
+    await userEvent.tab();
+    await expect.element(page.getByRole("dialog").getByRole("link", { name: t("companies.all") })).toHaveFocus();
+    await userEvent.tab({ shift: true });
+    await expect.element(search()).toHaveFocus();
   });
 
   it("shows the server-failed look when the lists cannot be read, and Försök igen reads them again", async () => {

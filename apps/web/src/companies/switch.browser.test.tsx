@@ -43,6 +43,8 @@ import {
   ANOTHER_IN_COMPANY,
   COMPANY,
   COMPANY_B,
+  MY_APPEARANCE,
+  NO_METHODS,
   SESSION,
   SESSION_IN_B,
   SESSION_IN_COMPANY,
@@ -55,6 +57,7 @@ import {
   refusal,
 } from "../../test/fake-client.ts";
 import { renderSession, seenCaches } from "../../test/session-probe.tsx";
+import { chooseInUserMenu } from "../../test/user-menu.ts";
 import { ClientContext } from "../api/client.ts";
 import { AppRoutes } from "../app/router.tsx";
 import { SessionProvider, useSession, type SessionApi } from "../app/session.tsx";
@@ -134,10 +137,12 @@ async function renderSwitch(path: string, companies = [COMPANY, COMPANY_B]) {
   const client = fakeClient({
     getSession,
     getMe: () => Promise.resolve(meIn(current, [])),
+    getMyAppearance: () => Promise.resolve(MY_APPEARANCE),
     listCompanies: () => Promise.resolve(companiesPage(companies)),
     listRecentCompanies: () => Promise.resolve({ companies: [choiceOf(COMPANY_B)] }),
     selectCompany,
     logout: () => Promise.resolve(),
+    getLoginMethods: () => Promise.resolve(NO_METHODS),
   });
   await renderSession(
     client,
@@ -794,7 +799,7 @@ describe("a switch of company", () => {
         await userEvent.keyboard("{Escape}");
         await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
         // B's choice still runs when the person logs out.
-        await page.getByRole("banner").getByRole("button", { name: t("session.logout") }).click();
+        await chooseInUserMenu(t("session.logout"));
         await expect.poll(() => here).toBe("/login");
         if (how === "another tab signs in and chooses B") {
           // This tab reads the session once B's choice has ended.
@@ -837,7 +842,7 @@ describe("a switch of company", () => {
       await userEvent.keyboard("{Escape}");
       await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
       // B's choice still runs when the person logs out, and signs in again to A.
-      await page.getByRole("banner").getByRole("button", { name: t("session.logout") }).click();
+      await chooseInUserMenu(t("session.logout"));
       await expect.poll(() => here).toBe("/login");
       await tab?.signedIn();
       await expect.element(page.getByTestId("company-data")).toHaveTextContent(COMPANY.name);

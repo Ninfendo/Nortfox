@@ -12,7 +12,7 @@
 
 import { randomUUID } from "node:crypto";
 import type { Client } from "pg";
-import { DEFAULT_APPEARANCE, SHADCN_THEMES, type AppearanceValues, type ThemeData } from "@nortfox/engine";
+import { APPEARANCE_SETTINGS, DEFAULT_APPEARANCE, SHADCN_THEMES, type AppearanceValues, type ThemeData } from "@nortfox/engine";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appPool, type AppPool } from "../../../test/api.ts";
 import { freshDatabase, type TestDatabase } from "../../../test/database.ts";
@@ -130,12 +130,44 @@ describe("a person's appearance", () => {
 
   it("refuses by REST a value outside the catalogue, and CSS text, in each field with 400 invalid-value at its pointer (I7)", async () => {
     const session = await signedIn();
-    for (const setting of Object.keys(DEFAULT_APPEARANCE)) {
+    for (const setting of Object.keys(APPEARANCE_SETTINGS)) {
       for (const bad of ["gray", "red;}", "url(x)"]) {
         const refused = await jsonOf<{ code: string; errors: { code: string; pointer: string }[] }>(await save(session, { ...DEFAULT_APPEARANCE, [setting]: bad }), 400);
         expect(refused.code).toBe("invalid-request");
         expect(refused.errors.map(({ code, pointer }) => ({ code, pointer }))).toEqual([{ code: "invalid-value", pointer: `/${setting}` }]);
       }
+    }
+    expect(await read(session)).toEqual({ source: "company", values: DEFAULT_APPEARANCE });
+  });
+
+  it("the shortcuts switch is read back and reset: on by default, off once saved so, on and off again on the saved row, and on after Återställ (I32)", async () => {
+    const session = await signedIn();
+    expect(await read(session)).toEqual({ source: "company", values: { ...DEFAULT_APPEARANCE, singleKeyShortcuts: true } });
+    const off: AppearanceValues = { ...DEFAULT_APPEARANCE, singleKeyShortcuts: false };
+    expect(await jsonOf(await save(session, off))).toEqual({ source: "own", values: off });
+    expect(await read(session)).toEqual({ source: "own", values: off });
+    // The row exists now, so each later save changes it: the switch on again, then off with another value.
+    const on: AppearanceValues = { ...DEFAULT_APPEARANCE, singleKeyShortcuts: true };
+    expect(await jsonOf(await save(session, on))).toEqual({ source: "own", values: on });
+    expect(await read(session)).toEqual({ source: "own", values: on });
+    const offInDark: AppearanceValues = { ...DEFAULT_APPEARANCE, mode: "dark", singleKeyShortcuts: false };
+    expect(await jsonOf(await save(session, offInDark))).toEqual({ source: "own", values: offInDark });
+    expect(await read(session)).toEqual({ source: "own", values: offInDark });
+    expect((await writeAs(server, session, "DELETE", PATH, undefined)).status).toBe(204);
+    expect(await read(session)).toEqual({ source: "company", values: DEFAULT_APPEARANCE });
+    expect(DEFAULT_APPEARANCE.singleKeyShortcuts).toBe(true);
+  });
+
+  it("refuses a save that leaves out the shortcuts switch, or gives it as a string, with 400 at /singleKeyShortcuts (I32)", async () => {
+    const session = await signedIn();
+    const without = Object.fromEntries(Object.entries(DEFAULT_APPEARANCE).filter(([field]) => field !== "singleKeyShortcuts"));
+    for (const [body, code] of [
+      [without, "missing-field"],
+      [{ ...DEFAULT_APPEARANCE, singleKeyShortcuts: "false" }, "invalid-type"],
+    ] as const) {
+      const refused = await jsonOf<{ code: string; errors: { code: string; pointer: string }[] }>(await save(session, body), 400);
+      expect(refused.code).toBe("invalid-request");
+      expect(refused.errors.map(({ code: found, pointer }) => ({ code: found, pointer }))).toEqual([{ code, pointer: "/singleKeyShortcuts" }]);
     }
     expect(await read(session)).toEqual({ source: "company", values: DEFAULT_APPEARANCE });
   });

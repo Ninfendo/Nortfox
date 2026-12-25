@@ -5,15 +5,13 @@
 // with a company, the frame at Startsida, with the menu that the
 // permissions give, and the picker's page from the switcher's "Alla
 // företag". The company is not in the address: the session holds it. The
-// root applies the default look at start (D8).
+// look at start is root.browser.test.tsx's.
 
 import type { Session } from "@nortfox/client";
-import { DEFAULT_APPEARANCE, resolveAppearance } from "@nortfox/engine";
 import { sv, translator } from "@nortfox/i18n";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
-import { setColourScheme } from "../../test/colour-scheme.ts";
-import { COMPANY, NO_METHODS, SESSION, SESSION_IN_COMPANY, SIGNED_OUT, companiesPage, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
+import { COMPANY, MY_APPEARANCE, NO_METHODS, SESSION, SESSION_IN_COMPANY, SIGNED_OUT, companiesPage, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
 
 const { t } = translator("sv", sv);
@@ -29,6 +27,7 @@ const PAGES_READ = {
   listCompanies: () => Promise.resolve(companiesPage([COMPANY])),
   listRecentCompanies: () => Promise.resolve({ companies: [] }),
   getMe: () => Promise.resolve(meIn(SESSION_IN_COMPANY, [])),
+  getMyAppearance: () => Promise.resolve(MY_APPEARANCE),
 };
 
 /** A client whose session is the given one, and whose picker and frame show what they read. */
@@ -58,8 +57,9 @@ describe("the start", () => {
     for (const path of ["/", "/login", "/no-such-page"]) {
       const app = await renderApp(signedIn(SESSION_IN_COMPANY), path);
       await expect.element(page.getByRole("heading", { name: t("start.title") })).toBeVisible();
-      // The frame, with the permissions read: no failed look.
-      await expect.element(page.getByRole("banner").getByRole("button", { name: t("session.logout") })).toBeVisible();
+      // The frame, with the permissions read: no failed look. The logout is in the user menu, not in the top bar.
+      await expect.element(page.getByRole("banner")).toBeVisible();
+      expect(page.getByRole("banner").getByRole("button", { name: t("session.logout") }).elements()).toEqual([]);
       await new Promise((resolve) => setTimeout(resolve, 100));
       expect(page.getByRole("alert").elements()).toEqual([]);
       expect(app.location(), path).toBe("/");
@@ -117,29 +117,38 @@ describe("the start", () => {
   });
 });
 
-/** Each token of the default look's light mode, with -- before its name, as :root should hold it. */
-const DEFAULT_TOKENS = Object.entries(resolveAppearance(DEFAULT_APPEARANCE).light.tokens).map(([name, value]) => [`--${name}`, value] as const);
+/** A request's id of the form the server gives: nfq_ and 43 characters of base64url. */
+const REQUEST_ID = "nfq_MadeUpRequestIdOfTheRouterTest_000000000001";
 
-describe("the default look at start (D8)", () => {
-  afterEach(async () => {
-    await setColourScheme("light");
+/** The operations that the pages of slice 2c's links read, for a browser with the session given or none. */
+const LINK_PAGES_READ = {
+  getLoginMethods: () => Promise.resolve(NO_METHODS),
+  getAuthorizationRequest: () => Promise.resolve({ clientName: "Testklienten Kassaboken", redirectHost: "127.0.0.1", scopes: ["profile" as const], companies: [] }),
+  getInvitation: () => Promise.resolve({ name: "Nora Vik", email: "nora.vik@example.org", expiresAt: "2026-12-30T10:00:00.000Z", companyName: COMPANY.name, inviterName: "Elsa Lind" }),
+};
+
+/** Each page of slice 2c's links, at an address with its query, and what shows it signed out and signed in. */
+const LINK_PAGES: readonly (readonly [string, string, string])[] = [
+  [`/oauth/authorize?request=${REQUEST_ID}&error=sign-in-failed`, t("consent.sign-in-title"), t("consent.title")],
+  ["/invitations/nfi_MadeUpInvitationTokenOfTheRouterTest_000001?from=mail", t("invitation.title", { company: COMPANY.name }), t("invitation.title", { company: COMPANY.name })],
+  ["/password-reset/nfp_MadeUpResetTokenOfTheRouterTest_0000000001?from=mail", t("reset.title"), t("reset.title")],
+  ["/login/forgot?from=login", t("forgot.title"), t("forgot.title")],
+  ["/login/recovery?from=login", t("recovery.title"), t("recovery.title")],
+];
+
+describe("the pages that slice 2c's links open (plan 2.17, part 6)", () => {
+  it.each(LINK_PAGES)("keep %s with its query, signed out", async (at, signedOutHeading) => {
+    const app = await renderApp(fakeClient({ getSession: () => Promise.reject(SIGNED_OUT()), ...LINK_PAGES_READ }), at);
+    await expect.element(page.getByRole("heading", { level: 1, name: signedOutHeading })).toBeVisible();
+    expect(app.location()).toBe(at);
   });
 
-  // The root shows the engine's default values: Nova, light whatever the
-  // browser's own scheme, each light token and Inter alone. Run in a light
-  // browser and in a dark one, so a mode that follows the browser fails.
-  it.each(["light", "dark"] as const)("puts the default look on the login page in a %s browser", async (scheme) => {
-    await setColourScheme(scheme);
-    await renderApp(signedOut(), "/login");
-    await expect.element(page.getByRole("button", { name: t("login.submit") })).toBeVisible();
-    // The first look waits for its style file, which Tailwind compiles on its first load.
-    await expect.poll(() => document.documentElement.classList.contains("style-nova"), { timeout: 10_000 }).toBe(true);
-    const root = document.documentElement;
-    expect([...root.classList].filter((name) => name.startsWith("style-") || name === "dark")).toEqual(["style-nova"]);
-    for (const [name, value] of DEFAULT_TOKENS) {
-      expect(root.style.getPropertyValue(name), name).toBe(value);
+  it.each(LINK_PAGES)("keep %s with its query, signed in with no company and in a company", async (at, _signedOutHeading, signedInHeading) => {
+    for (const session of [SESSION, SESSION_IN_COMPANY]) {
+      const app = await renderApp(fakeClient({ getSession: () => Promise.resolve(session), ...PAGES_READ, ...LINK_PAGES_READ }), at);
+      await expect.element(page.getByRole("heading", { level: 1, name: signedInHeading })).toBeVisible();
+      expect(app.location(), session.company?.name ?? "no company").toBe(at);
+      await app.shown.unmount();
     }
-    expect(DEFAULT_TOKENS.length).toBeGreaterThan(20);
-    expect([...document.querySelectorAll("link[data-nortfox-font]")].map((link) => link.getAttribute("data-nortfox-font"))).toEqual(["inter"]);
   });
 });
