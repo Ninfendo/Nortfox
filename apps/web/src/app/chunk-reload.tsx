@@ -31,10 +31,21 @@
 // reload then would take the page away for the browser's own error page: the
 // page stays, marks nothing, and loads the file again once the browser is
 // online. A file that the page can do without loads quietly (loadQuietly):
-// when it fails, the page goes on without it. It is the one module that
-// reloads the page (eslint.config.js).
+// when it fails, the page goes on without it.
+// A failed file has one judge (judge). Vite's event names no file, but every
+// script of the app comes through loadChunk or loadQuietly, which gets
+// nothing right after its own event. So each claims its own failure, and
+// loadChunk's is judged at that moment, whatever else loads. A failure that
+// neither claims is a style sheet's. While a file loads quietly, the page
+// cannot tell the two apart: it keeps what it hears, with whether the
+// browser was online then, and judges what is left once no such file loads.
+// A page may hold what a reload would lose and nothing brings back, such as
+// a key that shows once (useHoldsReload, issue #236). Until it holds it no
+// more, nothing is judged: a script loads again then, and is judged if it
+// fails again, and a style sheet's failure is judged then.
+// It is the one module that reloads the page (eslint.config.js).
 
-import { lazy, useEffect, useState, type ComponentType, type ReactNode } from "react";
+import { lazy, useEffect, useLayoutEffect, useState, type ComponentType, type ReactNode } from "react";
 import { ServerFailed } from "./failure.tsx";
 import { useTexts } from "./texts.tsx";
 
@@ -152,15 +163,22 @@ function clearMark(storage: MarkStorage | null): void {
 }
 
 /**
+ * What the page has heard and not judged: each failure, by whether the
+ * browser was online then, how many files load quietly now, whose failures
+ * they may be, and how many parts of the page hold what a reload would lose.
+ */
+const unjudged: { heard: boolean[]; quiet: number; held: number } = { heard: [], quiet: 0, held: 0 };
+
+/**
  * A file loaded well: the mark is cleared once it holds no more now
  * (markHolds), when the page has run MARK_HOLDS_FOR since the reload, and
- * unless a chunk failed in this page load. Such a mark counts for nothing in
+ * unless a chunk failed in this page load, judged or not. Such a mark counts for nothing in
  * a later page load, so sessionStorage keeps none for long, and a failure
  * after it in this page load reloads once again. Where the browser blocks
  * sessionStorage, there is no mark, and it does nothing.
  */
 export function chunksLoaded(storage: MarkStorage | null = sessionMarks()): void {
-  if (pageLoad.failed) {
+  if (pageLoad.failed || unjudged.heard.includes(true)) {
     return;
   }
   let holds = false;
@@ -187,55 +205,123 @@ function onlineAgain(): Promise<void> {
   });
 }
 
+/** Shows the server-failed look: ChunkGuard's, while it is on the page. */
+const look: { show: () => void } = { show: () => undefined };
+
+/** Judges a failed file: the page reloads, or shows the look. What else was heard goes with the page. */
+function judge(): void {
+  unjudged.heard = [];
+  if (chunkFailed() === "failed") {
+    look.show();
+  }
+}
+
+/**
+ * Judges what no load has claimed, and says whether it did: not while a file
+ * loads quietly, nor while the page holds what a reload would lose. What
+ * failed offline goes, and what failed online waits until the browser is
+ * online, since a reload before would take the page away.
+ */
+function settle(): boolean {
+  if (unjudged.quiet > 0 || unjudged.held > 0) {
+    return false;
+  }
+  if (!unjudged.heard.includes(true)) {
+    unjudged.heard = [];
+    return false;
+  }
+  if (!navigator.onLine) {
+    void onlineAgain().then(settle);
+    return false;
+  }
+  judge();
+  return true;
+}
+
+/** The files that wait until no part of the page holds what a reload would lose. */
+const waiting: (() => void)[] = [];
+
+/** No part of the page may hold what a reload would lose any more: what waited goes on. */
+function freed(): void {
+  // When the page reloads, or shows the look, nothing needs its file again.
+  if (unjudged.held === 0 && !settle()) {
+    for (const load of waiting.splice(0)) {
+      load();
+    }
+  }
+}
+
+/**
+ * While `holds`, the page holds what a reload would lose and nothing brings
+ * back: an acceptance that runs, or a key that shows once. A file that fails
+ * meanwhile neither reloads the page nor shows the look, until `holds` is
+ * false or the part of the page has gone. When another part holds it from
+ * the same moment, the page holds on.
+ */
+export function useHoldsReload(holds: boolean): void {
+  useLayoutEffect(() => {
+    if (!holds) {
+      return undefined;
+    }
+    unjudged.held += 1;
+    return () => {
+      unjudged.held -= 1;
+      queueMicrotask(freed);
+    };
+  }, [holds]);
+}
+
 /**
  * A code-split file, loaded: a good load clears a mark that holds no more
  * (chunksLoaded). When the file fails, Vite tells the page with
  * vite:preloadError, which ChunkGuard hears and keeps from throwing, and the
  * import gives nothing, or the file's script when only a style sheet
- * failed. The page then reloads, or shows the server-failed look, and what
- * waits for the file waits on. While the browser is offline it does
- * neither: the file is loaded again once the browser is online.
+ * failed. The page then reloads, or shows the server-failed look, at once,
+ * and what waits for the file waits on. While the browser is offline it does
+ * neither: the file is loaded again once the browser is online. So it is
+ * once the page holds nothing that a reload would lose (useHoldsReload).
  */
 export async function loadChunk<T>(load: () => Promise<T>): Promise<T> {
   const loaded: T | undefined = await load();
-  if (loaded === undefined) {
-    if (navigator.onLine) {
-      return new Promise<never>(() => undefined);
-    }
+  if (loaded !== undefined) {
+    chunksLoaded();
+    return loaded;
+  }
+  // The file's own failure is the last one heard, unless it was judged as it came.
+  const own = unjudged.heard.pop();
+  if (!(own ?? navigator.onLine)) {
     await onlineAgain();
     return loadChunk(load);
   }
-  chunksLoaded();
-  return loaded;
+  if (unjudged.held > 0) {
+    pageLoad.failed = true;
+    await new Promise<void>((resolve) => {
+      waiting.push(resolve);
+    });
+    return loadChunk(load);
+  }
+  if (own === true) {
+    judge();
+  }
+  return new Promise<never>(() => undefined);
 }
-
-/** How many files load quietly now, and the failures that ChunkGuard has heard meanwhile, which may be theirs. */
-const quiet = { loading: 0, heard: 0 };
 
 /**
  * A code-split file that the page can do without, loaded; undefined when it
  * fails, and the page then neither reloads nor shows the look, and marks
- * nothing. Vite does not tell which file has failed, so ChunkGuard counts
- * the failures that it hears while such files load: when there are more
- * than the files that gave nothing, another file has failed too, and
- * ChunkGuard hears of it again once they have all ended.
+ * nothing.
  */
 export async function loadQuietly<T>(load: () => Promise<T>): Promise<T | undefined> {
-  quiet.loading += 1;
+  unjudged.quiet += 1;
   const loaded: T | undefined = await load();
-  quiet.loading -= 1;
+  unjudged.quiet -= 1;
   if (loaded === undefined) {
-    quiet.heard -= 1;
+    // The file's own failure is the last one heard.
+    unjudged.heard.pop();
   } else {
     chunksLoaded();
   }
-  if (quiet.loading === 0) {
-    const others = quiet.heard > 0;
-    quiet.heard = 0;
-    if (others) {
-      window.dispatchEvent(new Event("vite:preloadError", { cancelable: true }));
-    }
-  }
+  settle();
   return loaded;
 }
 
@@ -254,17 +340,13 @@ export function ChunkGuard({ children }: { readonly children: ReactNode }) {
   const { t } = useTexts();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
+    look.show = () => {
+      setFailed(true);
+    };
     const heard = (event: Event) => {
       event.preventDefault();
-      // It may be of a file that loads quietly: loadQuietly tells once that one has ended.
-      if (quiet.loading > 0) {
-        quiet.heard += 1;
-        return;
-      }
-      // Offline, the file is loaded again once the browser is online (loadChunk).
-      if (navigator.onLine && chunkFailed() === "failed") {
-        setFailed(true);
-      }
+      unjudged.heard.push(navigator.onLine);
+      settle();
     };
     const shown = (event: PageTransitionEvent) => {
       if (event.persisted) {

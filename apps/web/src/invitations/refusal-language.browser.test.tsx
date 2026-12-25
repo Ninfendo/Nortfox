@@ -8,7 +8,10 @@
 // person's texts beside it: once they have come, the refusal is in Swedish
 // too, in both ways to join. When the file of those texts fails, the page
 // stays, with the refusal as the server wrote it: a reload would cut off an
-// acceptance, or take away a secret that shows once. The tests hold the
+// acceptance, or take away a secret that shows once. So does a file of the
+// texts that fails once the tab has read that person's session: the page
+// waits with the reload while an acceptance runs or the secret shows, and
+// no longer (issue #236; app/chunk-reload.tsx). The tests hold the
 // English file, which the page keeps once it has come, so the last test
 // alone lets it come. The people, the company and the token are made up.
 
@@ -17,10 +20,10 @@ import { sv, translator } from "@nortfox/i18n";
 import { en } from "@nortfox/i18n/en";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
-import { COMPANY, SESSION, SIGNED_OUT, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
+import { COMPANY, NO_METHODS, SESSION, SIGNED_OUT, deferred, fakeClient, refusal } from "../../test/fake-client.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { CallFailed } from "../api/call.ts";
-import { CHUNK_FLAG, reloading } from "../app/chunk-reload.tsx";
+import { CHUNK_FLAG, pageLoad, reloading } from "../app/chunk-reload.tsx";
 import { englishFile } from "../app/texts.tsx";
 
 const { t } = translator("sv", sv);
@@ -55,20 +58,30 @@ const load = englishFile.load;
 let file = deferred<{ readonly en: typeof en }>();
 const loads = vi.fn(() => file.promise);
 
-/** The English file fails, as after an upgrade: Vite tells the page, and the import gives nothing. */
-function failFile(): void {
-  window.dispatchEvent(new Event("vite:preloadError", { cancelable: true }));
+/** The import of the English file gives nothing, as when it fails. */
+function giveNothing(): void {
   const nothing: unknown = undefined;
   file.resolve(nothing as { readonly en: typeof en });
 }
 
+/** The English file fails, as after an upgrade: Vite tells the page, and the import gives nothing. */
+function failFile(): void {
+  window.dispatchEvent(new Event("vite:preloadError", { cancelable: true }));
+  giveNothing();
+}
+
 beforeEach(() => {
   sessionStorage.removeItem(CHUNK_FLAG);
+  // Each test stands for a page load of its own.
+  pageLoad.startedAt = Date.now();
+  pageLoad.failed = false;
   file = deferred();
   englishFile.load = loads;
 });
 
 afterEach(() => {
+  // A file that a test left hanging loads no more: the page waits for a quiet one before it judges a style sheet's failure.
+  giveNothing();
   vi.restoreAllMocks();
   sessionStorage.removeItem(CHUNK_FLAG);
   loads.mockClear();
@@ -76,14 +89,16 @@ afterEach(() => {
   document.documentElement.lang = "sv";
 });
 
-/** The page, signed out: its own sign-in signs a person in, whose session `whose` gives; `joins` answers the acceptance, and `creates` the new NortFox ID. */
+/** The page, signed out: its own sign-in signs a person in, whose session `whose` gives; `joins` or `accepts` answers the acceptance, and `creates` the new NortFox ID. */
 async function invitationPage({
   whose = () => Promise.resolve(inEnglish),
-  joins,
+  joins = FAILED,
+  accepts = () => Promise.reject(joins()),
   creates = () => Promise.reject(EMAIL_TAKEN()),
 }: {
   readonly whose?: () => Promise<Session>;
-  readonly joins: () => Error;
+  readonly joins?: () => Error;
+  readonly accepts?: () => Promise<InvitationAcceptance>;
   readonly creates?: () => Promise<InvitationAcceptance>;
 }) {
   let signedIn = false;
@@ -94,20 +109,40 @@ async function invitationPage({
       signedIn = true;
       return Promise.resolve({ outcome: "signed-in" });
     },
-    acceptInvitation: (input) => (input.newIdentity === undefined ? Promise.reject(joins()) : creates()),
+    acceptInvitation: (input) => (input.newIdentity === undefined ? accepts() : creates()),
+    getLoginMethods: () => Promise.resolve(NO_METHODS),
+    logout: () => {
+      signedIn = false;
+      return Promise.resolve();
+    },
   };
   await renderApp(fakeClient(client), "/invitations/nfi_MadeUpInvitationTokenOfTheLanguageTest_0001");
 }
 
 const existingWay = () => page.getByRole("radio", { name: t("invitation.existing-identity") });
 
-/** "Koppla ihop", and a sign-in on the page, whose acceptance fails. */
-async function join(): Promise<void> {
+/** "Koppla ihop", and a sign-in on the page, whose acceptance then runs. */
+async function signIn(): Promise<void> {
   await existingWay().click();
   await page.getByLabelText(t("login.identifier")).fill("elin@example.com");
   await page.getByLabelText(t("login.password"), { exact: true }).fill("ett påhittat lösenord");
   await page.getByRole("button", { name: t("login.submit") }).click();
+}
+
+/** "Koppla ihop", and a sign-in on the page, whose acceptance fails. */
+async function join(): Promise<void> {
+  await signIn();
   await expect.element(page.getByRole("alert")).toBeVisible();
+}
+
+/** The person comes back to the tab, which reads the session: the English texts are asked for, and their file fails, as after an upgrade. */
+async function comeBackToAFailedFile(): Promise<void> {
+  const asked = loads.mock.calls.length;
+  window.dispatchEvent(new Event("focus"));
+  await expect.poll(() => loads.mock.calls.length).toBe(asked + 1);
+  failFile();
+  file = deferred();
+  await new Promise((resolve) => setTimeout(resolve, 100));
 }
 
 /** "Skapa ett nytt NortFox ID", sent. */
@@ -199,6 +234,74 @@ describe("a refusal of the server's after the page's own sign-in", () => {
     await create();
     await expect.element(page.getByText(english("problem.email-taken"))).toBeVisible();
     await expect.poll(() => loads.mock.calls.length).toBe(1);
+  });
+
+  it.each([
+    ["while its key shows", "the file of the texts fails once more there", "shown", "again"],
+    ["while its key shows", "another file fails there", "shown", "another"],
+    ["while it is being made", "the file of the texts fails once more there", "making", "again"],
+  ] as const)("keeps a new NortFox ID's key when the file of the texts fails on the tab's return %s, and reloads the page once after Logga in, when %s (#236)", async (_when, _then, at, which) => {
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    const created = deferred<InvitationAcceptance>();
+    await invitationPage({ joins: ALREADY_MEMBER, creates: () => created.promise });
+    await join();
+    // The file fails for the refusal first, which the page can do without.
+    await expect.poll(() => loads.mock.calls.length).toBe(1);
+    failFile();
+    file = deferred();
+    await create();
+    const secret = page.getByRole("img", { name: t("invitation.qr-code") });
+    if (at === "shown") {
+      created.resolve(CREATED);
+      await expect.element(secret).toBeVisible();
+    }
+    await comeBackToAFailedFile();
+    created.resolve(CREATED);
+    await expect.element(secret).toBeVisible();
+    expect(loads).toHaveBeenCalledTimes(2);
+    expect(reload).not.toHaveBeenCalled();
+    await expect.element(page.getByText("JBSW Y3DP EHPK 3PXP JBSW Y3DP EHPK 3PXP")).toBeVisible();
+    expect(page.getByText(t("app.page-failed")).elements()).toEqual([]);
+    expect(sessionStorage.getItem(CHUNK_FLAG)).toBeNull();
+    await page.getByRole("button", { name: t("outside.sign-in-again") }).click();
+    await expect.element(page.getByLabelText(t("login.identifier"))).toBeVisible();
+    // The key is gone, so the texts' file is asked for again.
+    await expect.poll(() => loads.mock.calls.length).toBe(3);
+    expect(reload).not.toHaveBeenCalled();
+    if (which === "again") {
+      failFile();
+    } else {
+      window.dispatchEvent(new Event("vite:preloadError", { cancelable: true }));
+    }
+    await expect.poll(() => reload.mock.calls.length).toBe(1);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(page.getByText(t("app.page-failed")).elements()).toEqual([]);
+  });
+
+  it.each([
+    ["succeeds", "joined"],
+    ["finds that the link works no more", "gone"],
+  ] as const)("reloads no page while an acceptance runs, though the file of the texts fails on the tab's return, and once when it fails again after the acceptance %s (#236)", async (_how, how) => {
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    const acceptance = deferred<InvitationAcceptance>();
+    await invitationPage({ accepts: () => acceptance.promise });
+    await signIn();
+    const button = page.getByRole("button", { name: t("login.submit") });
+    await expect.element(button).toHaveAttribute("aria-busy", "true");
+    await comeBackToAFailedFile();
+    expect(reload).not.toHaveBeenCalled();
+    await expect.element(button).toHaveAttribute("aria-busy", "true");
+    if (how === "joined") {
+      acceptance.resolve({ user: CREATED.user, membership: CREATED.membership });
+    } else {
+      acceptance.reject(refusal(422, "invitation-link-invalid", "Made-up detail."));
+      await expect.element(page.getByText(t("invitation.link-invalid"))).toBeVisible();
+    }
+    await expect.poll(() => loads.mock.calls.length).toBe(2);
+    expect(reload).not.toHaveBeenCalled();
+    failFile();
+    await expect.poll(() => reload.mock.calls.length).toBe(1);
   });
 
   // The last test: the page keeps the English file once it has come.

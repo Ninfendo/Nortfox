@@ -36,6 +36,10 @@
 // {företag}." (landing.ts), or, when the session has ended by then, the
 // login page does.
 //
+// After an upgrade, a file that is gone reloads the page once. The page
+// waits with that while an acceptance runs or the secret shows, and no
+// longer (useHoldsReload, app/chunk-reload.tsx; issue #236).
+//
 // The invitation is accepted once, so while one way sends, the other's
 // buttons are busy. A way that the person has opened stays on the page,
 // hidden while the other shows: what was typed, the step, a call that runs
@@ -71,6 +75,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactElement } from "
 import { useParams } from "react-router";
 import { call, failureOf, type Failure } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
+import { useHoldsReload } from "../app/chunk-reload.tsx";
 import type { Land } from "../app/landing.ts";
 import { PageLoading } from "../app/loading.tsx";
 import { useOnline } from "../app/online.ts";
@@ -227,6 +232,8 @@ function Invited({
   const [creating, setCreating] = useState(false);
   const [gone, setGone] = useState(false);
   const joining = useJoining({ token, invitation, session, onOffline: recheck, onLand, onGone: setGone });
+  // A reload would cut an acceptance off: the invitation is used then, and the answer, a new NortFox ID's secret among them, is lost.
+  useHoldsReload(!gone && (creating || joining.accepting));
   if (gone) {
     return <LinkGone company={invitation.companyName} />;
   }
@@ -452,6 +459,8 @@ function SecretShownOnce({ uri, logsOut, onLand }: { readonly uri: string; reado
   const { t } = useTexts();
   const { online, recheck } = useOnline();
   const { key, grouped } = keyOf(uri);
+  // The key shows once: no reload while it does.
+  useHoldsReload(true);
   return (
     <OutsidePage>
       <OfflineBar online={online} />

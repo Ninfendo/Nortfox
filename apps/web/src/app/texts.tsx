@@ -8,7 +8,8 @@
 // file. The English one is a file of its own, loaded only for a person whose
 // language is English, or for a refusal that the server may have written in
 // English. For a person it loads through loadChunk, so a file that fails
-// after an upgrade reloads the page once (D46). No page shows two
+// after an upgrade reloads the page once (D46), but not while a page holds
+// what a reload would lose (chunk-reload.tsx). No page shows two
 // languages: until the catalogue of a person who has just signed in has
 // come, no text shows, as while the session is read, but on a page that
 // stays when the session changes and shows already, which keeps the language
