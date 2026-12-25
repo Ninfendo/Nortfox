@@ -3,7 +3,9 @@
 // How a choice in the theme switcher is saved (issue #13, I4's screen half;
 // plan 2.10; D33; docs/design/theming.md, Saving): it applies to the page
 // at once, with no navigation, and is saved once, 400 ms after the last
-// one, with every value and a new idempotency key. The status line of the
+// one, with every value and a new idempotency key. Only what the person
+// changed is this window's: the rest of the values are the newest that it
+// has read, so a change saves nothing old over another window's save. The status line of the
 // panel's header, and of the page, says Sparar., Sparat., or that it could
 // not save, and then the next change tries again. A value that the server
 // refuses shows its error on its own control. "Återställ" shows the default
@@ -15,7 +17,7 @@ import type { AppearanceValues, MyAppearance } from "@nortfox/client";
 import { APPEARANCE_SETTINGS, DEFAULT_APPEARANCE } from "@nortfox/engine";
 import { sv, translator } from "@nortfox/i18n";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import { appearanceServer, ownAppearance } from "../../test/appearance-server.ts";
 import { deferred, refusal } from "../../test/fake-client.ts";
 import { goOffline, goOnline } from "../../test/online.ts";
@@ -123,16 +125,70 @@ describe("a choice in the theme switcher", () => {
   });
 
   // A test for each setting: a choice changes the look of the whole page, and thirteen of them in one test take a busy
-  // machine longer than a test may.
+  // machine longer than a test may. The one-key shortcuts, which the switcher does not show, are off from the start.
   it.each(CHOICES)("saves the choice of %s, %s, as its value, and every other value as it was", async (name, choice, changed) => {
     const wait = holdSaveWait();
-    const server = appearanceServer();
+    const server = appearanceServer(ownAppearance({ singleKeyShortcuts: false }));
     await pageFor(server);
     await option(name, choice).click();
     await expect.element(option(name, choice)).toBeChecked();
     wait.end();
     await expect.element(status()).toHaveTextContent("Sparat.");
-    expect(server.updateMyAppearance.mock.calls.map(([values]) => values)).toEqual([{ ...DEFAULT_APPEARANCE, ...changed }]);
+    expect(server.updateMyAppearance.mock.calls.map(([values]) => values)).toEqual([{ ...DEFAULT_APPEARANCE, singleKeyShortcuts: false, ...changed }]);
+  });
+
+  it.each<readonly [of: string, saved: Partial<AppearanceValues>, choice: readonly [string, string], others: Partial<AppearanceValues>, both: Partial<AppearanceValues>]>([
+    ["Läge", {}, ["Läge", "Mörkt"], { style: "vega", singleKeyShortcuts: false }, { style: "vega", singleKeyShortcuts: false, mode: "dark" }],
+    ["Basfärg, with a hue as the theme colour", { accent: "red" }, ["Basfärg", "Sten"], { accent: "blue", chart: "rose" }, { accent: "blue", chart: "stone", base: "stone" }],
+  ])("saves the change alone over what another window saved, when a read brings that before the 400 ms end (D33): %s", async (_of, saved, [name, choice], others, both) => {
+    const wait = holdSaveWait();
+    const server = appearanceServer(ownAppearance(saved));
+    await pageFor(server);
+    // The other window has saved, and the click that brings this one to the front comes before the reads that its focus starts.
+    await server.updateMyAppearance({ ...DEFAULT_APPEARANCE, ...saved, ...others }, { idempotencyKey: "made-up" });
+    await option(name, choice).click();
+    window.dispatchEvent(new Event("focus"));
+    await expect.element(option("Stil", others.style === undefined ? "Nova" : "Vega")).toBeChecked();
+    await expect.element(option("Temafärg", others.accent === undefined ? "Neutral" : "Blå")).toBeChecked();
+    // The change still shows over what the read brought.
+    await expect.element(option(name, choice)).toBeChecked();
+    wait.end();
+    await expect.element(status()).toHaveTextContent("Sparat.");
+    expect(server.updateMyAppearance.mock.calls.slice(1).map(([values]) => values)).toEqual([{ ...DEFAULT_APPEARANCE, ...both }]);
+  });
+
+  it("keeps a change that could not be saved over what another window saved meanwhile, and saves both with the next change", async () => {
+    const wait = holdSaveWait();
+    const server = appearanceServer();
+    await pageFor(server);
+    server.updateMyAppearance.mockImplementationOnce(() => Promise.reject(new TypeError("Failed to fetch")));
+    await option("Läge", "Mörkt").click();
+    wait.end();
+    await expect.element(status()).toHaveTextContent(FAILED);
+    await server.updateMyAppearance({ ...DEFAULT_APPEARANCE, style: "vega" }, { idempotencyKey: "made-up" });
+    window.dispatchEvent(new Event("focus"));
+    await expect.element(option("Stil", "Vega")).toBeChecked();
+    expect(isDark()).toBe(true);
+    await expect.element(status()).toHaveTextContent(FAILED);
+    await option("Hörn", "Inga").click();
+    wait.end();
+    await expect.element(status()).toHaveTextContent("Sparat.");
+    expect(server.updateMyAppearance.mock.calls.at(-1)?.[0]).toEqual({ ...DEFAULT_APPEARANCE, style: "vega", mode: "dark", radius: "none" });
+  });
+
+  it("holds a change no more once it is saved: another window's later value of the same setting goes with this one's next save", async () => {
+    const wait = holdSaveWait();
+    const server = appearanceServer();
+    await pageFor(server);
+    await option("Läge", "Mörkt").click();
+    wait.end();
+    await expect.element(status()).toHaveTextContent("Sparat.");
+    await server.updateMyAppearance({ ...DEFAULT_APPEARANCE, mode: "system" }, { idempotencyKey: "made-up" });
+    window.dispatchEvent(new Event("focus"));
+    await expect.element(option("Läge", "System")).toBeChecked();
+    await option("Hörn", "Inga").click();
+    wait.end();
+    await expect.poll(() => server.updateMyAppearance.mock.calls.at(-1)?.[0]).toEqual({ ...DEFAULT_APPEARANCE, mode: "system", radius: "none" });
   });
 
   it("has such a test for each of its settings", () => {
@@ -233,9 +289,12 @@ describe("Återställ", () => {
   it("shows the default at once, sends one reset with a key and no save of the change that waited (I5)", async () => {
     const wait = holdSaveWait();
     const gone = deferred<undefined>();
-    const server = appearanceServer(ownAppearance({ mode: "dark", style: "luma", numberFormat: "comma-point" }));
+    const server = appearanceServer(ownAppearance({ mode: "dark", style: "luma", numberFormat: "comma-point", singleKeyShortcuts: false }));
     server.resetMyAppearance.mockImplementationOnce(() => gone.promise);
     await openFor(server);
+    const shortcuts = page.getByRole("dialog", { name: t("shortcuts.title") });
+    await userEvent.keyboard("?");
+    expect(shortcuts.elements()).toEqual([]);
     await option("Hörn", "Inga").click();
     expect(wait.waiting()).toBe(1);
     await resetButton().click();
@@ -251,6 +310,9 @@ describe("Återställ", () => {
     expect(server.updateMyAppearance).not.toHaveBeenCalled();
     await expect.element(panel().getByText("Följer företagets stil")).toBeVisible();
     await expect.element(resetButton()).toHaveFocus();
+    // The one-key shortcuts are the default's too: on.
+    await userEvent.keyboard("?");
+    await expect.element(shortcuts).toBeVisible();
   });
 
   it("waits for the save that runs, so the reset is the one that the server holds", async () => {

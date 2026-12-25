@@ -879,7 +879,7 @@ describe("Kortkommandon", () => {
       return null;
     }
     function LostLook() {
-      usePersonLook("made-up", undefined);
+      usePersonLook("made-up", undefined, true);
       return null;
     }
     vi.spyOn(console, "error").mockImplementation(() => undefined);

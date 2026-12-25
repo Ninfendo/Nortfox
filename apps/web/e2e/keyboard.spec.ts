@@ -245,6 +245,13 @@ test("shows that ring on every control of the side panel Utseende and of Mitt ut
   }
   expect(inPanel.seen).toHaveLength(16);
   expect(inPanel.weak).toEqual([]);
+  // Tab goes on from "Återställ" to the page's first stop, the skip link: the panel is not modal. No control has focus
+  // only where the browser puts its own controls between the page's end and its start.
+  while (await page.evaluate(() => document.activeElement === document.body)) {
+    await page.keyboard.press("Tab");
+  }
+  await expect(page.getByRole("link", { name: t("outside.skip") })).toBeFocused();
+  await expect(panel(page)).toBeVisible();
   await gotoAppearance(page);
   await page.locator("#content").focus();
   const onPage = newWalk();

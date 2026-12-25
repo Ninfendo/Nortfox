@@ -3,7 +3,7 @@
 
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { XIcon } from "lucide-react";
-import { createContext, use, type ComponentProps } from "react";
+import { createContext, use, useCallback, type ComponentProps } from "react";
 import { cn, type WithClassName } from "../cn.ts";
 import { Button } from "./button.tsx";
 
@@ -15,7 +15,7 @@ const ModalContext = createContext<DialogPrimitive.Root.Props["modal"]>(true);
  * it. A sheet is a dialog at one side of the screen, such as the side panel
  * and the narrow sidebar. A modal one dims the page behind it with a
  * backdrop; with modal={false} there is no backdrop, and the page behind it
- * stays in use.
+ * stays in use: Tab goes on from the sheet's last control to the page.
  */
 export function Dialog(props: DialogPrimitive.Root.Props) {
   return (
@@ -88,6 +88,25 @@ export function DialogDescription({ className, ...props }: WithClassName<DialogP
 
 export type SheetSide = "top" | "right" | "bottom" | "left";
 
+/**
+ * The ref of a sheet's popup, which lets Tab go on past the last control of a
+ * sheet that is not modal. Base UI puts a focus guard after the popup, an
+ * element of 1 px that shows no focus. It gives focus on to what follows the
+ * sheet's trigger, and keeps it for a sheet that has none, such as one that a
+ * menu opens. So the guard is no Tab stop there, and Tab goes on in the
+ * page's own order. A modal sheet needs it: its guards keep Tab inside. The
+ * guard before the popup stays: it takes Shift+Tab out to the page.
+ */
+function useGuardAfter(): (popup: HTMLElement | null) => void {
+  const tabIndex = use(ModalContext) === false ? "-1" : "0";
+  return useCallback(
+    (popup) => {
+      popup?.nextElementSibling?.setAttribute("tabindex", tabIndex);
+    },
+    [tabIndex],
+  );
+}
+
 export function SheetContent({
   className,
   children,
@@ -95,7 +114,8 @@ export function SheetContent({
   closeLabel,
   showCloseButton,
   ...props
-}: WithClassName<DialogPrimitive.Popup.Props> & CloseProps & { readonly side?: SheetSide | undefined }) {
+}: WithClassName<Omit<DialogPrimitive.Popup.Props, "ref">> & CloseProps & { readonly side?: SheetSide | undefined }) {
+  const guardAfter = useGuardAfter();
   return (
     <DialogPrimitive.Portal>
       <Backdrop
@@ -106,6 +126,7 @@ export function SheetContent({
         data-slot="sheet-content"
         data-side={side}
         {...props}
+        ref={guardAfter}
         className={cn(
           "cn-sheet-content data-ending-style:opacity-0 data-starting-style:opacity-0 data-[side=bottom]:data-ending-style:translate-y-[2.5rem] data-[side=bottom]:data-starting-style:translate-y-[2.5rem] data-[side=left]:data-ending-style:translate-x-[-2.5rem] data-[side=left]:data-starting-style:translate-x-[-2.5rem] data-[side=right]:data-ending-style:translate-x-[2.5rem] data-[side=right]:data-starting-style:translate-x-[2.5rem] data-[side=top]:data-ending-style:translate-y-[-2.5rem] data-[side=top]:data-starting-style:translate-y-[-2.5rem]",
           className,

@@ -195,9 +195,12 @@ export function Checkbox({ className, ...props }: WithClassName<CheckboxPrimitiv
 /**
  * A switch: on or off, at once, such as "Kortkommandon med en tangent"
  * (docs/design/app-shell.md, Kortkommandon). It is a role="switch" with
- * aria-checked, named by its label; Space turns it. In forced colours the
- * browser gives the knob the track's own colour, so the knob takes the text's
- * colour there: its side tells on from off.
+ * aria-checked, named by its label; Space turns it. Its knob's side tells on
+ * from off, so the knob always stands out from the track. While the switch is
+ * on, it has the theme colour's own text colour, in light too, where the
+ * style gives it the background's, which does not show on a yellow or a lime
+ * track. In forced colours the browser gives the knob the track's own colour,
+ * so it takes the text's colour there.
  */
 export function Switch({ className, ...props }: WithClassName<SwitchPrimitive.Root.Props>) {
   return (
@@ -210,7 +213,7 @@ export function Switch({ className, ...props }: WithClassName<SwitchPrimitive.Ro
         className,
       )}
     >
-      <SwitchPrimitive.Thumb data-slot="switch-thumb" className="cn-switch-thumb pointer-events-none block ring-0 transition-transform forced-colors:bg-[CanvasText] forced-colors:forced-color-adjust-none" />
+      <SwitchPrimitive.Thumb data-slot="switch-thumb" className="cn-switch-thumb pointer-events-none block ring-0 transition-transform not-forced-colors:data-checked:bg-primary-foreground forced-colors:bg-[CanvasText] forced-colors:forced-color-adjust-none" />
     </SwitchPrimitive.Root>
   );
 }

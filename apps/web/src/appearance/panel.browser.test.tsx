@@ -24,6 +24,8 @@ import { page, userEvent } from "vitest/browser";
 import { appearanceServer, ownAppearance } from "../../test/appearance-server.ts";
 import { setColourScheme } from "../../test/colour-scheme.ts";
 import { motionEnded, textContrast } from "../../test/contrast.ts";
+import { setDefaultFontSize } from "../../test/font-size.ts";
+import { setForcedColours } from "../../test/forced-colours.ts";
 import { ANOTHER_IN_COMPANY, COMPANY, COMPANY_B, SESSION_IN_B, SESSION_IN_COMPANY, companiesPage, deferred, meIn, refusal } from "../../test/fake-client.ts";
 import { dropped, goOffline, goOnline } from "../../test/online.ts";
 import { renderApp } from "../../test/render-app.tsx";
@@ -224,6 +226,46 @@ describe.each(["the panel", "Mitt utseende"] as const)("the switcher in %s (I33)
     expect(those('[tabindex="0"]')).toContainEqual(["Stil: Sera"]);
   });
 
+  it.each<readonly [of: string, saved: Partial<AppearanceValues>, focused: Choice, other: Partial<AppearanceValues>, to: string]>([
+    ["Hörn, which the style Lyra locks", { radius: "small" }, ["Hörn", "Små"], { style: "lyra" }, "Hörn"],
+    ["Meny Accent, which a menu of glass locks", { menuAccent: "bold" }, ["Meny Accent", "Tydlig"], { menu: "default-translucent" }, "Meny Accent"],
+    ["Temafärg, whose own grey goes with the base", {}, ["Temafärg", "Neutral"], { base: "olive", accent: "olive", chart: "olive" }, "Temafärg: Oliv"],
+    ["Diagramfärger, whose own grey goes with the base", {}, ["Diagramfärger", "Neutral"], { base: "olive", accent: "olive", chart: "rose" }, "Diagramfärger: Ros"],
+  ])("keeps focus in the setting when another tab's values take away the control that has it: %s", async (_of, saved, focused, other, to) => {
+    const { updateMyAppearance } = await show(place, ownAppearance(saved));
+    const radio = option(...focused).element() as HTMLElement;
+    radio.focus();
+    // Another tab has the window's focus: the window tells the control so, which stays the page's focused one.
+    radio.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    await updateMyAppearance({ ...DEFAULT_APPEARANCE, ...saved, ...other }, { idempotencyKey: "made-up" });
+    window.dispatchEvent(new Event("focus"));
+    await expect.poll(() => radio.isConnected).toBe(false);
+    /** What has focus: a setting, or a radio of one. */
+    const at = () => {
+      const now = document.activeElement;
+      const group = now?.closest("[role=radiogroup]") ?? undefined;
+      return now === null || now === document.body ? "the page" : group === undefined ? nameOf(now) : `${nameOf(group)}: ${nameOf(now)}`;
+    };
+    expect(at()).toBe(to);
+  });
+
+  it("gives focus to the choices that come back when another tab's values take the lock away, and to nothing when focus had left the setting", async () => {
+    const { updateMyAppearance } = await show(place, ownAppearance({ style: "lyra", radius: "small" }));
+    /** Another tab saves the style, and this one reads the values when it gains focus. */
+    const become = async (style: AppearanceValues["style"]) => {
+      await updateMyAppearance({ ...DEFAULT_APPEARANCE, style, radius: "small" }, { idempotencyKey: "made-up" });
+      window.dispatchEvent(new Event("focus"));
+      await expect.element(style === "lyra" ? lockedSetting("Hörn") : setting("Hörn")).toBeVisible();
+    };
+    (lockedSetting("Hörn").element() as HTMLElement).focus();
+    await expect.element(lockedSetting("Hörn")).toHaveFocus();
+    await become("vega");
+    await expect.element(option("Hörn", "Små")).toHaveFocus();
+    (document.activeElement as HTMLElement).blur();
+    await become("lyra");
+    expect(document.activeElement).toBe(document.body);
+  });
+
   it("names each swatch with its colour, and writes the chosen name beside the heading", async () => {
     await show(place, ownAppearance({ base: "stone", accent: "sky", chart: "rose" }));
     for (const [name, chosen, own] of [
@@ -277,6 +319,54 @@ describe.each(["the panel", "Mitt utseende"] as const)("the switcher in %s (I33)
     await option("Stil", "Nova").click();
     await expect.element(option("Hörn", "Stora")).toBeChecked();
     expect(reasonOf(setting("Hörn").element())).toBe("");
+  });
+
+  it.each([
+    [16, 4, 4],
+    [20, 3, 3],
+    [24, 2, 2],
+    [32, 2, 1],
+  ])("shows each style's whole name and its shape inside its card with a default font of %i px in the browser, in fewer to a row as it grows", async (pixels, inPanel, onPage) => {
+    await setDefaultFontSize(pixels);
+    try {
+      // The narrowest window beside the open menu: the page's column is at its least there.
+      await page.viewport(place === "the panel" ? 1280 : 768, 800);
+      await show(place);
+      expect(getComputedStyle(document.documentElement).fontSize).toBe(`${String(pixels)}px`);
+      const tiles = [...setting("Stil").element().querySelectorAll("[role=radio]")];
+      const broken = tiles.flatMap((tile) => {
+        const [card, line, , field, button] = tile.querySelectorAll("[aria-hidden] span");
+        const name = tile.querySelector(":scope > .truncate");
+        if (!card || !line || !field || !button || !name) {
+          return ["the tile has other parts"];
+        }
+        const [box, drawn] = [card.getBoundingClientRect(), [line, field, button].map((part) => part.getBoundingClientRect())];
+        const inside = drawn.every((part) => part.left >= box.left && part.right <= box.right && part.top >= box.top && part.bottom <= box.bottom);
+        // The field is the drawing's widest part, as a form's is.
+        const whole = field.getBoundingClientRect().width >= button.getBoundingClientRect().width;
+        return [name.scrollWidth <= name.clientWidth ? [] : `${name.textContent} is cut`, inside && whole ? [] : `${name.textContent}'s drawing breaks`].flat();
+      });
+      expect(broken).toEqual([]);
+      const lefts = new Set(tiles.map((tile) => Math.round(tile.getBoundingClientRect().left)));
+      expect(lefts.size).toBe(place === "the panel" ? inPanel : onPage);
+    } finally {
+      await setDefaultFontSize(16);
+    }
+  });
+
+  it("bars Stora in the style Rhea, and says why, also when another value is saved", async () => {
+    await show(place, ownAppearance({ style: "rhea" }));
+    await expect.element(option("Hörn", "Stilens")).toBeChecked();
+    await expect.element(option("Hörn", "Stora")).toHaveAttribute("aria-disabled", "true");
+    expect(reasonOf(setting("Hörn").element())).toBe("Stilen Rhea tillåter inte stora radier.");
+  });
+
+  it("bars both inverted menus in Mörkt, and says why, also when another menu is saved", async () => {
+    await show(place, ownAppearance({ mode: "dark" }));
+    await expect.element(option("Meny Färg", "Standard")).toBeChecked();
+    const barred = [...setting("Meny Färg").element().querySelectorAll("[role=radio][aria-disabled=true]")];
+    expect(barred.map(nameOf)).toEqual(["Inverterad", "Inverterat glas"]);
+    expect(reasonOf(setting("Meny Färg").element())).toBe("I mörkt läge visas menyn i standardfärg.");
   });
 
   it("shows the standard menu for an inverted one in Mörkt, whose two inverted choices cannot be picked, with the reason, and the saved one again in Ljust", async () => {
@@ -438,17 +528,41 @@ describe("the side panel", () => {
     expect(textContrast(link.element())).toBeGreaterThanOrEqual(4.5);
   });
 
-  it("lets Tab leave it at both ends and come back, and stays open", async () => {
+  it("lets Tab leave it at both ends, with no stop where no focus shows, and come back, and stays open", async () => {
     await show("the panel");
     await expect.element(closePanel()).toHaveFocus();
     await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
-    await expect.poll(() => panel().element().contains(document.activeElement)).toBe(false);
+    // The page's last control: Startsida has none in its content, so the top bar's toggle.
+    await expect.element(page.getByRole("button", { name: t("frame.menu"), exact: true })).toHaveFocus();
     await userEvent.keyboard("{Tab}");
     await expect.element(closePanel()).toHaveFocus();
-    (page.getByRole("button", { name: "Återställ" }).element() as HTMLElement).focus();
-    await userEvent.keyboard("{Tab}");
-    await expect.poll(() => panel().element().contains(document.activeElement)).toBe(false);
+    // The panel is the last of the page: past "Återställ" Tab leaves the page for the browser's own controls, and comes
+    // round to the page's first stop. Here the page is a frame of the test's own page, whose controls stand between.
+    const reset = page.getByRole("button", { name: "Återställ" });
+    const skip = page.getByRole("link", { name: t("outside.skip") });
+    (reset.element() as HTMLElement).focus();
+    /** Presses `keys` until a control of the page has focus again, and gives what had it after each press. */
+    const round = async (keys: string) => {
+      const stops: string[] = [];
+      while (stops.length < 30 && (stops.length === 0 || stops.at(-1) === "no control")) {
+        await userEvent.keyboard(keys);
+        const now = document.activeElement;
+        stops.push(now === null || now === document.body ? "no control" : `${now.tagName} ${now.textContent.slice(0, 40)}`);
+      }
+      return stops.at(-1);
+    };
+    expect(await round("{Tab}")).toBe(`A ${t("outside.skip")}`);
+    await expect.element(skip).toHaveFocus();
     await expect.element(panel()).toBeVisible();
+    // And the other way: from the page's first stop, past the browser's controls, to the panel's last one.
+    expect(await round("{Shift>}{Tab}{/Shift}")).toBe("BUTTON Återställ");
+    await expect.element(reset).toHaveFocus();
+    await expect.element(panel()).toBeVisible();
+    // So too when focus went straight from the panel to the page. Base UI then takes the panel's controls out of the Tab
+    // order until it comes back, and what scrolls holds no control that Tab can reach.
+    (skip.element() as HTMLElement).focus();
+    expect(await round("{Shift>}{Tab}{/Shift}")).toBe("BUTTON Återställ");
+    await expect.element(reset).toHaveFocus();
   });
 
   it("closes the menu that is open over the page with Esc before the panel", async () => {
@@ -682,7 +796,7 @@ describe("the side panel", () => {
 });
 
 describe("the page Mitt utseende", () => {
-  it("shows the style tiles four across from 768 px, and two across under it", async () => {
+  it("shows the style tiles four across from 768 px, and two across under it, at the browser's normal font size", async () => {
     await show("Mitt utseende");
     const lefts = () => new Set([...setting("Stil").element().querySelectorAll("[role=radio]")].map((tile) => Math.round(tile.getBoundingClientRect().left))).size;
     expect(lefts()).toBe(4);
@@ -691,6 +805,24 @@ describe("the page Mitt utseende", () => {
     await page.viewport(360, 740);
     await expect.poll(lefts).toBe(2);
     expect(document.documentElement.scrollWidth).toBe(360);
+  });
+
+  it.each(["light", "dark"] as const)("keeps the swatches' own colours in a %s contrast theme, and rings the chosen one, whose tile has its check", async (scheme) => {
+    await setColourScheme(scheme);
+    await setForcedColours("active");
+    try {
+      await show("Mitt utseende", ownAppearance({ mode: "system", accent: "red" }));
+      const swatch = (name: string) => option("Temafärg", name).element();
+      const fill = (name: string) => getComputedStyle(swatch(name).querySelector("[data-slot=radio-swatch-fill] > span") ?? document.body).backgroundColor;
+      expect([fill("Röd"), fill("Blå")]).toEqual([SHADCN_THEMES.red[scheme].primary, SHADCN_THEMES.blue[scheme].primary]);
+      const ring = (name: string) => getComputedStyle(swatch(name)).borderTopColor;
+      expect(ring("Grön")).toBe(ring("Blå"));
+      expect(ring("Röd")).not.toBe(ring("Blå"));
+      const check = getComputedStyle(option("Stil", "Nova").element().querySelector("[data-slot=radio-tile-check]") ?? document.body);
+      expect(check.color).not.toBe(check.backgroundColor);
+    } finally {
+      await setForcedColours("none");
+    }
   });
 
   it("has the settings as headings of the second level, and the panel as headings under its own title", async () => {

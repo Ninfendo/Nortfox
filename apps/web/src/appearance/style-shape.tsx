@@ -7,7 +7,8 @@
 // base colours' radius of 10 px). It is drawn in the page's own colours, so
 // it shows the style's shape alone, and in the system's own with a contrast
 // theme, which takes a background's colour away. The numbers are a picture
-// of those files, not a rule: no screen reads them.
+// of those files, not a rule: no screen reads them. Every length is in px,
+// so a larger text in the browser leaves the picture whole.
 
 import type { Style } from "@nortfox/engine";
 import { cn } from "@nortfox/ui";
@@ -37,11 +38,11 @@ export function StyleShape({ of }: { readonly of: Style }) {
   const { card, control, height, shadow } = SHAPES[of];
   const part = { borderRadius: control, height };
   return (
-    <span className={cn("flex h-12 w-full max-w-[72px] flex-col justify-center gap-1.5 border border-border bg-card p-2", shadow && "shadow-sm")} style={{ borderRadius: card }}>
-      <span className="h-1 w-8 shrink-0 rounded-full bg-muted-foreground forced-colors:bg-[CanvasText]" />
-      <span className="flex gap-1">
+    <span className={cn("flex h-[48px] w-full max-w-[72px] flex-col justify-center gap-[6px] border border-border bg-card p-[8px]", shadow && "shadow-sm")} style={{ borderRadius: card }}>
+      <span className="h-[4px] w-[32px] shrink-0 rounded-full bg-muted-foreground forced-colors:bg-[CanvasText]" />
+      <span className="flex gap-[4px]">
         <span className="min-w-0 flex-1 border border-input" style={part} />
-        <span className="w-5 shrink-0 bg-primary forced-colors:bg-[CanvasText]" style={part} />
+        <span className="w-[20px] shrink-0 bg-primary forced-colors:bg-[CanvasText]" style={part} />
       </span>
     </span>
   );

@@ -183,7 +183,7 @@ export function Shortcuts({ page, keys, appearance, toggle, panel, children }: S
                   render={<button type="button" />}
                   checked={singleKey}
                   onCheckedChange={(checked) => {
-                    appearance.change({ ...values, singleKeyShortcuts: checked });
+                    appearance.change({ singleKeyShortcuts: checked }, values);
                   }}
                 />
               </div>

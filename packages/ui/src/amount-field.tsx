@@ -16,9 +16,15 @@
 // then. The shown amount is for the eye alone and takes no pointer, so a
 // click on it opens the input, as Tab does. The box around both is drawn by
 // the style's input group, so its border and its ring are there either way.
-// The box is 144 px wide (rules.md, section 3), and as wide as its amount
-// when that needs more, so no digit and no minus is ever cut. The amount
-// keeps its place, unseen, while the input is open, so the box stands still.
+// The box is 144 px wide (rules.md, section 3), in a Field too, and as wide
+// as its amount when that needs more, so no digit and no minus is ever cut.
+// The amount keeps its place, unseen, while the input is open, so the box
+// stands still.
+//
+// A caller's own error of an amount that reads well, such as the server's
+// refusal of it, is a FieldError beside the field: the caller gives
+// aria-invalid, which marks the box as the field's own error does, and the
+// error's id in aria-describedby (rules.md, section 3).
 //
 // A press of the mouse outside the field takes focus from it, and the text
 // is read then, before the click. An error that came or went at once would
@@ -37,7 +43,7 @@ import { FieldError, Input } from "./components/field.tsx";
 export type AmountFieldError = AmountTextError;
 
 export type AmountFieldProps = AmountOptions &
-  Pick<ComponentProps<"input">, "id" | "name" | "required" | "aria-label" | "aria-labelledby" | "aria-describedby"> & {
+  Pick<ComponentProps<"input">, "id" | "name" | "required" | "aria-label" | "aria-labelledby" | "aria-describedby" | "aria-invalid"> & {
     /**
      * The amount, in the minor unit of its currency; undefined for none.
      * Another value than the last takes the place of a text that is no
@@ -127,7 +133,7 @@ function read(text: string, currency: string, form: NumberForm): { readonly valu
   return reading.ok ? { value: reading.minor, error: undefined } : { value: undefined, error: reading.code };
 }
 
-export function AmountField({ id, value, currency, allSek = false, onValueChange, errorText, className, "aria-describedby": describedBy, ...props }: AmountFieldProps) {
+export function AmountField({ id, value, currency, allSek = false, onValueChange, errorText, className, "aria-describedby": describedBy, "aria-invalid": invalid, ...props }: AmountFieldProps) {
   const form = useNumberForm();
   const codeId = useId();
   const errorId = useId();
@@ -167,7 +173,7 @@ export function AmountField({ id, value, currency, allSek = false, onValueChange
           data-slot="input-group-control"
           className={cn("cn-input-group-input absolute inset-0 h-full text-right font-num tabular-nums", !opened && amount !== undefined && "opacity-0")}
           value={typed?.text ?? digits}
-          aria-invalid={error !== undefined || undefined}
+          aria-invalid={error === undefined ? invalid : true}
           aria-describedby={[describedBy, code !== undefined && codeId, error !== undefined && errorId].filter(Boolean).join(" ") || undefined}
           onChange={(event) => {
             setTyped({ text: event.target.value, error, value });

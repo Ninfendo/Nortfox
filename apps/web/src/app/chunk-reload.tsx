@@ -31,8 +31,11 @@
 // reload then would take the page away for the browser's own error page: the
 // page stays, marks nothing, and loads the file again once the browser is
 // online. A file that the page can do without loads quietly (loadQuietly):
-// when it fails, the page goes on without it. It is the one module that
-// reloads the page (eslint.config.js).
+// when it fails, the page goes on without it. A style's or a font's file,
+// which is no code-split one, is as gone after an upgrade: person-look.tsx
+// tells of it here (reloadsForLook), and the page reloads once for it too,
+// but no look takes the page's place. It is the one module that reloads the
+// page (eslint.config.js).
 
 import { lazy, useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { ServerFailed } from "./failure.tsx";
@@ -140,6 +143,17 @@ export function chunkFailed(storage: MarkStorage | null = sessionMarks()): "relo
   }
   reloading.reload();
   return "reloaded";
+}
+
+/**
+ * A file of the look, a style's or a font's, did not load while the browser
+ * is online: whether the page reloads for it, once, as for a failed chunk
+ * (chunkFailed). When it does not, the page stays in use as it is, in the
+ * style that it has. It takes no storage, so no caller can make the page
+ * reload without end.
+ */
+export function reloadsForLook(): boolean {
+  return chunkFailed() === "reloaded";
 }
 
 /** Clears the mark, so the next failed chunk may reload again. */

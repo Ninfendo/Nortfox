@@ -8,18 +8,23 @@
 // company, or to the company picker's page, holds there at once and is
 // saved from there. A change applies at once: the page shows the new
 // values. They are saved through updateMyAppearance, which takes every
-// value, 400 ms after the last change, with a new key each time. The tab
-// sends one save at a time: while one runs, the newest values wait, and go
-// once it has ended, whether it succeeded or failed, so the last change is
-// the one that the server holds. While they save, the status says so; a save
-// that fails, also while offline, keeps the change in this browser, and the
-// next change tries again. What the server says of a value that it refuses
-// is kept with the setting that it names, whose control shows it. Once the
-// last change is saved, the saved values are the answer of getMyAppearance
-// in the cache of the company that the tab shows then, so nothing read
-// before the save comes back, and the tab takes another tab's later save at
-// its next read of the session (appearance.ts). "Återställ" shows the
-// default look at once and takes the person's own values away with
+// value, 400 ms after the last change, with a new key each time. A change
+// holds only the settings that the person changed: it shows over the newest
+// values that the tab has read, and the save takes the others from those as
+// it is sent. So when another tab has saved, and this one's read on its
+// return brings that before the 400 ms end, this save sends nothing old over
+// it.
+// The tab sends one save at a time: while one runs, the newest change waits,
+// and goes once it has ended, whether it succeeded or failed, so the last
+// change is the one that the server holds. While they save, the status says
+// so; a save that fails, also while offline, keeps the change in this
+// browser, and the next change tries again, with both. What the server says
+// of a value that it refuses is kept with the setting that it names, whose
+// control shows it. Once the last change is saved, the saved values are the
+// answer of getMyAppearance in the cache of the company that the tab shows
+// then, so nothing read before the save comes back, and the tab takes another
+// tab's later save at its next read of the session (appearance.ts).
+// "Återställ" shows the default look at once and takes the person's own values away with
 // resetMyAppearance, with no wait, in the same queue: a change that waits is
 // dropped, and a save that runs ends first. resetMyAppearance answers with
 // nothing, and a person with no values of their own has NortFox's default
@@ -54,9 +59,18 @@ export const saveWait: { start: (end: () => void, ms: number) => number; stop: (
 /** What the status line of a save says: nothing yet, Sparar., Sparat., or that it could not save. */
 export type SaveStatus = "saving" | "saved" | "failed" | undefined;
 
-/** What shows of the changes: the values of the last one, until they are saved, whose values they are, the status of their save, and what the server refused of them. */
+/** The settings that the person changed, with their new values, and what the page showed as the last of them came: the others' values where the tab has read none. */
+export interface Changed {
+  readonly values: Partial<AppearanceValues>;
+  readonly over: AppearanceValues;
+}
+
+/** Every value with the change in it: over the newest that the tab has read. */
+export const withChange = ({ values, over }: Changed, read: AppearanceValues | undefined): AppearanceValues => ({ ...(read ?? over), ...values });
+
+/** What shows of the changes: the settings that they changed, until they are saved, whose values they are, the status of their save, and what the server refused of them. */
 interface ShownChanges {
-  readonly changed: AppearanceValues | undefined;
+  readonly changed: Changed | undefined;
   /** own while a change waits for its save, company while "Återställ" does; undefined once the server holds it. */
   readonly source: MyAppearance["source"] | undefined;
   readonly status: SaveStatus;
@@ -65,19 +79,21 @@ interface ShownChanges {
 }
 
 export interface AppearanceChanges extends ShownChanges {
-  /** Puts new values on the page at once, every one of them, and saves them 400 ms after the last change. */
-  readonly change: (values: AppearanceValues) => void;
+  /** Puts a setting's new value on the page at once, or several's, and saves it 400 ms after the last change. `shown` is what the page shows as the person makes the change. */
+  readonly change: (changed: Partial<AppearanceValues>, shown: AppearanceValues) => void;
   /** Puts the default look on the page at once, and takes the person's own values away. */
   readonly reset: () => void;
 }
 
-/** A write of the queue: the values that the page shows meanwhile and whose they are, and the call, which gives what getMyAppearance answers after it. */
-interface Write extends MyAppearance {
+/** A write of the queue: the change that the page shows meanwhile and whose values they are, and the call, which gives what getMyAppearance answers after it. */
+interface Write extends Pick<MyAppearance, "source"> {
+  readonly changed: Changed;
   readonly send: () => Promise<MyAppearance>;
 }
 
-/** One person's saves: the wait of the last change, the write that runs, and the newest one, which came or whose wait ended while it ran. */
+/** One person's saves: what they changed since the last one that the server holds, the wait of the last change, the write that runs, and the newest one, which came or whose wait ended while it ran. */
 interface Saves {
+  changed: Partial<AppearanceValues>;
   wait: number | undefined;
   waiting: boolean;
   running: boolean;
@@ -92,8 +108,8 @@ interface Kept {
 
 const NO_CHANGES: ShownChanges = { changed: undefined, source: undefined, status: undefined, problems: [] };
 /** The change of a write, shown while it waits and runs. */
-const showing = ({ values, source }: Write): ShownChanges => ({ changed: values, source, status: "saving", problems: [] });
-const newSaves = (): Saves => ({ wait: undefined, waiting: false, running: false, due: undefined });
+const showing = ({ changed, source }: Write): ShownChanges => ({ changed, source, status: "saving", problems: [] });
+const newSaves = (): Saves => ({ changed: {}, wait: undefined, waiting: false, running: false, due: undefined });
 
 const AppearanceChangesContext = createContext<AppearanceChanges | undefined>(undefined);
 
@@ -161,6 +177,7 @@ export function AppearanceChangesProvider({ children }: { readonly children: Rea
         setShown({ ...showing(write), status: "failed", problems: failure?.kind === "refused" ? (failure.problem.errors ?? []) : [] });
         return;
       }
+      mine.changed = {};
       // A read that runs may have begun before the save, whose answer is newer: the read is cancelled, which TanStack
       // Query does at once, and its answer is dropped.
       void cacheNow.current.cancelQueries({ queryKey: APPEARANCE_QUERY_KEY });
@@ -175,18 +192,24 @@ export function AppearanceChangesProvider({ children }: { readonly children: Rea
         void save(mine, write);
       }
     };
-    /** Shows the write's values, and drops the change that waited before it. */
-    const show = (write: Write): Saves => {
-      const mine = saves.current;
+    /** Shows the write's change, and drops the write that waited before it. */
+    const show = (mine: Saves, write: Write) => {
+      mine.changed = write.changed.values;
       setShown(showing(write));
       saveWait.stop(mine.wait);
       mine.waiting = false;
       mine.due = undefined;
-      return mine;
     };
-    const change = (values: AppearanceValues) => {
-      const write: Write = { source: "own", values, send: () => keyedWrite((options) => client.updateMyAppearance(values, options)).run() };
-      const mine = show(write);
+    const change = (values: Partial<AppearanceValues>, over: AppearanceValues) => {
+      const mine = saves.current;
+      const changed: Changed = { values: { ...mine.changed, ...values }, over };
+      const send = () => {
+        // As the save is sent, and not as the change came: a read may have brought another tab's save meanwhile.
+        const every = withChange(changed, cacheNow.current.getQueryData<MyAppearance>(APPEARANCE_QUERY_KEY)?.values);
+        return keyedWrite((options) => client.updateMyAppearance(every, options)).run();
+      };
+      const write: Write = { source: "own", changed, send };
+      show(mine, write);
       mine.waiting = true;
       mine.wait = saveWait.start(() => {
         mine.waiting = false;
@@ -194,13 +217,15 @@ export function AppearanceChangesProvider({ children }: { readonly children: Rea
       }, SAVE_AFTER_MS);
     };
     const reset = () => {
+      const mine = saves.current;
       const none: MyAppearance = { source: "company", values: DEFAULT_APPEARANCE };
       const send = async () => {
         await keyedWrite((options) => client.resetMyAppearance(options)).run();
         return none;
       };
-      const write: Write = { ...none, send };
-      next(show(write), write);
+      const write: Write = { source: none.source, changed: { values: none.values, over: none.values }, send };
+      show(mine, write);
+      next(mine, write);
     };
     return { change, reset };
   }, [client]);

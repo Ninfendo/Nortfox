@@ -10,21 +10,27 @@
 // frame reads the appearance again and when that read fails, but another
 // person never sees the last one's, nor a change of it that is not saved.
 // A file of the look that did not load
-// is asked for again once the browser is online. A menu of glass paints the
-// sidebar as the blend that the engine's contrast check computes.
+// is asked for again once the browser is online. One that fails while it is
+// online, as after an upgrade, reloads the page once, when the person's
+// choice is saved, and then the switcher says that the look could not be
+// shown. A menu of glass paints the sidebar as the blend that the engine's
+// contrast check computes.
 
 import type { AppearanceValues, MyAppearance, Session } from "@nortfox/client";
 import { DEFAULT_APPEARANCE, resolveAppearance, SHADCN_THEMES } from "@nortfox/engine";
 import { sv, translator } from "@nortfox/i18n";
-import { fontStack, STYLE_FILES } from "@nortfox/ui";
+import { FONTS, fontStack, STYLE_FILES } from "@nortfox/ui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
+import { appearanceServer, ownAppearance } from "../../test/appearance-server.ts";
 import { setColourScheme } from "../../test/colour-scheme.ts";
 import { ANOTHER_IN_COMPANY, COMPANY, COMPANY_B, NO_METHODS, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, companiesPage, deferred, fakeClient, meIn, refusal } from "../../test/fake-client.ts";
+import { goOffline, goOnline } from "../../test/online.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { holdSaveWait } from "../../test/save-wait.ts";
 import { openPanel, option } from "../../test/switcher.ts";
 import { chooseInUserMenu, userMenuButton } from "../../test/user-menu.ts";
+import { CHUNK_FLAG, pageLoad, reloading } from "./chunk-reload.tsx";
 import { keepAppearance, lookOf } from "./look.ts";
 import { TAB_CHANNEL } from "./tabs.ts";
 
@@ -152,6 +158,9 @@ describe("the person's look (plan 2.10)", () => {
     await renderApp(client);
     await expectLook(lookFor({ ...HERS, mode: "light" }, "light"));
     await setColourScheme("dark");
+    // Ljust holds in the frame, whatever the browser's mode is: the look of the pages outside it follows nothing there.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(shownLook()).toEqual(lookFor({ ...HERS, mode: "light" }, "light"));
     become(SESSION);
     await expect.element(page.getByRole("heading", { name: t("companies.title") })).toBeVisible();
     await expectLook(lookFor(DEFAULT_APPEARANCE, "dark"));
@@ -249,28 +258,42 @@ describe("the person's look (plan 2.10)", () => {
   });
 });
 
+/** An address that answers 404, as a file's old one does after an upgrade (D24). */
+const GONE = "/no-such-file-2d-5.css";
+
+/** Every link of the file at `href` loads nothing until the function that it gives back is called; `asked` says how many have come and gone. */
+function loseFile(href: string): { readonly asked: () => number; readonly back: () => void } {
+  const append = document.head.append.bind(document.head);
+  const lost: HTMLLinkElement[] = [];
+  const spy = vi.spyOn(document.head, "append").mockImplementation((...nodes) => {
+    for (const node of nodes) {
+      if (node instanceof HTMLLinkElement && node.getAttribute("href") === href) {
+        node.href = GONE;
+        lost.push(node);
+      }
+    }
+    append(...nodes);
+  });
+  return {
+    asked: () => lost.filter((link) => !link.isConnected).length,
+    back: () => {
+      spy.mockRestore();
+    },
+  };
+}
+
 describe("keepAppearance", () => {
   it("asks again for a style's file that did not load once the browser is online, and shows the look then", async () => {
     const stopFirst = keepAppearance(DEFAULT_APPEARANCE);
     await expectLook(DEFAULT_LIGHT);
     stopFirst();
-    // The first link of the style loads nothing: its address answers 404.
-    const append = document.head.append.bind(document.head);
-    const spy = vi.spyOn(document.head, "append").mockImplementation((...nodes) => {
-      for (const node of nodes) {
-        if (node instanceof HTMLLinkElement && node.getAttribute("href") === STYLE_FILES.vega) {
-          node.href = "/no-such-style-2d-5.css";
-        }
-      }
-      append(...nodes);
-    });
+    const vega = loseFile(STYLE_FILES.vega);
     const stop = keepAppearance({ ...DEFAULT_APPEARANCE, style: "vega" });
-    await expect.poll(() => spy.mock.calls.length).toBeGreaterThan(0);
     // The link goes once its 404 has come, which takes a busy machine more than a moment.
-    await expect.poll(() => document.querySelectorAll("link[data-nortfox-style]").length, { timeout: 10_000 }).toBe(1);
+    await expect.poll(vega.asked, { timeout: 10_000 }).toBe(1);
     // The old style stays, whole.
     expect([...root.classList]).toContain("style-nova");
-    spy.mockRestore();
+    vega.back();
     window.dispatchEvent(new Event("online"));
     await expectLook({ ...DEFAULT_LIGHT, style: ["style-vega"] });
     stop();
@@ -278,6 +301,171 @@ describe("keepAppearance", () => {
     window.dispatchEvent(new Event("online"));
     const last = keepAppearance(DEFAULT_APPEARANCE);
     await expectLook(DEFAULT_LIGHT);
+    last();
+  });
+});
+
+describe("a file of the look that does not load while the browser is online, as after an upgrade", () => {
+  const LOST = "Servern svarade inte som väntat. Utseendet kunde inte visas.";
+  /** What the status line of the save says, in the panel and on the page. */
+  const status = () => page.getByRole("status").filter({ hasText: /^(Sparar\.|Sparat\.|Kunde inte spara\.|Servern svarade)/u }).elements().map(({ textContent }) => textContent);
+
+  beforeEach(() => {
+    // Each test stands for a page load of its own, whose reload the test counts.
+    sessionStorage.removeItem(CHUNK_FLAG);
+    pageLoad.startedAt = Date.now();
+    pageLoad.failed = false;
+  });
+
+  afterEach(() => {
+    sessionStorage.removeItem(CHUNK_FLAG);
+    pageLoad.failed = false;
+  });
+
+  it.each([
+    ["style's", "Stil", "Sera", STYLE_FILES.sera, { style: "sera" }],
+    ["font's", "Typsnitt Brödtext", "Lora", FONTS.lora.css, { body: "lora" }],
+  ] as const)("reloads the page once for a %s, to get the new build, when the choice is saved and not before", async (_which, name, choice, href, chosen) => {
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    const wait = holdSaveWait();
+    const server = appearanceServer();
+    await renderApp(server.client, "/settings/appearance");
+    await expect.element(option(name, choice)).toBeVisible();
+    await expectLook(DEFAULT_LIGHT);
+    const file = loseFile(href);
+    await option(name, choice).click();
+    await expect.poll(file.asked, { timeout: 10_000 }).toBeGreaterThan(0);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    // The choice waits for its save: a reload now would lose it.
+    expect(reload).not.toHaveBeenCalled();
+    wait.end();
+    await expect.poll(() => reload.mock.calls.length, { timeout: 10_000 }).toBe(1);
+    expect(server.updateMyAppearance.mock.calls.map(([values]) => values)).toEqual([{ ...DEFAULT_APPEARANCE, ...chosen }]);
+  });
+
+  it("does not reload while the choice could not be saved, which a reload would lose", async () => {
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    const wait = holdSaveWait();
+    const server = appearanceServer();
+    server.updateMyAppearance.mockImplementationOnce(() => Promise.reject(new TypeError("Failed to fetch")));
+    await renderApp(server.client, "/settings/appearance");
+    await expect.element(option("Stil", "Sera")).toBeVisible();
+    await expectLook(DEFAULT_LIGHT);
+    const file = loseFile(STYLE_FILES.sera);
+    await option("Stil", "Sera").click();
+    wait.end();
+    await expect.poll(status).toEqual([t("appearance.save-failed")]);
+    await expect.poll(file.asked, { timeout: 10_000 }).toBeGreaterThan(0);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(reload).not.toHaveBeenCalled();
+    await expect.element(option("Stil", "Sera")).toBeChecked();
+  });
+
+  it.each(["the panel", "Mitt utseende"] as const)("keeps the old style after that reload, and says in the status line of %s that the look could not be shown, until it shows or another is chosen", async (place) => {
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    // The page load that the reload started: its mark is from just before it.
+    sessionStorage.setItem(CHUNK_FLAG, String(pageLoad.startedAt - 1_000));
+    const wait = holdSaveWait();
+    // The page starts in the default look, whatever the test before this one left.
+    const first = keepAppearance(DEFAULT_APPEARANCE);
+    await expectLook(DEFAULT_LIGHT);
+    first();
+    const server = appearanceServer(ownAppearance({ style: "sera" }));
+    const sera = loseFile(STYLE_FILES.sera);
+    await renderApp(server.client, place === "the panel" ? "/" : "/settings/appearance");
+    if (place === "the panel") {
+      await openPanel();
+    }
+    await expect.element(option("Stil", "Sera")).toBeChecked();
+    await expect.poll(status, { timeout: 10_000 }).toEqual([LOST]);
+    expect(shownLook().style).toEqual(["style-nova"]);
+    // Another style, whose file loads: nothing is left to say but that it is saved.
+    await option("Stil", "Vega").click();
+    await expect.poll(status).toEqual([t("appearance.saving")]);
+    wait.end();
+    await expect.poll(status).toEqual([t("appearance.saved")]);
+    await expectLook({ ...DEFAULT_LIGHT, style: ["style-vega"] });
+    // The lost one again: saved, and not shown.
+    await option("Stil", "Sera").click();
+    wait.end();
+    await expect.poll(status, { timeout: 10_000 }).toEqual([`Sparat. ${LOST}`]);
+    expect(shownLook().style).toEqual(["style-vega"]);
+    // The file loads once the browser has been offline and is online again.
+    sera.back();
+    window.dispatchEvent(new Event("online"));
+    await expect.poll(() => shownLook().style, { timeout: 10_000 }).toEqual(["style-sera"]);
+    await expect.poll(status).toEqual([t("appearance.saved")]);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("waits for the connection when a file fails while the browser is offline: no reload, and nothing to say", async () => {
+    const reload = vi.spyOn(reloading, "reload").mockImplementation(() => undefined);
+    const wait = holdSaveWait();
+    const server = appearanceServer();
+    await renderApp(server.client, "/settings/appearance");
+    await expect.element(option("Stil", "Sera")).toBeVisible();
+    await expectLook(DEFAULT_LIGHT);
+    const sera = loseFile(STYLE_FILES.sera);
+    goOffline();
+    await option("Stil", "Sera").click();
+    await expect.poll(sera.asked, { timeout: 10_000 }).toBeGreaterThan(0);
+    goOnline();
+    wait.end();
+    sera.back();
+    await expect.poll(() => shownLook().style, { timeout: 10_000 }).toEqual(["style-sera"]);
+    await expect.poll(status).toEqual([t("appearance.saved")]);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("tells nothing of a file that fails while the browser is offline, and that it came once it is online", async () => {
+    const told: boolean[] = [];
+    const vega = loseFile(STYLE_FILES.vega);
+    goOffline();
+    const stop = keepAppearance({ ...DEFAULT_APPEARANCE, style: "vega" }, (loaded) => {
+      told.push(loaded);
+    });
+    await expect.poll(vega.asked, { timeout: 10_000 }).toBe(1);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(told).toEqual([]);
+    vega.back();
+    goOnline();
+    await expect.poll(() => told, { timeout: 10_000 }).toEqual([true]);
+    stop();
+  });
+
+  it("asks for the files again when the browser's mode changes, and hears that they came", async () => {
+    const told: boolean[] = [];
+    const first = keepAppearance(DEFAULT_APPEARANCE);
+    await expectLook(DEFAULT_LIGHT);
+    first();
+    const vega = loseFile(STYLE_FILES.vega);
+    const values: AppearanceValues = { ...DEFAULT_APPEARANCE, style: "vega", mode: "system" };
+    const stop = keepAppearance(values, (loaded) => {
+      told.push(loaded);
+    });
+    await expect.poll(() => told, { timeout: 10_000 }).toEqual([false]);
+    vega.back();
+    await setColourScheme("dark");
+    await expectLook(lookFor(values, "dark"));
+    await expect.poll(() => told).toEqual([false, true]);
+    stop();
+  });
+
+  it("keeps the files of the last look to itself: one that fails after the next look came changes nothing", async () => {
+    const told: string[] = [];
+    const first = keepAppearance(DEFAULT_APPEARANCE);
+    await expectLook(DEFAULT_LIGHT);
+    first();
+    const vega = loseFile(STYLE_FILES.vega);
+    const stop = keepAppearance({ ...DEFAULT_APPEARANCE, style: "vega" }, (loaded) => {
+      told.push(loaded ? "vega loaded" : "vega lost");
+    });
+    stop();
+    const last = keepAppearance(DEFAULT_APPEARANCE, (loaded) => {
+      told.push(loaded ? "nova loaded" : "nova lost");
+    });
+    await expect.poll(vega.asked, { timeout: 10_000 }).toBe(1);
+    await expect.poll(() => told).toEqual(["nova loaded"]);
     last();
   });
 });

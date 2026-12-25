@@ -5,11 +5,17 @@
 // #13; #140): the engine's default values, resolved and passed through
 // app/look.ts, give the default look. Mode "system" follows the browser's
 // colour scheme, and its change: the browser's own, which the test turns
-// as the system's setting does, and a query that the test passes in.
+// as the system's setting does, and a query that the test passes in. In
+// every theme colour, a switch shows whether it is on.
 
-import { DEFAULT_APPEARANCE, resolveAppearance, type AppearanceValues } from "@nortfox/engine";
+import { DEFAULT_APPEARANCE, HUES, resolveAppearance, type AppearanceValues } from "@nortfox/engine";
+import { sv, translator } from "@nortfox/i18n";
+import { Switch } from "@nortfox/ui";
 import { afterEach, describe, expect, it } from "vitest";
+import { page } from "vitest/browser";
+import { render } from "vitest-browser-react";
 import { setColourScheme } from "../../test/colour-scheme.ts";
+import { fillContrast, motionEnded } from "../../test/contrast.ts";
 import { DARK_SCHEME, lookOf, showAppearance, type SchemeQuery } from "./look.ts";
 
 /** A colour scheme query that the test turns, as the browser's own turns with the system's setting. */
@@ -145,5 +151,24 @@ describe("showAppearance", () => {
     stops.push(shown.stop);
     await shown.ready;
     expect(root.classList.contains("style-nova")).toBe(true);
+  });
+});
+
+describe("a switch that is on", () => {
+  it.each(["light", "dark"] as const)("has a knob that holds 3:1 on its track in every theme colour, in %s, so its side can be seen (WCAG 2.2, 1.4.11)", async (mode) => {
+    const { t } = translator("sv", sv);
+    await render(<Switch defaultChecked aria-label={t("shortcuts.single-key")} />);
+    const toggle = page.getByRole("switch", { name: t("shortcuts.single-key") });
+    const knob = toggle.element().querySelector("[data-slot=switch-thumb]") ?? document.body;
+    const weak: string[] = [];
+    for (const accent of [DEFAULT_APPEARANCE.accent, ...HUES]) {
+      await show({ ...DEFAULT_APPEARANCE, mode, accent }, new FakeScheme(false));
+      await motionEnded();
+      const contrast = fillContrast(knob);
+      if (contrast < 3) {
+        weak.push(`${accent} ${contrast.toFixed(2)}`);
+      }
+    }
+    expect(weak).toEqual([]);
   });
 });

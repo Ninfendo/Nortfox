@@ -15,7 +15,8 @@
 // The sidebar and the padding follow 768 px with a larger default font
 // too, where Tailwind's md, 48rem, would move.
 // The current entry is found as the routes match an address, with a
-// trailing slash or in another letter case too. A failed logout shows its
+// trailing slash or in another letter case too, and stays marked in a
+// contrast theme. A failed logout shows its
 // look in full, under the top bar; chosen in the sheet, it closes the sheet,
 // so nothing covers the look, and focus goes to the toggle. At 360 px the sheet
 // is min(288px, 85%) wide. An entry whose operation's permission the
@@ -31,14 +32,17 @@
 // keeps its foot in view.
 
 import type { Me, Session } from "@nortfox/client";
+import { DEFAULT_APPEARANCE } from "@nortfox/engine";
 import { sv, translator } from "@nortfox/i18n";
 import { initialsOf } from "@nortfox/ui";
 import { useQuery } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { COMPANY, COMPANY_B, MY_APPEARANCE, SESSION, SESSION_IN_COMPANY, choiceOf, companiesPage, deferred, fakeClient, madeUpCompanies, meIn, refusal } from "../../test/fake-client.ts";
+import { setColourScheme } from "../../test/colour-scheme.ts";
 import { motionEnded } from "../../test/contrast.ts";
 import { setDefaultFontSize } from "../../test/font-size.ts";
+import { setForcedColours } from "../../test/forced-colours.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { coveredOrHidden } from "../../test/seen.ts";
 import { chooseInUserMenu, userMenuButton } from "../../test/user-menu.ts";
@@ -194,6 +198,56 @@ describe("the frame", () => {
       for (const [name, value] of kept) {
         root.setProperty(name, value);
       }
+    }
+  });
+
+  it.each([
+    ["light", "subtle"],
+    ["light", "bold"],
+    ["dark", "subtle"],
+    ["dark", "bold"],
+  ] as const)("marks the current entry in a %s contrast theme too, which takes a background's colour away, with the menu accent %s", async (scheme, menuAccent) => {
+    await setColourScheme(scheme);
+    await setForcedColours("active");
+    try {
+      const client = fakeClient({
+        getSession: () => Promise.resolve(SESSION_IN_COMPANY),
+        getMe: () => Promise.resolve(meIn(SESSION_IN_COMPANY, [])),
+        getMyAppearance: () => Promise.resolve({ source: "own", values: { ...DEFAULT_APPEARANCE, mode: "system", menuAccent } }),
+      });
+      await renderApp(client, "/", { menu: TEST_MENU, pages: TEST_PAGES });
+      const current = menu().getByRole("link", { name: t("start.title") });
+      const other = menu().getByRole("link", { name: t("companies.title") });
+      await expect.element(current).toHaveAttribute("aria-current", "page");
+      const looks = (entry: typeof current) => {
+        const { backgroundColor, color } = getComputedStyle(entry.element());
+        return { backgroundColor, color };
+      };
+      /** The system's own colours, as the browser computes them. */
+      const system = document.body.appendChild(document.createElement("i"));
+      const colourOf = (name: string) => {
+        system.style.color = name;
+        return getComputedStyle(system).color;
+      };
+      const [highlight, on] = [colourOf("Highlight"), colourOf("HighlightText")];
+      await expect.poll(() => looks(current)).toEqual({ backgroundColor: highlight, color: on });
+      expect(highlight).not.toBe(colourOf("Canvas"));
+      system.remove();
+      expect(looks(other).backgroundColor).not.toBe(highlight);
+      // A pointer over it leaves it marked, and focus is the ring around it, not the mark.
+      await current.hover();
+      expect(looks(current)).toEqual({ backgroundColor: highlight, color: on });
+      expect(getComputedStyle(current.element()).outlineStyle).toBe("none");
+      (current.element() as HTMLElement).focus();
+      await userEvent.keyboard("{Shift>}{Tab}{/Shift}{Tab}");
+      await expect.element(current).toHaveFocus();
+      const { outlineStyle, outlineWidth, outlineOffset, boxShadow } = getComputedStyle(current.element());
+      expect([outlineStyle, outlineWidth, outlineOffset]).toEqual(["solid", "2px", "2px"]);
+      // One ring: the sidebar's own is a shadow, which a contrast theme takes away, but not from what keeps its colours.
+      expect(boxShadow).not.toMatch(/[1-9]\d*px/u);
+    } finally {
+      await setForcedColours("none");
+      await setColourScheme("light");
     }
   });
 

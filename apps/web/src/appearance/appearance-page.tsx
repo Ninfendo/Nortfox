@@ -7,14 +7,16 @@
 // "Återställ" at the end.
 
 import { useFrameAppearance } from "../app/appearance.ts";
+import { useLookLost } from "../app/person-look.tsx";
 import { SaveStatusLine } from "./save-status.tsx";
 import { ResetButton, SourceText, Switcher } from "./switcher.tsx";
 
 export function AppearancePage() {
   const { status } = useFrameAppearance();
+  const lookLost = useLookLost();
   return (
     <div className="flex w-full max-w-[720px] flex-col gap-4">
-      <SaveStatusLine status={status} className="min-h-5" />
+      <SaveStatusLine status={status} lookLost={lookLost} className="min-h-5" />
       <Switcher level={2} />
       <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border pt-4">
         <SourceText />

@@ -3,13 +3,15 @@
 // The side panel "Utseende" (docs/design/theming.md, The switcher; rules.md,
 // section 8), 420 px at the right edge, which the user menu opens. It is not
 // modal: the page beside it stays in use and changes with each choice, Tab
-// leaves the panel, and a click on the page does not close it. Its header,
-// with the save's status line and "Stäng", and its footer stay in view while
-// the settings scroll. Under 768 px it covers the screen as a modal sheet.
-// When the window goes under 768 px while the panel is open, it becomes that
-// sheet if the person is in it. With focus elsewhere, on the page or in a
-// dialog over it, it closes: a sheet would cover what the person uses, with
-// focus behind it.
+// leaves the panel at both ends, and a click on the page does not close it.
+// Its header, with the save's status line and "Stäng", and its footer stay in
+// view while the settings scroll. What scrolls is no Tab stop of its own: a
+// browser makes one of a box that scrolls and holds no control that Tab can
+// reach, as while focus is outside the panel.
+// Under 768 px it covers the screen as a modal sheet. When the window goes
+// under 768 px while the panel is open, it becomes that sheet if the person
+// is in it. With focus elsewhere, on the page or in a dialog over it, it
+// closes: a sheet would cover what the person uses, with focus behind it.
 // It opens with focus on "Stäng", which "Utseende" in the user menu gives
 // focus to again while it is open. Esc closes the menu or the dialog that is
 // open over it first. When it closes with focus in it, focus goes to the
@@ -27,6 +29,7 @@ import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { Link } from "react-router";
 import { appPath } from "../app/go.tsx";
 import { useFrameAppearance } from "../app/appearance.ts";
+import { useLookLost } from "../app/person-look.tsx";
 import { useTexts } from "../app/texts.tsx";
 import { APPEARANCE_PATH } from "./path.ts";
 import { SaveStatusLine } from "./save-status.tsx";
@@ -54,6 +57,7 @@ export function AppearancePanel({ open, onOpenChange, onItsPage, closeRef, opene
   const { t } = useTexts();
   const { narrow } = useSidebar();
   const { status } = useFrameAppearance();
+  const lookLost = useLookLost();
   // Whether it was open already as the frame came, in a company that the person switched to.
   const kept = useRef(open);
   useEffect(() => {
@@ -97,9 +101,9 @@ export function AppearancePanel({ open, onOpenChange, onItsPage, closeRef, opene
               {t("dialog.close")}
             </DialogClose>
           </div>
-          <SaveStatusLine status={status} className="min-h-5" />
+          <SaveStatusLine status={status} lookLost={lookLost} className="min-h-5" />
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto p-4">
+        <div tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto p-4 outline-none">
           <Switcher level={3} />
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-t border-border px-4 py-3">

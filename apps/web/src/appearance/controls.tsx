@@ -5,8 +5,8 @@
 // and the page "Mitt utseende" both show. They stand in theming.md's order,
 // each a radio group named by its heading, or by its group's heading and
 // its own, such as "Meny Färg": one Tab stop, whose arrows move and choose.
-// Every choice goes on the page at once and is saved by appearance.ts, with
-// every value.
+// Every choice goes on the page at once and is saved by appearance.ts, which
+// takes the settings that the choice changes and no other.
 // A control shows the value in force. The saved one stays saved while a
 // lock holds another in its place, and comes back when the lock goes: the
 // engine's resolveAppearance says which locks hold, and their reasons are
@@ -14,7 +14,10 @@
 // shows the value with its reason (rules.md, section 4); a lock on some of
 // the choices leaves them in place, not to be picked, with the reason under
 // them. In System, which may be light or dark, an inverted menu can be
-// picked, and the reason says what dark does while it is.
+// picked, and the reason says what dark does while it is. A change that
+// another tab saved may put a lock on the setting that has focus, or take
+// the choice with focus away: focus stays in the setting then, on its chosen
+// value or on the box with the locked one.
 // Each base colour offers its own grey as the theme colour and for the
 // charts, so a change of the base takes a grey along. The swatches show the
 // mode that the page shows: a hue as the theme data has it, and a chart's
@@ -28,7 +31,7 @@ import { APPEARANCE_SETTINGS, HUES, SHADCN_THEMES, resolveAppearance, type Appea
 import type { TextKey } from "@nortfox/i18n";
 import { Amount, cn, FieldDescription, FieldError, RadioGroup, RadioOption, RadioSwatch, RadioTile, useMediaQuery } from "@nortfox/ui";
 import { Lock } from "lucide-react";
-import { useId, type ReactNode, type Ref } from "react";
+import { useId, useLayoutEffect, useRef, type ReactNode, type Ref } from "react";
 import type { Appearance } from "../app/appearance.ts";
 import { DARK_SCHEME } from "../app/look.ts";
 import { NumberFormOf } from "../app/number-format.tsx";
@@ -78,8 +81,26 @@ function Setting({ heading, level, of, chosen, note, error, locked, children }: 
   const errorId = `${id}-error`;
   const labelledBy = of === undefined ? headingId : `${of} ${headingId}`;
   const describedBy = [note !== undefined && noteId, error !== undefined && errorId].filter((one) => one !== false).join(" ") || undefined;
+  const root = useRef<HTMLDivElement>(null);
+  const focused = useRef(false);
+  // The browser gives focus to the body when the control that has it goes.
+  useLayoutEffect(() => {
+    if (focused.current && document.activeElement === document.body) {
+      root.current?.querySelector<HTMLElement>("[role=radio][aria-checked=true], [role=group]")?.focus();
+    }
+  });
   return (
-    <div className="flex min-w-0 flex-col gap-2">
+    <div
+      ref={root}
+      className="flex min-w-0 flex-col gap-2"
+      onFocus={() => {
+        focused.current = true;
+      }}
+      onBlur={({ target }) => {
+        // A window that loses focus keeps the control with focus as its own, for its return.
+        focused.current = target === document.activeElement;
+      }}
+    >
       <div className="flex items-baseline gap-2">
         <Heading level={level} id={headingId}>
           {heading}
@@ -89,7 +110,7 @@ function Setting({ heading, level, of, chosen, note, error, locked, children }: 
       {locked === undefined ? (
         children({ labelledBy, describedBy, invalid: error === undefined ? undefined : true })
       ) : (
-        <div role="group" aria-labelledby={labelledBy} aria-describedby={describedBy}>
+        <div role="group" tabIndex={-1} aria-labelledby={labelledBy} aria-describedby={describedBy} className="rounded-md">
           <p className="flex min-h-8 items-center gap-2 rounded-md bg-muted px-3 py-1 text-sm">
             <Lock aria-hidden className="size-4 shrink-0" />
             {locked}
@@ -238,7 +259,7 @@ export function AppearanceControls({ appearance, values, level, ref }: Appearanc
     return held === undefined ? undefined : word(`lock.${held}`);
   };
   const change = (changed: Partial<AppearanceValues>) => {
-    appearance.change({ ...values, ...changed });
+    appearance.change(changed, values);
   };
   /** What the server refused of a setting's value, in the person's language. */
   const errorOf = (setting: AppearanceSetting) => {
@@ -259,7 +280,7 @@ export function AppearanceControls({ appearance, values, level, ref }: Appearanc
       </Setting>
       <Setting heading={t("appearance.setting.style")} level={level} error={errorOf("style")}>
         {(named) => (
-          <Choices named={named} value={values.style} onChoose={(style) => { change({ style }); }} className="grid grid-cols-4 gap-2 max-[768px]:grid-cols-2">
+          <Choices named={named} value={values.style} onChoose={(style) => { change({ style }); }} className="grid grid-cols-[repeat(auto-fit,minmax(max(5rem,20%),1fr))] gap-2 max-[768px]:grid-cols-2">
             {APPEARANCE_SETTINGS.style.map((style) => (
               <RadioTile key={style} value={style} picture={<StyleShape of={style} />}>
                 {word(`style.${style}`)}
@@ -276,8 +297,8 @@ export function AppearanceControls({ appearance, values, level, ref }: Appearanc
             value={values.base}
             name={colour}
             onChoose={(base) => {
-              const along = (id: ThemeColour): ThemeColour => (isHue(id) ? id : base);
-              change({ base, accent: along(values.accent), chart: along(values.chart) });
+              // A grey goes along with the base. A hue stays, so it is no part of the change.
+              change({ base, ...(!isHue(values.accent) && { accent: base }), ...(!isHue(values.chart) && { chart: base }) });
             }}
             colours={swatch}
           />

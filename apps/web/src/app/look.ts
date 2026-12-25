@@ -51,9 +51,10 @@ export interface ShownAppearance {
 
 /**
  * Puts an appearance on the page. With mode "system" it follows the colour
- * scheme until `stop` is called. Each later change puts the look again.
+ * scheme until `stop` is called. Each later change puts the look again, and
+ * gives `again` the promise of its files.
  */
-export function showAppearance(values: AppearanceValues, scheme: SchemeQuery = matchMedia(DARK_SCHEME)): ShownAppearance {
+export function showAppearance(values: AppearanceValues, scheme: SchemeQuery = matchMedia(DARK_SCHEME), again: (ready: Promise<void>) => void = () => undefined): ShownAppearance {
   const resolved = resolveAppearance(values);
   const show = () => applyLook(lookOf(resolved, scheme.matches));
   const ready = show();
@@ -61,7 +62,7 @@ export function showAppearance(values: AppearanceValues, scheme: SchemeQuery = m
     return { ready, stop: () => undefined };
   }
   const changed = () => {
-    void show();
+    again(show());
   };
   scheme.addEventListener("change", changed);
   return {
@@ -76,18 +77,36 @@ export function showAppearance(values: AppearanceValues, scheme: SchemeQuery = m
  * Keeps an appearance on the page until the function it gives back is
  * called. When a style's or a font's file does not load, the page keeps the
  * style that it had (packages/ui's applyLook), and the look is shown again,
- * so its files are asked for again, once the browser is online.
+ * so its files are asked for again, once the browser is online. `told` hears
+ * whether the files loaded, each time they are asked for. A file that fails
+ * while the browser is offline tells nothing: it waits for the connection.
  */
-export function keepAppearance(values: AppearanceValues): () => void {
+export function keepAppearance(values: AppearanceValues, told: (loaded: boolean) => void = () => undefined): () => void {
   let shown: ShownAppearance | undefined;
   let failed = false;
+  /** The files that this look asked for last; undefined once it is kept no more. */
+  let last: Promise<void> | undefined;
+  const hear = async (ready: Promise<void>) => {
+    last = ready;
+    const loaded = await ready.then(
+      () => true,
+      () => false,
+    );
+    if (last !== ready) {
+      return;
+    }
+    failed = !loaded;
+    if (loaded || navigator.onLine) {
+      told(loaded);
+    }
+  };
+  const again = (ready: Promise<void>) => {
+    void hear(ready);
+  };
   const show = () => {
     shown?.stop();
-    failed = false;
-    shown = showAppearance(values);
-    shown.ready.catch(() => {
-      failed = true;
-    });
+    shown = showAppearance(values, undefined, again);
+    again(shown.ready);
   };
   const online = () => {
     if (failed) {
@@ -98,6 +117,7 @@ export function keepAppearance(values: AppearanceValues): () => void {
   window.addEventListener("online", online);
   return () => {
     window.removeEventListener("online", online);
+    last = undefined;
     shown?.stop();
   };
 }

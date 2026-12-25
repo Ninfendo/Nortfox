@@ -21,7 +21,7 @@ import { render } from "vitest-browser-react";
 import { withFonts } from "../test/look.ts";
 import { AmountField, type AmountFieldError } from "./amount-field.tsx";
 import { NumberFormProvider } from "./amount.tsx";
-import { Label } from "./components/field.tsx";
+import { Field, FieldError, FieldGroup, FieldLabel, Label } from "./components/field.tsx";
 
 const { t } = translator("sv", sv);
 const NAME = t("scope.profile");
@@ -427,6 +427,55 @@ describe("AmountField", () => {
     await enter("");
     await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
     expect(width()).toBe(144);
+  });
+
+  it("is 144 px wide inside a Field too, whose other parts take the form's width, and grows with its amount there", async () => {
+    const inField = (minor: bigint) => (
+      <NumberFormProvider value="space-comma">
+        <div className="w-[640px]">
+          <FieldGroup>
+            <Field>
+              <FieldLabel htmlFor="amount">{NAME}</FieldLabel>
+              <AmountField id="amount" value={minor} currency="EUR" onValueChange={() => undefined} errorText={(code) => ERRORS[code]} />
+            </Field>
+          </FieldGroup>
+        </div>
+      </NumberFormProvider>
+    );
+    const { rerender } = await render(inField(100n));
+    const width = () => field().closest("[data-slot=amount-field]")?.getBoundingClientRect().width;
+    expect([width(), boxOf(field()).width]).toEqual([144, 144]);
+    expect(document.querySelector("[data-slot=field-label]")?.getBoundingClientRect().width).toBe(640);
+    await rerender(inField(-1234567890n));
+    expect(width()).toBeGreaterThan(144);
+    expect(shown()?.getBoundingClientRect().left).toBeGreaterThanOrEqual(boxOf(field()).left);
+  });
+
+  it("takes the screen's own error of an amount that reads well, such as the server's refusal: aria-invalid, the error's border and the text that it is described by (rules.md, section 3)", async () => {
+    const refused = (invalid: boolean, value: bigint | undefined) => (
+      <NumberFormProvider value="space-comma">
+        <AmountField aria-label={NAME} aria-invalid={invalid} aria-describedby="refusal" value={value} currency="SEK" allSek onValueChange={() => undefined} errorText={(code) => ERRORS[code]} />
+        <FieldError id="refusal">{ERRORS.ambiguous}</FieldError>
+      </NumberFormProvider>
+    );
+    const border = () => getComputedStyle(field().closest("[data-slot=input-group]") ?? field()).borderTopColor;
+    const { rerender } = await render(refused(false, -123450n));
+    await expect.element(input()).not.toHaveAttribute("aria-invalid", "true");
+    const well = border();
+    await rerender(refused(true, -123450n));
+    await expect.element(input()).toHaveAttribute("aria-invalid", "true");
+    await expect.element(input()).toHaveAccessibleDescription(ERRORS.ambiguous);
+    await expect.poll(border).not.toBe(well);
+    // The amount shows, and is not the field's own error.
+    expect(shown()?.textContent).toBe("-1234,50");
+    expect(page.getByRole("alert").elements()).toHaveLength(1);
+    // A text that is no amount is wrong, also where the screen has nothing against it.
+    await rerender(refused(false, undefined));
+    await expect.element(input()).not.toHaveAttribute("aria-invalid", "true");
+    await input().fill("tolv");
+    await userEvent.keyboard("{Tab}");
+    await expect.element(input()).toHaveAttribute("aria-invalid", "true");
+    expect(page.getByRole("alert").elements()).toHaveLength(2);
   });
 
   it("copies -1234,50 from the shown amount and from the input in space-comma, with the gap only as CSS, and pastes as the same amount (F3)", async () => {

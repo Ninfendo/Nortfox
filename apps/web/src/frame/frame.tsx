@@ -148,7 +148,7 @@ export default function Frame({ session, moved, sidebar, panel, menu = MENU, pag
   const appearance = useAppearance();
   // The person's look, on every page of the frame: the root puts it on the page. The amounts take their form from the
   // same values, so a switch of company keeps the form too.
-  const look = usePersonLook(session.user.id, appearance.values);
+  const look = usePersonLook(session.user.id, appearance.values, appearance.saved);
   const { online } = useOnline();
   const me = useQuery({ queryKey: ME_QUERY_KEY, queryFn: ({ signal }) => call((options) => client.getMe(options), { signal }) });
   const meFailure = useReadFailure(me);
@@ -368,6 +368,14 @@ function EntryIcon({ id }: { readonly id: string }) {
   return id === "start" ? <House aria-hidden /> : id === "appearance" ? <Palette aria-hidden /> : <Dot aria-hidden />;
 }
 
+/**
+ * The current entry's colours: the menu accent's. In forced colours, which
+ * take a background's colour away, it has the system's own colours of what
+ * is selected.
+ */
+const CURRENT =
+  "data-active:bg-nav-active-bg data-active:text-nav-active-fg forced-colors:data-active:bg-[Highlight] forced-colors:data-active:text-[HighlightText] forced-colors:data-active:ring-0 forced-colors:data-active:forced-color-adjust-none";
+
 /** An entry of the menu: its link, and its label as a tooltip while the sidebar is collapsed to its icons. */
 function Entry({ entry, current }: { readonly entry: MenuEntry; readonly current: boolean }) {
   const texts = useTexts();
@@ -378,7 +386,7 @@ function Entry({ entry, current }: { readonly entry: MenuEntry; readonly current
       <Tooltip disabled={state === "expanded" || narrow}>
         <SidebarMenuButton
           isActive={current}
-          className="data-active:bg-nav-active-bg data-active:text-nav-active-fg"
+          className={CURRENT}
           render={
             <TooltipTrigger
               render={
