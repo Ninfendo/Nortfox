@@ -3,11 +3,14 @@
 // Every call of the web app goes through call() (plan 2.1, D18): a signal
 // that gives up after 30 seconds, a 401 that signs the page out, and a
 // failure of one of the kinds that rules.md section 5 tells apart. A write
-// that takes a key keeps it, so "Försök igen" sends the same key.
+// that takes a key keeps it, so "Försök igen" sends the same key. A call that
+// the server counts for the session's idle time is told as it leaves and as
+// it ends, for the idle warning (U1).
 
 import { ApiError, type Problem } from "@nortfox/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { CALL_TIMEOUT_MS, CallFailed, call, errorIdOf, failureOf, keyedWrite, onSignedOut, type Failure } from "./call.ts";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { deferred } from "../../test/fake-client.ts";
+import { CALL_TIMEOUT_MS, CallFailed, call, errorIdOf, failureOf, keyedWrite, onCounted, onSignedOut, type Failure } from "./call.ts";
 
 /** A problem of the server's answer, made up. */
 function problem(status: number, code: string, extra: Partial<Problem> = {}): Problem {
@@ -143,6 +146,79 @@ describe("call", () => {
   it("lets any other error through", async () => {
     const odd = new RangeError("a bug");
     await expect(call(() => Promise.reject(odd))).rejects.toBe(odd);
+  });
+});
+
+describe("the calls that count for the session's idle time (U1)", () => {
+  /** Hears the calls until the test ends. */
+  function counted(): (readonly [number, string])[] {
+    const heard: (readonly [number, string])[] = [];
+    onTestFinished(
+      onCounted((at, step) => {
+        heard.push([at, step]);
+      }),
+    );
+    return heard;
+  }
+
+  it("tells when a call left, and again, with the same time, once the server has answered it with success", async () => {
+    vi.useFakeTimers({ now: 1_000 });
+    const heard = counted();
+    const answer = deferred<number>();
+    const given = call(() => answer.promise);
+    expect(heard).toEqual([[1_000, "left"]]);
+    vi.setSystemTime(6_000);
+    answer.resolve(42);
+    await expect(given).resolves.toBe(42);
+    expect(heard).toEqual([
+      [1_000, "left"],
+      [1_000, "answered"],
+    ]);
+  });
+
+  it.each([
+    ["a refusal", () => Promise.reject(new ApiError(422, "answered 422.", problem(422, "sign-in-failed")))],
+    ["a 401", () => Promise.reject(new ApiError(401, "answered 401.", problem(401, "authentication-required")))],
+    ["a 500", () => Promise.reject(new ApiError(500, "answered 500.", problem(500, "internal-error")))],
+    ["a network failure", () => Promise.reject(new TypeError("Failed to fetch"))],
+    ["a bug", () => Promise.reject(new RangeError("a bug"))],
+  ])("tells %s as failed, never as answered", async (_name, send) => {
+    vi.useFakeTimers({ now: 1_000 });
+    const heard = counted();
+    await call(send).catch(() => undefined);
+    expect(heard).toEqual([
+      [1_000, "left"],
+      [1_000, "failed"],
+    ]);
+  });
+
+  it("tells a call that timed out as failed, and one that its caller gave up", async () => {
+    vi.useFakeTimers({ now: 1_000 });
+    const heard = counted();
+    const late = failedWith(() => call(hanging()));
+    vi.advanceTimersByTime(CALL_TIMEOUT_MS);
+    await late;
+    const caller = new AbortController();
+    const given = call(hanging(), { signal: caller.signal }).catch(() => undefined);
+    caller.abort();
+    await given;
+    expect(heard.map(([, step]) => step)).toEqual(["left", "failed", "left", "failed"]);
+  });
+
+  it("tells nothing of a call made with {counts: false}, whatever its answer, and counts a write with a key", async () => {
+    const heard = counted();
+    await call(() => Promise.resolve(42), { counts: false });
+    await call(() => Promise.reject(new TypeError("Failed to fetch")), { counts: false }).catch(() => undefined);
+    expect(heard).toEqual([]);
+    await keyedWrite(() => Promise.resolve(42)).run();
+    expect(heard.map(([, step]) => step)).toEqual(["left", "answered"]);
+  });
+
+  it("tells a listener nothing once it has stopped listening", async () => {
+    const heard = vi.fn();
+    onCounted(heard)();
+    await call(() => Promise.resolve(42));
+    expect(heard).not.toHaveBeenCalled();
   });
 });
 

@@ -7,7 +7,11 @@
 // for a call whose session is no longer the browser's (ofLiveSession). A
 // write that takes an idempotency key gets one key, made once, so "Försök
 // igen" sends the same key (keyedWrite). The writes before sign-in take no
-// key, so their "Försök igen" is a new call.
+// key, so their "Försök igen" is a new call. The server counts each request
+// that carries the session's cookie for the session's idle time, but one of a
+// public operation, which never reads the cookie. So call() tells the idle
+// warning (app/idle.tsx) of each call, and a call of a public operation,
+// such as getLoginMethods, is made with {counts: false} (plan 2.9, D53).
 
 import { ApiError, type Problem } from "@nortfox/client";
 
@@ -50,6 +54,22 @@ export function onSignedOut(listener: () => void): () => void {
   };
 }
 
+/** What a call that the server counts for the session's idle time did: it left, the server answered it with success, or it gave no answer. */
+export type CountedStep = "left" | "answered" | "failed";
+
+/** Hears a counted call: when it left, on Date.now()'s clock, and what it did. */
+export type CountedListener = (left: number, step: CountedStep) => void;
+
+const countedListeners = new Set<CountedListener>();
+
+/** Hears each call that the server counts for the session's idle time, as it leaves and as it ends, until the function it gives back is called. */
+export function onCounted(listener: CountedListener): () => void {
+  countedListeners.add(listener);
+  return () => {
+    countedListeners.delete(listener);
+  };
+}
+
 /** The failure of an ApiError, by its status and its problem details. */
 function failureOfAnswer(error: ApiError): Failure {
   const { status, problem } = error;
@@ -69,10 +89,12 @@ function failureOfAnswer(error: ApiError): Failure {
  * caller gave up, so nothing failed. `ofLiveSession`, asked as a 401 comes,
  * says whether the call's session is the browser's still; without it, it is.
  * The 401 of a session that a new sign-in has replaced signs no one out.
+ * `counts` is false for a call of a public operation, which the server does
+ * not count for the session's idle time.
  */
 export async function call<T>(
   send: (options: { readonly signal: AbortSignal }) => Promise<T>,
-  options: { readonly signal?: AbortSignal; readonly ofLiveSession?: (() => boolean) | undefined } = {},
+  options: { readonly signal?: AbortSignal; readonly ofLiveSession?: (() => boolean) | undefined; readonly counts?: boolean } = {},
 ): Promise<T> {
   const controller = new AbortController();
   // An object, so the check in catch reads what the timer wrote.
@@ -85,8 +107,20 @@ export async function call<T>(
     controller.abort(options.signal?.reason);
   };
   options.signal?.addEventListener("abort", stop);
+  const left = Date.now();
+  const tell = (step: CountedStep) => {
+    if (options.counts !== false) {
+      for (const listener of countedListeners) {
+        listener(left, step);
+      }
+    }
+  };
+  tell("left");
+  let step: CountedStep = "failed";
   try {
-    return await send({ signal: controller.signal });
+    const answer = await send({ signal: controller.signal });
+    step = "answered";
+    return answer;
   } catch (error) {
     if (ended.byTimeout) {
       throw new CallFailed({ kind: "timeout" });
@@ -105,6 +139,7 @@ export async function call<T>(
     }
     throw error;
   } finally {
+    tell(step);
     clearTimeout(timer);
     options.signal?.removeEventListener("abort", stop);
   }
