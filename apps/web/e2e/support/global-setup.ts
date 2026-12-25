@@ -17,6 +17,7 @@
 import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import type { Company, Operations } from "@nortfox/client";
+import { namesOf } from "./names.ts";
 import { saveWorld, freshCode, type Someone, type World } from "./people.ts";
 import { person } from "./person.ts";
 import { DEVICE_COOKIE, Jar, mailedLink, setting } from "./stack.ts";
@@ -25,10 +26,10 @@ const key = () => ({ idempotencyKey: randomUUID() });
 
 /** Invites a made-up person to the company the owner's session works in, and accepts the invitation with a new NortFox ID. */
 async function invite(owner: Operations, name: string, email: string, password: string): Promise<{ readonly someone: Someone; readonly memberId: string }> {
-  const member = await owner.inviteUser({ name, email }, key());
+  const member = await owner.inviteUser({ ...namesOf(name), email }, key());
   const link = await mailedLink(email, "/invitations/");
   const token = link.slice(link.lastIndexOf("/") + 1);
-  const accepted = await new Jar().client().acceptInvitation({ token, newIdentity: { name, password } });
+  const accepted = await new Jar().client().acceptInvitation({ token, newIdentity: { ...namesOf(name), password } });
   const uri = accepted.totpEnrolment?.otpauthUri;
   const secret = uri === undefined ? null : new URL(uri).searchParams.get("secret");
   if (secret === null) {
@@ -52,7 +53,7 @@ async function laterLink(address: string, old: string): Promise<string> {
 
 /** Invites a person who has a NortFox ID to the company the owner's session works in, and accepts it signed in, with a TOTP code: the person, with its step and device cookie. */
 async function inviteSignedIn(owner: Operations, someone: Someone, oldLink: string): Promise<Someone> {
-  await owner.inviteUser({ name: someone.name, email: someone.email }, key());
+  await owner.inviteUser({ ...namesOf(someone.name), email: someone.email }, key());
   const link = await laterLink(someone.email, oldLink);
   const jar = new Jar();
   const client = jar.client();
