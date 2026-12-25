@@ -105,6 +105,8 @@ describe("Personuppgifter", () => {
     const getMe = vi.fn(() => Promise.resolve(meIn(SESSION_IN_COMPANY, [])));
     await renderApp(profileClient(SESSION_IN_COMPANY, { ...BESIDE_THE_PROFILE, getMe }), "/");
     await expect.element(page.getByRole("heading", { level: 1, name: t("start.title") })).toBeVisible();
+    // The frame has asked, so only the page's own read waits.
+    await expect.poll(() => getMe.mock.calls.length).toBe(1);
     getMe.mockImplementation(() => again.promise);
     await chooseInUserMenu(t("user-menu.nortfox-id"));
     await expect.poll(() => rows()[1]).toEqual({ label: "Namn", value: SESSION.user.name });
