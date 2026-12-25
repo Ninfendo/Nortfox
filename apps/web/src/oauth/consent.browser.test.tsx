@@ -18,7 +18,7 @@
 
 import type { AuthorizationRequest, CompanySummary, LoginMethods, Operations, Session } from "@nortfox/client";
 import { sv, translator } from "@nortfox/i18n";
-import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi, type MockInstance } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { setColourScheme } from "../../test/colour-scheme.ts";
 import { ANOTHER_IN_COMPANY, COMPANY, COMPANY_B, NO_METHODS, SESSION, SESSION_IN_B, SESSION_IN_COMPANY, SIGNED_OUT, deferred, fakeClient, madeUpCompanies, refusal } from "../../test/fake-client.ts";
@@ -885,6 +885,62 @@ describe("the gate (D42)", () => {
     await press(retryButton().element());
     await expect.poll(() => to.mock.calls).toEqual([[REDIRECT_TO]]);
     expect(approveAuthorizationRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    [
+      "that has the focus already, since the browser gave it back with the window's",
+      () => {
+        (denyButton().element() as HTMLElement).focus();
+        window.dispatchEvent(new Event("blur"));
+        window.dispatchEvent(new Event("focus"));
+      },
+    ],
+    [
+      "that a tap gives no focus, as in Safari",
+      () => {
+        document.addEventListener("mousedown", (event) => {
+          event.preventDefault();
+        }, { once: true, capture: true });
+      },
+    ],
+  ] as const)("takes the touch of a still finger alone as the person's sign, on a button %s: no focus moves then (#230)", async (_which, arranges) => {
+    const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
+    await renderApp(consentClient({ session: SESSION }).client, address());
+    await expectRequestShown();
+    arranges();
+    aSecondPasses();
+    const button = denyButton().element();
+    const focused: (EventTarget | null)[] = [];
+    const hears = ({ target }: Event) => {
+      focused.push(target);
+    };
+    document.addEventListener("focusin", hears);
+    onTestFinished(() => {
+      document.removeEventListener("focusin", hears);
+    });
+    await tapWithAStillFinger(button);
+    await expect.poll(() => to.mock.calls).toEqual([[DENIED_TO]]);
+    expect(focused).not.toContain(button);
+  });
+
+  it("takes a tool's press on a button that has the focus already, since the browser gave it back with the window's, only once the person has pressed something else on the page: no focus moves with it, so it is a click with no sign (login.md, section 6)", async () => {
+    const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
+    const { client, calls } = consentClient({ session: SESSION });
+    await renderApp(client, address());
+    await expectRequestShown();
+    (denyButton().element() as HTMLElement).focus();
+    window.dispatchEvent(new Event("blur"));
+    window.dispatchEvent(new Event("focus"));
+    aSecondPasses();
+    pressByATool(denyButton().element());
+    pressByATool(denyButton().element());
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(calls.filter((call) => call === "denyAuthorizationRequest")).toEqual([]);
+    pressByATool(companyRadio(COMPANY.name).element());
+    await expect.element(companyRadio(COMPANY.name)).toHaveAttribute("aria-checked", "true");
+    pressByATool(denyButton().element());
+    await expect.poll(() => to.mock.calls).toEqual([[DENIED_TO]]);
   });
 
   it("takes no sign from a mouse that stands still, though its press moves the focus to the button: neither its first click nor its next one answers", async () => {

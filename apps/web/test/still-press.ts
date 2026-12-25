@@ -39,14 +39,18 @@ export async function pressWithAStill(pointerType: "mouse" | "pen", element: Ele
 
 /**
  * What Chromium sends for a press through the system's accessibility
- * interface, as the review of #219 recorded one by Windows UI Automation:
- * the focus moves to the element, and then a mouse's press and a click come,
- * with no pointer move and no key.
+ * interface, as the review of #246 recorded one by Windows UI Automation:
+ * the focus moves to the element, when it is not there already, and then
+ * come pointerdown, mousedown, pointerup, mouseup and click, those of a
+ * pointer of the type mouse. No pointer moves, and no key goes down.
  */
 export function pressByATool(element: Element): void {
   (element as HTMLElement).focus();
-  const press = { bubbles: true, cancelable: true, composed: true, button: 0, detail: 1 };
-  element.dispatchEvent(new MouseEvent("mousedown", press));
-  element.dispatchEvent(new MouseEvent("mouseup", press));
-  element.dispatchEvent(new PointerEvent("click", press));
+  const mouse = { bubbles: true, cancelable: true, composed: true, button: 0, detail: 1 };
+  const pointer = { ...mouse, pointerId: 1, pointerType: "mouse", isPrimary: true };
+  element.dispatchEvent(new PointerEvent("pointerdown", pointer));
+  element.dispatchEvent(new MouseEvent("mousedown", mouse));
+  element.dispatchEvent(new PointerEvent("pointerup", pointer));
+  element.dispatchEvent(new MouseEvent("mouseup", mouse));
+  element.dispatchEvent(new PointerEvent("click", pointer));
 }
