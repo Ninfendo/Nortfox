@@ -199,37 +199,47 @@ const PATTERNS: Readonly<Record<NumberForm, RegExp>> = {
 /** The other form. */
 const OTHER: Readonly<Record<NumberForm, NumberForm>> = { "space-comma": "comma-point", "comma-point": "space-comma" };
 
-/** What one form reads in a text: the amount, or why it reads none. */
-type Reading = { readonly ok: true; readonly minor: bigint } | { readonly ok: false; readonly error: AmountFormatError };
+/** Why a text is no amount: it does not read as one, it has more decimals than the currency, or the two forms read it as two. */
+export type AmountTextError = "bad-format" | "too-many-decimals" | "ambiguous";
 
-function read(text: string, currency: string, decimals: number, form: NumberForm): Reading {
+/** What a text reads as: the amount, or why it is none. */
+export type AmountReading = { readonly ok: true; readonly minor: bigint } | { readonly ok: false; readonly code: AmountTextError; readonly message: string };
+
+function read(text: string, currency: string, decimals: number, form: NumberForm): AmountReading {
   const match = PATTERNS[form].exec(text);
   if (match === null) {
-    return { ok: false, error: new AmountFormatError("bad-format", `"${text}" is not an amount in the form ${form}.`) };
+    return { ok: false, code: "bad-format", message: `"${text}" is not an amount in the form ${form}.` };
   }
   const [, sign, whole, fraction = ""] = match as unknown as [string, string, string, string | undefined];
   if (fraction.length > decimals) {
-    return { ok: false, error: new AmountFormatError("too-many-decimals", `An amount in ${currency} has at most ${String(decimals)} decimals.`) };
+    return { ok: false, code: "too-many-decimals", message: `An amount in ${currency} has at most ${String(decimals)} decimals.` };
   }
   const magnitude = BigInt(whole.replace(/[^0-9]/gu, "")) * 10n ** BigInt(decimals) + BigInt(fraction.padEnd(decimals, "0"));
   return { ok: true, minor: sign === "" ? magnitude : -magnitude };
 }
 
 /**
- * Reads `text` as an amount in `currency`'s minor unit, in `form` alone. A
- * text that the other form reads as another amount is refused as ambiguous.
+ * What `text` reads as in `currency`'s minor unit, in `form` alone, for a
+ * field that shows why a text is no amount. A text that the other form
+ * reads as another amount is refused as ambiguous.
  */
-export function parseAmount(text: string, currency: string, form: NumberForm): bigint {
+export function readAmount(text: string, currency: string, form: NumberForm): AmountReading {
   assertText(text);
   assertForm(form);
   const decimals = minorUnits(currency);
   const reading = read(text, currency, decimals, form);
-  if (!reading.ok) {
-    throw reading.error;
-  }
   const other = read(text, currency, decimals, OTHER[form]);
-  if (other.ok && other.minor !== reading.minor) {
-    throw new AmountFormatError("ambiguous", `The text "${text}" reads as two different amounts in the two number forms, so it is refused in both.`);
+  if (reading.ok && other.ok && other.minor !== reading.minor) {
+    return { ok: false, code: "ambiguous", message: `The text "${text}" reads as two different amounts in the two number forms, so it is refused in both.` };
+  }
+  return reading;
+}
+
+/** The amount that `readAmount` reads in `text`; throws the reason when it reads none. */
+export function parseAmount(text: string, currency: string, form: NumberForm): bigint {
+  const reading = readAmount(text, currency, form);
+  if (!reading.ok) {
+    throw new AmountFormatError(reading.code, reading.message);
   }
   return reading.minor;
 }

@@ -15,16 +15,14 @@
 // click on it opens the input, as Tab does. The box around both is drawn by
 // the style's input group, so its border and its ring are there either way.
 
-import { AmountFormatError, editableAmount, parseAmount, type AmountOptions } from "@nortfox/i18n";
+import { editableAmount, readAmount, type AmountOptions, type AmountTextError, type NumberForm } from "@nortfox/i18n";
 import { useId, useState, type ComponentProps } from "react";
 import { Amount, useNumberForm } from "./amount.tsx";
 import { cn } from "./cn.ts";
 import { FieldError, Input } from "./components/field.tsx";
 
 /** Why a text is no amount: it does not read as one, it has more decimals than the currency, or the two number forms read it as two. */
-export type AmountFieldError = "bad-format" | "too-many-decimals" | "ambiguous";
-
-const ERRORS: readonly string[] = ["bad-format", "too-many-decimals", "ambiguous"] satisfies readonly AmountFieldError[];
+export type AmountFieldError = AmountTextError;
 
 export type AmountFieldProps = AmountOptions &
   Pick<ComponentProps<"input">, "id" | "name" | "required" | "aria-label" | "aria-labelledby" | "aria-describedby"> & {
@@ -47,19 +45,13 @@ interface Typed {
 }
 
 /** What a text reads as: an amount, no amount for an empty one, or why it is none. */
-function read(text: string, currency: string, form: Parameters<typeof parseAmount>[2]): { readonly value: bigint | undefined; readonly error: AmountFieldError | undefined } {
+function read(text: string, currency: string, form: NumberForm): { readonly value: bigint | undefined; readonly error: AmountFieldError | undefined } {
   const written = text.trim();
   if (written === "") {
     return { value: undefined, error: undefined };
   }
-  try {
-    return { value: parseAmount(written, currency, form), error: undefined };
-  } catch (error) {
-    if (error instanceof AmountFormatError && ERRORS.includes(error.code)) {
-      return { value: undefined, error: error.code as AmountFieldError };
-    }
-    throw error;
-  }
+  const reading = readAmount(written, currency, form);
+  return reading.ok ? { value: reading.minor, error: undefined } : { value: undefined, error: reading.code };
 }
 
 export function AmountField({ id, value, currency, allSek = false, onValueChange, errorText, className, "aria-describedby": describedBy, ...props }: AmountFieldProps) {

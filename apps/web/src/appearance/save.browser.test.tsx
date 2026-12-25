@@ -81,6 +81,50 @@ describe("a choice in the theme switcher", () => {
     expect(performance.getEntriesByType("navigation")).toHaveLength(loads);
   });
 
+  it("saves the choice of each setting as that setting's value", async () => {
+    const wait = holdSaveWait();
+    const server = appearanceServer();
+    await openFor(server);
+    for (const [name, choice] of [
+      ["Läge", "System"],
+      ["Stil", "Vega"],
+      ["Basfärg", "Sten"],
+      ["Temafärg", "Himmelsblå"],
+      ["Diagramfärger", "Ros"],
+      ["Hörn", "Små"],
+      ["Tabeller Täthet", "Standard"],
+      ["Tabeller Radfärg", "Alla"],
+      ["Meny Färg", "Inverterad"],
+      ["Meny Accent", "Tydlig"],
+      ["Typsnitt Brödtext", "Lora"],
+      ["Typsnitt Rubriker", "Geist"],
+      ["Talformat", "-1,234.50"],
+    ] as const) {
+      await option(name, choice).click();
+      await expect.element(option(name, choice), { message: name }).toBeChecked();
+    }
+    wait.end();
+    await expect.element(status()).toHaveTextContent("Sparat.");
+    expect(server.updateMyAppearance.mock.calls.map(([values]) => values)).toEqual([
+      {
+        ...DEFAULT_APPEARANCE,
+        mode: "system",
+        style: "vega",
+        base: "stone",
+        accent: "sky",
+        chart: "rose",
+        radius: "small",
+        density: "standard",
+        rowTint: "all",
+        menu: "inverted",
+        menuAccent: "bold",
+        body: "lora",
+        heading: "geist",
+        numberFormat: "comma-point",
+      },
+    ]);
+  });
+
   it("gives each save a key of its own", async () => {
     const wait = holdSaveWait();
     const server = appearanceServer();
@@ -125,6 +169,18 @@ describe("a choice in the theme switcher", () => {
     updateMyAppearance.mockImplementation(() => Promise.resolve(ownAppearance({ style: "vega" })));
     wait.end();
     await expect.element(status()).toHaveTextContent("Sparat.");
+  });
+
+  it("keeps a change that the server refuses for no field of its own, and says that it could not save", async () => {
+    const wait = holdSaveWait();
+    const server = appearanceServer();
+    await openFor(server);
+    server.updateMyAppearance.mockImplementationOnce(() => Promise.reject(refusal(422, "contrast-too-low", "Made up")));
+    await option("Temafärg", "Gul").click();
+    wait.end();
+    await expect.element(status()).toHaveTextContent(FAILED);
+    await expect.element(option("Temafärg", "Gul")).toBeChecked();
+    expect(document.querySelectorAll("[role=radiogroup][aria-invalid]")).toHaveLength(0);
   });
 
   it("keeps a change that cannot be saved, says so with an icon in the error's colour, and saves it with the next one", async () => {

@@ -39,7 +39,9 @@ import { setForcedColours } from "../../test/forced-colours.ts";
 import { renderApp } from "../../test/render-app.tsx";
 import { holdSaveWait } from "../../test/save-wait.ts";
 import { chooseInUserMenu, userMenuButton } from "../../test/user-menu.ts";
+import { useFrameAppearance } from "../app/appearance.ts";
 import { SAVE_AFTER_MS, useAppearanceChanges } from "../app/appearance-changes.tsx";
+import { usePersonLook } from "../app/person-look.tsx";
 import { TAB_CHANNEL } from "../app/tabs.ts";
 import { MENU, type MenuItem } from "./menu.ts";
 import { useOpenShortcuts } from "./shortcuts.tsx";
@@ -869,6 +871,32 @@ describe("Kortkommandon", () => {
       </Caught>,
     );
     expect(shown.container.querySelector("output[data-error]")?.getAttribute("data-error")).toBe("useAppearanceChanges needs an AppearanceChangesProvider.");
+  });
+
+  it("needs the frame around what shows or puts on the page the person's appearance", async () => {
+    function LostControls() {
+      useFrameAppearance();
+      return null;
+    }
+    function LostLook() {
+      usePersonLook("made-up", undefined);
+      return null;
+    }
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const shown = await render(
+      <>
+        <Caught>
+          <LostControls />
+        </Caught>
+        <Caught>
+          <LostLook />
+        </Caught>
+      </>,
+    );
+    expect([...shown.container.querySelectorAll("output[data-error]")].map((output) => output.getAttribute("data-error"))).toEqual([
+      "useFrameAppearance needs the frame's AppearanceContext.",
+      "usePersonLook needs a PersonLookProvider.",
+    ]);
   });
 
   it("needs the frame's Shortcuts to open Kortkommandon", async () => {

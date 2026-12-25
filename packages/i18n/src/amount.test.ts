@@ -7,7 +7,7 @@
 // as two different amounts.
 
 import { describe, expect, it } from "vitest";
-import { AmountFormatError, DECIMAL_SIGNS, GROUP_SIGNS, MINUS, amountOnScreen, editableAmount, formatAmount, minorUnits, parseAmount, type AmountFormatErrorCode } from "./amount.ts";
+import { AmountFormatError, DECIMAL_SIGNS, GROUP_SIGNS, MINUS, amountOnScreen, editableAmount, formatAmount, minorUnits, parseAmount, readAmount, type AmountFormatErrorCode } from "./amount.ts";
 
 /** The code points of a text, as U+XXXX. */
 function codePoints(text: string): string[] {
@@ -253,6 +253,22 @@ describe("parseAmount in the English form, comma-point", () => {
 
   it.each(["1,5", "1234,50", "1 234,50", "1.234,50", "1 234.50", "1\u00A0234.50"])("refuses %j, never reading it as another amount", (text) => {
     expect(codeOf(() => parseAmount(text, "SEK", "comma-point"))).toBe("bad-format");
+  });
+});
+
+describe("readAmount, what a field takes from a typed text", () => {
+  it.each([
+    ["1234,5", "SEK", "space-comma", { ok: true, minor: 123450n }],
+    ["-1,234.50", "SEK", "comma-point", { ok: true, minor: -123450n }],
+    ["1234,5", "SEK", "comma-point", { ok: false, code: "bad-format", message: expect.stringContaining("comma-point") as string }],
+    ["1234,505", "SEK", "space-comma", { ok: false, code: "too-many-decimals", message: expect.stringContaining("SEK") as string }],
+    ["1,234", "KWD", "space-comma", { ok: false, code: "ambiguous", message: expect.stringContaining("two different amounts") as string }],
+  ] as const)("gives for %s in %s and %s the amount, or why it is none, and does not throw", (text, currency, form, reading) => {
+    expect(readAmount(text, currency, form)).toEqual(reading);
+  });
+
+  it("throws for a currency that ISO 4217 does not hold, as parseAmount does: the mistake is the caller's, not the text's", () => {
+    expect(() => readAmount("1", "XYZ", "space-comma")).toThrow(expect.objectContaining({ code: "unknown-currency" }));
   });
 });
 
