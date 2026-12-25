@@ -13,18 +13,27 @@
 // once it has ended, whether it succeeded or failed, so the last change is
 // the one that the server holds. While they save, the status says so; a save
 // that fails, also while offline, keeps the change in this browser, and the
-// next change tries again. Once the last change is saved, the saved values
-// are the answer of getMyAppearance in the cache of the company that the tab
-// shows then, so nothing read before the save comes back, and the tab takes
-// another tab's later save at its next read of the session (appearance.ts).
+// next change tries again. What the server says of a value that it refuses
+// is kept with the setting that it names, whose control shows it. Once the
+// last change is saved, the saved values are the answer of getMyAppearance
+// in the cache of the company that the tab shows then, so nothing read
+// before the save comes back, and the tab takes another tab's later save at
+// its next read of the session (appearance.ts). "Återställ" shows the
+// default look at once and takes the person's own values away with
+// resetMyAppearance, with no wait, in the same queue: a change that waits is
+// dropped, and a save that runs ends first. resetMyAppearance answers with
+// nothing, and a person with no values of their own has NortFox's default
+// until a company can set a style (slice 4g), so the default is the answer
+// of getMyAppearance then.
 // A change of the person, a logout among them, drops what waits: no change
 // of the last person's is sent for the next. A session that could not be
 // read is no change of the person.
 
-import type { AppearanceValues, MyAppearance } from "@nortfox/client";
+import type { AppearanceValues, FieldProblem, MyAppearance } from "@nortfox/client";
+import { DEFAULT_APPEARANCE } from "@nortfox/engine";
 import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { keyedWrite } from "../api/call.ts";
+import { failureOf, keyedWrite, type Failure } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
 import { personOf, useSession } from "./session.tsx";
 
@@ -45,26 +54,39 @@ export const saveWait: { start: (end: () => void, ms: number) => number; stop: (
 /** What the status line of a save says: nothing yet, Sparar., Sparat., or that it could not save. */
 export type SaveStatus = "saving" | "saved" | "failed" | undefined;
 
-/** What shows of the changes: the values of the last one, until they are saved, and the status of their save. */
+/** What shows of the changes: the values of the last one, until they are saved, whose values they are, the status of their save, and what the server refused of them. */
 interface ShownChanges {
   readonly changed: AppearanceValues | undefined;
+  /** own while a change waits for its save, company while "Återställ" does; undefined once the server holds it. */
+  readonly source: MyAppearance["source"] | undefined;
   readonly status: SaveStatus;
+  /** The refusal's problems, each with the pointer of its setting, such as /style, until the next change. */
+  readonly problems: readonly FieldProblem[];
 }
 
 export interface AppearanceChanges extends ShownChanges {
   /** Puts new values on the page at once, every one of them, and saves them 400 ms after the last change. */
   readonly change: (values: AppearanceValues) => void;
+  /** Puts the default look on the page at once, and takes the person's own values away. */
+  readonly reset: () => void;
 }
 
-/** One person's saves: the wait of the last change, the save that runs, and the newest values, whose wait ended while it ran. */
+/** A write of the queue: the values that the page shows meanwhile and whose they are, and the call, which gives what getMyAppearance answers after it. */
+interface Write extends MyAppearance {
+  readonly send: () => Promise<MyAppearance>;
+}
+
+/** One person's saves: the wait of the last change, the write that runs, and the newest one, which came or whose wait ended while it ran. */
 interface Saves {
   wait: number | undefined;
   waiting: boolean;
   running: boolean;
-  due: AppearanceValues | undefined;
+  due: Write | undefined;
 }
 
-const NO_CHANGES: ShownChanges = { changed: undefined, status: undefined };
+const NO_CHANGES: ShownChanges = { changed: undefined, source: undefined, status: undefined, problems: [] };
+/** The change of a write, shown while it waits and runs. */
+const showing = ({ values, source }: Write): ShownChanges => ({ changed: values, source, status: "saving", problems: [] });
 const newSaves = (): Saves => ({ wait: undefined, waiting: false, running: false, due: undefined });
 
 const AppearanceChangesContext = createContext<AppearanceChanges | undefined>(undefined);
@@ -99,14 +121,15 @@ export function AppearanceChangesProvider({ children }: { readonly children: Rea
     },
     [],
   );
-  const change = useMemo(() => {
-    const save = async (mine: Saves, values: AppearanceValues): Promise<void> => {
+  const ways = useMemo(() => {
+    const save = async (mine: Saves, write: Write): Promise<void> => {
       mine.running = true;
       let saved: MyAppearance | undefined;
+      let failure: Failure | undefined;
       try {
-        saved = await keyedWrite((options) => client.updateMyAppearance(values, options)).run();
-      } catch {
-        // The change stays in this browser, and the next change tries again (theming.md).
+        saved = await write.send();
+      } catch (error) {
+        failure = failureOf(error);
       }
       mine.running = false;
       // A later change waits, whose own save moves the status and the values; or a new person came, and the save was another's.
@@ -120,32 +143,54 @@ export function AppearanceChangesProvider({ children }: { readonly children: Rea
         return;
       }
       if (saved === undefined) {
-        setShown({ changed: values, status: "failed" });
+        // The change stays in this browser, and the next change tries again (theming.md).
+        setShown({ ...showing(write), status: "failed", problems: failure?.kind === "refused" ? (failure.problem.errors ?? []) : [] });
         return;
       }
       // A read that runs may have begun before the save, whose answer is newer: the read is cancelled, which TanStack
       // Query does at once, and its answer is dropped.
       void cacheNow.current.cancelQueries({ queryKey: APPEARANCE_QUERY_KEY });
       cacheNow.current.setQueryData<MyAppearance>(APPEARANCE_QUERY_KEY, saved);
-      setShown({ changed: undefined, status: "saved" });
+      setShown({ ...NO_CHANGES, status: "saved" });
     };
-    return (values: AppearanceValues) => {
+    /** Sends the write now, or once the one that runs has ended. */
+    const next = (mine: Saves, write: Write) => {
+      if (mine.running) {
+        mine.due = write;
+      } else {
+        void save(mine, write);
+      }
+    };
+    /** Shows the write's values, and drops the change that waited before it. */
+    const show = (write: Write): Saves => {
       const mine = saves.current;
-      setShown({ changed: values, status: "saving" });
+      setShown(showing(write));
       saveWait.stop(mine.wait);
+      mine.waiting = false;
       mine.due = undefined;
+      return mine;
+    };
+    const change = (values: AppearanceValues) => {
+      const write: Write = { source: "own", values, send: () => keyedWrite((options) => client.updateMyAppearance(values, options)).run() };
+      const mine = show(write);
       mine.waiting = true;
       mine.wait = saveWait.start(() => {
         mine.waiting = false;
-        if (mine.running) {
-          mine.due = values;
-        } else {
-          void save(mine, values);
-        }
+        next(mine, write);
       }, SAVE_AFTER_MS);
     };
+    const reset = () => {
+      const none: MyAppearance = { source: "company", values: DEFAULT_APPEARANCE };
+      const send = async () => {
+        await keyedWrite((options) => client.resetMyAppearance(options)).run();
+        return none;
+      };
+      const write: Write = { ...none, send };
+      next(show(write), write);
+    };
+    return { change, reset };
   }, [client]);
-  const value = useMemo<AppearanceChanges>(() => ({ ...shown, change }), [shown, change]);
+  const value = useMemo<AppearanceChanges>(() => ({ ...shown, ...ways }), [shown, ways]);
   return <AppearanceChangesContext value={value}>{children}</AppearanceChangesContext>;
 }
 

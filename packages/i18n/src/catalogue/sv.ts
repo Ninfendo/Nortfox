@@ -90,7 +90,7 @@ export const sv = {
   "companies.leave-failed": "Servern svarade inte som väntat. Du är inte bortkopplad.",
 
   // The frame (app-shell.md): the toggle under 768 px, the menu's group
-  // "Inställningar", which slice 2d's part 5 fills, and the you-may-not look
+  // "Inställningar", which holds "Mitt utseende", and the you-may-not look
   // of an address whose permission the person lacks (rules.md, section 5;
   // plan D44). The you-may-not texts and the failure's text are NortFox's
   // own, provisional.
@@ -248,6 +248,7 @@ export const sv = {
   "appearance.saved": "Sparat.",
   "appearance.save-failed": "Kunde inte spara. Ändringen gäller i den här webbläsaren tills den sparas.",
   "appearance.read-failed": "Servern svarade inte som väntat. Inställningen kunde inte visas.",
+  "appearance.look-failed": "Servern svarade inte som väntat. Utseendet kunde inte visas.",
   "frame.offline": "Du är offline. Det du ser finns kvar, men det som kräver servern väntar tills anslutningen är tillbaka.",
   "companies.offline": "Du är offline. Att välja ett företag kräver anslutning.",
 
@@ -657,7 +658,32 @@ export const sv = {
   "appearance.lock.dark-inverted-menu": "I mörkt läge visas menyn i standardfärg.",
   "appearance.lock.translucent-menu-accent": "En meny av glas har alltid diskret markering.",
   "appearance.lock.numbers-in-inter": "Typsnittet saknar tabellsiffror. Belopp i kolumner visas i Inter.",
-  // The heading of each of the switcher's settings, by its field in AppearanceValues: theming.md's words, in
-  // its control order.
+  // The heading of each of the switcher's settings, and of the groups Tabeller, Meny and Typsnitt, in
+  // theming.md's words and control order.
   "appearance.setting.mode": "Läge",
+  "appearance.setting.style": "Stil",
+  "appearance.setting.base": "Basfärg",
+  "appearance.setting.accent": "Temafärg",
+  "appearance.setting.chart": "Diagramfärger",
+  "appearance.setting.radius": "Hörn",
+  "appearance.setting.tables": "Tabeller",
+  "appearance.setting.density": "Täthet",
+  "appearance.setting.row-tint": "Radfärg",
+  "appearance.setting.menu": "Meny",
+  "appearance.setting.menu-colour": "Färg",
+  "appearance.setting.menu-accent": "Accent",
+  "appearance.setting.fonts": "Typsnitt",
+  "appearance.setting.body": "Brödtext",
+  "appearance.setting.heading": "Rubriker",
+  // The switcher itself, in the side panel and on its page (theming.md, The switcher): the panel's name, which
+  // the user menu's entry has too, the page's name, what stands for Hörn in a style with square corners, the
+  // note of a font without tabular digits, whose name it gives, and the footer.
+  "appearance.title": "Utseende",
+  "appearance.page-title": "Mitt utseende",
+  "appearance.square-corners": "Raka hörn",
+  "appearance.numbers-in-inter": "{font} saknar tabellsiffror. Belopp i kolumner visas i Inter.",
+  "appearance.source.company": "Följer företagets stil",
+  "appearance.source.own": "Egna inställningar",
+  "appearance.open-as-page": "Öppna som sida",
+  "appearance.reset": "Återställ",
 } as const;

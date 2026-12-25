@@ -10,9 +10,11 @@
 // item at every open, a click's too: the header with the name, the company,
 // and "Systemadministratör" as a badge where the person is one there, which
 // getMe's membership tells, so no badge shows until it answers or when it
-// fails; then "Språk" with the current language, "Kortkommandon" with ?, a
-// separator, and "Logga ut från NortFox". "Utseende" comes with slice 2d's
-// part 5, and "Hantera NortFox ID" with slice 2g. "Språk" expands two radio
+// fails; then "Utseende", which opens the side panel (appearance/panel.tsx),
+// or on "Mitt utseende", which has the same controls, puts focus on the
+// page's content; "Språk" with the current language, "Kortkommandon" with
+// ?, a separator, and "Logga ut från NortFox". "Hantera NortFox ID" comes
+// with slice 2g. "Språk" expands two radio
 // items in the same menu, Svenska and Engelska: choosing one saves it at
 // once with updateMe, loads its texts, changes the screen with no reload,
 // and closes the menu; the frame confirms it in a status, and shows a
@@ -22,8 +24,8 @@
 // above the routes). While either runs, its entry keeps its label, with a
 // spinner in place of its icon and aria-busy (rules.md, section 5): the
 // logout takes no click then, and Språk still does. The language is the person's, in every company. Under
-// 768 px the menu is in the sheet, and choosing a language or the logout
-// closes the sheet too, so the confirmation or the failure at the top of the
+// 768 px the menu is in the sheet, and choosing Utseende, a language or the
+// logout closes the sheet too, so the confirmation or the failure at the top of the
 // content area is seen, and focus goes to the sheet's toggle, "Öppna menyn"
 // (app-shell.md: choosing an item closes it). While the browser is offline,
 // Språk's items and the logout say "Kräver anslutning" and send nothing. The
@@ -49,7 +51,7 @@ import {
   TooltipTrigger,
   useSidebar,
 } from "@nortfox/ui";
-import { ChevronsUpDown, Keyboard, Languages, LogOut } from "lucide-react";
+import { ChevronsUpDown, Keyboard, Languages, LogOut, Palette } from "lucide-react";
 import { useId, useRef, useState, type RefObject } from "react";
 import { useOnline } from "../app/online.ts";
 import type { LanguageChange, Logout } from "../app/person-actions.tsx";
@@ -64,20 +66,25 @@ export interface UserMenuProps {
   readonly me: Me | undefined;
   readonly language: LanguageChange;
   readonly logout: Logout;
+  /** Opens the side panel "Utseende"; undefined on the page that has its controls. */
+  readonly openAppearance: (() => void) | undefined;
+  /** The menu's button, which the side panel gives focus back to. */
+  readonly buttonRef: RefObject<HTMLButtonElement | null>;
   /** The sheet's toggle, "Öppna menyn", where focus goes when a choice in the menu closed the sheet. */
   readonly toggle: RefObject<HTMLButtonElement | null>;
 }
 
-export function UserMenu({ session, me, language, logout, toggle }: UserMenuProps) {
+export function UserMenu({ session, me, language, logout, openAppearance, buttonRef, toggle }: UserMenuProps) {
   const { t } = useTexts();
   const { online } = useOnline();
   const { openNarrow, setOpenNarrow, state, narrow } = useSidebar();
   const openShortcuts = useOpenShortcuts();
-  const button = useRef<HTMLButtonElement>(null);
   const first = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   // Whether a choice closed the sheet as well as the menu: focus goes to the sheet's toggle then.
   const sheetClosed = useRef(false);
+  // Whether Utseende was chosen on the page that has its controls: focus goes to the page's content then.
+  const toContent = useRef(false);
   /** Closes the sheet under 768 px, when the menu stands in it, since choosing an item closes it. */
   const leaveSheet = () => {
     if (openNarrow) {
@@ -107,7 +114,7 @@ export function UserMenu({ session, me, language, logout, toggle }: UserMenuProp
     >
       <Tooltip disabled={open || state === "expanded" || narrow} disableHoverablePopup>
         <MenuTrigger
-          ref={button}
+          ref={buttonRef}
           render={
             <TooltipTrigger
               render={
@@ -133,11 +140,16 @@ export function UserMenu({ session, me, language, logout, toggle }: UserMenuProp
       <MenuContent
         side="top"
         align="start"
-        // Every open, a click's too, puts focus on the first item, Språk (app-shell.md).
+        // Every open, a click's too, puts focus on the first item, Utseende (app-shell.md).
         initialFocus={() => first.current}
         finalFocus={() => {
           const closed = sheetClosed.current;
           sheetClosed.current = false;
+          if (toContent.current) {
+            toContent.current = false;
+            document.getElementById("content")?.focus();
+            return false;
+          }
           return closed ? toggle.current : true;
         }}
         className="w-[272px] max-w-[calc(100vw-2rem)]"
@@ -151,6 +163,19 @@ export function UserMenu({ session, me, language, logout, toggle }: UserMenuProp
         <MenuGroup>
           <MenuItem
             ref={first}
+            onClick={() => {
+              leaveSheet();
+              if (openAppearance === undefined) {
+                toContent.current = true;
+              } else {
+                openAppearance();
+              }
+            }}
+          >
+            <Palette aria-hidden />
+            <span className="flex-1">{t("appearance.title")}</span>
+          </MenuItem>
+          <MenuItem
             closeOnClick={false}
             aria-expanded={languages}
             aria-busy={language.chosen !== undefined || undefined}
@@ -181,7 +206,7 @@ export function UserMenu({ session, me, language, logout, toggle }: UserMenuProp
           )}
           <MenuItem
             onClick={() => {
-              openShortcuts(button.current);
+              openShortcuts(buttonRef.current);
             }}
           >
             <Keyboard aria-hidden />

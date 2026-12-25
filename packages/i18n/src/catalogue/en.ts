@@ -213,6 +213,7 @@ export const en = {
   "appearance.saved": "Saved.",
   "appearance.save-failed": "Could not save. The change applies in this browser until it is saved.",
   "appearance.read-failed": "The server did not answer as expected. The setting could not be shown.",
+  "appearance.look-failed": "The server did not answer as expected. Your appearance could not be shown.",
   "frame.offline": "You are offline. What you see stays, but what needs the server waits until the connection is back.",
   "companies.offline": "You are offline. Choosing a company needs a connection.",
 
@@ -599,6 +600,29 @@ export const en = {
   "appearance.lock.dark-inverted-menu": "In dark mode the menu shows in its default colour.",
   "appearance.lock.translucent-menu-accent": "A glass menu always has the subtle highlight.",
   "appearance.lock.numbers-in-inter": "The font has no tabular digits. Amounts in columns show in Inter.",
-  // The heading of each setting.
+  // The heading of each setting, and of its group.
   "appearance.setting.mode": "Mode",
+  "appearance.setting.style": "Style",
+  "appearance.setting.base": "Base colour",
+  "appearance.setting.accent": "Theme colour",
+  "appearance.setting.chart": "Chart colours",
+  "appearance.setting.radius": "Corners",
+  "appearance.setting.tables": "Tables",
+  "appearance.setting.density": "Density",
+  "appearance.setting.row-tint": "Row colour",
+  "appearance.setting.menu": "Menu",
+  "appearance.setting.menu-colour": "Colour",
+  "appearance.setting.menu-accent": "Accent",
+  "appearance.setting.fonts": "Fonts",
+  "appearance.setting.body": "Body text",
+  "appearance.setting.heading": "Headings",
+  // The switcher itself.
+  "appearance.title": "Appearance",
+  "appearance.page-title": "My appearance",
+  "appearance.square-corners": "Square corners",
+  "appearance.numbers-in-inter": "{font} has no tabular digits. Amounts in columns show in Inter.",
+  "appearance.source.company": "Follows the company's style",
+  "appearance.source.own": "Own settings",
+  "appearance.open-as-page": "Open as a page",
+  "appearance.reset": "Reset",
 } as const satisfies Catalogue;

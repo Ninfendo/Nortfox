@@ -101,6 +101,17 @@
     @apply bg-background font-sans text-foreground;
   }
 
+  /* Every heading, a dialog's title among them, takes the person's heading
+     font (docs/design/theming.md, Typsnitt). */
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    @apply font-heading;
+  }
+
   /*
    * Until the first look is on the page, the page is blank, and takes the
    * browser's own light or dark: a dark browser shows no white page while

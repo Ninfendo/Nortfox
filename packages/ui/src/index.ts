@@ -9,7 +9,7 @@ export { BRANDS, BrandLogo, type Brand } from "./brands/logo.tsx";
 export { SignInButton, type SignInButtonProps } from "./brands/sign-in-button.tsx";
 export { cn, type WithClassName } from "./cn.ts";
 export { Button, buttonVariants, type ButtonProps } from "./components/button.tsx";
-export { Checkbox, RadioGroup, RadioGroupItem, Switch } from "./components/choice.tsx";
+export { Checkbox, RadioGroup, RadioGroupItem, RadioOption, RadioSwatch, RadioTile, Switch } from "./components/choice.tsx";
 export {
   Combobox,
   ComboboxContent,

@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The small shape on a style's tile in the theme switcher (docs/design/
+// theming.md, The switcher): a card with a line of text, a field and a
+// button, at half their size, with the corners, the height and the shadow
+// that the style's own file gives them (packages/ui/vendor/shadcn, at the
+// base colours' radius of 10 px). It is drawn in the page's own colours, so
+// it shows the style's shape alone. The numbers are a picture of those
+// files, not a rule: no screen reads them.
+
+import type { Style } from "@nortfox/engine";
+import { cn } from "@nortfox/ui";
+
+interface Shape {
+  /** The card's corners, in px of the picture. */
+  readonly card: number;
+  /** The corners of the field and the button. */
+  readonly control: number;
+  /** The height of the field and the button. */
+  readonly height: number;
+  readonly shadow: boolean;
+}
+
+const SHAPES: Readonly<Record<Style, Shape>> = {
+  vega: { card: 7, control: 4, height: 18, shadow: true },
+  nova: { card: 7, control: 5, height: 16, shadow: false },
+  maia: { card: 9, control: 9, height: 18, shadow: false },
+  lyra: { card: 0, control: 0, height: 16, shadow: false },
+  mira: { card: 5, control: 4, height: 14, shadow: false },
+  luma: { card: 13, control: 9, height: 18, shadow: true },
+  sera: { card: 0, control: 0, height: 20, shadow: true },
+  rhea: { card: 9, control: 8, height: 16, shadow: true },
+};
+
+export function StyleShape({ of }: { readonly of: Style }) {
+  const { card, control, height, shadow } = SHAPES[of];
+  const part = { borderRadius: control, height };
+  return (
+    <span className={cn("flex h-12 w-full max-w-[72px] flex-col justify-center gap-1.5 border border-border bg-card p-2", shadow && "shadow-sm")} style={{ borderRadius: card }}>
+      <span className="h-1 w-8 shrink-0 rounded-full bg-muted-foreground" />
+      <span className="flex gap-1">
+        <span className="min-w-0 flex-1 border border-input" style={part} />
+        <span className="w-5 shrink-0 bg-primary" style={part} />
+      </span>
+    </span>
+  );
+}

@@ -197,6 +197,19 @@ describe("the frame", () => {
     }
   });
 
+  it("holds Startsida and, under Inställningar, Mitt utseende, whose page opens for a person with no permission in the company", async () => {
+    const { location } = await renderApp(rechoiceClient([], []).client, "/");
+    await expect.element(menu()).toBeVisible();
+    expect(menu().getByRole("link").elements().map((link) => link.textContent)).toEqual(["Startsida", "Mitt utseende"]);
+    const mine = menu().getByRole("group", { name: "Inställningar" }).getByRole("link", { name: "Mitt utseende" });
+    expect(mine.element().getAttribute("href")).toBe("/settings/appearance");
+    await mine.click();
+    await expect.poll(location).toBe("/settings/appearance");
+    await expect.element(page.getByRole("heading", { level: 1, name: "Mitt utseende" })).toBeVisible();
+    await expect.element(mine).toHaveAttribute("aria-current", "page");
+    await expect.element(page.getByRole("radiogroup", { name: "Läge" })).toBeVisible();
+  });
+
   it.each(["/test/own/", "/TEST/OWN"])("marks the current entry and shows its title at %s, as the routes match it", async (path) => {
     await renderFrame(path, []);
     await expect.element(page.getByRole("heading", { level: 1, name: t("companies.title") })).toBeVisible();

@@ -7,8 +7,9 @@
 // first item after a click or a key: the header with the name, the company,
 // and "Systemadministratör" as a badge where getMe's membership has an admin
 // level, so none shows before getMe answers, when it fails, or for a member
-// who is none; then Språk with the current language, Kortkommandon with ?,
-// a separator, and "Logga ut från NortFox". Språk expands Svenska and
+// who is none; then Utseende, which opens the side panel
+// (appearance/panel.browser.test.tsx), Språk with the current language,
+// Kortkommandon with ?, a separator, and "Logga ut från NortFox". Språk expands Svenska and
 // Engelska as radio items: choosing one calls updateMe with a key, loads its
 // texts, and the page is in that language at once, <html lang> too, with
 // the menu closed and a confirmation in the frame's status. A failure shows
@@ -86,7 +87,7 @@ describe("the user menu", () => {
     expect(document.querySelector("[data-sidebar=footer]")?.contains(button.element())).toBe(true);
   });
 
-  it("opens upward as a menu of 272 px: the name, the company, the badge of a system administrator, and Språk, Kortkommandon and Logga ut in order", async () => {
+  it("opens upward as a menu of 272 px: the name, the company, the badge of a system administrator, and Utseende, Språk, Kortkommandon and Logga ut in order", async () => {
     await page.viewport(1280, 800);
     await renderApp(frameClient(() => Promise.resolve(adminMe(SESSION_IN_COMPANY))), "/");
     await openUserMenu();
@@ -98,10 +99,11 @@ describe("the user menu", () => {
     // The header, the first of the menu's parts, holds these alone: no e-mail address, as on the button (D54).
     expect(menu.element().firstElementChild?.textContent).toBe(`${SESSION.user.name}${COMPANY.name}${t("companies.system-administrator")}`);
     expect(menu.element().textContent).not.toContain(SESSION.user.email);
-    // A separator under the header and one before the logout, and none of part 5's or slice 2g's entries yet.
+    // A separator under the header and one before the logout, and none of slice 2g's entries yet.
     const parts = [...menu.element().querySelectorAll("[role=separator], [role=menuitem]")];
     expect(parts.map((part) => (part.getAttribute("role") === "separator" ? "a separator" : part.textContent))).toEqual([
       "a separator",
+      t("appearance.title"),
       `${t("user-menu.language")}${t("language.sv")}`,
       `${t("user-menu.shortcuts")}${t("shortcuts.key.help")}`,
       "a separator",
@@ -111,7 +113,7 @@ describe("the user menu", () => {
     await expect.element(userMenuButton()).toHaveFocus();
   });
 
-  it.each(["a click", "Enter"] as const)("opens with focus on its first item, Språk, after %s, and the arrows move on from there (app-shell.md)", async (how) => {
+  it.each(["a click", "Enter"] as const)("opens with focus on its first item, Utseende, after %s, and the arrows move on from there (app-shell.md)", async (how) => {
     await page.viewport(1280, 800);
     await renderApp(frameClient(), "/");
     const button = userMenuButton();
@@ -123,11 +125,23 @@ describe("the user menu", () => {
       await userEvent.keyboard("{Enter}");
     }
     await expect.element(page.getByRole("menu")).toBeVisible();
-    await expect.element(page.getByRole("menuitem", { name: starting(t("user-menu.language")) })).toHaveFocus();
+    await expect.element(page.getByRole("menuitem", { name: t("appearance.title") })).toHaveFocus();
     await userEvent.keyboard("{ArrowDown}");
-    await expect.element(page.getByRole("menuitem", { name: starting(t("user-menu.shortcuts")) })).toHaveFocus();
-    await userEvent.keyboard("{ArrowUp}");
     await expect.element(page.getByRole("menuitem", { name: starting(t("user-menu.language")) })).toHaveFocus();
+    await userEvent.keyboard("{ArrowUp}");
+    await expect.element(page.getByRole("menuitem", { name: t("appearance.title") })).toHaveFocus();
+  });
+
+  it.each([360, 1280])("opens the side panel Utseende from its first item at %i px, with the menu closed", async (width) => {
+    await page.viewport(width, 800);
+    await renderApp(frameClient(), "/");
+    await openUserMenu();
+    await expect.element(page.getByRole("menuitem", { name: t("appearance.title") })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    const panel = page.getByRole("dialog", { name: t("appearance.title"), exact: true });
+    await expect.element(panel).toBeVisible();
+    await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+    await expect.element(panel.getByRole("button", { name: t("dialog.close") })).toHaveFocus();
   });
 
   it("shows no badge before getMe answers, and none when it fails", async () => {

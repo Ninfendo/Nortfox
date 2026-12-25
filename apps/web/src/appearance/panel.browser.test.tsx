@@ -1,0 +1,555 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The theme switcher (issue #13, I33; plan 2.10; D13, D33; docs/design/
+// theming.md, The switcher), in the side panel "Utseende" that the user
+// menu opens and on the page "Mitt utseende". Both show every setting in
+// theming.md's order, each a radio group whose options say aria-checked,
+// with the swatches named by their colour and the chosen name written
+// beside the heading. A setting that another one locks shows its value, or
+// the options that cannot be picked, with the reason, and gets the saved
+// value back when the lock goes. The footer says whose values they are,
+// opens the page and takes the person's own values away.
+// The panel is 420 px at the right edge and not modal: the page beside it
+// stays in use, Tab leaves it, and Esc closes the menu or the dialog over
+// it before the panel. Under 768 px it covers the screen as a modal sheet,
+// with its header and its footer in view. It stays open when the company
+// changes, with focus on the switcher, and closes when the person leaves the
+// frame or changes. What the panel saves is appearance/save.browser.test.tsx.
+
+import type { AppearanceValues, MyAppearance, Session } from "@nortfox/client";
+import { APPEARANCE_SETTINGS, BASE_COLOURS, DEFAULT_APPEARANCE, HUES } from "@nortfox/engine";
+import { sv, translator, type TextKey } from "@nortfox/i18n";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { appearanceServer, ownAppearance } from "../../test/appearance-server.ts";
+import { setColourScheme } from "../../test/colour-scheme.ts";
+import { motionEnded } from "../../test/contrast.ts";
+import { ANOTHER_IN_COMPANY, COMPANY, COMPANY_B, SESSION_IN_B, SESSION_IN_COMPANY, companiesPage, deferred, meIn, refusal } from "../../test/fake-client.ts";
+import { dropped, goOffline, goOnline } from "../../test/online.ts";
+import { renderApp } from "../../test/render-app.tsx";
+import { coveredOrHidden } from "../../test/seen.ts";
+import { closePanel, lockedSetting, openPanel, option, panel, setting } from "../../test/switcher.ts";
+import { chooseInUserMenu, openUserMenu, userMenuButton } from "../../test/user-menu.ts";
+import { TAB_CHANNEL } from "../app/tabs.ts";
+
+const texts = translator("sv", sv);
+const { t } = texts;
+const word = (key: string) => texts.text({ key: key as TextKey });
+
+const PAGE = "/settings/appearance";
+
+/** Each radio group's name, in theming.md's order, with the setting that it changes. */
+const SETTINGS = [
+  ["Läge", "mode"],
+  ["Stil", "style"],
+  ["Basfärg", "base"],
+  ["Temafärg", "accent"],
+  ["Diagramfärger", "chart"],
+  ["Hörn", "radius"],
+  ["Tabeller Täthet", "density"],
+  ["Tabeller Radfärg", "rowTint"],
+  ["Meny Färg", "menu"],
+  ["Meny Accent", "menuAccent"],
+  ["Typsnitt Brödtext", "body"],
+  ["Typsnitt Rubriker", "heading"],
+] as const;
+
+/** The start of the key of a setting's option names in the catalogue. */
+const NAMES: Readonly<Record<string, string>> = {
+  mode: "appearance.mode",
+  style: "appearance.style",
+  base: "appearance.colour",
+  accent: "appearance.colour",
+  chart: "appearance.colour",
+  radius: "appearance.radius",
+  density: "appearance.density",
+  rowTint: "appearance.row-tint",
+  menu: "appearance.menu",
+  menuAccent: "appearance.menu-accent",
+  body: "appearance.font",
+  heading: "appearance.font",
+};
+
+/** The names of a setting's options, in the catalogue's order, with a colour's own grey first. */
+function optionsOf(id: (typeof SETTINGS)[number][1]): string[] {
+  if (id === "accent" || id === "chart") {
+    return [DEFAULT_APPEARANCE.base, ...HUES].map((colour) => word(`appearance.colour.${colour}`));
+  }
+  return APPEARANCE_SETTINGS[id].map((value) => (value === "inherit" ? t("appearance.heading.inherit") : word(`${String(NAMES[id])}.${value}`)));
+}
+
+/** The name that `labelled` takes from the elements that aria-labelledby gives, or from aria-label. */
+function nameOf(labelled: Element): string {
+  const by = labelled.getAttribute("aria-labelledby");
+  if (by === null) {
+    return labelled.getAttribute("aria-label") ?? "";
+  }
+  return by
+    .split(" ")
+    .map((id) => document.getElementById(id)?.textContent ?? "")
+    .join(" ");
+}
+
+/** The radio groups of the page's side panel, or of its content. */
+const groups = () => [...document.querySelectorAll("[role=radiogroup]")];
+
+/** Shows the switcher in the side panel, opened from the user menu, or on its page. */
+async function show(place: "the panel" | "Mitt utseende", saved?: MyAppearance, more?: Parameters<typeof appearanceServer>[1]) {
+  const server = appearanceServer(saved, more);
+  const app = await renderApp(server.client, place === "the panel" ? "/" : PAGE);
+  if (place === "the panel") {
+    await openPanel();
+  } else {
+    await expect.element(setting("Läge")).toBeVisible();
+  }
+  return { ...server, ...app };
+}
+
+const startOfName = (name: string) => new RegExp(`^${name}`, "u");
+const switcher = (name = COMPANY.name) => page.getByRole("button", { name: startOfName(name) });
+const reasonOf = (group: Element) =>
+  (group.getAttribute("aria-describedby") ?? "")
+    .split(" ")
+    .map((id) => document.getElementById(id)?.textContent ?? "")
+    .join(" ");
+
+beforeEach(async () => {
+  await page.viewport(1280, 800);
+});
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  // The data cache hears the browser's online event too, and pauses its reads while offline: the next test starts online.
+  window.dispatchEvent(new Event("online"));
+  await setColourScheme("light");
+  await page.viewport(1280, 800);
+});
+
+describe.each(["the panel", "Mitt utseende"] as const)("the switcher in %s (I33)", (place) => {
+  it("shows every setting in theming.md's order, each a radio group whose saved value alone has aria-checked", async () => {
+    await show(place);
+    expect(groups().map(nameOf)).toEqual(SETTINGS.map(([name]) => name));
+    for (const [name, id] of SETTINGS) {
+      const radios = [...setting(name).element().querySelectorAll("[role=radio]")];
+      expect(radios.map((radio) => nameOf(radio) || radio.textContent), name).toEqual(optionsOf(id));
+      const checked = radios.filter((radio) => radio.getAttribute("aria-checked") === "true");
+      expect(checked, name).toHaveLength(1);
+      expect(radios.every((radio) => radio.hasAttribute("aria-checked")), name).toBe(true);
+    }
+    await expect.element(option("Läge", "Ljust")).toBeChecked();
+    await expect.element(option("Stil", "Nova")).toBeChecked();
+    await expect.element(option("Temafärg", "Neutral")).toBeChecked();
+    await expect.element(option("Typsnitt Rubriker", "Samma som brödtext")).toBeChecked();
+  });
+
+  it("is one Tab stop for each setting, and the arrows move and choose", async () => {
+    const { updateMyAppearance } = await show(place);
+    (option("Läge", "Ljust").element() as HTMLElement).focus();
+    await userEvent.keyboard("{ArrowRight}");
+    await expect.element(option("Läge", "Mörkt")).toHaveFocus();
+    await expect.element(option("Läge", "Mörkt")).toBeChecked();
+    await userEvent.keyboard("{Tab}");
+    await expect.element(option("Stil", "Nova")).toHaveFocus();
+    await userEvent.keyboard("{Tab}");
+    await expect.element(option("Basfärg", "Neutral")).toHaveFocus();
+    await expect.poll(() => updateMyAppearance.mock.calls.length).toBe(1);
+  });
+
+  it("names each swatch with its colour, and writes the chosen name beside the heading", async () => {
+    await show(place, ownAppearance({ base: "stone", accent: "sky", chart: "rose" }));
+    for (const [name, chosen, own] of [
+      ["Basfärg", "Sten", undefined],
+      ["Temafärg", "Himmelsblå", "Sten"],
+      ["Diagramfärger", "Ros", "Sten"],
+    ] as const) {
+      const swatches = [...setting(name).element().querySelectorAll("[role=radio]")].map(nameOf);
+      expect(swatches).toEqual(own === undefined ? BASE_COLOURS.map((colour) => word(`appearance.colour.${colour}`)) : [own, ...HUES.map((colour) => word(`appearance.colour.${colour}`))]);
+      await expect.element(option(name, chosen)).toBeChecked();
+      const heading = page.getByRole("heading", { name, exact: true }).element();
+      expect(heading.parentElement?.textContent).toBe(`${name}${chosen}`);
+    }
+  });
+
+  it("moves the theme colour and the charts to the new base's own grey when they have a grey, and keeps a hue", async () => {
+    const { updateMyAppearance } = await show(place, ownAppearance({ accent: "neutral", chart: "green" }));
+    await option("Basfärg", "Oliv").click();
+    await expect.element(option("Temafärg", "Oliv")).toBeChecked();
+    await expect.element(option("Diagramfärger", "Grön")).toBeChecked();
+    expect(option("Temafärg", "Neutral").elements()).toEqual([]);
+    await expect.poll(() => updateMyAppearance.mock.calls.length).toBe(1);
+    expect(updateMyAppearance.mock.calls[0]?.[0]).toMatchObject({ base: "olive", accent: "olive", chart: "green" });
+  });
+
+  it.each([
+    ["Lyra", "Stilen Lyra har alltid raka hörn."],
+    ["Sera", "Stilen Sera har alltid raka hörn."],
+  ])("shows Raka hörn and its reason for Hörn in the style %s, and the saved value again when the lock goes", async (style, reason) => {
+    const { updateMyAppearance } = await show(place, ownAppearance({ radius: "small" }));
+    await expect.element(option("Hörn", "Små")).toBeChecked();
+    await option("Stil", style).click();
+    await expect.element(lockedSetting("Hörn")).toBeVisible();
+    expect(setting("Hörn").elements()).toEqual([]);
+    expect(lockedSetting("Hörn").getByText("Raka hörn").elements()).toHaveLength(1);
+    expect(reasonOf(lockedSetting("Hörn").element())).toBe(reason);
+    await option("Stil", "Vega").click();
+    await expect.element(option("Hörn", "Små")).toBeChecked();
+    await expect.poll(() => updateMyAppearance.mock.calls.at(-1)?.[0]).toMatchObject({ style: "vega", radius: "small" });
+  });
+
+  it("shows Stora in the style Rhea with its reason, but does not let it be picked, and shows the style's own in its place", async () => {
+    await show(place, ownAppearance({ style: "rhea", radius: "large" }));
+    await expect.element(option("Hörn", "Stilens")).toBeChecked();
+    await expect.element(option("Hörn", "Stora")).toHaveAttribute("aria-disabled", "true");
+    const reason = "Stilen Rhea tillåter inte stora radier.";
+    expect(reasonOf(setting("Hörn").element())).toBe(reason);
+    await expect.element(page.getByText(reason)).toBeVisible();
+    await option("Hörn", "Stora").click({ force: true });
+    await expect.element(option("Hörn", "Stilens")).toBeChecked();
+    await option("Stil", "Nova").click();
+    await expect.element(option("Hörn", "Stora")).toBeChecked();
+    expect(reasonOf(setting("Hörn").element())).toBe("");
+  });
+
+  it("shows the standard menu for an inverted one in Mörkt, whose two inverted choices cannot be picked, with the reason, and the saved one again in Ljust", async () => {
+    await show(place, ownAppearance({ mode: "dark", menu: "inverted" }));
+    const reason = "I mörkt läge visas menyn i standardfärg.";
+    await expect.element(option("Meny Färg", "Standard")).toBeChecked();
+    for (const [name, disabled] of [
+      ["Standard", false],
+      ["Inverterad", true],
+      ["Glas", false],
+      ["Inverterat glas", true],
+    ] as const) {
+      expect(option("Meny Färg", name).element().getAttribute("aria-disabled") === "true", name).toBe(disabled);
+    }
+    expect(reasonOf(setting("Meny Färg").element())).toBe(reason);
+    await option("Läge", "Ljust").click();
+    await expect.element(option("Meny Färg", "Inverterad")).toBeChecked();
+    await expect.element(option("Meny Färg", "Inverterad")).not.toHaveAttribute("aria-disabled", "true");
+    expect(page.getByText(reason).elements()).toEqual([]);
+  });
+
+  it("lets an inverted menu be picked in System, which may be light, with the reason under it while it is chosen", async () => {
+    await show(place, ownAppearance({ mode: "system" }));
+    const reason = "I mörkt läge visas menyn i standardfärg.";
+    expect(reasonOf(setting("Meny Färg").element())).toBe("");
+    await option("Meny Färg", "Inverterad").click();
+    await expect.element(option("Meny Färg", "Inverterad")).toBeChecked();
+    expect(reasonOf(setting("Meny Färg").element())).toBe(reason);
+  });
+
+  it.each(["Glas", "Inverterat glas"])("shows Diskret and its reason for Accent with the menu %s, and Tydlig again when the lock goes", async (glass) => {
+    await show(place, ownAppearance({ menuAccent: "bold" }));
+    await expect.element(option("Meny Accent", "Tydlig")).toBeChecked();
+    await option("Meny Färg", glass).click();
+    await expect.element(lockedSetting("Meny Accent")).toBeVisible();
+    expect(setting("Meny Accent").elements()).toEqual([]);
+    expect(lockedSetting("Meny Accent").getByText("Diskret", { exact: true }).elements()).toHaveLength(1);
+    expect(reasonOf(lockedSetting("Meny Accent").element())).toBe("En meny av glas har alltid diskret markering.");
+    await option("Meny Färg", "Standard").click();
+    await expect.element(option("Meny Accent", "Tydlig")).toBeChecked();
+  });
+
+  it("says in the footer whose values they are, and gives the default back with Återställ", async () => {
+    const { resetMyAppearance } = await show(place, ownAppearance({ style: "maia", accent: "blue" }));
+    await expect.element(page.getByText("Egna inställningar")).toBeVisible();
+    await page.getByRole("button", { name: "Återställ" }).click();
+    await expect.element(option("Stil", "Nova")).toBeChecked();
+    await expect.element(option("Temafärg", "Neutral")).toBeChecked();
+    await expect.element(page.getByText("Följer företagets stil")).toBeVisible();
+    expect(page.getByText("Egna inställningar").elements()).toEqual([]);
+    expect(resetMyAppearance).toHaveBeenCalledTimes(1);
+    await option("Temafärg", "Lila").click();
+    await expect.element(page.getByText("Egna inställningar")).toBeVisible();
+  });
+
+  it("shows the failure of a first read in place of the controls, and the controls once Försök igen has read the values", async () => {
+    let answer = deferred<MyAppearance>();
+    const server = appearanceServer(undefined, { getMyAppearance: () => answer.promise });
+    await renderApp(server.client, place === "the panel" ? "/" : PAGE);
+    if (place === "the panel") {
+      await chooseInUserMenu("Utseende");
+      await expect.element(panel()).toBeVisible();
+    }
+    // Nothing is told before the values come: no control, and nobody's values in the footer.
+    expect(groups()).toEqual([]);
+    expect(page.getByRole("button", { name: "Återställ" }).elements()).toEqual([]);
+    answer.reject(refusal(500, "internal-error", t("problem.internal-error")));
+    const alert = page.getByRole("alert");
+    await expect.element(alert.getByText(t("appearance.look-failed"))).toBeVisible();
+    answer = deferred<MyAppearance>();
+    await alert.getByRole("button", { name: t("outside.retry") }).click();
+    answer.resolve(ownAppearance({ style: "mira" }));
+    await expect.element(option("Stil", "Mira")).toBeChecked();
+    expect(page.getByRole("alert").elements()).toEqual([]);
+  });
+});
+
+describe("the side panel", () => {
+  it("opens at the right edge, 420 px wide, with focus on Stäng, and leaves the page beside it in use", async () => {
+    await show("the panel");
+    await motionEnded();
+    const box = panel().element().getBoundingClientRect();
+    expect([box.width, box.top, box.right, box.bottom]).toEqual([420, 0, 1280, 800]);
+    await expect.element(closePanel()).toHaveFocus();
+    expect(panel().element().getAttribute("aria-modal")).not.toBe("true");
+    // Not modal: the page behind is neither dimmed, hidden nor out of reach.
+    const start = page.getByRole("link", { name: t("start.title") });
+    expect(coveredOrHidden(start.element())).toEqual([]);
+    await page.getByRole("button", { name: t("frame.menu"), exact: true }).click();
+    await expect.element(panel()).toBeVisible();
+    expect(document.querySelector("[data-slot=sidebar]")?.getAttribute("data-state")).toBe("collapsed");
+  });
+
+  it.each(["Stäng", "Esc"])("closes with %s, and focus goes back to the user menu's button", async (how) => {
+    await show("the panel");
+    if (how === "Esc") {
+      await userEvent.keyboard("{Escape}");
+    } else {
+      await closePanel().click();
+    }
+    await expect.element(panel()).not.toBeInTheDocument();
+    await expect.element(userMenuButton()).toHaveFocus();
+  });
+
+  it("leaves focus where it is on the page when Esc closes it from there", async () => {
+    await show("the panel");
+    const start = page.getByRole("link", { name: t("start.title") });
+    (start.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(panel()).not.toBeInTheDocument();
+    await expect.element(start).toHaveFocus();
+  });
+
+  it("lets Tab leave it at both ends and come back, and stays open", async () => {
+    await show("the panel");
+    await expect.element(closePanel()).toHaveFocus();
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    await expect.poll(() => panel().element().contains(document.activeElement)).toBe(false);
+    await userEvent.keyboard("{Tab}");
+    await expect.element(closePanel()).toHaveFocus();
+    (page.getByRole("button", { name: "Återställ" }).element() as HTMLElement).focus();
+    await userEvent.keyboard("{Tab}");
+    await expect.poll(() => panel().element().contains(document.activeElement)).toBe(false);
+    await expect.element(panel()).toBeVisible();
+  });
+
+  it("closes the menu that is open over the page with Esc before the panel", async () => {
+    await show("the panel");
+    await openUserMenu();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+    await expect.element(panel()).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(panel()).not.toBeInTheDocument();
+  });
+
+  it("closes Kortkommandon, which ? opens over it, with Esc before the panel, and gives focus back to it", async () => {
+    await show("the panel");
+    await userEvent.keyboard("?");
+    const shortcuts = page.getByRole("dialog", { name: t("shortcuts.title") });
+    await expect.element(shortcuts.getByRole("button", { name: t("dialog.close") })).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(shortcuts).not.toBeInTheDocument();
+    await expect.element(panel()).toBeVisible();
+    await expect.element(closePanel()).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(panel()).not.toBeInTheDocument();
+  });
+
+  it("opens the page Mitt utseende with Öppna som sida: the panel closes, and focus goes to the page's content, with no page load", async () => {
+    const { location } = await show("the panel");
+    const loads = performance.getEntriesByType("navigation").length;
+    await panel().getByRole("link", { name: "Öppna som sida" }).click();
+    await expect.poll(location).toBe(PAGE);
+    await expect.element(panel()).not.toBeInTheDocument();
+    await expect.element(page.getByRole("heading", { level: 1, name: "Mitt utseende" })).toBeVisible();
+    await expect.element(setting("Läge")).toBeVisible();
+    expect(document.activeElement?.id).toBe("content");
+    expect(performance.getEntriesByType("navigation")).toHaveLength(loads);
+    // Another page leaves the panel closed: it does not come back by itself.
+    await page.getByRole("link", { name: t("start.title") }).click();
+    await expect.poll(location).toBe("/");
+    expect(panel().elements()).toEqual([]);
+  });
+
+  it("goes to the page's content in place of a second switcher when Utseende is chosen on Mitt utseende", async () => {
+    await show("Mitt utseende");
+    await chooseInUserMenu("Utseende");
+    await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+    await expect.poll(() => document.activeElement?.id).toBe("content");
+    expect(panel().elements()).toEqual([]);
+  });
+
+  it("covers the screen under 768 px as a modal sheet, whose header and footer stay in view while the settings scroll, with two tiles across", async () => {
+    await page.viewport(360, 740);
+    await show("the panel");
+    await motionEnded();
+    const box = panel().element().getBoundingClientRect();
+    expect([box.left, box.top, box.width, box.height]).toEqual([0, 0, 360, 740]);
+    // The sheet of the menu has closed: two modal dialogs never stack.
+    expect(page.getByRole("navigation", { name: t("frame.menu") }).elements()).toEqual([]);
+    await option("Typsnitt Rubriker", "Instrument Serif").click();
+    expect(coveredOrHidden(closePanel().element())).toEqual([]);
+    expect(coveredOrHidden(page.getByRole("button", { name: "Återställ" }).element())).toEqual([]);
+    const lefts = new Set([...setting("Stil").element().querySelectorAll("[role=radio]")].map((tile) => Math.round(tile.getBoundingClientRect().left)));
+    expect(lefts.size).toBe(2);
+    expect(document.documentElement.scrollWidth).toBe(360);
+    for (const part of [panel().element(), ...panel().element().children]) {
+      expect(part.scrollWidth, part.outerHTML.slice(0, 80)).toBeLessThanOrEqual(part.clientWidth);
+    }
+    await closePanel().click();
+    await expect.element(panel()).not.toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: t("frame.open-menu") })).toHaveFocus();
+  });
+
+  it("closes before Kortkommandon opens with ? under 768 px, where both are modal", async () => {
+    await page.viewport(360, 740);
+    await show("the panel");
+    await userEvent.keyboard("?");
+    const shortcuts = page.getByRole("dialog", { name: t("shortcuts.title") });
+    await expect.element(shortcuts).toBeVisible();
+    await expect.element(panel()).not.toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(shortcuts).not.toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: t("frame.open-menu") })).toHaveFocus();
+  });
+
+  it("says Kräver anslutning while its first read waits for the connection, and shows the settings once it has come", async () => {
+    let first = true;
+    const read = deferred<MyAppearance>();
+    const getMyAppearance = () => {
+      const answer = first ? read.promise : Promise.resolve(ownAppearance({}));
+      first = false;
+      return answer;
+    };
+    await renderApp(appearanceServer(undefined, { getMyAppearance }).client, "/");
+    await chooseInUserMenu("Utseende");
+    await expect.element(panel()).toBeVisible();
+    goOffline();
+    read.reject(dropped());
+    await expect.element(panel().getByText(t("outside.needs-connection"))).toBeVisible();
+    expect(page.getByRole("alert").elements()).toEqual([]);
+    goOnline();
+    await expect.element(setting("Läge")).toBeVisible();
+    expect(panel().getByText(t("outside.needs-connection")).elements()).toEqual([]);
+  });
+
+  /** A client whose session moves to COMPANY_B by the switcher, and to any session by another tab's news. */
+  function movingServer() {
+    let session: Session = SESSION_IN_COMPANY;
+    const server = appearanceServer(ownAppearance({ style: "vega" }), {
+      getSession: () => Promise.resolve(session),
+      getMe: () => Promise.resolve(meIn(session, [])),
+      listCompanies: () => Promise.resolve(companiesPage([COMPANY, COMPANY_B])),
+      selectCompany: () => {
+        session = SESSION_IN_B;
+        return Promise.resolve(session);
+      },
+    });
+    return {
+      ...server,
+      become: (next: Session) => {
+        session = next;
+        const other = new BroadcastChannel(TAB_CHANNEL);
+        other.postMessage({ news: "company" });
+        other.close();
+      },
+    };
+  }
+
+  it("stays open when the person switches company, and focus goes to the switcher", async () => {
+    const { client } = movingServer();
+    await renderApp(client, "/");
+    await openPanel();
+    await switcher().click();
+    await page.getByRole("option", { name: startOfName(COMPANY_B.name) }).click();
+    await expect.element(switcher(COMPANY_B.name)).toBeVisible();
+    await expect.element(panel()).toBeVisible();
+    await expect.element(option("Stil", "Vega")).toBeChecked();
+    await expect.element(switcher(COMPANY_B.name)).toHaveFocus();
+    // Closed and opened again in the new company, it works as before.
+    await closePanel().click();
+    await expect.element(panel()).not.toBeInTheDocument();
+    await expect.element(userMenuButton()).toHaveFocus();
+    await openPanel();
+    await expect.element(closePanel()).toHaveFocus();
+  });
+
+  it("keeps focus inside under 768 px, where it is modal, when another tab switches company", async () => {
+    await page.viewport(360, 740);
+    const { client, become } = movingServer();
+    await renderApp(client, "/");
+    await openPanel();
+    (option("Läge", "Ljust").element() as HTMLElement).focus();
+    become(SESSION_IN_B);
+    await expect.element(closePanel()).toHaveFocus();
+    await closePanel().click();
+    await expect.element(panel()).not.toBeInTheDocument();
+    await page.getByRole("button", { name: t("frame.open-menu") }).click();
+    await expect.element(switcher(COMPANY_B.name)).toBeVisible();
+  });
+
+  it("closes when another person signs in, and when the person leaves the frame for the company picker", async () => {
+    const { client, become } = movingServer();
+    await renderApp(client, "/");
+    await openPanel();
+    become(ANOTHER_IN_COMPANY);
+    await expect.element(userMenuButton(ANOTHER_IN_COMPANY.user.name)).toBeVisible();
+    await expect.element(panel()).not.toBeInTheDocument();
+    // Nor does it come back with the first person.
+    become(SESSION_IN_COMPANY);
+    await expect.element(userMenuButton()).toBeVisible();
+    expect(panel().elements()).toEqual([]);
+    become(ANOTHER_IN_COMPANY);
+    await expect.element(userMenuButton(ANOTHER_IN_COMPANY.user.name)).toBeVisible();
+    await chooseInUserMenu("Utseende", ANOTHER_IN_COMPANY.user.name);
+    await expect.element(panel()).toBeVisible();
+    await switcher().click();
+    await page.getByRole("link", { name: t("companies.all"), exact: true }).click();
+    await expect.element(page.getByRole("heading", { level: 1, name: t("companies.title") })).toBeVisible();
+    await expect.element(panel()).not.toBeInTheDocument();
+    await page.getByRole("region", { name: t("companies.all") }).getByRole("button", { name: startOfName(COMPANY_B.name) }).click();
+    await expect.element(switcher(COMPANY_B.name)).toBeVisible();
+    expect(panel().elements()).toEqual([]);
+  });
+});
+
+describe("the page Mitt utseende", () => {
+  it("shows the style tiles four across from 768 px, and two across under it", async () => {
+    await show("Mitt utseende");
+    const lefts = () => new Set([...setting("Stil").element().querySelectorAll("[role=radio]")].map((tile) => Math.round(tile.getBoundingClientRect().left))).size;
+    expect(lefts()).toBe(4);
+    await page.viewport(768, 800);
+    await expect.poll(lefts).toBe(4);
+    await page.viewport(360, 740);
+    await expect.poll(lefts).toBe(2);
+    expect(document.documentElement.scrollWidth).toBe(360);
+  });
+
+  it("has the settings as headings of the second level, and the panel as headings under its own title", async () => {
+    await show("Mitt utseende");
+    await expect.element(page.getByRole("heading", { level: 2, name: "Tabeller" })).toBeVisible();
+    await expect.element(page.getByRole("heading", { level: 3, name: "Täthet" })).toBeVisible();
+    await page.getByRole("link", { name: t("start.title") }).click();
+    await openPanel();
+    await expect.element(page.getByRole("heading", { level: 2, name: "Utseende" })).toBeVisible();
+    await expect.element(page.getByRole("heading", { level: 3, name: "Tabeller" })).toBeVisible();
+    await expect.element(page.getByRole("heading", { level: 4, name: "Täthet" })).toBeVisible();
+  });
+
+  it("paints its swatches in the colours of the mode that the page shows, the browser's in System", async () => {
+    const values: Partial<AppearanceValues> = { mode: "system" };
+    await setColourScheme("light");
+    await show("Mitt utseende", ownAppearance(values));
+    const fill = () => getComputedStyle(option("Temafärg", "Blå").element().querySelector("[data-slot=radio-swatch-fill] > span") ?? document.body).backgroundColor;
+    const light = fill();
+    await setColourScheme("dark");
+    await expect.poll(fill).not.toBe(light);
+    const dark = fill();
+    await option("Läge", "Ljust").click();
+    await expect.poll(fill).toBe(light);
+    await option("Läge", "Mörkt").click();
+    await expect.poll(fill).toBe(dark);
+  });
+});

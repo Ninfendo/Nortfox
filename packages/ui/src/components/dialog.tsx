@@ -79,7 +79,7 @@ export function DialogFooter({ className, ...props }: ComponentProps<"div">) {
 }
 
 export function DialogTitle({ className, ...props }: WithClassName<DialogPrimitive.Title.Props>) {
-  return <DialogPrimitive.Title data-slot="dialog-title" {...props} className={cn("cn-dialog-title cn-font-heading", className)} />;
+  return <DialogPrimitive.Title data-slot="dialog-title" {...props} className={cn("cn-dialog-title", className)} />;
 }
 
 export function DialogDescription({ className, ...props }: WithClassName<DialogPrimitive.Description.Props>) {
@@ -127,7 +127,7 @@ export function SheetFooter({ className, ...props }: ComponentProps<"div">) {
 }
 
 export function SheetTitle({ className, ...props }: WithClassName<DialogPrimitive.Title.Props>) {
-  return <DialogPrimitive.Title data-slot="sheet-title" {...props} className={cn("cn-sheet-title cn-font-heading", className)} />;
+  return <DialogPrimitive.Title data-slot="sheet-title" {...props} className={cn("cn-sheet-title", className)} />;
 }
 
 export function SheetDescription({ className, ...props }: WithClassName<DialogPrimitive.Description.Props>) {

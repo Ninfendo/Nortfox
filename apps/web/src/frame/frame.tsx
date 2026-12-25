@@ -33,7 +33,10 @@
 // shows as a tooltip, and so do the names on the switcher's and the user
 // menu's buttons (app-shell.md). The user menu stands at the bottom
 // of the sidebar (user-menu.tsx), and Kortkommandon around the frame
-// (shortcuts.tsx), with the keys of the current entry. At the top of the
+// (shortcuts.tsx), with the keys of the current entry. The frame reads the
+// person's appearance values once, and hands them to its parts. The side
+// panel "Utseende" (appearance/panel.tsx), which the user menu opens, stands
+// last, and the router keeps whether it is open. At the top of the
 // content area: the confirmation of Språk, in one polite status, then a
 // failed Språk or logout, which the tab keeps above the routes, so one that
 // ends after a move shows where the move goes (person-actions.tsx), and a
@@ -66,12 +69,12 @@ import {
   useSidebar,
 } from "@nortfox/ui";
 import { useQuery } from "@tanstack/react-query";
-import { Dot, House, WifiOff } from "lucide-react";
+import { Dot, House, Palette, WifiOff } from "lucide-react";
 import { startTransition, useCallback, useEffect, useId, useRef, type ReactNode } from "react";
 import { Link, matchPath, Route, Routes, useLocation } from "react-router";
 import { call } from "../api/call.ts";
 import { useClient } from "../api/client.ts";
-import { useAppearance } from "../app/appearance.ts";
+import { AppearanceContext, useAppearance } from "../app/appearance.ts";
 import { LanguageLooks } from "../app/language-looks.tsx";
 import { Loading } from "../app/loading.tsx";
 import { appPath, GoTo, useGo } from "../app/go.tsx";
@@ -83,6 +86,9 @@ import { usePersonLook } from "../app/person-look.tsx";
 import { useReadFailure } from "../app/read-failure.ts";
 import { keyOf, ME_QUERY_KEY, useSession } from "../app/session.tsx";
 import { useTexts } from "../app/texts.tsx";
+import { AppearancePage } from "../appearance/appearance-page.tsx";
+import { AppearancePanel } from "../appearance/panel.tsx";
+import { APPEARANCE_PATH } from "../appearance/path.ts";
 import { useChoose } from "../companies/choose.tsx";
 import { RowFailure } from "../companies/row-failure.tsx";
 import { CompanySwitcher } from "../companies/switcher.tsx";
@@ -93,7 +99,7 @@ import { TopBar } from "./top-bar.tsx";
 import { UserMenu } from "./user-menu.tsx";
 
 /** The pages of the frame, by their menu entry's id. */
-const PAGES: Readonly<Record<string, ReactNode>> = { start: <StartPage /> };
+const PAGES: Readonly<Record<string, ReactNode>> = { start: <StartPage />, appearance: <AppearancePage /> };
 
 /** What a test may give the frame in place of slice 2d's own: its menu, its pages, and what the top bar's place holds. */
 export interface FrameProps {
@@ -124,9 +130,11 @@ export interface FrameOwnProps {
   readonly moved: boolean;
   /** Whether the sidebar is open or collapsed to its icons: the person's choice, which outlives the frame of a company (router.tsx). */
   readonly sidebar: { readonly open: boolean; readonly onOpenChange: (open: boolean) => void };
+  /** Whether the side panel "Utseende" is open, which outlives the frame of a company too (router.tsx). */
+  readonly panel: { readonly open: boolean; readonly onOpenChange: (open: boolean) => void };
 }
 
-export default function Frame({ session, moved, sidebar, menu = MENU, pages = PAGES, place }: FrameProps & FrameOwnProps) {
+export default function Frame({ session, moved, sidebar, panel, menu = MENU, pages = PAGES, place }: FrameProps & FrameOwnProps) {
   const texts = useTexts();
   const { t } = texts;
   const client = useClient();
@@ -145,7 +153,9 @@ export default function Frame({ session, moved, sidebar, menu = MENU, pages = PA
   const entries = entriesOf(menu);
   const current = entries.find((entry) => matchPath({ path: entry.path, end: true }, pathname) !== null);
   const key = keyOf(session);
+  const onAppearancePage = matchPath(APPEARANCE_PATH, pathname) !== null;
   const switcherButton = useRef<HTMLButtonElement>(null);
+  const userButton = useRef<HTMLButtonElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   // The switch's button went with the old frame: focus would fall to the page.
   useEffect(() => {
@@ -182,8 +192,9 @@ export default function Frame({ session, moved, sidebar, menu = MENU, pages = PA
   }
   const title = current === undefined ? "" : textOf(texts, current.label);
   return (
+    <AppearanceContext value={appearance}>
     <SidebarProvider narrowQuery={NARROW_SCREEN} open={sidebar.open} onOpenChange={sidebar.onOpenChange} className="h-svh overflow-hidden">
-      <Shortcuts page={title} keys={keysOf(current)} appearance={appearance} toggle={toggle}>
+      <Shortcuts page={title} keys={keysOf(current)} appearance={appearance} toggle={toggle} panel={panel}>
       <a
         href="#content"
         className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-background focus:px-3 focus:py-2"
@@ -199,7 +210,21 @@ export default function Frame({ session, moved, sidebar, menu = MENU, pages = PA
             <MenuNav items={shownItems(menu, permissions)} current={current} loading={me.isPending && !meFailure.waits} waits={meFailure.waits} />
           </SidebarContent>
           <SidebarFooter className="p-2">
-            <UserMenu session={session} me={me.data} language={language} logout={logout} toggle={toggle} />
+            <UserMenu
+              session={session}
+              me={me.data}
+              language={language}
+              logout={logout}
+              openAppearance={
+                onAppearancePage
+                  ? undefined
+                  : () => {
+                      panel.onOpenChange(true);
+                    }
+              }
+              buttonRef={userButton}
+              toggle={toggle}
+            />
           </SidebarFooter>
         </TooltipProvider>
       </Sidebar>
@@ -234,8 +259,10 @@ export default function Frame({ session, moved, sidebar, menu = MENU, pages = PA
           </Routes>
         </main>
       </SidebarInset>
+      <AppearancePanel open={panel.open} onOpenChange={panel.onOpenChange} onItsPage={onAppearancePage} opener={userButton} toggle={toggle} />
       </Shortcuts>
     </SidebarProvider>
+    </AppearanceContext>
   );
 }
 
@@ -327,9 +354,9 @@ function Group({ label, children }: { readonly label: string; readonly children:
   );
 }
 
-/** An entry's icon, which stays when the sidebar is collapsed to its icons: Startsida's house (app-shell.md). */
+/** An entry's icon, which stays when the sidebar is collapsed to its icons: Startsida's house, and for Mitt utseende the palette of the user menu's Utseende (app-shell.md). */
 function EntryIcon({ id }: { readonly id: string }) {
-  return id === "start" ? <House aria-hidden /> : <Dot aria-hidden />;
+  return id === "start" ? <House aria-hidden /> : id === "appearance" ? <Palette aria-hidden /> : <Dot aria-hidden />;
 }
 
 /** An entry of the menu: its link, and its label as a tooltip while the sidebar is collapsed to its icons. */
