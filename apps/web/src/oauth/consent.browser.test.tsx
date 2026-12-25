@@ -26,6 +26,7 @@ import { setForcedColours } from "../../test/forced-colours.ts";
 import { held } from "../../test/held.ts";
 import { expectNowhere } from "../../test/nowhere.ts";
 import { renderApp, renderAppInHistory } from "../../test/render-app.tsx";
+import { pressByATool, pressWithAStill, tapWithAStillFinger } from "../../test/still-press.ts";
 import { leaving } from "../api/navigate.ts";
 import { SKELETON_AFTER_MS } from "../app/loading.tsx";
 import { TAB_CHANNEL } from "../app/tabs.ts";
@@ -817,6 +818,139 @@ describe("the gate (D42)", () => {
     await userEvent.keyboard("{Shift}");
     clickWithAStillPointer(denyButton().element());
     await expect.poll(() => to.mock.calls).toEqual([[DENIED_TO]]);
+  });
+
+  it.each([
+    ["a finger's tap", tapWithAStillFinger],
+    ["a pen's tap", (element: Element) => pressWithAStill("pen", element)],
+    [
+      "a press by an assistive tool",
+      (element: Element) => {
+        pressByATool(element);
+        return Promise.resolve();
+      },
+    ],
+  ] as const)("takes %s that comes with no move and no key as the person's, once the page has been visible and focused for a second, and not before (#230)", async (_what, press) => {
+    const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
+    const { client, calls } = consentClient({ session: SESSION });
+    const answers = () => calls.filter((call) => call === "denyAuthorizationRequest" || call === "approveAuthorizationRequest");
+    await renderApp(client, address());
+    await expectRequestShown();
+    now += 999;
+    await press(denyButton().element());
+    await press(approveButton().element());
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(answers()).toEqual([]);
+    expect(page.getByText(t("consent.choose-company")).elements()).toEqual([]);
+    // The page loses the focus, with a mouse's button down, and gets it back: the second starts again, and so does the wait for a sign.
+    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }));
+    window.dispatchEvent(new Event("blur"));
+    window.dispatchEvent(new Event("focus"));
+    now += 999;
+    await press(denyButton().element());
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(answers()).toEqual([]);
+    now += 1;
+    await press(denyButton().element());
+    await expect.poll(() => to.mock.calls).toEqual([[DENIED_TO]]);
+    expect(answers()).toEqual(["denyAuthorizationRequest"]);
+  });
+
+  it.each([
+    ["a finger", tapWithAStillFinger],
+    [
+      "an assistive tool",
+      (element: Element) => {
+        pressByATool(element);
+        return Promise.resolve();
+      },
+    ],
+  ] as const)("lets %s choose, approve and press Försök igen with no move and no key (#230)", async (_what, press) => {
+    const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
+    const approveAuthorizationRequest = vi
+      .fn<Operations["approveAuthorizationRequest"]>()
+      .mockRejectedValueOnce(refusal(500, "internal-error", "Made-up detail."))
+      .mockResolvedValueOnce({ redirectTo: REDIRECT_TO });
+    await renderApp(consentClient({ session: SESSION, approveAuthorizationRequest }).client, address());
+    await expectRequestShown();
+    aSecondPasses();
+    await press(companyRadio(COMPANY.name).element());
+    await expect.element(companyRadio(COMPANY.name)).toHaveAttribute("aria-checked", "true");
+    await press(approveButton().element());
+    await expect.element(retryButton()).toBeVisible();
+    // Another window has had the focus meanwhile: the sign from before does not count.
+    window.dispatchEvent(new Event("blur"));
+    window.dispatchEvent(new Event("focus"));
+    aSecondPasses();
+    await press(retryButton().element());
+    await expect.poll(() => to.mock.calls).toEqual([[REDIRECT_TO]]);
+    expect(approveAuthorizationRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it("takes no sign from a mouse that stands still, though its press moves the focus to the button: neither its first click nor its next one answers", async () => {
+    const { client, calls } = consentClient({ session: SESSION });
+    await renderApp(client, address());
+    await expectRequestShown();
+    aSecondPasses();
+    await pressWithAStill("mouse", denyButton().element());
+    await expect.element(denyButton()).toHaveFocus();
+    await pressWithAStill("mouse", denyButton().element());
+    await pressWithAStill("mouse", approveButton().element());
+    await pressWithAStill("mouse", approveButton().element());
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(calls.filter((call) => call === "denyAuthorizationRequest" || call === "approveAuthorizationRequest")).toEqual([]);
+    expect(page.getByText(t("consent.choose-company")).elements()).toEqual([]);
+    // The mouse's button is up again: a tool's move of the focus counts as before.
+    (approveButton().element() as HTMLElement).blur();
+    pressByATool(denyButton().element());
+    await expect.poll(() => calls.filter((call) => call === "denyAuthorizationRequest")).toHaveLength(1);
+  });
+
+  it.each([
+    [
+      "the browser gives back to the button when the page gets the focus again",
+      () => {
+        (denyButton().element() as HTMLElement).focus();
+        window.dispatchEvent(new Event("blur"));
+        window.dispatchEvent(new Event("focus"));
+        denyButton().element().dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+      },
+    ],
+    [
+      "the page moves to its heading or to Logga ut från NortFox",
+      () => {
+        (page.getByRole("heading", { level: 1 }).element() as HTMLElement).focus();
+        (page.getByRole("button", { name: t("session.logout") }).element() as HTMLElement).focus();
+      },
+    ],
+    [
+      "comes while a mouse's button is down",
+      () => {
+        document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }));
+        (denyButton().element() as HTMLElement).focus();
+        document.body.dispatchEvent(new PointerEvent("pointercancel", { bubbles: true, pointerType: "mouse" }));
+      },
+    ],
+  ] as const)("takes no sign from a focus that %s", async (_which, focuses) => {
+    const to = vi.spyOn(leaving, "to").mockImplementation(() => undefined);
+    const { client, calls } = consentClient({ session: SESSION });
+    await renderApp(client, address());
+    await expectRequestShown();
+    focuses();
+    aSecondPasses();
+    await pressWithAStill("mouse", denyButton().element());
+    await pressWithAStill("mouse", approveButton().element());
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(calls.filter((call) => call === "denyAuthorizationRequest" || call === "approveAuthorizationRequest")).toEqual([]);
+    await userEvent.keyboard("{Shift}");
+    await pressWithAStill("mouse", denyButton().element());
+    await expect.poll(() => to.mock.calls).toEqual([[DENIED_TO]]);
+  });
+
+  it("gives its buttons no id, so another site that changes the address's fragment moves no focus to them", async () => {
+    await renderApp(consentClient({ session: SESSION }).client, address());
+    await expectRequestShown();
+    expect([denyButton().element().id, approveButton().element().id]).toEqual(["", ""]);
   });
 
   it("starts with no focus when the browser gives the page none, and counts from the focus", async () => {

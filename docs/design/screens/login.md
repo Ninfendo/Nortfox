@@ -174,7 +174,13 @@ NortFox's own page. An AI client asks to work in NortFox for its person, who app
 4. `Företag`: a radio list, none chosen, even with one company. With more than eight companies a `Filtrera företag` field above the list; the list scrolls inside a 264 px box. `Inget företag matchar filtret.` (`role="status"`). A company's name shows whole, on more lines when it is long, so two that begin alike are told apart. The filter never hides the chosen company, so the company that `Godkänn` sends is always in view.
 5. `Avböj` (outline) and `Godkänn` (primary).
 
-**The one-second gate.** The two buttons act only after the page has been visible for one second, has had focus for one second, and has seen a pointer move or a key press. A click before that does nothing and sends nothing. The buttons look normal during the gate.
+**The one-second gate.** The two buttons act only after the page has been visible for one second, has had focus for one second, and has seen a sign of the person. So does `Försök igen` of their failure. A click before that does nothing and sends nothing. The buttons look normal during the gate. Any one of these is a sign:
+- a pointer that moves;
+- a key press;
+- a finger or a pen that touches the page, also one that stands still;
+- the focus moving to the button before the press, as an assistive tool's press does.
+
+A mouse's click also moves the focus, but only after its button is down, so that is no sign: a click with a mouse that has not moved does nothing, however often it comes. The focus that the browser gives back when the page gets it again is no sign either. When the page has been hidden or has lost focus, the second starts again and a new sign is needed.
 
 **Missing choices** explain on click: `Välj ett företag.` at the company list, focus on its first company, or on the filter when it shows none; `Behåll minst en behörighet.` at the scopes, focus on the first. When both are missing, focus goes to the company list.
 
